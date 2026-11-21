@@ -33,6 +33,8 @@ from roboglot.verbs.registry import VerbContext, VerbResult, registry_from_manif
 from roboglot_microduck import microduck_manifest
 from roboglot_rosbridge import DATASHEET, RosbridgeAdapter, rosbridge_manifest, upstream_api
 from roboglot_rosbridge.introspection import (
+    MAX_JOINT_NOTES,
+    MAX_URDF_BYTES,
     NAME_MAX,
     Introspection,
     datasheet_from_introspection,
@@ -485,6 +487,30 @@ async def test_what_the_robot_names_reaches_the_prompt_on_one_line_and_cut_to_a_
         lines = body_section(rosbridge_manifest("ws", datasheet=sheet)).splitlines()
         assert not any(line.startswith("- `") for line in lines), "\n".join(lines)
         assert all("\n" not in note for note in sheet.notes), sheet.notes
+
+
+def test_a_description_lists_its_trouble_no_longer_than_its_joints() -> None:
+    """Each piece of robot text is cut to `NAME_MAX`, but every link whose mass cannot be read was
+    a note of its own, with no count to stop them, while the joints are listed only
+    `MAX_JOINT_NOTES` deep: a description `MAX_URDF_BYTES` allows, a twentieth of it, wrote
+    thousands of bullets into the system prompt every call is sent. Such links are one note now,
+    with their count and the first names, so its trouble is held to as many notes as its joints
+    may have, and one more saying how many are not listed. (The refuter's, refute-5-ros H4.)"""
+    links = 20 * MAX_JOINT_NOTES * 10
+    urdf = (
+        '<robot name="r">'
+        + "".join(
+            f'<link name="l{i}"><inertial><mass value="?"/></inertial></link>' for i in range(links)
+        )
+        + "</robot>"
+    )
+    assert len(urdf.encode()) < MAX_URDF_BYTES / 20
+    intro = Introspection.from_urdf(parse_urdf(urdf), source="param", where="/rsp:description")
+    sheet = datasheet_from_introspection(intro, base=DATASHEET)
+    added = sheet.notes[len(DATASHEET.notes) :]
+    trouble = [note for note in added if "no readable mass value" in note]
+    assert len(trouble) <= MAX_JOINT_NOTES + 1, (len(trouble), sum(map(len, added)))
+    assert datasheet_sentences(trouble) == trouble
 
 
 def test_a_bridge_that_says_nothing_leaves_the_body_unknown() -> None:
@@ -1873,6 +1899,188 @@ async def test_odometry_that_keeps_coming_back_to_back_is_a_stream_and_not_a_bur
     bound = STALE_FLOOR_S + (SILENT_BEATS + 1) * BEAT_S
     took = await _noticed_within(ws, clock, bound)
     assert STALE_FLOOR_S < took <= bound, took
+
+
+SLOWEST_NOTICE_S = STALE_PERIODS * SLOWEST_PACE_S + (SILENT_BEATS + 1) * BEAT_S
+"""The longest the page lets any stream's dead link go unnoticed, five of the slowest pace and
+two beats (`docs/adapters/rosbridge/README.md`, "11 s, the most for any stream"), and one beat
+more for the phase of the beats against the last message."""
+
+
+def _first_burst(kind: str, clock: _Clock, odom: FakeTopic) -> float:
+    """The stream's first messages, all back to back from its first: a driver's first batch,
+    six messages a tenth of `BACK_TO_BACK_S` apart, or half a floor of an /odom twice the
+    back-to-back rate, a fast stream's first second cut short. Returns the last stamp."""
+    if kind == "a-first-batch":
+        return _paced(clock, odom, BACK_TO_BACK_S / 10, STALE_PERIODS + 1, 100.0)
+    gap = BACK_TO_BACK_S / 2
+    return _paced(clock, odom, gap, int(STALE_FLOOR_S / 2 / gap), 100.0)
+
+
+class _Listen:
+    """A stop's listen after its zero Twist, answered at once with what the link brings in it:
+    with `camera`, the camera's next frame, which wakes a listen for any sign of life and not one
+    for /odom alone (`RosbridgeWs._wake`), and never an /odom. Records each listen as it begins."""
+
+    def __init__(self, clock: _Clock, camera: Any | None = None) -> None:
+        self.clock, self.camera = clock, camera
+        self.made: list[tuple[float, bool]] = []
+
+    async def __call__(self, seconds: float, *, base_only: bool = False) -> bool:
+        self.made.append((seconds, base_only))
+        if self.camera is None:
+            return False  # a dead link: nothing in the whole listen
+        self.clock.t += BACK_TO_BACK_S  # the camera's next frame, after the zero went out
+        self.camera.callback({"format": "png", "data": _png((255, 0, 0))})
+        return not base_only  # /odom never comes: the driver is gone
+
+
+@pytest.mark.parametrize("first", ["a-first-batch", "a-fast-stream-cut-short"])
+async def test_a_link_that_dies_in_its_first_burst_is_noticed_as_any_dead_link_is(
+    monkeypatch: pytest.MonkeyPatch, first: str
+) -> None:
+    """A stream whose every message so far came back to back from its first (a driver's first
+    batch, or a stream faster than `BACK_TO_BACK_S` in its first floor) set no pace at all under
+    the burst rule, its first messages being taken for a batch, so `_window()` was None and the
+    heartbeat read the base as one with no stream: on a bridge that gave no answer at connect
+    nothing but the socket watched it, and a link that died there was never noticed. A stream
+    that has had two messages has a pace even when they came in one burst, and is noticed within
+    the most the page lets any stream go, 11 s and a beat. (The refuter's, refute-5-ros H1.)"""
+    _ros, topics, adapter, _ex = await _driving()
+    ws = adapter.transport
+    assert isinstance(ws, RosbridgeWs)
+    clock = _Clock()
+    monkeypatch.setattr(ws_module, "time", clock)
+    _first_burst(first, clock, topics["/odom"])
+    # the link dies here: nothing more comes, and the socket still reads connected
+    took = await _noticed_within(ws, clock, SLOWEST_NOTICE_S)
+    assert took > STALE_FLOOR_S, took
+
+
+@pytest.mark.parametrize("first", ["a-first-batch", "a-fast-stream-cut-short"])
+async def test_a_link_that_dies_in_its_first_burst_over_a_bridge_that_answered_is_noticed_as_soon(
+    monkeypatch: pytest.MonkeyPatch, first: str
+) -> None:
+    """The same death on a bridge that answered at connect: with no pace the no-stream rule took
+    over, and the link went unnoticed until two asks had gone unanswered, 6.5 s, where #159
+    noticed it within the floor and two beats. With the first burst's pace the stream is judged
+    as a stream, by its window and two beats, every ask held unanswered and no beat waiting on
+    one, the window being no longer than the slowest gap a stream is taken at."""
+    ws, listing, topics = _asked()  # the transport's own request deadline, as a run has it
+    await ws.connect()
+    clock = _Clock()
+    monkeypatch.setattr(ws_module, "time", clock)
+    _first_burst(first, clock, topics["/odom"])
+    listing.hold()  # half open: nothing comes, nothing is answered
+    try:
+        bound = SLOWEST_PACE_S + (SILENT_BEATS + 1) * BEAT_S
+        took = await _noticed_within(ws, clock, bound, waits_for_nothing=True)
+        assert STALE_FLOOR_S < took <= bound, took
+    finally:
+        listing.release()
+        await _asks_settled(ws)  # the asks the beats left out end with their answers
+
+
+@pytest.mark.parametrize("first", ["a-first-batch", "a-fast-stream-cut-short"])
+async def test_a_stop_after_a_link_died_in_its_first_burst_is_not_said_to_have_landed(
+    monkeypatch: pytest.MonkeyPatch, first: str
+) -> None:
+    """The stop's exit path of the same fault: with no pace, `stop()` returned as soon as its
+    zero Twist was handed to the socket, without listening, so the stop verb said `stopped
+    (velocity zeroed)` while the link had been dead for longer than any stream's window and the
+    base, which has no deadman, kept the last Twist that reached it. #159 listened, heard
+    nothing, and said the zero is not known to have reached the base. (The refuter's.)"""
+    _ros, topics, adapter, ex = await _driving()
+    ws = adapter.transport
+    assert isinstance(ws, RosbridgeWs)
+    clock = _Clock()
+    monkeypatch.setattr(ws_module, "time", clock)
+    assert (await adapter.send_intent(Intent.move(0.2, 0.0, 0.0))).accepted
+    _first_burst(first, clock, topics["/odom"])
+    clock.t += SLOWEST_NOTICE_S  # dead for longer than any stream's window and its beats
+    listen = _Listen(clock)
+    monkeypatch.setattr(ws, "_hears_within", listen)
+    result = await ex.run_verb("stop")
+    assert ws.stop_unconfirmed and not result.summary.startswith("stopped"), (
+        result.summary,
+        listen.made,
+    )
+
+
+@pytest.mark.parametrize("first", ["a-first-batch", "a-fast-stream-cut-short"])
+async def test_a_close_after_a_link_died_in_its_first_burst_says_its_zero_is_not_known_to_land(
+    monkeypatch: pytest.MonkeyPatch, first: str
+) -> None:
+    """The close's exit path of the same fault: the close handed its zero Twist to a link whose
+    streams had been quiet past any window, and `_unheard()` read no window, so `close_note`
+    said nothing and the run ended without a word that the base, which has no deadman, may still
+    be driving. #159's close said the zero is not known to have reached it. (The refuter's.)"""
+    _ros, topics, adapter, _ex = await _driving()
+    ws = adapter.transport
+    assert isinstance(ws, RosbridgeWs)
+    clock = _Clock()
+    monkeypatch.setattr(ws_module, "time", clock)
+    assert (await adapter.send_intent(Intent.move(0.2, 0.0, 0.0))).accepted
+    _first_burst(first, clock, topics["/odom"])
+    clock.t += SLOWEST_NOTICE_S
+    await adapter.close()
+    note = adapter.close_note or ""
+    assert "not known to have reached the base" in note, note
+
+
+async def test_a_stop_after_the_driver_died_after_its_first_batch_does_not_take_the_camera_for_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The bridge that answers while the driver is dead: the driver sends one batch of /odom and
+    dies, and the camera goes on. /odom had no pace under the burst rule, so `_base_quiet()` said
+    nothing, the stop listened for any sign of life, and the camera's next frame was taken for
+    the base having taken the zero: `stopped (velocity zeroed)`. With the batch's pace /odom is
+    quiet past its window, the stop listens for /odom alone, and says what the bridge sent and
+    that the base is not known to have taken the zero. The heartbeat holds throughout, the camera
+    being the link's life. (The refuter's.)"""
+    _ros, topics, adapter, ex = await _driving("ws://robot.local:9090?image=/cam/compressed")
+    ws = adapter.transport
+    assert isinstance(ws, RosbridgeWs)
+    clock = _Clock()
+    monkeypatch.setattr(ws_module, "time", clock)
+    camera = topics["/cam/compressed"]
+    assert (await adapter.send_intent(Intent.move(0.2, 0.0, 0.0))).accepted
+    _first_burst("a-first-batch", clock, topics["/odom"])
+    frame_s = 0.1  # a 10 Hz camera, well inside the floor between frames
+    for _ in range(int(3 * STALE_FLOOR_S / frame_s)):  # the driver is gone; the camera is not
+        clock.t += frame_s
+        camera.callback({"format": "png", "data": _png((255, 0, 0))})
+        await ws.heartbeat()  # holds on both: the camera is a sign the link is alive
+    listen = _Listen(clock, camera)
+    monkeypatch.setattr(ws, "_hears_within", listen)
+    result = await ex.run_verb("stop")
+    said = ws.stop_error or ""
+    assert ws.stop_unconfirmed and "/odom" in said, (result.summary, said, listen.made)
+
+
+async def test_a_fast_stream_dead_within_a_floor_of_a_pause_is_noticed_as_on_main(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An /odom faster than `BACK_TO_BACK_S` that pauses for a floor and a half and comes back at
+    its own rate was a burst for a floor after the pause, so its pace stayed the pause's and its
+    window five of it, where #159 had the stream's own pace back after five fresh gaps and its
+    window the floor: a link that died within that floor was noticed after five pauses and two
+    beats. A message after a long gap is one of a burst only when it comes closer than half the
+    stream's own pace before the gap, so the stream's own gaps count at once. (The refuter's.)"""
+    _ros, topics, adapter, _ex = await _driving()
+    ws = adapter.transport
+    assert isinstance(ws, RosbridgeWs)
+    clock = _Clock()
+    monkeypatch.setattr(ws_module, "time", clock)
+    odom, gap = topics["/odom"], BACK_TO_BACK_S / 2
+    stamp = _paced(clock, odom, gap, int(2 * STALE_FLOOR_S / gap), 100.0)
+    assert ws._window() == STALE_FLOOR_S  # judged by its own pace, as the fixer's test shows
+    pause = 1.5 * STALE_FLOOR_S
+    clock.t += pause  # a pause the link comes back from
+    _paced(clock, odom, gap, STALE_PERIODS + 1, stamp + pause)
+    # five fresh gaps at its own rate have come; then the link dies
+    took = await _noticed_within(ws, clock, STALE_FLOOR_S + (SILENT_BEATS + 1) * BEAT_S)
+    assert took > STALE_FLOOR_S, took
 
 
 @pytest.mark.parametrize("death", ["the-base-side-only", "the-whole-link"])

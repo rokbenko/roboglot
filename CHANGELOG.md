@@ -1306,8 +1306,10 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   lists and the reasons it gives went into the datasheet's notes as they came, past the rule an
   adapter's own sentences are held to, so a joint whose name held a newline wrote a line of its
   own into the prompt, shaped like an offered verb where the name said so, and a name of any
-  length went in whole. Each is folded onto one line now and cut to 100 characters. A
-  description with ordinary names reads as before.
+  length went in whole, and every link whose mass could not be read was a note of its own, so a
+  large description put thousands of bullets into every prompt. Each is folded onto one line now
+  and cut to 100 characters, and such links are one note, with their count and the first two
+  names. A description with ordinary names reads as before.
 - **A rosbridge camera image whose header claims more pixels than a camera frame may have is
   refused before it is decoded.** Whatever any node published on the image topic was decoded on
   every look, bounded only by Pillow's own limit, which warns before it refuses, so a few
@@ -1319,10 +1321,11 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   travel, which every goal is held to and the pilot is told, was whatever the description on the
   bridge said, though the rated speed beside it was already held to the stock figure, and
   anything on the ROS graph can publish the latched description. Each joint's travel is the
-  narrower of the served and the stock one now, the travel's source in the manifest names the
-  joints the stock travel holds, and a description that leaves a joint nothing inside its stock
-  travel is refused at connect. `rosarm:ws` drives no arm yet, and `rosarm:mock`, whose
-  description is the stock one, reads as before.
+  narrower of the served and the stock one now, on each side, the travel's source in the manifest
+  names the joints the stock travel holds, a goal refused at an edge says whose edge it was, and
+  a description that leaves a joint nothing inside its stock travel is refused at connect.
+  `rosarm:ws` drives no arm yet, and `rosarm:mock`, whose description is the stock one, reads as
+  before.
 - **A rosbridge base whose link has dropped or gone quiet is said to be, and its stops to have
   gone nowhere.** roslibpy holds a publish while its socket is down and raises nothing, and the
   stop swallowed whatever happened, so with the link gone `move` said it walked, `stop` said
@@ -1334,8 +1337,9 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   life for two beats in a row, a sign being any message on `/odom` or the camera, within five of
   the pace they keep now (the slowest of their last five gaps, no slower than half a hertz, never
   the gaps of messages a hiccup held and let through together, and, from a driver that sends in
-  batches a second or more apart, the gaps between its batches), a second at least and ten
-  at most, or any answer from the bridge, a failed one included. A
+  batches a second or more apart, the gaps between its batches once two have been seen apart, a
+  stream's first burst being paced by its own gaps and given two seconds at least), a second at
+  least and ten at most, or any answer from the bridge, a failed one included. A
   stream gone quiet asks the bridge for its topic list in the background, and no beat waits for
   the answer, so a dead link under a 10 Hz `/odom` is noticed within about two seconds, with
   `rosapi` or without. A stream that stops while the bridge runs on keeps its run only while the

@@ -47,6 +47,24 @@ def robot_text(value: object) -> str:
     return text if len(text) <= NAME_MAX else text[: NAME_MAX - 3] + "..."
 
 
+MAX_TROUBLE_NAMES = 2
+"""How many links whose mass cannot be read one note names before it counts the rest: two names
+cut to `NAME_MAX`, with the count and the words around them, stay inside the 300 characters a
+datasheet sentence may hold, and a description may have such a link for every link it has."""
+
+
+def _unreadable_masses(names: list[str]) -> str:
+    """The links whose mass cannot be read, in one note: the link's own words for one, as before,
+    and otherwise how many and the first `MAX_TROUBLE_NAMES` of them. A note each wrote
+    thousands of bullets into the prompt for a large description."""
+    if len(names) == 1:
+        return f"link {names[0]}: no readable mass value"
+    more = len(names) - MAX_TROUBLE_NAMES
+    tail = f" and {more} more" if more > 0 else ""
+    shown = ", ".join(names[:MAX_TROUBLE_NAMES])
+    return f"{len(names)} links have no readable mass value: {shown}{tail}"
+
+
 @dataclass(frozen=True)
 class UrdfJoint:
     name: str
@@ -124,6 +142,8 @@ def parse_urdf(xml_text: str) -> UrdfSummary:
     with_mass = 0
     total = 0.0
     joints: list[UrdfJoint] = []
+    unreadable: list[str] = []
+    unreadable_at: int | None = None  # the one note stands where the first such link's stood
     for child in root:
         tag = _tag(child)
         if tag == "link":
@@ -134,8 +154,9 @@ def parse_urdf(xml_text: str) -> UrdfSummary:
             mass = next((e for e in inertial if _tag(e) == "mass"), None)
             value = _number(mass.get("value")) if mass is not None else None
             if value is None:
-                name = robot_text(child.get("name") or "an unnamed link")
-                errors.append(f"link {name}: no readable mass value")
+                if unreadable_at is None:
+                    unreadable_at = len(errors)
+                unreadable.append(robot_text(child.get("name") or "an unnamed link"))
                 continue
             with_mass += 1
             total += value
@@ -159,6 +180,8 @@ def parse_urdf(xml_text: str) -> UrdfSummary:
                     effort=_number(limit.get("effort")) if limit is not None else None,
                 )
             )
+    if unreadable_at is not None:
+        errors.insert(unreadable_at, _unreadable_masses(unreadable))
     return UrdfSummary(
         name=root.get("name"),
         links=links,

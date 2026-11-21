@@ -592,6 +592,39 @@ async def test_a_travel_wider_than_the_stock_description_is_held_to_the_stock_on
         await _connected(urdf=served(2 * stock.upper, 3 * stock.upper))
 
 
+async def test_a_refusal_at_the_cells_own_edge_does_not_name_the_stock_description() -> None:
+    """A cell's description wider than the stock one on one side and narrower on the other (here
+    40 degrees past the stock's lower and the cell's own upper at 100) is held to the stock edge
+    on the first side only, but every refusal for that joint said the travel was the one the
+    arm's stock description gives, quoting the cell's own upper as the stock's: `the travel the
+    arm's stock description gives, -360 to 100`, while the stock description gives -360 to 360. A
+    goal the cell's own upper refuses is refused naming each edge's own: the travel it is held
+    to, what the description gives and what the stock gives. Reached by a caller of the
+    transport; `move_joints` refuses such a goal first, on the manifest's travel. (The
+    refuter's, refute-5-ros H3.)"""
+    stock = UR.description[UR.joints.index("shoulder_pan_joint")]
+    lower = stock.lower - math.radians(40.0)
+    upper = math.radians(100.0)
+    urdf = description_urdf(UR)
+    head, _, tail = urdf.partition('<joint name="shoulder_pan_joint"')
+    for limit, value in (("lower", repr(lower)), ("upper", repr(upper))):
+        start = tail.index(f'{limit}="') + len(limit) + 2
+        tail = tail[:start] + value + tail[tail.index('"', start) :]
+    fake = FakeBridge(UR, urdf=f'{head}<joint name="shoulder_pan_joint"{tail}')
+    adapter = RosArmAdapter(_over(fake))
+    await adapter.connect()
+    transport = adapter.transport
+    assert "shoulder_pan_joint" in transport.travel_held
+    goal = {joint: 0.0 for joint in UR.joints}
+    goal["shoulder_pan_joint"] = 200.0  # inside the stock travel, past the cell's own upper
+    refused = await transport.send_intent(Intent.joint(goal, 2.0))
+    reason = str(refused.reason)
+    assert not refused.accepted, reason
+    stock_deg = f"{math.degrees(stock.lower):g} to {math.degrees(stock.upper):g}"
+    said_stock = "stock description" in reason
+    assert not said_stock or stock_deg in reason, reason
+
+
 async def test_the_transport_holds_the_ceiling_whoever_sends_the_intent() -> None:
     """`move_joints` keeps the ceiling, and the transport keeps it again: a goal that would peak
     past a tenth of a joint's rated speed, or one longer than a move may take, is not sent."""

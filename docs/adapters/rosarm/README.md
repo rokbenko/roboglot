@@ -292,10 +292,12 @@ How `move_joints` works underneath:
   serves, published to a tenth rounded inward. MotoROS2 publishes no limits, so on the MotoMini
   the description comes from the owner's `robot_state_publisher`. It is never wider than the arm's
   stock description, as the rated speed is never above it, since anything on the ROS graph can
-  publish the latched description: a joint served wider is held to its stock travel, and the
-  manifest's source for the travel names it, as in `held to the arm's stock travel for
-  shoulder_pan_joint, where the description's is wider`. A cell that narrows a joint keeps its
-  own, and a description with nothing of a joint's travel inside the stock one is refused at
+  publish the latched description: a joint served wider is held to its stock travel on that
+  side, and the manifest's source for the travel names it, as in `held to the arm's stock travel
+  for shoulder_pan_joint, on each side where the description's is wider`. A cell that narrows a
+  joint keeps its own, a goal refused at an edge says whose edge it was (`the travel it is held
+  to, -360 to 100: the description gives -400 to 100, and the arm's stock description -360 to
+  360`), and a description with nothing of a joint's travel inside the stock one is refused at
   connect.
 - **A speed ceiling of Roboglot's own:** no joint goes faster than a tenth of its rated velocity,
   18 degrees a second on a UR5e joint rated at 180, at the fastest point of its move and not on

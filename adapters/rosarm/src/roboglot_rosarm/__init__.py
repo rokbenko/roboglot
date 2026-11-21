@@ -143,8 +143,8 @@ def rosarm_manifest(
         extras["joint_range_from"] = "the robot's own description on the bridge"
         if travel_held:
             extras["joint_range_from"] += (
-                f", held to the arm's stock travel for {', '.join(travel_held)}, where the "
-                "description's is wider"
+                f", held to the arm's stock travel for {', '.join(travel_held)}, on each side "
+                "where the description's is wider"
             )
     if speed_deg_s:
         extras["joint_speed_deg_s"] = {joint: round(v, 3) for joint, v in speed_deg_s.items()}

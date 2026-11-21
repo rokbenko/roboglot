@@ -124,12 +124,20 @@ class _Pace:
     more, every time, and there the pace before each gap was the batch's own millisecond, so the
     held messages were looked for closer than half of it, the batch's gaps were counted, and a
     window of a floor against two seconds between batches failed a healthy base's heartbeat.
-    So messages back to back after a gap of a floor or more, or as a stream's first, are a burst
-    and set nothing, and the pace is read between bursts, a burst's last message to the next
-    one's first. Only after a gap that long: a burst's millisecond taken for the pace gives the
-    floor's window and listen, which cover any shorter gap. A run that goes on back to back for
-    a whole floor is a stream faster than `BACK_TO_BACK_S`, not a burst, and is paced by its own
-    gaps, or such a stream would never be judged."""
+    So after a gap of a floor or more, messages back to back, closer than half the pace before
+    the gap and than `BACK_TO_BACK_S`, are a burst and set nothing, and the pace is read between
+    bursts, a burst's last message to the next one's first. Only after a gap that long: a
+    burst's millisecond taken for the pace gives the floor's window and listen, which cover any
+    shorter gap. A pace a stream's own gaps measured is the stream's own rate, so its messages
+    after a pause end the burst at once, as they end a held run; one that goes on back to back
+    for a whole floor is a stream that fast, not a burst.
+
+    A stream's first messages are paced by their own gaps, as any are, even when all of them so
+    far came back to back, so a stream that dies in its first burst is judged as any is. A
+    driver that batches has shown no gap between its batches yet, though, so while every
+    message has come in that first burst the window is held to the slowest pace a stream is
+    taken at (`SLOWEST_PACE_S`), the gap a next batch is waited for at the most; the slower
+    pace between batches is taken once a gap outside the burst has come."""
 
     def __init__(self) -> None:
         self.at: float | None = None
@@ -142,41 +150,62 @@ class _Pace:
         self._burst_at: float | None = None
         """When the burst coming now began, after a gap of a floor or more or as the stream's
         first message, or None while messages come at the stream's own pace."""
+        self._burst_below = BACK_TO_BACK_S
+        """How close together the burst's messages come: than `BACK_TO_BACK_S`, and than half the
+        pace before the gap that began it where the stream's own gaps measured that pace."""
+        self._first_burst = True
+        """Whether every message so far came in the stream's first burst: its own gaps pace it,
+        and its window is held to `SLOWEST_PACE_S` at least until a gap outside it comes."""
 
     def clear(self) -> None:
         self.at, self.pace, self._held, self._held_below = None, None, 0, 0.0
-        self._burst_at = None
+        self._burst_at, self._burst_below, self._first_burst = None, BACK_TO_BACK_S, True
         self._gaps.clear()
 
     def _in_burst(self, at: float, gap: float) -> bool:
         """Whether a message at `at`, `gap` after the one before it, is one of a burst: back to
         back, in a burst that has not yet gone on for a floor."""
         began = self._burst_at
-        return began is not None and gap < BACK_TO_BACK_S and at - began < STALE_FLOOR_S
+        return began is not None and gap < self._burst_below and at - began < STALE_FLOOR_S
 
     def heard(self, at: float) -> None:
         """A message came at `at`."""
         if self.at is None:
             self._burst_at = at  # a stream's first messages can be a batch
-        elif not self._in_burst(at, gap := at - self.at):  # one of a burst sets nothing
-            if self._held and gap < self._held_below:
-                self._held -= 1  # one the gap before held, come with the rest
-            else:
-                pace = self.pace
-                if pace is not None and pace > 0 and gap > 2 * pace:
-                    self._held = math.ceil(gap / pace)
-                    self._held_below = min(pace / 2, BACK_TO_BACK_S)
-                else:
-                    self._held, self._held_below = 0, 0.0
+        elif self._in_burst(at, gap := at - self.at):
+            if self._first_burst:  # all the stream has shown: its gaps pace it, as any gaps do
                 self._gaps.append(gap)
                 self.pace = min(max(self._gaps), SLOWEST_PACE_S)
-                self._burst_at = at if gap >= STALE_FLOOR_S else None
+            # one of a later burst, come with the rest, sets nothing
+        elif self._held and gap < self._held_below:
+            self._held -= 1  # one the gap before held, come with the rest
+        else:
+            pace = self.pace
+            if pace is not None and pace > 0 and gap > 2 * pace:
+                self._held = math.ceil(gap / pace)
+                self._held_below = min(pace / 2, BACK_TO_BACK_S)
+            else:
+                self._held, self._held_below = 0, 0.0
+            self._gaps.append(gap)
+            self.pace = min(max(self._gaps), SLOWEST_PACE_S)
+            if gap >= STALE_FLOOR_S:
+                # a pace the first burst gave is no rate the next burst can be told apart by
+                own = pace if pace is not None and not self._first_burst else None
+                self._burst_at = at
+                self._burst_below = BACK_TO_BACK_S if own is None else min(own / 2, BACK_TO_BACK_S)
+            else:
+                self._burst_at = None
+            self._first_burst = False
         self.at = at
 
     def window(self) -> float | None:
         """How long the stream may bring nothing before it is quiet: five of its pace, a second
-        at least (`STALE_PERIODS`, `STALE_FLOOR_S`), or None while no pace is known."""
-        return None if self.pace is None else max(STALE_FLOOR_S, STALE_PERIODS * self.pace)
+        at least (`STALE_PERIODS`, `STALE_FLOOR_S`), and the slowest pace taken while it has
+        shown only its first burst (`SLOWEST_PACE_S`), or None while no pace is known."""
+        if self.pace is None:
+            return None
+        window = max(STALE_FLOOR_S, STALE_PERIODS * self.pace)
+        return max(window, SLOWEST_PACE_S) if self._first_burst else window
 
 
 def _listen_s(pace: float) -> float:
