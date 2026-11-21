@@ -50,6 +50,7 @@ def _current() -> Any:
 def screen() -> None:
     st.title("Goal")
     job = _current()
+    widgets.others("goal", job)  # every other goal going, so no question is on no screen
     if job is None or not job.running:
         _form()
     if job is not None:
@@ -95,15 +96,22 @@ def _form() -> None:
                 folder = _folder() / ".roboglot-ui" / "uploads"
                 folder.mkdir(parents=True, exist_ok=True)
                 path = folder / Path(uploaded.name).name
-                path.write_bytes(uploaded.getvalue())
-                checked = jobs.run_command(["validate", str(path)], cwd=_folder())
-                if checked.returncode == 0:
-                    st.success(f"{path.name} is a task Roboglot can run")
-                    task = {"glotfile": str(path)}
-                else:
-                    st.error(
-                        (checked.stdout + checked.stderr).strip() or "Roboglot could not read it"
-                    )
+                data = uploaded.getvalue()
+                path.write_bytes(data)
+                # checked off the script thread, once for each file as uploaded, so the Stop
+                # over the screen never waits on the check
+                held = st.session_state.get("_validated")
+                if held is None or held[0] != (str(path), data):
+                    check = jobs.Command(["validate", str(path)], cwd=_folder())
+                    st.session_state["_validated"] = held = ((str(path), data), check)
+                checked = held[1]
+                # Run waits for the answer, whose arrival draws the screen again
+                if not widgets.until(checked.done.is_set, "Checking it"):
+                    if checked.ok:
+                        st.success(f"{path.name} is a task Roboglot can run")
+                        task = {"glotfile": str(path)}
+                    else:
+                        st.error(checked.said or "Roboglot could not read it")
     if st.button("Run", type="primary", disabled=not task, width="stretch"):
         _start(task)
 

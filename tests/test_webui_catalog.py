@@ -137,6 +137,51 @@ def test_the_probe_checks_a_robot_in_a_child_and_answers_in_one_line(tmp_path: P
     }
 
 
+def test_one_body_is_one_key_at_its_backends_default_and_however_its_host_is_written(
+    tmp_path: Path,
+) -> None:
+    """The page's one-job-per-robot key was the spec and the address as typed. A robot
+    registered with no address, which a run connects at its backend's default, and the same
+    body named at that default were two keys, as were one host written `localhost` and
+    `127.0.0.1`, in capitals, or with a trailing slash, so a second goal or chat started on a
+    body a run already drove. Two robots at two addresses keep two keys."""
+    from urllib.parse import urlsplit
+
+    from roboglot.registry import Registry, RobotEntry
+    from roboglot.webui.jobs import Jobs
+    from tests.test_webui_jobs import _fake
+
+    where = str(tmp_path)
+    Registry(tmp_path).add_robot(RobotEntry(name="duck-a", spec="xlerobot:zmq"))
+    default = catalog.connect("xlerobot", "zmq").default
+    host = urlsplit(default).hostname or ""
+    assert default and host, "the backend's own default address"
+    spellings = [
+        ("duck-a", None),
+        ("xlerobot:zmq", None),
+        ("xlerobot:zmq", default),
+        ("xlerobot:zmq", default.replace(host, "localhost")),
+        ("xlerobot:zmq", default.replace(host, "[::1]")),
+        ("xlerobot:zmq", default.upper() + "/"),
+    ]
+    keys = {catalog.robot_identity(r, a, registry_dir=where) for r, a in spellings}
+    assert len(keys) == 1, f"one body, {len(keys)} keys: {sorted(map(str, keys))}"
+    port = urlsplit(default).port
+    others = [default.replace(host, "192.0.2.7"), default.replace(f":{port}", f":{port + 1}")]
+    for address in others:
+        assert catalog.robot_identity("xlerobot:zmq", address, registry_dir=where) not in keys
+    jobs = Jobs(cwd=tmp_path, spawn=_fake(tmp_path, "listening"))
+    (named,) = keys
+    goal = jobs.start("goal", ["run"], robot="duck-a", holds=named)
+    try:
+        spelled = catalog.robot_identity("xlerobot:zmq", spellings[3][1], registry_dir=where)
+        with pytest.raises(RuntimeError, match="busy with goal"):
+            jobs.start("chat", ["drive"], robot="xlerobot:zmq", holds=spelled)
+    finally:
+        goal.end_input()
+        goal.wait(30)
+
+
 def test_a_registered_name_and_its_spec_at_the_same_address_are_one_robot(tmp_path: Path) -> None:
     """The page holds one job per body, whichever way the body is named."""
     from roboglot.registry import Registry, RobotEntry

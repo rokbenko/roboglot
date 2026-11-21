@@ -65,8 +65,9 @@ def robot_identity(
     robot: str | None, address: str | None = None, registry_dir: str | None = None
 ) -> str | None:
     """The body a run would drive, as one key: a registered name and its spec at the same address
-    are one robot, so the page holds them as one job. The spec alone where there is no address,
-    as for a mock."""
+    are one robot, so the page holds them as one job. The address is the one the run connects
+    to, the backend's own default where none is given or stored, written one way (`_place`). The
+    spec alone where there is no address at all, as for a mock."""
     if not robot:
         return None
     spec, where = robot.strip(), (address or "").strip()
@@ -76,7 +77,45 @@ def robot_identity(
         entry = Registry(registry_dir).robots().get(spec)
         if entry is not None:
             spec, where = entry.spec, where or (entry.address or "")
-    return f"{spec.lower()}@{where.lower()}" if where else spec.lower()
+    if not where and ":" in spec:
+        adapter, _, backend = spec.partition(":")
+        where = str(getattr(connect(adapter, backend), "default", None) or "")
+    return f"{spec.lower()}@{_place(where)}" if where else spec.lower()
+
+
+def _place(address: str) -> str:
+    """Where `address` reaches, written one way: an address with a scheme has its host in lower
+    case, `localhost` and every loopback address as `127.0.0.1`, no user name or password and no
+    trailing slash, so one host spelled two ways is one robot. Anything else, a serial port or a
+    path, is folded to lower case alone."""
+    from urllib.parse import urlsplit
+
+    text = address.strip()
+    if "://" not in text:
+        return text.lower()
+    try:
+        parts = urlsplit(text)
+    except ValueError:  # a bracket left open: kept as typed, and the run refuses it itself
+        return text.lower()
+    host = (parts.hostname or "").lower()
+    host = "127.0.0.1" if _loopback(host) else f"[{host}]" if ":" in host else host
+    at = parts.netloc.rpartition("@")[2]
+    port = at.rpartition(":")[2] if ":" in at and not at.endswith("]") else ""
+    query = f"?{parts.query}" if parts.query else ""
+    netloc = f"{host}:{port}" if port else host
+    return f"{parts.scheme}://{netloc}{parts.path.rstrip('/')}{query}".lower()
+
+
+def _loopback(host: str) -> bool:
+    """Whether `host` is this computer on its loopback: `localhost`, or a loopback address."""
+    import ipaddress
+
+    if host == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:  # a name rather than an address, and only `localhost` is known to be here
+        return False
 
 
 def registered(registry_dir: str | None = None) -> list[dict[str, Any]]:

@@ -7,6 +7,9 @@ Imported by the page alone, which `roboglot ui` starts with Streamlit installed.
 from __future__ import annotations
 
 import base64
+import threading
+import uuid
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -17,6 +20,10 @@ from roboglot.webui.options import Option
 from roboglot.webui.state import setup
 
 STOP_KEY = "roboglot-stop"
+
+LOOK_EVERY_S = 1.0
+"""How often a screen looks for a run going anywhere on the page: the floating Stop's own beat,
+which the guide promises within a second of a run starting from any tab."""
 
 CSS = f"""
 <style>
@@ -57,6 +64,9 @@ def forget(name: str) -> None:
 def sync() -> None:
     """Bring this tab's widgets up to the shared setup, before any widget is drawn: another tab,
     a phone say, may have changed it since this one last ran."""
+    # whether the page asked for this drawing itself, as something a screen waited on ended
+    # (`until`), rather than the person: a press's answer stays until the person moves on
+    st.session_state["_page_drew"] = st.session_state.pop("_page_asked", False)
     # Against what this tab saw when it last ran, not against a version number: this tab's own
     # writes change the setup too, and a value it wrote a moment ago must not be pushed back over
     # what the person has typed since, which is the widget's newer value arriving with this run.
@@ -305,19 +315,48 @@ def questions(job: Any, view: dict[str, Any]) -> None:
                 st.rerun()
 
 
-_RENDERED: dict[str, tuple[Any, list[str], int]] = {}
-"""Per job and view: the terminal's own renderer, the lines it has made, the next record to read."""
+def others(kind: str, shown: Any) -> None:
+    """The status line and the question of every other `kind` going, each named. A tab that did
+    not start a run (a refresh, a phone whose session lapsed, a second device) draws the newest
+    one in full, and an older one's question must be on a screen too, or it is taken back
+    unanswered after five minutes. Looked for again as often as the floating Stop looks for a
+    run, so one started from elsewhere is drawn as soon as it goes."""
+
+    @st.fragment(run_every=LOOK_EVERY_S)
+    def watch() -> None:
+        for job in jobs_mod.table().running():
+            if job.kind != kind or job is shown:
+                continue
+            view = job.snapshot()
+            with st.container(border=True):
+                st.caption(f"{kind} `{job.id}`" + (f" on `{job.robot}`" if job.robot else ""))
+                status(view)
+                questions(job, view)
+
+    watch()
 
 
-def lines(job: Any, *, goal: int | None = None) -> list[str]:
-    """The job's records as a terminal narrates them (`log.LineLog`), each read once. A burst of
-    intents is folded into one line as at a terminal, and flushed when the job has ended. The
-    system prompt is left out, as `--no-log-prompt` leaves it out at a terminal: it would push
-    the steps out of view, and it is in the run's transcript and in its terminal below."""
+_RENDERED: dict[tuple[str, str, int | None], tuple[Any, list[str], int]] = {}
+"""Per tab, job and view: the terminal's own renderer, the lines it has made, the next record to
+read. A tab of its own each: two tabs drawing one run at the same moment fed one renderer the
+same records, and the run's steps showed those lines twice."""
+_RENDERED_LOCK = threading.Lock()
+
+
+def lines(job: Any, *, goal: int | None = None, tab: str | None = None) -> list[str]:
+    """The job's records as a terminal narrates them (`log.LineLog`), each read once in each tab,
+    `tab` being this session's where not given. A burst of intents is folded into one line as at
+    a terminal, and flushed when the job has ended. The system prompt is left out, as
+    `--no-log-prompt` leaves it out at a terminal: it would push the steps out of view, and it is
+    in the run's transcript and in its terminal below. A job the table has let go of
+    (`jobs.ENDED_KEPT`) has its lines let go of too."""
     from roboglot.log import LineLog, LogEvent
 
-    cache_key = f"{job.id}:{goal}"
-    renderer, made, index = _RENDERED.get(cache_key, (None, [], 0))
+    if tab is None:
+        tab = str(st.session_state.setdefault("_tab", uuid.uuid4().hex))
+    cache_key = (tab, str(job.id), goal)
+    with _RENDERED_LOCK:
+        renderer, made, index = _RENDERED.get(cache_key, (None, [], 0))
     if renderer is None:
         made = []
         renderer = LineLog(lambda text, _style: made.append(text), prompt=False)
@@ -331,7 +370,10 @@ def lines(job: Any, *, goal: int | None = None) -> list[str]:
         renderer(event)
     if not job.running:
         renderer.flush()
-    _RENDERED[cache_key] = (renderer, made, index)
+    with _RENDERED_LOCK:
+        _RENDERED[cache_key] = (renderer, made, index)
+        for gone in [key for key in _RENDERED if not jobs_mod.kept(key[1])]:
+            del _RENDERED[gone]
     return made
 
 
@@ -379,6 +421,97 @@ def terminal(view: dict[str, Any]) -> None:
             st.code("\n".join(printable_lines(str(line)) for line in said), language=None)
 
 
+# ── what a screen waits on, off its script thread ──
+
+WATCH_EVERY_S = 0.5
+"""How often a fragment looks again at what it waits on, as the Goal and Chat screens look at a
+run."""
+
+
+def until(ended: Callable[[], bool], doing: str, *, noted: str | None = None) -> bool:
+    """Whether there is still something to wait on: False once `ended()`.
+
+    Streamlit runs a tab's script, its fragments and its buttons' callbacks on one thread, and
+    acts on a press only between two of the script's own calls, so nothing a screen waits on
+    may hold that thread: the floating Stop over it would wait too. Meanwhile `doing` is said by
+    a fragment of its own, which looks again every `WATCH_EVERY_S`, and the screen is drawn again
+    once it has ended, noted under `noted` where given (`arrived`)."""
+    if ended():
+        return False
+
+    @st.fragment(run_every=WATCH_EVERY_S)
+    def wait() -> None:
+        if ended():
+            if noted is not None:
+                st.session_state.setdefault("_arrived", set()).add(noted)
+            st.session_state["_page_asked"] = True
+            st.rerun()
+        st.caption(doing)
+
+    wait()
+    return True
+
+
+def arrived(key: str) -> bool:
+    """Whether the screen is drawn this time because what `until` waited on under `key` ended:
+    true once."""
+    seen = st.session_state.get("_arrived")
+    if not seen or key not in seen:
+        return False
+    seen.discard(key)
+    return True
+
+
+def pressed(
+    key: str,
+    start: Sequence[str] | None,
+    doing: str,
+    show: Callable[[Any], None],
+    **kw: Any,
+) -> None:
+    """A command a press starts, `roboglot <start>` (None where nothing was pressed), run off this
+    tab's script thread (`jobs.Command`), and `show(command)` once it has ended, in place. Its
+    answer stays until the person next does anything, as one the press drew did (`sync`)."""
+    if start is not None:
+        st.session_state[key] = {"command": jobs_mod.Command(start, **kw), "shown": False}
+    held = st.session_state.get(key)
+    if held is None:
+        return
+    command = held["command"]
+    if until(command.done.is_set, doing):
+        return
+    if held["shown"] and not st.session_state.get("_page_drew"):
+        del st.session_state[key]  # drawn already, and the person has moved on since
+        return
+    held["shown"] = True
+    show(command)
+
+
+def reread(key: str, argv: Sequence[str], doing: str, **kw: Any) -> Any:
+    """`roboglot <argv>` asked again each time the screen is drawn, as the screen asked it
+    before, off this tab's script thread: the newest asking that has ended, or None before the
+    first has. A screen drawn because one ended asks nothing again, and draws that one."""
+    held = st.session_state.get(key)
+    if held is None or held["command"].argv != list(argv):
+        held = {"command": jobs_mod.Command(argv, **kw), "last": None}
+    elif held["command"].done.is_set() and not arrived(key):
+        held = {"command": jobs_mod.Command(argv, **kw), "last": held["command"]}
+    st.session_state[key] = held
+    if until(held["command"].done.is_set, doing, noted=key):
+        return held["last"]
+    return held["command"]
+
+
+def told(done: str) -> Callable[[Any], None]:
+    """What a command a press started printed, in a box that says whether it went well, or
+    `done` where it printed nothing."""
+
+    def show(command: Any) -> None:
+        (st.success if command.ok else st.error)(command.said or done)
+
+    return show
+
+
 # ── the way here from a phone ──
 
 
@@ -414,7 +547,7 @@ def floating_stop() -> None:
     anything else is drawn again. In a run the first Stop is the kill switch's first press and
     Quit at once its second; in a chat every Stop brakes, and the session goes on."""
 
-    @st.fragment(run_every=1.0)
+    @st.fragment(run_every=LOOK_EVERY_S)
     def stop_button() -> None:
         moving = [job for job in jobs_mod.table().running() if job.kind in ("goal", "chat")]
         if not moving:

@@ -28,6 +28,14 @@ def probe(request: dict[str, Any]) -> dict[str, Any]:
     try:
         if request.get("registered"):
             entry = Registry(request.get("registry_dir")).robots()[str(request["registered"])]
+            # an address or cameras set on the page win over the stored ones, as they do for
+            # the run (`RobotEntry.adapter_kwargs`), so the check opens what the run will open
+            kw = entry.adapter_kwargs(
+                address=request.get("address") or None,
+                camera_url=request.get("camera_url") or None,
+            )
+            update = {"address": kw["address"], "camera_url": list(kw["camera_url"]) or None}
+            entry = entry.model_copy(update=update)
         else:
             token_env = request.get("token_env")
             entry = RobotEntry(

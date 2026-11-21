@@ -148,6 +148,34 @@ def test_a_child_deaf_to_stop_and_input_is_killed_and_said_to_be(tmp_path: Path)
     assert any("may not have been stopped or folded" in n for n in job.notices)
 
 
+def test_a_run_whose_process_dies_without_its_end_drops_its_questions_and_says_so(
+    tmp_path: Path,
+) -> None:
+    """A run killed outright (`taskkill /F`, `kill -9`, the OOM killer) or crashed below Python
+    sends no `end` line. The page kept its last status and its question, whose Yes and No then
+    sent nothing, and said nothing at all: only a run the page had killed itself was said to
+    have perhaps not been stopped or folded. The stand-in is killed here as the system would,
+    with a status and a question waiting, and it is a chat's line too that is left unanswered."""
+    jobs = Jobs(cwd=tmp_path, spawn=_fake(tmp_path, "listening"))
+    run = jobs.start("goal", ["run", "hello-world"], robot="duck")
+    chat = jobs.start("chat", ["drive"], robot="arm")
+    _until(lambda: bool(run.snapshot()["asks"]) and bool(chat.snapshot()["asks"]))
+    status = {"ev": "status", "step": "step 4", "text": "move_joints(shoulder_pan=40)"}
+    run.take(json.dumps(status) + "\n")
+    assert run.snapshot()["status"] == status
+    for job in (run, chat):
+        job.proc.kill()
+        assert job.wait(30)
+        view = job.snapshot()
+        code = view["returncode"]
+        assert view["end"] is None and code not in (None, 0), view
+        assert view["asks"] == [] and view["status"] is None, view
+        assert view["notices"] == [
+            f"the run's process ended with exit code {code} before the run ended in order: "
+            "the robot may not have been stopped or folded"
+        ]
+
+
 def test_a_child_that_ends_on_its_input_is_not_killed(tmp_path: Path) -> None:
     jobs = Jobs(cwd=tmp_path, spawn=_fake(tmp_path, "listening"))
     job = jobs.start("goal", ["run", "hello-world"])
@@ -184,6 +212,36 @@ def test_a_chat_nobody_has_looked_at_is_ended_in_order(tmp_path: Path) -> None:
     goal.wait(30)
 
 
+def test_a_check_that_never_answers_is_ended_by_the_table_at_its_deadline(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A check holds its robot while it runs, and only Setup's own fragment ended a slow one,
+    in the tab that started it, with Setup open, by the wall clock. A check started from the
+    Robots screen, or from a tab that had moved on, held the robot until the page restarted:
+    every Run on it was refused as busy. The table ends a check itself now, on its own clock,
+    which this test moves. The stand-in hears neither its input nor a stop, as a hung close or
+    a blocked port open does not."""
+    monkeypatch.setattr(jobs_mod, "PROBE_END_GRACE_S", 0.0)
+    now = [1000.0]
+    jobs = Jobs(cwd=tmp_path, spawn=_fake(tmp_path, "deaf"), clock=lambda: now[0])
+    check = jobs.start("probe", ["{}"], robot="arm-01", front=False)
+    try:  # the deadline is the table's clock alone: nothing waits for the stand-in to have spoken
+        now[0] += jobs_mod.PROBE_WAIT_S - 1
+        assert jobs.end_overdue() == [] and check.running
+        with pytest.raises(RuntimeError, match="arm-01 is busy with probe"):
+            jobs.start("goal", ["run", "x"], robot="arm-01")
+        now[0] += 1
+        assert jobs.end_overdue() == [check]
+        assert not check.running and check.overdue
+        assert jobs.end_overdue() == [], "ended once"
+        goal = jobs.start("goal", ["run", "x"], robot="arm-01")
+        goal.proc.kill()
+        assert goal.wait(30)
+    finally:
+        check.proc.kill()
+        check.wait(30)
+
+
 def test_a_child_speaking_another_protocol_is_said_to(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -202,6 +260,49 @@ def test_a_line_the_page_cannot_read_is_kept_as_text_and_the_reader_goes_on() ->
     job.take(json.dumps({"ev": "status", "text": "observing"}) + "\n")
     assert job.status == {"ev": "status", "text": "observing"}
     assert job.stderr[-1] == '{"ev": "asked"}'
+
+
+def test_an_ended_jobs_pipes_are_closed_and_the_table_lets_old_ones_go(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The table kept every job for the life of the page, with its records and its rendered
+    lines, and closed no ended child's pipes, so a page left up for some dozens of runs and
+    checks ran out of file descriptors and started nothing more. An ended job's pipes are
+    closed once its readers end, here with the child ending by itself on a Stop, and the table
+    keeps the newest few ended jobs of each kind, the bound set lower here to keep it short."""
+    monkeypatch.setattr(jobs_mod, "ENDED_KEPT", 2)
+    jobs = Jobs(cwd=tmp_path, spawn=_fake(tmp_path, "obedient"))
+    ended = []
+    for n in range(4):
+        job = jobs.start("goal", ["run", str(n)], robot=f"duck-{n}")
+        assert job.stop()
+        assert job.wait(30)
+        pipes = (job.proc.stdin, job.proc.stdout, job.proc.stderr)
+        assert all(pipe.closed for pipe in pipes), [pipe.closed for pipe in pipes]
+        ended.append(job)
+    going = jobs.start("chat", ["drive"], robot="arm")
+    try:
+        kept = jobs.all()
+        assert [j.id for j in kept if j.kind == "goal"] == [j.id for j in ended[-2:]], kept
+        assert going in kept and jobs.get(ended[0].id) is None
+    finally:
+        going.quit()
+        going.wait(30)
+
+
+def test_a_run_that_cannot_start_is_refused_in_the_words_a_screen_shows(tmp_path: Path) -> None:
+    """A child that could not be started, as with no file descriptor left, raised `OSError`
+    out of the table, and the screens catch `RuntimeError` alone, so the page drew a traceback
+    in place of a refusal. It is a refusal now, as a busy robot's is, and holds nothing."""
+
+    def spawn(*_args: Any, **_kw: Any) -> Any:
+        raise OSError(24, "Too many open files")
+
+    jobs = Jobs(cwd=tmp_path, spawn=spawn)
+    for _ in range(2):  # and the robot is not left held as starting
+        with pytest.raises(RuntimeError, match=r"could not start.*Too many open files"):
+            jobs.start("goal", ["run", "x"], robot="arm")
+    assert jobs.all() == [] and jobs.busy("arm") is None
 
 
 def test_the_child_gets_the_page_environment_with_utf8_no_colour_and_the_session_keys(

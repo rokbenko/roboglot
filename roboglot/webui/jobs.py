@@ -47,6 +47,12 @@ EVENTS_KEPT = 5000
 STDERR_KEPT = 400
 """The newest lines of a child's terminal output a job keeps."""
 
+ENDED_KEPT = 10
+"""The newest ended jobs of each kind the table keeps, with their records, for the screens: more
+than any screen draws (Goal and Chat the newest, Policies the newest three endpoints started),
+so a tab that started one of the last few still finds it. Older ones are let go, with their
+lines, and their run directories keep their records whole."""
+
 STOP_GRACE_S = 60.0
 """How long `shutdown` waits on a stopped run before it ends its input. A fold on an arm takes
 seconds and a teardown a few more; a run still going a minute after its Stop is a run that is not
@@ -57,6 +63,14 @@ END_GRACE_S = 15.0
 
 UNWATCHED_CHAT_S = 15 * 60.0
 """A chat nobody has looked at for this long is ended: the robot stopped, folded, let go of."""
+
+PROBE_WAIT_S = 60.0
+"""How long a check may take before the page lets it go. The table ends it itself, on its own
+clock, whichever tab started it and whether or not one is watching: a check holds its robot."""
+
+PROBE_END_GRACE_S = 2.0
+"""How long a check past its deadline is given before it is killed, as Setup's check gave it. A
+check reads no input, so the end of its input never ends it, and this is all it gets."""
 
 BREAKAWAY = 0x01000000
 """CREATE_BREAKAWAY_FROM_JOB, which keeps a child alive when a job object the page was started in
@@ -138,6 +152,12 @@ class Job:
     readers: list[threading.Thread] = field(default_factory=list)
     sent: list[str] = field(default_factory=list)
     """A chat's lines, in the order sent: line n is drive's command n."""
+    deadline: float | None = None
+    """When the table ends this job, on its own clock: a check's, `PROBE_WAIT_S` after it began."""
+    overdue: bool = False
+    """The table has ended it at its deadline."""
+    stopping: bool = False
+    """A screen has asked for it to be shut down (`shutdown_soon`)."""
 
     # ── what the child says ──
 
@@ -193,6 +213,26 @@ class Job:
         line = {**line, "i": self.seen}
         self.seen += 1
         self.events.append(line)
+
+    def output_ended(self) -> None:
+        """Every line the child sent has been read. A run or a chat that sent no `end` did not
+        end in order: it was killed outright (`taskkill /F`, `kill -9`, the OOM killer) or it
+        crashed below Python, and left the robot as it was then. Its status and its questions
+        are not live any more, and the page says what it says of a run it killed itself."""
+        code = self.proc.wait()  # the end of its output comes as it exits
+        self.end_input()  # and nothing reads its input any more: no pipe is kept for it
+        if self.kind not in ("goal", "chat"):
+            return
+        with self.lock:
+            if self.end is not None:
+                return
+            self.status = None
+            self.asks.clear()
+            if not self.killed:  # the page's own kill has said so already
+                self.notices.append(
+                    f"the run's process ended with exit code {code} before the run ended in "
+                    "order: the robot may not have been stopped or folded"
+                )
 
     def since(self, index: int) -> list[dict[str, Any]]:
         """The records kept from `index` on, oldest first. A page that fell behind further than
@@ -315,6 +355,16 @@ class Job:
             self.proc.kill()
         self.wait(10)
 
+    def shutdown_soon(self, **kw: float) -> None:
+        """`shutdown` on a thread of its own, once, for a screen: a screen waiting on it would
+        hold back the floating Stop over it for as long as the shutdown takes (`Command`)."""
+        with self.lock:
+            if self.stopping:
+                return
+            self.stopping = True
+        name = f"{self.id}-shutdown"
+        threading.Thread(target=self.shutdown, kwargs=kw, daemon=True, name=name).start()
+
 
 class Jobs:
     """Every job this page process started, for every tab, until the process ends."""
@@ -382,7 +432,12 @@ class Jobs:
             argv = [self.python, "-P", "-m", module, *roboglot_args]
             if front:
                 argv += ["--front", "jsonl"]
-            proc = self._spawn(argv, cwd=self.cwd, env=_child_environment(env))
+            try:
+                proc = self._spawn(argv, cwd=self.cwd, env=_child_environment(env))
+            except OSError as e:
+                # no descriptor left, or no Python where the page expected one: said on the
+                # screen as a busy robot is, where it was a traceback
+                raise RuntimeError(f"the {kind} could not start: {e}") from e
             job = Job(
                 id=f"{kind}-{next(self._ids)}",
                 kind=kind,
@@ -390,6 +445,7 @@ class Jobs:
                 argv=argv,
                 proc=proc,
                 holds=key,
+                deadline=self._clock() + PROBE_WAIT_S if kind == "probe" else None,
             )
             job.readers = [
                 threading.Thread(target=_pump_out, args=(job,), daemon=True, name=f"{job.id}-out"),
@@ -399,11 +455,46 @@ class Jobs:
                 reader.start()
             with self._lock:
                 self._jobs[job.id] = job
+                self._let_go()
         finally:
             if key is not None:
                 with self._lock:
                     self._starting.discard(key)
+        if job.deadline is not None:
+            name = f"{job.id}-deadline"
+            threading.Thread(target=self._end_when_due, args=(job,), daemon=True, name=name).start()
         return job
+
+    def _let_go(self) -> None:
+        """Forget the oldest ended jobs of each kind past `ENDED_KEPT`. Under the table's lock."""
+        ended: dict[str, list[str]] = {}
+        for job_id, job in self._jobs.items():  # in the order they were started
+            if not job.running:
+                ended.setdefault(job.kind, []).append(job_id)
+        for ids in ended.values():
+            for job_id in ids[: max(0, len(ids) - ENDED_KEPT)]:
+                del self._jobs[job_id]
+
+    def _end_when_due(self, job: Job) -> None:
+        """Wait on `job` until it ends or its deadline passes, then end it (`end_overdue`)."""
+        while job.deadline is not None and not job.wait(max(0.0, job.deadline - self._clock())):
+            self.end_overdue()
+
+    def end_overdue(self) -> list[Job]:
+        """End each job past its deadline on the table's own clock, and return them. Only a
+        check has one: a check whose close waits on a peer, or whose port open blocks, would
+        otherwise hold its robot, refusing every run on it, until the page restarted."""
+        now = self._clock()
+        due = []
+        for job in self.running():
+            with job.lock:
+                if job.deadline is None or now < job.deadline or job.overdue:
+                    continue
+                job.overdue = True
+            due.append(job)
+        for job in due:
+            job.shutdown(stop_grace_s=0, end_grace_s=PROBE_END_GRACE_S)
+        return due
 
     def get(self, job_id: str) -> Job | None:
         with self._lock:
@@ -452,6 +543,8 @@ def _pump_out(job: Job) -> None:
         return
     for raw in stdout:
         job.take(raw.decode("utf-8", "replace") if isinstance(raw, bytes) else raw)
+    stdout.close()  # read to its end: a page left up would otherwise run out of descriptors
+    job.output_ended()
 
 
 def _pump_err(job: Job) -> None:
@@ -461,6 +554,7 @@ def _pump_err(job: Job) -> None:
     for raw in stderr:
         text = raw.decode("utf-8", "replace") if isinstance(raw, bytes) else raw
         job.stderr.append(text.rstrip("\r\n"))
+    stderr.close()
 
 
 _TABLE: Jobs | None = None
@@ -477,6 +571,12 @@ def table(cwd: Path | str | None = None) -> Jobs:
             atexit.register(_TABLE.stop_all)
             threading.Thread(target=_janitor, args=(_TABLE,), daemon=True, name="jobs").start()
         return _TABLE
+
+
+def kept(job_id: str) -> bool:
+    """Whether the page's table still keeps `job_id`, which it lets go of once it is one of the
+    older ended ones (`ENDED_KEPT`), or there is no table yet to say."""
+    return _TABLE is None or _TABLE.get(job_id) is not None
 
 
 def _janitor(jobs: Jobs, every_s: float = 30.0) -> None:
@@ -510,3 +610,62 @@ def run_command(
         timeout=timeout_s,
         check=False,
     )
+
+
+class Command:
+    """`run_command` on a worker thread of its own, for a screen that needs a command's answer.
+
+    Streamlit runs a tab's script, its fragments and its buttons' callbacks on one thread, and
+    acts on a press only between two of the script's own calls, so a screen waiting there on a
+    command held back the floating Stop over it until the command had ended, up to its timeout.
+    A screen starts one of these and draws its answer once `done` is set. The working folder and
+    the environment are the ones of the moment it was asked for, not of when its thread runs.
+    `then`, where given, runs once the command has ended, before `done` is set."""
+
+    def __init__(
+        self,
+        roboglot_args: Sequence[str],
+        *,
+        then: Callable[[], None] | None = None,
+        **kw: Any,
+    ) -> None:
+        self.argv = list(roboglot_args)
+        self.result: subprocess.CompletedProcess[str] | None = None
+        self.error: str | None = None
+        """What stopped it, where it gave no answer: its timeout ran out, or it could not start."""
+        self.ended_at: float | None = None
+        """When it ended, by the monotonic clock."""
+        self.done = threading.Event()
+        kw.setdefault("cwd", Path.cwd())
+        kw["env"] = _child_environment(kw.get("env"))
+        thread = threading.Thread(target=self._run, args=(kw, then), daemon=True, name="command")
+        thread.start()
+
+    def _run(self, kw: dict[str, Any], then: Callable[[], None] | None) -> None:
+        try:
+            try:
+                self.result = run_command(self.argv, **kw)
+            except subprocess.TimeoutExpired as e:
+                self.error = f"roboglot {self.argv[0]} did not end within {e.timeout:g} s"
+            except OSError as e:
+                self.error = f"roboglot {self.argv[0]} could not start: {e}"
+            if then is not None:
+                then()
+        finally:
+            self.ended_at = time.monotonic()
+            self.done.set()
+
+    @property
+    def ok(self) -> bool:
+        return self.result is not None and self.result.returncode == 0
+
+    @property
+    def stdout(self) -> str:
+        return self.result.stdout if self.result is not None else ""
+
+    @property
+    def said(self) -> str:
+        """Everything it printed, or what stopped it."""
+        if self.result is None:
+            return self.error or ""
+        return (self.result.stdout + self.result.stderr).strip()
