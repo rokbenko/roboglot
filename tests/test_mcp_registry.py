@@ -108,6 +108,69 @@ def test_a_team_task_file_is_still_refused_over_mcp(tmp_path: Path) -> None:
         team_from_flags(glotfile="team-hello", registry_dir=str(tmp_path))
 
 
+@pytest.mark.parametrize("how", ["nobody", "--yes", "--robot", "a mock"])
+def test_a_served_task_files_own_robot_needs_a_yes_nobody_over_mcp_can_give(
+    tmp_path: Path, how: str
+) -> None:
+    """`serve-mcp --glotfile` took the file's `robots:` line as the robot to serve, so a shared
+    file chose `open_duck:bridge` at its default address and the server connected it at its
+    start, with nobody asked. Over MCP nobody can be asked, so it is refused unless `--yes` gives
+    the yes or `--robot` names the robot on purpose; a file naming a mock is served as it always
+    was. Nothing here connects: the plan builds the bodies and its start would connect them."""
+    from tests.test_cli import _shared_lookout
+
+    glot = _shared_lookout(tmp_path, "open_duck:mock" if how == "a mock" else "open_duck:bridge")
+    kwargs: dict[str, Any] = {"glotfile": str(glot), "registry_dir": str(tmp_path)}
+    if how == "--yes":
+        kwargs["yes"] = True
+    elif how == "--robot":
+        kwargs["robot"] = "open_duck:bridge"
+    if how == "nobody":
+        with pytest.raises(SystemExit) as refused:
+            team_from_flags(**kwargs)
+        said = str(refused.value.code)
+        assert said == (
+            "the task file open-duck-lookout names open_duck:bridge at tcp://open-duck.local:9871,"
+            " which it may connect only on a person's yes, and there is nobody here to ask: name "
+            "it on purpose: --robot open_duck:bridge, or the name it is registered under, or pass "
+            "--yes"
+        ), said
+        return
+    plan = team_from_flags(**kwargs)
+    ((name, adapter),) = plan.adapters.items()
+    assert plan.specs[name].key == ("open_duck:mock" if how == "a mock" else "open_duck:bridge")
+    if how != "a mock":
+        assert adapter.transport.address == "tcp://open-duck.local:9871", "built, not connected"
+
+
+def test_serve_mcp_hands_its_yes_to_the_task_files_own_robot(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The command's `--yes` reaches the plan, and without it the command is refused in one
+    line before any server is built."""
+    from types import SimpleNamespace
+
+    from typer.testing import CliRunner
+
+    from roboglot.cli import app
+    from tests.test_cli import _shared_lookout
+
+    built: list[list[str]] = []
+
+    def build_team_server(adapters: Any, **_kwargs: Any) -> Any:
+        built.append(list(adapters))
+        return SimpleNamespace(run=lambda **_kw: None), None
+
+    monkeypatch.setattr("roboglot.mcp_server.build_team_server", build_team_server)
+    glot = str(_shared_lookout(tmp_path, "open_duck:bridge"))
+    args = ["serve-mcp", "--glotfile", glot, "--no-memory", "--registry-dir", str(tmp_path)]
+    refused = CliRunner().invoke(app, args)
+    assert refused.exit_code == 1 and built == [], refused.output
+    assert "there is nobody here to ask" in " ".join(refused.output.split()), refused.output
+    served = CliRunner().invoke(app, [*args, "--yes"])
+    assert served.exit_code == 0 and len(built) == 1, served.output
+
+
 def test_two_cameras_on_a_one_camera_body_are_refused_before_the_server_starts(
     tmp_path: Path,
 ) -> None:

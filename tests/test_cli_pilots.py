@@ -275,6 +275,79 @@ def test_a_robot_given_for_no_member_is_refused_before_anything_connects(
     assert not (tmp_path / "runs").exists(), "nothing was written"
 
 
+@pytest.mark.parametrize(
+    ("how", "about", "runs"),
+    [
+        ("a pipe", "", False),
+        ("a console, no", "duck and arm", False),
+        ("a console, yes", "duck and arm", True),
+        ("a console, --robots for duck, yes", "arm", True),
+        ("--yes", "", True),
+    ],
+)
+def test_one_question_names_every_member_a_task_file_alone_gives_a_robot_that_is_no_mock(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, how: str, about: str, runs: bool
+) -> None:
+    """A team file's `robots:` mapping named a backend per member, and a bare run connected every
+    one of them on the file's word. Now one question, before any member connects, lists each
+    member the file alone gave a robot that is no mock, with its backend and where it connects;
+    `--robots` names its members on purpose, `--yes` is the yes, a mock is the file's to name, and
+    with nobody to ask the team is refused. The bodies are mocks built in place of the backends
+    asked for, and no run directory means nothing connected."""
+    from roboglot import cli as cli_mod
+    from roboglot.adapters import factory
+
+    built: list[str] = []
+    build = factory.make_adapter
+
+    def mock_of(spec: Any, **_kwargs: Any) -> Any:
+        built.append(spec.key)
+        return build(factory.RobotSpec(spec.adapter, "mock", spec.name))
+
+    monkeypatch.setattr("roboglot.team.pilots.make_adapter", mock_of)
+    put: list[str] = []
+
+    def person(_detail: str, question: str) -> bool:
+        put.append(question)
+        return how.endswith("yes")
+
+    monkeypatch.setattr(cli_mod, "_asked_on_purpose", person)
+    # a console until the question is answered, and the team after it as on a pipe
+    monkeypatch.setattr(cli_mod, "_can_prompt", lambda: how.startswith("a console") and not put)
+    bundled = Path(__file__).resolve().parents[1] / "tasks" / "team-hello.glot"
+    text = bundled.read_text(encoding="utf-8")
+    mapping = "  duck: microduck:mock\n  arm: lerobot:mock\n"
+    assert mapping in text
+    task = tmp_path / "relay.glot"
+    task.write_text(
+        text.replace(mapping, "  duck: open_duck:bridge\n  arm: toddlerbot:bridge\n"), "utf-8"
+    )
+    args = ["run", str(task), *_run_args(tmp_path)]
+    if how == "--yes":
+        args.append("--yes")
+    elif "--robots" in how:
+        args += ["--robots", "duck=open_duck:mock"]
+    result = runner.invoke(app, args)
+    said = " ".join(result.output.split())
+    where = {
+        "duck": "duck (open_duck:bridge at tcp://open-duck.local:9871)",
+        "arm": "arm (toddlerbot:bridge at tcp://toddlerbot.local:9873)",
+    }
+    asked = [where[name] for name in about.split(" and ")] if about else []
+    assert put == ([f"Connect {' and '.join(asked)}?"] if asked else []), said
+    assert (result.exit_code == 0) is runs, said
+    assert (tmp_path / "runs").exists() is runs, "a run directory, so something connected"
+    if runs:
+        duck = "open_duck:mock" if "--robots" in how else "open_duck:bridge"
+        assert sorted(built) == sorted([duck, "toddlerbot:bridge"]), built
+        return
+    assert (
+        "name them on purpose: --robots duck=open_duck:bridge,arm=toddlerbot:bridge, or a stored "
+        "team with --team NAME, or pass --yes" in said
+    ), said
+    assert "Traceback" not in result.output
+
+
 def test_a_gated_verb_needs_yes(tmp_path: Path) -> None:
     glot = tmp_path / "gated.glot"
     glot.write_text(
@@ -604,6 +677,108 @@ async def test_an_answer_typed_too_soon_after_a_question_is_passed_by_and_the_qu
     assert result.outcome == "success", result.reason
     second = puts[1].split()[3]
     assert _prompts(_rows(result.run_dir, second)) == [("acknowledge", True)]
+
+
+@pytest.mark.parametrize(("meant", "agreed"), [("y", True), ("n", False)])
+async def test_a_task_files_robot_is_asked_through_a_switch_of_its_own_and_an_early_yes_passes(
+    monkeypatch: pytest.MonkeyPatch, meant: str, agreed: bool
+) -> None:
+    """The question about a robot only a task file named is put before any run's switch exists,
+    and is read through the kill switch's reader of the console like every other, not an
+    `input()` of its own: a switch is installed for it and taken down after it, so the run's own
+    switch, or drive's keyboard, has the console to itself. It keeps the rule the team's
+    questions keep: a `y` that comes within `TYPED_AHEAD_S` of the question, one typed while the
+    command was starting, is passed by, said once, and the question is put again; the answer
+    after that decides. The real `KillSwitch` and key thread over the console stand-in, and a
+    clock the test holds, so the early answer is early however slow the machine is."""
+    import asyncio
+    import threading
+
+    from roboglot import cli as cli_mod
+    from roboglot.cli import ANSWER_TOO_SOON
+    from roboglot.safety import TYPED_AHEAD_S, KillSwitch
+    from tests.support import until
+
+    console = _Console()
+    installed: list[KillSwitch] = []
+
+    def at_the_console(self: KillSwitch, *, keys: bool = True) -> None:
+        # what `install` sets up at a console, over the stand-in
+        self._loop = asyncio.get_running_loop()
+        self._keys = console  # type: ignore[assignment]
+        self._thread = threading.Thread(target=self._watch_keys, name="test-keys", daemon=True)
+        self._thread.start()
+        installed.append(self)
+
+    monkeypatch.setattr(KillSwitch, "install", at_the_console)
+    monkeypatch.setattr(cli_mod, "_SWITCH", None)
+    monkeypatch.setattr("roboglot.safety.in_the_background", lambda _stream: False)
+    puts: list[str] = []
+    ask = cli_mod._ask
+
+    def spied(question: str) -> Any:
+        puts.append(question)
+        return ask(question)
+
+    monkeypatch.setattr(cli_mod, "_ask", spied)
+    said: list[str] = []
+    printed = cli_mod.ui.err_console.print
+
+    def heard(*args: Any, **kwargs: Any) -> None:
+        said.append(" ".join(str(arg) for arg in args))
+        printed(*args, **kwargs)
+
+    monkeypatch.setattr(cli_mod.ui.err_console, "print", heard)
+    shown: list[str] = []
+    reason = cli_mod._reason
+
+    def above(why: str) -> Any:
+        shown.append(why)
+        return reason(why)
+
+    monkeypatch.setattr(cli_mod, "_reason", above)
+    # read as each question is put and as it is answered: the first answer at once, the
+    # second a whole `TYPED_AHEAD_S` after its question
+    ticks = [0.0, 0.0, 10.0, 10.0 + TYPED_AHEAD_S]
+    over = threading.Event()
+
+    def put_up(n: int) -> bool:
+        return len(puts) == n and bool(installed) and installed[0]._line_wanted.is_set()
+
+    def typed_when(n: int) -> None:
+        until(lambda: over.is_set() or put_up(n), 60, what=f"question {n}")
+
+    def person() -> None:
+        try:
+            typed_when(1)
+            console.keys.put("y")  # the moment it is put
+            console.keys.put("\r")
+            typed_when(2)
+            if not over.is_set():  # put again, as it should be
+                console.keys.put(meant)
+                console.keys.put("\r")
+        except BaseException:
+            console.close()  # no key is read after this, which ends the question with a no
+            raise
+
+    typist = threading.Thread(target=person, name="test-person", daemon=True)
+    typist.start()
+    try:
+        answer = cli_mod._asked_on_purpose(
+            "the task file shared names this robot", "Connect it?", clock=lambda: ticks.pop(0)
+        )
+    finally:
+        over.set()
+        typist.join(timeout=60)
+    assert answer is agreed
+    assert puts == ["Connect it?", "Connect it?"], puts
+    assert sum(ANSWER_TOO_SOON in line for line in said) == 1, said
+    assert shown == ["the task file shared names this robot"], "said once, above the question"
+    assert cli_mod._SWITCH is None, "the switch put in for the question is still reading"
+    (switch,) = installed
+    assert switch._thread is not None
+    switch._thread.join(timeout=60)
+    assert not switch._thread.is_alive(), "its key thread reads on, beside whatever comes next"
 
 
 ASKED_THEN_STOPPED = """

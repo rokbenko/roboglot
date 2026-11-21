@@ -43,6 +43,41 @@ if TYPE_CHECKING:
     from roboglot.host import HostClient
 
 
+class _Found(dict[str, str]):
+    """`_installed`'s answer: name to module, and beside it every claim it left out."""
+
+    left_out: dict[str, list[str]]
+    """A name Roboglot publishes, to each other distribution that declared it, as
+    `name version`, which was not taken (`left_out_line`)."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.left_out = {}
+
+
+def _normalised(distribution: str) -> str:
+    """A distribution's name as PEP 503 compares them: `roboglot_open_duck` is
+    `roboglot-open-duck`."""
+    return re.sub(r"[-_.]+", "-", distribution).lower()
+
+
+def _owners(name: str) -> tuple[str, ...]:
+    """The distributions a name Roboglot publishes may come from: its own package,
+    `roboglot-<name>`, and the core."""
+    return (_normalised(f"roboglot-{name}"), "roboglot")
+
+
+def _claimant(ep: Any) -> tuple[str | None, str]:
+    """Who declared `ep`: its distribution's name, normalised, or None where it has none, and
+    how to name it to a person, `name version`."""
+    dist = getattr(ep, "dist", None)
+    named = getattr(dist, "name", None) if dist is not None else None
+    if not isinstance(named, str) or not named:
+        return None, f"an entry point of no distribution, to {ep.value}"
+    version = getattr(dist, "version", None)
+    return _normalised(named), f"{named} {version}" if isinstance(version, str) else named
+
+
 @lru_cache(maxsize=1)
 def _installed() -> dict[str, str]:
     """Every adapter that can be built here, name to the module that builds it.
@@ -54,10 +89,23 @@ def _installed() -> dict[str, str]:
     virtue of being here at all, and asking the metadata about it would answer only whether
     somebody had reinstalled since the entry points were declared.
 
+    A name Roboglot publishes is taken only from its own package (`_owners`), as Roboglot's own
+    boards are never a plugin's. Any distribution may declare an entry point under any name, and
+    the last one iterated used to keep it, silently: a fork of the arm's package installed beside
+    it replaced the official module, and one without `REST_POSE_BACKENDS` dropped the refusal of
+    a real arm with no rest pose (ADR-0058). Every other claim is left out and kept, by name,
+    for whatever lists the adapters or refuses one as missing to say (`left_out_line`). A name
+    Roboglot does not publish is a third party's, from whichever distribution declares it.
+
     Cached: `entry_points()` walks the whole environment, and this is on the path of every
     `doctor`. Nothing installs an adapter mid-process."""
-    found: dict[str, str] = {}
+    found = _Found()
     for ep in importlib.metadata.entry_points(group=ENTRY_POINT_GROUP):
+        if ep.name in BY_NAME:
+            dist, said = _claimant(ep)
+            if dist not in _owners(ep.name):
+                found.left_out.setdefault(ep.name, []).append(said)
+                continue
         # an editable install keeps the metadata it was built with, so a module that has been
         # moved or removed since is still announced here. Believing that turns a missing
         # adapter into an ImportError from somewhere far away.
@@ -71,6 +119,27 @@ def _installed() -> dict[str, str]:
         if importlib.util.find_spec(module) is not None:
             found[name] = module
     return found
+
+
+def left_out() -> dict[str, list[str]]:
+    """Each name Roboglot publishes that another distribution declared too, to those
+    distributions, `name version`, none of which was taken (`_installed`). Empty on a machine
+    with one claimant per name."""
+    return {name: list(claims) for name, claims in getattr(_installed(), "left_out", {}).items()}
+
+
+def left_out_line(name: str) -> str | None:
+    """The sentence that names what was left out under `name`, or None where nothing was: said
+    wherever the adapters are listed and where a command refuses one as missing."""
+    claims = left_out().get(name)
+    if not claims:
+        return None
+    them = claims[0] if len(claims) == 1 else f"{', '.join(claims[:-1])} and {claims[-1]}"
+    return (
+        f"{them} also {'declares' if len(claims) == 1 else 'declare'} the {name} adapter, which "
+        f"Roboglot takes only from its own package, roboglot-{name.replace('_', '-')}, so "
+        f"{'it was' if len(claims) == 1 else 'they were'} left out"
+    )
 
 
 def adapter_names() -> tuple[str, ...]:
@@ -296,7 +365,10 @@ def _module(adapter: str) -> Any:
     where = _installed().get(adapter)
     if where is None:
         if (row := BY_NAME.get(adapter)) is not None:
-            raise AdapterNotInstalled(adapter, row.extra or f"roboglot[{adapter}]")
+            # and another distribution's claim to the name, which is not this one, said beside it
+            raise AdapterNotInstalled(
+                adapter, row.extra or f"roboglot[{adapter}]", also=left_out_line(adapter)
+            )
         known = ", ".join(adapter_names())
         raise AdapterError(f"unknown adapter {adapter!r}; installed here: {known}")
     module = importlib.import_module(where)
@@ -649,6 +721,11 @@ def list_adapters() -> list[dict[str, Any]]:
                 "robot_types": list(row.robot_types),
             }
         )
+        # another distribution's claim to a name Roboglot publishes, left out (`_installed`),
+        # named in the row that lists the name, and only where there is one, so a machine with
+        # one claimant per name lists as it always did
+        if (line := left_out_line(name)) is not None:
+            rows[-1]["left_out"] = line
     return rows
 
 

@@ -199,6 +199,114 @@ def test_a_registered_robot_is_flown_by_the_pilot_it_names(
     assert Transcript.read(run / "transcript.jsonl")[0]["provider"] == "openai"
 
 
+@pytest.mark.parametrize(
+    ("how", "asked", "drives"),
+    [
+        ("nobody to ask", False, False),
+        ("asked, no", True, False),
+        ("asked, yes", True, True),
+        ("--yes", False, True),
+        ("--robot", False, True),
+        ("a registered name", False, True),
+        ("a mock", False, True),
+    ],
+)
+async def test_drive_connects_a_robot_only_its_glotfile_names_only_on_a_persons_yes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, how: str, asked: bool, drives: bool
+) -> None:
+    """`drive --glotfile` took the file's `robots:` line as the robot (`team_from_flags`), so a
+    shared file chose a body nobody named, and drive's own lookup of the pilot, which ignored the
+    file, refused it on a machine with several adapters, after the body had been settled on. Now
+    a robot only the file named that is no mock connects only on a person's yes, put before
+    anything connects; `--robot`, a registered name and `--yes` name it on purpose; with nobody
+    to ask it is refused; and a file naming a mock is driven as the file says, which drive's
+    pilot now agrees with. The bodies are mocks built in place of the backends asked for, and no
+    session folder means nothing connected."""
+    from roboglot.adapters import factory
+    from roboglot.registry import Registry, RobotEntry
+    from tests.test_cli import _shared_lookout
+
+    built: list[str] = []
+    build = factory.make_adapter
+
+    def mock_of(spec: Any, **_kwargs: Any) -> Any:
+        built.append(spec.key)
+        return build(factory.RobotSpec(spec.adapter, "mock", spec.name))
+
+    monkeypatch.setattr(factory, "make_adapter", mock_of)
+    put: list[tuple[str, str]] = []
+
+    def person(detail: str, question: str) -> bool:
+        put.append((detail, question))
+        return how.endswith("yes")
+
+    glot = _shared_lookout(tmp_path, "open_duck:mock" if how == "a mock" else "open_duck:bridge")
+    registry = tmp_path / "registry"
+    Registry(registry).add_robot(RobotEntry(name="scout", spec="open_duck:bridge"))
+    robot = {"--robot": "open_duck:bridge", "a registered name": "scout"}.get(how)
+    args = DriveArgs(
+        robot=robot,
+        registry_dir=str(registry),
+        llm="fake",
+        glotfile=str(glot),
+        yes=how == "--yes",
+        runs_dir=str(tmp_path / "runs"),
+    )
+    refused: str | None = None
+    try:
+        await run_drive(
+            args,
+            say=lambda _line: None,
+            stream=io.StringIO("quit\n"),
+            keyboard=False,
+            ask=None if how == "nobody to ask" else person,
+        )
+    except SystemExit as e:
+        refused = str(e.code)
+    assert bool(put) is asked, put
+    if asked:
+        ((detail, question),) = put
+        assert "the task file open-duck-lookout names this robot, and no flag named it" in detail
+        assert question == "Connect open_duck:bridge at tcp://open-duck.local:9871?"
+    assert (refused is None) is drives, refused
+    assert (tmp_path / "runs").exists() is drives, "a session folder, so something connected"
+    if drives:
+        assert built == ["open_duck:mock" if how == "a mock" else "open_duck:bridge"], built
+        return
+    said = (
+        "nobody said yes to connecting open_duck:bridge at tcp://open-duck.local:9871"
+        if asked
+        else "names open_duck:bridge at tcp://open-duck.local:9871, which it may connect only "
+        "on a person's yes, and there is nobody here to ask"
+    )
+    assert refused is not None and said in refused, refused
+    assert "name it on purpose: --robot open_duck:bridge" in refused, refused
+
+
+@pytest.mark.parametrize("terminal", [True, False])
+def test_drive_hands_the_question_about_a_glotfiles_robot_only_where_a_person_can_answer(
+    terminal: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The question goes through the same seam every question Roboglot puts goes through
+    (`_can_prompt`), and with nobody at a console, a pipe or a file, drive hands none, which
+    refuses a robot only the file named."""
+    import roboglot.cli
+    import roboglot.drive.run
+
+    handed: dict[str, object] = {}
+
+    async def run_drive(args: object, **kwargs: object) -> Path:
+        handed.update(kwargs)
+        return tmp_path
+
+    monkeypatch.setattr(roboglot.cli, "_can_prompt", lambda: terminal)
+    monkeypatch.setattr(roboglot.cli, "_can_draw_a_prompt", lambda: False)
+    monkeypatch.setattr(roboglot.drive.run, "run_drive", run_drive)
+    result = runner.invoke(app, ["--no-color", "drive", "--robot", "microduck:mock"])
+    assert result.exit_code == 0, result.output
+    assert handed["ask"] is (roboglot.cli._asked_on_purpose if terminal else None)
+
+
 def _summary_of(runs: Path) -> dict[str, Any]:
     (run,) = runs.glob("*-drive")
     summary: dict[str, Any] = json.loads((run / "summary.json").read_text(encoding="utf-8"))

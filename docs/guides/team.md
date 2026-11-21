@@ -121,6 +121,12 @@ pass over for the task's own robots or for the `--robots`: `--robot lerobot:mock
 of this team, whose members are duck, arm`, and the line under it says how to give it to one,
 `--robots duck=lerobot:mock`.
 
+A member whose body only the task file's `robots:` names, on a backend that is not a mock,
+connects only on your yes, to one question put at the console before any member connects that
+lists every such member, `Connect duck (open_duck:bridge at tcp://open-duck.local:9871) and arm
+(toddlerbot:bridge at tcp://toddlerbot.local:9873)?`. A member `--robots` names, a stored team
+and `--yes` are not asked, and with stdin a pipe the team is refused before anything connects.
+
 ## Talking
 
 `tell` is a tool beside `assess_task`, `declare_success` and `remember`. It moves nothing and

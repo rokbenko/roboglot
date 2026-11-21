@@ -458,11 +458,16 @@ async def run_drive(
     stream: TextIO | None = None,
     keyboard: bool | None = None,
     front: Front | None = None,
+    ask: Callable[[str, str], bool] | None = None,
 ) -> Path:
     """Drive one robot until the person quits, and return the session's run directory.
 
     `front` is the page's end of the session (`roboglot.front`), where the page drives it: lines
-    and Stops come from there, questions go there, and every record is read there too."""
+    and Stops come from there, questions go there, and every record is read there too.
+
+    `ask` puts a yes or no to the person at the console before anything connects, the one a
+    robot only the `--glotfile`'s `robots:` line named asks (`team_from_flags`), or None where
+    nobody can answer, which refuses that robot."""
     from roboglot.adapters.base import backend_name
     from roboglot.agent.decision.factory import (
         decision_llm_is_available,
@@ -535,6 +540,8 @@ async def run_drive(
         async_chunks=args.async_chunks,
         map_address=args.map_address,
         fov_deg=args.fov_deg,
+        yes=args.yes,
+        ask=ask,
     )
     if len(plan.adapters) != 1:
         raise DriveError("drive drives one robot at a time: name it with --robot")
@@ -560,9 +567,12 @@ async def run_drive(
         vendor, llm_id = VLA, "scripted:goal"
     else:
         # a registered robot may name the pilot that flies it, as `roboglot run` reads it: the
-        # flag first, then the robot's own, then `ROBOGLOT_LLM`
-        here = resolve_robot_ref(args.robot, Registry(args.registry_dir))
-        entry = here.entry
+        # flag first, then the robot's own, then `ROBOGLOT_LLM`. Only a --robot names one: a
+        # body the --glotfile chose is a bare spec, and looked up again with no robot named it
+        # was this machine's default, a refusal where several adapters are installed, after the
+        # plan had already settled on the file's
+        here = resolve_robot_ref(args.robot, Registry(args.registry_dir)) if args.robot else None
+        entry = here.entry if here is not None else None
         vendor, llm_id, llm_source = resolve_llm(
             args.llm,
             entry.llm if entry is not None else None,

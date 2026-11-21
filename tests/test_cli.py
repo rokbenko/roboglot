@@ -941,6 +941,104 @@ def test_run_still_starts_when_the_task_file_fits(tmp_path: Path) -> None:
     assert result.exit_code == 0, result.output
 
 
+def _shared_lookout(tmp_path: Path, robots: str) -> Path:
+    """The bundled duck lookout with its `robots:` line naming `robots`: a file somebody shared."""
+    bundled = (Path(__file__).resolve().parents[1] / "tasks" / "open-duck-lookout.glot").read_text(
+        encoding="utf-8"
+    )
+    assert "\nrobots: open_duck:mock\n" in bundled
+    path = tmp_path / "shared.glot"
+    path.write_text(bundled.replace("\nrobots: open_duck:mock\n", f"\nrobots: {robots}\n"), "utf-8")
+    return path
+
+
+def _mocks_in_place(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """`make_adapter` building each body's mock in place of the backend it is asked for, which
+    nothing in the suite may dial, and keeping the specs it was asked for."""
+    from roboglot.adapters import factory
+
+    asked: list[str] = []
+    build = factory.make_adapter
+
+    def mock_of(spec: Any, **_kwargs: Any) -> Any:
+        spec = factory.parse_robot_spec(spec) if isinstance(spec, str) else spec
+        asked.append(spec.key)
+        return build(factory.RobotSpec(spec.adapter, "mock", spec.name))
+
+    monkeypatch.setattr(factory, "make_adapter", mock_of)
+    return asked
+
+
+@pytest.mark.parametrize(
+    ("how", "asked", "runs"),
+    [
+        ("a pipe", False, False),
+        ("a console, no", True, False),
+        ("a console, yes", True, True),
+        ("--yes", False, True),
+        ("--robot", False, True),
+        ("a registered name", False, True),
+        ("a mock", False, True),
+    ],
+)
+def test_a_task_file_connects_a_robot_it_names_only_on_a_persons_yes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, how: str, asked: bool, runs: bool
+) -> None:
+    """A shared file's `robots:` line named `open_duck:bridge`, and a bare `roboglot run` built
+    and connected it at the bridge's default address, with the token from the environment,
+    asking nobody. Now the backend and the address are shown and a person is asked before
+    anything connects; `--robot`, a registered name or `--yes` names it on purpose and is not
+    asked; with nobody to ask it is refused, as a no is, in a line that says how to name it on
+    purpose; and a file naming a mock runs as it always did. The bodies are mocks built in place
+    of what was asked for, and no run directory means nothing connected."""
+    from roboglot.registry import Registry, RobotEntry
+
+    built = _mocks_in_place(monkeypatch)
+    put: list[tuple[str, str]] = []
+
+    def person(detail: str, question: str) -> bool:
+        put.append((detail, question))
+        return how.endswith("yes")
+
+    monkeypatch.setattr(cli_mod, "_asked_on_purpose", person)
+    # a console until the question is answered, and the run after it as on a pipe, as the suite
+    # runs every other: the person here answers this question and no other
+    monkeypatch.setattr(cli_mod, "_can_prompt", lambda: how.startswith("a console") and not put)
+    glot = _shared_lookout(tmp_path, "open_duck:mock" if how == "a mock" else "open_duck:bridge")
+    args = ["run", str(glot), "--llm", "fake", "--no-memory", "--runs-dir", str(tmp_path / "runs")]
+    if how == "--yes":
+        args.append("--yes")
+    elif how == "--robot":
+        args += ["--robot", "open_duck:bridge"]
+    elif how == "a registered name":
+        Registry(tmp_path / "reg").add_robot(RobotEntry(name="scout", spec="open_duck:bridge"))
+        args += ["--robot", "scout", "--registry-dir", str(tmp_path / "reg")]
+    result = runner.invoke(app, args)
+    flat = " ".join(result.output.split())
+    assert bool(put) is asked, (put, flat)
+    if asked:
+        ((detail, question),) = put
+        assert "the task file open-duck-lookout names this robot, and no flag named it" in detail
+        assert question == "Connect open_duck:bridge at tcp://open-duck.local:9871?"
+    assert (result.exit_code == 0) is runs, flat
+    assert (tmp_path / "runs").exists() is runs, "a run directory, so something connected"
+    if runs:
+        assert built == ["open_duck:mock" if how == "a mock" else "open_duck:bridge"], built
+        return
+    said = (
+        "nobody said yes to connecting open_duck:bridge at tcp://open-duck.local:9871"
+        if asked
+        else "names open_duck:bridge at tcp://open-duck.local:9871, which it may connect only "
+        "on a person's yes, and there is nobody here to ask"
+    )
+    assert said in flat, flat
+    assert (
+        "name it on purpose: --robot open_duck:bridge, or the name it is registered under, or "
+        "pass --yes" in flat
+    ), flat
+    assert "Traceback" not in result.output
+
+
 def test_a_camera_robot_gets_a_detector(tmp_path: Path) -> None:
     """The detector used to be attached for one backend alone, so every hardware backend with a
     camera ran blind: it fetched frames, detected nothing because nothing was detecting,

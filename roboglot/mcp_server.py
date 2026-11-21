@@ -1928,8 +1928,16 @@ def team_from_flags(
     async_chunks: bool = True,
     map_address: str | None = None,
     fov_deg: float | None = None,
+    yes: bool = False,
+    ask: Callable[[str, str], bool] | None = None,
 ) -> ServedTeamPlan:
     """Which robots this server fronts, from the flags that name them.
+
+    A robot only a task file's `robots:` line named, on a backend that is not a mock, is taken
+    only on a person's yes (`roboglot.registry.asked_first`), once everything here that can
+    refuse has: `yes` is the `--yes` that gives it, and `ask` puts the question, the line above
+    it and the question itself, where somebody can answer it, `roboglot drive` at a console.
+    With neither it is refused, which over MCP it always is: nobody there can be asked.
 
     Three ways in: one robot, an ad-hoc team, or a stored team. The last is the only one
     where each robot brings its own address, token and camera, because it is the only one
@@ -1956,6 +1964,11 @@ def team_from_flags(
         Registry,
         RegistryError,
         Resolved,
+        asked_first,
+        files_robot,
+        files_robots_question,
+        files_robots_refused,
+        files_robots_said,
         no_rest_pose_refusal,
         resolve_robot_ref,
     )
@@ -2007,6 +2020,8 @@ def team_from_flags(
         resolved = [Resolved(spec) for spec in parse_robots(robots)]
     else:
         resolved = [resolve_robot_ref(robot, registry, glot_default=default)]
+    # the task file chose this robot, which no flag named
+    on_its_word = not team and not robots and robot is None and default is not None
     specs: list[RobotSpec] = [r.spec for r in resolved]
     # A real arm with no rest pose has nothing to be folded to when its session closes, and
     # would be left holding itself up wherever it stopped (ADR-0058). Refused before anything is
@@ -2163,6 +2178,14 @@ def team_from_flags(
                     ask()
             except RuntimeError as e:
                 raise SystemExit(str(e)) from e
+    if on_its_word and not yes and asked_first(specs[0]) and probe is not None:
+        the_files = [files_robot(specs[0], address)]
+        if ask is None:
+            line, hint = files_robots_refused(probe.name, the_files, asked=False)
+            raise SystemExit(f"{line}: {hint}")
+        if not ask(files_robots_said(probe.name, the_files), files_robots_question(the_files)):
+            line, hint = files_robots_refused(probe.name, the_files, asked=True)
+            raise SystemExit(f"{line}: {hint}")
     memory_keys = {
         name: one.memory_key
         for name, one in zip(manifests, resolved, strict=True)
@@ -2222,6 +2245,7 @@ def serve(
         accept_other_frame=accept_other_frame,
         async_chunks=async_chunks,
         map_address=map_address,
+        yes=yes,
     )
     logging.basicConfig(
         stream=sys.stderr, level=logging.INFO, format="roboglot-mcp %(levelname)s %(message)s"
