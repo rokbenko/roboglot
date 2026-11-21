@@ -24,19 +24,15 @@ from __future__ import annotations
 import heapq
 import math
 import statistics
-from bisect import bisect_left
 from collections import OrderedDict, deque
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, replace
-from operator import itemgetter
 from typing import Literal
 
 from roboglot.radio import Sighting
 
 #: Clocks are floats, and five adverts a second do not add up to exactly a second.
 _EPSILON = 1e-6
-#: A sample's time, the key its window is found by.
-_AT = itemgetter(0)
 
 
 @dataclass(frozen=True)
@@ -368,21 +364,14 @@ class Tracker:
             kind, peer.beacon_id, peer.address, peer.flags, rssi, metres, now, reason
         )
 
-    def _heard(self, samples: Sequence[tuple[float, float]], now: float) -> int:
-        """How many of `samples`, oldest first as they are kept, fall in the window a median is
-        taken over: how often a robot is heard, as far as the samples kept of it tell.
-
-        The oldest in the window is found by halving (`bisect` on the times), then settled by
-        the window's own test either side, so the count is the one testing each sample gives,
-        to the last bit: a flood of beacon ids asks this of every robot in a full table, on
+    def _heard(self, samples: Iterable[tuple[float, float]], now: float) -> int:
+        """How many of `samples` fall in the window a median is taken over: how often a robot
+        is heard, as far as the samples kept of it tell. Each sample is tested, in whatever
+        order `resume` left them, and a robot keeps at most `max_samples`, so the work still
+        grows with the table: a flood of beacon ids asks this of every robot in a full one, on
         the radio's loop."""
         window = self.policy.window_s
-        i = bisect_left(samples, now - window, key=_AT)
-        while i > 0 and now - samples[i - 1][0] <= window:
-            i -= 1
-        while i < len(samples) and now - samples[i][0] > window:
-            i += 1
-        return len(samples) - i
+        return sum(1 for t, _r in samples if now - t <= window)
 
     def _make_room(self, sighting: Sighting) -> list[ProximityEvent] | None:
         """Room for the robot `sighting` heard, and the events making it caused; None when no
@@ -400,6 +389,8 @@ class Tracker:
         the one heard more often than every other."""
         if len(self._peers) < self.max_peers:
             return []
+        if not self._peers:
+            return None  # a table of no places, full and empty: no robot to make way, as on main
         policy, now = self.policy, sighting.at
         before = self._forgotten.pop(sighting.beacon_id, None)
         again = self._heard(before, now) if before else 0

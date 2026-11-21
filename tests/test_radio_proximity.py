@@ -318,6 +318,91 @@ def test_making_room_in_a_full_table_reads_each_robot_once_and_asks_keep_of_the_
     assert compared / small_compared < 2 * 256 / 64, (small_compared, compared)
 
 
+def test_a_robots_count_after_a_dial_pause_is_the_count_each_sample_gives() -> None:
+    """Making room counted a robot's samples by halving on their times, which is right only
+    while they are in time order, and `resume` moves the older ones on by the pause past the
+    adverts heard before the next tick told it. A robot heard every sixteenth of a second for
+    two, paused for a dial eight, and heard three times before the resume: over the next two
+    windows the count must be the one testing each sample gives, and nothing in the tracker
+    may rely on the samples' order."""
+    tracker = Tracker(POLICY)
+    loud = POLICY.near_dbm + POLICY.hysteresis_db
+    t = 0.0
+    while t < 2.0:
+        tracker.observe(heard(t, loud))
+        t += 0.125
+    tracker.suspend(2.0)
+    for at in (9.5, 9.625, 9.75):
+        tracker.observe(heard(at, loud))
+    tracker.resume(10.0)
+    samples = tracker._peers[PEER].samples
+    times = [at for at, _r in samples]
+    assert times != sorted(times), "the pause left them in order: nothing tested"
+    wrong = []
+    for k in range(int(2 * POLICY.window_s * 16)):
+        now = 10.0 + k / 16
+        truly = sum(1 for at in times if now - at <= POLICY.window_s)
+        if tracker._heard(samples, now) != truly:
+            wrong.append((now, tracker._heard(samples, now), truly))
+    assert wrong == [], wrong[:5]
+
+
+def test_a_full_table_after_a_dial_pause_pushes_out_the_robot_truly_heard_least() -> None:
+    """In a table of two, robot a goes through the dial pause above, and robot b, as long in
+    the table and near too, is heard every three quarters of a second throughout. A loud
+    newcomer at each sixteenth over the next three seconds must push out the robot heard fewer
+    times in the window, as testing each sample counts them, and its line must give that count:
+    halving over a's moved samples counted it 5 where it was heard 3, and pushed out b."""
+    loud = POLICY.near_dbm + POLICY.hysteresis_db
+    a, b, c = "a" * 16, "b" * 16, "c" * 16
+    wrong = []
+    for k in range(3 * 16):
+        tracker = Tracker(POLICY, max_peers=2)
+        for t in (0.0, 0.75, 1.5):
+            tracker.observe(heard(t, loud, b))
+        t = 0.0
+        while t < 2.0:
+            tracker.observe(heard(t, loud, a))
+            t += 0.125
+        tracker.suspend(2.0)
+        for at in (9.5, 9.625, 9.75):
+            tracker.observe(heard(at, loud, a))
+        tracker.resume(10.0)
+        now, t = 10.0 + k / 16, 10.0
+        while t <= now:
+            tracker.observe(heard(t, loud, b))
+            t += 0.75
+        counts = {
+            beacon: sum(
+                1 for at, _r in tracker._peers[beacon].samples if now - at <= POLICY.window_s
+            )
+            for beacon in (a, b)
+        }
+        events = tracker.observe(heard(now, loud, c))
+        gone = [e for e in events if e.kind == "far"]
+        if not gone:
+            continue  # a tie of the most heard keeps both, by the rule a newcomer meets
+        least = min(counts.values())
+        said = f"forgotten: heard {counts[gone[0].beacon_id]} times"
+        if counts[gone[0].beacon_id] != least or not gone[0].reason.startswith(said):
+            wrong.append((now, counts, gone[0].beacon_id, gone[0].reason))
+    assert wrong == [], wrong[:3]
+
+
+def test_a_table_of_no_places_refuses_each_robot_as_main_does() -> None:
+    """`Tracker(max_peers=0)` builds a table that is also full, and its first new robot raised
+    ValueError from `max()` of nothing, out of `observe` on the radio's loop. As on main, such
+    a table is built and refuses each robot, loud or quiet, with no events and nothing tracked;
+    a table of one place still takes one."""
+    for size in (0, -1):
+        table = Tracker(POLICY, max_peers=size)
+        for rssi in (-40.0, -90.0):
+            assert table.observe(heard(0.0, rssi)) == []
+        assert table.peers(0.0) == []
+    one = Tracker(POLICY, max_peers=1)
+    assert one.observe(heard(0.0, -40.0)) and {p.beacon_id for p in one.peers(0.0)} == {PEER}
+
+
 def test_a_robot_forgotten_and_heard_again_takes_no_place_from_one_heard_more_often() -> None:
     """A made-up id pushed out of a full table, heard again, could push out whichever robot
     the table could spare, a real one heard far more often included, so ids that keep coming
