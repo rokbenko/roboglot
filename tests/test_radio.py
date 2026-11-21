@@ -880,6 +880,44 @@ def test_an_adapter_lost_while_a_mend_is_with_bluez_stays_lost_and_is_brought_up
     assert later.state == "ready" and tried["serve"] == 2, (later, tried)
 
 
+def test_a_mend_cut_at_its_bound_after_bluez_said_bluetoothd_went_says_what_bluez_said(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A loss BlueZ reported during a mend stood only where the mend's call came back: one
+    whose call never answered was cut at `BRING_UP_S`, and the cut wrote `off`, `BlueZ did not
+    answer`, over the `missing`, `bluetoothd stopped` BlueZ had said meanwhile, with the wrong
+    hint. The refuter's case: the mend's advert never answers, bluetoothd goes, and the cut
+    must leave what BlueZ said, with the log saying the try was cut."""
+    module, tried = bluez_with_parts(
+        monkeypatch, refuse={"advertise": {1}}, hang={"advertise": {2}}
+    )
+    caplog.set_level(logging.WARNING, logger=module.log.name)
+    gone = types.SimpleNamespace(
+        message_type=module.MessageType.SIGNAL,
+        member="NameOwnerChanged",
+        body=[module.BLUEZ, ":1.4", ""],
+        path="/org/freedesktop/DBus",
+    )
+
+    async def go() -> tuple[Any, Any]:
+        built = module.BlueZRadio(scan=True)
+        await built.start(advert=b"", on_sighting=lambda s: None, on_link=lambda p, a: None)
+        try:
+            await until_async(lambda: tried["advertise"] == 2, what="the mend's advert")
+            built._signal(gone)
+            said = built.status()
+            await asyncio.sleep(module.BRING_UP_S + 1)
+            return said, built.status()
+        finally:
+            await built.stop()
+
+    said, later = on_its_own_clock(go())
+    assert said.state == "missing", said
+    assert (later.state, later.detail, later.hint) == (said.state, said.detail, said.hint), later
+    cut = f"the try under way was cut at {module.BRING_UP_S:g} s"
+    assert [r for r in caplog.records if cut in r.getMessage()], caplog.records
+
+
 def test_stop_cancels_a_restart_bluez_holds_and_ends_within_the_services_bound(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

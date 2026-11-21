@@ -235,6 +235,89 @@ def test_a_robot_heard_more_often_than_any_made_up_id_comes_near_and_stays_near_
     assert came_near and tracker.is_near(real), real in {p.beacon_id for p in tracker.peers(t)}
 
 
+class Counted(int):
+    """A count of samples that counts each comparison made with it, so a test can count the
+    work that ranking a table takes, whatever the machine's speed."""
+
+    compared = 0
+
+    def _count(self) -> None:
+        Counted.compared += 1
+
+    def __lt__(self, other: object) -> bool:
+        self._count()
+        return int(self) < other  # type: ignore[operator]
+
+    def __le__(self, other: object) -> bool:
+        self._count()
+        return int(self) <= other  # type: ignore[operator]
+
+    def __gt__(self, other: object) -> bool:
+        self._count()
+        return int(self) > other  # type: ignore[operator]
+
+    def __ge__(self, other: object) -> bool:
+        self._count()
+        return int(self) >= other  # type: ignore[operator]
+
+    def __eq__(self, other: object) -> bool:
+        self._count()
+        return int(self) == other
+
+    __hash__ = int.__hash__
+
+
+def work_per_fresh_loud_id(max_peers: int, fresh: int) -> tuple[float, float, float]:
+    """A table of `max_peers` full of made-up ids near, each heard `max_samples` times in the
+    window and past its grace, then `fresh` ids new to it, loud: per new id, how many times
+    `keep` was asked, how many robots' samples were counted, and how many comparisons the
+    counts took."""
+    asked = [0]
+
+    def keep(beacon: str) -> bool:
+        asked[0] += 1
+        return False
+
+    table = Tracker(POLICY, max_peers=max_peers, keep=keep)
+    ids = [f"{k:016x}" for k in range(max_peers)]
+    period, t = POLICY.window_s / POLICY.max_samples, 0.0
+    for _ in range(int((POLICY.near_hold_s + 2 * POLICY.window_s) / period) + 1):
+        for k, beacon in enumerate(ids):
+            table.observe(heard(t + k * period / max_peers, POLICY.near_dbm + 6, beacon))
+        t += period
+    assert all(table.is_near(b) for b in ids)
+    counted = [0]
+    real = table._heard
+
+    def heard_counted(times: list[float], now: float) -> int:
+        counted[0] += 1
+        return Counted(real(times, now))
+
+    table._heard = heard_counted  # type: ignore[method-assign]
+    asked[0], Counted.compared = 0, 0
+    for c in range(fresh):
+        table.observe(heard(t + c * period, POLICY.near_dbm + 6, f"{2**40 + c:016x}"))
+    return asked[0] / fresh, counted[0] / fresh, Counted.compared / fresh
+
+
+def test_making_room_in_a_full_table_reads_each_robot_once_and_asks_keep_of_the_one_that_goes() -> (
+    None
+):
+    """Making room asked `keep`, which takes the planner's lock, of every robot in the table,
+    and for each one counted every other robot heard at least as often: the square of the
+    table for each new id, which any sender can send, on the loop that also runs the links,
+    the dials and the service's tick. Counted here by the work, not the clock: `keep` must be
+    asked once for a new id when nobody is kept, each robot's samples counted once, and the
+    comparisons must grow with the table, not with its square: four times the table, at most
+    twice four times the comparisons, where the square gives sixteen."""
+    fresh = 16
+    small_keep, small_read, small_compared = work_per_fresh_loud_id(64, fresh)
+    keep_asked, read, compared = work_per_fresh_loud_id(256, fresh)
+    assert small_keep == keep_asked == 1, (small_keep, keep_asked)
+    assert small_read <= 64 + 1 and read <= 256 + 1, (small_read, read)
+    assert compared / small_compared < 2 * 256 / 64, (small_compared, compared)
+
+
 def test_a_robot_forgotten_and_heard_again_takes_no_place_from_one_heard_more_often() -> None:
     """A made-up id pushed out of a full table, heard again, could push out whichever robot
     the table could spare, a real one heard far more often included, so ids that keep coming

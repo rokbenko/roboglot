@@ -993,7 +993,8 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   say why. A bring-up now ends after 60 seconds, and the radio reads `off`, `BlueZ did not
   answer within 60 s`, with the hint `sudo systemctl restart bluetooth`; any other failure reads
   `the radio could not come up:` and what was raised, in the status and the journal; and the
-  watchdog goes on trying. The radio's stop cancels a restart still under way, so it takes the
+  watchdog goes on trying. Where BlueZ said meanwhile that the adapter or bluetoothd went, a
+  try cut short leaves that standing, and the watchdog brings the radio up whole. The radio's stop cancels a restart still under way, so it takes the
   radio down within the time the service's close gives it.
 - **A robot heard often finds room in a full table of robots heard.** A radio loud enough to
   read as near could fill the table, which holds 256, with made-up beacon ids, and a robot

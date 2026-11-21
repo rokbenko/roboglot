@@ -419,13 +419,26 @@ class BlueZRadio:
         """`work`, a bring-up or a try at the parts that failed, within `BRING_UP_S`, and
         whatever it raises. One that runs past it, or raises, leaves the radio off and saying
         why, and the log says so, so the watchdog tries again on its waits rather than ending,
-        or waiting for ever on a bluetoothd that stopped answering. A cancel still ends it."""
-        deadline = asyncio.timeout(BRING_UP_S)
+        or waiting for ever on a bluetoothd that stopped answering. A cancel still ends it. What
+        BlueZ said meanwhile, the adapter or bluetoothd gone, stands over the cut, and the log
+        says that the try was cut."""
+        deadline, losses = asyncio.timeout(BRING_UP_S), self._losses
         try:
             async with deadline:
                 await work
         except Exception as e:  # anything at all: the watchdog and the restart must outlive it
-            if isinstance(e, TimeoutError) and deadline.expired():
+            if self._losses != losses:
+                state, detail = self._status.state, self._status.detail
+                expired = deadline.expired()
+                cut = f"was cut at {BRING_UP_S:g} s" if expired else "raised"
+                log.warning(
+                    "radio bluez: %s, %s; the try under way %s",
+                    state,
+                    detail,
+                    cut,
+                    exc_info=None if expired else e,
+                )
+            elif isinstance(e, TimeoutError) and deadline.expired():
                 self._set("off", f"BlueZ did not answer within {BRING_UP_S:g} s", RESTART_HINT)
                 log.warning("radio bluez: off, %s", self._status.detail)
             else:

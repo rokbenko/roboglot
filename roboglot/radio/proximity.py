@@ -21,17 +21,22 @@ the tests turn the clock by hand.
 
 from __future__ import annotations
 
+import heapq
 import math
 import statistics
+from bisect import bisect_left
 from collections import OrderedDict, deque
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, replace
+from operator import itemgetter
 from typing import Literal
 
 from roboglot.radio import Sighting
 
 #: Clocks are floats, and five adverts a second do not add up to exactly a second.
 _EPSILON = 1e-6
+#: A sample's time, the key its window is found by.
+_AT = itemgetter(0)
 
 
 @dataclass(frozen=True)
@@ -150,7 +155,7 @@ class Tracker:
         #: when each robot forgotten from a full table, or refused a place in one, was heard
         #: lately, as many as the table holds: what it takes to come back is being heard more
         #: often than the robot whose place it would take
-        self._forgotten: OrderedDict[str, deque[float]] = OrderedDict()
+        self._forgotten: OrderedDict[str, deque[tuple[float, float]]] = OrderedDict()
         #: links open to each robot, by beacon id, whether or not an advert of it was heard yet:
         #: a link can open before the first advert this end hears
         self._holds: dict[str, int] = {}
@@ -363,10 +368,21 @@ class Tracker:
             kind, peer.beacon_id, peer.address, peer.flags, rssi, metres, now, reason
         )
 
-    def _heard(self, times: list[float], now: float) -> int:
-        """How many of `times` fall in the window a median is taken over: how often a robot is
-        heard, as far as the samples kept of it tell."""
-        return sum(1 for t in times if now - t <= self.policy.window_s)
+    def _heard(self, samples: Sequence[tuple[float, float]], now: float) -> int:
+        """How many of `samples`, oldest first as they are kept, fall in the window a median is
+        taken over: how often a robot is heard, as far as the samples kept of it tell.
+
+        The oldest in the window is found by halving (`bisect` on the times), then settled by
+        the window's own test either side, so the count is the one testing each sample gives,
+        to the last bit: a flood of beacon ids asks this of every robot in a full table, on
+        the radio's loop."""
+        window = self.policy.window_s
+        i = bisect_left(samples, now - window, key=_AT)
+        while i > 0 and now - samples[i - 1][0] <= window:
+            i -= 1
+        while i < len(samples) and now - samples[i][0] > window:
+            i += 1
+        return len(samples) - i
 
     def _make_room(self, sighting: Sighting) -> list[ProximityEvent] | None:
         """Room for the robot `sighting` heard, and the events making it caused; None when no
@@ -386,36 +402,49 @@ class Tracker:
             return []
         policy, now = self.policy, sighting.at
         before = self._forgotten.pop(sighting.beacon_id, None)
-        again = self._heard(list(before), now) if before else 0
-        heard = {b: self._heard([t for t, _r in p.samples], now) for b, p in self._peers.items()}
+        again = self._heard(before, now) if before else 0
+        # every sighting of a flood comes here, on the loop the links and the service's tick run
+        # on: each robot's samples are read once, the table is ranked once, and `keep`, which
+        # takes the planner's lock, is asked only of the robots in turn to make way
+        peers = list(self._peers.values())
+        heard = [self._heard(p.samples, now) for p in peers]
+        most = max(heard)
+        # a robot new to the table may not push out one heard more often than every other: one
+        # at `most`, unless another is heard as often
+        alone_at_most = sum(1 for n in heard if n == most) == 1
+        grace = policy.near_hold_s + policy.window_s
+        quiet = sighting.rssi < policy.near_dbm
 
-        def may_go(peer: _Peer) -> bool:
-            if self._held(peer.beacon_id) or (self.keep is not None and self.keep(peer.beacon_id)):
+        def may_go(peer: _Peer, n: int) -> bool:
+            if self._held(peer.beacon_id) or now - peer.since < grace or (peer.near and quiet):
                 return False
-            if now - peer.since < policy.near_hold_s + policy.window_s:
-                return False
-            if peer.near and sighting.rssi < policy.near_dbm:
-                return False
-            n = heard[peer.beacon_id]
             if again:
                 return n < again + 1
-            return sum(1 for other in heard.values() if other >= n) > 1
+            return not (n == most and alone_at_most)
 
-        spare = [p for p in self._peers.values() if may_go(p)]
-        if not spare:
-            self._remember(sighting.beacon_id, [*(before or ()), now])
+        ranked = [
+            (n, peer.near, peer.last_heard, i)
+            for i, (peer, n) in enumerate(zip(peers, heard, strict=True))
+            if may_go(peer, n)
+        ]
+        heapq.heapify(ranked)
+        gone: _Peer | None = None
+        while ranked and gone is None:
+            n, _near, _last, i = heapq.heappop(ranked)
+            if self.keep is None or not self.keep(peers[i].beacon_id):
+                gone = peers[i]
+        if gone is None:
+            self._remember(sighting.beacon_id, [*(before or ()), (now, sighting.rssi)])
             return None
-        gone = min(spare, key=lambda p: (heard[p.beacon_id], p.near, p.last_heard))
         del self._peers[gone.beacon_id]
-        self._remember(gone.beacon_id, [t for t, _r in gone.samples])
+        self._remember(gone.beacon_id, gone.samples)
         if not gone.near:
             return []
-        n, window = heard[gone.beacon_id], policy.window_s
-        reason = f"forgotten: heard {n} times in {window:g} s, the least of a full table"
+        reason = f"forgotten: heard {n} times in {policy.window_s:g} s, the least of a full table"
         return [self._far(gone, now, reason)]
 
-    def _remember(self, beacon_id: str, times: list[float]) -> None:
-        self._forgotten[beacon_id] = deque(times, maxlen=self.policy.max_samples)
+    def _remember(self, beacon_id: str, samples: Iterable[tuple[float, float]]) -> None:
+        self._forgotten[beacon_id] = deque(samples, maxlen=self.policy.max_samples)
         self._forgotten.move_to_end(beacon_id)
         while len(self._forgotten) > self.max_peers:
             self._forgotten.popitem(last=False)
