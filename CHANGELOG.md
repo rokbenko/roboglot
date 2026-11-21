@@ -1003,8 +1003,9 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   A robot just come has the time coming near takes before it can be pushed out; a robot
   pushed out and heard again takes no place from one heard more often than itself; a robot new
   to the table never takes the place of one heard more often than every other in it; a quiet
-  robot never pushes out one near; and a robot a link holds never makes way. A table that is
-  not full is as before.
+  robot never pushes out one near; and a robot a link holds, or one being met or already met,
+  over the LAN as well as over a link, never makes way, so a flood does not part the service
+  from a robot it met. A table that is not full is as before.
 - **A head sweep the body refused no longer reads as one that found nothing.** `search_scan` on a
   body that only looks threw each look's answer away, so a body that refused every look was
   reported as having swept its range without the target, as in `ball not found in a gaze sweep of
