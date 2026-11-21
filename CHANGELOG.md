@@ -277,20 +277,22 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   follow the address.** It was said only for the keys the line already named, exported in your
   shell. It is now said, in the same words, for `ANTHROPIC_AUTH_TOKEN` and
   `ANTHROPIC_CUSTOM_HEADERS` beside an `ANTHROPIC_BASE_URL` from a `.env`, for a line of
-  `OPENAI_CUSTOM_HEADERS` whose name holds `auth`, `token`, `key` or `cookie` beside an
+  `OPENAI_CUSTOM_HEADERS` whose name holds `auth`, `token`, `key`, `cookie` or `secret` beside an
   `OPENAI_BASE_URL` from one, and for a key typed as `--api-key` or `--host-token`, named as
-  `--api-key from your command line`, where the address it goes to came from a `.env` and was not
-  typed beside it.
+  `--api-key from your command line`. Neither line is said where the address the key goes to was
+  typed too, with `--base-url`, or `--host` for a board, since the key goes there.
 - **A proxy, a trust store or a TLS key log a project's `.env` names is said on stderr.** Each of
   these that came from the `.env` of the folder a command runs in now gets a line naming the
-  variable, its value without a password, the `.env` it came from and what follows: any
-  `<scheme>_proxy` in any case, `NO_PROXY` aside, as in `HTTPS_PROXY comes from
-  /home/me/project/.env and is http://10.0.0.9:3128, so a request this command sends through a
-  proxy, its key and the robot's frames with it, goes through 10.0.0.9`; `SSL_CERT_FILE`,
-  `SSL_CERT_DIR`, `REQUESTS_CA_BUNDLE` and `CURL_CA_BUNDLE`, whose line says a certificate there
-  is trusted for every https request the command sends; and `SSLKEYLOGFILE`, whose line says the
-  key of every TLS connection the command makes is written to that file. The command runs as it
-  did, and exporting the variable in your shell ends the line.
+  variable, its value with no credential, the `.env` it came from and what follows: a proxy for
+  a scheme Roboglot's clients take one for, `http`, `https`, `all`, `ws`, `wss` or `socks`, in
+  any case, where it is the proxy in effect, as in `HTTPS_PROXY comes from /home/me/project/.env
+  and is http://10.0.0.9:3128, so a request this command sends through a proxy, its key and the
+  robot's frames with it, goes through 10.0.0.9`; `SSL_CERT_FILE` and `SSL_CERT_DIR`, whose line
+  says a certificate there is trusted for every https request the command sends;
+  `REQUESTS_CA_BUNDLE` and `CURL_CA_BUNDLE`, whose line says `requests`, which reads them, trusts
+  a certificate there; and `SSLKEYLOGFILE`, whose line says the key of every TLS connection the
+  command makes is written to that file. The command runs as it did, and exporting the variable
+  in your shell ends the line.
 - **The Hub's address and cache, and an arm's calibration folder, from a project's `.env` are
   said on stderr.** `HF_ENDPOINT`, and `HF_HUB_CACHE`, `HUGGINGFACE_HUB_CACHE`, `HF_HOME` and
   `XDG_CACHE_HOME` where your shell names none of the ones that outrank them, each get a line
@@ -1529,18 +1531,23 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
 - **An address in the run's record, in doctor and in the refusals and lines named here shows no
   credential.** The record and doctor kept an address's user name, which is often a token, and
   wrote down whole a URL flag typed without its scheme, as in `--address rok:pw@duck.local:9870`,
-  or one the parser cannot read, such as one with a stray `[`. The refusals about OpenRouter's
-  LLM list quoted the whole authority of `--base-url` and the error beside it, and a list that
-  came back as something else quoted the whole address, a `?token=` included. The arm's refusal
-  of a `--camera-url` it cannot use, rosarm's refusal of an address that is not `ws://` or
-  `wss://`, every message the passport reader gives about a url, and the Microduck's and the
-  Open Duck's refusals of an address, the connect that failed and the lines about the map, the
-  camera and its frames quoted the address as typed. Each now shows it with its userinfo, user
-  name and password, and the value of any query parameter named like a credential replaced with
-  `***`, as in `https://***@gateway.example/v1`, whether or not it has a scheme the parser reads;
-  OpenRouter's leave out the error's own words where those could repeat a piece of the address,
-  and quote no address Roboglot cannot read that holds a `@` or a `?`. An address with no
-  credential in it reads as before.
+  one the parser cannot read, such as one with a stray `[`, and one whose password holds an
+  unencoded `#`, `?` or `/`, as an IP camera's often does, which the parser ends early. The
+  refusals about OpenRouter's LLM list quoted the whole authority of `--base-url` and the error
+  beside it, and a list that came back as something else quoted the whole address, a `?token=`
+  included. The arm's refusal of a `--camera-url` it cannot use, rosarm's refusal of an address
+  that is not `ws://` or `wss://`, every message the passport reader gives about a url, and the
+  Microduck's and the Open Duck's refusals of an address, the connect that failed and the lines
+  about the map, the camera and its frames quoted the address as typed. Each now shows it with
+  its userinfo, user name and password, and the value of any query parameter named like a
+  credential replaced with `***`, as in `https://***@gateway.example/v1`. The userinfo is found
+  as it was typed and not as the parser reads it: everything from the start of the authority to
+  the last `@` with a `:` before it, or one before the authority's first `/`, `?` or `#`, goes,
+  and so a port followed by an `@` in the path hides the host as well. `roboglot passport check`
+  refuses a url with a userinfo before it reads one, and no passport refusal quotes the parser's
+  words about a port. OpenRouter's leave out the error's own words where those could repeat a
+  piece of the address, and quote no address Roboglot cannot read that holds a `@` or a `?`. An
+  address with no credential in it reads exactly as it was typed.
 - **A registry a project's `.env` names is refused by every command that reads one.** A
   `ROBOGLOT_REGISTRY_DIR` set by the `.env` of the folder a command ran in chose `robots.json` and
   `teams.json` for `run`, `drive`, `serve-mcp`, `doctor`, the `robot` and `team` commands and the

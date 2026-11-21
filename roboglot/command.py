@@ -17,11 +17,12 @@ rotated.
 from __future__ import annotations
 
 import json
+import re
 import shlex
 import sys
 from collections.abc import Mapping, Sequence
 from typing import Any
-from urllib.parse import urlsplit, urlunsplit
+from urllib.parse import urlsplit
 
 SECRET_FLAGS = ("--api-key", "--token", "--host-token", "--policy-token")
 """Flags whose VALUE never appears in a record. The flag itself does, so a reader can see
@@ -105,55 +106,65 @@ def _redacted_query(query: str) -> str:
     )
 
 
-def _without_userinfo(authority: str) -> str:
-    """An authority with everything before its last `@` replaced: the user name goes with the
-    password, since a token is often typed as the user name, as in `https://<token>@gw/v1`, and
-    the host and the port are the half a reader needs."""
-    return f"{HIDDEN}@{authority.rpartition('@')[2]}" if "@" in authority else authority
+_SCHEME = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*:")
+"""A URL's scheme and its `:`, at the very start of a value, as RFC 3986 spells one."""
 
 
-def _redacted_by_hand(value: str) -> str:
-    """An address `urlsplit` cannot read, or one with no scheme or no host, with its credentials
-    taken out all the same. `rok:pw@gateway/v1`, a URL flag typed without its scheme, reads as
-    the scheme `rok` and no host, and one stray `[` makes the parser raise, and either used to
-    be written down whole. It is split as a URL is, the fragment, then the query, then the
-    authority before the first `/`, and put back with the separators it had, so a value with no
-    credential in it comes back exactly as it was typed."""
-    head, hashed, fragment = value.partition("#")
-    head, asked, query = head.partition("?")
-    scheme, sep, rest = head.partition("://")
-    if not sep:
-        scheme, rest = "", head
-    authority, slash, path = rest.partition("/")
-    return (
-        f"{scheme}{sep}{_without_userinfo(authority)}{slash}{path}"
-        f"{asked}{_redacted_query(query) if asked else query}{hashed}{fragment}"
-    )
+def _authority_start(value: str) -> int:
+    """Where the authority of an address as typed begins: after `scheme://`, after a bare `//`,
+    after the one-slash typo `scheme:/`, or at the value's start, where it has no scheme."""
+    if value.startswith("//"):
+        return 2
+    scheme = _SCHEME.match(value)
+    if scheme is not None:
+        if value.startswith("//", scheme.end()):
+            return scheme.end() + 2
+        if value.startswith("/", scheme.end()):
+            return scheme.end() + 1
+    return 0
+
+
+def _without_userinfo(value: str) -> str:
+    """`value` with its userinfo replaced, found where a person typed it rather than where the
+    parser ends it. From the authority's start (`_authority_start`), everything up to the last
+    `@` that has a `:` anywhere before it, or that comes before the authority's first `/`, `?` or
+    `#`, becomes `***`. A password holding an unencoded `#`, `?` or `/`, as an IP camera's often
+    does, is no userinfo to `urlsplit`, which ends the host at the first of them and left the
+    password in the record whole; the user name goes with the password, since a token is often
+    typed as the user name. The cost of the rule: a port followed by an `@` in the path reads as
+    a userinfo, and the host goes too. A value with no such `@` comes back byte for byte."""
+    start = _authority_start(value)
+    rest = value[start:]
+    colon = rest.find(":")
+    ends = [i for i in (rest.find("/"), rest.find("?"), rest.find("#")) if i != -1]
+    authority_end = min(ends) if ends else len(rest)
+    cut = -1
+    for i, char in enumerate(rest):
+        if char == "@" and (0 <= colon < i or i < authority_end):
+            cut = i
+    if cut == -1:
+        return value
+    return f"{value[:start]}{HIDDEN}@{rest[cut + 1 :]}"
 
 
 def redacted_url(value: str) -> str:
     """A URL with its credentials taken out and everything a reader needs left in.
 
-    The userinfo goes whole, user name and password, and so does the value of every query
-    parameter named like a credential. The scheme, the host, the port and the path are the
-    whole reason the flag is in the record: somebody reading a failed run needs to see which
-    gateway it was pointed at.
+    The userinfo goes whole, user name and password, wherever it ends (`_without_userinfo`), and
+    so does the value of every query parameter named like a credential. The scheme, the host,
+    the port and the path are the whole reason the flag is in the record: somebody reading a
+    failed run needs to see which gateway it was pointed at.
 
-    An address the parser cannot read, or one with no scheme or no host, is taken apart by hand
-    (`_redacted_by_hand`) rather than returned as typed: it is still a string a person typed
-    into a URL flag, often with the password a URL would have carried. Whatever holds no
-    credential comes back as it was typed, since a mangled value in the record would send a
-    reader after the wrong bug.
+    Read by hand, never through the parser, so an address the parser cannot read, or one with
+    no scheme, loses its credentials all the same, and one with none comes back exactly as it
+    was typed: a mangled value in the record would send a reader after the wrong bug.
     """
-    try:
-        parts = urlsplit(value)
-    except ValueError:
-        return _redacted_by_hand(value)
-    if not parts.scheme or not parts.netloc:
-        return _redacted_by_hand(value)
-    netloc = _without_userinfo(parts.netloc)
-    query = _redacted_query(parts.query) if parts.query else parts.query
-    return urlunsplit((parts.scheme, netloc, parts.path, query, parts.fragment))
+    shown = _without_userinfo(value)
+    head, hashed, fragment = shown.partition("#")
+    head, asked, query = head.partition("?")
+    if not asked:
+        return shown
+    return f"{head}{asked}{_redacted_query(query)}{hashed}{fragment}"
 
 
 def readable_url(value: str) -> bool:

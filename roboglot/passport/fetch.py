@@ -63,25 +63,40 @@ def _redacted_query(query: str) -> str:
     )
 
 
-def _without_userinfo(authority: str) -> str:
-    """An authority with everything before its last `@` replaced, the user name with the
-    password, since a token is often typed as the user name."""
-    return f"{HIDDEN}@{authority.rpartition('@')[2]}" if "@" in authority else authority
+_SCHEME = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*:")
+"""A URL's scheme and its `:`, at the very start of a value."""
 
 
-def _shown_by_hand(url: str) -> str:
-    """A url the parser cannot read, or one with no scheme or no host, taken apart as a url is,
-    its credentials replaced, and put back with the separators it had."""
-    head, hashed, fragment = url.partition("#")
-    head, asked, query = head.partition("?")
-    scheme, sep, rest = head.partition("://")
-    if not sep:
-        scheme, rest = "", head
-    authority, slash, path = rest.partition("/")
-    return (
-        f"{scheme}{sep}{_without_userinfo(authority)}{slash}{path}"
-        f"{asked}{_redacted_query(query) if asked else query}{hashed}{fragment}"
-    )
+def _authority_start(url: str) -> int:
+    """Where the authority of a url as typed begins: after `scheme://`, a bare `//`, the
+    one-slash typo `scheme:/`, or at the start, where it has no scheme."""
+    if url.startswith("//"):
+        return 2
+    scheme = _SCHEME.match(url)
+    if scheme is not None:
+        if url.startswith("//", scheme.end()):
+            return scheme.end() + 2
+        if url.startswith("/", scheme.end()):
+            return scheme.end() + 1
+    return 0
+
+
+def _without_userinfo(url: str) -> str:
+    """`url` with everything from its authority's start to the last `@` that has a `:` before
+    it, or that comes before the authority's first `/`, `?` or `#`, replaced: the userinfo as a
+    person typed it, whatever the password holds, and not where the parser ends it."""
+    start = _authority_start(url)
+    rest = url[start:]
+    colon = rest.find(":")
+    ends = [i for i in (rest.find("/"), rest.find("?"), rest.find("#")) if i != -1]
+    authority_end = min(ends) if ends else len(rest)
+    cut = -1
+    for i, char in enumerate(rest):
+        if char == "@" and (0 <= colon < i or i < authority_end):
+            cut = i
+    if cut == -1:
+        return url
+    return f"{url[:start]}{HIDDEN}@{rest[cut + 1 :]}"
 
 
 def _shown(url: str) -> str:
@@ -89,18 +104,15 @@ def _shown(url: str) -> str:
     password is read with it in its url, or with a token in its query. This package imports
     only itself, the standard library and `cryptography` (`tests/test_passport_isolation.py`),
     so this is `roboglot.command.redacted_url`'s rule, kept here and held equal to it there: the
-    userinfo goes whole, user name and password, and so does the value of every query parameter
-    named in `SECRET_QUERY_KEYS`. A url the parser cannot read, or one with no scheme or no host,
-    loses them all the same (`_shown_by_hand`), and one with none comes back as it was."""
-    try:
-        parts = urlsplit(url)
-    except ValueError:
-        return _shown_by_hand(url)
-    if not parts.scheme or not parts.netloc:
-        return _shown_by_hand(url)
-    netloc = _without_userinfo(parts.netloc)
-    query = _redacted_query(parts.query) if parts.query else parts.query
-    return urlunsplit((parts.scheme, netloc, parts.path, query, parts.fragment))
+    userinfo goes whole, user name and password, wherever it ends (`_without_userinfo`), and so
+    does the value of every query parameter named in `SECRET_QUERY_KEYS`. Read by hand, so a url
+    with no credential comes back as it was."""
+    shown = _without_userinfo(url)
+    head, hashed, fragment = shown.partition("#")
+    head, asked, query = head.partition("?")
+    if not asked:
+        return shown
+    return f"{head}{asked}{_redacted_query(query)}{hashed}{fragment}"
 
 
 WELL_KNOWN_JSON = "/.well-known/robot-passport.json"
@@ -135,7 +147,15 @@ class HttpStatus(PassportError):
 
 def target(text: str) -> str:
     """The URL to fetch for one a person typed (spec 5.1). A bare host, `http://10.0.0.5:8790`,
-    means its well-known URL, and a fragment, which never travels to a server, is dropped."""
+    means its well-known URL, and a fragment, which never travels to a server, is dropped.
+
+    One that carries a userinfo is refused here, before the parser reads it: a password with an
+    unencoded `#` in it is a fragment to the parser, and the url rebuilt without it kept the
+    password's first half where a port belongs, which the refusals then quoted twice."""
+    if _without_userinfo(text.strip()) != text.strip():
+        raise PassportError(
+            "5.7", f"{_shown(text.strip())!r} carries a user name, which a reader never sends"
+        )
     parts = urlsplit(text.strip())
     if parts.scheme not in ("http", "https") or not parts.netloc:
         raise PassportError("5.7", f"{_shown(text)!r} is not an http or https URL")
@@ -187,7 +207,11 @@ def _exchange(
     try:
         port = parts.port
     except ValueError as e:
-        raise PassportError("5.7", f"{_shown(url)!r} is not a URL a reader can fetch: {e}") from e
+        # not the parser's own words, which quote the port as typed, and a port can be half a
+        # password the parser split off
+        raise PassportError(
+            "5.7", f"{_shown(url)!r} is not a URL a reader can fetch: its port is not a number"
+        ) from e
     host = parts.hostname
     if parts.scheme not in ("http", "https") or not host:
         raise PassportError("5.7", f"{_shown(url)!r} is not an http or https URL")

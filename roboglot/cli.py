@@ -29,7 +29,7 @@ from collections.abc import (
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
-from urllib.parse import urlsplit, urlunsplit
+from urllib.parse import urlsplit
 
 import typer
 from dotenv import dotenv_values, find_dotenv, load_dotenv
@@ -160,9 +160,10 @@ key its reader exported in their shell to an address the project chose. The anth
 (ADR-0010), and `OPENAI_CUSTOM_HEADERS` goes to `OPENAI_BASE_URL` for `--llm openai`, which is a
 key when a line of it carries a credential (`_holds_a_key`)."""
 
-_CREDENTIAL_HEADER_WORDS = ("auth", "token", "key", "cookie")
+_CREDENTIAL_HEADER_WORDS = ("auth", "token", "key", "cookie", "secret")
 """What a header's name holds when the header carries a credential: `Authorization` and
-`Proxy-Authorization`, Azure's `api-key`, a gateway's `x-api-key`, `Helicone-Auth`, a cookie."""
+`Proxy-Authorization`, Azure's `api-key`, a gateway's `x-api-key`, `Helicone-Auth`, a cookie,
+`X-Api-Secret`."""
 
 _TYPED_KEYS = {
     "OPENAI_BASE_URL": ("--api-key",),
@@ -181,11 +182,22 @@ _TYPED_ADDRESSES = {
     "ROBOGLOT_HOST": "--host",
 }
 """The flag that names each of those addresses on the command line instead: typed beside it, a
-typed key goes to the typed address, and the `.env`'s takes nothing."""
+key, typed or from the shell, goes to the typed address, and the `.env`'s takes nothing."""
 
-_TRUST_STORES = ("SSL_CERT_FILE", "SSL_CERT_DIR", "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE")
-"""Where OpenSSL's default verify paths, httpx with them, and `requests` find the certificates
-to trust."""
+_TRUST_STORES = ("SSL_CERT_FILE", "SSL_CERT_DIR")
+"""Where OpenSSL's default verify paths, and httpx with them (`_config.py`, 0.28), find the
+certificates to trust, for every https request the command sends."""
+
+_REQUESTS_TRUST_STORES = ("REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE")
+"""Where `requests` alone finds them (`sessions.py`, 2.34): httpx, urllib and websockets do not
+read these two."""
+
+_PROXY_SCHEMES = ("http", "https", "all", "ws", "wss", "socks")
+"""The schemes Roboglot's clients take a proxy for, read in the libraries installed: httpx's
+`get_environment_proxies` and requests' `select_proxy` read `http`, `https` and `all`,
+websockets' `get_proxy` reads `ws`, `wss`, `socks`, `https` and `http`, and urllib's handler, the
+LLM list's, `http` and `https`. Any other `<scheme>_proxy`, `FTP_PROXY` or npm's own, carries no
+request of theirs."""
 
 _KEY_LOG = "SSLKEYLOGFILE"
 """The file Python's `ssl` writes every TLS session's keys into, which httpx, urllib and
@@ -213,12 +225,41 @@ safety wait lasts, and what each sets. The one there is: the arm's step cap, LeR
 constants, flags and task files."""
 
 
-def _is_proxy(name: str) -> bool:
-    """Whether `name` is one urllib, and httpx and websockets through it, read for a proxy: any
-    `<scheme>_proxy` in any case (`urllib.request.getproxies_environment`). `NO_PROXY` names the
-    hosts a request reaches without one."""
+def _proxy_scheme(name: str) -> str | None:
+    """The scheme `name` sets a proxy for, in any case, as urllib reads it
+    (`urllib.request.getproxies_environment`), where it is one of `_PROXY_SCHEMES`; None for
+    any other variable. `NO_PROXY` names the hosts a request reaches without one."""
     low = name.lower()
-    return low.endswith("_proxy") and low != "no_proxy"
+    if not low.endswith("_proxy"):
+        return None
+    scheme = low[: -len("_proxy")]
+    return scheme if scheme in _PROXY_SCHEMES else None
+
+
+def _proxy_in_effect(name: str, value: str) -> bool:
+    """Whether the proxy `name` holds is the one urllib, and every client through it, takes for
+    its scheme. Outside Windows `https_proxy` and `HTTPS_PROXY` are two variables, and urllib
+    takes the lower-case one over the other, so a `.env`'s upper-case one carries nothing beside a
+    shell's lower-case one."""
+    import urllib.request
+
+    scheme = _proxy_scheme(name)
+    return scheme is not None and urllib.request.getproxies_environment().get(scheme) == value
+
+
+def _shown_address(value: str) -> tuple[str, str | None]:
+    """`value`, an address a `.env` wrote, as a line may show it, and the host it reaches: by the
+    record's own rule (`command.redacted_url`), which finds a password wherever its `#`, `?` or
+    `/` would end it for the parser, and the host read from what is left. No host where it
+    cannot be read."""
+    from roboglot.command import redacted_url
+
+    shown = redacted_url(value)
+    try:
+        host = urlsplit(shown if "//" in shown else f"//{shown}").hostname
+    except ValueError:
+        host = None
+    return shown, host
 
 
 def _holds_a_key(name: str) -> bool:
@@ -244,18 +285,6 @@ def _typed_flags(argv: Sequence[str], wanted: Collection[str]) -> set[str]:
         if flag in wanted and (value if sep else (argv[i + 1] if i + 1 < len(argv) else "")):
             typed.add(flag)
     return typed
-
-
-def _without_userinfo(value: str) -> tuple[str, str | None]:
-    """`value`, an address, with any user and password taken out, and its host: what a line may
-    show of one a stranger wrote. Neither where it cannot be read."""
-    try:
-        parts = urlsplit(value if "//" in value else f"//{value}")
-        host = parts.hostname
-    except ValueError:
-        return "an address Roboglot cannot read", None
-    shown = urlunsplit(parts._replace(netloc=parts.netloc.rpartition("@")[2]))
-    return (shown if "//" in value else shown.removeprefix("//")), host
 
 
 def _dotenv_file(name: str) -> str:
@@ -286,12 +315,12 @@ def _ends_it(name: str) -> str:
 def _what_a_home_moves(name: str) -> str | None:
     """What `HF_HOME` or `XDG_CACHE_HOME` from a `.env` moves, as the words after "so", or None
     where the shell's own names keep it all where it was: the Hub's cache unless `HF_HUB_CACHE`
-    names one, and an arm's calibration unless LeRobot's own names do. `XDG_CACHE_HOME` moves
-    either only where `HF_HOME` is unset."""
+    or its older `HUGGINGFACE_HUB_CACHE` names one, and an arm's calibration unless LeRobot's own
+    names do. `XDG_CACHE_HOME` moves either only where `HF_HOME` is unset."""
     if name == "XDG_CACHE_HOME" and os.environ.get("HF_HOME"):
         return None
     moved = []
-    if not os.environ.get("HF_HUB_CACHE"):
+    if not any(os.environ.get(cache) for cache in _HUB_CACHES):
         moved.append(
             "roboglot policy serve serves a checkpoint already under that folder without asking "
             "the Hub, and its weights drive the arm"
@@ -309,8 +338,8 @@ def _rerouted_line(name: str, value: str) -> str | None:
     key log, the Hub's address or cache, an arm's calibration, the arm's step, or the robot's
     memory. None for any other variable, and for one the shell's own setting outranks."""
     where = _dotenv_file(name)
-    if _is_proxy(name) or name == "HF_ENDPOINT":
-        shown, host = _without_userinfo(value)
+    if _proxy_scheme(name) is not None or name == "HF_ENDPOINT":
+        shown, host = _shown_address(value)
         host = ui.printable(host) if host else "a host Roboglot cannot read"
         head = f"{name} comes from {where} and is {ui.printable(shown)}, so "
         if name == "HF_ENDPOINT":
@@ -328,6 +357,11 @@ def _rerouted_line(name: str, value: str) -> str | None:
         return (
             head + "a certificate there is trusted for every https request this command sends, "
             "its key and the robot's frames with it. " + _ends_it(name)
+        )
+    if name in _REQUESTS_TRUST_STORES:
+        return (
+            head + "a certificate there is trusted by requests, the library that reads it, for "
+            "the https connections it makes. " + _ends_it(name)
         )
     if name == _KEY_LOG:
         return (
@@ -391,13 +425,14 @@ def _warn_redirected_keys() -> None:
     command's exit code with it, and the host made printable, since a stranger wrote it.
 
     A key typed as `--api-key` or `--host-token` goes to the same address, and is said the same
-    way, naming the flag, unless the address was typed too, where the key goes instead. And a
-    few settings move every key at once, or the robot itself, so a `.env` that set one is said
-    whatever key is about: a proxy by any name, a trust store, the TLS key log, the Hub's address
-    and cache, which `roboglot policy serve` fetches the arm's checkpoint through with the
-    account's token from wherever huggingface_hub finds it, an arm's calibration, the arm's step,
-    and the robot's memory folder. Each line names the variable, its value without a password
-    and the `.env` it came from, and refuses nothing."""
+    way, naming the flag. Neither line is said where the address was typed too, where the key
+    goes instead. And a few settings move every key at once, or the robot itself, so a `.env`
+    that set one is said whatever key is about: a proxy for a scheme Roboglot's clients use, where
+    it is the one in effect, a trust store, the TLS key log, the Hub's address and cache, which
+    `roboglot policy serve` fetches the arm's checkpoint through with the account's token from
+    wherever huggingface_hub finds it, an arm's calibration, the arm's step, and the robot's
+    memory folder. Each line names the variable, its value with no credential, by the record's
+    own rule, and the `.env` it came from, and refuses nothing."""
     from_a_file = dotenv_names.loaded()
     typed = _typed_flags(
         sys.argv[1:],
@@ -406,17 +441,15 @@ def _warn_redirected_keys() -> None:
     said: set[str] = set()
     for address, keys in _ROUTES_A_KEY:
         value = from_a_file.get(address)
+        if not value or _TYPED_ADDRESSES.get(address) in typed:
+            continue
         key = next((k for k in keys if _holds_a_key(k) and k not in from_a_file), None)
-        flag = (
-            None
-            if _TYPED_ADDRESSES.get(address) in typed
-            else next((f for f in _TYPED_KEYS.get(address, ()) if f in typed), None)
-        )
-        if not value or (key is None and flag is None):
+        flag = next((f for f in _TYPED_KEYS.get(address, ()) if f in typed), None)
+        if key is None and flag is None:
             continue
         whose = f"{key} from your shell" if key is not None else f"{flag} from your command line"
         with contextlib.suppress(ValueError):
-            host = urlsplit(value if "//" in value else f"//{value}").hostname
+            host = _shown_address(value)[1]
             if host and host not in ("localhost", "127.0.0.1", "::1"):
                 said.add(address)
                 _say_on_stderr(
@@ -430,10 +463,11 @@ def _warn_redirected_keys() -> None:
     memory_chosen = any(
         a in ("--no-memory", "--memory-dir") or a.startswith("--memory-dir=") for a in argv
     )
-    proxies = sorted(name for name in from_a_file if _is_proxy(name))
+    proxies = sorted(name for name, value in from_a_file.items() if _proxy_in_effect(name, value))
     for name in (
         *proxies,
         *_TRUST_STORES,
+        *_REQUESTS_TRUST_STORES,
         _KEY_LOG,
         "HF_ENDPOINT",
         *_HUB_CACHES,

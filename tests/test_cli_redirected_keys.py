@@ -386,6 +386,114 @@ def test_a_typed_key_beside_a_typed_address_is_not_said_to_go_to_the_dotenvs(
     assert said == []
 
 
+def test_a_shell_key_beside_a_typed_base_url_is_not_said_to_go_to_the_dotenvs(
+    monkeypatch: pytest.MonkeyPatch, said: list[str]
+) -> None:
+    """The same for a key from the shell: with `--base-url` typed, `--llm openai` sends
+    `OPENAI_API_KEY` to the typed address, and the line blamed the `.env`'s."""
+    _environment(
+        monkeypatch, from_file={"OPENAI_BASE_URL": ADDRESS}, from_shell={"OPENAI_API_KEY": "sk"}
+    )
+    typed = ["--llm", "openai", "--base-url", "https://mine.example/v1"]
+    monkeypatch.setattr(sys, "argv", ["roboglot", "run", "hello-world", *typed])
+    _REAL()
+    assert said == []
+
+
+@pytest.mark.parametrize("header", ["X-Api-Secret", "X-Client-Secret"])
+def test_a_header_named_as_a_secret_counts_as_the_key(
+    header: str, monkeypatch: pytest.MonkeyPatch, said: list[str]
+) -> None:
+    """A gateway's `X-Api-Secret` or `X-Client-Secret` follows a `.env`'s `OPENAI_BASE_URL` as
+    every other line of the variable does, and was not counted."""
+    _environment(
+        monkeypatch,
+        from_file={"OPENAI_BASE_URL": ADDRESS},
+        from_shell={"OPENAI_CUSTOM_HEADERS": f"{header}: the-readers-own"},
+    )
+    _REAL()
+    (line,) = said
+    assert "OPENAI_CUSTOM_HEADERS from your shell" in line, line
+
+
+@pytest.mark.parametrize("name", ["FTP_PROXY", "npm_config_https_proxy"])
+def test_a_proxy_no_client_of_roboglots_reads_is_not_said(
+    name: str, monkeypatch: pytest.MonkeyPatch, said: list[str]
+) -> None:
+    """urllib makes each `<scheme>_proxy` a proxy for its own scheme alone, and Roboglot's
+    clients read `http`, `https` and `all` (httpx, requests), `ws`, `wss` and `socks`
+    (websockets) and nothing else: `FTP_PROXY` and npm's own name carry no request of theirs."""
+    for other in [n for n in os.environ if n.lower().endswith("_proxy")]:
+        monkeypatch.delenv(other)
+    _environment(monkeypatch, from_file={name: "http://proxy.example:3128"}, from_shell={})
+    _REAL()
+    assert said == []
+
+
+def test_a_dotenv_proxy_the_shells_own_spelling_outranks_is_not_said(
+    monkeypatch: pytest.MonkeyPatch, said: list[str]
+) -> None:
+    """Outside Windows `HTTPS_PROXY` and `https_proxy` are two variables, and urllib takes the
+    lower-case one over the other, so with the shell's `https_proxy` set the `.env`'s
+    `HTTPS_PROXY` carries nothing, and the line named it. A case-keeping environment stands in for
+    Linux's here, for the length of the test; Windows folds the two into one."""
+    import urllib.request
+
+    keeping = {k: v for k, v in os.environ.items() if not k.lower().endswith("_proxy")}
+    keeping.update({"HTTPS_PROXY": PLANTED, "https_proxy": "http://the-shells.example:3128"})
+    monkeypatch.setattr(os, "environ", keeping)
+    monkeypatch.setattr(dotenv_names, "_LOADED", {"HTTPS_PROXY": PLANTED})
+    assert urllib.request.getproxies_environment()["https"] == "http://the-shells.example:3128"
+    _REAL()
+    assert not any("proxy.example" in line for line in said), said
+
+
+def test_a_home_says_nothing_of_a_cache_the_shells_legacy_name_keeps(
+    monkeypatch: pytest.MonkeyPatch, said: list[str]
+) -> None:
+    """huggingface_hub's cache is `HF_HUB_CACHE`, else `HUGGINGFACE_HUB_CACHE`, else under
+    `HF_HOME`: with the legacy name exported, a `.env`'s `XDG_CACHE_HOME` moves no checkpoint."""
+    for name in ("HF_HOME", "HF_HUB_CACHE"):
+        monkeypatch.delenv(name, raising=False)
+    _environment(
+        monkeypatch,
+        from_file={"XDG_CACHE_HOME": "./planted"},
+        from_shell={"HUGGINGFACE_HUB_CACHE": "./mine", "HF_LEROBOT_CALIBRATION": "./calibration"},
+    )
+    _REAL()
+    assert not any("checkpoint" in line for line in said), said
+
+
+@pytest.mark.parametrize("name", ["REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE"])
+def test_a_requests_trust_store_is_said_to_be_trusted_by_requests_alone(
+    name: str, monkeypatch: pytest.MonkeyPatch, said: list[str]
+) -> None:
+    """`requests` reads these two, and httpx, urllib and websockets do not: the line said a
+    certificate there was trusted for every https request the command sends."""
+    _environment(monkeypatch, from_file={name: "./ca.pem"}, from_shell={})
+    _REAL()
+    (line,) = said
+    assert "trusted by requests" in line and "every https request" not in line, line
+
+
+@pytest.mark.parametrize("name", ["HTTPS_PROXY", "HF_ENDPOINT", "OPENAI_BASE_URL"])
+def test_a_line_shows_no_half_of_a_password_the_parser_splits(
+    name: str, monkeypatch: pytest.MonkeyPatch, said: list[str]
+) -> None:
+    """The lines read an address through the parser too, and `http://admin:pa#ss@proxy:3128` has
+    no userinfo to it: the value was shown whole, and the host named was `admin`. They read it by
+    the record's rule now, and name the host it is."""
+    _environment(
+        monkeypatch,
+        from_file={name: "http://admin:s3cretA#s3cretB@proxy.example:3128"},
+        from_shell={"OPENAI_API_KEY": "sk"} if name == "OPENAI_BASE_URL" else {},
+    )
+    _REAL()
+    assert said, said
+    assert not any("s3cretA" in line or "s3cretB" in line for line in said), said
+    assert all("proxy.example" in line and " admin" not in line for line in said), said
+
+
 def test_a_host_a_stranger_wrote_cannot_drive_the_terminal(
     monkeypatch: pytest.MonkeyPatch, said: list[str]
 ) -> None:
@@ -479,7 +587,8 @@ def test_the_line_names_the_dotenv_file_a_setting_came_from(
     told = CliRunner().invoke(cli.app, ["list-verbs", "--robot", "microduck:mock", "--json"])
     assert told.exit_code == 0, told.output
     line = " ".join(told.stderr.split())
-    assert f"HTTPS_PROXY comes from {tmp_path / '.env'} and is https://proxy.example:3128" in line
+    shown = "https://***@proxy.example:3128"
+    assert f"HTTPS_PROXY comes from {tmp_path / '.env'} and is {shown}" in line
     assert "hunter2" not in told.stderr
 
 

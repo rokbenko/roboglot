@@ -298,6 +298,101 @@ def test_an_address_redaction_cannot_read_loses_its_credentials_all_the_same(
 
 
 @pytest.mark.parametrize(
+    ("typed", "expected"),
+    [
+        ("http://admin:pa#ss@cam.local/snapshot.jpg", f"http://{HIDDEN}@cam.local/snapshot.jpg"),
+        ("http://admin:pa?ss@cam.local/snapshot.jpg", f"http://{HIDDEN}@cam.local/snapshot.jpg"),
+        ("https://rok:p/ss@gw.example/v1", f"https://{HIDDEN}@gw.example/v1"),
+        ("admin:pa#ss@cam.local/snapshot.jpg", f"{HIDDEN}@cam.local/snapshot.jpg"),
+        ("//rok:pw@gw.example/v1", f"//{HIDDEN}@gw.example/v1"),
+        ("http:/rok:pw@gw.example/v1", f"http:/{HIDDEN}@gw.example/v1"),
+        ("http://rok:pw@gw.example:abc/v1", f"http://{HIDDEN}@gw.example:abc/v1"),
+        ("https://rok:pw%40corp@gw.example/v1", f"https://{HIDDEN}@gw.example/v1"),
+        ("HTTP://rok:pw@GW.example/v1", f"HTTP://{HIDDEN}@GW.example/v1"),
+        ("https://rok:pw@gw.example/v1 ", f"https://{HIDDEN}@gw.example/v1 "),
+        (" https://rok:pw@gw.example/v1", f"{HIDDEN}@gw.example/v1"),
+        ("https://sk-live-abc@gw.example/v1", f"https://{HIDDEN}@gw.example/v1"),
+        ("rok@gw.example", f"{HIDDEN}@gw.example"),
+        ("ws://duck.local:9090/?token=abc&x=1", f"ws://duck.local:9090/?token={HIDDEN}&x=1"),
+    ],
+)
+def test_the_userinfo_is_found_where_a_person_typed_it_not_where_the_parser_ends_it(
+    typed: str, expected: str
+) -> None:
+    """A password holding an unencoded `#`, `?` or `/`, as an IP camera's often does, is no
+    userinfo to the parser: `http://admin:pa#ss@cam/...` reads as the host `admin`, the port `pa`
+    and the fragment `ss@cam/...`, so nothing was taken out and the record held the password
+    whole. So were `//user:pw@host` and the one-slash typo `http:/user:pw@host`. The rule reads
+    the address as it was typed: from where the authority starts to the last `@` with a `:`
+    before it, or one before the authority's first `/`, `?` or `#`, everything is `***`."""
+    assert redacted_url(typed) == expected
+
+
+@pytest.mark.parametrize(
+    "typed",
+    [
+        "HTTP://Gw.Example/v1",
+        "http://gw.example/v1?",
+        "http://gw.example/v1#",
+        " http://gw.example/v1",
+        "http://gw.example/a b",
+        "http://gw.example/v1?q=a%20b&r=%26",
+        "http://[::1]:8000/v1",
+        "localhost:8000",
+        "COM3",
+        "/dev/ttyACM0",
+        "unix:///run/robotd.sock",
+        "opencv://0?width=640",
+        "hf:arm-policy",
+        "tcp://duck.local:9870",
+        "http://gw.example/@team/v1",
+        "gw.example/@team/v1",
+        "http://h\tost/v1",
+        "https://gw.example/v1#access_token=abc",
+        "https://gw.example/v1;token=abc",
+        "https://gw.example/v1?api_token=abc",
+    ],
+)
+def test_an_address_with_no_credential_in_it_comes_back_byte_for_byte(typed: str) -> None:
+    """The parser rebuilt every address it read: an upper-case scheme came back lower, an empty
+    `?` or `#` was dropped, a leading space or a tab inside went. No rebuilding now: an address
+    with no `@` where a userinfo stands, and no credential-named query value, is the record's as
+    it was typed, an `@` in a path among them."""
+    assert redacted_url(typed) == typed
+
+
+def test_a_port_before_an_at_sign_in_the_path_hides_the_host_too() -> None:
+    """The rule's one cost, chosen over reading a broken address the parser's way: a `:` and then
+    an `@`, here a port and an `@` in the path, reads as a userinfo, and everything up to the `@`
+    goes. A record that hides a host can be read; one that holds a password has to be rotated."""
+    assert redacted_url("http://gw.example:8080/teams/@ops/v1") == f"http://{HIDDEN}@ops/v1"
+
+
+@pytest.mark.parametrize(
+    "typed",
+    [
+        "http://admin:s3cretA#s3cretB@cam.local/snapshot.jpg",
+        "http://admin:s3cretA?s3cretB@cam.local/snapshot.jpg",
+        "https://rok:s3cretA/s3cretB@gateway.example/v1",
+        "admin:s3cretA#s3cretB@cam.local/snapshot.jpg",
+        "//rok:s3cretAs3cretB@gateway.example/v1",
+        "http:/rok:s3cretAs3cretB@gateway.example/v1",
+    ],
+    ids=["hash", "question-mark", "slash", "hash-no-scheme", "no-scheme-two-slashes", "one-slash"],
+)
+@pytest.mark.parametrize("spelling", ["separate", "equals"])
+def test_a_password_the_parser_splits_never_reaches_the_record(typed: str, spelling: str) -> None:
+    """The same through the function every record is written from (`command_line`)."""
+    argv = (
+        ["run", "hello-world", "--camera-url", typed]
+        if spelling == "separate"
+        else ["run", "hello-world", f"--camera-url={typed}"]
+    )
+    written = command_text(argv)
+    assert "s3cretA" not in written and "s3cretB" not in written, written
+
+
+@pytest.mark.parametrize(
     ("flag", "typed"),
     [
         ("--base-url", "rok:s3cret-typed@gateway.example/api/v1"),

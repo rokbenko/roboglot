@@ -170,3 +170,36 @@ def test_passport_check_prints_no_credential_from_the_url_it_refuses(
     assert result.exit_code == 1, result.output
     assert "refused under" in result.output, result.output
     assert secret not in "".join(result.output.split()), result.output
+
+
+@pytest.mark.parametrize("mark", ["#", "?", "/"])
+def test_passport_check_prints_no_half_of_a_password_the_parser_splits(
+    mark: str, no_host: list[tuple[str, int]]
+) -> None:
+    """A password with an unencoded `#` is a fragment to the parser: the url was rebuilt
+    without it, `https://rok:pa/...`, its port `pa` failed, and the refusal quoted that url and
+    the parser's own words about the port, the password's first half twice. A url with a
+    userinfo is refused as one before the parser reads it, and no refusal quotes the parser."""
+    from typer.testing import CliRunner
+
+    from roboglot.cli import app
+
+    url = f"https://rok:s3cretA{mark}s3cretB@127.0.0.1:9/"
+    result = CliRunner().invoke(app, ["passport", "check", url], input="")
+    flat = "".join(result.output.split())
+    assert result.exit_code == 1, result.output
+    assert "s3cretA" not in flat and "s3cretB" not in flat, result.output
+    assert no_host == [], "refused before anything connects"
+
+
+def test_a_port_the_parser_cannot_read_is_refused_without_its_words(
+    no_host: list[tuple[str, int]],
+) -> None:
+    """Handed to the reader with no `target()` in front, `https://rok:pa#ss@host/` still reads
+    as the port `pa`, and the refusal quoted the parser's own sentence about it, `Port could not
+    be cast to integer value as 'pa'`, half the password. It says what is wrong in its own words."""
+    with pytest.raises(PassportError) as refused:
+        fetch.fetch("https://rok:s3cretA#s3cretB@127.0.0.1:9/robot-passport.json")
+    said = str(refused.value)
+    assert "s3cretA" not in said and "s3cretB" not in said, said
+    assert "its port is not a number" in said, said

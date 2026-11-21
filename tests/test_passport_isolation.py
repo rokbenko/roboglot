@@ -60,11 +60,48 @@ ADDRESSES = (
     "https://sk-the-token@duck.example/p.json",
     "http://[::1",
     "",
+    # the second refuter's 35, credential and clean alike
+    "http://admin:pa#ss@cam.local/snapshot.jpg",
+    "http://admin:pa?ss@cam.local/snapshot.jpg",
+    "https://rok:p/ss@gw.example/v1",
+    "admin:pa#ss@cam.local/snapshot.jpg",
+    "//rok:pw@gw.example/v1",
+    "http:/rok:pw@gw.example/v1",
+    "http://rok:pw@gw.example:abc/v1",
+    "https://gw.example/v1#access_token=abc",
+    "https://gw.example/v1;token=abc",
+    "https://gw.example/v1?api_token=abc",
+    "ws://duck.local:9090/?token=abc&x=1",
+    "rok@gw.example",
+    "https://sk-live-abc@gw.example/v1",
+    "HTTP://rok:pw@GW.example/v1",
+    " https://rok:pw@gw.example/v1",
+    "https://rok:pw@gw.example/v1 ",
+    "https://rok:pw%40corp@gw.example/v1",
+    "\thttps://rok:pw@gw.example/v1",
+    "HTTP://Gw.Example/v1",
+    "http://gw.example/v1?",
+    "http://gw.example/v1#",
+    " http://gw.example/v1",
+    "http://gw.example/a b",
+    "http://gw.example/v1?q=a%20b&r=%26",
+    "http://[::1]:8000/v1",
+    "localhost:8000",
+    "COM3",
+    "/dev/ttyACM0",
+    "unix:///run/robotd.sock",
+    "opencv://0?width=640",
+    "hf:arm-policy",
+    "tcp://duck.local:9870",
+    "http://gw.example/@team/v1",
+    "gw.example/@team/v1",
+    "http://h\tost/v1",
 )
-"""Addresses a passport message may quote: a password, a user name alone and one that is a
-token, a credential in the query under the names in either case, a value holding an escape, a
-fragment, an empty query, another scheme, ones the parser cannot read, with and without a
-credential, and ones with no scheme."""
+"""Addresses a passport message may quote: a password, one holding a `#`, a `?` or a `/`, a
+user name alone and one that is a token, a credential in the query under the names in either
+case, a value holding an escape, a fragment, an empty query, another scheme, ones the parser
+cannot read, with and without a credential, ones with no scheme, and the clean values a reader
+must find as they were typed."""
 
 
 def test_the_passports_rule_for_an_address_it_quotes_is_the_cores() -> None:

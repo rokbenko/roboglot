@@ -100,13 +100,16 @@ Also in scope:
   Where a project's `.env` chose that address and the key came from your shell, Roboglot says so on
   stderr, naming the variable and the host, and goes on: it is your call and it may be on purpose.
   The same holds for `ANTHROPIC_AUTH_TOKEN` and `ANTHROPIC_CUSTOM_HEADERS` beside
-  `ANTHROPIC_BASE_URL`, a line of `OPENAI_CUSTOM_HEADERS` whose name holds `auth`, `token`, `key`
-  or `cookie` beside `OPENAI_BASE_URL`, and a key typed as `--api-key` or `--host-token`, which
-  the line names as from your command line, unless the address it goes to is typed too. These
-  that came from a project's `.env` are said the same way whatever key is about, naming the
-  variable, its value without a password, the `.env` it came from and what follows: a proxy (any
-  `<scheme>_proxy` urllib reads, in any case, `NO_PROXY` aside), a trust store (`SSL_CERT_FILE`,
-  `SSL_CERT_DIR`, `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE`), the TLS key log (`SSLKEYLOGFILE`), the
+  `ANTHROPIC_BASE_URL`, a line of `OPENAI_CUSTOM_HEADERS` whose name holds `auth`, `token`, `key`,
+  `cookie` or `secret` beside `OPENAI_BASE_URL`, and a key typed as `--api-key` or `--host-token`,
+  which the line names as from your command line. Neither line is said where the address the key
+  goes to is typed too (`--base-url`, or `--host` for a board). These that came from a project's
+  `.env` are said the same way whatever key is about, naming the variable, its value with no
+  credential, by the record's rule below, the `.env` it came from and what follows: a proxy for
+  a scheme Roboglot's clients take one for (`http`, `https`, `all`, `ws`, `wss` and `socks`, in
+  any case), where it is the one in effect, a trust store (`SSL_CERT_FILE` and `SSL_CERT_DIR`,
+  and `REQUESTS_CA_BUNDLE` and `CURL_CA_BUNDLE`, which the line says only `requests` reads), the
+  TLS key log (`SSLKEYLOGFILE`), the
   Hub's address and cache (`HF_ENDPOINT`, `HF_HUB_CACHE`, `HUGGINGFACE_HUB_CACHE`, `HF_HOME`,
   `XDG_CACHE_HOME`), the folder a LeRobot arm's calibration is read from
   (`HF_LEROBOT_CALIBRATION`, `HF_LEROBOT_HOME`, and `HF_HOME` and `XDG_CACHE_HOME` again), the
@@ -131,8 +134,13 @@ Also in scope:
   needs and lose the half that has to be rotated: the scheme, the host, the port and the path
   stay, the userinfo becomes `***` whole, user name and password, since a token is often typed as
   the user name, and so does any query parameter named like a credential (`api_key`, `token`,
-  `sig` and the rest of `SECRET_QUERY_KEYS`). A value typed without its scheme, or one the parser
-  cannot read, loses the same parts.
+  `sig` and the rest of `SECRET_QUERY_KEYS`). The userinfo is found as it was typed, never by the
+  parser: from where the authority starts (after `scheme://`, a bare `//`, the one-slash typo
+  `scheme:/`, or the start of a value with no scheme) everything up to the last `@` that has a
+  `:` before it, or that comes before the authority's first `/`, `?` or `#`, becomes `***`, so a
+  password holding an unencoded `#`, `?` or `/` goes whole. That can hide more than a credential:
+  a port followed by an `@` in the path reads as a userinfo, and the host goes with it. An address
+  with no such `@` and no credential-named query value is kept exactly as it was typed.
   `roboglot doctor`, whose output people paste into issues, replaces them the same way in every
   URL its robot probe shows or writes to `--json`: the robot's address, registered or typed, every
   camera URL, and an error or a note that quotes one. `--extra-body`, and `ROBOGLOT_EXTRA_BODY` behind it, is a JSON object a vendor asked for and
