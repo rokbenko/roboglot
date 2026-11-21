@@ -255,6 +255,25 @@ def environment_for(command: str, values: Mapping[str, Any]) -> dict[str, str]:
     }
 
 
+def body_refusal(command: str, values: Mapping[str, Any]) -> str | None:
+    """The refusal of an extra body that is not one JSON object a run may take, said by the page
+    before it starts the run, or None. `run` refused such a body for every pilot as it parsed
+    `--extra-body`, and the page hands it on as `ROBOGLOT_EXTRA_BODY` (`environment_for`), which
+    only the pilots on OpenAI's API read: for Anthropic's or Google's the run went ahead with it
+    unread and nothing said. In the words `run` used for the flag (`parse_extra_body`)."""
+    text = environment_for(command, values).get(BY_ENVIRONMENT["extra_body"])
+    if text is None:
+        return None
+    from roboglot.agent.providers.base import ProviderError
+    from roboglot.agent.providers.openai import parse_extra_body
+
+    try:
+        parse_extra_body(text, source="--extra-body")
+    except ProviderError as refused:
+        return str(refused)
+    return None
+
+
 def parsed(argv: Sequence[str]) -> dict[str, Any]:
     """What Roboglot's own parser makes of `argv`, `[command, ...]`: the check that the page never
     builds a command Roboglot would refuse to read. Raises click's `UsageError` where it would."""

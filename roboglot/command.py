@@ -89,52 +89,77 @@ def _query_name(pair: str) -> str:
     return pair.split("=", 1)[0].lower()
 
 
+def _redacted_query(query: str) -> str:
+    """`query` with the value of every pair named in `SECRET_QUERY_KEYS` replaced.
+
+    Split by hand rather than through `parse_qsl`, which percent-decodes: rebuilding from its
+    output turns `goal=pick%20up` into a URL with a space in it and, worse, turns a value
+    holding `%26` into two parameters. Every pair but a secret one is carried across as the
+    exact substring it was typed as, and a query with none comes back as it was."""
+    pairs = query.split("&")
+    if not any(_query_name(pair) in SECRET_QUERY_KEYS for pair in pairs):
+        return query
+    return "&".join(
+        f"{pair.split('=', 1)[0]}={HIDDEN}" if _query_name(pair) in SECRET_QUERY_KEYS else pair
+        for pair in pairs
+    )
+
+
+def _without_userinfo(authority: str) -> str:
+    """An authority with everything before its last `@` replaced: the user name goes with the
+    password, since a token is often typed as the user name, as in `https://<token>@gw/v1`, and
+    the host and the port are the half a reader needs."""
+    return f"{HIDDEN}@{authority.rpartition('@')[2]}" if "@" in authority else authority
+
+
+def _redacted_by_hand(value: str) -> str:
+    """An address `urlsplit` cannot read, or one with no scheme or no host, with its credentials
+    taken out all the same. `rok:pw@gateway/v1`, a URL flag typed without its scheme, reads as
+    the scheme `rok` and no host, and one stray `[` makes the parser raise, and either used to
+    be written down whole. It is split as a URL is, the fragment, then the query, then the
+    authority before the first `/`, and put back with the separators it had, so a value with no
+    credential in it comes back exactly as it was typed."""
+    head, hashed, fragment = value.partition("#")
+    head, asked, query = head.partition("?")
+    scheme, sep, rest = head.partition("://")
+    if not sep:
+        scheme, rest = "", head
+    authority, slash, path = rest.partition("/")
+    return (
+        f"{scheme}{sep}{_without_userinfo(authority)}{slash}{path}"
+        f"{asked}{_redacted_query(query) if asked else query}{hashed}{fragment}"
+    )
+
+
 def redacted_url(value: str) -> str:
     """A URL with its credentials taken out and everything a reader needs left in.
 
-    Only the userinfo and the named query parameters go. The scheme, the host, the port and
-    the path are the whole reason the flag is in the record: somebody reading a failed run
-    needs to see which gateway it was pointed at.
+    The userinfo goes whole, user name and password, and so does the value of every query
+    parameter named like a credential. The scheme, the host, the port and the path are the
+    whole reason the flag is in the record: somebody reading a failed run needs to see which
+    gateway it was pointed at.
 
-    Anything that does not parse as a URL is returned unchanged rather than guessed at. This
-    runs over a string a person typed, and a mangled value in the record would send a reader
-    after the wrong bug.
+    An address the parser cannot read, or one with no scheme or no host, is taken apart by hand
+    (`_redacted_by_hand`) rather than returned as typed: it is still a string a person typed
+    into a URL flag, often with the password a URL would have carried. Whatever holds no
+    credential comes back as it was typed, since a mangled value in the record would send a
+    reader after the wrong bug.
     """
     try:
         parts = urlsplit(value)
     except ValueError:
-        return value
+        return _redacted_by_hand(value)
     if not parts.scheme or not parts.netloc:
-        return value
-    netloc = parts.netloc
-    if "@" in netloc:
-        userinfo, _, host = netloc.rpartition("@")
-        user = userinfo.partition(":")[0]
-        # the username stays: it is how somebody recognises which account was used, and it
-        # is not the half that has to be rotated
-        netloc = f"{user}:{HIDDEN}@{host}" if ":" in userinfo else f"{userinfo}@{host}"
-    query = parts.query
-    if query:
-        # Split by hand rather than through `parse_qsl`, which percent-decodes: rebuilding
-        # from its output turns `goal=pick%20up` into a URL with a space in it and, worse,
-        # turns a value holding `%26` into two parameters. Every pair but the secret one is
-        # carried across as the exact substring it was typed as.
-        pairs = query.split("&")
-        if any(_query_name(pair) in SECRET_QUERY_KEYS for pair in pairs):
-            query = "&".join(
-                f"{pair.split('=', 1)[0]}={HIDDEN}"
-                if _query_name(pair) in SECRET_QUERY_KEYS
-                else pair
-                for pair in pairs
-            )
+        return _redacted_by_hand(value)
+    netloc = _without_userinfo(parts.netloc)
+    query = _redacted_query(parts.query) if parts.query else parts.query
     return urlunsplit((parts.scheme, netloc, parts.path, query, parts.fragment))
 
 
 def readable_url(value: str) -> bool:
-    """Whether `redacted_url` can read `value`, which is a URL with a scheme and a host, and
-    so take its credentials out. What it cannot read it returns unchanged, which is right for
-    a record of what was typed and wrong for a refusal quoting it: `http://rok:pw@[::1` has a
-    password in it and no host redaction can find, so a sentence about it must not quote it."""
+    """Whether the parser can read `value` as a URL with a scheme and a host. One it cannot read
+    `redacted_url` takes apart by hand, which finds a userinfo and a query wherever a URL keeps
+    them; a refusal that would rather not guess at such a value quotes none of it."""
     try:
         parts = urlsplit(value)
     except ValueError:

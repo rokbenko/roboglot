@@ -130,9 +130,9 @@ async def test_a_map_address_with_a_password_is_quoted_without_it(
     with pytest.raises(MapdAbsent) as absent:
         await link.open()
     said = str(absent.value)
-    assert "s3cret-map" not in said and "tcp://rok:***@127.0.0.1:1" in said, said
+    assert "s3cret-map" not in said and "tcp://***@127.0.0.1:1" in said, said
     described = MapdSource(address, track=None, request_timeout_s=1.0).describe()
-    assert "s3cret-map" not in described and "rok:***@127.0.0.1" in described, described
+    assert "s3cret-map" not in described and "***@127.0.0.1" in described, described
 
 
 async def test_something_that_does_not_take_mapds_stream_leaves_odometry_and_names_both_apis(

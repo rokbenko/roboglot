@@ -14,7 +14,7 @@ import streamlit as st
 
 from roboglot.ui import printable, printable_lines
 from roboglot.webui import catalog, jobs, widgets
-from roboglot.webui.options import argv_for, environment_for
+from roboglot.webui.options import argv_for, body_refusal, environment_for
 from roboglot.webui.state import setup
 
 
@@ -60,6 +60,9 @@ def screen() -> None:
 def _start() -> None:
     shared = setup()
     values = shared.options()
+    if (refused := body_refusal("drive", values)) is not None:
+        st.error(refused)
+        return
     try:
         job = jobs.table().start(
             "chat",

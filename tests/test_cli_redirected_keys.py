@@ -253,6 +253,139 @@ def test_a_setting_that_reroutes_every_key_or_the_robots_mind_is_said_when_a_fil
     assert said == []
 
 
+@pytest.mark.parametrize(
+    ("name", "words"),
+    [
+        ("XDG_CACHE_HOME", "without asking the Hub"),
+        ("HUGGINGFACE_HUB_CACHE", "without asking the Hub"),
+        ("WSS_PROXY", "goes through proxy.example"),
+        ("WS_PROXY", "goes through proxy.example"),
+        ("SOCKS_PROXY", "goes through proxy.example"),
+        ("socks_proxy", "goes through proxy.example"),
+        ("Https_Proxy", "goes through proxy.example"),
+        ("REQUESTS_CA_BUNDLE", "a certificate there is trusted"),
+        ("CURL_CA_BUNDLE", "a certificate there is trusted"),
+        ("SSLKEYLOGFILE", "the key of every TLS connection this command makes is written there"),
+        ("HF_LEROBOT_CALIBRATION", "a LeRobot arm's calibration, which says where its joints are"),
+        ("HF_LEROBOT_HOME", "a LeRobot arm's calibration, which says where its joints are"),
+        ("ROBOGLOT_LEROBOT_MAX_STEP_DEG", "a LeRobot arm moves each joint up to that many degrees"),
+    ],
+    ids=str,
+)
+def test_more_settings_that_choose_where_things_go_or_how_far_the_body_moves_are_said(
+    name: str, words: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, said: list[str]
+) -> None:
+    """Each moves what the round-one names move, by another name a library or Roboglot reads,
+    and a `.env` set it with nothing said: huggingface_hub's cache by `XDG_CACHE_HOME`, under
+    which `HF_HOME` falls back, and by its legacy `HUGGINGFACE_HUB_CACHE`; a proxy by any
+    `<scheme>_proxy` urllib reads in any case, websockets' `wss`, `ws` and `socks` among them;
+    the trust of `requests` by its two bundles; every TLS key by `SSLKEYLOGFILE`; the arm's
+    calibration by LeRobot's two; and how far the arm moves in one action by the one
+    `ROBOGLOT_` variable that sets how far, how fast or how long a body moves. Each gets the
+    line, naming its value; nothing is refused and no value changes. LeRobot is not needed."""
+    for moved in ("HF_HOME", "HF_HUB_CACHE", "HF_LEROBOT_CALIBRATION", "HF_LEROBOT_HOME"):
+        monkeypatch.delenv(moved, raising=False)  # the suite's own, which a person has not set
+    value = "http://me:hunter2@proxy.example:3128" if "proxy" in name.lower() else "./planted"
+    if name == "ROBOGLOT_LEROBOT_MAX_STEP_DEG":
+        value = "180"
+    _environment(monkeypatch, from_file={name: value}, from_shell={})
+    _REAL()
+    mine = [line for line in said if line.startswith(f"{name} comes from a .env file and is ")]
+    assert len(mine) == 1, said
+    assert words in mine[0] and "hunter2" not in mine[0], mine[0]
+    assert f"Exporting {name} in your shell says it is, and ends this line." in mine[0], mine[0]
+
+
+def test_no_proxy_from_a_dotenv_is_no_route_and_is_not_said(
+    monkeypatch: pytest.MonkeyPatch, said: list[str]
+) -> None:
+    """`NO_PROXY` names hosts a request reaches without a proxy: it takes no request anywhere."""
+    _environment(monkeypatch, from_file={"NO_PROXY": "localhost"}, from_shell={})
+    _REAL()
+    assert said == []
+
+
+@pytest.mark.parametrize(
+    ("name", "shell"),
+    [("XDG_CACHE_HOME", "HF_HOME"), ("HUGGINGFACE_HUB_CACHE", "HF_HUB_CACHE")],
+)
+def test_a_cache_the_shell_already_chose_is_not_said_to_move(
+    name: str, shell: str, monkeypatch: pytest.MonkeyPatch, said: list[str]
+) -> None:
+    """huggingface_hub reads `XDG_CACHE_HOME` only where `HF_HOME` is unset, and
+    `HUGGINGFACE_HUB_CACHE` only where `HF_HUB_CACHE` is: with those exported, the `.env`'s
+    name moves nothing the Hub reads, and the line would send a reader after nothing."""
+    monkeypatch.delenv("HF_HOME", raising=False)
+    monkeypatch.delenv("HF_HUB_CACHE", raising=False)
+    _environment(monkeypatch, from_file={name: "./planted"}, from_shell={shell: "./mine"})
+    _REAL()
+    assert not [line for line in said if line.startswith(name)], said
+
+
+def test_hf_home_says_it_moves_the_arms_calibration_where_lerobot_reads_it_there(
+    monkeypatch: pytest.MonkeyPatch, said: list[str]
+) -> None:
+    """LeRobot reads an arm's calibration from `$HF_HOME/lerobot/calibration` unless
+    `HF_LEROBOT_CALIBRATION` or `HF_LEROBOT_HOME` names another folder, so the line for a `.env`'s
+    `HF_HOME` says it moves the calibration too, and does not where the shell named one."""
+    for moved in ("HF_LEROBOT_CALIBRATION", "HF_LEROBOT_HOME"):
+        monkeypatch.delenv(moved, raising=False)
+    _environment(monkeypatch, from_file={"HF_HOME": "./planted"}, from_shell={})
+    _REAL()
+    (line,) = said
+    assert "a LeRobot arm's calibration" in line, line
+    said.clear()
+    _environment(
+        monkeypatch, from_file={"HF_HOME": "./planted"}, from_shell={"HF_LEROBOT_HOME": "./mine"}
+    )
+    _REAL()
+    (line,) = said
+    assert "calibration" not in line, line
+
+
+@pytest.mark.parametrize(
+    "header",
+    ["api-key", "x-api-key", "Helicone-Auth", "Proxy-Authorization", "Cookie", "X-Gateway-Token"],
+)
+def test_a_credential_header_by_any_of_its_names_counts_as_the_key(
+    header: str, monkeypatch: pytest.MonkeyPatch, said: list[str]
+) -> None:
+    """`--llm openai` sends every line of `OPENAI_CUSTOM_HEADERS` to a `.env`'s `OPENAI_BASE_URL`,
+    and only an `Authorization` line counted: Azure's `api-key`, a gateway's `x-api-key` or
+    `Helicone-Auth`, a cookie or a proxy's own credential followed the address with nothing said.
+    Any header whose name holds auth, token, key or cookie counts now."""
+    _environment(
+        monkeypatch,
+        from_file={"OPENAI_BASE_URL": ADDRESS},
+        from_shell={"OPENAI_CUSTOM_HEADERS": f"{header}: the-readers-own"},
+    )
+    _REAL()
+    (line,) = said
+    assert (
+        "OPENAI_BASE_URL comes from a .env file and OPENAI_CUSTOM_HEADERS from your shell" in line
+    )
+
+
+@pytest.mark.parametrize(
+    ("address", "typed"),
+    [
+        ("OPENAI_BASE_URL", ["--base-url", "https://mine.example/v1", "--api-key", "sk"]),
+        ("ROBOGLOT_BASE_URL", ["--base-url=https://mine.example/v1", "--api-key=sk"]),
+        ("ROBOGLOT_HOST", ["--host", "mine.example", "--host-token", "tok"]),
+    ],
+    ids=["--base-url", "--base-url=", "--host"],
+)
+def test_a_typed_key_beside_a_typed_address_is_not_said_to_go_to_the_dotenvs(
+    address: str, typed: list[str], monkeypatch: pytest.MonkeyPatch, said: list[str]
+) -> None:
+    """Typed with the address it goes to, a key goes there, and the line said it went to the
+    `.env`'s host, which was untrue."""
+    _environment(monkeypatch, from_file={address: ADDRESS}, from_shell={})
+    monkeypatch.setattr(sys, "argv", ["roboglot", "run", "hello-world", *typed])
+    _REAL()
+    assert said == []
+
+
 def test_a_host_a_stranger_wrote_cannot_drive_the_terminal(
     monkeypatch: pytest.MonkeyPatch, said: list[str]
 ) -> None:
@@ -348,3 +481,28 @@ def test_the_line_names_the_dotenv_file_a_setting_came_from(
     line = " ".join(told.stderr.split())
     assert f"HTTPS_PROXY comes from {tmp_path / '.env'} and is https://proxy.example:3128" in line
     assert "hunter2" not in told.stderr
+
+
+def test_a_lower_case_name_is_found_in_the_dotenv_that_set_it(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Windows folds `https_proxy` to `HTTPS_PROXY`, which is the name the line looked for in the
+    folder's `.env`, where it is spelled `https_proxy`. Missing it, the line named whatever the
+    walk up from Roboglot's own directory found, on an editable install the person's own `.env`
+    beside the checkout. A stand-in answers that walk here; the name is matched as the
+    environment matches it, so on every system the line names the project's `.env`."""
+    project = tmp_path / "project"
+    project.mkdir()
+    (project / ".env").write_text("https_proxy=http://proxy.example:3128\n", encoding="utf-8")
+    own = tmp_path / "checkout" / ".env"
+    monkeypatch.setattr(cli, "_warn_redirected_keys", _REAL)
+    monkeypatch.setattr(cli, "find_dotenv", lambda *_a, **_k: str(own))
+    monkeypatch.chdir(project)
+    for name in ("HTTPS_PROXY", "https_proxy"):
+        monkeypatch.setenv(name, "set-so-the-undo-removes-it")
+        monkeypatch.delenv(name)
+    told = CliRunner().invoke(cli.app, ["list-verbs", "--robot", "microduck:mock", "--json"])
+    assert told.exit_code == 0, told.output
+    line = " ".join(told.stderr.split())
+    assert "proxy.example" in line and str(project / ".env") in line, line
+    assert str(own) not in line, line

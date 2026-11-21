@@ -4610,7 +4610,7 @@ def test_a_refused_camera_url_is_quoted_without_its_password() -> None:
     with pytest.raises(AdapterError) as refused:
         parse_camera_urls(("rtsp://admin:hunter2-cam@192.168.1.20/stream1",))
     said = str(refused.value)
-    assert "hunter2-cam" not in said and "rtsp://admin:***@192.168.1.20/stream1" in said, said
+    assert "hunter2-cam" not in said and "rtsp://***@192.168.1.20/stream1" in said, said
 
 
 async def test_two_cameras_open_in_order_and_every_frame_carries_its_own_name() -> None:

@@ -107,7 +107,7 @@ def test_an_address_refused_for_its_scheme_is_quoted_without_its_password() -> N
     with pytest.raises(TransportError) as refused:
         parse_address("http://rok:s3cret-bridge@cell:9090", UR)
     said = str(refused.value)
-    assert "s3cret-bridge" not in said and "http://rok:***@cell:9090" in said, said
+    assert "s3cret-bridge" not in said and "http://***@cell:9090" in said, said
 
 
 # ── connect: each check a refusal that says what it found ────────────────────────────────────

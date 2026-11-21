@@ -392,7 +392,7 @@ def test_an_address_refused_is_quoted_without_its_password(typed: str) -> None:
     with pytest.raises(TransportError) as refused:
         parse_address(typed)
     said = str(refused.value)
-    assert "s3cret-duck" not in said and "rok:***@duck.local" in said, said
+    assert "s3cret-duck" not in said and "***@duck.local" in said, said
 
 
 async def test_a_failed_connect_and_the_camera_line_quote_no_password(
@@ -413,9 +413,31 @@ async def test_a_failed_connect_and_the_camera_line_quote_no_password(
     with pytest.raises(TransportError) as failed:
         await t.connect()
     said = str(failed.value)
-    assert "s3cret-duck" not in said and "tcp://rok:***@127.0.0.1:1" in said, said
+    assert "s3cret-duck" not in said and "tcp://***@127.0.0.1:1" in said, said
     camera = t.camera_error or ""
-    assert "s3cret-cam" not in camera and "http://rok:***@127.0.0.1:1/frame.jpg" in camera, camera
+    assert "s3cret-cam" not in camera and "http://***@127.0.0.1:1/frame.jpg" in camera, camera
+
+
+@pytest.mark.parametrize(
+    "typed", ["tcp://rok:s3cret-duck@[duck.local:nine", "tcp://rok:s3cret-duck@[duck.local:9870"]
+)
+async def test_an_address_the_parser_cannot_read_is_quoted_without_its_password(
+    typed: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One stray `[` makes the parser raise, and the redaction gave back an address it could not
+    read as it was typed, so the refusal and the failed connect quoted its password."""
+
+    async def refused(*_args: Any, **_kwargs: Any) -> Any:
+        raise ConnectionRefusedError("refused")
+
+    monkeypatch.setattr(asyncio, "open_connection", refused)
+    with pytest.raises(TransportError) as failed:
+        if typed.endswith("nine"):
+            parse_address(typed)
+        else:
+            await JsonRpcUnixTransport(typed).connect()
+    said = str(failed.value)
+    assert "s3cret-duck" not in said and "tcp://***@[duck.local" in said, said
 
 
 def test_the_default_address_is_robotds_own_socket_whatever_duck_runtime_dir_says(

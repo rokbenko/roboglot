@@ -489,7 +489,7 @@ def test_why_no_frame_quotes_no_password_from_the_cameras_address() -> None:
     line a verb that got no frame repeats. It is quoted as the run's record has it."""
     camera = WebRtcCamera("webrtc://rok:s3cret-cam@duck.local:8443")
     said = camera.why_no_frame() or ""
-    assert "s3cret-cam" not in said and "webrtc://rok:***@duck.local:8443" in said, said
+    assert "s3cret-cam" not in said and "webrtc://***@duck.local:8443" in said, said
 
 
 def test_health_says_what_is_wrong_before_a_frame_arrives(camera: WebRtcCamera) -> None:

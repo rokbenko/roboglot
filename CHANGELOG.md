@@ -273,33 +273,41 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   ids that are still served still work by name, and the OpenRouter default stays `openai/gpt-6-sol`.
   What changes for you: a robot or a `ROBOGLOT_LLM` that names only a vendor now gets the newer LLM,
   at its rate.
-- **The line a `.env` gets for choosing where your key goes covers every credential that follows
-  the address.** It was said only for the keys the line already named, exported in your shell.
-  It is now said, in the same words, for `ANTHROPIC_AUTH_TOKEN` and `ANTHROPIC_CUSTOM_HEADERS`
-  beside an `ANTHROPIC_BASE_URL` from a `.env`, for an `Authorization` line in
-  `OPENAI_CUSTOM_HEADERS` beside an `OPENAI_BASE_URL` from one, and for a key typed as
-  `--api-key` or `--host-token`, named as `--api-key from your command line`, wherever the
-  address it goes to came from a `.env`.
-- **A proxy or a trust store a project's `.env` sets is said on stderr.** `HTTPS_PROXY`,
-  `HTTP_PROXY` and `ALL_PROXY`, in either case, and `SSL_CERT_FILE` and `SSL_CERT_DIR` decide
-  which host every request Roboglot sends passes through, the keys and the robot's frames with
-  it, and which certificates it trusts on the way. Each that came from the `.env` of the folder a
-  command runs in now gets a line naming the variable, its value without a password, the `.env`
-  it came from and what follows, as in `HTTPS_PROXY comes from /home/me/project/.env and is
-  http://10.0.0.9:3128, so a request this command sends through a proxy, its key and the robot's
-  frames with it, goes through 10.0.0.9`. The command runs as it did, and exporting the variable
-  in your shell ends the line.
-- **`HF_ENDPOINT`, `HF_HUB_CACHE` and `HF_HOME` from a project's `.env` are said on stderr.**
-  `roboglot policy serve` fetches its checkpoint through huggingface_hub, which sends the account's
-  token to the address `HF_ENDPOINT` names and answers a pinned checkpoint from its cache without
-  asking. Each of the three that came from a `.env` is now said before anything is fetched, naming
-  the variable, its value without a password and the `.env`, whichever of `HF_TOKEN`,
-  `HUGGING_FACE_HUB_TOKEN` or the file `hf auth login` keeps holds the token; the line for an
-  exported `HF_TOKEN` was the only one before.
+- **The line about a `.env` that chose where your key goes names more of the credentials that
+  follow the address.** It was said only for the keys the line already named, exported in your
+  shell. It is now said, in the same words, for `ANTHROPIC_AUTH_TOKEN` and
+  `ANTHROPIC_CUSTOM_HEADERS` beside an `ANTHROPIC_BASE_URL` from a `.env`, for a line of
+  `OPENAI_CUSTOM_HEADERS` whose name holds `auth`, `token`, `key` or `cookie` beside an
+  `OPENAI_BASE_URL` from one, and for a key typed as `--api-key` or `--host-token`, named as
+  `--api-key from your command line`, where the address it goes to came from a `.env` and was not
+  typed beside it.
+- **A proxy, a trust store or a TLS key log a project's `.env` names is said on stderr.** Each of
+  these that came from the `.env` of the folder a command runs in now gets a line naming the
+  variable, its value without a password, the `.env` it came from and what follows: any
+  `<scheme>_proxy` in any case, `NO_PROXY` aside, as in `HTTPS_PROXY comes from
+  /home/me/project/.env and is http://10.0.0.9:3128, so a request this command sends through a
+  proxy, its key and the robot's frames with it, goes through 10.0.0.9`; `SSL_CERT_FILE`,
+  `SSL_CERT_DIR`, `REQUESTS_CA_BUNDLE` and `CURL_CA_BUNDLE`, whose line says a certificate there
+  is trusted for every https request the command sends; and `SSLKEYLOGFILE`, whose line says the
+  key of every TLS connection the command makes is written to that file. The command runs as it
+  did, and exporting the variable in your shell ends the line.
+- **The Hub's address and cache, and an arm's calibration folder, from a project's `.env` are
+  said on stderr.** `HF_ENDPOINT`, and `HF_HUB_CACHE`, `HUGGINGFACE_HUB_CACHE`, `HF_HOME` and
+  `XDG_CACHE_HOME` where your shell names none of the ones that outrank them, each get a line
+  before anything is fetched, naming the variable, its value without a password and the `.env`,
+  and saying that `roboglot policy serve` fetches the checkpoint from that address, with your
+  Hugging Face token wherever it is kept, or serves one already in that cache without asking the
+  Hub. `HF_LEROBOT_CALIBRATION` and `HF_LEROBOT_HOME` get a line saying a LeRobot arm's
+  calibration is read from that folder, and the lines for `HF_HOME` and `XDG_CACHE_HOME` say so
+  too where LeRobot's own two are unset. The line for an exported `HF_TOKEN` was the only one
+  before.
 - **A `ROBOGLOT_MEMORY_DIR` from a project's `.env` is said on stderr.** It decides which file a
   run reads into its prompt as what the robot remembers, and where the robot's notes go. A line
   now names it and its `.env`, unless the command line chose the memory with `--memory-dir` or
   `--no-memory`.
+- **A `ROBOGLOT_LEROBOT_MAX_STEP_DEG` from a project's `.env` is said on stderr.** The line names
+  its value and the `.env`, and says a LeRobot arm moves each joint up to that many degrees in
+  one action. The value is used as before.
 - **The `kev` and `openjev` install lines get Kev 1.0 and OpenJev 0.7.0.** Kev's clones its
   `kev-1.0` tag rather than `main` and asks for `jaredpalmer/kev-4b@v1.0`, the weights Kev 1.0 fixed
   behind a `v1.0` tag on 2026-10-01, and drops `KEV_DTYPE=bf16`, the server's own default on a GPU;
@@ -1516,20 +1524,23 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   command the page keeps for the job and onto the **Same as** lines. A goal or a chat started
   from the page now gets it as `ROBOGLOT_EXTRA_BODY`, which `roboglot run` and `roboglot drive`
   read when `--extra-body` is not given, and the **Same as** lines name that variable in its
-  place.
-- **A refusal or a line that quotes an address quotes no password from it.** The refusals about
-  OpenRouter's LLM list quoted the whole authority of `--base-url`, and the error beside it, so
-  `--base-url https://user:pw@gateway.example/api/v1` printed the password twice, and a list that
+  place. One that is not one JSON object is refused on the page before the run starts, in the
+  words `roboglot run` uses for `--extra-body`, whichever pilot the run has.
+- **An address in the run's record, in doctor and in the refusals and lines named here shows no
+  credential.** The record and doctor kept an address's user name, which is often a token, and
+  wrote down whole a URL flag typed without its scheme, as in `--address rok:pw@duck.local:9870`,
+  or one the parser cannot read, such as one with a stray `[`. The refusals about OpenRouter's
+  LLM list quoted the whole authority of `--base-url` and the error beside it, and a list that
   came back as something else quoted the whole address, a `?token=` included. The arm's refusal
   of a `--camera-url` it cannot use, rosarm's refusal of an address that is not `ws://` or
-  `wss://`, a passport url refused or answered with a status other than 200, and the Microduck's
-  and the Open Duck's refusals of an address, the connect that failed and the lines about the
-  map, the camera and its frames quoted the address the same way: `tcp://user:pw@duck:9870` reads
-  there as a host with the password in it. Each now quotes it as the run's record has it, with
-  the password and any query parameter named like a credential replaced with `***`; OpenRouter's
-  leave out the error's own words where those could repeat a piece of the address, and quote no
-  address Roboglot cannot read that holds a `@` or a `?`. An address with no credential in it
-  reads as before.
+  `wss://`, every message the passport reader gives about a url, and the Microduck's and the
+  Open Duck's refusals of an address, the connect that failed and the lines about the map, the
+  camera and its frames quoted the address as typed. Each now shows it with its userinfo, user
+  name and password, and the value of any query parameter named like a credential replaced with
+  `***`, as in `https://***@gateway.example/v1`, whether or not it has a scheme the parser reads;
+  OpenRouter's leave out the error's own words where those could repeat a piece of the address,
+  and quote no address Roboglot cannot read that holds a `@` or a `?`. An address with no
+  credential in it reads as before.
 - **A registry a project's `.env` names is refused by every command that reads one.** A
   `ROBOGLOT_REGISTRY_DIR` set by the `.env` of the folder a command ran in chose `robots.json` and
   `teams.json` for `run`, `drive`, `serve-mcp`, `doctor`, the `robot` and `team` commands and the
@@ -1547,9 +1558,9 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   read gives and `--json` carried `--address` and every `--camera-url`, typed or registered,
   exactly as given, though doctor already replaced the credentials in `ROBOGLOT_BASE_URL`
   because its output is what people paste into issues. Every URL the probe shows or writes now
-  keeps its scheme, host, port, path and username and has its password and any query parameter
-  named like a credential replaced with `***`, as the run's record has them. An address with no
-  credentials in it reads as before.
+  keeps its scheme, host, port and path and has its user name, its password and any query
+  parameter named like a credential replaced with `***`, as the run's record has them. An address
+  with no credentials in it reads as before.
 - **A robot name that would share another robot's memory and places is refused.** Those files
   are named with each run of hyphens folded into one and the hyphens at the ends taken off, and a
   name may hold both, so `arm-01`, `arm--01` and `arm-01-` registered as three robots that read

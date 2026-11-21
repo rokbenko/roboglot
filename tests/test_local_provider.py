@@ -433,7 +433,7 @@ async def test_llm_discovery_names_the_server_without_the_password_in_its_addres
     empty = LocalProvider(None, preset="vllm", base_url=url, client=FakeClient(llms=[]))
     with pytest.raises(ProviderError) as e:
         await empty.ensure_llm()
-    assert "the server at http://rok:***@box:8000/v1 lists no LLMs" in str(e.value)
+    assert "the server at http://***@box:8000/v1 lists no LLMs" in str(e.value)
     assert "pw-SECRET" not in str(e.value)
 
     async def refuse() -> Any:
@@ -444,7 +444,7 @@ async def test_llm_discovery_names_the_server_without_the_password_in_its_addres
     stopped = LocalProvider(None, preset="vllm", base_url=url, client=down)
     with pytest.raises(ProviderError) as e:
         await stopped.ensure_llm()
-    assert "cannot list LLMs at http://rok:***@box:8000/v1" in str(e.value)
+    assert "cannot list LLMs at http://***@box:8000/v1" in str(e.value)
     assert "pw-SECRET" not in str(e.value)
 
 

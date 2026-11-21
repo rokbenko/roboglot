@@ -55,11 +55,16 @@ ADDRESSES = (
     "ftp://rok:pw@duck.example/p.json?auth=x",
     "http://rok:pw@[::1",
     "duck.example/p.json?token=t0k",
+    "rok:pw@duck.example/p.json?key=k#x",
+    "tcp://rok:pw@[duck.local:9870/p?sig=s",
+    "https://sk-the-token@duck.example/p.json",
+    "http://[::1",
     "",
 )
-"""Addresses a passport refusal may quote: a password, a username alone, a credential in the
-query under the names in either case, a value holding an escape, a fragment, an empty query,
-another scheme, one that does not parse and one with no scheme."""
+"""Addresses a passport message may quote: a password, a user name alone and one that is a
+token, a credential in the query under the names in either case, a value holding an escape, a
+fragment, an empty query, another scheme, ones the parser cannot read, with and without a
+credential, and ones with no scheme."""
 
 
 def test_the_passports_rule_for_an_address_it_quotes_is_the_cores() -> None:

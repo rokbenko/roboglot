@@ -13,7 +13,7 @@ from typing import Any
 import streamlit as st
 
 from roboglot.webui import catalog, jobs, launch, widgets
-from roboglot.webui.options import argv_for, environment_for
+from roboglot.webui.options import argv_for, body_refusal, environment_for
 from roboglot.webui.state import setup
 
 
@@ -112,6 +112,9 @@ def _start(task: dict[str, Any]) -> None:
     shared = setup()
     values = {**shared.options(), **task}
     argv = argv_for("run", values)
+    if (refused := body_refusal("run", values)) is not None:
+        st.error(refused)
+        return
     try:
         job = jobs.table().start(
             "goal",

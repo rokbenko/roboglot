@@ -19,6 +19,7 @@ from roboglot.webui.options import (
     PANELS,
     _kind,
     argv_for,
+    body_refusal,
     by_panel,
     environment_for,
     options,
@@ -128,6 +129,23 @@ def test_the_extra_body_reaches_a_run_by_its_variable_and_never_its_command_line
     assert environment_for(command, chosen) == {"ROBOGLOT_EXTRA_BODY": body}
     assert environment_for(command, {"llm": "openrouter"}) == {}
     assert environment_for(command, {**chosen, "controller": "vla"}) == {}
+
+
+@pytest.mark.parametrize("llm", ["anthropic", "gemini", "openrouter"])
+@pytest.mark.parametrize("command", ["run", "drive"])
+def test_an_extra_body_that_is_not_one_json_object_is_refused_before_the_run_starts(
+    command: str, llm: str
+) -> None:
+    """On the command line `run` refused such a body for every pilot as it parsed the flag. By
+    `ROBOGLOT_EXTRA_BODY` only the pilots on OpenAI's API read it, so for Anthropic's or Google's
+    the page's run went ahead with the body unread and nothing said. The page refuses it before
+    it starts the run, in the words `run` used for the flag; a good body, or none, is no refusal."""
+    refused = body_refusal(command, {"llm": llm, "extra_body": "{not json"})
+    assert refused is not None and refused.startswith("--extra-body: not valid JSON"), refused
+    assert body_refusal(command, {"llm": llm, "extra_body": "[1, 2]"}) is not None
+    assert body_refusal(command, {"llm": llm, "extra_body": '{"top_p": 0.5}'}) is None
+    assert body_refusal(command, {"llm": llm}) is None
+    assert body_refusal(command, {"llm": llm, "extra_body": "{x", "controller": "vla"}) is None
 
 
 def test_one_set_of_choices_makes_both_commands() -> None:

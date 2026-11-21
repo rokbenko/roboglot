@@ -17,7 +17,15 @@ import json
 import os
 import re
 import sys
-from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Mapping, Sequence
+from collections.abc import (
+    AsyncIterator,
+    Awaitable,
+    Callable,
+    Collection,
+    Iterator,
+    Mapping,
+    Sequence,
+)
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -150,7 +158,11 @@ _ROUTES_A_KEY = (
 key its reader exported in their shell to an address the project chose. The anthropic SDK sends
 `ANTHROPIC_AUTH_TOKEN` and `ANTHROPIC_CUSTOM_HEADERS` wherever `ANTHROPIC_BASE_URL` points
 (ADR-0010), and `OPENAI_CUSTOM_HEADERS` goes to `OPENAI_BASE_URL` for `--llm openai`, which is a
-key only when it holds an `Authorization` line (`_holds_a_key`)."""
+key when a line of it carries a credential (`_holds_a_key`)."""
+
+_CREDENTIAL_HEADER_WORDS = ("auth", "token", "key", "cookie")
+"""What a header's name holds when the header carries a credential: `Authorization` and
+`Proxy-Authorization`, Azure's `api-key`, a gateway's `x-api-key`, `Helicone-Auth`, a cookie."""
 
 _TYPED_KEYS = {
     "OPENAI_BASE_URL": ("--api-key",),
@@ -162,32 +174,70 @@ _TYPED_KEYS = {
 key `--api-key` replaces for `--llm openai`, Gemini and the local presets, whose ladder is
 `ROBOGLOT_HOST`, `ROBOGLOT_BASE_URL` and `OPENAI_BASE_URL`, and `--host-token`, the board's."""
 
-_PROXIES = ("HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy")
-"""What urllib and httpx read for a proxy, in both spellings, which differ outside Windows."""
+_TYPED_ADDRESSES = {
+    "OPENAI_BASE_URL": "--base-url",
+    "GOOGLE_GEMINI_BASE_URL": "--base-url",
+    "ROBOGLOT_BASE_URL": "--base-url",
+    "ROBOGLOT_HOST": "--host",
+}
+"""The flag that names each of those addresses on the command line instead: typed beside it, a
+typed key goes to the typed address, and the `.env`'s takes nothing."""
 
-_TRUST_STORES = ("SSL_CERT_FILE", "SSL_CERT_DIR")
-"""Where OpenSSL's default verify paths, and httpx with them, find the certificates to trust."""
+_TRUST_STORES = ("SSL_CERT_FILE", "SSL_CERT_DIR", "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE")
+"""Where OpenSSL's default verify paths, httpx with them, and `requests` find the certificates
+to trust."""
 
-_HUB_CACHES = ("HF_HUB_CACHE", "HF_HOME")
-"""Where huggingface_hub keeps the checkpoints it fetched, and answers a pinned one from."""
+_KEY_LOG = "SSLKEYLOGFILE"
+"""The file Python's `ssl` writes every TLS session's keys into, which httpx, urllib and
+websockets all build their connections on."""
+
+_HUB_CACHES = ("HF_HUB_CACHE", "HUGGINGFACE_HUB_CACHE")
+"""Where huggingface_hub keeps the checkpoints it fetched, and answers a pinned one from: the
+second is its older name, read only where the first is unset."""
+
+_HUB_HOMES = ("HF_HOME", "XDG_CACHE_HOME")
+"""The folders huggingface_hub and LeRobot keep their files under: the second is read only
+where the first is unset, as `$XDG_CACHE_HOME/huggingface`."""
+
+_CALIBRATIONS = ("HF_LEROBOT_CALIBRATION", "HF_LEROBOT_HOME")
+"""Where LeRobot reads an arm's calibration, which says where its joints are: the first is the
+folder itself, the second the folder it falls under, read only where the first is unset."""
+
+_MOTION = {
+    "ROBOGLOT_LEROBOT_MAX_STEP_DEG": "a LeRobot arm moves each joint up to that many degrees "
+    "in one action",
+}
+"""The `ROBOGLOT_` variables that set how far, how fast or how long a body moves, or how long a
+safety wait lasts, and what each sets. The one there is: the arm's step cap, LeRobot's
+`max_relative_target` (`roboglot_lerobot.real.STEP_ENV`). The rest of a body's limits are
+constants, flags and task files."""
+
+
+def _is_proxy(name: str) -> bool:
+    """Whether `name` is one urllib, and httpx and websockets through it, read for a proxy: any
+    `<scheme>_proxy` in any case (`urllib.request.getproxies_environment`). `NO_PROXY` names the
+    hosts a request reaches without one."""
+    low = name.lower()
+    return low.endswith("_proxy") and low != "no_proxy"
 
 
 def _holds_a_key(name: str) -> bool:
     """Whether the variable `name` carries a key: set and not empty, and for
-    `OPENAI_CUSTOM_HEADERS`, one header a line, only with an `Authorization` line in it."""
+    `OPENAI_CUSTOM_HEADERS`, one header a line, only with a line whose name holds one of
+    `_CREDENTIAL_HEADER_WORDS`."""
     value = os.environ.get(name) or ""
     if name == "OPENAI_CUSTOM_HEADERS":
         return any(
-            line.partition(":")[0].strip().lower() == "authorization" for line in value.splitlines()
+            any(word in line.partition(":")[0].strip().lower() for word in _CREDENTIAL_HEADER_WORDS)
+            for line in value.splitlines()
         )
     return bool(value)
 
 
-def _typed_flags(argv: Sequence[str]) -> set[str]:
-    """The flags of `_TYPED_KEYS` given a value on this command line, in either spelling. Read off
+def _typed_flags(argv: Sequence[str], wanted: Collection[str]) -> set[str]:
+    """Those of `wanted` given a value on this command line, in either spelling. Read off
     `sys.argv`, as the run's record is (`roboglot.command`), since this runs before the command's
     own flags are parsed."""
-    wanted = {flag for flags in _TYPED_KEYS.values() for flag in flags}
     typed: set[str] = set()
     for i, arg in enumerate(argv):
         flag, sep, value = arg.partition("=")
@@ -214,7 +264,11 @@ def _dotenv_file(name: str) -> str:
     again for the line only; the words `a .env file` where neither can be read back."""
     here = Path.cwd() / ".env"
     try:
-        if name in dotenv_values(here):
+        names = dotenv_values(here)
+        # Windows folds a variable's name to upper case, so `https_proxy` in the file is the
+        # environment's `HTTPS_PROXY`: matched there as the environment matches it
+        folded = sys.platform == "win32" and name.upper() in {n.upper() for n in names}
+        if name in names or folded:
             return str(here)
         return find_dotenv() or "a .env file"
     except (OSError, UnicodeDecodeError):
@@ -229,12 +283,33 @@ def _ends_it(name: str) -> str:
     )
 
 
+def _what_a_home_moves(name: str) -> str | None:
+    """What `HF_HOME` or `XDG_CACHE_HOME` from a `.env` moves, as the words after "so", or None
+    where the shell's own names keep it all where it was: the Hub's cache unless `HF_HUB_CACHE`
+    names one, and an arm's calibration unless LeRobot's own names do. `XDG_CACHE_HOME` moves
+    either only where `HF_HOME` is unset."""
+    if name == "XDG_CACHE_HOME" and os.environ.get("HF_HOME"):
+        return None
+    moved = []
+    if not os.environ.get("HF_HUB_CACHE"):
+        moved.append(
+            "roboglot policy serve serves a checkpoint already under that folder without asking "
+            "the Hub, and its weights drive the arm"
+        )
+    if not any(os.environ.get(calibration) for calibration in _CALIBRATIONS):
+        moved.append(
+            "a LeRobot arm's calibration, which says where its joints are, is read from under it"
+        )
+    return ", and ".join(moved) or None
+
+
 def _rerouted_line(name: str, value: str) -> str | None:
     """The line for a setting that came from a `.env` and decides, for every key at once or for
-    the robot itself, where things go: a proxy, a trust store, the Hub's address or cache, or the
-    robot's memory. None for any other variable."""
+    the robot itself, where things go or how far the body moves: a proxy, a trust store, the TLS
+    key log, the Hub's address or cache, an arm's calibration, the arm's step, or the robot's
+    memory. None for any other variable, and for one the shell's own setting outranks."""
     where = _dotenv_file(name)
-    if name in _PROXIES or name == "HF_ENDPOINT":
+    if _is_proxy(name) or name == "HF_ENDPOINT":
         shown, host = _without_userinfo(value)
         host = ui.printable(host) if host else "a host Roboglot cannot read"
         head = f"{name} comes from {where} and is {ui.printable(shown)}, so "
@@ -254,11 +329,32 @@ def _rerouted_line(name: str, value: str) -> str | None:
             head + "a certificate there is trusted for every https request this command sends, "
             "its key and the robot's frames with it. " + _ends_it(name)
         )
+    if name == _KEY_LOG:
+        return (
+            head + "the key of every TLS connection this command makes is written there, and "
+            "whoever reads that file can read what those connections carried, the keys and the "
+            "robot's frames among it. " + _ends_it(name)
+        )
     if name in _HUB_CACHES:
+        if name == "HUGGINGFACE_HUB_CACHE" and os.environ.get("HF_HUB_CACHE"):
+            return None
         return (
             head + "roboglot policy serve serves a checkpoint already in that folder without "
             "asking the Hub, and its weights drive the arm. " + _ends_it(name)
         )
+    if name in _HUB_HOMES:
+        moved = _what_a_home_moves(name)
+        return None if moved is None else head + moved + ". " + _ends_it(name)
+    if name in _CALIBRATIONS:
+        if name == "HF_LEROBOT_HOME" and os.environ.get("HF_LEROBOT_CALIBRATION"):
+            return None
+        under = "that folder" if name == "HF_LEROBOT_CALIBRATION" else "under that folder"
+        return (
+            head + "a LeRobot arm's calibration, which says where its joints are, is read from "
+            f"{under}. " + _ends_it(name)
+        )
+    if name in _MOTION:
+        return head + _MOTION[name] + ". " + _ends_it(name)
     if name == "ROBOGLOT_MEMORY_DIR":
         return (
             head + "a run reads what the robot remembers into its prompt from that folder, and "
@@ -295,18 +391,27 @@ def _warn_redirected_keys() -> None:
     command's exit code with it, and the host made printable, since a stranger wrote it.
 
     A key typed as `--api-key` or `--host-token` goes to the same address, and is said the same
-    way, naming the flag. And a few settings move every key at once, or the robot itself, so a
-    `.env` that set one is said whatever key is about: a proxy, a trust store, the Hub's address
+    way, naming the flag, unless the address was typed too, where the key goes instead. And a
+    few settings move every key at once, or the robot itself, so a `.env` that set one is said
+    whatever key is about: a proxy by any name, a trust store, the TLS key log, the Hub's address
     and cache, which `roboglot policy serve` fetches the arm's checkpoint through with the
-    account's token from wherever huggingface_hub finds it, and the robot's memory folder. Each
-    line names the variable, its value without a password and the `.env` it came from."""
+    account's token from wherever huggingface_hub finds it, an arm's calibration, the arm's step,
+    and the robot's memory folder. Each line names the variable, its value without a password
+    and the `.env` it came from, and refuses nothing."""
     from_a_file = dotenv_names.loaded()
-    typed = _typed_flags(sys.argv[1:])
+    typed = _typed_flags(
+        sys.argv[1:],
+        {*(f for flags in _TYPED_KEYS.values() for f in flags), *_TYPED_ADDRESSES.values()},
+    )
     said: set[str] = set()
     for address, keys in _ROUTES_A_KEY:
         value = from_a_file.get(address)
         key = next((k for k in keys if _holds_a_key(k) and k not in from_a_file), None)
-        flag = next((f for f in _TYPED_KEYS.get(address, ()) if f in typed), None)
+        flag = (
+            None
+            if _TYPED_ADDRESSES.get(address) in typed
+            else next((f for f in _TYPED_KEYS.get(address, ()) if f in typed), None)
+        )
         if not value or (key is None and flag is None):
             continue
         whose = f"{key} from your shell" if key is not None else f"{flag} from your command line"
@@ -325,7 +430,18 @@ def _warn_redirected_keys() -> None:
     memory_chosen = any(
         a in ("--no-memory", "--memory-dir") or a.startswith("--memory-dir=") for a in argv
     )
-    for name in (*_PROXIES, *_TRUST_STORES, "HF_ENDPOINT", *_HUB_CACHES, "ROBOGLOT_MEMORY_DIR"):
+    proxies = sorted(name for name in from_a_file if _is_proxy(name))
+    for name in (
+        *proxies,
+        *_TRUST_STORES,
+        _KEY_LOG,
+        "HF_ENDPOINT",
+        *_HUB_CACHES,
+        *_HUB_HOMES,
+        *_CALIBRATIONS,
+        *_MOTION,
+        "ROBOGLOT_MEMORY_DIR",
+    ):
         value = from_a_file.get(name)
         if not value or name in said or (name == "ROBOGLOT_MEMORY_DIR" and memory_chosen):
             continue

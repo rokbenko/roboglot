@@ -4486,6 +4486,26 @@ def test_a_credential_in_the_extra_body_is_hidden_everywhere_the_command_is_writ
     assert '"authorization": "***"' in _terminal(tmp_path).splitlines()[0]
 
 
+def test_an_address_typed_with_no_scheme_writes_no_password_into_the_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`--address rok:pw@duck.local:9870`, a URL flag typed without its scheme, was no URL to
+    the redaction, which wrote it down as typed into `summary.json`, `terminal.txt` and
+    `run_start`. Every file the run wrote is searched for the bare password."""
+    secret = "s3cret-typed-with-no-scheme"
+    result = _typed_run(
+        tmp_path, monkeypatch, "--no-memory", "--address", f"rok:{secret}@duck.local:9870"
+    )
+    assert result.exit_code == 0, result.output
+    holding = [
+        path
+        for path in (tmp_path / "runs").rglob("*")
+        if path.is_file() and secret in path.read_text(encoding="utf-8", errors="replace")
+    ]
+    assert not holding, holding
+    assert _events(tmp_path)[0]["command"][-1] == "***@duck.local:9870"
+
+
 def test_the_record_says_what_was_asked_for_and_which_roboglot_ran_it(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

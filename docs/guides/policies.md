@@ -314,8 +314,9 @@ can, since what the token may do goes wherever it does. Roboglot finds it where 
 does, in `HF_TOKEN`, then `HUGGING_FACE_HUB_TOKEN`, then the file `hf auth login` writes, and no
 variable moves where `roboglot policy endpoint` sends it. `roboglot policy serve` fetches its
 checkpoint through huggingface_hub, which sends the token wherever `HF_ENDPOINT` points and answers
-a pinned checkpoint from its cache (`HF_HUB_CACHE`, `HF_HOME`) without asking; each of the three
-that came from a project's `.env` is said on stderr before anything is fetched. The laptop needs
+a pinned checkpoint from its cache (`HF_HUB_CACHE`, `HUGGINGFACE_HUB_CACHE`, `HF_HOME`,
+`XDG_CACHE_HOME`) without asking; each of those that came from a project's `.env` is said on
+stderr before anything is fetched. The laptop needs
 `roboglot[lerobot]` and nothing more: the
 container installs the server's extra itself.
 

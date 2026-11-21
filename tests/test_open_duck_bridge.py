@@ -538,7 +538,7 @@ def test_an_address_refused_is_quoted_without_its_password(typed: str) -> None:
     with pytest.raises(TransportError) as refused:
         parse_address(typed)
     said = str(refused.value)
-    assert "s3cret-duck" not in said and "rok:***@duck.local" in said, said
+    assert "s3cret-duck" not in said and "***@duck.local" in said, said
 
 
 async def test_a_failed_connect_quotes_no_password(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -552,7 +552,30 @@ async def test_a_failed_connect_quotes_no_password(monkeypatch: pytest.MonkeyPat
     with pytest.raises(TransportError) as failed:
         await OpenDuckBridge("tcp://rok:s3cret-duck@127.0.0.1:1").connect()
     said = str(failed.value)
-    assert "s3cret-duck" not in said and "tcp://rok:***@127.0.0.1:1" in said, said
+    assert "s3cret-duck" not in said and "tcp://***@127.0.0.1:1" in said, said
+
+
+@pytest.mark.parametrize(
+    "typed", ["rok:s3cret-duck@duck.local:nine", "rok:s3cret-duck@duck.local:9871"]
+)
+async def test_an_address_with_no_scheme_is_quoted_without_its_password(
+    typed: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The bridge takes an address with no `tcp://` as the same address with one, so
+    `rok:pw@duck:9871` reads as the host `rok:pw@duck`, and the redaction left a value with no
+    scheme as it was typed: the bad port's refusal and the failed connect quoted the password."""
+
+    async def refused(*_args: Any, **_kwargs: Any) -> Any:
+        raise ConnectionRefusedError("refused")
+
+    monkeypatch.setattr(asyncio, "open_connection", refused)
+    with pytest.raises(TransportError) as failed:
+        if typed.endswith("nine"):
+            parse_address(typed)
+        else:
+            await OpenDuckBridge(typed).connect()
+    said = str(failed.value)
+    assert "s3cret-duck" not in said and "***@duck.local" in said, said
 
 
 async def test_an_answer_over_asyncios_default_line_reaches_the_client(bridge: FakeBridge) -> None:

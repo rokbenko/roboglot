@@ -51,37 +51,55 @@ def _query_name(pair: str) -> str:
     return pair.split("=", 1)[0].lower()
 
 
+def _redacted_query(query: str) -> str:
+    """`query` with the value of every pair named in `SECRET_QUERY_KEYS` replaced, the rest as
+    typed: split by hand, as the core's rule splits it, since `parse_qsl` percent-decodes."""
+    pairs = query.split("&")
+    if not any(_query_name(pair) in SECRET_QUERY_KEYS for pair in pairs):
+        return query
+    return "&".join(
+        f"{pair.split('=', 1)[0]}={HIDDEN}" if _query_name(pair) in SECRET_QUERY_KEYS else pair
+        for pair in pairs
+    )
+
+
+def _without_userinfo(authority: str) -> str:
+    """An authority with everything before its last `@` replaced, the user name with the
+    password, since a token is often typed as the user name."""
+    return f"{HIDDEN}@{authority.rpartition('@')[2]}" if "@" in authority else authority
+
+
+def _shown_by_hand(url: str) -> str:
+    """A url the parser cannot read, or one with no scheme or no host, taken apart as a url is,
+    its credentials replaced, and put back with the separators it had."""
+    head, hashed, fragment = url.partition("#")
+    head, asked, query = head.partition("?")
+    scheme, sep, rest = head.partition("://")
+    if not sep:
+        scheme, rest = "", head
+    authority, slash, path = rest.partition("/")
+    return (
+        f"{scheme}{sep}{_without_userinfo(authority)}{slash}{path}"
+        f"{asked}{_redacted_query(query) if asked else query}{hashed}{fragment}"
+    )
+
+
 def _shown(url: str) -> str:
-    """`url` as a refusal quotes it, with its credentials taken out: a passport served behind a
+    """`url` as a message quotes it, with its credentials taken out: a passport served behind a
     password is read with it in its url, or with a token in its query. This package imports
     only itself, the standard library and `cryptography` (`tests/test_passport_isolation.py`),
     so this is `roboglot.command.redacted_url`'s rule, kept here and held equal to it there: the
-    username stays and the password becomes `***`, and so does the value of every query
-    parameter named in `SECRET_QUERY_KEYS`, every other pair carried across as it was typed. An
-    address with no scheme or no host, or one that does not parse, is returned as it was."""
+    userinfo goes whole, user name and password, and so does the value of every query parameter
+    named in `SECRET_QUERY_KEYS`. A url the parser cannot read, or one with no scheme or no host,
+    loses them all the same (`_shown_by_hand`), and one with none comes back as it was."""
     try:
         parts = urlsplit(url)
     except ValueError:
-        return url
+        return _shown_by_hand(url)
     if not parts.scheme or not parts.netloc:
-        return url
-    netloc = parts.netloc
-    if "@" in netloc:
-        userinfo, _, host = netloc.rpartition("@")
-        user = userinfo.partition(":")[0]
-        netloc = f"{user}:{HIDDEN}@{host}" if ":" in userinfo else f"{userinfo}@{host}"
-    query = parts.query
-    if query:
-        # by hand, as the core's rule does: `parse_qsl` percent-decodes, and a pair rebuilt from
-        # it is not the pair typed
-        pairs = query.split("&")
-        if any(_query_name(pair) in SECRET_QUERY_KEYS for pair in pairs):
-            query = "&".join(
-                f"{pair.split('=', 1)[0]}={HIDDEN}"
-                if _query_name(pair) in SECRET_QUERY_KEYS
-                else pair
-                for pair in pairs
-            )
+        return _shown_by_hand(url)
+    netloc = _without_userinfo(parts.netloc)
+    query = _redacted_query(parts.query) if parts.query else parts.query
     return urlunsplit((parts.scheme, netloc, parts.path, query, parts.fragment))
 
 
@@ -131,7 +149,9 @@ def fetch(url: str, *, limit: int = MAX_WIRE_BYTES, timeout: float = FETCH_TIMEO
     status, reason, headers, body = _exchange("GET", url, None, "", limit, timeout)
     if status in _REDIRECTS:
         where = headers.get("location", "somewhere else")
-        raise PassportError("5.7", f"it redirects to {where}, and a reader follows no redirects")
+        raise PassportError(
+            "5.7", f"it redirects to {_shown(where)}, and a reader follows no redirects"
+        )
     if status != 200:
         raise HttpStatus(url, status, reason)
     if len(body) > limit:
@@ -150,7 +170,9 @@ def post(
     status, _reason, headers, body = _exchange("POST", url, data, kind, limit, timeout)
     if status in _REDIRECTS:
         where = headers.get("location", "somewhere else")
-        raise PassportError("6.2", f"it redirects to {where}, and talk follows no redirects")
+        raise PassportError(
+            "6.2", f"it redirects to {_shown(where)}, and talk follows no redirects"
+        )
     if len(body) > limit:
         raise PassportError(
             "6.1", f"{_shown(url)} answered with more than the {limit} bytes a reply has"
@@ -170,10 +192,12 @@ def _exchange(
     if parts.scheme not in ("http", "https") or not host:
         raise PassportError("5.7", f"{_shown(url)!r} is not an http or https URL")
     if parts.username is not None or parts.password is not None:
-        raise PassportError("5.7", f"{url!r} carries a user name, which a reader never sends")
+        raise PassportError(
+            "5.7", f"{_shown(url)!r} carries a user name, which a reader never sends"
+        )
     path = (parts.path or "/") + (f"?{parts.query}" if parts.query else "")
     if not path.isascii() or any(c in path for c in " \r\n"):
-        raise PassportError("5.7", f"{url!r} has a path a request cannot carry as it is")
+        raise PassportError("5.7", f"{_shown(url)!r} has a path a request cannot carry as it is")
     authority = f"[{host}]" if ":" in host else host
     if port is not None:
         authority += f":{port}"
@@ -203,7 +227,7 @@ def _exchange(
     except PassportError:
         raise
     except OSError as e:
-        raise Unreachable(f"{url} could not be reached: {e}") from e
+        raise Unreachable(f"{_shown(url)} could not be reached: {e}") from e
     return _parse(answer, url)
 
 
@@ -213,18 +237,22 @@ def _read(sock: socket.socket, budget: int, deadline: float, url: str, timeout: 
     while True:
         left = deadline - time.monotonic()
         if left <= 0:
-            raise Unreachable(f"{url} took more than the {timeout:g} s a reader waits")
+            raise Unreachable(f"{_shown(url)} took more than the {timeout:g} s a reader waits")
         sock.settimeout(left)
         try:
             chunk = sock.recv(min(65_536, budget - total))
         except TimeoutError as e:
-            raise Unreachable(f"{url} took more than the {timeout:g} s a reader waits") from e
+            raise Unreachable(
+                f"{_shown(url)} took more than the {timeout:g} s a reader waits"
+            ) from e
         if not chunk:
             return b"".join(chunks)
         chunks.append(chunk)
         total += len(chunk)
         if total >= budget:
-            raise PassportError("rule 1", f"{url} sent more than a reader reads of a passport")
+            raise PassportError(
+                "rule 1", f"{_shown(url)} sent more than a reader reads of a passport"
+            )
 
 
 def _parse(data: bytes, url: str) -> tuple[int, str, dict[str, str], bytes]:
@@ -232,32 +260,32 @@ def _parse(data: bytes, url: str) -> tuple[int, str, dict[str, str], bytes]:
     head, blank, body = data.partition(b"\r\n\r\n")
     if not blank:
         if len(data) >= HEADER_BYTES:
-            raise PassportError("5.7", f"{url} sent more headers than a reader reads")
-        raise PassportError("5.7", f"{url} did not answer in HTTP, or stopped partway")
+            raise PassportError("5.7", f"{_shown(url)} sent more headers than a reader reads")
+        raise PassportError("5.7", f"{_shown(url)} did not answer in HTTP, or stopped partway")
     if len(head) > HEADER_BYTES:
-        raise PassportError("5.7", f"{url} sent more headers than a reader reads")
+        raise PassportError("5.7", f"{_shown(url)} sent more headers than a reader reads")
     status_line, *lines = head.split(b"\r\n")
     match = _STATUS.match(status_line)
     if match is None:
-        raise PassportError("5.7", f"{url} did not answer in HTTP")
+        raise PassportError("5.7", f"{_shown(url)} did not answer in HTTP")
     headers: dict[str, str] = {}
     for line in lines:
         name, colon, value = line.partition(b":")
         if not colon:
-            raise PassportError("5.7", f"{url} sent a header that is not a header")
+            raise PassportError("5.7", f"{_shown(url)} sent a header that is not a header")
         key = name.strip().decode("latin-1").lower()
         text = value.strip().decode("latin-1")
         if key in headers and headers[key] != text and key in ("content-length", "location"):
-            raise PassportError("5.7", f"{url} sent two different {key} headers")
+            raise PassportError("5.7", f"{_shown(url)} sent two different {key} headers")
         headers[key] = text
     if headers.get("transfer-encoding", "").lower() == "chunked":
         body = _dechunk(body, url)
     elif "content-length" in headers:
         length = headers["content-length"]
         if not length.isdigit():
-            raise PassportError("5.7", f"{url} sent a Content-Length that is not a number")
+            raise PassportError("5.7", f"{_shown(url)} sent a Content-Length that is not a number")
         if len(body) < int(length):
-            raise PassportError("5.7", f"{url} closed before it sent all it said it would")
+            raise PassportError("5.7", f"{_shown(url)} closed before it sent all it said it would")
         body = body[: int(length)]
     return int(match.group(1)), (match.group(2) or b"").decode("latin-1"), headers, body
 
@@ -270,12 +298,12 @@ def _dechunk(body: bytes, url: str) -> bytes:
         line, newline, rest = rest.partition(b"\r\n")
         size_text = line.split(b";", 1)[0].strip()
         if not newline or not re.fullmatch(rb"[0-9A-Fa-f]{1,8}", size_text):
-            raise PassportError("5.7", f"{url} sent chunks a reader cannot follow")
+            raise PassportError("5.7", f"{_shown(url)} sent chunks a reader cannot follow")
         size = int(size_text, 16)
         if size == 0:
             return bytes(out)
         if len(rest) < size + 2:
-            raise PassportError("5.7", f"{url} closed before it sent all it said it would")
+            raise PassportError("5.7", f"{_shown(url)} closed before it sent all it said it would")
         out += rest[:size]
         rest = rest[size + 2 :]
 
@@ -304,5 +332,7 @@ def fetch_passport(url: str, *, timeout: float = FETCH_TIMEOUT_S) -> bytes:
 
 def _signed(url: str, body: bytes) -> bytes:
     if not jws.looks_like_jws(body.decode("utf-8", errors="replace")):
-        raise PassportError("4.4", f"{url} is where a signed passport belongs, and it served none")
+        raise PassportError(
+            "4.4", f"{_shown(url)} is where a signed passport belongs, and it served none"
+        )
     return body

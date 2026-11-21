@@ -164,7 +164,7 @@ def test_the_policy_servers_url_and_token_are_redacted_like_the_rest() -> None:
         "policy",
         "check",
         "--policy-url",
-        f"https://rok:{HIDDEN}@gpu.example.com:9875",
+        f"https://{HIDDEN}@gpu.example.com:9875",
         f"--policy-token={HIDDEN}",
     ]
 
@@ -173,7 +173,7 @@ def test_the_policy_servers_url_and_token_are_redacted_like_the_rest() -> None:
 def test_both_shell_spellings_of_a_url_flag_lose_the_password(flag: str) -> None:
     """Parametrised over the real tuple, so a fourth URL flag cannot be added untested."""
     typed = "https://rok:hunter2@gateway.example.com:8443/v1/chat"
-    clean = f"https://rok:{HIDDEN}@gateway.example.com:8443/v1/chat"
+    clean = f"https://{HIDDEN}@gateway.example.com:8443/v1/chat"
     assert redacted_argv([flag, typed]) == [flag, clean]
     assert redacted_argv([f"{flag}={typed}"]) == [f"{flag}={clean}"]
 
@@ -184,22 +184,22 @@ def test_both_shell_spellings_of_a_url_flag_lose_the_password(flag: str) -> None
         # An LLM proxy, which is what `--base-url` is pointed at.
         (
             "https://rok:hunter2@gateway.example.com:8443/v1",
-            f"https://rok:{HIDDEN}@gateway.example.com:8443/v1",
+            f"https://{HIDDEN}@gateway.example.com:8443/v1",
         ),
         # A rosbridge, which is what `--address` is pointed at.
-        ("ws://rok:hunter2@rosbridge.local:9090", f"ws://rok:{HIDDEN}@rosbridge.local:9090"),
+        ("ws://rok:hunter2@rosbridge.local:9090", f"ws://{HIDDEN}@rosbridge.local:9090"),
         # An IP camera's snapshot, which is what `--camera-url` is pointed at.
         (
             "http://admin:letmein@camera.local/snapshot.jpg",
-            f"http://admin:{HIDDEN}@camera.local/snapshot.jpg",
+            f"http://{HIDDEN}@camera.local/snapshot.jpg",
         ),
     ],
 )
 def test_a_url_keeps_the_half_a_reader_needs_and_loses_the_half_that_rotates(
     typed: str, expected: str
 ) -> None:
-    """Somebody reading a failed run has to see which gateway it was pointed at, and the
-    username is how they recognise which account was used."""
+    """Somebody reading a failed run has to see which gateway it was pointed at. The userinfo
+    goes whole, the user name with the password, since a token is often typed as the user name."""
     cleaned = redacted_url(typed)
     assert cleaned == expected
     assert "hunter2" not in cleaned
@@ -208,7 +208,7 @@ def test_a_url_keeps_the_half_a_reader_needs_and_loses_the_half_that_rotates(
     assert urlsplit(cleaned).port == urlsplit(typed).port
     assert urlsplit(cleaned).path == urlsplit(typed).path
     assert urlsplit(cleaned).hostname == urlsplit(typed).hostname
-    assert urlsplit(cleaned).username == urlsplit(typed).username
+    assert urlsplit(cleaned).username == HIDDEN
 
 
 @pytest.mark.parametrize(
@@ -248,9 +248,6 @@ def test_a_url_with_no_credential_in_it_comes_back_byte_identical() -> None:
     comes back re-spelled is one a reader cannot paste back into curl."""
     typed = "https://gateway.example.com:8443/v1/chat/completions?model=qwen3&stream=true"
     assert redacted_url(typed) == typed
-    assert (
-        redacted_url("https://rok@gateway.example.com/v1") == "https://rok@gateway.example.com/v1"
-    )
 
 
 @pytest.mark.parametrize(
@@ -279,6 +276,58 @@ def test_a_url_that_does_not_parse_is_returned_as_it_was_typed() -> None:
     assert redacted_url(typed) == typed
 
 
+@pytest.mark.parametrize(
+    ("typed", "expected"),
+    [
+        ("rok:s3cret-typed@gateway.example/api/v1", f"{HIDDEN}@gateway.example/api/v1"),
+        ("rok:s3cret-typed@duck.local:9871", f"{HIDDEN}@duck.local:9871"),
+        ("tcp://rok:s3cret-typed@[duck.local:9870", f"tcp://{HIDDEN}@[duck.local:9870"),
+        ("http://rok:s3cret-typed@[::1", f"http://{HIDDEN}@[::1"),
+        ("gateway.example/v1?token=s3cret-typed&x=1", f"gateway.example/v1?token={HIDDEN}&x=1"),
+    ],
+    ids=["no-scheme", "no-scheme-with-a-port", "a-stray-bracket", "an-unclosed-ipv6", "a-query"],
+)
+def test_an_address_redaction_cannot_read_loses_its_credentials_all_the_same(
+    typed: str, expected: str
+) -> None:
+    """A URL flag typed without its scheme reads as the scheme `rok` and no host, and one stray
+    `[` makes the parser raise, and either way the address was written into the record as typed,
+    password and all. What comes before the last `@` of its authority goes, as does a
+    credential-named query value, and the rest is carried across as it was typed."""
+    assert redacted_url(typed) == expected
+
+
+@pytest.mark.parametrize(
+    ("flag", "typed"),
+    [
+        ("--base-url", "rok:s3cret-typed@gateway.example/api/v1"),
+        ("--address", "rok:s3cret-typed@duck.local:9871"),
+        ("--decision-url", "rok:s3cret-typed@stepper.example:8000/v1"),
+    ],
+)
+@pytest.mark.parametrize("spelling", ["separate", "equals"])
+def test_a_password_in_a_url_flag_with_no_scheme_never_reaches_the_record(
+    flag: str, typed: str, spelling: str
+) -> None:
+    """The same mistake through the function every record is written from (`command_line`):
+    `run_start.command`, `summary.json`, the first line of `terminal.txt` and a team's summary."""
+    argv = ["run", "hello-world", flag, typed] if spelling == "separate" else [f"{flag}={typed}"]
+    assert "s3cret-typed" not in " ".join(command_line(argv)), command_line(argv)
+    assert "s3cret-typed" not in command_text(argv)
+
+
+@pytest.mark.parametrize(
+    "typed",
+    ["https://sk-live-the-token@gw.example/v1", "https://sk-live-the-token:@gw.example/v1"],
+    ids=["a-user-name", "a-user-name-and-no-password"],
+)
+def test_an_address_is_written_down_with_no_userinfo_at_all(typed: str) -> None:
+    """A token is often the user name, as in `https://<token>@gw/v1`, and the user name was kept
+    as the half a reader needed. The whole userinfo goes now: the scheme, the host, the port and
+    the path are what tells a reader which gateway it was."""
+    assert redacted_url(typed) == f"https://{HIDDEN}@gw.example/v1"
+
+
 @pytest.mark.parametrize("flag", ["--goal", "--task-name", "--llm"])
 def test_a_url_on_a_flag_that_is_not_a_url_flag_is_not_touched(flag: str) -> None:
     """Redaction goes by the flag a value followed and never by how the value looks. A task
@@ -292,10 +341,10 @@ def test_a_password_in_a_url_never_reaches_the_line_the_record_keeps() -> None:
     """The whole point of the module, through the function the record actually calls."""
     line = command_text(["run", "--base-url", "https://rok:hunter2@gw.example.com/v1", "--yes"])
     assert "hunter2" not in line
-    assert f"https://rok:{HIDDEN}@gw.example.com/v1" in line
+    assert f"https://{HIDDEN}@gw.example.com/v1" in line
     assert command_line(["--camera-url=http://admin:letmein@camera.local/snapshot.jpg"]) == [
         "roboglot",
-        f"--camera-url=http://admin:{HIDDEN}@camera.local/snapshot.jpg",
+        f"--camera-url=http://{HIDDEN}@camera.local/snapshot.jpg",
     ]
 
 
