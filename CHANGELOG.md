@@ -867,6 +867,35 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   status shows when it has ended` and let go at once, and the journal says `a goal: <text>, its
   terminal asked to quit at once and is let go; the run is still ending, and the service stays
   up` before that line.
+- **A Bluetooth radio that came up in part is tried again.** A scanner whose start failed once,
+  or a GATT service or an advert BlueZ refused once, stayed down for the life of the onboard
+  service: with scanning down the radio heard nobody, so no robot was near or met over it again,
+  and only `status` said `degraded`. The watchdog now tries each part that failed again, on the
+  waits it tries a radio that is down with, 15 seconds at first and a minute after a while, and
+  leaves the parts that run alone. The journal says when one comes back, as in `radio bluez:
+  scanning came back, tried again after:` and what had failed, and a radio with every part back
+  reads `ready`.
+- **A dial that could not pause the scanner no longer leaves the radio deaf.** Dialling a robot
+  pauses Bluetooth scanning for the connect. A pause that failed, or a dial cancelled while it
+  paused, left the count of dials under way one too high, so scanning never started again and
+  no later dial paused it, and a scanner that would not start again after a dial left the radio
+  reading `ready`, so nothing tried it again. The count now comes down whatever happens, scanning starts again once no dial is
+  under way, and a scanner that will not start again leaves the radio `degraded`, saying
+  `scanning would not start again after a dial:` and why, so the watchdog tries it again.
+- **A bluetoothd that stops answering no longer holds the radio for good.** No call to BlueZ had
+  a deadline, so a bluetoothd that was running and had stopped answering held a bring-up, and
+  every one after it, for ever, and a bring-up that failed with anything but an error BlueZ
+  answered ended the watchdog, or the restart after bluetoothd came back, and the status did not
+  say why. A bring-up now ends after 60 seconds, and the radio reads `off`, `BlueZ did not
+  answer within 60 s`, with the hint `sudo systemctl restart bluetooth`; any other failure reads
+  `the radio could not come up:` and what was raised, in the status and the journal; and the
+  watchdog goes on trying.
+- **A robot heard while the table of robots heard is full of robots near is tracked.** A radio
+  loud enough to read as near could fill the table, which holds 256, with made-up beacon ids,
+  and a robot heard after that was not tracked at all until they went. The robot near that has
+  gone longest unheard now makes way and goes far, and the journal says `forgotten: unheard
+  for` how long, `the longest of a full table`. A robot a link holds never makes way, and a
+  table that is not full is as before.
 - **A head sweep the body refused no longer reads as one that found nothing.** `search_scan` on a
   body that only looks threw each look's answer away, so a body that refused every look was
   reported as having swept its range without the target, as in `ball not found in a gaze sweep of

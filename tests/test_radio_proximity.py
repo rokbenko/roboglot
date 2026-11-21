@@ -164,12 +164,33 @@ def test_the_table_stays_bounded_and_a_flood_never_pushes_out_a_robot_that_is_ne
     for i in range(100):
         tracker.observe(heard(3.0 + i * 0.01, -90.0, f"{i:016x}"))
     assert len(tracker.peers(5.0)) == 8 and tracker.is_near(PEER)
-    # a table full of robots near or held takes no more
-    full = Tracker(POLICY, max_peers=2)
+
+
+def test_a_robot_heard_while_the_table_is_full_of_robots_near_takes_the_longest_unheard_place() -> (
+    None
+):
+    """A radio loud enough to read as near, which any sender can be, could fill the table with
+    made-up beacon ids, and a robot heard after that was not tracked at all until they went:
+    the table made room only from robots neither near nor held. Here the table is full of
+    robots near, the first heard longest ago: a robot heard now must be tracked in its place,
+    which goes far and says why, and a robot held by a link is never the one that goes. A
+    table with no robot to spare, every one held, still takes no more."""
+    full = Tracker(POLICY, max_peers=3)
+    for start, beacon in ((0.0, "aa" * 8), (2.2, "bb" * 8), (4.4, "dd" * 8)):
+        feed(full, start, start + 2.0, POLICY.near_dbm + 3, beacon)
+    assert all(full.is_near(b) for b in ("aa" * 8, "bb" * 8, "dd" * 8))
+    full.hold("aa" * 8, 6.4)  # heard longest ago, and held: it stays
+    events = full.observe(heard(7.0, -40.0, "cc" * 8))
+    assert [(e.kind, e.beacon_id) for e in events] == [("far", "bb" * 8), ("seen", "cc" * 8)]
+    assert events[0].reason == "forgotten: unheard for 2.8 s, the longest of a full table"
+    assert {p.beacon_id for p in full.peers(7.0)} == {"aa" * 8, "cc" * 8, "dd" * 8}
+    assert not full.is_near("bb" * 8)
+    held = Tracker(POLICY, max_peers=2)
     for beacon in ("aa" * 8, "bb" * 8):
-        feed(full, 0.0, 2.0, POLICY.near_dbm + 3, beacon)
-    assert full.observe(heard(3.0, -40.0, "cc" * 8)) == []
-    assert {p.beacon_id for p in full.peers(3.0)} == {"aa" * 8, "bb" * 8}
+        feed(held, 0.0, 2.0, POLICY.near_dbm + 3, beacon)
+        held.hold(beacon, 2.0)
+    assert held.observe(heard(3.0, -40.0, "cc" * 8)) == []
+    assert {p.beacon_id for p in held.peers(3.0)} == {"aa" * 8, "bb" * 8}
 
 
 def test_robots_long_gone_are_forgotten_and_the_rest_listed_loudest_first() -> None:

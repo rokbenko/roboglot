@@ -149,8 +149,10 @@ class Tracker:
         peer = self._peers.get(sighting.beacon_id)
         events: list[ProximityEvent] = []
         if peer is None:
-            if not self._make_room():
-                return []  # every robot in the table is near or held: a flood, not a crowd
+            room = self._make_room(now)
+            if room is None:
+                return []  # every robot in the table is held by a link
+            events += room
             peer = _Peer(
                 sighting.beacon_id,
                 sighting.address,
@@ -343,19 +345,29 @@ class Tracker:
             kind, peer.beacon_id, peer.address, peer.flags, rssi, metres, now, reason
         )
 
-    def _make_room(self) -> bool:
-        """Room for one more robot: when the table is full, the one heard longest ago is
-        forgotten, never one near or held: a radio that floods the air with made-up beacon ids
-        quietly pushes out only its own. One loud enough to be near, which any sender can be,
-        fills the table with robots near, and a robot heard after that is not tracked until
-        they go. False when every robot in it is near or held."""
+    def _make_room(self, now: float) -> list[ProximityEvent] | None:
+        """Room for one more robot, and the events making it caused. When the table is full,
+        the robot heard longest ago of those neither near nor held is forgotten, so a radio
+        that floods the air with quiet made-up beacon ids pushes out only its own. One loud
+        enough to be near, which any sender can be, fills the table with robots near, and a
+        robot heard after that was not tracked until they went: when every robot in it is near,
+        the one gone longest unheard is forgotten and goes far, so a real robot heard more
+        often than the made-up ids takes its place and keeps it. None when every robot in the
+        table is held by a link, which takes a table no larger than the links a robot holds."""
         if len(self._peers) < self.max_peers:
-            return True
+            return []
         idle = [p for p in self._peers.values() if not p.near and not self._held(p.beacon_id)]
-        if not idle:
-            return False
-        del self._peers[min(idle, key=lambda p: p.last_heard).beacon_id]
-        return True
+        if idle:
+            del self._peers[min(idle, key=lambda p: p.last_heard).beacon_id]
+            return []
+        unheld = [p for p in self._peers.values() if not self._held(p.beacon_id)]
+        if not unheld:
+            return None
+        gone = min(unheld, key=lambda p: p.last_heard)
+        del self._peers[gone.beacon_id]
+        unheard = now - gone.last_heard
+        reason = f"forgotten: unheard for {unheard:.1f} s, the longest of a full table"
+        return [self._far(gone, now, reason)]
 
 
 __all__ = ["PeerView", "ProximityEvent", "ProximityPolicy", "Tracker"]
