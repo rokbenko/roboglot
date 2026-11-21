@@ -33,6 +33,7 @@ from roboglot_microduck.transports.jsonrpc_unix import (
     fetch_still,
 )
 from tests.fake_robotd import MEMBERS, Member, on_its_own_loop
+from tests.support import WORDY_REASON
 
 #: One small JPEG, the still every camera below sends.
 _STILL = io.BytesIO()
@@ -235,6 +236,29 @@ def test_an_error_page_that_trickles_is_read_no_longer_than_the_deadline() -> No
             fetch_still(url, deadline_s=0.5, max_bytes=SNAPSHOT_MAX_BYTES)
         assert refused.value.code == 503
         assert time.monotonic() - started < 3.0
+
+
+def test_an_error_pages_first_line_goes_on_escaped_and_cut_to_one_bound() -> None:
+    """The first line of a camera's error page, mediad's 503 "retry when capture is running" among
+    them, went into the refusal and `camera_error` cut but raw, so a page could carry a sequence
+    that clears a terminal into every verb that quotes the camera's error. It goes on as robotd's
+    and mapd's words do now, escaped and cut to the one bound, and mediad's own line reads as it
+    did."""
+
+    class Page:
+        """An HTTP error's body, as `_first_line` reads one."""
+
+        def __init__(self, body: bytes) -> None:
+            self.body = body
+
+        def read(self, size: int) -> bytes:
+            return self.body[:size]
+
+    mediads = "Camera snapshot unavailable; retry when capture is running."
+    assert jsonrpc_unix._first_line(Page(f"\n{mediads}\n".encode())) == mediads
+    wordy = jsonrpc_unix._first_line(Page(WORDY_REASON.encode()))
+    assert "\x1b" not in wordy and "\\x1b[2J" in wordy, wordy[:80]
+    assert len(wordy) == jsonrpc_unix.SAID_CHARS and wordy.endswith("...")
 
 
 # ── a camera on a robot that connected ───────────────────────────────────────────────────

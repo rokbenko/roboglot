@@ -524,12 +524,14 @@ class SnapshotRefused(Exception):
 
 
 def _first_line(answer: Any) -> str:
-    """The first line of an HTTP error's body, read only as far as a short one goes."""
+    """The first line of an HTTP error's body, read only as far as a short one goes, and passed
+    on as robotd's words are (`peer_words`): it goes into the refusal and `camera_error`, which
+    every verb that found no frame quotes."""
     with contextlib.suppress(Exception):
         body = answer.read(512).decode("utf-8", errors="replace")
         for line in body.splitlines():
             if line.strip():
-                return str(line.strip()[:SAID_CHARS])
+                return peer_words(line.strip())
     return ""
 
 

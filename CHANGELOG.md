@@ -1623,12 +1623,14 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   same file as before.
 - **What a Microduck's robotd, a Huebot's shim or `mapd` says goes on escaped and cut.** A health
   reason, an error's message, a refused intent's reason, the policy the state names, the build a
-  version warning quotes and why `mapd` is not mapping went on whole and raw into the heartbeat's
-  failure, every refusal, the state and the map warning, so one answer could fill the record and
-  the LLM's next prompt, and carry a sequence that clears a terminal. Each is cut to 200
-  characters now, with every character that cannot be printed written as its escape, and a word
-  `mapd` uses for being lost that Roboglot has not read is quoted as far as a policy label is.
-  An ordinary reason reads as it did.
+  version warning quotes, the release and revision `doctor`'s row for the robot shows, the first
+  line of a camera's error page, mediad's among them, and why `mapd` is not mapping went on whole
+  or raw into the heartbeat's failure, every refusal, the state, `camera_error`, the map warning
+  and the checklist's screen, so one answer could fill the record and the LLM's next prompt, and
+  carry a sequence that clears a terminal. Each is cut to 200 characters now, with every
+  character that cannot be printed written as its escape, and a word `mapd` uses for being lost
+  that Roboglot has not read is quoted as far as a policy label is. An ordinary reason reads as
+  it did.
 - **An Open Duck bridge whose named token file is missing, or whose token file is empty, refuses
   to start.** A named file that was missing was no token, silently, and an empty one was no token
   with a warning, so either started a bridge that admitted any client. Both refuse to start now,

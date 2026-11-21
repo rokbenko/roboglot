@@ -2873,6 +2873,24 @@ def test_doctor_says_which_robotd_answered_and_what_it_cannot_see() -> None:
     assert "API v" not in advice and "holding" not in advice, advice
 
 
+def test_doctors_row_for_the_peer_shows_its_release_escaped_and_cut_to_one_bound(
+    member: Member,
+) -> None:
+    """The release and the revision a robot's `hello` names went into `doctor`'s row for it
+    whole and raw, so one answer could carry a sequence that clears the terminal onto the
+    checklist's go/no-go screen, or a line as long as it liked. Both go on as the robot's other
+    words do now, escaped and cut to the one bound, on either body, and a real release reads as
+    it did."""
+    hello: dict[str, Any] = {"api_version": CURRENT_API, "daemon_version": "0.16.1"}
+    before = member.body.health_line(hello | {"revision": "d818af5"})
+    assert "0.16.1" in before and "revision d818af5" in before, before
+    line = member.body.health_line(
+        {**hello, "daemon_version": WORDY_REASON, "revision": WORDY_REASON}
+    )
+    assert "\x1b" not in line and line.count("\\x1b[2J") == 2, line[:80]
+    assert len(line) <= len(before) + 2 * jsonrpc_unix.SAID_CHARS, len(line)
+
+
 # ── the gaze hold, and where the camera points ──────────────────────────────────────────
 
 #: How often a held gaze goes out again in these tests: twenty times as often as on a robot, so a
