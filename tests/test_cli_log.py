@@ -427,6 +427,35 @@ def test_a_summary_that_is_not_an_object_is_read_as_absent(tmp_path: Path, summa
     assert "no run_end: the run did not finish, or is still running" in out, out
 
 
+@pytest.mark.parametrize(
+    "key",
+    [None, "_not_records", "_skipped"],
+    ids=["as Roboglot writes it", "_not_records is a word", "_skipped is a word"],
+)
+def test_a_folder_whose_last_record_carries_a_count_key_of_its_own_replays(
+    key: str | None, tmp_path: Path
+) -> None:
+    """`roboglot log` read the counts of skipped lines off the last record, where the read left
+    them only when it had skipped something, so otherwise the record's own key of that name, from
+    the file, was read with a bare `int()`, and a word there ended the replay in a traceback. The
+    counts come from the read itself now, never from a key a record carries."""
+    run = tmp_path / "20261121-120000-hello-world"
+    run.mkdir()
+    end = {"t": 1.0, "kind": "run_end", "outcome": "success", "reason": "done", "steps": 1}
+    if key is not None:
+        end[key] = "many"
+    records = [{"t": 0.0, "kind": "run_start", "glot": "hello-world", "provider": "fake"}, end]
+    (run / "transcript.jsonl").write_text(
+        "".join(json.dumps(r) + "\n" for r in records), encoding="utf-8"
+    )
+    result = runner.invoke(app, ["log", str(run)], env=WIDE)
+    assert result.exception is None or isinstance(result.exception, SystemExit), repr(
+        result.exception
+    )
+    assert result.exit_code == 0, result.output[-500:]
+    assert "skipped" not in result.output, result.output[-500:]
+
+
 def test_log_on_a_missing_run_is_one_line(tmp_path: Path) -> None:
     _run(tmp_path)
     code, out = _replay(tmp_path, "no-such-run")

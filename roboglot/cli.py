@@ -389,17 +389,21 @@ def _print_outcome(
     run itself did rather than in a second dialect somebody has to keep in step. `counters`
     is a list because a team counts different things than a solo run does."""
     ui.console.print(ui.verdict(outcome, reason, counters=counters, run_dir=run_dir))
-    # and the lines the run's terminal writer could not print, which raised where the run never
-    # heard of it (`ui.TerminalWriter.failed`)
-    log_dropped += ui.prints_failed()
-    if log_dropped:
-        # a console that raised on every event produced a silent log and no sign of it
-        ui.err_console.print(
-            f"log: {log_dropped} line(s) could not be shown (the console raised); "
-            "transcript.jsonl has them",
-            style="yellow",
-            markup=False,
-        )
+
+    def unshown() -> None:
+        # and the lines the run's terminal writer could not print, the verdict's own among them,
+        # counted once it has been tried (`ui.TerminalWriter.failed`)
+        count = log_dropped + ui.prints_failed()
+        if count:
+            # a console that raised on every event produced a silent log and no sign of it
+            ui.err_console.print(
+                f"log: {count} line(s) could not be shown (the console raised); "
+                "transcript.jsonl has them",
+                style="yellow",
+                markup=False,
+            )
+
+    ui.after_the_rest(unshown)
 
 
 def _number(value: Any) -> float | None:
@@ -1491,16 +1495,29 @@ class _TerminalHandOff:
         # that ended this wait has always been counted by the time it returns. From before the
         # question is printed: one made as it prints ends the wait too, and was filed under a wait
         # nobody answered
+        import asyncio
+
         presses = self.switch.presses
+        # a stale `pressed` from before the count would end the wait for the question below; one
+        # set from now on is a press made as the question is put, and ends it
+        self.switch.pressed.clear()
+        loop = asyncio.get_running_loop()
+        began = loop.time()
         self.say(text)
-        # and the wait begins once the question is on the terminal, after every line printed
-        # before it: a terminal that held its writes showed it late, and an Enter typed before it
-        # could be read counted from when it was printed (`ui.writing`)
-        await ui.in_turn()
         with ui.asking_a_person():
-            came = await self.switch.wait_for_enter(
-                timeout_s=timeout_s, until_abort=until_abort, deliberate=deliberate, said=self.say
+            # and the wait for Enter begins once the question is on the terminal, after every
+            # line printed before it: a terminal that held its writes showed it late, and an Enter
+            # typed before it could be read counted from when it was printed (`ui.writing`). What
+            # ends the wait for Enter ends this wait too, and its time counts against the deadline
+            shown = not ui.writer_on() or await self._on_the_terminal(
+                presses, until_abort=until_abort, timeout_s=timeout_s
             )
+            came = False
+            if shown:
+                left = None if timeout_s is None else max(0.0, timeout_s - (loop.time() - began))
+                came = await self.switch.wait_for_enter(
+                    timeout_s=left, until_abort=until_abort, deliberate=deliberate, said=self.say
+                )
         if came:
             self.ended = "enter"
         elif self.switch.presses > presses:
@@ -1518,6 +1535,58 @@ class _TerminalHandOff:
         # half: a hand-off that timed out is why the arm was left where it was.
         ui.note(self.WAIT_ENDED[self.ended])
         return came
+
+    async def _on_the_terminal(
+        self, presses: int, *, until_abort: bool, timeout_s: float | None
+    ) -> bool:
+        """Whether the wait for Enter is still to be made once the question has reached the
+        terminal (`ui.in_turn`): False where something that ends that wait with no Enter came
+        first, a press since `presses` were counted, the abort where the wait watches it, or the
+        wait's own deadline. A terminal that held its writes held the question, and the stop and
+        the deadline with it, while the arm held its pose. The end of the keys stops this wait and
+        leaves the answer to the wait for Enter, which can still take an Enter it had read."""
+        import asyncio
+
+        switch = self.switch
+        if switch is None:  # `wait` has refused already
+            return False
+        loop = asyncio.get_running_loop()
+        deadline = None if timeout_s is None else loop.time() + timeout_s
+
+        def ended() -> bool:
+            return switch.presses > presses or (until_abort and switch.abort.is_set())
+
+        shown = asyncio.ensure_future(ui.in_turn())
+        try:
+            while not shown.done() and not switch.keys_ended.is_set():
+                if ended():
+                    return False
+                left = None if deadline is None else deadline - loop.time()
+                if left is not None and left <= 0:
+                    return False
+                ending = (switch.abort if until_abort else switch.pressed).wait()
+                watched = [
+                    asyncio.ensure_future(ending),
+                    asyncio.ensure_future(switch.keys_ended.wait()),
+                ]
+                try:
+                    await asyncio.wait(
+                        {shown, *watched}, timeout=left, return_when=asyncio.FIRST_COMPLETED
+                    )
+                finally:
+                    for task in watched:
+                        task.cancel()
+                        with contextlib.suppress(asyncio.CancelledError, Exception):
+                            await task
+                if not until_abort and switch.presses == presses:
+                    switch.pressed.clear()  # a set left by a press from before the count
+            # a press that came as the question was written is a press made as it showed
+            return not ended()
+        finally:
+            if not shown.done():
+                shown.cancel()
+                with contextlib.suppress(asyncio.CancelledError, Exception):
+                    await shown
 
     @property
     def presses(self) -> int:
@@ -4454,9 +4523,10 @@ def log_cmd(
     foreign = 0
     undrawn = [0]
     for i, path in enumerate(transcripts):
-        records = Transcript.read(path, lenient=True)
-        cut += int(records[-1].get("_skipped", 0)) if records else 0
-        foreign += int(records[-1].get("_not_records", 0)) if records else 0
+        # the counts from the read itself, never from a key the file's last record carries
+        records, skipped, not_records = Transcript.read_counted(path)
+        cut += skipped
+        foreign += not_records
         view = ConsoleLog(
             ui.console,
             thinking_chars=(
@@ -9410,20 +9480,28 @@ def main() -> None:
     if not _asks_only_for_help(sys.argv[1:]):
         _load_what_a_command_needs()
     try:
+        _run_app()
+    except BaseException as e:
+        if ui.terminal_stuck():
+            # The end of the run gave up on a terminal that holds a write (`ui.writing`), and its
+            # writer is still held inside it. Leaving through the interpreter flushes the stream
+            # that write holds, and waited on it for ever, so the process leaves here, on every way
+            # out, its record long written (`terminal.txt` says a crash), with the code that way
+            # out has: its own for an exit, 130 for an interrupt, 1 for a crash
+            os._exit(_exit_code_of(e))
+        raise
+
+
+def _run_app() -> None:
+    """`app()`, and `main`'s own handling of how it ends."""
+    try:
         app()
     except SystemExit as e:
         # read off the module where one was loaded, so a `--help` imports nothing for it
         safety = sys.modules.get("roboglot.safety")
         if safety is None:
             raise
-        code = safety.AfterTheClose.exit_code(e.code)
-        if ui.terminal_stuck():
-            # The terminal took no write in the minute the end of the run waited (`ui.writing`),
-            # and its writer is still held inside one. Leaving through the interpreter flushes
-            # the stream that write holds, and waited on it for ever, so the process leaves here,
-            # its record long written, with the code it was leaving with
-            os._exit(code if isinstance(code, int) else 0 if code is None else 1)
-        raise SystemExit(code) from None
+        raise SystemExit(safety.AfterTheClose.exit_code(e.code)) from None
     except BrokenPipeError:
         _leave_quietly()
     except OSError as e:
@@ -9433,6 +9511,19 @@ def main() -> None:
         if e.errno not in (errno.EPIPE, errno.EINVAL) or _stdout_alive():
             raise
         _leave_quietly()
+
+
+def _exit_code_of(e: BaseException) -> int:
+    """The exit code a way out of `main` leaves with: an exit's own, the one a Ctrl-C leaves with
+    for an interrupt (`EXIT_PRESSED`), and 1 for a crash, as the interpreter would have given."""
+    from roboglot.safety import EXIT_PRESSED
+
+    if isinstance(e, SystemExit):
+        code = e.code
+        return code if isinstance(code, int) else 0 if code is None else 1
+    if isinstance(e, KeyboardInterrupt):
+        return EXIT_PRESSED
+    return 1
 
 
 if __name__ == "__main__":

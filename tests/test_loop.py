@@ -3067,6 +3067,76 @@ def test_the_stderr_line_writes_out_what_could_act_on_the_terminal(
     assert err == "the stop did not land: \\x1b[2J\\x1b[Hthe bridge went away\n", repr(err)
 
 
+def test_a_line_the_loop_writes_to_stderr_itself_never_waits_for_a_held_terminal(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The loop writes two lines to stderr itself, past the consoles: a stop that did not land and
+    whose row the record refused, in the teardown, and the record's being incomplete, at the end.
+    Under a run's writer they were still written on the loop's thread, so a terminal holding a
+    write stopped the teardown there, after a stop that did not land. They go through the writer
+    now, kept. Stand-in: `sys.stderr` held, and the line said on a thread standing in for the
+    loop's, so the test can see whether it waited."""
+    from roboglot import ui
+    from roboglot.agent.loop import STOP_UNRECORDED
+    from tests.support import UNTIL_WITHIN_S, HeldTerminal
+
+    monkeypatch.setattr(ui, "_writer", None)  # put back as it was, whatever this leaves
+    terminal = HeldTerminal()
+    monkeypatch.setattr(sys, "stderr", terminal)
+    returned = threading.Event()
+
+    def the_loop_says_it() -> None:
+        loop_like: Any = NS(_raising=None)
+        AgentLoop._on_stderr(loop_like, STOP_UNRECORDED.format(reason="the bus refused it"))
+        returned.set()
+
+    try:
+        with ui.writing():
+            loop_thread = threading.Thread(target=the_loop_says_it, daemon=True)
+            loop_thread.start()
+            came_back = returned.wait(UNTIL_WITHIN_S)  # the terminal holds until it is let go
+            terminal.release()
+            loop_thread.join(UNTIL_WITHIN_S)
+    finally:
+        terminal.release()
+    assert came_back, f"the loop's own stderr line waited for the held terminal: {terminal.writes}"
+    assert terminal.getvalue() == STOP_UNRECORDED.format(reason="the bus refused it") + "\n"
+
+
+async def test_what_the_teardown_says_about_the_body_is_never_dropped_for_a_held_terminal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A terminal that holds its writes long enough has the newest of the loop's lines dropped,
+    and the teardown's lines about the arm, what its close left it doing among them, are the
+    newest: the person holding the arm was not told. What the teardown says is kept, as the verdict
+    is. Here one line may wait, the terminal holds a write for the whole run, and the teardown's
+    fold, the arm put back at its rest pose, must still reach it once it takes writes again."""
+    from roboglot import ui
+    from roboglot.log import ConsoleLog
+    from tests.support import UNTIL_WITHIN_S, HeldTerminal
+
+    monkeypatch.setattr(ui, "_writer", None)  # put back as it was, whatever this leaves
+    monkeypatch.setitem(ui.TerminalWriter.__init__.__kwdefaults__, "held", 1)
+    terminal = HeldTerminal()
+    console = ui.TeeConsole(file=terminal, width=200, theme=ui.THEME, highlight=False, emoji=False)
+    loop, _mock = _arm_run(tmp_path, view=ConsoleLog(console))
+    try:
+        with ui.writing():
+            writer = ui._writer
+            assert writer is not None
+            console.print("the line the terminal holds")
+            assert await asyncio.to_thread(terminal.entered.wait, UNTIL_WITHIN_S)
+            result = await loop.run()
+            terminal.release()
+    finally:
+        terminal.release()
+    assert result.outcome == "success", result.reason
+    assert writer.dropped > 0, "the terminal never fell behind: the test proves nothing"
+    shown = terminal.getvalue()
+    for said in ("moving to the rest pose", "at the rest pose"):
+        assert said in shown, f"the teardown's {said!r} was dropped: {shown[-1500:]}"
+
+
 async def test_each_last_write_is_tried_whatever_the_others_did(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

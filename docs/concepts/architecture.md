@@ -393,7 +393,9 @@ missing from the file too, and the questions you were asked are in it with the a
 typed, which went straight to the terminal and no view ever printed. It buffers from the first line and
 moves into the directory the moment there is one, so a run refused before there is a directory
 leaves nothing behind to clean up. A line dropped for a terminal that fell behind is missing
-from the file too, and the line that says how many were dropped stands in its place.
+from the file too, and the line that says how many were dropped stands in its place. The file
+takes each line after the terminal has, so where the end of a run gives up on a terminal that
+holds a write, a line in the file says where the terminal stopped.
 
 `--no-log-prompt` or `ROBOGLOT_LOG_PROMPT=0` keeps the narration and drops the system prompt,
 which is forty to seventy lines and worth reading once. `ROBOGLOT_LOG_THINKING` is how much of

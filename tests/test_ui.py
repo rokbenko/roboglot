@@ -15,6 +15,7 @@ from __future__ import annotations
 import io
 import re
 import threading
+import time
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -996,9 +997,18 @@ def test_both_consoles_pour_into_the_file_in_the_order_they_printed(
     assert saved(tmp_path) == "the answer\nthe narration\nand the verdict\n"
 
 
-def _held_tee(terminal: io.StringIO, width: int = 200) -> ui.TeeConsole:
+def _held_tee(
+    terminal: io.StringIO, width: int = 200, *, force_terminal: bool | None = None
+) -> ui.TeeConsole:
     """A Roboglot console on a terminal a test holds (`tests.support.HeldTerminal`)."""
-    return ui.TeeConsole(file=terminal, width=width, theme=ui.THEME, highlight=False, emoji=False)
+    return ui.TeeConsole(
+        file=terminal,
+        width=width,
+        theme=ui.THEME,
+        highlight=False,
+        emoji=False,
+        force_terminal=force_terminal,
+    )
 
 
 def test_a_terminal_slow_to_take_its_writes_gets_every_line_in_the_order_printed(
@@ -1116,6 +1126,269 @@ def test_a_terminal_slow_to_take_its_writes_loses_no_line_however_many_wait() ->
     ]
 
 
+class _RefusesOnce(io.StringIO):
+    """A terminal that refuses one write, as a stream in non-blocking mode refuses a write it has
+    no room for (`BlockingIOError`), takes every write after it, and says it is a terminal."""
+
+    def __init__(self, needle: str) -> None:
+        super().__init__()
+        self.needle = needle
+        self.refused = threading.Event()
+
+    def isatty(self) -> bool:
+        return True
+
+    def write(self, s: str) -> int:
+        import errno
+
+        if self.needle in s and not self.refused.is_set():
+            self.refused.set()
+            raise BlockingIOError(errno.EAGAIN, "write could not complete without blocking")
+        return super().write(s)
+
+
+def test_a_line_the_terminal_refused_once_does_not_end_the_run_at_its_status_line(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A write the stream refused was kept by the writer and raised into the next thing anybody
+    put, from any thread: here the status line coming down, so `with status:` raised in place of
+    the run's result, no verdict was printed, and the live region was never stopped. The kill
+    switch's own line could have been the one to draw it. A refused print is settled where it was
+    made now, counted as a line that could not be shown, as the run's event log counted it."""
+    import asyncio
+    import contextlib
+
+    from roboglot.log import EventLog
+    from tests.support import UNTIL_WITHIN_S, until_async
+
+    monkeypatch.setenv("TERM", "xterm-256color")
+    _writer_let_go(monkeypatch)
+    terminal = _RefusesOnce("a narration line")
+    console = _held_tee(terminal, force_terminal=True)
+    monkeypatch.setattr(ui, "err_console", console)
+    status = ui.RunStatus(console)
+    events = EventLog(observers=[lambda _e: console.print("a narration line")])
+    live = None
+    escaped: BaseException | None = None
+    counted = 0
+
+    async def the_loop() -> None:
+        events.emit("observation")
+        assert await asyncio.to_thread(terminal.refused.wait, UNTIL_WITHIN_S)
+        writer = ui._writer
+        assert writer is not None
+        await until_async(lambda: not writer.behind(), what="the refused line was never tried")
+
+    try:
+        with ui.writing():
+            try:
+                with status:
+                    live = status._status
+                    asyncio.run(the_loop())
+            except BaseException as e:
+                escaped = e
+            counted = events.dropped + ui.prints_failed()
+    finally:
+        if live is not None:
+            with contextlib.suppress(Exception):
+                live.stop()
+    assert live is not None, "no status line was drawn on the stand-in"
+    assert escaped is None, f"the run ended at its status line: {type(escaped).__name__}: {escaped}"
+    assert counted == 1, f"the refused line was counted {counted} time(s)"
+
+
+class _ClosesUnder(io.StringIO):
+    """A terminal whose reader went away under one write, as `roboglot run ... | head` leaves it:
+    Rich raises `SystemExit` for that (`Console.on_broken_pipe`), raised here by the write itself,
+    since Rich's own handler first points the process's stdout at the null device."""
+
+    def __init__(self, needle: str) -> None:
+        super().__init__()
+        self.needle = needle
+        self.closed_under = threading.Event()
+
+    def write(self, s: str) -> int:
+        if self.needle in s and not self.closed_under.is_set():
+            self.closed_under.set()
+            raise SystemExit(1)
+        return super().write(s)
+
+
+def test_a_pipe_that_closed_under_one_write_never_ends_the_key_thread(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The `SystemExit` Rich raises for a pipe that closed was kept by the writer and raised into
+    the next print anybody put, the key thread's among them: its line for a press raised it,
+    `KillSwitch._fire` lets only an `Exception` by, and the thread ended there, so no `q` and no
+    Enter was read again and a hand-back waited out its deadline. It is kept for the end of the
+    command alone now, which still ends on it. Stand-in for the key thread: a thread that
+    presses twice, with the run's console for the switch's lines."""
+    import asyncio
+
+    from roboglot.safety import KillSwitch
+    from tests.support import UNTIL_WITHIN_S, until
+
+    _writer_let_go(monkeypatch)
+    terminal = _ClosesUnder("the line whose reader went away")
+    console = _held_tee(terminal)
+    switch = KillSwitch(asyncio.Event(), log=console.print)
+    escaped: list[BaseException] = []
+
+    def the_key_thread() -> None:
+        try:
+            switch._fire("'q' pressed")
+            switch._fire("'q' pressed")
+        except BaseException as e:
+            escaped.append(e)
+
+    with pytest.raises(SystemExit), ui.writing():
+        console.print("the line whose reader went away")
+        writer = ui._writer
+        assert writer is not None
+        until(lambda: terminal.closed_under.is_set() and not writer.behind())
+        keys = threading.Thread(target=the_key_thread, daemon=True)
+        keys.start()
+        keys.join(UNTIL_WITHIN_S)
+    assert not escaped, f"the key thread ended on {escaped[0]!r}"
+    assert switch.presses == 2, switch.presses
+    assert terminal.getvalue().count("kill switch: 'q' pressed") == 2, terminal.getvalue()
+
+
+class _RefusesAll(io.StringIO):
+    """A stderr that refuses every write, as one on a disk that has filled refuses it."""
+
+    def write(self, s: str) -> int:
+        import errno
+
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+
+def test_the_count_of_lines_a_stream_refused_is_every_line_it_refused(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The count under the verdict of lines that could not be shown is the run's event log's and
+    the writer's together. The writer counted no refused write: it kept the first to raise into
+    the next print, whose own line was then never queued, and dropped every refusal while one was
+    kept, so the count came to about half the lines lost. Each refused print counts once now."""
+    import asyncio
+
+    from roboglot.log import EventLog
+    from tests.support import until_async
+
+    _writer_let_go(monkeypatch)
+    console = _held_tee(_RefusesAll())
+    events = EventLog(observers=[lambda e: console.print(f"line {e.data['n']}")])
+    lines = 10
+    counted = 0
+
+    async def the_loop() -> None:
+        for n in range(lines):
+            events.emit("observation", n=n)
+            writer = ui._writer
+            assert writer is not None
+            await until_async(lambda w=writer: not w.behind(), what="the line was never tried")
+
+    with ui.writing():
+        asyncio.run(the_loop())
+        counted = events.dropped + ui.prints_failed()
+    assert counted == lines, f"{lines} lines were refused and {counted} were counted"
+
+
+def test_a_verdict_the_terminal_refused_is_counted_with_the_lines_before_it(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The line under the verdict that counts what could not be shown was worked out before the
+    verdict's own print had been tried, so a verdict the stream refused was counted nowhere and
+    the run ended as if it had been shown. The count is made once everything before it has been
+    tried now, the verdict's own print among them."""
+    from roboglot import cli
+
+    _writer_let_go(monkeypatch)
+    monkeypatch.setattr(ui, "console", _held_tee(_RefusesAll()))
+    monkeypatch.setattr(ui, "err_console", _held_tee(io.StringIO()))
+    with ui.writing():
+        cli._print_outcome("success", "done", counters=["steps 1"], run_dir="runs/x")
+        said = ui.err_console.file
+    assert "log: 1 line(s) could not be shown" in said.getvalue(), said.getvalue()
+
+
+def test_a_python_warning_during_a_run_never_waits_on_a_held_terminal(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """While a run's lines are written by a thread of their own, Python's own warnings and a
+    record no logging handler takes were still written raw, on the thread that made them, the
+    run's loop among them: with the terminal holding a write, a warning froze the loop there.
+    Both go through the writer now, written as they always were."""
+    import logging
+    import sys
+    import warnings
+
+    from tests.support import UNTIL_WITHIN_S, HeldTerminal
+
+    _writer_let_go(monkeypatch)
+    terminal = HeldTerminal()
+    monkeypatch.setattr(sys, "stderr", terminal)
+
+    def shown(message: Any, category: Any, filename: str, lineno: int, *_: Any) -> None:
+        # what Python's own `showwarning` writes, where pytest keeps its warnings to itself
+        sys.stderr.write(warnings.formatwarning(message, category, filename, lineno))
+
+    monkeypatch.setattr(warnings, "showwarning", shown)
+    nobody = logging.getLogger("roboglot-test.a-library-nobody-configured")
+    monkeypatch.setattr(nobody, "propagate", False)  # so no handler takes it but the last resort
+    came_back = threading.Event()
+
+    def the_loop_warns() -> None:
+        with warnings.catch_warnings():
+            warnings.simplefilter("always")
+            warnings.warn("a warning from a library the loop called", UserWarning, stacklevel=1)
+        nobody.warning("a record no handler takes")
+        came_back.set()
+
+    try:
+        with ui.writing():
+            ui.err_console.print("the line the terminal is holding")  # where `sys.stderr` is
+            assert terminal.entered.wait(UNTIL_WITHIN_S), "the terminal was never written to"
+            loop_thread = threading.Thread(target=the_loop_warns, daemon=True)
+            loop_thread.start()
+            returned = came_back.wait(UNTIL_WITHIN_S)  # the terminal holds until it is let go
+            terminal.release()
+            loop_thread.join(UNTIL_WITHIN_S)
+    finally:
+        terminal.release()
+    assert returned, "a warning waited on the held terminal, on the thread that made it"
+    said = terminal.getvalue()
+    assert "UserWarning: a warning from a library the loop called" in said, said
+    assert "a record no handler takes" in said, said
+
+
+async def test_a_prompt_whose_question_was_taken_back_is_never_written(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A question put on a pipe writes its prompt in turn, behind the lines before it, and a
+    question taken back while its prompt still waited wrote it all the same, after it was gone:
+    a program answering it answered the next question. A prompt whose question was taken back is
+    not written now."""
+    import asyncio
+
+    from tests.support import UNTIL_WITHIN_S, HeldTerminal
+
+    _writer_let_go(monkeypatch)
+    terminal = HeldTerminal()
+    console = _held_tee(terminal)
+    written: list[str] = []
+    with ui.writing():
+        console.print("the line the terminal is holding")
+        assert await asyncio.to_thread(terminal.entered.wait, UNTIL_WITHIN_S)
+        asking = asyncio.ensure_future(ui.in_turn(lambda: written.append("run kick()? [y/N]: ")))
+        await asyncio.sleep(0)
+        asking.cancel()  # the run's abort takes the question back
+        with pytest.raises(asyncio.CancelledError):
+            await asking
+        terminal.release()
+    assert written == [], "the prompt of a question taken back was written"
+
+
 def test_a_command_ends_only_once_its_last_lines_are_on_the_terminal() -> None:
     """A run's verdict and summary are its last lines, printed through the writer like the rest
     (`ui.writing`). The end of the command waits for them, so a terminal slow to take its writes
@@ -1148,10 +1421,10 @@ def test_a_command_ends_only_once_its_last_lines_are_on_the_terminal() -> None:
 def test_a_terminal_that_never_takes_another_write_cannot_hold_the_end_of_a_command(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The end of a command waits for its last lines `END_WRITES_S` at most (`ui.writing`), and a
-    terminal that took none of them by then is left behind, which `terminal_stuck` says to the
-    one place that ends the process (`roboglot.cli.main`). A short wait here, and a watchdog that
-    lets the terminal go well after it, so a wait with no end fails rather than hangs."""
+    """The end of a command waits `END_WRITES_S` for its last lines (`ui.writing`), and a terminal
+    that holds a write past that is left behind, which `terminal_stuck` says to the one place
+    that ends the process (`roboglot.cli.main`). A short wait here, and a watchdog that lets the
+    terminal go well after it, so a wait with no end fails rather than hangs."""
     from tests.support import UNTIL_WITHIN_S, HeldTerminal
 
     monkeypatch.setattr(ui, "END_WRITES_S", 0.1)
@@ -1171,6 +1444,133 @@ def test_a_terminal_that_never_takes_another_write_cannot_hold_the_end_of_a_comm
         if left is not None:
             left.drain(UNTIL_WITHIN_S)
             left.close()
+
+
+def _writer_let_go(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`ui._writer` put back as it was when the test ends, whatever the test leaves there."""
+    monkeypatch.setattr(ui, "_writer", None)
+
+
+def test_terminal_txt_says_where_it_stops_when_the_end_gives_up_on_the_terminal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`terminal.txt` is a file nothing held, but its copy of each line is made after the
+    terminal's, so when the end of a command gave up on a terminal that held a write, every line
+    behind that write, the verdict among them, was missing from the file, and nothing said so:
+    the file read as a run that stopped there, which `TerminalCapture.close`'s own line about where
+    a file stops exists to rule out. It says where it stops and why now (`ui.GAVE_UP`)."""
+    from tests.support import HeldTerminal
+
+    monkeypatch.setattr(ui, "END_WRITES_S", ui.HELD_WRITE_S)
+    _writer_let_go(monkeypatch)
+    terminal = HeldTerminal()
+    console = _held_tee(terminal)
+    capture = ui.begin_capture(header=["$ roboglot run hello-world"])
+    capture.attach(tmp_path)
+    try:
+        with ui.writing():
+            console.print("walked to the door")
+            console.print("SUCCESS: the door is open")
+        assert ui.terminal_stuck(), "the stand-in did not hold the end"
+    finally:
+        capture.close()
+        terminal.release()
+    said = saved(tmp_path)
+    assert ui.GAVE_UP.format(seconds=ui.END_WRITES_S) in said, said
+    assert said.startswith("$ roboglot run hello-world\n"), said
+
+
+def test_a_ctrl_c_during_the_ends_wait_does_not_start_it_again(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The end of a command waited `END_WRITES_S` again after anything that interrupted its wait,
+    so each Ctrl-C at a frozen terminal ("Ctrl-C twice quits at once") started the whole wait
+    again, and somebody pressing kept the process for as long as they pressed. One bound holds
+    for the whole end now. The first wait here is interrupted halfway, as the wait the end polls
+    is when a SIGINT lands under the default handler, after at least half the bound has gone by:
+    whatever the machine's speed, what is left of it is half at most, and every wait after asks
+    for no more."""
+    from tests.support import HeldTerminal
+
+    end_s = 4 * ui.HELD_WRITE_S
+    monkeypatch.setattr(ui, "END_WRITES_S", end_s)
+    _writer_let_go(monkeypatch)
+    real_drain = ui.TerminalWriter.drain
+    calls: list[float] = []
+
+    def drain(self: ui.TerminalWriter, timeout_s: float) -> bool:
+        calls.append(timeout_s)
+        if len(calls) == 1:
+            real_drain(self, timeout_s / 2)
+            raise KeyboardInterrupt  # a Ctrl-C halfway through the wait
+        return real_drain(self, timeout_s)
+
+    monkeypatch.setattr(ui.TerminalWriter, "drain", drain)
+    terminal = HeldTerminal()
+    console = _held_tee(terminal)
+    try:
+        with pytest.raises(KeyboardInterrupt), ui.writing():
+            console.print("SUCCESS: the door is open")
+            raise KeyboardInterrupt  # the second Ctrl-C, out of `asyncio.run`
+    finally:
+        terminal.release()
+    _first, *after = calls
+    assert all(wait <= end_s / 2 for wait in after), (
+        f"a wait after the Ctrl-C asked for more than was left of the end's {end_s:.2f} s: "
+        f"its waits were {calls}"
+    )
+
+
+class _Slow(io.StringIO):
+    """A terminal that takes every write slowly and is never held: half of `HELD_WRITE_S` of real
+    time each, as a serial console at 9600 baud takes about a tenth of a second for an
+    80-character line, and a quarter of it on the writer's clock (`clock`), which only its writes
+    move, so a loaded machine that stretches the real time never makes a write read as held."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.now = 0.0
+
+    def clock(self) -> float:
+        return self.now
+
+    def write(self, s: str) -> int:
+        self.now += ui.HELD_WRITE_S / 4
+        time.sleep(ui.HELD_WRITE_S / 2)
+        return super().write(s)
+
+
+def test_a_terminal_that_takes_every_write_slowly_gets_its_verdict(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A loop that prints faster than a slow terminal takes its writes fills the queue and puts
+    the verdict behind it, and the end of the command gave up after `END_WRITES_S` whether or not
+    the terminal was writing: the process left without the verdict, from a terminal that took
+    every line it was given. Past that bound the end waits on while writes go through, and gives
+    up only on one held past `HELD_WRITE_S`. Shortened here: eight lines held, `END_WRITES_S`
+    three `HELD_WRITE_S`, so the backlog takes longer to write than the end's bound."""
+    import asyncio
+
+    held = 8
+    terminal = _Slow()
+    monkeypatch.setitem(ui.TerminalWriter.__init__.__kwdefaults__, "held", held)
+    monkeypatch.setitem(ui.TerminalWriter.__init__.__kwdefaults__, "clock", terminal.clock)
+    monkeypatch.setattr(ui, "END_WRITES_S", 3 * ui.HELD_WRITE_S)
+    _writer_let_go(monkeypatch)
+    assert (held + 1) * ui.HELD_WRITE_S / 2 > ui.END_WRITES_S
+    console = _held_tee(terminal)
+
+    async def the_loop() -> None:
+        for n in range(4 * held):
+            console.print(f"line {n}")
+
+    with ui.writing():
+        asyncio.run(the_loop())
+        console.print("SUCCESS: the door is open")
+    assert not ui.terminal_stuck(), "a terminal that took every write was called stuck"
+    assert ui._writer is None, "the end let go of a writer that still had lines to write"
+    lines = terminal.getvalue().splitlines()
+    assert lines == [*(f"line {n}" for n in range(4 * held)), "SUCCESS: the door is open"], lines
 
 
 _PIPE_NOWAIT = 1
@@ -1247,6 +1647,133 @@ def test_a_run_whose_terminal_takes_no_writes_still_ends_with_its_own_exit_code(
     (run_dir,) = [d for d in tmp_path.iterdir() if d.is_dir()]
     summary = json.loads((run_dir / "summary.json").read_text(encoding="utf-8"))
     assert summary["outcome"] == "success", summary
+
+
+_CRASHES = r"""
+import sys
+
+from roboglot import ui
+
+ui.END_WRITES_S = 0.5  # the minute a person is given, shortened for a test
+import roboglot.agent.loop as loop_module
+
+
+async def crashes(self, *args, **kwargs):
+    ui.err_console.print("the narration line the terminal never takes")
+    raise RuntimeError("planted")
+
+
+loop_module.AgentLoop.run = crashes
+from roboglot.cli import main
+
+sys.argv = ["roboglot", *sys.argv[1:]]
+main()
+"""
+
+_PRESSES = r"""
+import signal
+import sys
+import threading
+
+from roboglot import safety, ui
+
+ui.END_WRITES_S = 4 * safety.OUTSTAYED_S  # a press lands well inside the end's wait
+uninstall = safety.KillSwitch.uninstall
+
+
+def then_a_press(self, *args, **kwargs):
+    uninstall(self, *args, **kwargs)
+    threading.Timer(safety.OUTSTAYED_S + 1, signal.raise_signal, (signal.SIGINT,)).start()
+
+
+safety.KillSwitch.uninstall = then_a_press
+from roboglot.cli import main
+
+sys.argv = ["roboglot", *sys.argv[1:]]
+main()
+"""
+
+
+def _a_full_pipe() -> tuple[int, int]:
+    """A pipe whose write end is full and that nobody reads, filled with no write left waiting:
+    on Windows a write that waits on a pipe holds up everything else asked of it."""
+    import contextlib
+    import os
+
+    read, write = os.pipe()
+    _nowait(write, True)
+    with contextlib.suppress(OSError):
+        while os.write(write, b"x" * 512):
+            pass
+    _nowait(write, False)
+    return read, write
+
+
+@pytest.mark.parametrize("stuck", [False, True], ids=["terminal takes its writes", "stuck"])
+def test_a_run_that_crashes_once_its_terminal_takes_no_writes_still_ends(
+    stuck: bool, tmp_path: Path
+) -> None:
+    """The process left by `os._exit` only on an exit: a crash out of a run whose terminal had
+    stopped taking writes went on through the interpreter, whose last flush of the stream the
+    writer was held in waited for good. Every way out leaves that way now, a crash with 1, and
+    the crash is said in `terminal.txt`, which no terminal holds. The same child with stderr a pipe
+    that is read ends with 1 at once."""
+    import os
+    import subprocess
+    import sys
+
+    from tests.conftest import EXIT_GRACE_S
+
+    read, write = _a_full_pipe() if stuck else os.pipe()
+    argv = ["run", "hello-world", "--llm", "fake", "--robot", "microduck:mock", "--no-memory"]
+    argv += ["--log", "--runs-dir", str(tmp_path / "runs")]
+    try:
+        done = subprocess.run(
+            [sys.executable, "-X", "utf8", "-c", _CRASHES, *argv],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=write if stuck else subprocess.PIPE,
+            timeout=EXIT_GRACE_S,
+        )
+    finally:
+        os.close(read)
+        os.close(write)
+    assert done.returncode == 1, f"exit code {done.returncode:#x} for a crash"
+    if stuck:
+        (said,) = [p.read_text(encoding="utf-8") for p in tmp_path.rglob("terminal.txt")]
+        assert "Roboglot crashed: RuntimeError: planted" in said, said
+
+
+def test_a_ctrl_c_during_the_ends_wait_for_a_held_terminal_ends_the_process(
+    tmp_path: Path,
+) -> None:
+    """A press after the close ends a process that has outstayed it (`AfterTheClose`), and says so
+    on fd 2 first: the held terminal, so the press waited there, on the main thread, inside the
+    end's wait, and the process outlasted even the end's own bound. It says nothing there while a
+    command's writer still has something for the terminal. The press is `signal.raise_signal` in
+    the child, `OUTSTAYED_S` and a second after the close, which reaches no other process."""
+    import os
+    import subprocess
+    import sys
+
+    from roboglot.safety import EXIT_PRESSED
+    from tests.conftest import EXIT_GRACE_S
+
+    read, write = _a_full_pipe()
+    argv = ["run", "hello-world", "--llm", "fake", "--robot", "microduck:mock", "--no-memory"]
+    argv += ["--log", "--runs-dir", str(tmp_path / "runs")]
+    try:
+        done = subprocess.run(
+            [sys.executable, "-X", "utf8", "-c", _PRESSES, *argv],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=write,
+            timeout=EXIT_GRACE_S,
+        )
+    finally:
+        os.close(read)
+        os.close(write)
+    assert done.returncode == EXIT_PRESSED, f"exit code {done.returncode:#x}"
 
 
 def test_a_status_line_leaves_exactly_the_line_the_run_printed(tmp_path: Path) -> None:

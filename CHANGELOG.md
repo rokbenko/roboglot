@@ -969,22 +969,26 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   stops run on, so a terminal that held a write, a Windows console with a selection up or a
   terminal paused with Ctrl-S, froze them all: the heartbeat did not beat, a verb ran past its
   timeout and a press of the kill switch or the page's Stop waited, while the robot went on with
-  its last command. What a run prints is written by a thread of its own now. A terminal that
-  takes its writes gets the same lines in the same order, and so does `terminal.txt`; one that
-  falls behind by more than 1000 of the lines the run's loop prints has the newest dropped, and
-  once it takes a write again a line says how many, as in `log: 3 line(s) were not shown while
-  the terminal took no writes; transcript.jsonl has every event`. A question is put once every
-  line before it is on the terminal, and its wait for an answer begins then; the end of a run
-  waits a minute at most for its last lines, the verdict among them, and the process then leaves
-  without them, with the run's own exit code.
+  its last command. What a run prints is written by a thread of its own now, and so are Python's
+  warnings and a log line no handler took. A terminal that takes its writes gets the same lines
+  in the same order, and so does `terminal.txt`; one that falls behind by more than 1000 of the
+  lines the run's loop prints has the newest dropped, never the verdict or what the end of the
+  run says it left the body doing, and once it takes a write again a line says how many, as in
+  `log: 3 line(s) were not shown while the terminal took no writes; transcript.jsonl has every
+  event`. A question is put once every line before it is on the terminal, and what ends its wait
+  for an answer, a press, the run's stop or its deadline, ends its wait for those lines too. The
+  end of a run waits for its last lines, the verdict among them, as long as the terminal goes on
+  taking them; past a minute, once the terminal holds a write, the process leaves without them,
+  with the run's own exit code, a crash's or a Ctrl-C's included, and `terminal.txt` says where
+  the terminal stopped.
 - **`roboglot log` replays a folder that is not what Roboglot writes without a traceback.** A
   transcript line that was JSON but not an object, one nested thousands deep, one that was not
-  UTF-8, a `summary.json` that was not an object or not JSON, and a `connect_s` that was a string
-  each ended the replay in a traceback. Such a line is skipped, and counted in one line,
-  `log: 4 line(s) skipped that are not records: JSON that is not an object, nested too deep, or
-  not UTF-8`; such a summary is read as absent; a field of the wrong type is shown as it is; and
-  a record the replay still cannot draw is skipped and counted the same way. A folder Roboglot
-  wrote replays as it did.
+  UTF-8, a `summary.json` that was not an object or not JSON, a `connect_s` that was a string,
+  and a last record whose own `_skipped` was not a number each ended the replay in a traceback.
+  Such a line is skipped, and counted in one line, `log: 4 line(s) skipped that are not records:
+  JSON that is not an object, nested too deep, or not UTF-8`; such a summary is read as absent; a
+  field of the wrong type is shown as it is; and a record the replay still cannot draw is skipped
+  and counted the same way. A folder Roboglot wrote replays as it did.
 - **A run recorded before the rename replays under its folder's name.** Its records keep the task
   under the project's earlier key, which is not read, and its replay opened with a panel titled
   `None`. A record that names no task is titled with its run folder's name.

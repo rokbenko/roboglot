@@ -521,17 +521,26 @@ def active_capture() -> TerminalCapture | None:
 
 def note(*lines: str) -> None:
     """Write a capture-only line, or do nothing when nothing is being captured. In turn with what
-    the consoles print while a writer is on (`writing`), so the file holds it where it was said."""
+    the consoles print while a writer is on (`writing`), so the file holds it where it was said,
+    and straight into the file once the end has given up on the terminal, since nothing queued
+    behind the write it holds is ever written: a crash said after that is said there."""
     capture = _capture
-    if capture is not None:
-        _in_turn(functools.partial(capture.note, *lines))
+    if capture is None:
+        return
+    writer = _writer
+    if writer is not None and writer.given_up:
+        capture.note(*lines)
+        return
+    _in_turn(functools.partial(capture.note, *lines))
 
 
 def attach_capture(run_dir: Path) -> None:
-    """Hand the capture its run directory. Safe to call when nothing is capturing."""
+    """Hand the capture its run directory. Safe to call when nothing is capturing. Here and now,
+    never in turn: what was printed before is carried into the file whenever it is attached, and
+    a terminal that holds a write must not keep the file from being made."""
     capture = _capture
     if capture is not None:
-        _in_turn(functools.partial(capture.attach, run_dir))
+        capture.attach(run_dir)
 
 
 def configure(*, no_color: bool = False) -> None:
@@ -609,8 +618,9 @@ class TerminalWriter:
     waits for room while the terminal is taking writes. One that holds a write past
     `HELD_WRITE_S` falls behind by up to `HELD_LINES` of what the loop prints; past that the
     newest are dropped, and a line says how many once the terminal takes a write again. What is
-    said to a person being asked (`kept`), and everything printed off the loop, the header and the
-    verdict among it, is never dropped: there is only so much of it.
+    said to a person being asked and what a run's teardown says about the body (`kept`), and
+    everything printed off the loop, the header and the verdict among it, is never dropped: there
+    is only so much of it.
 
     A daemon thread: a terminal that never takes another write must not hold the process at its
     exit, which leaves without it (`terminal_stuck`)."""
@@ -629,12 +639,14 @@ class TerminalWriter:
         self.dropped = 0
         """Lines dropped for want of room, in all."""
         self.failed = 0
-        """Prints that raised on this thread, where the run would never hear of it: counted, and
-        said where the run says what its console could not show (`roboglot.cli._print_outcome`)."""
+        """Prints that raised on this thread, a write the stream refused among them, each counted
+        once and said where the run says what its console could not show
+        (`roboglot.cli._print_outcome`)."""
         self._raised: BaseException | None = None
-        """What a print raised that ends a print where the caller made it, a write the stream
-        refused or the `SystemExit` Rich raises for a pipe that closed, kept for the caller's
-        next print, or the end of `writing`, to raise in its place."""
+        """The `SystemExit` Rich raises for a pipe that closed, kept for the end of `writing`."""
+        self.given_up = False
+        """The end of the command stopped waiting for this terminal (`writing`): what is queued
+        behind the write it holds is never written."""
         self._thread = threading.Thread(target=self._pump, name="roboglot-terminal", daemon=True)
         self._thread.start()
 
@@ -651,23 +663,33 @@ class TerminalWriter:
     ) -> None:
         """`run` in turn, after everything put before it. A droppable one that finds the queue
         full waits for room while the terminal takes writes, and once it has held one past
-        `HELD_WRITE_S` is dropped, and counted in a line said after the newest one queued."""
+        `HELD_WRITE_S` is dropped, and counted in a line said after the newest one queued. Never
+        raises what an earlier print raised: that is settled where it was made (`_make`)."""
         with self._cv:
-            raised, self._raised = self._raised, None
-            if raised is None and droppable:
+            if droppable:
                 while len(self._queue) >= self._held and not self._holding():
                     self._cv.wait(self._until_holding())
-            if raised is None:
-                if droppable and len(self._queue) >= self._held:
-                    self.dropped += 1
-                    newest = self._queue[-1]
-                    newest.gap += 1
-                    newest.gap_on = console
-                else:
-                    self._queue.append(_Queued(run))
-                    self._cv.notify()
-        if raised is not None:
-            raise raised
+            if droppable and len(self._queue) >= self._held:
+                self.dropped += 1
+                newest = self._queue[-1]
+                newest.gap += 1
+                newest.gap_on = console
+            else:
+                self._queue.append(_Queued(run))
+                self._cv.notify()
+
+    def holding(self) -> bool:
+        """Whether the terminal is holding the write under way past `HELD_WRITE_S`, or there is no
+        thread left to write: a terminal that is not taking writes, as against one that is slow."""
+        with self._cv:
+            return self._holding()
+
+    def take_raised(self) -> BaseException | None:
+        """What a print raised that has to end the command, `SystemExit` for a pipe that closed,
+        handed over once, for the end of `writing` to raise."""
+        with self._cv:
+            raised, self._raised = self._raised, None
+            return raised
 
     def _holding(self) -> bool:
         """Whether the write under way has taken long enough to say the terminal holds its writes,
@@ -722,17 +744,18 @@ class TerminalWriter:
                 self._cv.notify_all()
 
     def _make(self, run: Callable[[], object]) -> None:
+        """`run`, and a print that failed counted once, as a line that could not be shown, as the
+        run's event log counted one that raised in its observer. A `SystemExit` is what Rich raises
+        for a pipe that closed, which ends the command: kept for the end of `writing`, and never
+        raised into anybody else's print, the key thread's among them."""
         try:
             run()
-        except Exception as e:
+        except Exception:
             with self._cv:
-                if isinstance(e, OSError):
-                    # the stream refused it, which ends a print where it was made
-                    self._raised = self._raised or e
-                else:
-                    self.failed += 1
+                self.failed += 1
         except BaseException as e:
             with self._cv:
+                self.failed += 1
                 self._raised = self._raised or e
 
 
@@ -758,7 +781,7 @@ def _frame_only(objects: tuple[Any, ...]) -> bool:
 
 def _droppable() -> bool:
     """Whether a print may be dropped for a terminal that has fallen behind: one a run's loop
-    makes, outside anything said to a person (`kept`). There is no end to what a loop prints, and
+    makes, outside what is kept (`kept`). There is no end to what a loop prints, and
     there is to what comes before it and after it."""
     if _KEPT.get():
         return False
@@ -775,33 +798,122 @@ def _in_turn(act: Callable[[], object]) -> None:
         writer.put(act)
 
 
+def after_the_rest(act: Callable[[], object]) -> None:
+    """`act` once everything printed before it has been written: in turn on the writer's thread
+    while a command's is on, and here and now otherwise. For a line that says what became of the
+    lines before it, as the count of those that could not be shown does."""
+    _in_turn(act)
+
+
+def on_stderr(text: str) -> None:
+    """`text` written to `sys.stderr` and flushed, for a line Roboglot writes there itself rather
+    than through a console: on the writer's thread, in turn and kept, while a command's is on, so
+    the run's loop never waits on the terminal for it, and here and now otherwise, where a stream
+    that refuses it raises as it always did."""
+
+    def write() -> None:
+        sys.stderr.write(text)
+        sys.stderr.flush()
+
+    _in_turn(write)
+
+
+GAVE_UP = (
+    "(the terminal log stops here: the terminal held a write past the {seconds:g} s the end of "
+    "the command waits for it, and what came after was never written)"
+)
+"""What `terminal.txt` says where it stops, when the end of a command gives up on a terminal that
+holds a write: its copy of each line is made after the terminal's, so it stops there too, and a
+file that stops without a word reads as a run that stopped there."""
+
+
+def _python_s_own_lines_in_turn() -> Callable[[], None]:
+    """While a command's writer is on, what Python itself writes to stderr goes through it too: a
+    warning (`warnings.showwarning`) and a record no handler took (`logging.lastResort`), each the
+    way it always was written, on the writer's thread rather than raw on the loop's. Returns what
+    puts both back."""
+    import logging
+    import warnings
+
+    shown = warnings.showwarning
+    last = logging.lastResort
+
+    def show(*args: Any, **kwargs: Any) -> None:
+        writer = _routed()
+        if writer is None:
+            shown(*args, **kwargs)
+        else:
+            writer.put(functools.partial(shown, *args, **kwargs), droppable=_droppable())
+
+    class _LastResortInTurn(logging.Handler):
+        def emit(self, record: logging.LogRecord) -> None:
+            if last is None:
+                return
+            writer = _routed()
+            if writer is None:
+                last.handle(record)
+            else:
+                writer.put(functools.partial(last.handle, record), droppable=_droppable())
+
+    warnings.showwarning = show
+    standing_in = _LastResortInTurn(last.level if last is not None else logging.WARNING)
+    logging.lastResort = standing_in
+
+    def put_back() -> None:
+        if warnings.showwarning is show:
+            warnings.showwarning = shown
+        if logging.lastResort is standing_in:
+            logging.lastResort = last
+
+    return put_back
+
+
 @contextlib.contextmanager
 def writing() -> Iterator[None]:
     """What the consoles print from here on is written by a thread of its own (`TerminalWriter`).
 
-    On the way out this waits for all of it to be written, for `END_WRITES_S` at most, and lets
-    the thread go. A terminal that took nothing by then keeps the writer, so nothing printed after
-    it can hold the process either, and `terminal_stuck` says so to the end of `roboglot.cli.main`.
-    What a print raised on the writer's thread is raised here, once the rest is written. Inside
-    another, it is that one."""
+    On the way out this waits for all of it to be written, and lets the thread go. It waits
+    `END_WRITES_S`, one bound for the whole end, which a Ctrl-C in the middle does not start
+    again, and past it for as long as the terminal goes on taking writes, however slowly; it gives
+    up once the terminal holds one past `HELD_WRITE_S`, and `terminal.txt` then says where it
+    stops (`GAVE_UP`). A terminal given up on keeps the writer, so nothing printed after can hold
+    the process either, and `terminal_stuck` says so to the end of `roboglot.cli.main`. What a
+    print raised that ends the command is raised here, once the rest is written. Inside another,
+    it is that one."""
     global _writer
     if _writer is not None:
         yield
         return
     writer = _writer = TerminalWriter()
+    put_back = _python_s_own_lines_in_turn()
     try:
         yield
     finally:
         raised: BaseException | None = None
+        drained = False
+        deadline = time.monotonic() + END_WRITES_S
         while True:
             try:
-                drained = writer.drain(END_WRITES_S)
-                break
+                left = deadline - time.monotonic()
+                drained = writer.drain(left if left > 0 else HELD_WRITE_S)
+                if drained or (time.monotonic() >= deadline and writer.holding()):
+                    break
             except BaseException as e:
                 raised = raised or e
+                if time.monotonic() >= deadline and writer.holding():
+                    break
         if drained:
             _writer = None
             writer.close()
+            put_back()
+        else:
+            writer.given_up = True
+            capture = _capture
+            if capture is not None:
+                capture.note(GAVE_UP.format(seconds=END_WRITES_S))
+        ended = writer.take_raised()
+        if raised is None:
+            raised = ended
         if raised is not None:
             raise raised
 
@@ -809,8 +921,9 @@ def writing() -> Iterator[None]:
 @contextlib.contextmanager
 def kept() -> Iterator[None]:
     """What is printed in here is never dropped for a terminal that has fallen behind: what is
-    said to a person being asked, and the kill switch's word that it heard them. A context
-    variable, so a question one task waits on keeps no other task's lines."""
+    said to a person being asked, and the kill switch's word that it heard them, as what a run's
+    teardown says is (`keep_what_follows`). A context variable, so a question one task waits on
+    keeps no other task's lines."""
     token = _KEPT.set(True)
     try:
         yield
@@ -857,18 +970,54 @@ async def in_turn(act: Callable[[], object] | None = None) -> None:
         with contextlib.suppress(RuntimeError):  # the loop has closed since
             loop.call_soon_threadsafe(settle)
 
+    taken_back = threading.Event()
+
+    def unless_taken_back() -> None:
+        # a question taken back while its prompt waited in turn puts no prompt: one written after
+        # it was gone would be answered as the next question
+        if not taken_back.is_set() and act is not None:
+            act()
+
     if act is not None:
-        writer.put(act)
+        writer.put(unless_taken_back)
     writer.put(then)
-    await done
+    try:
+        await done
+    except BaseException:
+        taken_back.set()
+        raise
+
+
+def writer_on() -> bool:
+    """Whether what is printed here goes through a command's writer (`writing`)."""
+    return _routed() is not None
+
+
+def terminal_behind() -> bool:
+    """Whether a command's writer still has something to write: a write to the terminal from
+    elsewhere would wait behind it, or on it."""
+    writer = _writer
+    return writer is not None and writer.behind()
 
 
 def terminal_stuck() -> bool:
-    """Whether a terminal that stopped taking writes still holds what was printed for it, past
-    the end `writing` waited for. A process that flushed its streams on the way out would then
-    wait on that terminal for ever, or worse, so it leaves without them."""
+    """Whether the end of a command gave up on a terminal that still holds what was printed for
+    it (`writing`). A process that flushed its streams on the way out would then wait on that
+    terminal for ever, so it leaves without them."""
     writer = _writer
-    return writer is not None and writer.behind()
+    return writer is not None and writer.given_up and writer.behind()
+
+
+def keep_what_follows() -> contextvars.Token[bool]:
+    """From here on in this context, what is printed is kept (`kept`), until `keep_no_more` is
+    given the token: for a stretch too long for a `with`, a run's teardown, where what is said
+    about the body is said to whoever holds it."""
+    return _KEPT.set(True)
+
+
+def keep_no_more(token: contextvars.Token[bool]) -> None:
+    """The end of what `keep_what_follows` began."""
+    _KEPT.reset(token)
 
 
 def prints_failed() -> int:

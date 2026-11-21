@@ -308,12 +308,20 @@ class Transcript:
     def read(path: Path, *, lenient: bool = False) -> list[dict[str, Any]]:
         """Every record in the file. `lenient` skips the unparsable ones and counts them under
         the key `_skipped` on the last record: a run killed mid-write leaves a half line, and
-        `roboglot log` should show the run that happened rather than a JSON error.
+        `roboglot log` should show the run that happened rather than a JSON error. It skips the
+        lines that are no record Roboglot writes too (`read_counted`)."""
+        records, skipped, _foreign = Transcript.read_counted(path, lenient=lenient)
+        if skipped and records:
+            records[-1]["_skipped"] = skipped
+        return records
 
-        It skips the lines that are no record Roboglot writes too, and counts them under
-        `_not_records`: JSON that is not an object, JSON nested deeper than the parser follows,
-        and a line that is not UTF-8. A folder somebody edited or copied is shown, then, rather
-        than ending the replay in a traceback."""
+    @staticmethod
+    def read_counted(path: Path, *, lenient: bool = True) -> tuple[list[dict[str, Any]], int, int]:
+        """Every record in the file, with how many lines were skipped as unparsable, a run cut
+        while it wrote, and how many as no record Roboglot writes: JSON that is not an object, JSON
+        nested deeper than the parser follows, and a line that is not UTF-8. A folder somebody
+        edited or copied is shown, then, rather than ending the replay in a traceback, and the
+        counts come from the read itself, never from a key a record of the file carries."""
         records: list[dict[str, Any]] = []
         skipped = 0
         foreign = 0
@@ -340,8 +348,4 @@ class Transcript:
                     foreign += 1
                     continue
                 records.append(record)
-        if skipped and records:
-            records[-1]["_skipped"] = skipped
-        if foreign and records:
-            records[-1]["_not_records"] = foreign
-        return records
+        return records, skipped, foreign
