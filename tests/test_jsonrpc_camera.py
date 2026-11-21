@@ -23,6 +23,7 @@ import pytest
 from PIL import Image
 
 from roboglot_microduck import MicroduckAdapter
+from roboglot_microduck.transports import jsonrpc_unix
 from roboglot_microduck.transports.jsonrpc_unix import (
     SNAPSHOT_MAX_BYTES,
     JsonRpcUnixTransport,
@@ -262,6 +263,65 @@ async def test_a_camera_that_never_answers_is_no_camera(member: Member) -> None:
         health = t.camera_health()
         assert health["configured"] is True and health["ok"] is False and health["error"]
         await adapter.disconnect()
+    finally:
+        await fake.stop()
+
+
+async def test_a_frame_is_decoded_in_the_worker_thread_that_fetched_it(
+    member: Member, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The bytes of a frame came off a worker thread and were then decoded on the event loop, so
+    a large JPEG held the heartbeat, the twists and the stop for as long as Pillow took, hundreds
+    of milliseconds for a 4K one. A frame is decoded in the worker call that fetched it now, as the
+    Jetson's snapshot is, and is the frame the camera served. Where each decode ran is counted,
+    not timed, so one on the loop's thread fails this on any machine, on either body."""
+    decoded: list[int] = []
+    decode = jsonrpc_unix.camera_url_frame
+
+    def counted(data: bytes) -> Image.Image:
+        decoded.append(threading.get_ident())
+        return decode(data)
+
+    monkeypatch.setattr(jsonrpc_unix, "fetch_still", lambda *_a, **_k: STILL_JPEG)
+    monkeypatch.setattr(jsonrpc_unix, "camera_url_frame", counted)
+    url = "http://127.0.0.1:9/still.jpg"  # never dialled: the fetch is the stand-in's
+    t = JsonRpcUnixTransport("tcp://127.0.0.1:1", body=member.body, camera_url=url)
+    frame = await t.get_frame()  # not connected, so fetched once, as a connected loop fetches
+    assert frame is not None and frame.size == (32, 24)
+    assert decoded and threading.get_ident() not in decoded, "decoded on the event loop"
+
+
+async def test_a_close_forgets_the_frame_so_a_reconnect_hands_out_none_from_before(
+    member: Member, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A close kept the newest frame and when it came, so after it a fetch that failed, with the
+    transport closed or connected again, handed out the picture from the earlier connection as
+    the current view for as long as it was young enough. A close forgets both now, and only a
+    frame fetched since is handed out, on either body."""
+    fails = False
+
+    def fetch(*_a: Any, **_k: Any) -> bytes:
+        if fails:
+            raise ConnectionRefusedError("the camera is gone")
+        return STILL_JPEG
+
+    monkeypatch.setattr(jsonrpc_unix, "fetch_still", fetch)
+    url = "http://127.0.0.1:9/still.jpg"  # never dialled: the fetch is the stand-in's
+    fake = member.fake()
+    await fake.start()
+    try:
+        t = JsonRpcUnixTransport(fake.address, body=member.body, camera_url=url)
+        await t.connect()
+        assert t.camera_working and t._frame is not None, "the connect kept a frame"
+        await t.close()
+        fails = True
+        assert await t.get_frame() is None, "a frame from before the close, handed out closed"
+        assert t.frame_age_s() is None
+        await t.connect()
+        try:
+            assert await t.get_frame() is None, "a frame from before the close, after a reconnect"
+        finally:
+            await t.close()
     finally:
         await fake.stop()
 

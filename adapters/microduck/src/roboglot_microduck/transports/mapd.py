@@ -66,11 +66,24 @@ def default_map_address() -> str:
     return f"unix://{mapd.MAPD_SOCKET.name}"
 
 
+def peer_words(words: object) -> str:
+    """What mapd says in words, a reason or an error's message, as robotd's are passed on:
+    escaped and cut to the one bound (`jsonrpc_unix.peer_words`), since it goes on into
+    `map_warning` and into every reading the state carries."""
+    # robotd's own bound, so a reason means the same from either daemon
+    from roboglot_microduck.transports.jsonrpc_unix import peer_words as robotds
+
+    return robotds(words)
+
+
 def lost_words(word: object) -> str:
-    """Why mapd does not know where the robot is, in Roboglot's words."""
+    """Why mapd does not know where the robot is, in Roboglot's words. A word Roboglot has not
+    read is quoted as far as a label is (`jsonrpc_unix._quoted`)."""
     if isinstance(word, str) and word in LOST_WORDS:
         return LOST_WORDS[word]
-    return f"mapd says {word!r}, a word Roboglot has not read, which it takes for lost"
+    from roboglot_microduck.transports.jsonrpc_unix import _quoted
+
+    return f"mapd says {_quoted(repr(word))}, a word Roboglot has not read, which it takes for lost"
 
 
 class MapdAbsent(TransportError):
@@ -237,9 +250,14 @@ class _Link:
         if params is not None:
             msg["params"] = params
         try:
-            self._writer.write(json.dumps(msg, separators=(",", ":")).encode() + b"\n")
-            await self._writer.drain()
-            return await asyncio.wait_for(future, timeout=self.timeout_s)
+            # One deadline for the write, the drain and the answer. The drain came first and
+            # outside it, and asyncio's drain waits with no deadline while the send buffer is
+            # over its high-water mark, so a mapd, or a tunnel to it, that stopped reading with
+            # the socket open held the question for good.
+            async with asyncio.timeout(self.timeout_s):
+                self._writer.write(json.dumps(msg, separators=(",", ":")).encode() + b"\n")
+                await self._writer.drain()
+                return await future
         except TimeoutError:
             raise TransportError(
                 f"mapd gave no answer to {method} within {self.timeout_s:g} s"
@@ -286,7 +304,9 @@ class _Link:
             code = error.get("code") if isinstance(error, dict) else None
             text = error.get("message") if isinstance(error, dict) else error
             number = code if isinstance(code, int) and not isinstance(code, bool) else None
-            future.set_exception(TransportError(f"{code}: {text}", code=number))
+            future.set_exception(
+                TransportError(f"{peer_words(code)}: {peer_words(text)}", code=number)
+            )
         elif isinstance(msg.get("method"), str):
             self._on_note(msg)
 
@@ -500,7 +520,7 @@ class MapdSource(SpatialSourceBase):
         status = await self.client.connect()
         if why := status.get("unavailable"):
             await self.client.close()
-            raise MapdUnavailable(f"mapd at {self.address} is not mapping: {why}")
+            raise MapdUnavailable(f"mapd at {self.address} is not mapping: {peer_words(why)}")
         generation = self._generation
         try:
             result = await self.client.request(mapd.MAPD_GRID.name)
@@ -563,7 +583,7 @@ class MapdSource(SpatialSourceBase):
                 continue
             if why := status.get("unavailable"):
                 await self.client.close()
-                self._gone_why = f"mapd is not mapping: {why}"
+                self._gone_why = f"mapd is not mapping: {peer_words(why)}"
                 continue
             if self._frame is not None:
                 self._was, self._frame = self._frame, None

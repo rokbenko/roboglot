@@ -27,7 +27,7 @@ import sys
 import threading
 import time
 import urllib.error
-from collections.abc import Callable
+from collections.abc import Callable, Coroutine
 from functools import partial
 from pathlib import Path
 from typing import Any
@@ -86,7 +86,14 @@ from tests.fake_robotd import (
     Member,
     on_its_own_loop,
 )
-from tests.support import executor_for, until_async, unused_port
+from tests.support import (
+    WORDY_REASON,
+    SteppedLoop,
+    UnreadWriter,
+    executor_for,
+    until_async,
+    unused_port,
+)
 
 GLOT = parse_glot_text(
     "---\nglot: 0\nname: t\ndescription: d\nverbs:\n  allow: [walk, kick, quack, gaze]\n"
@@ -370,6 +377,54 @@ async def test_an_unhealthy_robot_fails_the_heartbeat(member: Member, robot: Fak
     await adapter.disconnect()
 
 
+async def test_what_the_robot_says_goes_on_escaped_and_cut_to_one_bound(member: Member) -> None:
+    """The robot's words went on whole and raw: a health reason into the heartbeat's failure, an
+    error's message into the refusal of every call, a refused intent's reason into its `Ack`,
+    though the same file cut a policy label to 60 characters. One answer could fill the record
+    and the LLM's next prompt, and carry a sequence that clears a terminal. Each is cut to one
+    bound now, with every unprintable character written as its escape, and an ordinary reason
+    reads exactly as it did, on either body."""
+    t = JsonRpcUnixTransport("tcp://127.0.0.1:1", body=member.body)
+    ordinary = "servo bus timeout"
+
+    async def health_reason(said: str) -> str:
+        async def answer(_method: str, _params: Any = None) -> Any:
+            return {"healthy": False, "reason": said}
+
+        t.request = answer  # type: ignore[method-assign]
+        with pytest.raises(HeartbeatError) as failed:
+            await t.heartbeat()
+        return str(failed.value)
+
+    async def error_message(said: str) -> str:
+        waiting: asyncio.Future[Any] = asyncio.get_running_loop().create_future()
+        t._pending[7] = waiting
+        t._answered(7, {"jsonrpc": "2.0", "id": 7, "error": {"code": up.ERR_BUSY, "message": said}})
+        return str(waiting.exception())
+
+    async def intent_reason(said: str) -> str:
+        return t._ack({"accepted": False, "reason": said}).reason or ""
+
+    for passed_on in (health_reason, error_message, intent_reason):
+        before = await passed_on(ordinary)
+        assert before.endswith(ordinary), (passed_on.__name__, before)
+        ours = before.removesuffix(ordinary)
+        assert (
+            before
+            == {
+                "health_reason": f"{member.body.words.unhealthy}: {ordinary}",
+                "error_message": f"{up.ERR_BUSY}: {ordinary}",
+                "intent_reason": ordinary,
+            }[passed_on.__name__]
+        ), "an ordinary reason reads as it did"
+        wordy = await passed_on(WORDY_REASON)
+        assert "\x1b" not in wordy and "\\x1b[2J" in wordy, (passed_on.__name__, wordy[:80])
+        assert wordy.startswith(ours) and len(wordy) - len(ours) == jsonrpc_unix.SAID_CHARS, (
+            passed_on.__name__,
+            len(wordy),
+        )
+
+
 async def test_connection_refused_is_clean() -> None:
     t = JsonRpcUnixTransport("tcp://127.0.0.1:1")
     with pytest.raises(TransportError, match="cannot connect"):
@@ -625,6 +680,53 @@ async def test_a_request_with_no_answer_times_out_and_forgets_itself(robotd: Fak
         await t.request("robot.neverAnswered")
     assert not t._pending  # a timed-out request must not leak its future
     await t.close()
+
+
+def test_a_stop_a_heartbeat_and_a_twist_end_by_their_deadline_on_a_link_that_stops_reading(
+    member: Member,
+) -> None:
+    """`request()` waited for its line to drain before its deadline began, and `notify()` had no
+    deadline at all, so on a link whose peer, or the tunnel to it, stopped reading with the socket
+    open, the drain never returned: a stop never came back, the heartbeat never failed and a
+    twist waited for good, though each promises to end. The write, the drain and the answer are
+    one deadline now, `request_timeout_s`, and a notification's drain has the same one. The drain
+    is held open by a writer that never takes the line, and the loop's clock is the test's, so
+    nothing here waits on the machine's speed."""
+    with asyncio.Runner(loop_factory=SteppedLoop) as runner:
+        runner.run(_held_by_a_link_that_stops_reading(member))
+
+
+async def _held_by_a_link_that_stops_reading(member: Member) -> None:
+    loop = asyncio.get_running_loop()
+    assert isinstance(loop, SteppedLoop)
+    t = JsonRpcUnixTransport("tcp://127.0.0.1:1", body=member.body)
+    unread = UnreadWriter()
+    t._writer = unread  # type: ignore[assignment]
+    bound = t.request_timeout_s
+    calls: dict[str, Callable[[], Coroutine[Any, Any, Any]]] = {
+        "stop": t.stop,
+        "heartbeat": t.heartbeat,
+        "twist": lambda: t.notify(up.ROBOT_MOVE.name, {"vx": 0.0, "vy": 0.0, "wz": 0.0}),
+    }
+    ended: dict[str, asyncio.Task[Any]] = {}
+    for name, call in calls.items():
+        unread.draining.clear()
+        task = asyncio.ensure_future(call())
+        await unread.draining.wait()
+        loop.now += bound / 2
+        await loop.turns()
+        assert not task.done(), f"the {name} ended at half its deadline"
+        loop.now += bound / 2
+        await loop.turns()
+        assert task.done(), f"the {name} still waits on its drain, past request_timeout_s"
+        ended[name] = task
+    assert ended["stop"].result() is None, "a stop never raises"
+    assert t.stop_error is not None and f"no answer within {bound:g}s" in t.stop_error
+    beat = ended["heartbeat"].exception()
+    assert isinstance(beat, HeartbeatError) and "no answer within" in str(beat)
+    twist = ended["twist"].exception()
+    assert isinstance(twist, TransportError) and f"took nothing within {bound:g}s" in str(twist)
+    assert len(unread.written) == len(calls) and not t._pending
 
 
 async def test_a_substituted_sound_says_it_was_substituted(robotd: FakeRobotd) -> None:

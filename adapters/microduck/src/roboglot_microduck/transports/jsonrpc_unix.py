@@ -151,9 +151,6 @@ def state_stale_after_s(hz: float) -> float:
     return max(1.0, 5.0 / max(0.1, hz))
 
 
-#: The window at the default rate, for tests and for anything reading the module constant.
-STATE_STALE_AFTER_S = state_stale_after_s(STATE_HZ)
-
 #: The longest line the reader takes from robotd, a mebibyte. asyncio's default is 64 KiB,
 #: which is also the most robotd takes in a line it reads (`MAX_LINE` in robotd/src/main.rs),
 #: but nothing bounds what robotd writes, and `robot.state` gained the joints' velocities and
@@ -532,7 +529,7 @@ def _first_line(answer: Any) -> str:
         body = answer.read(512).decode("utf-8", errors="replace")
         for line in body.splitlines():
             if line.strip():
-                return str(line.strip()[:200])
+                return str(line.strip()[:SAID_CHARS])
     return ""
 
 
@@ -621,7 +618,11 @@ def fetch_still(
 
     class OpenTls(urllib.request.HTTPSHandler):
         def https_open(self, req: urllib.request.Request) -> http.client.HTTPResponse:
-            return self.do_open(Tls, req, context=ssl.create_default_context())
+            context = ssl.create_default_context()
+            # Python has refused anything older since 3.10, and this says so where it is used:
+            # a floor a reader, and a scanner, can see without knowing which Python runs it
+            context.minimum_version = ssl.TLSVersion.TLSv1_2
+            return self.do_open(Tls, req, context=context)
 
     class NoRedirect(urllib.request.HTTPRedirectHandler):
         def redirect_request(
@@ -706,6 +707,26 @@ def _quoted(said: str) -> str:
     a value of any size, and the sentence goes into `posture_reason`, every refusal that quotes
     it and the log."""
     return said if len(said) <= QUOTED_CHARS else said[: QUOTED_CHARS - 3] + "..."
+
+
+SAID_CHARS = 200
+"""The most of what robotd, Huebot's shim or mapd says in words that goes on into a refusal, a
+warning or the state: a health reason, an error's message, a refused intent's reason, why mapd is
+not mapping. It is the cut this file already made at an answer it cannot read and at an HTTP
+error's first line, and over three times the longest message the upstream reference quotes a
+daemon of the robot's as sending (mediad's 503, 59 characters, `up.MEDIAD_FRAME_HTTP`; updaterd's
+METHOD_NOT_FOUND, 41, `up.OTHER_DAEMONS_ANSWER_HELLO`), so no message it quotes is cut."""
+
+
+def peer_words(words: object) -> str:
+    """What a peer said in words, as Roboglot passes it on: every character that is not
+    printable written as its escape, so that a line it ends up in carries no terminal sequence
+    and no line break of its own, and cut to `SAID_CHARS`, so that one answer cannot fill the
+    record or the LLM's next prompt. Printable words that fit read exactly as they were said."""
+    text = str(words)
+    if not text.isprintable():
+        text = "".join(c if c.isprintable() else c.encode("unicode_escape").decode() for c in text)
+    return text if len(text) <= SAID_CHARS else text[: SAID_CHARS - 3] + "..."
 
 
 def _flag(safety: dict[str, Any], key: str) -> bool | None:
@@ -1151,9 +1172,9 @@ class JsonRpcUnixTransport:
         # replaced refused every robotd release from daemon-v0.12.0 on, six days after the read.
         if not isinstance(remote, int) or isinstance(remote, bool):
             raise TransportError(
-                f"{words.peer_s} hello carried api_version {remote!r}, which is not a version "
-                f"number, so whatever answered at {self.address} is not {words.a_peer} Roboglot "
-                f"can check against the API v{self.api_version} it read; refusing"
+                f"{words.peer_s} hello carried api_version {_quoted(repr(remote))}, which is not "
+                f"a version number, so whatever answered at {self.address} is not {words.a_peer} "
+                f"Roboglot can check against the API v{self.api_version} it read; refusing"
             )
         if remote < floor:
             raise TransportError(
@@ -1217,7 +1238,7 @@ class JsonRpcUnixTransport:
         `safety.picked_up` (`up.SAFETY_PICKED_UP`)."""
         words = self.body.words
         build = (self.hello or {}).get("daemon_version")
-        which = f"API v{remote}" + (f" ({words.build} {build})" if build else "")
+        which = f"API v{remote}" + (f" ({words.build} {peer_words(build)})" if build else "")
         read = f"the API v{self.api_version} Roboglot read at {up.RELEASE} on {up.READ_ON}"
         if remote > self.api_version:
             return (
@@ -1287,6 +1308,10 @@ class JsonRpcUnixTransport:
             with contextlib.suppress(asyncio.CancelledError, Exception):
                 await self._camera_task
             self._camera_task = None
+        # Once the loop that kept it has ended: a frame of this connection is no view after it.
+        # Kept, a fetch that failed once the transport had closed, or connected again, handed
+        # out the picture from before the close as current for as long as it was young enough.
+        self._frame, self._frame_at = None, None
         # before the pump, whose answer the question is waiting on
         if self._probe is not None:
             self._probe.cancel()
@@ -1401,12 +1426,13 @@ class JsonRpcUnixTransport:
             # Carrying the number lets a caller tell BUSY (retry) from PERMISSION_DENIED (do
             # not) without parsing the message text. The codes are in `upstream_api`.
             number = code if isinstance(code, int) and not isinstance(code, bool) else None
-            pending.set_exception(TransportError(f"{code}: {error.get('message')}", code=number))
+            message = f"{peer_words(code)}: {peer_words(error.get('message'))}"
+            pending.set_exception(TransportError(message, code=number))
         else:
             pending.set_exception(
                 TransportError(
                     f"{self.body.words.peer} answered with an error Roboglot cannot read: "
-                    f"{error!r:.200}"
+                    f"{error!r:.{SAID_CHARS}}"
                 )
             )
 
@@ -1480,7 +1506,12 @@ class JsonRpcUnixTransport:
         `send_intent` and `stop`, each of which promises otherwise, and out of a verb's stop
         inside the executor's own handler for the verb's failure. After the link has ended it
         fails at once, saying why, rather than wait out `request_timeout_s` for an answer nobody
-        can send."""
+        can send.
+
+        The write, the drain and the answer are one deadline, `request_timeout_s`. The drain came
+        first and outside it, and asyncio's drain waits with no deadline while the socket's send
+        buffer is over its high-water mark, so on a link whose peer, or the tunnel to it, stopped
+        reading with the socket open, a stop never came back and the heartbeat never failed."""
         if self._lost is not None:
             raise TransportError(f"{method}: {self._lost}")
         req_id = self._next_id
@@ -1491,11 +1522,13 @@ class JsonRpcUnixTransport:
             msg["params"] = params
         self._pending[req_id] = fut
         try:
-            # its place on the wire, before anything is awaited: on a loopback the answer can
-            # come back while the line is still draining, and what it says robotd read needs it
-            self._asked[req_id] = (self._write(msg), method)
-            await self._drain(method)
-            return await asyncio.wait_for(fut, timeout=self.request_timeout_s)
+            async with asyncio.timeout(self.request_timeout_s):
+                # its place on the wire, before anything is awaited: on a loopback the answer
+                # can come back while the line is still draining, and what it says robotd read
+                # needs it
+                self._asked[req_id] = (self._write(msg), method)
+                await self._drain(method)
+                return await fut
         except TimeoutError as e:
             raise TransportError(f"{method}: no answer within {self.request_timeout_s:g}s") from e
         except TransportError as e:
@@ -1554,26 +1587,38 @@ class JsonRpcUnixTransport:
 
     async def notify(self, method: str, params: dict[str, Any]) -> int:
         """Send one notification, which robotd answers with nothing, and return its place on the
-        wire (`_write`). Fails with `TransportError` however the link has, as `request` does."""
+        wire (`_write`). Fails with `TransportError` however the link has, as `request` does,
+        and when the socket has taken nothing within `request_timeout_s`, the deadline a request
+        has: its drain had none, so on a link that stopped reading a twist waited for good."""
         if self._lost is not None:
             raise TransportError(f"{method}: {self._lost}")
         line = self._write({"jsonrpc": up.JSONRPC_VERSION, "method": method, "params": params})
-        await self._drain(method)
+        try:
+            async with asyncio.timeout(self.request_timeout_s):
+                await self._drain(method)
+        except TimeoutError as e:
+            raise TransportError(
+                f"{method}: the link to {self.body.words.peer} took nothing within "
+                f"{self.request_timeout_s:g}s"
+            ) from e
         return line
 
     # ── protocol ────────────────────────────────────────────────────────────────────
 
     async def _fetch_frame(self) -> Image.Image:
+        """One frame from `--camera-url`, fetched and decoded in one worker call. The bytes used
+        to be decoded back on the event loop, where a large JPEG held the heartbeat, the twists
+        and the stop for as long as the decode took, hundreds of milliseconds for a 4K one."""
         url = self.camera_url or ""
         stop = self._camera_stop
 
-        def fetch() -> bytes:
-            return fetch_still(
+        def fetch() -> Image.Image:
+            data = fetch_still(
                 url, deadline_s=SNAPSHOT_TIMEOUT_S, max_bytes=SNAPSHOT_MAX_BYTES, stop=stop
             )
+            return camera_url_frame(data)
 
-        data = await asyncio.to_thread(fetch)
-        return camera_url_frame(data)
+        return await asyncio.to_thread(fetch)
 
     async def _camera_loop(self) -> None:
         """Keep the newest frame, on a timer, so `get_frame` is a memory read.
@@ -1946,7 +1991,7 @@ class JsonRpcUnixTransport:
             posture, reason = "unknown", f"{HELD_FOR_A_VERB}: {hold}"
         return RobotState(
             t=self.now(),
-            policy=read.policy,
+            policy=peer_words(read.policy),
             posture=posture,
             fallen=read.fallen,
             battery_percent=battery,
@@ -2688,7 +2733,7 @@ class JsonRpcUnixTransport:
             self._last_health = health
             if health.get("healthy") is False:
                 reason = health.get("reason") or "no reason"
-                raise HeartbeatError(f"{self.body.words.unhealthy}: {reason}")
+                raise HeartbeatError(f"{self.body.words.unhealthy}: {peer_words(reason)}")
 
     async def stop(self) -> None:
         """Zero the velocity. Never raises — but never pretends it landed, either.
@@ -2979,11 +3024,13 @@ class JsonRpcUnixTransport:
         reported as a kick. Unread is not consent, and the refusal names what came back."""
         if isinstance(result, dict) and isinstance(result.get("accepted"), bool):
             reason = result.get("reason")
-            return Ack(accepted=result["accepted"], reason=None if reason is None else str(reason))
+            return Ack(
+                accepted=result["accepted"], reason=None if reason is None else peer_words(reason)
+            )
         return Ack(
             accepted=False,
             reason=(
-                f"{self.body.words.peer} answered {result!r:.200}, which carries no accepted that "
-                "Roboglot can read, so it is not taken for a yes"
+                f"{self.body.words.peer} answered {result!r:.{SAID_CHARS}}, which carries no "
+                "accepted that Roboglot can read, so it is not taken for a yes"
             ),
         )

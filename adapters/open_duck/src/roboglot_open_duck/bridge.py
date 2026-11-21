@@ -687,17 +687,19 @@ class OpenDuckBridge:
             return None
         url = self.camera_url
 
-        def fetch() -> tuple[bytes, float | None]:
+        def fetch() -> tuple[Image.Image, float | None]:
             # The one deadline is kept here, in the worker thread, which therefore ends by it.
             # A deadline around `to_thread` would only stop waiting, and leave the thread
             # reading. camd stamps every frame with how old it is (X-Frame-Age), which is how a
             # live camera is told from one serving its last good JPEG for an hour: what a ribbon
-            # working loose on a walking duck looks like from here.
-            return fetch_frame(url, deadline_s=CAMERA_TIMEOUT_S, max_bytes=CAMERA_MAX_BYTES)
+            # working loose on a walking duck looks like from here. The frame is decoded here
+            # too: decoded back on the event loop, a large JPEG held the heartbeat, the twists
+            # and the stop for as long as the decode took.
+            data, age = fetch_frame(url, deadline_s=CAMERA_TIMEOUT_S, max_bytes=CAMERA_MAX_BYTES)
+            return camera_url_frame(data), age
 
         try:
-            data, age = await asyncio.to_thread(fetch)
-            frame = camera_url_frame(data)
+            frame, age = await asyncio.to_thread(fetch)
         except Exception as e:
             self.camera_error = str(e)
             self.frame_age_s = None
