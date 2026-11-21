@@ -874,14 +874,18 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   waits it tries a radio that is down with, 15 seconds at first and a minute after a while, and
   leaves the parts that run alone. The journal says when one comes back, as in `radio bluez:
   scanning came back, tried again after:` and what had failed, and a radio with every part back
-  reads `ready`.
+  reads `ready`. An adapter that BlueZ says was powered off or went away while a part is tried
+  again stays as BlueZ said, and the watchdog brings the radio up whole on its next try.
 - **A dial that could not pause the scanner no longer leaves the radio deaf.** Dialling a robot
   pauses Bluetooth scanning for the connect. A pause that failed, or a dial cancelled while it
   paused, left the count of dials under way one too high, so scanning never started again and
   no later dial paused it, and a scanner that would not start again after a dial left the radio
-  reading `ready`, so nothing tried it again. The count now comes down whatever happens, scanning starts again once no dial is
-  under way, and a scanner that will not start again leaves the radio `degraded`, saying
-  `scanning would not start again after a dial:` and why, so the watchdog tries it again.
+  reading `ready`, so nothing tried it again. The count now comes down whatever happens. Once
+  no dial is under way the scanner runs again, or the radio reads `degraded` and says why, as
+  in `scanning would not start again after a dial:` and the error, or `scanning was not
+  started again: the dial was cancelled`, and the watchdog starts it on its next try. A
+  scanner already running then, as one is after bluetoothd restarted during a dial, is left
+  running, and the radio reads `ready`.
 - **A bluetoothd that stops answering no longer holds the radio for good.** No call to BlueZ had
   a deadline, so a bluetoothd that was running and had stopped answering held a bring-up, and
   every one after it, for ever, and a bring-up that failed with anything but an error BlueZ
@@ -889,13 +893,18 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   say why. A bring-up now ends after 60 seconds, and the radio reads `off`, `BlueZ did not
   answer within 60 s`, with the hint `sudo systemctl restart bluetooth`; any other failure reads
   `the radio could not come up:` and what was raised, in the status and the journal; and the
-  watchdog goes on trying.
-- **A robot heard while the table of robots heard is full of robots near is tracked.** A radio
-  loud enough to read as near could fill the table, which holds 256, with made-up beacon ids,
-  and a robot heard after that was not tracked at all until they went. The robot near that has
-  gone longest unheard now makes way and goes far, and the journal says `forgotten: unheard
-  for` how long, `the longest of a full table`. A robot a link holds never makes way, and a
-  table that is not full is as before.
+  watchdog goes on trying. The radio's stop cancels a restart still under way, so it takes the
+  radio down within the time the service's close gives it.
+- **A robot heard often finds room in a full table of robots heard.** A radio loud enough to
+  read as near could fill the table, which holds 256, with made-up beacon ids, and a robot
+  heard after that was not tracked at all until they went. A loud robot new to a full table
+  now takes the place of the one heard least often over the last 3 seconds, which goes far,
+  and the journal says `forgotten: heard` how many times `in 3 s, the least of a full table`.
+  A robot just come has the time coming near takes before it can be pushed out; a robot
+  pushed out and heard again takes no place from one heard more often than itself; a robot new
+  to the table never takes the place of one heard more often than every other in it; a quiet
+  robot never pushes out one near; and a robot a link holds never makes way. A table that is
+  not full is as before.
 - **A head sweep the body refused no longer reads as one that found nothing.** `search_scan` on a
   body that only looks threw each look's answer away, so a body that refused every look was
   reported as having swept its range without the target, as in `ball not found in a gaze sweep of

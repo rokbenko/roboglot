@@ -297,6 +297,100 @@ def test_a_scanner_that_would_not_start_again_after_a_dial_is_degraded_and_start
     assert later.state == "ready" and later.scanning and tried["start"] == 3, (later, tried)
 
 
+def test_a_dial_cancelled_while_it_starts_the_scanner_again_leaves_a_radio_degraded_and_mended(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A dial whose `finally` was starting the scanner again, and was cancelled there, as the
+    meeter's bound on a dial does, recorded nothing, since a cancel is no `Exception`: the
+    radio read ready with the scanner off, heard nobody, and the watchdog, which leaves a
+    ready radio alone, never started it. The scanner's second start never answers here: the
+    radio must read degraded and say why, and the watchdog must start it on its next try."""
+    module, tried = bluez_with_parts(monkeypatch, hang={"start": {2}})
+
+    async def nobody(target: str, *, adapter: str, timeout: float) -> object:  # noqa: ASYNC109
+        raise OSError("no one there")
+
+    module.open_pipe = nobody
+
+    async def go() -> tuple[Any, Any]:
+        built = module.BlueZRadio(scan=True)
+        await built.start(advert=b"", on_sighting=lambda s: None, on_link=lambda p, a: None)
+        try:
+            dial = asyncio.ensure_future(built.connect("AA:BB:CC:DD:EE:FF", timeout=1))
+            await until_async(lambda: tried["start"] == 2, what="the scanner asked to start")
+            dial.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await dial
+            cut = built.status()
+            # the watchdog was in its wait on a ready radio: one more, and it mends
+            await asyncio.sleep(2.5 * module.RETRY_S[0])
+            return cut, built.status()
+        finally:
+            await built.stop()
+
+    cut, later = on_its_own_clock(go())
+    assert cut.state == "degraded" and not cut.scanning, cut
+    assert "the dial was cancelled" in cut.detail, cut
+    assert later.state == "ready" and later.scanning and tried["start"] == 3, (later, tried)
+
+
+def test_a_bring_up_during_a_dial_leaves_a_radio_that_hears_reading_ready(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """bluetoothd restarting while a dial had the scanner paused brought the radio up with a
+    new scanner, running; the dial's end then started that running scanner again, which BlueZ
+    answers with InProgress, and the radio read degraded for good, every mend refused the
+    same way, while it heard, served and advertised. The scanner here refuses a start while it
+    runs, as BlueZ does a second StartDiscovery: the radio must read ready, and stay so."""
+    module, tried = bluez_with_parts(monkeypatch)
+
+    class InProgress(module.Scanner):  # type: ignore[name-defined,misc]
+        async def start(self) -> None:
+            if self.running:
+                tried["start while running"] += 1
+                raise Refused("org.bluez.Error.InProgress: Operation already in progress")
+            await super().start()
+
+    module.Scanner = InProgress
+    gate = asyncio.Event()
+
+    async def slow(target: str, *, adapter: str, timeout: float) -> object:  # noqa: ASYNC109
+        await gate.wait()
+        raise OSError("the link went with bluetoothd")
+
+    module.open_pipe = slow
+
+    def owner(old: str, new: str) -> Any:
+        body = [module.BLUEZ, old, new]
+        return types.SimpleNamespace(message_type="signal", member="NameOwnerChanged", body=body)
+
+    async def go() -> tuple[Any, Any]:
+        built = module.BlueZRadio(scan=True)
+        await built.start(advert=b"", on_sighting=lambda s: None, on_link=lambda p, a: None)
+        try:
+            dial = asyncio.ensure_future(built.connect("AA:BB:CC:DD:EE:FF", timeout=1))
+            await until_async(lambda: tried["stop"] == 1, what="the dial paused the scanner")
+            built._signal(owner(":1.4", ""))  # bluetoothd gone
+            built._signal(owner("", ":1.9"))  # and back: the restart
+            await until_async(
+                lambda: tried["start"] == 2 and not built._lifecycle.locked(),
+                what="the restart brought the radio up",
+            )
+            gate.set()
+            with pytest.raises(ConnectionError):
+                await dial
+            after_dial = built.status()
+            await asyncio.sleep(3 * module.RETRY_S[-1])
+            return after_dial, built.status()
+        finally:
+            await built.stop()
+
+    after_dial, later = on_its_own_clock(go())
+    assert after_dial.state == later.state == "ready", (after_dial, later, tried)
+    assert later.scanning and later.advertising and later.accepting, later
+    assert tried["start while running"] == 0, tried
+
+
 def bluez_on_stand_ins(monkeypatch: pytest.MonkeyPatch, probe: Any) -> Any:
     """roboglot/radio/bluez/radio.py, loaded under a name of its own with its D-Bus and bleak
     edges stood in for, so it runs where neither is installed: a bus that answers nothing, an
@@ -722,6 +816,111 @@ def test_a_bring_up_that_raises_anything_is_said_and_the_watchdog_tries_again(
     [record] = [r for r in caplog.records if r.getMessage() == f"radio bluez: off, {said}"]
     assert record.exc_info is not None and record.levelno == logging.WARNING
     assert later.state == "ready" and len(looks) == 3, (later, looks)
+
+
+@pytest.mark.parametrize("then", ["the call answers", "the call is refused"])
+@pytest.mark.parametrize("lost", ["powered off", "adapter removed"])
+def test_an_adapter_lost_while_a_mend_is_with_bluez_stays_lost_and_is_brought_up_whole(
+    monkeypatch: pytest.MonkeyPatch, lost: str, then: str
+) -> None:
+    """The watchdog's try at a degraded radio's failed parts ended by writing ready, or
+    degraded, over what BlueZ had said while one of its calls was out: an adapter powered off
+    or gone read ready, which nothing tries again, or degraded, which is only ever mended,
+    never brought up whole on an adapter that comes back. The advert is refused once here and
+    its next try is held while the adapter goes, then answered or refused: the radio must stay
+    as BlueZ's word left it, and the watchdog's next try must bring it up whole."""
+    module, tried = bluez_with_parts(monkeypatch, refuse={"advertise": {1}})
+    gate = asyncio.Event()
+
+    class Held(module.Peripheral):  # type: ignore[name-defined,misc]
+        async def advertise(self, advert: bytes) -> None:
+            if tried["advertise"] == 1:
+                tried["advertise"] += 1
+                await gate.wait()  # BlueZ has the call
+                if then == "the call is refused":
+                    raise Refused("org.bluez.Error.NotReady: Resource Not Ready")
+                self.advertising = True
+                return
+            await super().advertise(advert)
+
+    module.Peripheral = Held
+    if lost == "powered off":
+        word = types.SimpleNamespace(
+            message_type=module.MessageType.SIGNAL,
+            member="PropertiesChanged",
+            body=[module.ADAPTER_IFACE, {"Powered": False}],
+            path="/org/bluez/hci0",
+        )
+    else:
+        word = types.SimpleNamespace(
+            message_type=module.MessageType.SIGNAL,
+            member="InterfacesRemoved",
+            body=["/org/bluez/hci0", [module.ADAPTER_IFACE]],
+            path="/",
+        )
+
+    async def go() -> tuple[Any, Any, Any]:
+        built = module.BlueZRadio(scan=True)
+        await built.start(advert=b"", on_sighting=lambda s: None, on_link=lambda p, a: None)
+        try:
+            await until_async(lambda: tried["advertise"] == 2, what="the mend's advert")
+            built._signal(word)
+            said = built.status()
+            gate.set()
+            await until_async(lambda: not built._lifecycle.locked(), what="the mend ended")
+            after = built.status()
+            await asyncio.sleep(2 * module.RETRY_S[0])
+            return said, after, built.status()
+        finally:
+            await built.stop()
+
+    said, after, later = on_its_own_clock(go())
+    assert said.state in ("off", "missing"), said
+    assert (after.state, after.detail) == (said.state, said.detail), (said, after)
+    assert later.state == "ready" and tried["serve"] == 2, (later, tried)
+
+
+def test_stop_cancels_a_restart_bluez_holds_and_ends_within_the_services_bound(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The radio's stop cancelled the watchdog and the advert's task, but not the restart that
+    bluetoothd coming back starts, and then waited for the lock that restart held: for as long
+    as BlueZ held its bring-up, past the bound the service's close gives a stop, which then
+    went on without the radio's take-down. Here the restart's look at the adapter never
+    answers: the stop must end within that bound, with every part down."""
+    looks: list[str] = []
+
+    async def probe(bus: Any, adapter: str) -> Any:
+        looks.append(adapter)
+        if len(looks) >= 2:
+            await asyncio.Event().wait()
+        return types.SimpleNamespace(
+            state="ready", detail=f"{adapter} is up", hint=None, adapter=None
+        )
+
+    module, _tried = bluez_with_parts(monkeypatch)
+    module.probe = probe
+
+    def owner(old: str, new: str) -> Any:
+        body = [module.BLUEZ, old, new]
+        return types.SimpleNamespace(message_type="signal", member="NameOwnerChanged", body=body)
+
+    async def go() -> tuple[bool, Any]:
+        built = module.BlueZRadio(scan=True)
+        await built.start(advert=b"", on_sighting=lambda s: None, on_link=lambda p, a: None)
+        built._signal(owner(":1.4", ""))
+        built._signal(owner("", ":1.9"))
+        await until_async(lambda: len(looks) == 2, what="the restart looked again")
+        try:
+            async with asyncio.timeout(radio_side.CALL_S):
+                await built.stop()
+        except TimeoutError:
+            return False, built.status()
+        return True, built.status()
+
+    ended, after = on_its_own_clock(go())
+    assert ended, f"the stop still waited after CALL_S, {radio_side.CALL_S:g} s"
+    assert after.state == "off" and not (after.scanning or after.advertising), after
 
 
 async def test_closing_a_link_a_robot_opened_never_drops_one_this_robot_dialled_to_it() -> None:

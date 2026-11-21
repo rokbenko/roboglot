@@ -157,7 +157,7 @@ def test_its_own_beacon_and_a_strength_that_is_no_number_are_never_peers() -> No
     assert tracker.peers(0.0) == []
 
 
-def test_the_table_stays_bounded_and_a_flood_never_pushes_out_a_robot_that_is_near() -> None:
+def test_the_table_stays_bounded_and_a_quiet_flood_never_pushes_out_a_robot_that_is_near() -> None:
     tracker = Tracker(POLICY, max_peers=8)
     feed(tracker, 0.0, 2.0, POLICY.near_dbm + 3)
     assert tracker.is_near(PEER)
@@ -166,31 +166,120 @@ def test_the_table_stays_bounded_and_a_flood_never_pushes_out_a_robot_that_is_ne
     assert len(tracker.peers(5.0)) == 8 and tracker.is_near(PEER)
 
 
-def test_a_robot_heard_while_the_table_is_full_of_robots_near_takes_the_longest_unheard_place() -> (
-    None
-):
+def test_a_loud_robot_heard_while_the_table_is_full_takes_the_place_of_one_heard_least() -> None:
     """A radio loud enough to read as near, which any sender can be, could fill the table with
     made-up beacon ids, and a robot heard after that was not tracked at all until they went:
     the table made room only from robots neither near nor held. Here the table is full of
-    robots near, the first heard longest ago: a robot heard now must be tracked in its place,
-    which goes far and says why, and a robot held by a link is never the one that goes. A
-    table with no robot to spare, every one held, still takes no more."""
+    robots near: a loud robot heard now must be tracked in the place of the one heard least
+    over the window, which goes far and says why. A robot held by a link never goes, nor one
+    in the table for less time than coming near takes. A table with no robot to spare, every
+    one held, still takes no more."""
     full = Tracker(POLICY, max_peers=3)
     for start, beacon in ((0.0, "aa" * 8), (2.2, "bb" * 8), (4.4, "dd" * 8)):
         feed(full, start, start + 2.0, POLICY.near_dbm + 3, beacon)
     assert all(full.is_near(b) for b in ("aa" * 8, "bb" * 8, "dd" * 8))
-    full.hold("aa" * 8, 6.4)  # heard longest ago, and held: it stays
+    full.hold("aa" * 8, 6.4)  # heard least, and held: it stays
     events = full.observe(heard(7.0, -40.0, "cc" * 8))
     assert [(e.kind, e.beacon_id) for e in events] == [("far", "bb" * 8), ("seen", "cc" * 8)]
-    assert events[0].reason == "forgotten: unheard for 2.8 s, the longest of a full table"
+    assert events[0].reason == "forgotten: heard 2 times in 3 s, the least of a full table"
     assert {p.beacon_id for p in full.peers(7.0)} == {"aa" * 8, "cc" * 8, "dd" * 8}
     assert not full.is_near("bb" * 8)
+    # dd, heard most and only lately come, and cc, just come: neither makes way
+    assert full.observe(heard(7.1, -40.0, "ee" * 8)) == []
     held = Tracker(POLICY, max_peers=2)
     for beacon in ("aa" * 8, "bb" * 8):
         feed(held, 0.0, 2.0, POLICY.near_dbm + 3, beacon)
         held.hold(beacon, 2.0)
     assert held.observe(heard(3.0, -40.0, "cc" * 8)) == []
     assert {p.beacon_id for p in held.peers(3.0)} == {"aa" * 8, "bb" * 8}
+
+
+def flood_near(tracker: Tracker, ids: list[str], period: float, until: float) -> float:
+    """Every id in `ids` heard loud, round robin, each once a `period`, from 0 to `until`: the
+    time it got to."""
+    t, step = 0.0, period / len(ids)
+    while t < until:
+        for i, beacon in enumerate(ids):
+            tracker.observe(heard(t + i * step, POLICY.near_dbm + POLICY.hysteresis_db, beacon))
+        t += period
+    return t
+
+
+@pytest.mark.parametrize("period_in_holds", [0.5, 0.25])
+def test_a_robot_heard_more_often_than_any_made_up_id_comes_near_and_stays_near_while_they_go_on(
+    period_in_holds: float,
+) -> None:
+    """With a full table of made-up ids near that go on being heard, a robot that took the
+    place of one was itself pushed out by that id's next advert, as the robot heard longest
+    ago of the only robots neither near nor held, and so on, so it never had the adverts to
+    come near. As many made-up ids as the table holds are heard here, each once a
+    `period_in_holds` of the near hold, and a real robot ten times as often: it must come near
+    within ten near holds, and still be near and in the table at their end."""
+    tracker = Tracker(POLICY)
+    ids = [f"{i:016x}" for i in range(tracker.max_peers)]
+    period = period_in_holds * POLICY.near_hold_s
+    t = flood_near(tracker, ids, period, until=4 * POLICY.near_hold_s + POLICY.window_s)
+    assert all(tracker.is_near(b) for b in ids)
+    real, real_every, step = "feedfacecafebeef", period / 10, period / len(ids)
+    next_real, end, came_near = t, t + 10 * POLICY.near_hold_s, False
+    while t < end:
+        for i, beacon in enumerate(ids):
+            at = t + i * step
+            while next_real <= at:
+                loud = POLICY.near_dbm + POLICY.hysteresis_db
+                events = tracker.observe(heard(next_real, loud, real))
+                came_near |= any(e.kind == "near" and e.beacon_id == real for e in events)
+                next_real += real_every
+            tracker.observe(heard(at, POLICY.near_dbm + POLICY.hysteresis_db, beacon))
+        t += period
+    assert came_near and tracker.is_near(real), real in {p.beacon_id for p in tracker.peers(t)}
+
+
+def test_a_robot_forgotten_and_heard_again_takes_no_place_from_one_heard_more_often() -> None:
+    """A made-up id pushed out of a full table, heard again, could push out whichever robot
+    the table could spare, a real one heard far more often included, so ids that keep coming
+    back churned a real robot out. Here a robot heard five times a second shares a table of
+    two with an id heard once a second; a new id takes the id's place, which leaves the
+    robot the only one that may go; the id comes back, and then an id new to the table is
+    heard: neither may take the robot's place, heard more often than either and than every
+    other robot in the table."""
+    often, rarely = PEER, "bb" * 8
+    table = Tracker(POLICY, max_peers=2)
+    t = 0.0
+    while t <= 5.0 + 1e-9:
+        table.observe(heard(t, POLICY.near_dbm + 3, often))
+        if round(t / STEP) % 5 == 0:
+            table.observe(heard(t, POLICY.near_dbm + 3, rarely))
+        t = round(t + STEP, 6)
+    assert table.is_near(often) and table.is_near(rarely)
+    events = table.observe(heard(5.1, -40.0, "cc" * 8))
+    assert ("far", rarely) in [(e.kind, e.beacon_id) for e in events]
+    assert table.observe(heard(5.2, -40.0, rarely)) == []
+    assert table.observe(heard(5.3, -40.0, "dd" * 8)) == []
+    assert table.is_near(often) and {p.beacon_id for p in table.peers(5.3)} == {often, "cc" * 8}
+
+
+def test_a_robot_being_met_or_met_by_any_road_is_never_forgotten_to_make_room() -> None:
+    """A robot met over the LAN holds no link, so the hold never covered it, and a flood of
+    made-up ids near could push it out of a full table: it went far, and the planner parted
+    from a robot it had met. Robots `keep` names, those being met or met, never make way: here
+    the robot met has been heard least of all, and a loud id new to the table must take no
+    place at all rather than its."""
+    met = PEER
+    full = Tracker(POLICY, max_peers=3, keep=lambda beacon: beacon == met)
+    feed(full, 0.0, 2.0, POLICY.near_dbm + 3, met)
+    for start, beacon in ((2.2, "bb" * 8), (4.4, "dd" * 8)):
+        feed(full, start, start + 2.0, POLICY.near_dbm + 3, beacon)
+    events = full.observe(heard(9.0, -40.0, "cc" * 8))
+    assert ("far", met) not in [(e.kind, e.beacon_id) for e in events]
+    assert full.is_near(met) and met in {p.beacon_id for p in full.peers(9.0)}
+    unkept = Tracker(POLICY, max_peers=3)
+    feed(unkept, 0.0, 2.0, POLICY.near_dbm + 3, met)
+    for start, beacon in ((2.2, "bb" * 8), (4.4, "dd" * 8)):
+        feed(unkept, start, start + 2.0, POLICY.near_dbm + 3, beacon)
+    assert ("far", met) in [
+        (e.kind, e.beacon_id) for e in unkept.observe(heard(9.0, -40.0, "cc" * 8))
+    ]
 
 
 def test_robots_long_gone_are_forgotten_and_the_rest_listed_loudest_first() -> None:

@@ -23,7 +23,8 @@ from __future__ import annotations
 
 import math
 import statistics
-from collections import deque
+from collections import OrderedDict, deque
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 from typing import Literal
 
@@ -120,20 +121,36 @@ class _Peer:
     above_since: float | None = None
     below_since: float | None = None
     true_m: float | None = None
+    #: when it came into the table, this time: a robot just heard is not judged on how often it
+    #: is heard until it has had the time to be
+    since: float = 0.0
 
 
 class Tracker:
     """Every robot heard, near or far, at most `max_peers` of them. Not thread-safe: it lives on
-    the radio's loop, which is where sightings arrive."""
+    the radio's loop, which is where sightings arrive.
+
+    `keep` says which robots are being met or have been, by any road, over the LAN as well as
+    over a link: those are never forgotten to make room in a full table."""
 
     def __init__(
-        self, policy: ProximityPolicy | None = None, *, me: str | None = None, max_peers: int = 256
+        self,
+        policy: ProximityPolicy | None = None,
+        *,
+        me: str | None = None,
+        max_peers: int = 256,
+        keep: Callable[[str], bool] | None = None,
     ) -> None:
         self.policy = policy or ProximityPolicy()
         #: this robot's own beacon id, never a peer; the service updates it on each rotation
         self.me = me
         self.max_peers = max_peers
+        self.keep = keep
         self._peers: dict[str, _Peer] = {}
+        #: when each robot forgotten from a full table, or refused a place in one, was heard
+        #: lately, as many as the table holds: what it takes to come back is being heard more
+        #: often than the robot whose place it would take
+        self._forgotten: OrderedDict[str, deque[float]] = OrderedDict()
         #: links open to each robot, by beacon id, whether or not an advert of it was heard yet:
         #: a link can open before the first advert this end hears
         self._holds: dict[str, int] = {}
@@ -149,9 +166,9 @@ class Tracker:
         peer = self._peers.get(sighting.beacon_id)
         events: list[ProximityEvent] = []
         if peer is None:
-            room = self._make_room(now)
+            room = self._make_room(sighting)
             if room is None:
-                return []  # every robot in the table is held by a link
+                return []  # no robot in the table may make way for this one
             events += room
             peer = _Peer(
                 sighting.beacon_id,
@@ -160,6 +177,7 @@ class Tracker:
                 deque(maxlen=self.policy.max_samples),
                 now,
                 now,
+                since=now,
             )
             self._peers[sighting.beacon_id] = peer
             events.append(self._event("seen", peer, now, "first heard"))
@@ -345,29 +363,62 @@ class Tracker:
             kind, peer.beacon_id, peer.address, peer.flags, rssi, metres, now, reason
         )
 
-    def _make_room(self, now: float) -> list[ProximityEvent] | None:
-        """Room for one more robot, and the events making it caused. When the table is full,
-        the robot heard longest ago of those neither near nor held is forgotten, so a radio
-        that floods the air with quiet made-up beacon ids pushes out only its own. One loud
-        enough to be near, which any sender can be, fills the table with robots near, and a
-        robot heard after that was not tracked until they went: when every robot in it is near,
-        the one gone longest unheard is forgotten and goes far, so a real robot heard more
-        often than the made-up ids takes its place and keeps it. None when every robot in the
-        table is held by a link, which takes a table no larger than the links a robot holds."""
+    def _heard(self, times: list[float], now: float) -> int:
+        """How many of `times` fall in the window a median is taken over: how often a robot is
+        heard, as far as the samples kept of it tell."""
+        return sum(1 for t in times if now - t <= self.policy.window_s)
+
+    def _make_room(self, sighting: Sighting) -> list[ProximityEvent] | None:
+        """Room for the robot `sighting` heard, and the events making it caused; None when no
+        robot in a full table may make way for it, and it is not tracked.
+
+        A robot that makes way is the one heard least often over the window, an idle one before
+        one near and then the one heard longest ago, of those that may: one no link holds and
+        nobody is meeting or has met (`keep`), that has been in the table long enough to come
+        near (`near_hold_s` and `window_s`), so a robot just heard is not pushed out before it
+        could be heard often, and that is idle unless the newcomer is loud enough to be near, so
+        a radio that floods the air with quiet made-up beacon ids pushes out only its own. A
+        robot forgotten or refused before, and heard again, takes the place only of one heard
+        less often than itself, so made-up ids that keep coming back cannot push out a robot
+        heard more often than any of them; a robot new to the table never takes the place of
+        the one heard more often than every other."""
         if len(self._peers) < self.max_peers:
             return []
-        idle = [p for p in self._peers.values() if not p.near and not self._held(p.beacon_id)]
-        if idle:
-            del self._peers[min(idle, key=lambda p: p.last_heard).beacon_id]
-            return []
-        unheld = [p for p in self._peers.values() if not self._held(p.beacon_id)]
-        if not unheld:
+        policy, now = self.policy, sighting.at
+        before = self._forgotten.pop(sighting.beacon_id, None)
+        again = self._heard(list(before), now) if before else 0
+        heard = {b: self._heard([t for t, _r in p.samples], now) for b, p in self._peers.items()}
+
+        def may_go(peer: _Peer) -> bool:
+            if self._held(peer.beacon_id) or (self.keep is not None and self.keep(peer.beacon_id)):
+                return False
+            if now - peer.since < policy.near_hold_s + policy.window_s:
+                return False
+            if peer.near and sighting.rssi < policy.near_dbm:
+                return False
+            n = heard[peer.beacon_id]
+            if again:
+                return n < again + 1
+            return sum(1 for other in heard.values() if other >= n) > 1
+
+        spare = [p for p in self._peers.values() if may_go(p)]
+        if not spare:
+            self._remember(sighting.beacon_id, [*(before or ()), now])
             return None
-        gone = min(unheld, key=lambda p: p.last_heard)
+        gone = min(spare, key=lambda p: (heard[p.beacon_id], p.near, p.last_heard))
         del self._peers[gone.beacon_id]
-        unheard = now - gone.last_heard
-        reason = f"forgotten: unheard for {unheard:.1f} s, the longest of a full table"
+        self._remember(gone.beacon_id, [t for t, _r in gone.samples])
+        if not gone.near:
+            return []
+        n, window = heard[gone.beacon_id], policy.window_s
+        reason = f"forgotten: heard {n} times in {window:g} s, the least of a full table"
         return [self._far(gone, now, reason)]
+
+    def _remember(self, beacon_id: str, times: list[float]) -> None:
+        self._forgotten[beacon_id] = deque(times, maxlen=self.policy.max_samples)
+        self._forgotten.move_to_end(beacon_id)
+        while len(self._forgotten) > self.max_peers:
+            self._forgotten.popitem(last=False)
 
 
 __all__ = ["PeerView", "ProximityEvent", "ProximityPolicy", "Tracker"]
