@@ -16,7 +16,7 @@ import re
 import socket
 import ssl
 import time
-from urllib.parse import urlsplit, urlunsplit
+from urllib.parse import SplitResult, urlsplit, urlunsplit
 
 from roboglot.passport import jws
 from roboglot.passport.errors import PassportError
@@ -46,9 +46,21 @@ SECRET_QUERY_KEYS = frozenset(
 by `tests/test_passport_isolation.py`."""
 
 
+_STRIPPED = "".join(chr(code) for code in range(0x21))
+"""What the parser strips from the start of a url before it reads one: the C0 controls and the
+space."""
+
+_REMOVED = "\t\r\n"
+"""What the parser takes out of a url wherever it stands, before it reads one."""
+
+
 def _query_name(pair: str) -> str:
-    """The name half of one `a=b`, folded for comparison. A pair with no `=` is all name."""
-    return pair.split("=", 1)[0].lower()
+    """The name half of one `a=b`, folded for comparison, as the parser reads it: without a tab
+    or a line break in it. A pair with no `=` is all name."""
+    name = pair.split("=", 1)[0]
+    for removed in _REMOVED:
+        name = name.replace(removed, "")
+    return name.lower()
 
 
 def _redacted_query(query: str) -> str:
@@ -81,10 +93,40 @@ def _authority_start(url: str) -> int:
     return 0
 
 
+def _as_read(url: str) -> SplitResult | None:
+    """`url` as the parser reads it, or None where it raises, finds no host, or finds a port that
+    is not a number from 0 to 65535: the core's `roboglot.command.as_a_client_reads`."""
+    try:
+        parts = urlsplit(url)
+        _ = parts.port  # raises for a port that is not a number, or out of range
+    except ValueError:
+        return None
+    return parts if parts.hostname else None
+
+
 def _without_userinfo(url: str) -> str:
-    """`url` with everything from its authority's start to the last `@` that has a `:` before
-    it, or that comes before the authority's first `/`, `?` or `#`, replaced: the userinfo as a
-    person typed it, whatever the password holds, and not where the parser ends it."""
+    """`url` with its userinfo replaced, user name and password: the one the parser reads, found
+    in the text as typed, or, where it cannot read the url, the one a person typed
+    (`_without_userinfo_by_hand`). A url with neither comes back as it was."""
+    parts = _as_read(url)
+    if parts is None:
+        return _without_userinfo_by_hand(url)
+    if "@" not in parts.netloc:
+        return url
+    # the parser reads the text with its start stripped and every tab and line break taken out
+    lead = len(url) - len(url.lstrip(_STRIPPED))
+    kept = [i for i in range(lead, len(url)) if url[i] not in _REMOVED]
+    start = len(parts.scheme) + 3 if parts.scheme else 2
+    if "".join(url[i] for i in kept[start : start + len(parts.netloc)]) != parts.netloc:
+        return _without_userinfo_by_hand(url)
+    at = start + parts.netloc.rindex("@")
+    return f"{url[: kept[start]]}{HIDDEN}{url[kept[at] :]}"
+
+
+def _without_userinfo_by_hand(url: str) -> str:
+    """`url`, one the parser cannot read, with everything from its authority's start to the last
+    `@` that has a `:` before it, or that comes before the authority's first `/`, `?` or `#`,
+    replaced: the userinfo as a person typed it, whatever the password holds."""
     start = _authority_start(url)
     rest = url[start:]
     colon = rest.find(":")
@@ -104,9 +146,9 @@ def _shown(url: str) -> str:
     password is read with it in its url, or with a token in its query. This package imports
     only itself, the standard library and `cryptography` (`tests/test_passport_isolation.py`),
     so this is `roboglot.command.redacted_url`'s rule, kept here and held equal to it there: the
-    userinfo goes whole, user name and password, wherever it ends (`_without_userinfo`), and so
-    does the value of every query parameter named in `SECRET_QUERY_KEYS`. Read by hand, so a url
-    with no credential comes back as it was."""
+    userinfo goes whole, user name and password (`_without_userinfo`), and so does the value of
+    every query parameter named in `SECRET_QUERY_KEYS`. Nothing is rebuilt through the parser, so
+    a url with no credential comes back as it was."""
     shown = _without_userinfo(url)
     head, hashed, fragment = shown.partition("#")
     head, asked, query = head.partition("?")
@@ -149,9 +191,10 @@ def target(text: str) -> str:
     """The URL to fetch for one a person typed (spec 5.1). A bare host, `http://10.0.0.5:8790`,
     means its well-known URL, and a fragment, which never travels to a server, is dropped.
 
-    One that carries a userinfo is refused here, before the parser reads it: a password with an
-    unencoded `#` in it is a fragment to the parser, and the url rebuilt without it kept the
-    password's first half where a port belongs, which the refusals then quoted twice."""
+    One that carries a userinfo, by the rule a message quotes it by (`_without_userinfo`), is
+    refused here, before the url is rebuilt: a password with an unencoded `#` in it is a fragment
+    to the parser, and the url rebuilt without it kept the password's first half where a port
+    belongs, which the refusals then quoted twice."""
     if _without_userinfo(text.strip()) != text.strip():
         raise PassportError(
             "5.7", f"{_shown(text.strip())!r} carries a user name, which a reader never sends"

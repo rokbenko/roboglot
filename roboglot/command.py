@@ -22,7 +22,7 @@ import shlex
 import sys
 from collections.abc import Mapping, Sequence
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import SplitResult, urlsplit
 
 SECRET_FLAGS = ("--api-key", "--token", "--host-token", "--policy-token")
 """Flags whose VALUE never appears in a record. The flag itself does, so a reader can see
@@ -85,9 +85,21 @@ one record never shows a key as `***` in one field and in full in the next."""
 HIDDEN = "***"
 
 
+_STRIPPED = "".join(chr(code) for code in range(0x21))
+"""What the parser strips from the start of an address before it reads one, the C0 controls and
+the space (`urllib.parse.urlsplit`, as the WHATWG URL standard does)."""
+
+_REMOVED = "\t\r\n"
+"""What the parser takes out of an address wherever it stands, before it reads one."""
+
+
 def _query_name(pair: str) -> str:
-    """The name half of one `a=b`, folded for comparison. A pair with no `=` is all name."""
-    return pair.split("=", 1)[0].lower()
+    """The name half of one `a=b`, folded for comparison, as the parser reads it: without a tab
+    or a line break in it. A pair with no `=` is all name."""
+    name = pair.split("=", 1)[0]
+    for removed in _REMOVED:
+        name = name.replace(removed, "")
+    return name.lower()
 
 
 def _redacted_query(query: str) -> str:
@@ -124,15 +136,49 @@ def _authority_start(value: str) -> int:
     return 0
 
 
+def as_a_client_reads(value: str) -> SplitResult | None:
+    """`value` as the clients read an address, by the parser (`urlsplit`), or None where none of
+    them can: the parser raises, finds no host, or finds a port that is not a number from 0 to
+    65535."""
+    try:
+        parts = urlsplit(value)
+        _ = parts.port  # raises for a port no client sends to: not a number, or out of range
+    except ValueError:
+        return None
+    return parts if parts.hostname else None
+
+
 def _without_userinfo(value: str) -> str:
-    """`value` with its userinfo replaced, found where a person typed it rather than where the
-    parser ends it. From the authority's start (`_authority_start`), everything up to the last
-    `@` that has a `:` anywhere before it, or that comes before the authority's first `/`, `?` or
-    `#`, becomes `***`. A password holding an unencoded `#`, `?` or `/`, as an IP camera's often
-    does, is no userinfo to `urlsplit`, which ends the host at the first of them and left the
-    password in the record whole; the user name goes with the password, since a token is often
-    typed as the user name. The cost of the rule: a port followed by an `@` in the path reads as
-    a userinfo, and the host goes too. A value with no such `@` comes back byte for byte."""
+    """`value` with its userinfo replaced by `***`, the user name with the password, since a token
+    is often typed as the user name. The userinfo is the one the clients read
+    (`as_a_client_reads`), found in the text as it was typed; where no client can read the
+    address, the one a person typed (`_without_userinfo_by_hand`). An address with neither comes
+    back byte for byte."""
+    parts = as_a_client_reads(value)
+    if parts is None:
+        return _without_userinfo_by_hand(value)
+    if "@" not in parts.netloc:
+        return value
+    # the parser reads the text with its start stripped and every tab and line break taken out,
+    # so its netloc is found in the text as typed through the characters it kept
+    lead = len(value) - len(value.lstrip(_STRIPPED))
+    kept = [i for i in range(lead, len(value)) if value[i] not in _REMOVED]
+    start = len(parts.scheme) + 3 if parts.scheme else 2
+    if "".join(value[i] for i in kept[start : start + len(parts.netloc)]) != parts.netloc:
+        # a parser that reads the text some other way than this one is read by hand
+        return _without_userinfo_by_hand(value)
+    at = start + parts.netloc.rindex("@")
+    return f"{value[: kept[start]]}{HIDDEN}{value[kept[at] :]}"
+
+
+def _without_userinfo_by_hand(value: str) -> str:
+    """`value`, an address no client can read, with its userinfo replaced, found where a person
+    typed it rather than where the parser ends it. From the authority's start
+    (`_authority_start`), everything up to the last `@` that has a `:` anywhere before it, or
+    that comes before the authority's first `/`, `?` or `#`, becomes `***`, whatever the password
+    holds: one holding an unencoded `#`, `?` or `/`, as an IP camera's often does, is no userinfo
+    to the parser, which ends the authority at the first of them. A value with no such `@` comes
+    back byte for byte."""
     start = _authority_start(value)
     rest = value[start:]
     colon = rest.find(":")
@@ -150,14 +196,16 @@ def _without_userinfo(value: str) -> str:
 def redacted_url(value: str) -> str:
     """A URL with its credentials taken out and everything a reader needs left in.
 
-    The userinfo goes whole, user name and password, wherever it ends (`_without_userinfo`), and
-    so does the value of every query parameter named like a credential. The scheme, the host,
-    the port and the path are the whole reason the flag is in the record: somebody reading a
-    failed run needs to see which gateway it was pointed at.
+    The userinfo goes whole, user name and password (`_without_userinfo`), and so does the value
+    of every query parameter named like a credential. The scheme, the host, the port and the path
+    are the whole reason the flag is in the record: somebody reading a failed run needs to see
+    which gateway it was pointed at.
 
-    Read by hand, never through the parser, so an address the parser cannot read, or one with
-    no scheme, loses its credentials all the same, and one with none comes back exactly as it
-    was typed: a mangled value in the record would send a reader after the wrong bug.
+    The userinfo is the one the clients read, so what a record shows of the host is the host they
+    reach, and an address no client can read, or one with no scheme, loses whatever a person
+    typed as one all the same. Nothing is rebuilt through the parser, so an address with no
+    credential comes back exactly as it was typed, an `@` in its path or its query and an IPv6
+    host among them: a mangled value in the record would send a reader after the wrong bug.
     """
     shown = _without_userinfo(value)
     head, hashed, fragment = shown.partition("#")
@@ -168,9 +216,9 @@ def redacted_url(value: str) -> str:
 
 
 def readable_url(value: str) -> bool:
-    """Whether the parser can read `value` as a URL with a scheme and a host. One it cannot read
-    `redacted_url` takes apart by hand, which finds a userinfo and a query wherever a URL keeps
-    them; a refusal that would rather not guess at such a value quotes none of it."""
+    """Whether the parser can read `value` as a URL with a scheme and a host. A refusal that would
+    rather not guess at one it cannot read quotes none of it, though `redacted_url` takes such a
+    value apart by hand and finds a userinfo and a query wherever a person typed them."""
     try:
         parts = urlsplit(value)
     except ValueError:

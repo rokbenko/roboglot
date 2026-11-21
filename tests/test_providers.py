@@ -3041,6 +3041,27 @@ def test_a_list_refusal_quotes_no_password_from_the_base_url(
     assert "s3cret-in-the-url" not in said, said
 
 
+@pytest.mark.parametrize(
+    ("url", "host"),
+    [
+        ("https://rok:s3cret@gw.example.invalid/api/v1/models", "gw.example.invalid"),
+        ("https://gw.example.invalid:8443/@x/api/v1/models", "gw.example.invalid:8443"),
+        ("http://admin:s3cretA#s3cretB@cam.local/api/v1/models", "admin"),
+    ],
+    ids=["a-password", "an-at-sign-in-the-path", "a-port-that-is-not-a-number"],
+)
+def test_a_list_refusal_names_the_host_the_request_goes_to(url: str, host: str) -> None:
+    """The host a refusal names was read from what the record shows of the address, `***@x` for
+    an address with an `@` in its path, which the request never goes to. It is read from the
+    address itself now, as urllib reads it, with no userinfo, and alone where the port is not a
+    number, since that port can be half a password."""
+    from roboglot.agent.providers.openrouter import _said
+
+    shown, named, _wordy = _said(url)
+    assert named == host, (shown, named)
+    assert "s3cret" not in shown + named, (shown, named)
+
+
 def test_a_list_refusal_quotes_no_credential_from_the_base_urls_query() -> None:
     """A list answered with something other than JSON is refused quoting the whole address, and
     `?token=` is the other place a gateway takes a credential."""

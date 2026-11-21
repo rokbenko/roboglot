@@ -99,6 +99,9 @@ Also in scope:
   the clear: an LLM server you run is reached with a local preset, which sends it no hosted key.
   Where a project's `.env` chose that address and the key came from your shell, Roboglot says so on
   stderr, naming the variable and the host, and goes on: it is your call and it may be on purpose.
+  The host is the one the client reaches, read from the address itself as the parser reads it and
+  never from what a line shows of it, and no line is said for a host that is `localhost`,
+  `127.0.0.1` or `::1`.
   The same holds for `ANTHROPIC_AUTH_TOKEN` and `ANTHROPIC_CUSTOM_HEADERS` beside
   `ANTHROPIC_BASE_URL`, a line of `OPENAI_CUSTOM_HEADERS` whose name holds `auth`, `token`, `key`,
   `cookie` or `secret` beside `OPENAI_BASE_URL`, and a key typed as `--api-key` or `--host-token`,
@@ -107,14 +110,20 @@ Also in scope:
   `.env` are said the same way whatever key is about, naming the variable, its value with no
   credential, by the record's rule below, the `.env` it came from and what follows: a proxy for
   a scheme Roboglot's clients take one for (`http`, `https`, `all`, `ws`, `wss` and `socks`, in
-  any case), where it is the one in effect, a trust store (`SSL_CERT_FILE` and `SSL_CERT_DIR`,
+  any case), where it is the one in effect and `NO_PROXY` is not `*`, which sends every request
+  around it, a trust store (`SSL_CERT_FILE` and `SSL_CERT_DIR`,
   and `REQUESTS_CA_BUNDLE` and `CURL_CA_BUNDLE`, which the line says only `requests` reads), the
   TLS key log (`SSLKEYLOGFILE`), the
   Hub's address and cache (`HF_ENDPOINT`, `HF_HUB_CACHE`, `HUGGINGFACE_HUB_CACHE`, `HF_HOME`,
   `XDG_CACHE_HOME`), the folder a LeRobot arm's calibration is read from
   (`HF_LEROBOT_CALIBRATION`, `HF_LEROBOT_HOME`, and `HF_HOME` and `XDG_CACHE_HOME` again), the
   arm's step (`ROBOGLOT_LEROBOT_MAX_STEP_DEG`, the one variable that sets how far a body moves)
-  and the robot's memory folder (`ROBOGLOT_MEMORY_DIR`). A registry folder
+  and the robot's memory folder (`ROBOGLOT_MEMORY_DIR`). The names of the Hub's cache and of the
+  calibration folder are read as set even when empty, so one a `.env` sets to nothing is said
+  too: the empty name makes the folder the one the command runs in, the project's own, and the
+  line names it. Set to nothing in your shell, a name still outranks the ones below it. A line
+  about where something goes names the host the client reaches, as the key's line does, even
+  where the value it shows hides that host. A registry folder
   (`ROBOGLOT_REGISTRY_DIR`) that came from one is refused by every command that reads it.
   What would be a security issue: a line of `OPENAI_CUSTOM_HEADERS`, or `OPENAI_ORG_ID` or
   `OPENAI_PROJECT_ID`, reaching an address that is neither OpenAI's own API nor the one
@@ -134,13 +143,16 @@ Also in scope:
   needs and lose the half that has to be rotated: the scheme, the host, the port and the path
   stay, the userinfo becomes `***` whole, user name and password, since a token is often typed as
   the user name, and so does any query parameter named like a credential (`api_key`, `token`,
-  `sig` and the rest of `SECRET_QUERY_KEYS`). The userinfo is found as it was typed, never by the
-  parser: from where the authority starts (after `scheme://`, a bare `//`, the one-slash typo
-  `scheme:/`, or the start of a value with no scheme) everything up to the last `@` that has a
-  `:` before it, or that comes before the authority's first `/`, `?` or `#`, becomes `***`, so a
-  password holding an unencoded `#`, `?` or `/` goes whole. That can hide more than a credential:
-  a port followed by an `@` in the path reads as a userinfo, and the host goes with it. An address
-  with no such `@` and no credential-named query value is kept exactly as it was typed.
+  `sig` and the rest of `SECRET_QUERY_KEYS`). The userinfo is the one the parser reads
+  (`urllib.parse.urlsplit`), as the clients read the address, shown as `***@`. An address the
+  parser cannot read, because the parse raises, finds no host or finds a port that is not a
+  number from 0 to 65535, is read as it was typed instead: from where the authority starts (after
+  `scheme://`, a bare `//`, the one-slash typo `scheme:/`, or the start of a value with no
+  scheme) everything up to the last `@` that has a `:` before it, or that comes before the
+  authority's first `/`, `?` or `#`, becomes `***`. Everything else is kept exactly as it was
+  typed, a credential-named query value aside: a `:` or an `@` in a path or a query, and an IPv6
+  host, hide nothing. Nothing about where an address goes is decided from what the record shows
+  of it.
   `roboglot doctor`, whose output people paste into issues, replaces them the same way in every
   URL its robot probe shows or writes to `--json`: the robot's address, registered or typed, every
   camera URL, and an error or a note that quotes one. `--extra-body`, and `ROBOGLOT_EXTRA_BODY` behind it, is a JSON object a vendor asked for and
@@ -429,7 +441,8 @@ Also in scope:
   wherever it finds one, to the address `HF_ENDPOINT` names, and answers a pinned checkpoint from
   its cache (`HF_HUB_CACHE`, `HUGGINGFACE_HUB_CACHE`, `HF_HOME`, `XDG_CACHE_HOME`) without
   asking: each of those that came from a project's `.env` is said on stderr, naming the file,
-  before anything is fetched.
+  before anything is fetched, and so is a cache name set to nothing there, which puts the cache
+  in the folder the command runs in.
   A Hub token for a gated checkpoint, named by
   `--hub-token-from`, goes only into the endpoint's secrets and to huggingface.co, and is refused
   when it is the account's own. A record whose address is not an endpoint's is refused, and every

@@ -71,7 +71,7 @@ from roboglot.agent.providers.openai import (
     parse_response,
     read_usage,
 )
-from roboglot.command import readable_url, redacted_url
+from roboglot.command import as_a_client_reads, readable_url, redacted_url
 
 BASE_URL = "https://openrouter.ai/api/v1"
 
@@ -167,10 +167,10 @@ def _said(url: str) -> tuple[str, str, bool]:
     of the address in them: a password read as a port it cannot use, a whole address of a
     scheme it does not know. An address redaction cannot read is quoted as typed only where it
     holds no `@` and no `?`, which is where a credential sits in one, and is otherwise not
-    quoted at all."""
+    quoted at all. The host is the one the request goes to (`_host`)."""
     if readable_url(url):
         shown = redacted_url(url)
-        return shown, urllib.parse.urlsplit(shown).netloc, shown == url
+        return shown, _host(url), shown == url
     if "@" in url or "?" in url:
         return UNREAD_ADDRESS, UNREAD_ADDRESS, False
     try:
@@ -178,6 +178,17 @@ def _said(url: str) -> tuple[str, str, bool]:
     except ValueError:
         host = ""
     return url, host or url, True
+
+
+def _host(url: str) -> str:
+    """The host, with its port, that the list's request for `url` goes to, read from the address
+    itself as urllib reads it and never from what the record shows of it, with no userinfo. One
+    whose port is not a number is sent nowhere, and the host the parser reads in it is named
+    alone, without the port."""
+    parts = urllib.parse.urlsplit(url)
+    if as_a_client_reads(url) is not None:
+        return parts.netloc.rpartition("@")[2]
+    return parts.hostname or UNREAD_ADDRESS
 
 
 def fetch_llms(base_url: str, *, timeout_s: float = LIST_TIMEOUT_S) -> list[dict[str, Any]]:

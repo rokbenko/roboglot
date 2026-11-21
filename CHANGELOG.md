@@ -285,24 +285,28 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   these that came from the `.env` of the folder a command runs in now gets a line naming the
   variable, its value with no credential, the `.env` it came from and what follows: a proxy for
   a scheme Roboglot's clients take one for, `http`, `https`, `all`, `ws`, `wss` or `socks`, in
-  any case, where it is the proxy in effect, as in `HTTPS_PROXY comes from /home/me/project/.env
-  and is http://10.0.0.9:3128, so a request this command sends through a proxy, its key and the
-  robot's frames with it, goes through 10.0.0.9`; `SSL_CERT_FILE` and `SSL_CERT_DIR`, whose line
-  says a certificate there is trusted for every https request the command sends;
+  any case, where it is the proxy in effect and `NO_PROXY` is not `*`, which sends every request
+  around it, as in `HTTPS_PROXY comes from /home/me/project/.env and is http://10.0.0.9:3128, so
+  a request this command sends through a proxy, its key and the robot's frames with it, goes
+  through 10.0.0.9`, naming the host the client reaches, read from the address itself, even where
+  the value shown hides it; `SSL_CERT_FILE` and `SSL_CERT_DIR`, whose line says a certificate
+  there is trusted for every https request the command sends;
   `REQUESTS_CA_BUNDLE` and `CURL_CA_BUNDLE`, whose line says `requests`, which reads them, trusts
   a certificate there; and `SSLKEYLOGFILE`, whose line says the key of every TLS connection the
   command makes is written to that file. The command runs as it did, and exporting the variable
   in your shell ends the line.
 - **The Hub's address and cache, and an arm's calibration folder, from a project's `.env` are
   said on stderr.** `HF_ENDPOINT`, and `HF_HUB_CACHE`, `HUGGINGFACE_HUB_CACHE`, `HF_HOME` and
-  `XDG_CACHE_HOME` where your shell names none of the ones that outrank them, each get a line
-  before anything is fetched, naming the variable, its value without a password and the `.env`,
-  and saying that `roboglot policy serve` fetches the checkpoint from that address, with your
-  Hugging Face token wherever it is kept, or serves one already in that cache without asking the
-  Hub. `HF_LEROBOT_CALIBRATION` and `HF_LEROBOT_HOME` get a line saying a LeRobot arm's
-  calibration is read from that folder, and the lines for `HF_HOME` and `XDG_CACHE_HOME` say so
-  too where LeRobot's own two are unset. The line for an exported `HF_TOKEN` was the only one
-  before.
+  `XDG_CACHE_HOME` where your shell sets none of the ones that outrank them, even to nothing,
+  each get a line before anything is fetched, naming the variable, its value without a password
+  and the `.env`, and saying that `roboglot policy serve` fetches the checkpoint from that
+  address's host, with your Hugging Face token wherever it is kept, or serves one already in that
+  cache without asking the Hub. `HF_LEROBOT_CALIBRATION` and `HF_LEROBOT_HOME` get a line saying
+  a LeRobot arm's calibration is read from that folder, and the lines for `HF_HOME` and
+  `XDG_CACHE_HOME` say so too where LeRobot's own two are unset. huggingface_hub and LeRobot read
+  each of these folders as set even when it is empty, so one the `.env` sets to nothing gets its
+  line too, saying the folder is the project's own, where the command runs. The line for an
+  exported `HF_TOKEN` was the only one before.
 - **A `ROBOGLOT_MEMORY_DIR` from a project's `.env` is said on stderr.** It decides which file a
   run reads into its prompt as what the robot remembers, and where the robot's notes go. A line
   now names it and its `.env`, unless the command line chose the memory with `--memory-dir` or
@@ -1532,7 +1536,8 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   credential.** The record and doctor kept an address's user name, which is often a token, and
   wrote down whole a URL flag typed without its scheme, as in `--address rok:pw@duck.local:9870`,
   one the parser cannot read, such as one with a stray `[`, and one whose password holds an
-  unencoded `#`, `?` or `/`, as an IP camera's often does, which the parser ends early. The
+  unencoded `#`, `?` or `/`, as an IP camera's often does, where the parser then reads a port that
+  is not a number. The
   refusals about OpenRouter's LLM list quoted the whole authority of `--base-url` and the error
   beside it, and a list that came back as something else quoted the whole address, a `?token=`
   included. The arm's refusal of a `--camera-url` it cannot use, rosarm's refusal of an address
@@ -1540,14 +1545,16 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   Microduck's and the Open Duck's refusals of an address, the connect that failed and the lines
   about the map, the camera and its frames quoted the address as typed. Each now shows it with
   its userinfo, user name and password, and the value of any query parameter named like a
-  credential replaced with `***`, as in `https://***@gateway.example/v1`. The userinfo is found
-  as it was typed and not as the parser reads it: everything from the start of the authority to
-  the last `@` with a `:` before it, or one before the authority's first `/`, `?` or `#`, goes,
-  and so a port followed by an `@` in the path hides the host as well. `roboglot passport check`
-  refuses a url with a userinfo before it reads one, and no passport refusal quotes the parser's
-  words about a port. OpenRouter's leave out the error's own words where those could repeat a
-  piece of the address, and quote no address Roboglot cannot read that holds a `@` or a `?`. An
-  address with no credential in it reads exactly as it was typed.
+  credential replaced with `***`, as in `https://***@gateway.example/v1`. The userinfo is the one
+  the parser reads, as the clients read the address. One the parser cannot read, because the
+  parse raises, finds no host or finds a port that is not a number from 0 to 65535, loses
+  everything from the start of its authority to the last `@` with a `:` before it, or one before
+  the authority's first `/`, `?` or `#`. `roboglot passport check` refuses a url with a userinfo
+  before it reads one, and no passport refusal quotes the parser's words about a port. OpenRouter's
+  leave out the error's own words where those could repeat a piece of the address, name the host
+  the parser reads in it, and quote no address Roboglot cannot read that holds a `@` or a `?`. An
+  address with no credential in it reads exactly as it was typed, a `:` or an `@` in its path or
+  its query and an IPv6 host among them.
 - **A registry a project's `.env` names is refused by every command that reads one.** A
   `ROBOGLOT_REGISTRY_DIR` set by the `.env` of the folder a command ran in chose `robots.json` and
   `teams.json` for `run`, `drive`, `serve-mcp`, `doctor`, the `robot` and `team` commands and the

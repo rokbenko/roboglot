@@ -106,6 +106,14 @@ def test_a_passport_url_is_quoted_without_its_password() -> None:
     assert "s3cret-passport" not in str(refused.value), str(refused.value)
 
 
+def test_a_passport_url_with_an_at_sign_after_a_colon_in_its_query_is_read() -> None:
+    """A `:` and then an `@` in the query read as a userinfo by hand, and the url was refused as
+    one that carries a user name, quoting `'http://***@ops'` (the third refuter pass, T3). The
+    parser finds no userinfo in it, and it is fetched as it was typed."""
+    url = "http://10.0.0.5:8790/.well-known/robot-passport.json?since=12:00&by=@ops"
+    assert fetch.target(url) == url
+
+
 @pytest.fixture
 def no_host(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, int]]:
     """Every connect refused, as a host that is down refuses one, and each asked remembered."""

@@ -310,7 +310,7 @@ def test_an_address_redaction_cannot_read_loses_its_credentials_all_the_same(
         ("https://rok:pw%40corp@gw.example/v1", f"https://{HIDDEN}@gw.example/v1"),
         ("HTTP://rok:pw@GW.example/v1", f"HTTP://{HIDDEN}@GW.example/v1"),
         ("https://rok:pw@gw.example/v1 ", f"https://{HIDDEN}@gw.example/v1 "),
-        (" https://rok:pw@gw.example/v1", f"{HIDDEN}@gw.example/v1"),
+        (" https://rok:pw@gw.example/v1", f" https://{HIDDEN}@gw.example/v1"),
         ("https://sk-live-abc@gw.example/v1", f"https://{HIDDEN}@gw.example/v1"),
         ("rok@gw.example", f"{HIDDEN}@gw.example"),
         ("ws://duck.local:9090/?token=abc&x=1", f"ws://duck.local:9090/?token={HIDDEN}&x=1"),
@@ -322,9 +322,11 @@ def test_the_userinfo_is_found_where_a_person_typed_it_not_where_the_parser_ends
     """A password holding an unencoded `#`, `?` or `/`, as an IP camera's often does, is no
     userinfo to the parser: `http://admin:pa#ss@cam/...` reads as the host `admin`, the port `pa`
     and the fragment `ss@cam/...`, so nothing was taken out and the record held the password
-    whole. So were `//user:pw@host` and the one-slash typo `http:/user:pw@host`. The rule reads
-    the address as it was typed: from where the authority starts to the last `@` with a `:`
-    before it, or one before the authority's first `/`, `?` or `#`, everything is `***`."""
+    whole. So were `//user:pw@host` and the one-slash typo `http:/user:pw@host`. An address the
+    clients read goes with the userinfo they read in it, whole; one they cannot read, whose
+    parse raises, finds no host or finds a port that is not a number, is read as it was typed:
+    from where the authority starts to the last `@` with a `:` before it, or one before the
+    authority's first `/`, `?` or `#`, everything is `***`."""
     assert redacted_url(typed) == expected
 
 
@@ -361,11 +363,59 @@ def test_an_address_with_no_credential_in_it_comes_back_byte_for_byte(typed: str
     assert redacted_url(typed) == typed
 
 
-def test_a_port_before_an_at_sign_in_the_path_hides_the_host_too() -> None:
-    """The rule's one cost, chosen over reading a broken address the parser's way: a `:` and then
-    an `@`, here a port and an `@` in the path, reads as a userinfo, and everything up to the `@`
-    goes. A record that hides a host can be read; one that holds a password has to be rotated."""
-    assert redacted_url("http://gw.example:8080/teams/@ops/v1") == f"http://{HIDDEN}@ops/v1"
+def test_a_port_before_an_at_sign_in_the_path_keeps_the_host() -> None:
+    """A port and then an `@` in the path read as a userinfo by hand, and the host went with it:
+    the record named `ops` for an address the client sends to `gw.example`. The clients read this
+    address, and find no userinfo in it, so it is the record's as it was typed."""
+    typed = "http://gw.example:8080/teams/@ops/v1"
+    assert redacted_url(typed) == typed
+
+
+@pytest.mark.parametrize(
+    ("value", "kept"),
+    [
+        ("https://gw.example/v1?since=12:00&mention=@ops", "gw.example"),
+        ("http://[fe80::2]/@ops/snapshot.jpg", "[fe80::2]"),
+        ("https://gw.example/teams/a:b/@ops/v1", "gw.example"),
+    ],
+    ids=["a-colon-in-the-query", "an-ipv6-host", "a-colon-in-the-path"],
+)
+def test_a_clean_address_keeps_its_host(value: str, kept: str) -> None:
+    """A colon anywhere before an `@` read as a userinfo by hand, a time in a query, an IPv6 host
+    or a colon in a path among them, and the record named the host after the `@` (the third
+    refuter pass, T3). Each is read as the clients read it now, and comes back as typed."""
+    assert kept in redacted_url(value), redacted_url(value)
+    assert redacted_url(value) == value
+
+
+@pytest.mark.parametrize(
+    ("typed", "expected"),
+    [
+        ("\thttps://rok:pw@gw.example/a:b/@ops", f"\thttps://{HIDDEN}@gw.example/a:b/@ops"),
+        ("ht\ttps://us\ter:p\nw@gw.example/v1", f"ht\ttps://{HIDDEN}@gw.example/v1"),
+        ("https://gw.example/v1?to\tken=abc&x=1", f"https://gw.example/v1?to\tken={HIDDEN}&x=1"),
+    ],
+    ids=["a-tab-before-the-scheme", "tabs-and-a-line-break-inside", "a-tab-in-a-query-name"],
+)
+def test_what_the_parser_strips_before_it_reads_hides_nothing_it_reads(
+    typed: str, expected: str
+) -> None:
+    """The parser strips the start of an address and takes every tab and line break out before it
+    reads one, so the userinfo and the query names it reads are found through what it kept: the
+    password it reads goes whole, and the rest stays as typed."""
+    assert redacted_url(typed) == expected
+
+
+def test_an_address_the_parser_reads_another_way_is_read_by_hand(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Where the parser's netloc is not in the text where this reading looks for it, as a parser
+    that took out more than a tab or a line break would leave it, the address is read by hand,
+    which hides at least the userinfo the parser reads."""
+    from roboglot import command
+
+    monkeypatch.setattr(command, "_REMOVED", "")
+    assert redacted_url("ht\ttps://rok:pw@gw.example/v1") == f"{HIDDEN}@gw.example/v1"
 
 
 @pytest.mark.parametrize(

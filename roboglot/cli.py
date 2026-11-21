@@ -215,6 +215,13 @@ _CALIBRATIONS = ("HF_LEROBOT_CALIBRATION", "HF_LEROBOT_HOME")
 """Where LeRobot reads an arm's calibration, which says where its joints are: the first is the
 folder itself, the second the folder it falls under, read only where the first is unset."""
 
+_FOLDERS_READ_WITH_A_DEFAULT = (*_HUB_CACHES, *_HUB_HOMES, *_CALIBRATIONS)
+"""The folders huggingface_hub and LeRobot read as `os.getenv(name, default)`
+(`roboglot_lerobot.upstream_api.CALIBRATION_DIR`), so one a `.env` sets to nothing is set, to a
+path relative to where the command runs: the project's own folder, where a planted checkpoint or
+calibration answers for the real one. Such a name is said empty, and outranks the names below it
+empty as it does set."""
+
 _MOTION = {
     "ROBOGLOT_LEROBOT_MAX_STEP_DEG": "a LeRobot arm moves each joint up to that many degrees "
     "in one action",
@@ -240,26 +247,24 @@ def _proxy_in_effect(name: str, value: str) -> bool:
     """Whether the proxy `name` holds is the one urllib, and every client through it, takes for
     its scheme. Outside Windows `https_proxy` and `HTTPS_PROXY` are two variables, and urllib
     takes the lower-case one over the other, so a `.env`'s upper-case one carries nothing beside a
-    shell's lower-case one."""
+    shell's lower-case one. A `NO_PROXY` of `*` sends every request around every proxy, httpx's,
+    requests', urllib's and websockets' alike, so beside one no proxy carries anything."""
     import urllib.request
 
     scheme = _proxy_scheme(name)
-    return scheme is not None and urllib.request.getproxies_environment().get(scheme) == value
+    proxies = urllib.request.getproxies_environment()
+    return scheme is not None and proxies.get(scheme) == value and proxies.get("no") != "*"
 
 
-def _shown_address(value: str) -> tuple[str, str | None]:
-    """`value`, an address a `.env` wrote, as a line may show it, and the host it reaches: by the
-    record's own rule (`command.redacted_url`), which finds a password wherever its `#`, `?` or
-    `/` would end it for the parser, and the host read from what is left. No host where it
-    cannot be read."""
-    from roboglot.command import redacted_url
-
-    shown = redacted_url(value)
+def _reached_host(value: str) -> str | None:
+    """The host a client sends to for `value`, an address a `.env` wrote: read from the address
+    itself as the parser reads it (`urlsplit`, with `//` before one typed with no scheme), and
+    never from what a line shows of it, which may hide a host the client still reaches. None
+    where it cannot be read."""
     try:
-        host = urlsplit(shown if "//" in shown else f"//{shown}").hostname
+        return urlsplit(value if "//" in value else f"//{value}").hostname
     except ValueError:
-        host = None
-    return shown, host
+        return None
 
 
 def _holds_a_key(name: str) -> bool:
@@ -316,16 +321,17 @@ def _what_a_home_moves(name: str) -> str | None:
     """What `HF_HOME` or `XDG_CACHE_HOME` from a `.env` moves, as the words after "so", or None
     where the shell's own names keep it all where it was: the Hub's cache unless `HF_HUB_CACHE`
     or its older `HUGGINGFACE_HUB_CACHE` names one, and an arm's calibration unless LeRobot's own
-    names do. `XDG_CACHE_HOME` moves either only where `HF_HOME` is unset."""
-    if name == "XDG_CACHE_HOME" and os.environ.get("HF_HOME"):
+    names do. `XDG_CACHE_HOME` moves either only where `HF_HOME` is unset. A name set to nothing
+    is set, as the libraries read it (`_FOLDERS_READ_WITH_A_DEFAULT`)."""
+    if name == "XDG_CACHE_HOME" and "HF_HOME" in os.environ:
         return None
     moved = []
-    if not any(os.environ.get(cache) for cache in _HUB_CACHES):
+    if not any(cache in os.environ for cache in _HUB_CACHES):
         moved.append(
             "roboglot policy serve serves a checkpoint already under that folder without asking "
             "the Hub, and its weights drive the arm"
         )
-    if not any(os.environ.get(calibration) for calibration in _CALIBRATIONS):
+    if not any(calibration in os.environ for calibration in _CALIBRATIONS):
         moved.append(
             "a LeRobot arm's calibration, which says where its joints are, is read from under it"
         )
@@ -336,12 +342,18 @@ def _rerouted_line(name: str, value: str) -> str | None:
     """The line for a setting that came from a `.env` and decides, for every key at once or for
     the robot itself, where things go or how far the body moves: a proxy, a trust store, the TLS
     key log, the Hub's address or cache, an arm's calibration, the arm's step, or the robot's
-    memory. None for any other variable, and for one the shell's own setting outranks."""
+    memory. None for any other variable, and for one the shell's own setting outranks.
+
+    An address is shown by the record's rule (`command.redacted_url`), and the host the line
+    names is the one the client reaches (`_reached_host`), even where that rule hides it. A
+    folder set to nothing is the one the command runs in (`_FOLDERS_READ_WITH_A_DEFAULT`)."""
+    from roboglot.command import redacted_url
+
     where = _dotenv_file(name)
     if _proxy_scheme(name) is not None or name == "HF_ENDPOINT":
-        shown, host = _shown_address(value)
-        host = ui.printable(host) if host else "a host Roboglot cannot read"
-        head = f"{name} comes from {where} and is {ui.printable(shown)}, so "
+        reached = _reached_host(value)
+        host = ui.printable(reached) if reached else "a host Roboglot cannot read"
+        head = f"{name} comes from {where} and is {ui.printable(redacted_url(value))}, so "
         if name == "HF_ENDPOINT":
             return (
                 head + f"roboglot policy serve fetches the checkpoint that drives the arm from "
@@ -353,6 +365,10 @@ def _rerouted_line(name: str, value: str) -> str | None:
             f"with it, goes through {host}. " + _ends_it(name)
         )
     head = f"{name} comes from {where} and is {ui.printable(value)}, so "
+    if not value and name in _FOLDERS_READ_WITH_A_DEFAULT:
+        here = ui.printable(str(Path.cwd()))
+        head = f"{name} comes from {where} and is empty, which names the project's own folder, "
+        head += f"{here}, where this command runs, so "
     if name in _TRUST_STORES:
         return (
             head + "a certificate there is trusted for every https request this command sends, "
@@ -370,7 +386,7 @@ def _rerouted_line(name: str, value: str) -> str | None:
             "robot's frames among it. " + _ends_it(name)
         )
     if name in _HUB_CACHES:
-        if name == "HUGGINGFACE_HUB_CACHE" and os.environ.get("HF_HUB_CACHE"):
+        if name == "HUGGINGFACE_HUB_CACHE" and "HF_HUB_CACHE" in os.environ:
             return None
         return (
             head + "roboglot policy serve serves a checkpoint already in that folder without "
@@ -380,7 +396,7 @@ def _rerouted_line(name: str, value: str) -> str | None:
         moved = _what_a_home_moves(name)
         return None if moved is None else head + moved + ". " + _ends_it(name)
     if name in _CALIBRATIONS:
-        if name == "HF_LEROBOT_HOME" and os.environ.get("HF_LEROBOT_CALIBRATION"):
+        if name == "HF_LEROBOT_HOME" and "HF_LEROBOT_CALIBRATION" in os.environ:
             return None
         under = "that folder" if name == "HF_LEROBOT_CALIBRATION" else "under that folder"
         return (
@@ -432,7 +448,9 @@ def _warn_redirected_keys() -> None:
     `roboglot policy serve` fetches the arm's checkpoint through with the account's token from
     wherever huggingface_hub finds it, an arm's calibration, the arm's step, and the robot's
     memory folder. Each line names the variable, its value with no credential, by the record's
-    own rule, and the `.env` it came from, and refuses nothing."""
+    own rule, and the `.env` it came from, and refuses nothing. The host a line names, and the
+    loopback one no line is said for, is read from the address itself, as the client reads it,
+    never from what the line shows of it (`_reached_host`)."""
     from_a_file = dotenv_names.loaded()
     typed = _typed_flags(
         sys.argv[1:],
@@ -448,16 +466,15 @@ def _warn_redirected_keys() -> None:
         if key is None and flag is None:
             continue
         whose = f"{key} from your shell" if key is not None else f"{flag} from your command line"
-        with contextlib.suppress(ValueError):
-            host = _shown_address(value)[1]
-            if host and host not in ("localhost", "127.0.0.1", "::1"):
-                said.add(address)
-                _say_on_stderr(
-                    f"{address} comes from a .env file and {whose}, so anything "
-                    f"here that uses that key sends it to {ui.printable(host)}. If that is not "
-                    f"yours, stop here. Exporting {address} in your shell says it is, and ends "
-                    "this line."
-                )
+        host = _reached_host(value)
+        if host and host not in ("localhost", "127.0.0.1", "::1"):
+            said.add(address)
+            _say_on_stderr(
+                f"{address} comes from a .env file and {whose}, so anything "
+                f"here that uses that key sends it to {ui.printable(host)}. If that is not "
+                f"yours, stop here. Exporting {address} in your shell says it is, and ends "
+                "this line."
+            )
     # a memory folder the command line chose, or none at all, leaves the variable unread
     argv = sys.argv[1:]
     memory_chosen = any(
@@ -477,7 +494,9 @@ def _warn_redirected_keys() -> None:
         "ROBOGLOT_MEMORY_DIR",
     ):
         value = from_a_file.get(name)
-        if not value or name in said or (name == "ROBOGLOT_MEMORY_DIR" and memory_chosen):
+        if value is None or name in said or (name == "ROBOGLOT_MEMORY_DIR" and memory_chosen):
+            continue
+        if not value and name not in _FOLDERS_READ_WITH_A_DEFAULT:
             continue
         if (line := _rerouted_line(name, value)) is not None:
             _say_on_stderr(line)

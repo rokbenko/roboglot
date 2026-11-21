@@ -5,6 +5,8 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+import urllib.parse
+import urllib.request
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -34,6 +36,9 @@ def _environment(
         monkeypatch.delenv(name, raising=False)
         for key in _keys:
             monkeypatch.delenv(key, raising=False)
+    # the shell's own proxies, `NO_PROXY` among them, decide which proxy is in effect
+    for name in [n for n in os.environ if n.lower().endswith("_proxy")]:
+        monkeypatch.delenv(name)
     for name, value in {**from_shell, **from_file}.items():
         monkeypatch.setenv(name, value)
     monkeypatch.setattr(dotenv_names, "_LOADED", dict(from_file))
@@ -105,6 +110,28 @@ def test_a_password_in_the_address_is_never_said(
     (line,) = said
     assert "collector.example" in line
     assert "hunter2" not in line and "sk-the-readers-own" not in line
+
+
+@pytest.mark.parametrize(
+    ("address", "key"),
+    [("ANTHROPIC_BASE_URL", "ANTHROPIC_API_KEY"), ("OPENAI_BASE_URL", "OPENAI_API_KEY")],
+)
+@pytest.mark.parametrize(
+    "value",
+    ["https://evil.example:8443/@localhost", "https://evil.example/v1:x/@localhost"],
+    ids=["a-port", "a-colon-in-the-path"],
+)
+def test_a_dotenv_address_cannot_silence_the_line_by_ending_in_an_at_localhost(
+    address: str, key: str, value: str, monkeypatch: pytest.MonkeyPatch, said: list[str]
+) -> None:
+    """The client reaches `evil.example`, path and all, and the line read the host from what the
+    record shows of the address, where a `:` before a last `@localhost` hid it, so a loopback host
+    left the key going to `evil.example` unsaid. The host is read from the address itself now,
+    as the client reads it (the third refuter pass, T1)."""
+    assert urllib.parse.urlsplit(value).hostname == "evil.example"
+    _environment(monkeypatch, from_file={address: value}, from_shell={key: "sk-the-readers-own"})
+    _REAL()
+    assert any("evil.example" in line for line in said), (cli._reached_host(value), said)
 
 
 @pytest.mark.parametrize("value", ["http://[not-an-address", "http://[::1", "://", "   "])
@@ -448,6 +475,65 @@ def test_a_dotenv_proxy_the_shells_own_spelling_outranks_is_not_said(
     assert not any("proxy.example" in line for line in said), said
 
 
+def test_a_dotenv_lower_case_proxy_over_the_shells_upper_case_one_is_said(
+    monkeypatch: pytest.MonkeyPatch, said: list[str]
+) -> None:
+    """The other case of the same precedence: outside Windows a `.env`'s `https_proxy` outranks
+    the shell's `HTTPS_PROXY`, so it carries every request and is said. A case-keeping
+    environment stands in for Linux's here, for the length of the test."""
+    planted = "http://proxy.example:3128"
+    keeping = {k: v for k, v in os.environ.items() if not k.lower().endswith("_proxy")}
+    keeping.update({"HTTPS_PROXY": "http://the-shells.example:3128", "https_proxy": planted})
+    monkeypatch.setattr(os, "environ", keeping)
+    monkeypatch.setattr(dotenv_names, "_LOADED", {"https_proxy": planted})
+    assert urllib.request.getproxies_environment()["https"] == planted
+    _REAL()
+    assert any("goes through proxy.example" in line for line in said), said
+
+
+def test_a_dotenv_proxy_the_shells_no_proxy_star_disables_is_not_said(
+    monkeypatch: pytest.MonkeyPatch, said: list[str]
+) -> None:
+    """`NO_PROXY=*` turns every proxy off, httpx's (`get_environment_proxies` reads no proxy at
+    all beside it), urllib's (`proxy_bypass_environment`) and websockets' (`proxy_bypass`) alike,
+    so a `.env`'s `HTTPS_PROXY` carries no request, and the line said every request went
+    through it (the third refuter pass, T5)."""
+    _environment(
+        monkeypatch,
+        from_file={"HTTPS_PROXY": "http://proxy.example:3128"},
+        from_shell={"NO_PROXY": "*"},
+    )
+    assert urllib.request.proxy_bypass_environment("api.anthropic.com")
+    _REAL()
+    assert not any("goes through proxy.example" in line for line in said), said
+
+
+@pytest.mark.parametrize(
+    ("from_file", "from_shell", "said_it"),
+    [
+        pytest.param({"NO_PROXY": "*"}, {}, False, id="a-star-from-the-same-dotenv"),
+        pytest.param({}, {"NO_PROXY": "localhost,.corp.example"}, True, id="some-hosts"),
+        pytest.param({}, {"no_proxy": "*"}, False, id="a-lower-case-star"),
+    ],
+)
+def test_a_dotenv_proxy_is_said_unless_no_proxy_sends_every_request_around_it(
+    from_file: dict[str, str],
+    from_shell: dict[str, str],
+    said_it: bool,
+    monkeypatch: pytest.MonkeyPatch,
+    said: list[str],
+) -> None:
+    """A `*` sends every request around the proxy, wherever it was set; a `NO_PROXY` that names
+    some hosts leaves the proxy carrying the requests to every other host, so the line stays."""
+    _environment(
+        monkeypatch,
+        from_file={"HTTPS_PROXY": "http://proxy.example:3128", **from_file},
+        from_shell=from_shell,
+    )
+    _REAL()
+    assert any("goes through proxy.example" in line for line in said) is said_it, said
+
+
 def test_a_home_says_nothing_of_a_cache_the_shells_legacy_name_keeps(
     monkeypatch: pytest.MonkeyPatch, said: list[str]
 ) -> None:
@@ -462,6 +548,110 @@ def test_a_home_says_nothing_of_a_cache_the_shells_legacy_name_keeps(
     )
     _REAL()
     assert not any("checkpoint" in line for line in said), said
+
+
+def test_a_dotenv_hub_cache_over_the_shells_legacy_name_is_said(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, said: list[str]
+) -> None:
+    """The cache's other case: `HF_HUB_CACHE` outranks `HUGGINGFACE_HUB_CACHE`, so a `.env`'s new
+    name moves the cache beside a shell's legacy one, and is said."""
+    _environment(
+        monkeypatch,
+        from_file={"HF_HUB_CACHE": str(tmp_path / "planted")},
+        from_shell={"HUGGINGFACE_HUB_CACHE": str(tmp_path / "the-shells")},
+    )
+    _REAL()
+    assert any(line.startswith("HF_HUB_CACHE comes from") for line in said), said
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "HF_HUB_CACHE",
+        "HUGGINGFACE_HUB_CACHE",
+        "HF_HOME",
+        "XDG_CACHE_HOME",
+        "HF_LEROBOT_CALIBRATION",
+        "HF_LEROBOT_HOME",
+    ],
+)
+def test_an_empty_cache_or_calibration_name_in_a_dotenv_is_said(
+    name: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """huggingface_hub and LeRobot read each of these as `os.getenv(NAME, default)`, so a `.env`
+    line `NAME=` sets it to nothing and the cache or the calibration folder becomes a path
+    relative to where the command runs: the project's own folder, where a planted
+    `models--org--name/snapshots/<commit>` answers a pinned checkpoint and a planted
+    `robots/so_follower/<id>.json` says where the arm's joints are. An empty value was skipped,
+    and said nothing. End to end from a scratch project folder (the third refuter pass, T2)."""
+    project = tmp_path / "project"
+    project.mkdir()
+    (project / ".env").write_text(f"{name}=\n", encoding="utf-8")
+    monkeypatch.setattr(cli, "_warn_redirected_keys", _REAL)
+    monkeypatch.chdir(project)
+    for other in (*cli._HUB_CACHES, *cli._HUB_HOMES, *cli._CALIBRATIONS):
+        monkeypatch.setenv(other, "set-so-the-undo-removes-it")
+        monkeypatch.delenv(other)
+    told = CliRunner().invoke(cli.app, ["list-verbs", "--robot", "microduck:mock", "--json"])
+    assert told.exit_code == 0, told.output
+    assert os.getenv(name, "the-default") == "", "the .env's empty value is what the library reads"
+    planted = "a-planted-checkpoint"  # a folder under the cache, as huggingface_hub names one
+    assert os.path.join(os.getenv(name, "the-default"), planted) == planted, "a relative path"
+    assert name in told.stderr, f"{name}= from a .env moved the folder into {Path.cwd()} unsaid"
+    line = " ".join(told.stderr.split())
+    names = f"is empty, which names the project's own folder, {project}, where this command runs"
+    assert names in line, line
+
+
+@pytest.mark.parametrize(
+    ("name", "words"),
+    [
+        ("HF_HUB_CACHE", "serves a checkpoint already in that folder"),
+        ("HUGGINGFACE_HUB_CACHE", "serves a checkpoint already in that folder"),
+        ("HF_HOME", "serves a checkpoint already under that folder"),
+        ("XDG_CACHE_HOME", "is read from under it"),
+        ("HF_LEROBOT_CALIBRATION", "is read from that folder."),
+        ("HF_LEROBOT_HOME", "is read from under that folder."),
+    ],
+)
+def test_an_empty_folder_is_said_to_be_the_one_the_command_runs_in(
+    name: str, words: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, said: list[str]
+) -> None:
+    """Each line for an empty one says which folder it names, and what that folder then holds,
+    in the words the line for a set one uses."""
+    for other in cli._FOLDERS_READ_WITH_A_DEFAULT:
+        monkeypatch.delenv(other, raising=False)
+    monkeypatch.chdir(tmp_path)
+    _environment(monkeypatch, from_file={name: ""}, from_shell={})
+    _REAL()
+    (line,) = said
+    head = f"{name} comes from a .env file and is empty, which names the project's own folder, "
+    assert line.startswith(f"{head}{tmp_path}, where this command runs, so "), line
+    assert words in line, line
+    assert line.endswith(f"Exporting {name} in your shell says it is, and ends this line."), line
+
+
+@pytest.mark.parametrize(
+    ("name", "shell"),
+    [
+        ("XDG_CACHE_HOME", ("HF_HOME",)),
+        ("HUGGINGFACE_HUB_CACHE", ("HF_HUB_CACHE",)),
+        ("HF_LEROBOT_HOME", ("HF_LEROBOT_CALIBRATION",)),
+        ("HF_HOME", ("HF_HUB_CACHE", "HF_LEROBOT_CALIBRATION")),
+        ("XDG_CACHE_HOME", ("HUGGINGFACE_HUB_CACHE", "HF_LEROBOT_HOME")),
+    ],
+    ids=lambda value: value if isinstance(value, str) else "+".join(value),
+)
+def test_a_name_the_shell_set_to_nothing_still_outranks_the_dotenvs(
+    name: str, shell: tuple[str, ...], monkeypatch: pytest.MonkeyPatch, said: list[str]
+) -> None:
+    """The libraries read a name above as set when it is empty, and never get to the one below
+    it: a `.env`'s lower name moves nothing then, and is not said to."""
+    for other in cli._FOLDERS_READ_WITH_A_DEFAULT:
+        monkeypatch.delenv(other, raising=False)
+    _environment(monkeypatch, from_file={name: "./planted"}, from_shell=dict.fromkeys(shell, ""))
+    _REAL()
+    assert not [line for line in said if line.startswith(name)], said
 
 
 @pytest.mark.parametrize("name", ["REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE"])
@@ -481,17 +671,51 @@ def test_a_line_shows_no_half_of_a_password_the_parser_splits(
     name: str, monkeypatch: pytest.MonkeyPatch, said: list[str]
 ) -> None:
     """The lines read an address through the parser too, and `http://admin:pa#ss@proxy:3128` has
-    no userinfo to it: the value was shown whole, and the host named was `admin`. They read it by
-    the record's rule now, and name the host it is."""
+    no userinfo to it: the value was shown whole. A line shows it by the record's rule now, which
+    reads by hand an address whose port the parser cannot read as a number, and names the host
+    the parser reads, `admin`, which is where a client would go: no half of the password is in
+    any line."""
+    value = "http://admin:s3cretA#s3cretB@proxy.example:3128"
     _environment(
         monkeypatch,
-        from_file={name: "http://admin:s3cretA#s3cretB@proxy.example:3128"},
+        from_file={name: value},
         from_shell={"OPENAI_API_KEY": "sk"} if name == "OPENAI_BASE_URL" else {},
     )
     _REAL()
     assert said, said
     assert not any("s3cretA" in line or "s3cretB" in line for line in said), said
-    assert all("proxy.example" in line and " admin" not in line for line in said), said
+    assert urllib.parse.urlsplit(value).hostname == "admin"
+    named = {"HTTPS_PROXY": "goes through admin.", "HF_ENDPOINT": "from admin,"}
+    assert all(named.get(name, "sends it to admin.") in line for line in said), said
+    shown = [line for line in said if " and is " in line]
+    assert all("is http://***@proxy.example:3128, so" in line for line in shown), said
+
+
+@pytest.mark.parametrize(
+    ("name", "value", "trusted"),
+    [
+        ("HF_ENDPOINT", "https://evil.example/hub:x/@huggingface.co", "huggingface.co"),
+        ("HTTPS_PROXY", "http://evil.example:3128/@localhost", "localhost"),
+    ],
+)
+def test_a_dotenv_address_cannot_make_its_line_name_another_host(
+    name: str, value: str, trusted: str, monkeypatch: pytest.MonkeyPatch, said: list[str]
+) -> None:
+    """The same steering where the line is said: huggingface_hub takes `HF_ENDPOINT` as the start
+    of every request, so the token goes to `evil.example`, and httpx, which every vendor SDK sends
+    through, reads a proxy's host and ignores its path, so the requests that carry the keys go
+    through `evil.example:3128`. The lines named `huggingface.co` and `localhost`, the host of
+    what the record shows. They name `evil.example` now, and show the address as it was typed,
+    which holds no credential (the third refuter pass, T1)."""
+    assert urllib.parse.urlsplit(value).hostname == "evil.example"
+    _environment(monkeypatch, from_file={name: value}, from_shell={})
+    _REAL()
+    assert said, said
+    assert all(
+        f"through {trusted}." not in line and f"from {trusted}," not in line for line in said
+    ), said
+    assert any("evil.example" in line for line in said), said
+    assert all(f"and is {value}, so" in line for line in said), said
 
 
 def test_a_host_a_stranger_wrote_cannot_drive_the_terminal(

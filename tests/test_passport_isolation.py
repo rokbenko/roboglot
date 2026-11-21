@@ -96,12 +96,26 @@ ADDRESSES = (
     "http://gw.example/@team/v1",
     "gw.example/@team/v1",
     "http://h\tost/v1",
+    "https://evil.example:8443/@localhost",
+    "https://evil.example/v1:x/@localhost",
+    "https://gw.example/v1?since=12:00&mention=@ops",
+    "http://[fe80::2]/@ops/snapshot.jpg",
+    "https://gw.example/teams/a:b/@ops/v1",
+    "http://gw.example:8080/teams/@ops/v1",
+    "http://10.0.0.5:8790/.well-known/robot-passport.json?since=12:00&by=@ops",
+    "\thttps://rok:pw@gw.example/a:b/@ops",
+    "ht\ttps://us\ter:p\nw@gw.example/v1",
+    "https://gw.example/v1?to\tken=abc&x=1",
+    "http://rok:pw@gw.example:99999/v1",
+    "http://@duck.example/p.json",
+    "http://rok@/p.json",
 )
 """Addresses a passport message may quote: a password, one holding a `#`, a `?` or a `/`, a
 user name alone and one that is a token, a credential in the query under the names in either
 case, a value holding an escape, a fragment, an empty query, another scheme, ones the parser
-cannot read, with and without a credential, ones with no scheme, and the clean values a reader
-must find as they were typed."""
+cannot read, with and without a credential, ones with no scheme, a tab or a line break the
+parser takes out, a port out of range, no host, and the clean values a reader must find as they
+were typed, a colon before an `@` in a path or a query, and an IPv6 host, among them."""
 
 
 def test_the_passports_rule_for_an_address_it_quotes_is_the_cores() -> None:
