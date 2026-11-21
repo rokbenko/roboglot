@@ -249,10 +249,15 @@ def _terminal_record() -> Iterator[None]:
     is a refusal that has already printed its own line. A `KeyboardInterrupt` is somebody
     pressing Ctrl-C twice, which prints nothing at all. Anything else is a crash, and the
     traceback for it is drawn by `sys.excepthook` after this has closed, so the file would
-    otherwise end mid-sentence with no sign of why."""
+    otherwise end mid-sentence with no sign of why.
+
+    Inside it the terminal is written by a thread of its own (`ui.writing`), so a terminal that
+    holds a write never holds the run's loop, and the capture closes only once that thread has
+    written what came before, the verdict among it."""
     capture = ui.begin_capture(header=_terminal_header())
     try:
-        yield
+        with ui.writing():
+            yield
     except typer.Exit:
         raise
     except KeyboardInterrupt:
@@ -379,6 +384,9 @@ def _print_outcome(
     run itself did rather than in a second dialect somebody has to keep in step. `counters`
     is a list because a team counts different things than a solo run does."""
     ui.console.print(ui.verdict(outcome, reason, counters=counters, run_dir=run_dir))
+    # and the lines the run's terminal writer could not print, which raised where the run never
+    # heard of it (`ui.TerminalWriter.failed`)
+    log_dropped += ui.prints_failed()
     if log_dropped:
         # a console that raised on every event produced a silent log and no sign of it
         ui.err_console.print(
@@ -414,7 +422,7 @@ def run_counters(end: Mapping[str, Any]) -> list[str]:
     from roboglot.agent.providers.pricing import fmt_usd
     from roboglot.log import asks_no_llm, fmt_duration
 
-    usage = end.get("usage") or {}
+    usage = _block(end, "usage")
     # A VLA pilot's run asks no LLM: its pilot takes turns handing the arm's policy one line at a
     # time, so it counts those, and it has no LLM's seconds to split out or to spread.
     vla = asks_no_llm(end)
@@ -441,7 +449,7 @@ def run_counters(end: Mapping[str, Any]) -> list[str]:
         spent = []
         if not vla and (llm := _number(end.get("llm_latency_s"))) is not None:
             spent.append(f"LLM {fmt_duration(llm)}")
-        if (stepper := _number((end.get("decision") or {}).get("latency_s"))) is not None:
+        if (stepper := _number(_block(end, "decision").get("latency_s"))) is not None:
             spent.append(f"stepper {fmt_duration(stepper)}")
         # and the seconds `watch` waited on its answers, a share of its verbs' own time rather
         # than of the turns between them, only where a run had it
@@ -473,7 +481,7 @@ def run_counters(end: Mapping[str, Any]) -> list[str]:
         counters.append(f"first motion at {fmt_duration(first)}{after}")
     if (policy := _policy_counter(end.get("policy"))) is not None:
         counters.append(policy)
-    decision_block = end.get("decision") or {}
+    decision_block = _block(end, "decision")
     decision_cost = _number(decision_block.get("cost_usd"))
     # On a cost KEY, not on the presence of a stepper block. A stepper block recorded before
     # the costing existed carries no `cost_usd`, and gating on the block gave those records a
@@ -1480,6 +1488,10 @@ class _TerminalHandOff:
         # nobody answered
         presses = self.switch.presses
         self.say(text)
+        # and the wait begins once the question is on the terminal, after every line printed
+        # before it: a terminal that held its writes showed it late, and an Enter typed before it
+        # could be read counted from when it was printed (`ui.writing`)
+        await ui.in_turn()
         with ui.asking_a_person():
             came = await self.switch.wait_for_enter(
                 timeout_s=timeout_s, until_abort=until_abort, deliberate=deliberate, said=self.say
@@ -1629,6 +1641,10 @@ def _ask(question: str) -> bool | Awaitable[bool]:
         raise RuntimeError("a run driven from the page puts no question to a terminal")
     switch = _SWITCH
     if switch is None:
+        from roboglot.safety import ASK_POLL_S
+
+        # what was printed before the question reaches the terminal first (`ui.writing`)
+        ui.caught_up(poll_s=ASK_POLL_S)
         agreed = typer.confirm(_folded(question, ui.console), default=False)
         ui.note(f"{question} [y/N]: {'y' if agreed else 'n'}")
         return agreed
@@ -2771,9 +2787,11 @@ def _run_impl(
 
     def killed(msg: str) -> None:
         """Always printed, unlike `log`, which is --verbose only. Someone who has just hit
-        Ctrl-C on a walking robot needs to see that it registered."""
+        Ctrl-C on a walking robot needs to see that it registered, so a terminal that fell
+        behind never drops it (`ui.kept`)."""
         status.stopping()  # first, or the line printed here draws the old words under it
-        ui.err_console.print(Text(msg, style=ui.STYLES["warn"]))
+        with ui.kept():
+            ui.err_console.print(Text(msg, style=ui.STYLES["warn"]))
 
     ran: list[Any] = []
     """The loop, once built, so a run that ended in an error can still be read for what it
@@ -3029,7 +3047,8 @@ def _run_pilots_impl(
 
     def killed(msg: str) -> None:
         status.stopping()
-        ui.err_console.print(Text(msg, style=ui.STYLES["warn"]))
+        with ui.kept():  # never dropped for a terminal that fell behind, as a solo run's
+            ui.err_console.print(Text(msg, style=ui.STYLES["warn"]))
 
     async def main() -> Any:
         master = asyncio.Event()
@@ -3959,12 +3978,18 @@ def _replay(
     *,
     from_step: int | None,
     frames: bool,
+    undrawn: list[int],
 ) -> dict[str, Any] | None:
     """Records back through the same renderer that printed them live, and the `run_end`.
 
     A transcript written before the log existed has `verb` records and no `verb_end`; they
     carry the same fields, so they are shown under the name the renderer knows. `frame` is
-    skipped unless asked: one line per camera frame buries everything else."""
+    skipped unless asked: one line per camera frame buries everything else.
+
+    A record the renderer cannot draw, a field in it holding what no run writes, is skipped
+    and counted in `undrawn` rather than ending the replay in a traceback: `roboglot log` is
+    pointed at folders people edit and copy. A stream that refuses the write still raises, as it
+    does wherever Roboglot prints."""
     from roboglot.log import LogEvent
 
     end: dict[str, Any] | None = None
@@ -3988,9 +4013,30 @@ def _replay(
             continue
         if kind == "verb" and legacy:
             kind = "verb_end"
-        view(LogEvent(kind, float(rec.get("t") or 0.0), data))
-    view.flush()
+        try:
+            view(LogEvent(kind, _number(rec.get("t")) or 0.0, data))
+        except OSError:
+            raise
+        except Exception:
+            undrawn[0] += 1
+    try:
+        view.flush()
+    except OSError:
+        raise
+    except Exception:
+        undrawn[0] += 1
     return end
+
+
+def _summary_of(path: Path) -> dict[str, Any] | None:
+    """A run's `summary.json`, or None where it is not what a run writes: not UTF-8, not JSON,
+    nested deeper than the parser follows, or JSON that is no object. `roboglot log` is pointed at
+    folders people edit and copy, and such a file ended the replay in a traceback."""
+    try:
+        read = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, RecursionError):
+        return None
+    return read if isinstance(read, dict) else None
 
 
 _LOG_RUN = typer.Argument(
@@ -4392,9 +4438,12 @@ def log_cmd(
     width = max((len(p.parent.name) for p in transcripts), default=0) if len(transcripts) > 1 else 0
     end: dict[str, Any] | None = None
     cut = 0
+    foreign = 0
+    undrawn = [0]
     for i, path in enumerate(transcripts):
         records = Transcript.read(path, lenient=True)
         cut += int(records[-1].get("_skipped", 0)) if records else 0
+        foreign += int(records[-1].get("_not_records", 0)) if records else 0
         view = ConsoleLog(
             ui.console,
             thinking_chars=(
@@ -4407,8 +4456,10 @@ def log_cmd(
             # a replay has no CLI header in front of it, so this is where the run says what
             # it was: which task, which LLM, which robot, and how long connecting took
             header=True,
+            # and a record that names no task is titled with the folder it is in
+            untitled=run_dir.name,
         )
-        end = _replay(records, view, from_step=from_step, frames=frames) or end
+        end = _replay(records, view, from_step=from_step, frames=frames, undrawn=undrawn) or end
 
     if cut:
         ui.err_console.print(
@@ -4416,12 +4467,29 @@ def log_cmd(
             style="yellow",
             markup=False,
         )
+    if foreign:
+        ui.err_console.print(
+            f"log: {foreign} line(s) skipped that are not records: JSON that is not an object, "
+            "nested too deep, or not UTF-8",
+            style="yellow",
+            markup=False,
+        )
+    if undrawn[0]:
+        ui.err_console.print(
+            f"log: {undrawn[0]} record(s) skipped that could not be drawn: a field holds what "
+            "no run writes",
+            style="yellow",
+            markup=False,
+        )
     summary = run_dir / "summary.json"
     if summary.exists() and (end is None or len(transcripts) > 1):
         # A team replays every member, so `end` is whichever member happened to finish last
         # and its wall clock and its bill are that ONE robot's. The team's own summary is
-        # sitting in the same directory and is the thing the counters are about.
-        end = json.loads(summary.read_text(encoding="utf-8"))
+        # sitting in the same directory and is the thing the counters are about. One that is
+        # not the object a run writes is read as absent.
+        read = _summary_of(summary)
+        if read is not None:
+            end = read
     if end is None:
         _fail("no run_end: the run did not finish, or is still running")
         return
@@ -9319,7 +9387,14 @@ def main() -> None:
         safety = sys.modules.get("roboglot.safety")
         if safety is None:
             raise
-        raise SystemExit(safety.AfterTheClose.exit_code(e.code)) from None
+        code = safety.AfterTheClose.exit_code(e.code)
+        if ui.terminal_stuck():
+            # The terminal took no write in the minute the end of the run waited (`ui.writing`),
+            # and its writer is still held inside one. Leaving through the interpreter flushes
+            # the stream that write holds, and waited on it for ever, so the process leaves here,
+            # its record long written, with the code it was leaving with
+            os._exit(code if isinstance(code, int) else 0 if code is None else 1)
+        raise SystemExit(code) from None
     except BrokenPipeError:
         _leave_quietly()
     except OSError as e:

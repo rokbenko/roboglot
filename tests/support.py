@@ -17,8 +17,10 @@ from __future__ import annotations
 
 import asyncio
 import importlib.util
+import io
 import socket
 import sys
+import threading
 import time
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
@@ -86,6 +88,38 @@ async def until_async(
         if time.monotonic() > deadline:
             raise AssertionError(f"{what} within {within_s:g} s")
         await asyncio.sleep(every_s)
+
+
+class HeldTerminal(io.StringIO):
+    """A terminal whose writes wait while it is held, as a Windows console with a selection up
+    or a terminal paused with Ctrl-S holds them, and go through once it is let go.
+
+    `entered` is set by the first write that finds it held, so a test knows the terminal is
+    holding one now. Every write that went through is kept in `writes`, in order, so a test can
+    read what each one carried and in what order the writes came. Let it go in a `finally`: a
+    write still held stops the thread that made it until then."""
+
+    def __init__(self, *, held: bool = True) -> None:
+        super().__init__()
+        self._let_go = threading.Event()
+        if not held:
+            self._let_go.set()
+        self.entered = threading.Event()
+        self.writes: list[str] = []
+
+    def hold(self) -> None:
+        self.entered.clear()
+        self._let_go.clear()
+
+    def release(self) -> None:
+        self._let_go.set()
+
+    def write(self, s: str) -> int:
+        if not self._let_go.is_set():
+            self.entered.set()
+            self._let_go.wait()
+        self.writes.append(s)
+        return super().write(s)
 
 
 def unused_port() -> int:

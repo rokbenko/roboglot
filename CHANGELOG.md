@@ -711,6 +711,30 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   twice quits at once.`, and `Ctrl-C stops every robot.` for a team. The note a run says before
   it waits to ask the LLM's API again ends `and Ctrl-C ends the run instead` there, where it
   ended `Ctrl-C or q ends the run instead`. At a terminal both read as they did.
+- **A terminal that holds its writes no longer holds up the run.** A run wrote every line of its
+  log, and the copy for `terminal.txt`, on the thread its heartbeat, its verbs' timeouts and its
+  stops run on, so a terminal that held a write, a Windows console with a selection up or a
+  terminal paused with Ctrl-S, froze them all: the heartbeat did not beat, a verb ran past its
+  timeout and a press of the kill switch or the page's Stop waited, while the robot went on with
+  its last command. What a run prints is written by a thread of its own now. A terminal that
+  takes its writes gets the same lines in the same order, and so does `terminal.txt`; one that
+  falls behind by more than 1000 of the lines the run's loop prints has the newest dropped, and
+  once it takes a write again a line says how many, as in `log: 3 line(s) were not shown while
+  the terminal took no writes; transcript.jsonl has every event`. A question is put once every
+  line before it is on the terminal, and its wait for an answer begins then; the end of a run
+  waits a minute at most for its last lines, the verdict among them, and the process then leaves
+  without them, with the run's own exit code.
+- **`roboglot log` replays a folder that is not what Roboglot writes without a traceback.** A
+  transcript line that was JSON but not an object, one nested thousands deep, one that was not
+  UTF-8, a `summary.json` that was not an object or not JSON, and a `connect_s` that was a string
+  each ended the replay in a traceback. Such a line is skipped, and counted in one line,
+  `log: 4 line(s) skipped that are not records: JSON that is not an object, nested too deep, or
+  not UTF-8`; such a summary is read as absent; a field of the wrong type is shown as it is; and
+  a record the replay still cannot draw is skipped and counted the same way. A folder Roboglot
+  wrote replays as it did.
+- **A run recorded before the rename replays under its folder's name.** Its records keep the task
+  under the project's earlier key, which is not read, and its replay opened with a panel titled
+  `None`. A record that names no task is titled with its run folder's name.
 - **A body whose manifest has no blurb is introduced to the pilot as a robot.** The system prompt
   opens with `You are the brain of` and the manifest's `blurb`, and for a manifest that left the
   field empty it borrowed the Microduck's, so an adapter of your own with no blurb had its arm or
@@ -1117,6 +1141,20 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   run's summary and frames, and what a robot or a server answered a check with, as plain text
   rather than Markdown, where a strike-through or a hidden formula could hide part of them. Text
   with no such character reads as it did.
+- **SECURITY.md says whom a run started with `--front jsonl` trusts.** The page `roboglot ui`
+  starts its runs and drive sessions with the hidden `--front jsonl`, and the child takes each
+  answer on its stdin as a person's at the page, a `dangerous` verb's confirm among them.
+  SECURITY.md and a dated note on ADR-0069 now say so: whatever starts a run with `--front jsonl`
+  is trusted as a person at the page, since whoever starts a run owns its stdin. No gate changed,
+  and the record reads as it did.
+- **What a robot's software says is held to 4000 characters.** A daemon's error message, a
+  refusal's reason or a line a maker's script printed went unchanged and unbounded into an
+  intent's answer and a verb's result, and from there into the record, the step line and the
+  pilot's next prompt, so one answer could fill them all. Where that text enters, every intent's
+  reason, and the result of every verb an adapter's own code runs, now keeps its first 4000
+  characters and says how many more there were, as in `... (196000 more characters)`, whichever
+  adapter it came through. A reason within that reads as it did, and a summary Roboglot itself
+  writes, an `observe` over many boxes among them, is never cut.
 - **What an LLM, a robot or a server wrote can no longer act on the live terminal.** A run
   printed an LLM's reply and its thinking, a verb's result, a note the pilot asked to keep, a
   refusal, a detection, the reason the run ended on and a server's error body as they came, and

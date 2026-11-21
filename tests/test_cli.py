@@ -1482,6 +1482,44 @@ def test_a_servers_error_text_reaches_the_live_terminal_without_its_escapes(
     assert error.replace("\x1b", "\\x1b") in result.output
 
 
+def test_a_boards_own_words_reach_the_run_header_written_out() -> None:
+    """A run with `--host` puts the board's daemon version and its detector's model in the run
+    header (`_host_row`, `HostHello.label`), and both are what the board said. Printed as they
+    came, an escape sequence in either could retitle the window or redraw the header it sits in.
+    The header goes through Roboglot's console, which writes every character a terminal could act
+    on out as its escape, so this fails if either string reaches the terminal raw again."""
+    import io
+    from types import SimpleNamespace
+
+    from roboglot import ui
+    from roboglot.host import HostHello
+
+    mark = "\x1b]0;pwned\x1b\\"
+    hello = HostHello(
+        protocol="roboglot-host",
+        protocol_version=1,
+        daemon_version="1.0" + mark,
+        hostname="board",
+        python="3.12",
+        capabilities={"camera": False, "detect": True, "tegra": False},
+        camera=None,
+        camera_error=None,
+        detect={"model": "yolo" + mark, "device": "cuda"},
+        detect_error=None,
+        board_model=None,
+    )
+    row = cli_mod._host_row(SimpleNamespace(address="board.local:9874"), hello, None)
+    out = io.StringIO()
+    console = ui.TeeConsole(
+        file=out, force_terminal=True, width=200, theme=ui.THEME, highlight=False, emoji=False
+    )
+    console.print(ui.run_header("hello-world", [("host", row), ("detector", hello.label())]))
+    shown = out.getvalue()
+    assert mark not in shown, shown
+    written = mark.replace("\x1b", "\\x1b")
+    assert f"1.0{written}" in shown and f"yolo{written}" in shown, shown
+
+
 def test_no_string_a_pilot_sends_reaches_the_live_terminal_raw(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -3294,6 +3332,61 @@ async def test_the_terminal_hand_off_says_how_each_wait_ended(ending: str) -> No
     )
     assert came is (ending == "enter")
     assert person.ended == ending
+
+
+async def test_the_hand_off_waits_for_enter_once_its_question_is_on_the_terminal(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The by-hand start and the questions at the end of a run print a question and wait for
+    Enter. While a run is on, its lines are written by a thread of their own (`ui.writing`), so
+    on a terminal that held its writes the wait began before the question, or the lines above
+    it, could be read, and an Enter typed then was timed from when the question was printed
+    rather than from when it was shown. The wait begins once the question, after every line
+    printed before it, is on the terminal."""
+    from roboglot import ui
+    from roboglot.cli import _TerminalHandOff
+    from roboglot.safety import KillSwitch
+    from tests.support import HeldTerminal, until_async
+
+    terminal = HeldTerminal()
+    console = ui.TeeConsole(file=terminal, width=200, theme=ui.THEME, highlight=False)
+    monkeypatch.setattr(ui, "err_console", console)
+    switch = KillSwitch(asyncio.Event())
+    switch._loop = asyncio.get_running_loop()  # what `install()` sets, without taking SIGINT
+    waited: list[str] = []
+    real_wait = switch.wait_for_enter
+
+    async def wait_for_enter(**kwargs: Any) -> bool:
+        waited.append(terminal.getvalue())  # what the terminal had when the wait began
+        waiting = asyncio.ensure_future(real_wait(**kwargs))
+        await asyncio.sleep(0)  # it clears `entered` on its way in
+        switch.entered.set()
+        return await waiting
+
+    monkeypatch.setattr(switch, "wait_for_enter", wait_for_enter)
+    person = _TerminalHandOff()
+    person.bind(switch)
+
+    def waits_for_the_terminal() -> bool:
+        writer = ui._writer
+        return writer is not None and len(writer._queue) > 0
+
+    try:
+        with ui.writing():
+            console.print("the arm is limp now")
+            # the terminal holds that line now, so anything queued from here is the question's
+            assert await asyncio.to_thread(terminal.entered.wait, 5.0)
+            asking = asyncio.ensure_future(
+                person.wait("hold it, then press Enter", timeout_s=5.0, until_abort=False)
+            )
+            await until_async(lambda: bool(waited) or waits_for_the_terminal())
+            terminal.release()
+            await asyncio.wait_for(asking, timeout=5.0)
+    finally:
+        terminal.release()
+    assert waited, "the wait never began"
+    assert "the arm is limp now" in waited[0], f"the wait began first: {waited}"
+    assert "hold it, then press Enter" in waited[0], f"the wait began first: {waited}"
 
 
 async def test_the_terminal_hand_off_stops_on_a_fresh_press_only() -> None:

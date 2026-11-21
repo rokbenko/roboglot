@@ -219,6 +219,14 @@ Also in scope:
   `host_token_set`). What would be a security issue: a token reaching a transcript, a log
   line, a run directory or an MCP tool result, or either file escaping the directory
   `--registry-dir` names.
+- **A run started with `--front jsonl`.** The page `roboglot ui` starts every run and drive
+  session it shows as a child with the hidden `--front jsonl`
+  ([ADR-0069](docs/adr/0069-a-page-drives-roboglots-own-commands-over-json-lines.md)), and the
+  child takes each answer on its stdin as a person's at the page: an answer clears a confirm
+  gate, a `dangerous` verb's among them, says go to the pilot's doubt and judges a
+  `--controller vla` run, and the record names it `a person` with `channel: web`. Whoever starts
+  a run owns its stdin, so the child cannot tell the page from another program that starts it
+  the same way: whatever starts a run with `--front jsonl` is trusted as a person at the page.
 - The MCP server executing verbs a loaded `.glot` contract does not allow.
 - Anything that lets a `.glot` file (untrusted input — people will share them) execute
   code, read files, or reach the network.

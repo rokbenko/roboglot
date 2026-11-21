@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal, Protocol, runtime_checkable
 
 from PIL import Image, UnidentifiedImageError
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from roboglot.space.pose import where_summary
 
@@ -136,9 +136,34 @@ class RobotState(BaseModel):
         return " ".join(parts)
 
 
+TEXT_FROM_A_ROBOT_MAX = 4000
+"""The most characters a run keeps of what a robot's software says in one answer, where that text
+enters: an intent's reason (`Ack.reason`), or the result of a verb an adapter's own code runs
+(`roboglot.verbs.registry.registry_from_manifest`). As many as the page keeps of any string it
+is sent (`roboglot.front.TEXT_CAP`). A daemon's error, a refusal or a line a maker's script
+printed is a sentence or two and is kept whole; past this it is a dump, and the record, the step
+line and the pilot's next prompt get its start and how much was cut. A summary Roboglot's own
+code writes is never held to it."""
+
+
+def within_the_bound(text: str) -> str:
+    """`text`, or its first `TEXT_FROM_A_ROBOT_MAX` characters and how many more there were."""
+    if len(text) <= TEXT_FROM_A_ROBOT_MAX:
+        return text
+    rest = len(text) - TEXT_FROM_A_ROBOT_MAX
+    return f"{text[:TEXT_FROM_A_ROBOT_MAX]}... ({rest} more characters)"
+
+
 class Ack(BaseModel):
     accepted: bool = True
     reason: str | None = None
+
+    @field_validator("reason")
+    @classmethod
+    def _held_to_the_bound(cls, reason: str | None) -> str | None:
+        # every adapter's answer to an intent becomes one of these, so a robot's reason is held
+        # here, once, rather than in each adapter
+        return reason if reason is None else within_the_bound(reason)
 
 
 class Intent(BaseModel):
