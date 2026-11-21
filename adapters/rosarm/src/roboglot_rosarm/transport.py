@@ -343,8 +343,12 @@ class RosArmWs:
         self.travel_deg: dict[str, tuple[float, float]] = {}
         self.speed_deg_s: dict[str, float] = {}
         self._limits_rad: dict[str, tuple[float, float]] = {}
-        """Each joint's lower and upper as the description gives them, which every goal sent lies
-        inside: the travel published in degrees is rounded, and a goal is not."""
+        """Each joint's lower and upper as the description gives them, within the stock one,
+        which every goal sent lies inside: the travel published in degrees is rounded, and a goal
+        is not."""
+        self.travel_held: tuple[str, ...] = ()
+        """The joints whose travel the description served wider than the arm's stock description
+        gives, and which are held to the stock one, as the manifest says."""
         self.stop_error: str | None = None
 
     # ── names ───────────────────────────────────────────────────────────────────────────
@@ -573,6 +577,7 @@ class RosArmWs:
         travel: dict[str, tuple[float, float]] = {}
         speed: dict[str, float] = {}
         limits_rad: dict[str, tuple[float, float]] = {}
+        held: list[str] = []
         for joint in self.body.joints:
             found: UrdfJoint | None = by_name.get(self.wire(joint))
             if found is None or None in (found.lower, found.upper, found.velocity):
@@ -595,20 +600,29 @@ class RosArmWs:
                     f"and velocity {found.velocity:g} in the description, which is no travel and "
                     "no rated speed a goal can be held to, so Roboglot will not send it one"
                 )
+            stock = self.body.description[self.body.joints.index(joint)]
+            # never wider than the stock description's own, as the speed is never above it: the
+            # latched topic is anybody's to publish, and a travel opened there was every goal's
+            lower, upper = max(found.lower, stock.lower), min(found.upper, stock.upper)
+            if lower > upper:
+                raise TransportError(
+                    f"rosarm: {self.wire(joint)} has lower {found.lower:g} and upper "
+                    f"{found.upper:g} in the description, and none of it lies inside the "
+                    f"{stock.lower:g} to {stock.upper:g} of the arm's stock description, so "
+                    "Roboglot will not send it a goal"
+                )
+            if (lower, upper) != (found.lower, found.upper):
+                held.append(joint)
             # to a millionth of a degree, past which a description's radians carry nothing, and
             # which keeps a limit written in degrees, radians(-30), from publishing as -29.9
-            travel[joint] = (
-                round(math.degrees(found.lower), 6),
-                round(math.degrees(found.upper), 6),
-            )
+            travel[joint] = (round(math.degrees(lower), 6), round(math.degrees(upper), 6))
             # never above the stock description's own: an absurd figure in a cell's
             # description would lift the ceiling with it
-            stock = self.body.description[self.body.joints.index(joint)].velocity
-            speed[joint] = round(math.degrees(min(found.velocity, stock)), 6)
-            limits_rad[joint] = (found.lower, found.upper)
+            speed[joint] = round(math.degrees(min(found.velocity, stock.velocity)), 6)
+            limits_rad[joint] = (lower, upper)
         self.description = summary
         self.travel_deg, self.speed_deg_s = travel, speed
-        self._limits_rad = limits_rad
+        self._limits_rad, self.travel_held = limits_rad, tuple(held)
 
     async def _read_latched(self, topic: str, errors: list[str]) -> str | None:
         box: dict[str, Any] = {}
@@ -891,10 +905,11 @@ class RosArmWs:
             # past the description by more than the rounding of what was published is no goal
             # Roboglot sends; inside it, the goal is held to the description's own radians
             if not lo - LIMIT_SLACK_RAD <= rad <= hi + LIMIT_SLACK_RAD:
+                gives = "arm's stock description" if joint in self.travel_held else "description"
                 return Ack(
                     accepted=False,
                     reason=f"{joint}'s goal of {goal_deg[joint]:g} lies outside the travel the "
-                    f"description gives, {math.degrees(lo):g} to {math.degrees(hi):g}",
+                    f"{gives} gives, {math.degrees(lo):g} to {math.degrees(hi):g}",
                 )
             goal_rad.append(min(max(rad, lo), hi))
         if (fast := self._too_fast(start, goal_rad, duration)) is not None:

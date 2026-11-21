@@ -2814,6 +2814,37 @@ def test_the_host_is_documented_where_it_is_configured() -> None:
             )
 
 
+def test_a_rosbridge_wire_is_said_to_authenticate_nobody_where_it_is_addressed() -> None:
+    """The XLeRobot, AlohaMini, Microduck and Huebot pages each say that nothing authenticates
+    their wire, and the rosbridge and industrial-arm pages did not, nor did SECURITY.md, though
+    Roboglot reaches a rosbridge server with no credential over plain-text `ws://`: anything that
+    reaches its port can publish the same Twist, send a trajectory goal or read the camera. Both
+    pages say so beside the address, with the tunnel that keeps the port to the robot and `wss://`
+    for one that cannot be, and SECURITY.md says it among the servers it warns of."""
+    for path in ("docs/adapters/rosbridge/README.md", "docs/adapters/rosarm/README.md"):
+        text = _one_line((REPO / path).read_text(encoding="utf-8"))
+        for needle in (
+            "**Nothing authenticates this wire.**",
+            "plain text",
+            "ssh -L 9090:127.0.0.1:9090",
+            "`wss://`",
+        ):
+            assert needle.lower() in text, f"{path} does not say {needle!r}"
+    security = _one_line((REPO / "SECURITY.md").read_text(encoding="utf-8"))
+    for needle in ("rosbridge server", "authenticates nobody", "-L 9090:127.0.0.1:9090"):
+        assert needle.lower() in security, f"SECURITY.md does not say {needle!r}"
+
+
+def test_the_industrial_arms_page_says_no_path_is_planned_or_checked() -> None:
+    """An industrial arm's `move_joints` is one two-point trajectory goal sent straight to the
+    controller: a line in joint space, with no planner and no check of the swept path against
+    the cell or the arm itself, and nothing said so. Whether the verb's description, the family
+    notes and the confirm question say it too is the owner's to decide; the page says it."""
+    page = _one_line((REPO / "docs/adapters/rosarm/README.md").read_text(encoding="utf-8"))
+    for needle in ("no planner", "no collision check", "a line in joint space"):
+        assert needle in page, f"docs/adapters/rosarm/README.md does not say {needle!r}"
+
+
 #: What the pages written for `--host` said and the code never did, each with what it does.
 #: Every one was copied into more than one file before anybody caught it.
 _HOST_CLAIMS_THE_CODE_NEVER_MADE = (

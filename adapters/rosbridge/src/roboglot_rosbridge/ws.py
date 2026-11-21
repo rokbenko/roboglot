@@ -34,10 +34,13 @@ from roboglot.space.pose import Fix, where_record
 from roboglot.transport.base import (
     CLOSE_STOP_NOTE,
     Ack,
+    FrameTooLarge,
     HeartbeatError,
     Intent,
     RobotState,
     TransportError,
+    check_frame_pixels,
+    frame_header_guard,
 )
 from roboglot_rosbridge import upstream_api as up
 from roboglot_rosbridge.introspection import (
@@ -45,6 +48,7 @@ from roboglot_rosbridge.introspection import (
     Source,
     UrdfSummary,
     parse_urdf,
+    robot_text,
 )
 
 STATUS = "EXPERIMENTAL: roslibpy and rosbridge names verified at pinned commits, never run"
@@ -114,7 +118,18 @@ class _Pace:
     the pace, as many messages as that gap could have held that come back to back
     (`BACK_TO_BACK_S`, and closer than half the pace before it) are counted as held, and set
     nothing; the gap itself is the pace until the stream's own gaps come again. A gap at the
-    stream's own rate breaks the run at once."""
+    stream's own rate breaks the run at once.
+
+    A driver can send in batches, a few messages back to back and then nothing for a second or
+    more, every time, and there the pace before each gap was the batch's own millisecond, so the
+    held messages were looked for closer than half of it, the batch's gaps were counted, and a
+    window of a floor against two seconds between batches failed a healthy base's heartbeat.
+    So messages back to back after a gap of a floor or more, or as a stream's first, are a burst
+    and set nothing, and the pace is read between bursts, a burst's last message to the next
+    one's first. Only after a gap that long: a burst's millisecond taken for the pace gives the
+    floor's window and listen, which cover any shorter gap. A run that goes on back to back for
+    a whole floor is a stream faster than `BACK_TO_BACK_S`, not a burst, and is paced by its own
+    gaps, or such a stream would never be judged."""
 
     def __init__(self) -> None:
         self.at: float | None = None
@@ -124,15 +139,26 @@ class _Pace:
         self._held = 0
         """How many more messages that come closer than `_held_below` are ones a gap held."""
         self._held_below = 0.0
+        self._burst_at: float | None = None
+        """When the burst coming now began, after a gap of a floor or more or as the stream's
+        first message, or None while messages come at the stream's own pace."""
 
     def clear(self) -> None:
         self.at, self.pace, self._held, self._held_below = None, None, 0, 0.0
+        self._burst_at = None
         self._gaps.clear()
+
+    def _in_burst(self, at: float, gap: float) -> bool:
+        """Whether a message at `at`, `gap` after the one before it, is one of a burst: back to
+        back, in a burst that has not yet gone on for a floor."""
+        began = self._burst_at
+        return began is not None and gap < BACK_TO_BACK_S and at - began < STALE_FLOOR_S
 
     def heard(self, at: float) -> None:
         """A message came at `at`."""
-        if self.at is not None:
-            gap = at - self.at
+        if self.at is None:
+            self._burst_at = at  # a stream's first messages can be a batch
+        elif not self._in_burst(at, gap := at - self.at):  # one of a burst sets nothing
             if self._held and gap < self._held_below:
                 self._held -= 1  # one the gap before held, come with the rest
             else:
@@ -144,6 +170,7 @@ class _Pace:
                     self._held, self._held_below = 0, 0.0
                 self._gaps.append(gap)
                 self.pace = min(max(self._gaps), SLOWEST_PACE_S)
+                self._burst_at = at if gap >= STALE_FLOOR_S else None
         self.at = at
 
     def window(self) -> float | None:
@@ -382,7 +409,8 @@ def command_topic(name: str, topics: dict[str, str]) -> tuple[str | None, str | 
         return None, None
     twist = up.MSG_TWIST.name
     twists = sorted(t for t, kind in topics.items() if _same_type(kind, twist))
-    found = f"the Twist topics it lists: {', '.join(twists) or 'none'}"
+    # the bridge's names, quoted as a datasheet note quotes the robot's (`robot_text`)
+    found = f"the Twist topics it lists: {', '.join(map(robot_text, twists)) or 'none'}"
     listed = topics.get(name)
     if listed is None:
         why = (
@@ -392,8 +420,8 @@ def command_topic(name: str, topics: dict[str, str]) -> tuple[str | None, str | 
         return why, why
     if not _same_type(listed, twist):
         why = (
-            f"the bridge lists {name} as {listed}, and Roboglot publishes only {twist}, so it "
-            f"sends no Twist there ({found})"
+            f"the bridge lists {name} as {robot_text(listed)}, and Roboglot publishes only "
+            f"{twist}, so it sends no Twist there ({found})"
         )
         return why, why
     others = [t for t in twists if t != name]
@@ -402,20 +430,25 @@ def command_topic(name: str, topics: dict[str, str]) -> tuple[str | None, str | 
     more = "topic" if len(others) == 1 else "topics"
     return None, (
         f"Roboglot drives {name}, the topic the address names; the bridge lists {len(others)} "
-        f"more Twist {more} it does not drive: {', '.join(others)}"
+        f"more Twist {more} it does not drive: {', '.join(map(robot_text, others))}"
     )
 
 
 def decode_compressed_image(message: dict[str, Any]) -> Image.Image:
-    """A `sensor_msgs/msg/CompressedImage` (data base64 over rosbridge) to RGB."""
+    """A `sensor_msgs/msg/CompressedImage` (data base64 over rosbridge) to RGB. Any publisher on
+    the topic can send one, so a picture whose header claims more pixels than a camera frame
+    may have is refused with a `FrameTooLarge` before anything is decoded (`MAX_FRAME_PIXELS`):
+    Pillow's own limit only warns, and a few hundred bytes can claim a frame of gigabytes."""
     fmt = str(message.get("format", "")).lower()
     data = message.get("data", "")
     raw = base64.b64decode(data) if isinstance(data, str) else bytes(data)
     if not any(codec in fmt for codec in ("jpeg", "jpg", "png")) and fmt:
         raise ValueError(f"unsupported CompressedImage format {fmt!r} (jpeg or png only)")
-    # the same two the check above takes, since the bytes need not be what `format` says
-    img: Image.Image = Image.open(io.BytesIO(raw), formats=["JPEG", "PNG"])
-    img.load()
+    with frame_header_guard(raw):
+        # the same two the check above takes, since the bytes need not be what `format` says
+        img: Image.Image = Image.open(io.BytesIO(raw), formats=["JPEG", "PNG"])
+        check_frame_pixels(*img.size)  # on the header Pillow read, before it decodes
+        img.load()
     if img.mode != "RGB":
         img = img.convert("RGB")
     if "bgr8" in fmt:
@@ -463,6 +496,9 @@ class RosbridgeWs:
         """When the newest image arrived, on this machine's clock, under the lock."""
         self._image_period: float | None = None
         """How long the newest image came after the one before it: the stream's own period."""
+        self._image_refused: str | None = None
+        """Why the newest image was not decoded, a header claiming more pixels than a camera
+        frame may have, under the lock; None from the next image on."""
         self._closed = False
         self._t0 = time.monotonic()
         self.last_twist = (0.0, 0.0, 0.0)
@@ -646,6 +682,7 @@ class RosbridgeWs:
             if self._image_at is not None:
                 self._image_period = at - self._image_at
             self._latest_image, self._image_at = dict(message), at
+            self._image_refused = None
 
     def _image_stale(self) -> str | None:
         """Why the newest image is too old to hand out, or None: older than four of the stream's
@@ -667,10 +704,15 @@ class RosbridgeWs:
 
     @property
     def camera_error(self) -> str | None:
-        """Why `get_frame` hands out no image although one came: it is too old (`_image_stale`).
-        `observe`, `go_to` and `search_scan` read it off what they were handed when a frame does
-        not come, so the camera going quiet is said rather than a frame that never came."""
-        return None if self._image is None else self._image_stale()
+        """Why `get_frame` hands out no image although one came: it is too old (`_image_stale`),
+        or its header claimed more pixels than a camera frame may have. `observe`, `go_to` and
+        `search_scan` read it off what they were handed when a frame does not come, so the
+        camera going quiet is said rather than a frame that never came."""
+        if self._image is None:
+            return None
+        with self._lock:
+            refused = self._image_refused
+        return self._image_stale() or refused
 
     # ── protocol ────────────────────────────────────────────────────────────────────
 
@@ -715,7 +757,7 @@ class RosbridgeWs:
             # a bridge that will not describe the body is still a bridge that drives it; the
             # datasheet says nothing was discovered and the pilot declines what hinges on it
             self.introspection = Introspection.from_urdf(
-                None, errors=(f"introspection failed: {type(e).__name__}: {e}",)
+                None, errors=(f"introspection failed: {type(e).__name__}: {robot_text(e)}",)
             )
 
     def _judge(self, topics: dict[str, str]) -> None:
@@ -752,7 +794,7 @@ class RosbridgeWs:
             return {}, False
         except Exception as e:
             if errors is not None:
-                errors.append(f"{name}: {type(e).__name__}: {e}")
+                errors.append(f"{name}: {type(e).__name__}: {robot_text(e)}")
             if loop.time() - asked >= seconds:
                 # the client's own deadline, at the same moment as this one's: no answer
                 self._unanswered = f"{name}: no answer within {seconds:g} s ({e})"
@@ -777,7 +819,7 @@ class RosbridgeWs:
         except TimeoutError:
             errors.append(f"{what}: no answer within {seconds:.0f} s")
         except Exception as e:
-            errors.append(f"{what}: {type(e).__name__}: {e}")
+            errors.append(f"{what}: {type(e).__name__}: {robot_text(e)}")
         return None
 
     def _service(self, name: str, service_type: str) -> ServiceLike:
@@ -817,7 +859,8 @@ class RosbridgeWs:
             )
             if isinstance(answer, dict):
                 if answer.get("successful") is False:
-                    errors.append(f"{param}: {answer.get('reason') or 'the bridge said no'}")
+                    said = answer.get("reason") or "the bridge said no"
+                    errors.append(f"{param}: {robot_text(said)}")
                 elif text := param_text(answer.get("value")):
                     summary, source, where = parse_urdf(text), "param", param
 
@@ -1053,8 +1096,9 @@ class RosbridgeWs:
         return quiet
 
     async def get_frame(self) -> Image.Image | None:
-        """The newest image, or None: no image topic, none yet, one that will not decode, or one
-        too old to steer on (`_image_stale`), which `camera_error` says."""
+        """The newest image, or None: no image topic, none yet, one that will not decode, one
+        too old to steer on (`_image_stale`), or one whose header claims more pixels than a
+        camera frame may have, refused undecoded; `camera_error` says the last two."""
         if self._image is None:
             return None
         with self._lock:
@@ -1063,6 +1107,11 @@ class RosbridgeWs:
             return None
         try:
             return decode_compressed_image(message)
+        except FrameTooLarge as e:
+            with self._lock:
+                if self._latest_image is message:  # and not one that came since
+                    self._image_refused = f"the newest image on {self.endpoint.image} {e}"
+            return None
         except (ValueError, OSError, Image.DecompressionBombError):
             # `frames_of` promises every caller this never raises for a camera that failed
             return None

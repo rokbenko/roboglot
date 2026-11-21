@@ -443,6 +443,13 @@ Also in scope:
   and turns the arm's torque off. MOSS's own cockpit, on port 8904, is not Roboglot's code and has
   **no authentication at all**: it binds `0.0.0.0`, and anything that reaches it reads the rover
   and commands it. Reach both through an ssh tunnel.
+- **A rosbridge server is not Roboglot's code, and the one Roboglot drives through authenticates
+  nobody.** Roboglot sends it no credential, and `ws://` is plain text, so anything that reaches
+  its port, 9090 by default, can publish the same Twist to a base, send an industrial arm a
+  trajectory goal with no confirmation asked of anyone, or read the camera and the robot's
+  description. Keep the port to a tunnel, or behind `wss://` with authentication of your own in
+  front of it, as the [rosbridge](docs/adapters/rosbridge/README.md) and
+  [industrial arm](docs/adapters/rosarm/README.md) pages say.
 - **A web page in the operator's browser can reach a tunnel.** `127.0.0.1` is where the tunnel
   ends, and a page can POST there. So the two line daemons close a connection that opens with an
   HTTP request or an oversized line, and the three HTTP daemons refuse a request carrying `Origin`,
@@ -454,7 +461,8 @@ Also in scope:
   would close it too, and would also refuse a proxy somebody put there on purpose, so it is not done.
 - The recommended deployment for all of them is an ssh tunnel
   (`ssh -L 9871:127.0.0.1:9871 -L 9872:127.0.0.1:9872 -L 9873:127.0.0.1:9873 -L 9874:127.0.0.1:9874`,
-  `-L 9875:127.0.0.1:9875` for a policy server on another machine, and
+  `-L 9875:127.0.0.1:9875` for a policy server on another machine, `-L 9090:127.0.0.1:9090` for a
+  rosbridge server, and
   `-L 8904:127.0.0.1:8904 -L 9876:127.0.0.1:9876` for a MOSS rover) rather than exposing
   any of these ports.
 

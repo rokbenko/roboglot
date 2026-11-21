@@ -106,10 +106,13 @@ def rosarm_manifest(
     action: str | None = None,
     joint_states: str | None = None,
     roslibpy_version: str | None = None,
+    travel_held: Sequence[str] = (),
 ) -> RobotManifest:
     """The arm as data. Its maker, its embodiment and its figures are the body file's
     (`described.body_data`); its travel and its rated speeds are the robot's own description as
-    the bridge served it, unknown until it has, so the static manifest of `ws` claims neither.
+    the bridge served it, within the stock description's, and unknown until it has, so the
+    static manifest of `ws` claims neither. `travel_held` names the joints whose served travel
+    was wider than the stock one and is held to it, which the travel's source then says.
     `move_joints` is gated on every backend: a person confirms each move (ADR-0078)."""
     body = arm_body(robot_type or ROBOT_TYPE)
     data = body_data(body.robot_type)
@@ -138,6 +141,11 @@ def rosarm_manifest(
             joint: published_travel(lo, hi) for joint, (lo, hi) in travel_deg.items()
         }
         extras["joint_range_from"] = "the robot's own description on the bridge"
+        if travel_held:
+            extras["joint_range_from"] += (
+                f", held to the arm's stock travel for {', '.join(travel_held)}, where the "
+                "description's is wider"
+            )
     if speed_deg_s:
         extras["joint_speed_deg_s"] = {joint: round(v, 3) for joint, v in speed_deg_s.items()}
     return RobotManifest(
@@ -198,6 +206,7 @@ class RosArmAdapter:
             action=endpoint.action,
             joint_states=endpoint.joint_states,
             roslibpy_version=self.transport.roslibpy_version,
+            travel_held=self.transport.travel_held,
         )
         return self.manifest
 

@@ -31,6 +31,21 @@ not a trusted peer. A humanoid's description is tens of kilobytes."""
 MAX_JOINT_NOTES = 24
 """How many joints are listed one by one before the note says how many more there are."""
 
+NAME_MAX = 100
+"""The most of any one piece of text the robot supplies that a datasheet note quotes: a joint's
+name or type, the robot's or a link's name, a bridge's reason. A note quotes two at most, a
+joint's name and type beside its four figures, and with each held to this it stays inside the
+300 characters a datasheet sentence may hold (`roboglot.adapters.manifest.datasheet_sentences`);
+the names in a description are a few dozen."""
+
+
+def robot_text(value: object) -> str:
+    """Text the robot supplied, as a note quotes it: its whitespace folded onto one line as a
+    datasheet sentence's is, and cut to `NAME_MAX`. A newline in a joint's name wrote a line of
+    its own into the prompt, and a name of any length went in whole."""
+    text = " ".join(str(value).split())
+    return text if len(text) <= NAME_MAX else text[: NAME_MAX - 3] + "..."
+
 
 @dataclass(frozen=True)
 class UrdfJoint:
@@ -48,7 +63,7 @@ class UrdfJoint:
         return self.type != "fixed"
 
     def text(self) -> str:
-        parts = [f"{self.name} ({self.type}"]
+        parts = [f"{robot_text(self.name)} ({robot_text(self.type)}"]
         if self.lower is not None and self.upper is not None:
             parts.append(f", {self.lower:g} to {self.upper:g}")
         if self.effort is not None:
@@ -103,7 +118,7 @@ def parse_urdf(xml_text: str) -> UrdfSummary:
     except ET.ParseError as e:
         return UrdfSummary(errors=(*errors, f"not XML: {e}"))
     if _tag(root) != "robot":
-        return UrdfSummary(errors=(*errors, f"the root is <{_tag(root)}>, not <robot>"))
+        return UrdfSummary(errors=(*errors, f"the root is <{robot_text(_tag(root))}>, not <robot>"))
 
     links = 0
     with_mass = 0
@@ -119,7 +134,7 @@ def parse_urdf(xml_text: str) -> UrdfSummary:
             mass = next((e for e in inertial if _tag(e) == "mass"), None)
             value = _number(mass.get("value")) if mass is not None else None
             if value is None:
-                name = child.get("name") or "an unnamed link"
+                name = robot_text(child.get("name") or "an unnamed link")
                 errors.append(f"link {name}: no readable mass value")
                 continue
             with_mass += 1
@@ -127,7 +142,8 @@ def parse_urdf(xml_text: str) -> UrdfSummary:
         elif tag == "joint":
             kind = child.get("type") or ""
             if kind not in JOINT_TYPES:
-                errors.append(f"joint {child.get('name') or '?'}: unknown type {kind!r}")
+                named = robot_text(child.get("name") or "?")
+                errors.append(f"joint {named}: unknown type {robot_text(repr(kind))}")
             limit = next((e for e in child if _tag(e) == "limit"), None)
             parent = next((e for e in child if _tag(e) == "parent"), None)
             kid = next((e for e in child if _tag(e) == "child"), None)
@@ -205,12 +221,14 @@ class Introspection:
         """Where the description came from, for a figure's source line."""
         if self.source == "mock":
             return "the mock's canned URDF"
-        return f"the URDF on the bridge ({self.where})" if self.where else "the URDF on the bridge"
+        if not self.where:
+            return "the URDF on the bridge"
+        return f"the URDF on the bridge ({robot_text(self.where)})"
 
     def urdf_note(self) -> str | None:
         if self.source is None:
             return None
-        name = f"URDF {self.urdf_name}" if self.urdf_name else "the URDF"
+        name = f"URDF {robot_text(self.urdf_name)}" if self.urdf_name else "the URDF"
         moving = sum(1 for j in self.joints if j.moves)
         return (
             f"{name}: {self.links} links ({self.links_with_mass} with inertials), "
@@ -224,9 +242,8 @@ class Introspection:
         parts = [f"{len(self.topics)} topics"]
         if self.source is not None:
             mass = f"{self.mass_kg:g} kg" if self.mass_kg is not None else "mass unknown"
-            parts.append(
-                f"a URDF ({self.urdf_name or 'unnamed'}): {mass}, {self.dof} moving joints"
-            )
+            named = robot_text(self.urdf_name) if self.urdf_name else "unnamed"
+            parts.append(f"a URDF ({named}): {mass}, {self.dof} moving joints")
         else:
             parts.append("no description")
         if self.errors:
