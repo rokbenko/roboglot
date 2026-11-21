@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import shlex
 import sys
 from typing import Any
@@ -314,6 +315,70 @@ def test_a_credential_named_key_is_replaced_wherever_it_sits_in_the_body() -> No
         "messages": [{"api_key": HIDDEN, "role": "system"}, {"role": "user"}],
         "temperature": 0.2,
     }
+
+
+EXTRA_BODY_SECRET = "sk-live-in-the-body"
+EXTRA_BODY_TYPED = (
+    '{"authorization": "Bearer ' + EXTRA_BODY_SECRET + '", "provider": {"sort": "price"}}'
+)
+
+
+def test_the_extra_body_on_the_command_line_hides_the_keys_its_record_hides() -> None:
+    """`--extra-body` is a JSON object a vendor asked for, and `run_start` already writes the
+    parsed object with its credential-named keys as `***`. The command line beside it was
+    written as typed, so the same record showed the key hidden in one field and in full in the
+    next. Both spellings a shell allows, since a separate value and an `=` take different
+    branches; the masked keys are exactly `redacted_body`'s, and the rest of the object stays."""
+    hidden = json.dumps(redacted_body(json.loads(EXTRA_BODY_TYPED)))
+    assert redacted_argv(["--extra-body", EXTRA_BODY_TYPED]) == ["--extra-body", hidden]
+    assert redacted_argv([f"--extra-body={EXTRA_BODY_TYPED}"]) == [f"--extra-body={hidden}"]
+    for argv in (
+        ["run", "t.glot", "--extra-body", EXTRA_BODY_TYPED],
+        [f"--extra-body={EXTRA_BODY_TYPED}"],
+    ):
+        line = command_text(argv)
+        assert EXTRA_BODY_SECRET not in line and '"provider": {"sort": "price"}' in line, line
+
+
+@pytest.mark.parametrize(
+    "typed",
+    [
+        '{"authorization": "Bearer sk-live-in-the-body"',
+        "authorization=sk-live-in-the-body",
+        "{'a': 1}",
+        '"Bearer sk-live-in-the-body"',
+    ],
+    ids=["cut-short", "not-json-at-all", "python-quotes", "a-bare-string"],
+)
+def test_an_extra_body_that_does_not_parse_is_hidden_whole(typed: str) -> None:
+    """A value that is not JSON cannot be searched for a credential-named key, and a body cut
+    short by a shell or a `.env` is exactly what a pasted header looks like. Hiding it whole is
+    the only reading that writes no key into the record. A bare JSON string is no body either,
+    and it is the shape a key pasted into the wrong flag takes."""
+    assert redacted_argv(["--extra-body", typed]) == ["--extra-body", HIDDEN]
+    assert redacted_argv([f"--extra-body={typed}"]) == [f"--extra-body={HIDDEN}"]
+
+
+@pytest.mark.parametrize(
+    "typed",
+    ['{"chat_template_kwargs":{"enable_thinking":false}}', "{}", "", "  "],
+    ids=["no-credential", "empty-object", "empty", "blank"],
+)
+def test_an_extra_body_with_no_credential_in_it_stays_as_it_was_typed(typed: str) -> None:
+    """Only a value that showed a secret changes: a body with no credential-named key comes
+    back byte for byte, spacing and all, and an empty one is the mistake as it was made."""
+    assert redacted_argv(["--extra-body", typed]) == ["--extra-body", typed]
+    assert redacted_argv([f"--extra-body={typed}"]) == [f"--extra-body={typed}"]
+
+
+def test_a_secret_flag_standing_where_the_extra_body_belongs_is_read_as_a_flag() -> None:
+    """The same tie as for the other flags: `--extra-body --api-key sk-...` is somebody who lost
+    their place, and the key is hidden as the key it is."""
+    assert redacted_argv(["--extra-body", "--api-key", "sk-live-1234"]) == [
+        "--extra-body",
+        "--api-key",
+        HIDDEN,
+    ]
 
 
 def test_the_extra_body_the_published_qwen3_runs_use_survives_untouched() -> None:

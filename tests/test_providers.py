@@ -883,6 +883,21 @@ def test_extra_body_must_be_a_json_object(bad: str, monkeypatch: pytest.MonkeyPa
         make_provider("vllm", llm_id="m", base_url="http://gpu:8000/v1", extra_body=bad)
 
 
+@pytest.mark.parametrize("source", ["--extra-body", "ROBOGLOT_EXTRA_BODY"])
+def test_an_extra_body_that_is_not_json_is_refused_without_quoting_it(source: str) -> None:
+    """The refusal quoted the first 60 characters of the value, and a body cut short is most
+    often one holding a header, so a key went to the terminal in the one sentence written about
+    it. It says what is wrong, where, and how much arrived, which is what tells a value a
+    `.env` cut short from one typed wrong, and never a character of the value."""
+    typed = '{"authorization": "Bearer sk-live-refused-body"'
+    with pytest.raises(ProviderError) as refused:
+        parse_extra_body(typed, source=source)
+    said = str(refused.value)
+    assert source in said and "not valid JSON" in said, said
+    assert "sk-live" not in said and "Bearer" not in said and "authorization" not in said, said
+    assert f"{len(typed)} characters" in said, said
+
+
 @pytest.mark.parametrize("provider", ["openai", "grok", "vllm", "openrouter"])
 def test_extra_body_reaches_every_provider_that_speaks_openais_api(
     provider: str, monkeypatch: pytest.MonkeyPatch
@@ -2886,6 +2901,48 @@ def test_a_base_url_with_no_scheme_is_refused_not_a_traceback(
     monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
     with pytest.raises(ProviderError, match="could not read the LLM list"):
         OpenRouterProvider(llm_id="qwen/qwen3.8-flash", base_url="example.invalid/api/v1")
+
+
+def _not_json(conn: Any, stop: Any) -> None:
+    conn.sendall(b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 4\r\n\r\nnope")
+
+
+@pytest.mark.parametrize(
+    "typed",
+    [
+        "https://rok:s3cret-in-the-url@gw.example.invalid/api/v1",
+        "rok:s3cret-in-the-url@gw.example.invalid/api/v1",
+    ],
+    ids=["a-password", "a-password-with-no-scheme"],
+)
+def test_a_list_refusal_quotes_no_password_from_the_base_url(
+    typed: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`--base-url https://user:pw@gw/...` is how a gateway is reached, and the list's refusals
+    quoted the address's whole authority, and the error urllib raised beside it, which repeats
+    the password as a port it could not read. The address is quoted as the run's record has it,
+    and one redaction cannot read is not quoted at all. Refused before any connection is made."""
+    from roboglot.agent.providers.openrouter import fetch_llms
+
+    for proxy in ("HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"):
+        monkeypatch.delenv(proxy, raising=False)
+    with pytest.raises(ProviderError) as refused:
+        fetch_llms(typed, timeout_s=5.0)
+    said = str(refused.value)
+    assert said.startswith("openrouter: could not"), said
+    assert "s3cret-in-the-url" not in said, said
+
+
+def test_a_list_refusal_quotes_no_credential_from_the_base_urls_query() -> None:
+    """A list answered with something other than JSON is refused quoting the whole address, and
+    `?token=` is the other place a gateway takes a credential."""
+    from roboglot.agent.providers.openrouter import fetch_llms
+
+    with RawServer(_not_json) as server, pytest.raises(ProviderError) as refused:
+        fetch_llms(f"http://127.0.0.1:{server.port}/api/v1?token=t0k3n-in-the-query", timeout_s=5.0)
+    said = str(refused.value)
+    assert "did not answer with an LLM list" in said and f"127.0.0.1:{server.port}" in said, said
+    assert "t0k3n-in-the-query" not in said and "token=***" in said, said
 
 
 @pytest.mark.parametrize("blank", ["", "  "], ids=["empty", "spaces"])

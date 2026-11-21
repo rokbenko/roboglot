@@ -1650,9 +1650,14 @@ def test_env_is_also_read_from_the_cwd(tmp_path: Path, monkeypatch: pytest.Monke
     monkeypatch.chdir(work)
     monkeypatch.delenv("ROBOGLOT_REGISTRY_DIR")  # the suite points it at a throwaway directory
 
+    # A registry a `.env` names is refused (`registry.RegistryNamedByDotenv`), so the refusal is
+    # the sign that the `.env` in the working directory was read.
     listed = runner.invoke(app, ["robot", "list"])
-    assert listed.exit_code == 0, listed.output
-    assert "dotenv-duck" in listed.output, "the .env in the working directory was not read"
+    assert listed.exit_code == 1, listed.output
+    assert "ROBOGLOT_REGISTRY_DIR comes from a .env file here" in " ".join(listed.output.split()), (
+        "the .env in the working directory was not read"
+    )
+    assert "dotenv-duck" not in listed.output
 
     monkeypatch.setenv("ROBOGLOT_REGISTRY_DIR", str(in_the_environment))
     again = runner.invoke(app, ["robot", "list"])
@@ -4427,6 +4432,35 @@ def test_a_secret_on_the_command_line_is_hidden_everywhere_it_is_written_down(
         assert "abc" not in carrier, where
     assert "--api-key" in text and "--token=***" in text, "the flag shows; the value does not"
     assert _events(tmp_path)[0]["command"][-3:] == ["--api-key", "***", "--token=***"]
+
+
+@pytest.mark.parametrize("spelling", ["separate", "equals"])
+def test_a_credential_in_the_extra_body_is_hidden_everywhere_the_command_is_written_down(
+    spelling: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`--extra-body` carries whatever field a vendor asked for, an `authorization` header the
+    canonical one, and the command was written as typed at the top of the saved terminal, in
+    `run_start` and in the summary, while `run_start`'s own `extra_body` showed the same key as
+    `***`. Every file the run and its memory wrote, and the screen, are searched for the bare
+    secret, and the rest of the object is still there for a reader."""
+    secret = "sk-live-in-the-extra-body"
+    body = '{"authorization": "Bearer ' + secret + '", "provider": {"sort": "price"}}'
+    flags = ["--extra-body", body] if spelling == "separate" else [f"--extra-body={body}"]
+    monkeypatch.setenv("ROBOGLOT_LOG", "")  # the narration on, as a person runs it
+    result = _typed_run(tmp_path, monkeypatch, *flags)
+    assert result.exit_code == 0, result.output
+    assert secret not in result.output
+    memory = Path(os.environ["ROBOGLOT_MEMORY_DIR"])
+    holding = [
+        path
+        for root in (tmp_path / "runs", memory)
+        for path in root.rglob("*")
+        if path.is_file() and secret in path.read_text(encoding="utf-8", errors="replace")
+    ]
+    assert not holding, holding
+    command = _events(tmp_path)[0]["command"]
+    assert '"provider": {"sort": "price"}' in command[-1], command
+    assert '"authorization": "***"' in _terminal(tmp_path).splitlines()[0]
 
 
 def test_the_record_says_what_was_asked_for_and_which_roboglot_ran_it(

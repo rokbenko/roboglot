@@ -40,3 +40,37 @@ def test_the_passport_package_imports_only_itself_the_stdlib_and_cryptography() 
             if top == "roboglot" or outside:
                 stray.append(f"{path.name}: {name}")
     assert not stray, f"roboglot/passport/ must stand on its own: {stray}"
+
+
+ADDRESSES = (
+    "https://rok:s3cret@duck.example/p.json",
+    "https://rok@duck.example/p.json",
+    "https://a:b:c@duck.example/p.json",
+    "https://duck.example/p.json?token=t0k&x=1",
+    "https://duck.example/p.json?Api_Key=k&SIG=s&sig",
+    "https://duck.example/p.json?goal=pick%20up&key=a%26b",
+    "https://rok:pw@duck.example:8790/.well-known/robot-passport.json?password=x#frag",
+    "https://duck.example:8790/.well-known/robot-passport.json",
+    "http://duck.example/p?",
+    "ftp://rok:pw@duck.example/p.json?auth=x",
+    "http://rok:pw@[::1",
+    "duck.example/p.json?token=t0k",
+    "",
+)
+"""Addresses a passport refusal may quote: a password, a username alone, a credential in the
+query under the names in either case, a value holding an escape, a fragment, an empty query,
+another scheme, one that does not parse and one with no scheme."""
+
+
+def test_the_passports_rule_for_an_address_it_quotes_is_the_cores() -> None:
+    """The package keeps its own copy of the rule a refusal quotes a url by, since it may import
+    nothing of Roboglot's (above), and the copy had the userinfo alone: a passport url's
+    `?token=` was quoted in full where the core's `redacted_url` hides it. The two are held equal
+    here, on the parameter names and on what each makes of every address."""
+    from roboglot.command import SECRET_QUERY_KEYS, redacted_url
+    from roboglot.passport import fetch
+
+    assert fetch.SECRET_QUERY_KEYS == SECRET_QUERY_KEYS
+    differ = [(a, fetch._shown(a), redacted_url(a)) for a in ADDRESSES]
+    assert all(mine == core for _a, mine, core in differ), differ
+    assert "t0k" not in fetch._shown("https://duck.example/p.json?token=t0k&x=1")

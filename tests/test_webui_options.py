@@ -14,7 +14,16 @@ from roboglot.agent.providers.factory import EFFORTS
 from roboglot.cli import CONTROLLERS, app
 from roboglot.command import SECRET_FLAGS
 from roboglot.perception import DETECTOR_CHOICES
-from roboglot.webui.options import LEFT_OUT, PANELS, _kind, argv_for, by_panel, options, parsed
+from roboglot.webui.options import (
+    LEFT_OUT,
+    PANELS,
+    _kind,
+    argv_for,
+    by_panel,
+    environment_for,
+    options,
+    parsed,
+)
 
 
 def _visible(command: str) -> set[str]:
@@ -102,6 +111,23 @@ def test_a_secret_never_reaches_the_command_line() -> None:
     assert argv == ["run", "--goal", "wave"]
     assert not set(argv) & set(SECRET_FLAGS)
     assert {o.name for o in options("run") if o.secret} == set(secrets)
+
+
+@pytest.mark.parametrize("command", ["run", "drive"])
+def test_the_extra_body_reaches_a_run_by_its_variable_and_never_its_command_line(
+    command: str,
+) -> None:
+    """The extra body is the canonical place for an `authorization` header, and the page put it
+    on its child's command line, which every user of a Linux machine can read, and on the "same
+    as" line it shows. It goes by `ROBOGLOT_EXTRA_BODY`, which both commands read when the flag
+    is absent, exactly as it was typed; a VLA pilot, which refuses the flag, is handed neither."""
+    body = '{"authorization": "Bearer sk-in-the-page-body", "provider": {"sort": "price"}}'
+    chosen = {"llm": "openrouter", "extra_body": body, "goal": "wave"}
+    argv = argv_for(command, chosen)
+    assert not any("--extra-body" in a or "sk-in-the-page-body" in a for a in argv), argv
+    assert environment_for(command, chosen) == {"ROBOGLOT_EXTRA_BODY": body}
+    assert environment_for(command, {"llm": "openrouter"}) == {}
+    assert environment_for(command, {**chosen, "controller": "vla"}) == {}
 
 
 def test_one_set_of_choices_makes_both_commands() -> None:

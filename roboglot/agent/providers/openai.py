@@ -498,19 +498,21 @@ def parse_extra_body(text: str | None, *, source: str) -> dict[str, Any] | None:
     """`--extra-body` or `ROBOGLOT_EXTRA_BODY` as the object the SDK merges into the request.
 
     One JSON object and nothing else: a list or a bare string has no top level to merge into.
-    The error names the flag or the variable and echoes what arrived, because python-dotenv
-    truncates an unquoted value at a `  #` and drops a double-quoted one entirely, and both
-    look fine in the file. Empty is unset, so a `.env` line can be blanked rather than deleted,
-    and `--extra-body '{}'` silences one for a single run.
+    The error names the flag or the variable and says how many characters arrived, because
+    python-dotenv truncates an unquoted value at a `  #` and drops a double-quoted one entirely,
+    and both look fine in the file. It quotes none of them: a body cut short is most often one
+    holding a header, and the refusal goes to the terminal. Empty is unset, so a `.env` line can
+    be blanked rather than deleted, and `--extra-body '{}'` silences one for a single run.
     """
     if text is None or not text.strip():
         return None
     try:
         body = json.loads(text)
     except json.JSONDecodeError as e:
+        # `e.msg` is the parser's own fixed sentence and never a piece of the value
         raise ProviderError(
-            f"{source}: not valid JSON ({e.msg} at column {e.colno}) in {text.strip()[:60]!r}: "
-            f"one object, e.g. {_EXTRA_BODY_EXAMPLE}"
+            f"{source}: not valid JSON ({e.msg} at column {e.colno} of the {len(text)} "
+            f"characters that arrived): one object, e.g. {_EXTRA_BODY_EXAMPLE}"
         ) from e
     if not isinstance(body, dict):
         kind = "null" if body is None else type(body).__name__

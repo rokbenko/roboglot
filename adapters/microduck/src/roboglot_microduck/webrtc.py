@@ -59,6 +59,7 @@ from urllib.parse import urlparse
 
 from PIL import Image
 
+from roboglot.command import redacted_url
 from roboglot_microduck import upstream_api as up
 
 SCHEME = "webrtc"
@@ -234,14 +235,14 @@ class WebRtcCamera:
         if self.error is not None:
             return self.error
         if self._frame is None or self._frame_at is None:
-            return f"no frame has decoded from {self.address} yet"
+            return f"no frame has decoded from {redacted_url(self.address)} yet"
         if self.rotate is None:
             return UNTURNED
         age = time.monotonic() - self._frame_at
         window = "" if max_age_s is None else f" the {max_age_s:g} s"
         return (
-            f"the newest frame from {self.address} is {age:.1f} s old, older than{window} Roboglot "
-            "steers on"
+            f"the newest frame from {redacted_url(self.address)} is {age:.1f} s old, "
+            f"older than{window} Roboglot steers on"
         )
 
     async def start(self, *, wait: bool = True) -> bool:

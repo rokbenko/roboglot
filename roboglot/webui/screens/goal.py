@@ -13,7 +13,7 @@ from typing import Any
 import streamlit as st
 
 from roboglot.webui import catalog, jobs, launch, widgets
-from roboglot.webui.options import argv_for
+from roboglot.webui.options import argv_for, environment_for
 from roboglot.webui.state import setup
 
 
@@ -118,7 +118,7 @@ def _start(task: dict[str, Any]) -> None:
             argv,
             robot=str(values.get("robot") or "") or None,
             holds=catalog.robot_identity(values.get("robot"), values.get("address")),
-            env=catalog.session_environment(shared.keys),
+            env={**catalog.session_environment(shared.keys), **environment_for("run", values)},
         )
     except RuntimeError as e:
         st.error(str(e))

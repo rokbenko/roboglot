@@ -93,3 +93,14 @@ def test_a_host_that_never_answers_is_unreachable_and_one_that_says_no_is_not(in
     with pytest.raises(fetch.HttpStatus) as answered:
         fetch.fetch(f"{inbox}/robot-passport.json")
     assert not isinstance(answered.value, fetch.Unreachable)
+
+
+def test_a_passport_url_is_quoted_without_its_password() -> None:
+    """A passport served behind a password is read with it in its url, and a wrong one is
+    answered 401, which the refusal quoted with the url whole. Both refusals quote the url as
+    the run's record has it."""
+    said = str(fetch.HttpStatus("https://rok:s3cret-passport@duck.example/p.json", 401, "No"))
+    assert "s3cret-passport" not in said and "https://rok:***@duck.example/p.json" in said, said
+    with pytest.raises(PassportError) as refused:
+        fetch.target("ftp://rok:s3cret-passport@duck.example/p.json")
+    assert "s3cret-passport" not in str(refused.value), str(refused.value)

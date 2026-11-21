@@ -99,6 +99,15 @@ Also in scope:
   the clear: an LLM server you run is reached with a local preset, which sends it no hosted key.
   Where a project's `.env` chose that address and the key came from your shell, Roboglot says so on
   stderr, naming the variable and the host, and goes on: it is your call and it may be on purpose.
+  The same holds for `ANTHROPIC_AUTH_TOKEN` and `ANTHROPIC_CUSTOM_HEADERS` beside
+  `ANTHROPIC_BASE_URL`, an `Authorization` line in `OPENAI_CUSTOM_HEADERS` beside
+  `OPENAI_BASE_URL`, and a key typed as `--api-key` or `--host-token`, which the line names as
+  from your command line. A proxy (`HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY`, in either case), a
+  trust store (`SSL_CERT_FILE`, `SSL_CERT_DIR`), the Hub's address and cache (`HF_ENDPOINT`,
+  `HF_HUB_CACHE`, `HF_HOME`) and the robot's memory folder (`ROBOGLOT_MEMORY_DIR`) that came
+  from a project's `.env` are said the same way whatever key is about, naming the variable, its
+  value without a password, the `.env` it came from and what follows. A registry folder
+  (`ROBOGLOT_REGISTRY_DIR`) that came from one is refused by every command that reads it.
   What would be a security issue: a line of `OPENAI_CUSTOM_HEADERS`, or `OPENAI_ORG_ID` or
   `OPENAI_PROJECT_ID`, reaching an address that is neither OpenAI's own API nor the one
   `OPENAI_BASE_URL` gives `--llm openai`, an authorization other than the provider's own key on any
@@ -122,7 +131,12 @@ Also in scope:
   camera URL, and an error or a note that quotes one. `--extra-body`, and `ROBOGLOT_EXTRA_BODY` behind it, is a JSON object a vendor asked for and
   Roboglot never reads, which makes it exactly where an `authorization` header ends up; it reaches
   the transcript's `run_start` as `extra_body`, and it is walked to the bottom on the way in
-  with every credential-named key replaced. All of that is redaction **by name**, of flag names
+  with every credential-named key replaced. The command line holds `--extra-body` with the same
+  keys replaced, in both spellings, and a value that is not one JSON object as `***` whole, and
+  the refusal of a value that is not JSON says what is wrong without quoting it. The page
+  `roboglot ui` hands an extra body to the runs it starts as `ROBOGLOT_EXTRA_BODY`, as it hands a
+  key, and puts it on no command line, kept or shown.
+  All of that is redaction **by name**, of flag names
   and of key names and nothing cleverer, which is worth stating plainly because it decides what
   is safe to paste into an issue. A secret typed as the value of some **other** flag is written
   down in full, and so is a credential a vendor asked for under a name these lists do not carry.
@@ -130,8 +144,9 @@ Also in scope:
   the right one, is in no part of the record, and `ROBOGLOT_EXTRA_BODY` is the one environment
   variable that reaches it at all. What would be a security issue: the value of any of the four
   secret flags reaching any of the places above, a password or a named credential surviving a
-  URL flag, a credential-named key surviving `extra_body`, or a new flag that takes a secret and
-  is in neither `SECRET_FLAGS` nor `URL_FLAGS` (`roboglot/command.py`).
+  URL flag, a credential-named key surviving `extra_body` or `--extra-body` in the command line,
+  or a new flag that takes a secret and is in none of `SECRET_FLAGS`, `URL_FLAGS` and
+  `BODY_FLAGS` (`roboglot/command.py`).
 - **What the discrete stepper is sent** (`roboglot run --decision-llm`, off unless you name one,
   [docs/guides/decision-llms/README.md](docs/guides/decision-llms/README.md)). Whichever one answers
   is sent the same thing, once a turn: the task's goal, the robot's own description of itself and
@@ -380,7 +395,8 @@ Also in scope:
   record's token that no other endpoint carries, at that address. A run reads the record only from
   a registry the shell or `--registry-dir` names: a `ROBOGLOT_REGISTRY_DIR` that came from a
   project's `.env` is refused before anything is asked, since that `.env` could set an account
-  token of its own beside a record of its own and choose which endpoint's policy drives the arm. A
+  token of its own beside a record of its own and choose which endpoint's policy drives the arm,
+  and `up`, `list`, `pause` and `delete` refuse it before any record is read or written. A
   record outlives an endpoint deleted on huggingface.co, so whatever record is read, the token
   goes to no address the API has not confirmed, and `up`, `pause` and `delete` make the same read
   and leave alone an endpoint it does not confirm. That read trusts Hugging Face to answer for an
@@ -389,7 +405,12 @@ Also in scope:
   [the endpoint's table](docs/adapters/lerobot/README.md#the-endpoints-upstream-hugging-face-inference-endpoints)),
   so an organisation the account belongs to is trusted as the account is. The token goes to
   nothing else: not into the endpoint, not to PyPI and not to the price list, which is asked with
-  no token. No variable moves where it is sent. A Hub token for a gated checkpoint, named by
+  no token. No variable moves where `roboglot policy endpoint` or a run sends it. `roboglot policy
+  serve` fetches its checkpoint through huggingface_hub, which sends the account's token, from
+  wherever it finds one, to the address `HF_ENDPOINT` names, and answers a pinned checkpoint from
+  its cache (`HF_HUB_CACHE`, `HF_HOME`) without asking: each of the three that came from a
+  project's `.env` is said on stderr, naming the file, before anything is fetched.
+  A Hub token for a gated checkpoint, named by
   `--hub-token-from`, goes only into the endpoint's secrets and to huggingface.co, and is refused
   when it is the account's own. A record whose address is not an endpoint's is refused, and every
   log line or refusal quoted has every token taken out. What would be a security issue: the

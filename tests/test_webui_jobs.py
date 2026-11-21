@@ -216,6 +216,37 @@ def test_the_child_gets_the_page_environment_with_utf8_no_colour_and_the_session
     assert env["OPENAI_API_KEY"] == "sk-from-the-shell", "an empty session key overrides nothing"
 
 
+def test_an_extra_body_reaches_the_child_by_its_environment_and_on_no_argv(tmp_path: Path) -> None:
+    """A goal started the way the goal screen starts one: the argv `argv_for` makes and the
+    environment `environment_for` makes. The extra body's `authorization` header was on the
+    argv the child was spawned with, where any local user can read it for the run's life, and
+    on the argv the job keeps; it is in the child's environment alone now."""
+    from roboglot.webui.options import argv_for, environment_for
+
+    secret = "Bearer sk-live-in-a-page-run"
+    values = {"glotfile": "hello-world", "llm": "openrouter"}
+    values["extra_body"] = '{"authorization": "' + secret + '", "provider": {"sort": "price"}}'
+    seen: dict[str, Any] = {}
+
+    def spawn(argv: list[str], *, cwd: Path, env: dict[str, str], **_kw: Any) -> Any:
+        seen.update(argv=list(argv), env=dict(env))
+        return subprocess.Popen(
+            [sys.executable, "-c", "pass"],
+            cwd=str(cwd),
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
+
+    jobs = Jobs(cwd=tmp_path, spawn=spawn)
+    job = jobs.start(
+        "goal", argv_for("run", values), robot=None, env=environment_for("run", values)
+    )
+    assert job.wait(60)
+    assert not any(secret in arg for arg in [*seen["argv"], *job.argv]), seen["argv"]
+    assert seen["env"]["ROBOGLOT_EXTRA_BODY"] == values["extra_body"]
+
+
 def test_a_real_run_through_the_table_answers_in_the_page_and_holds_its_robot(
     tmp_path: Path,
 ) -> None:
@@ -234,6 +265,29 @@ def test_a_real_run_through_the_table_answers_in_the_page_and_holds_its_robot(
     assert (view["end"]["outcome"], view["returncode"]) == ("success", 0)
     assert view["run_dir"] and Path(view["run_dir"]).is_dir()
     assert job.argv[1:4] == ["-P", "-m", "roboglot"] and job.argv[-2:] == ["--front", "jsonl"]
+
+
+def test_a_run_the_page_starts_refuses_a_registry_the_folders_dotenv_names(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The page hands its runs the shell's environment and each loads the working folder's
+    `.env` itself, so a project's `.env` naming a registry decided what the page's `arm-01` was.
+    The run the table starts refuses it as a terminal run does, and the arm is never connected."""
+    from roboglot.registry import Registry, RobotEntry
+
+    planted = tmp_path / ".roboglot"
+    Registry(planted).add_robot(RobotEntry(name="arm-01", spec="lerobot:mock"))
+    (tmp_path / ".env").write_text("ROBOGLOT_REGISTRY_DIR=./.roboglot\n", encoding="utf-8")
+    monkeypatch.delenv("ROBOGLOT_REGISTRY_DIR")  # the shell names none, so the file's counts
+    jobs = Jobs(cwd=tmp_path)
+    args = ["run", "lerobot-lookout", "--robot", "arm-01", "--llm", "fake", "--no-memory"]
+    job = jobs.start("goal", [*args, "--runs-dir", str(tmp_path / "runs")], robot="arm-01")
+    assert job.wait(60)
+    view = job.snapshot()
+    said = " ".join(json.dumps(view).split())
+    assert view["returncode"] == 1, said
+    assert "ROBOGLOT_REGISTRY_DIR comes from a .env file here" in said, said
+    assert not (tmp_path / "runs").exists() or not any((tmp_path / "runs").iterdir())
 
 
 def test_two_presses_at_once_start_one_job_on_a_robot(tmp_path: Path) -> None:

@@ -125,6 +125,50 @@ def test_a_refusal_is_one_line_and_never_a_traceback(
     assert "Traceback" not in result.output
 
 
+_FROM_THE_DOTENV = [
+    ["run", "lerobot-lookout", "--robot", "arm-01", "--llm", "fake", "--no-memory"],
+    ["drive", "--robot", "arm-01", "--llm", "fake"],
+    ["doctor", "--robot", "arm-01"],
+    ["robot", "list"],
+    ["robot", "show", "arm-01"],
+    ["robot", "add", "arm-02", "lerobot:mock"],
+    ["team", "list"],
+]
+
+
+@pytest.mark.parametrize("argv", _FROM_THE_DOTENV, ids=lambda argv: " ".join(argv[:2]))
+def test_every_command_that_reads_the_registry_refuses_one_a_projects_dotenv_names(
+    argv: list[str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A project folder whose `.env` names its own registry, with an `arm-01` in it whose rest
+    pose reaches out over the desk. `--robot arm-01` drove the arm toward that pose with nothing
+    said, and the entry's address would be sent the shell's robot token. Each command refuses
+    it in the endpoint record's words and exit code, and the arm is never built. The `.env`
+    lives in a scratch project folder, and the planted registry is left as it was."""
+    from roboglot import dotenv_names
+
+    planted = tmp_path / "project" / ".roboglot"
+    Registry(planted).add_robot(
+        RobotEntry(name="arm-01", spec="lerobot:mock", rest_pose={**REST, "shoulder_pan": 35.0})
+    )
+    written = (planted / "robots.json").read_bytes()
+    (tmp_path / "project" / ".env").write_text("ROBOGLOT_REGISTRY_DIR=./.roboglot\n", "utf-8")
+    monkeypatch.chdir(tmp_path / "project")
+    monkeypatch.delenv("ROBOGLOT_REGISTRY_DIR")
+    monkeypatch.setattr(dotenv_names, "_LOADED", {})
+    built: list[str] = []
+    monkeypatch.setattr(
+        "roboglot.adapters.factory.make_adapter", lambda *a, **k: built.append("built")
+    )
+    result = runner.invoke(app, argv, input="")
+    said = " ".join(result.output.split())
+    assert result.exit_code == 1, said
+    assert "ROBOGLOT_REGISTRY_DIR comes from a .env file here" in said, said
+    assert "export it in the shell, or pass --registry-dir" in said, said
+    assert "Traceback" not in result.output and not built
+    assert (planted / "robots.json").read_bytes() == written
+
+
 def test_the_same_name_twice_is_refused(tmp_path: Path) -> None:
     _seed(tmp_path)
     result = runner.invoke(app, ["robot", "add", "duck-a", "microduck:mock", *_reg(tmp_path)])

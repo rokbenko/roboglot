@@ -21,6 +21,70 @@ from urllib.parse import urlsplit, urlunsplit
 from roboglot.passport import jws
 from roboglot.passport.errors import PassportError
 
+HIDDEN = "***"
+
+SECRET_QUERY_KEYS = frozenset(
+    {
+        "api_key",
+        "apikey",
+        "api-key",
+        "key",
+        "token",
+        "access_token",
+        "password",
+        "passwd",
+        "pwd",
+        "secret",
+        "auth",
+        "authorization",
+        "sig",
+        "signature",
+    }
+)
+"""Query parameter names whose value a refusal replaces, matched case-insensitively: the core's
+`roboglot.command.SECRET_QUERY_KEYS`, kept here for the reason `_shown` is, and held equal to it
+by `tests/test_passport_isolation.py`."""
+
+
+def _query_name(pair: str) -> str:
+    """The name half of one `a=b`, folded for comparison. A pair with no `=` is all name."""
+    return pair.split("=", 1)[0].lower()
+
+
+def _shown(url: str) -> str:
+    """`url` as a refusal quotes it, with its credentials taken out: a passport served behind a
+    password is read with it in its url, or with a token in its query. This package imports
+    only itself, the standard library and `cryptography` (`tests/test_passport_isolation.py`),
+    so this is `roboglot.command.redacted_url`'s rule, kept here and held equal to it there: the
+    username stays and the password becomes `***`, and so does the value of every query
+    parameter named in `SECRET_QUERY_KEYS`, every other pair carried across as it was typed. An
+    address with no scheme or no host, or one that does not parse, is returned as it was."""
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        return url
+    if not parts.scheme or not parts.netloc:
+        return url
+    netloc = parts.netloc
+    if "@" in netloc:
+        userinfo, _, host = netloc.rpartition("@")
+        user = userinfo.partition(":")[0]
+        netloc = f"{user}:{HIDDEN}@{host}" if ":" in userinfo else f"{userinfo}@{host}"
+    query = parts.query
+    if query:
+        # by hand, as the core's rule does: `parse_qsl` percent-decodes, and a pair rebuilt from
+        # it is not the pair typed
+        pairs = query.split("&")
+        if any(_query_name(pair) in SECRET_QUERY_KEYS for pair in pairs):
+            query = "&".join(
+                f"{pair.split('=', 1)[0]}={HIDDEN}"
+                if _query_name(pair) in SECRET_QUERY_KEYS
+                else pair
+                for pair in pairs
+            )
+    return urlunsplit((parts.scheme, netloc, parts.path, query, parts.fragment))
+
+
 WELL_KNOWN_JSON = "/.well-known/robot-passport.json"
 WELL_KNOWN_JWS = "/.well-known/robot-passport.jws"
 FETCH_TIMEOUT_S = 5.0
@@ -45,7 +109,9 @@ class HttpStatus(PassportError):
     """A host that answered, with a status other than 200."""
 
     def __init__(self, url: str, status: int, reason: str) -> None:
-        super().__init__("5.7", f"{url} answered {status} {reason}".rstrip())
+        # quoted as the run's record has it: a passport behind a password answers 401 to a
+        # wrong one, typed into the very url this quotes
+        super().__init__("5.7", f"{_shown(url)} answered {status} {reason}".rstrip())
         self.status = status
 
 
@@ -54,7 +120,7 @@ def target(text: str) -> str:
     means its well-known URL, and a fragment, which never travels to a server, is dropped."""
     parts = urlsplit(text.strip())
     if parts.scheme not in ("http", "https") or not parts.netloc:
-        raise PassportError("5.7", f"{text!r} is not an http or https URL")
+        raise PassportError("5.7", f"{_shown(text)!r} is not an http or https URL")
     path = parts.path if parts.path not in ("", "/") else WELL_KNOWN_JSON
     return urlunsplit((parts.scheme, parts.netloc, path, parts.query, ""))
 
@@ -69,7 +135,9 @@ def fetch(url: str, *, limit: int = MAX_WIRE_BYTES, timeout: float = FETCH_TIMEO
     if status != 200:
         raise HttpStatus(url, status, reason)
     if len(body) > limit:
-        raise PassportError("rule 1", f"{url} sent more than the {limit} bytes a reader accepts")
+        raise PassportError(
+            "rule 1", f"{_shown(url)} sent more than the {limit} bytes a reader accepts"
+        )
     return body
 
 
@@ -84,7 +152,9 @@ def post(
         where = headers.get("location", "somewhere else")
         raise PassportError("6.2", f"it redirects to {where}, and talk follows no redirects")
     if len(body) > limit:
-        raise PassportError("6.1", f"{url} answered with more than the {limit} bytes a reply has")
+        raise PassportError(
+            "6.1", f"{_shown(url)} answered with more than the {limit} bytes a reply has"
+        )
     return status, body
 
 
@@ -95,10 +165,10 @@ def _exchange(
     try:
         port = parts.port
     except ValueError as e:
-        raise PassportError("5.7", f"{url!r} is not a URL a reader can fetch: {e}") from e
+        raise PassportError("5.7", f"{_shown(url)!r} is not a URL a reader can fetch: {e}") from e
     host = parts.hostname
     if parts.scheme not in ("http", "https") or not host:
-        raise PassportError("5.7", f"{url!r} is not an http or https URL")
+        raise PassportError("5.7", f"{_shown(url)!r} is not an http or https URL")
     if parts.username is not None or parts.password is not None:
         raise PassportError("5.7", f"{url!r} carries a user name, which a reader never sends")
     path = (parts.path or "/") + (f"?{parts.query}" if parts.query else "")

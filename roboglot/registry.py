@@ -90,9 +90,9 @@ def registry_dir(override: str | Path | None = None) -> Path:
 def named_by_dotenv(override: str | Path | None = None) -> bool:
     """Whether the registry `registry_dir(override)` gives is one a `.env` file chose: there is
     no `--registry-dir`, and the `ROBOGLOT_REGISTRY_DIR` in effect is the value a `.env` gave it
-    rather than the shell (`dotenv_names`). Robots and teams may live there; an endpoint's
-    record, which decides which policy drives an arm, is never read from one
-    (`roboglot_lerobot.policy.endpoint.reach`)."""
+    rather than the shell (`dotenv_names`). Nothing is read from one or written into it: not a
+    robot or a team (`Registry`, `RegistryNamedByDotenv`), and not an endpoint's record, which
+    decides which policy drives an arm (`roboglot_lerobot.policy.endpoint.reach`)."""
     return not override and bool(os.environ.get(ENV_DIR)) and from_dotenv(ENV_DIR)
 
 
@@ -262,6 +262,22 @@ reach, as (field, what a person typed): none of it on a described body."""
 
 class RegistryError(Exception):
     """Anything the registry refuses. The CLI prints it as one line, never a traceback."""
+
+
+class RegistryNamedByDotenv(RegistryError):
+    """A registry a project's `.env` chose (`named_by_dotenv`), refused before anything in it is
+    read or written: a name there would decide which address the shell's robot token goes to and
+    the pose an arm folds to as it connects. Its own class, so a command that reads past a broken
+    registry, as `doctor` does, still refuses this one."""
+
+
+DOTENV_REGISTRY_REFUSAL = (
+    f"{ENV_DIR} comes from a .env file here, and robots and teams are read only from a registry "
+    "this shell or --registry-dir names, since a project's .env could otherwise choose which "
+    "address a robot's name reaches, with your shell's token, and which pose an arm folds to: "
+    "export it in the shell, or pass --registry-dir"
+)
+"""In the words of the endpoint record's refusal (`roboglot_lerobot.policy.endpoint.reach`)."""
 
 
 class UnknownRobot(RegistryError):
@@ -928,10 +944,19 @@ class Registry:
         self.base = registry_dir(base_dir)
         self.robots_path = self.base / ROBOTS_FILE
         self.teams_path = self.base / TEAMS_FILE
+        self.named_by_dotenv = named_by_dotenv(base_dir)
+        """Whether a `.env` chose this directory, in which case nothing in it is read or
+        written (`RegistryNamedByDotenv`). A directory the shell or `--registry-dir` names, or
+        the default, is read as it always was."""
 
     # ── storage ─────────────────────────────────────────────────────────────────────
 
+    def _refuse_a_dotenv_registry(self) -> None:
+        if self.named_by_dotenv:
+            raise RegistryNamedByDotenv(DOTENV_REGISTRY_REFUSAL)
+
     def _read(self, path: Path, key: str) -> dict[str, Any]:
+        self._refuse_a_dotenv_registry()
         if not path.exists():
             return {}
         try:
@@ -954,6 +979,7 @@ class Registry:
         return section
 
     def _write(self, path: Path, key: str, section: Mapping[str, dict[str, Any]]) -> None:
+        self._refuse_a_dotenv_registry()
         payload = {"version": VERSION, key: {k: section[k] for k in sorted(section)}}
         # robots.json holds robot tokens, and teams.json holds none
         write_json(path, payload, private=key == "robots")

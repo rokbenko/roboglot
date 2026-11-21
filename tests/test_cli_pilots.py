@@ -174,6 +174,23 @@ def test_a_team_writes_no_key_into_its_summary(
     assert "sk-never-in-a-run-directory" not in json.dumps(summary)
 
 
+def test_a_team_writes_no_extra_body_credential_into_its_summary(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The team's root summary takes the command from the same redactor a solo run's record
+    does, and an `authorization` key in `--extra-body` was written there as typed. Nothing of
+    the secret reaches the summary, and the key it sat under shows it was hidden."""
+    body = '{"authorization": "Bearer sk-never-in-a-team-summary", "provider": {"sort": "price"}}'
+    argv = ["team-hello", f"--extra-body={body}"]
+    monkeypatch.setattr(sys, "argv", ["roboglot", "run", *argv, *_run_args(tmp_path)])
+    result = runner.invoke(app, ["run", *argv, *_run_args(tmp_path)])
+    assert result.exit_code == 0, result.output
+    summary = _summary(tmp_path)
+    assert "sk-never-in-a-team-summary" not in json.dumps(summary)
+    hidden = '{"authorization": "***", "provider": {"sort": "price"}}'
+    assert summary["command"][3] == f"--extra-body={hidden}", summary["command"]
+
+
 # ── refusals ────────────────────────────────────────────────────────────────────────────
 
 

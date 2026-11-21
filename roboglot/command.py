@@ -16,6 +16,7 @@ rotated.
 
 from __future__ import annotations
 
+import json
 import shlex
 import sys
 from collections.abc import Mapping, Sequence
@@ -74,6 +75,11 @@ SECRET_QUERY_KEYS = frozenset(
 SECRET_BODY_KEYS = SECRET_QUERY_KEYS
 """The same names, for `--extra-body`, which is a JSON object a vendor asked for and is
 therefore exactly where an `authorization` header ends up."""
+
+BODY_FLAGS = ("--extra-body",)
+"""Flags that take a JSON object for the vendor's request. Its credential-named keys are
+hidden in the command line as `run_start`'s own `extra_body` hides them (`redacted_body`), so
+one record never shows a key as `***` in one field and in full in the next."""
 
 HIDDEN = "***"
 
@@ -154,6 +160,29 @@ def redacted_body(body: Any) -> Any:
     return body
 
 
+def redacted_body_text(value: str) -> str:
+    """An `--extra-body` value as the command line keeps it: the object with the keys
+    `redacted_body` hides written as `***`, or the value as it was typed when it holds none.
+
+    A value that is not one JSON object is hidden whole. Nothing can find a key in text that
+    does not parse, a body cut short by a shell or a `.env` is what a pasted header looks
+    like, and Roboglot sends no body but an object (`parse_extra_body` refuses the rest before
+    any request), so a reader loses nothing a run used. A blank one is left as it was, since
+    there is nothing to hide and the record should show the mistake as it was made. A body
+    nested deeper than the parser or the walk will go is hidden whole too, rather than failing
+    the record it is written into."""
+    if not value.strip():
+        return value
+    try:
+        parsed = json.loads(value)
+        if not isinstance(parsed, dict):
+            return HIDDEN
+        cleaned = redacted_body(parsed)
+        return value if cleaned == parsed else json.dumps(cleaned)
+    except (ValueError, RecursionError):
+        return HIDDEN
+
+
 def redacted_argv(argv: Sequence[str]) -> list[str]:
     """The arguments as they were typed, with any secret replaced.
 
@@ -172,19 +201,26 @@ def redacted_argv(argv: Sequence[str]) -> list[str]:
     out: list[str] = []
     hide_next = False
     clean_next = False
+    body_next = False
     for arg in argv:
         flag, sep, value = arg.partition("=")
         secret = flag in SECRET_FLAGS
         url = flag in URL_FLAGS
-        if hide_next and not secret and not url:
+        body = flag in BODY_FLAGS
+        named = secret or url or body
+        if hide_next and not named:
             out.append(HIDDEN)
             hide_next = False
             continue
-        if clean_next and not secret and not url:
+        if clean_next and not named:
             out.append(redacted_url(arg))
             clean_next = False
             continue
-        hide_next = clean_next = False
+        if body_next and not named:
+            out.append(redacted_body_text(arg))
+            body_next = False
+            continue
+        hide_next = clean_next = body_next = False
         if secret:
             out.append(f"{flag}={HIDDEN}" if sep and value else arg)
             hide_next = not sep
@@ -192,6 +228,10 @@ def redacted_argv(argv: Sequence[str]) -> list[str]:
         if url:
             out.append(f"{flag}={redacted_url(value)}" if sep and value else arg)
             clean_next = not sep
+            continue
+        if body:
+            out.append(f"{flag}={redacted_body_text(value)}" if sep and value else arg)
+            body_next = not sep
             continue
         out.append(arg)
     return out

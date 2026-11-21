@@ -25,6 +25,7 @@ from collections import deque
 from collections.abc import Callable, Coroutine, Sequence
 from typing import TYPE_CHECKING, Any
 
+from roboglot.command import redacted_url
 from roboglot.space.grid import FREE, OCCUPIED, UNKNOWN, OccupancyGrid
 from roboglot.space.pose import Fix, FrameRef, Pose2D, wrap_angle
 from roboglot.space.source import SpatialError, SpatialSourceBase
@@ -221,7 +222,7 @@ class _Link:
             else:
                 reader, writer = await asyncio.open_connection(host, port, limit=READER_LIMIT)
         except OSError as e:
-            raise MapdAbsent(f"nothing answers at {self.address}: {e}") from e
+            raise MapdAbsent(f"nothing answers at {redacted_url(self.address)}: {e}") from e
         self._reader, self._writer = reader, writer
         self._pump = asyncio.create_task(self._read_loop(), name="roboglot-mapd-link")
 
@@ -357,22 +358,25 @@ class MapdClient:
             except TransportError as e:
                 if e.code in (up.ERR_METHOD_NOT_FOUND, up.ERR_INVALID_PARAMS):
                     raise MapdRefused(
-                        f"what answers at {self.address} does not take {mapd.MAPD_STREAM.name} "
+                        f"what answers at {redacted_url(self.address)} does not take "
+                        f"{mapd.MAPD_STREAM.name} "
                         f"({e}): Roboglot read mapd's map.* as API v{mapd.API_VERSION}"
                     ) from None
                 if e.code is not None:
                     raise MapdRefused(
-                        f"what answers at {self.address} refused {mapd.MAPD_STREAM.name}: {e}"
+                        f"what answers at {redacted_url(self.address)} refused "
+                        f"{mapd.MAPD_STREAM.name}: {e}"
                     ) from None
                 if stream.lost is None:
                     raise MapdSilent(
-                        f"{self.address} took the connection and answered nothing in "
+                        f"{redacted_url(self.address)} took the connection and answered nothing in "
                         f"{STALE_S:g} s: {e}"
                     ) from None
-                raise MapdAbsent(f"{self.address} hung up: {stream.lost}") from None
+                raise MapdAbsent(f"{redacted_url(self.address)} hung up: {stream.lost}") from None
             if not isinstance(status, dict):
                 raise MapdRefused(
-                    f"what answers at {self.address} answered {mapd.MAPD_STREAM.name} with "
+                    f"what answers at {redacted_url(self.address)} answered "
+                    f"{mapd.MAPD_STREAM.name} with "
                     f"{type(status).__name__}, not mapd's status"
                 )
             if isinstance(state := status.get("state"), dict):
@@ -383,7 +387,8 @@ class MapdClient:
                     await asyncio.wait_for(first.wait(), STALE_S)
                 except TimeoutError:
                     raise MapdSilent(
-                        f"mapd at {self.address} answered and sent no {mapd.MAPD_STATE.name} in "
+                        f"mapd at {redacted_url(self.address)} answered and sent no "
+                        f"{mapd.MAPD_STATE.name} in "
                         f"{STALE_S:g} s"
                     ) from None
             asking = _Link(
@@ -400,7 +405,7 @@ class MapdClient:
             # a link that ended while the other opened would be heard by nobody
             await stream.close()
             await asking.close()
-            raise MapdAbsent(f"{self.address} hung up as it was reached: {why}")
+            raise MapdAbsent(f"{redacted_url(self.address)} hung up as it was reached: {why}")
         self._stream, self._asking, self.status = stream, asking, status
         return status
 
@@ -500,7 +505,7 @@ class MapdSource(SpatialSourceBase):
         status = await self.client.connect()
         if why := status.get("unavailable"):
             await self.client.close()
-            raise MapdUnavailable(f"mapd at {self.address} is not mapping: {why}")
+            raise MapdUnavailable(f"mapd at {redacted_url(self.address)} is not mapping: {why}")
         generation = self._generation
         try:
             result = await self.client.request(mapd.MAPD_GRID.name)
@@ -512,7 +517,8 @@ class MapdSource(SpatialSourceBase):
         except ValueError as e:
             await self.client.close()
             raise MapdRefused(
-                f"mapd at {self.address} answered {mapd.MAPD_GRID.name} as Roboglot did not read "
+                f"mapd at {redacted_url(self.address)} answered {mapd.MAPD_GRID.name} as "
+                "Roboglot did not read "
                 f"it: {e}"
             ) from None
         self._learn(grid.keyframes, generation)
@@ -831,7 +837,10 @@ class MapdSource(SpatialSourceBase):
         return (math.radians(up.TOF_FOV_DEG), mapd.TOF_MAX_M)
 
     def describe(self) -> str:
-        return f"mapd, the robot's own map, at {self.address} (UNVERIFIED: read at {mapd.BRANCH})"
+        return (
+            f"mapd, the robot's own map, at {redacted_url(self.address)} "
+            f"(UNVERIFIED: read at {mapd.BRANCH})"
+        )
 
     def summary(self) -> dict[str, Any]:
         """What doctor and the state say of it."""

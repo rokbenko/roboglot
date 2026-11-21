@@ -4603,6 +4603,16 @@ def test_several_camera_urls_each_name_their_own_camera_and_no_name_repeats() ->
         parse_camera_urls(("opencv://1?name=top", "opencv://1?name=side"))
 
 
+def test_a_refused_camera_url_is_quoted_without_its_password() -> None:
+    """An IP camera's url carries its password, and the arm takes a USB webcam alone, so the
+    one somebody types is refused by its scheme, and the refusal quoted it whole. It is quoted
+    as the run's record has it."""
+    with pytest.raises(AdapterError) as refused:
+        parse_camera_urls(("rtsp://admin:hunter2-cam@192.168.1.20/stream1",))
+    said = str(refused.value)
+    assert "hunter2-cam" not in said and "rtsp://admin:***@192.168.1.20/stream1" in said, said
+
+
 async def test_two_cameras_open_in_order_and_every_frame_carries_its_own_name() -> None:
     arm = FakeArm(camera=False)
     top, side = FakeCamera(), FakeCamera()

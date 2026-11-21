@@ -101,6 +101,15 @@ def test_an_address_roboglot_cannot_read_is_refused(address: str, said: str) -> 
         parse_address(address, UR)
 
 
+def test_an_address_refused_for_its_scheme_is_quoted_without_its_password() -> None:
+    """A bridge behind a password is reached with it in the address, and the refusal of a
+    mistyped scheme quoted the address whole. It is quoted as the run's record has it."""
+    with pytest.raises(TransportError) as refused:
+        parse_address("http://rok:s3cret-bridge@cell:9090", UR)
+    said = str(refused.value)
+    assert "s3cret-bridge" not in said and "http://rok:***@cell:9090" in said, said
+
+
 # ── connect: each check a refusal that says what it found ────────────────────────────────────
 
 
