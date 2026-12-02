@@ -125,6 +125,28 @@ async def test_a_named_address_nothing_answers_at_leaves_odometry_and_says_so(
         await t.close()
 
 
+async def test_a_map_address_with_a_password_is_quoted_without_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`--map-address` is a URL flag like `--address`, and the link's refusal when nothing
+    answers and the map's own line quoted it whole, password and all. Both quote it as the run's
+    record has it. No connection is made: the open is refused."""
+    from roboglot_microduck.transports.mapd import MapdAbsent, _Link
+
+    async def refused(*_args: Any, **_kwargs: Any) -> Any:
+        raise ConnectionRefusedError("refused")
+
+    monkeypatch.setattr(asyncio, "open_connection", refused)
+    address = "tcp://rok:s3cret-map@127.0.0.1:1"
+    link = _Link(address, timeout_s=1.0, on_note=lambda _note: None, on_lost=lambda _why: None)
+    with pytest.raises(MapdAbsent) as absent:
+        await link.open()
+    said = str(absent.value)
+    assert "s3cret-map" not in said and "tcp://***@127.0.0.1:1" in said, said
+    described = MapdSource(address, track=None, request_timeout_s=1.0).describe()
+    assert "s3cret-map" not in described and "***@127.0.0.1" in described, described
+
+
 async def test_something_that_does_not_take_mapds_stream_leaves_odometry_and_names_both_apis(
     robotd: FakeRobotd, mapd: FakeMapd
 ) -> None:

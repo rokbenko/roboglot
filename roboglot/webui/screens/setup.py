@@ -17,7 +17,14 @@ from roboglot import dotenv_names
 from roboglot.command import command_text
 from roboglot.ui import printable_lines
 from roboglot.webui import catalog, jobs, launch, widgets
-from roboglot.webui.options import DECISION_OPTIONS, LLM_OPTIONS, SECRET_ENV, argv_for, by_panel
+from roboglot.webui.options import (
+    DECISION_OPTIONS,
+    LLM_OPTIONS,
+    SECRET_ENV,
+    argv_for,
+    by_panel,
+    environment_for,
+)
 from roboglot.webui.state import FIRST_ROBOT, setup
 
 CURATED = frozenset(
@@ -398,3 +405,9 @@ def _same_as() -> None:
     st.code(command_text(argv_for("run", goal)), language="bash", wrap_lines=True)
     st.caption("A chat")
     st.code(command_text(argv_for("drive", values)), language="bash", wrap_lines=True)
+    for env in environment_for("run", goal):
+        # what goes by the environment is named, never shown: the extra body holds a header
+        st.caption(
+            f"With {env} set to the extra body above: the page hands it to a run through its "
+            "environment, never on its command line."
+        )

@@ -577,6 +577,14 @@ def test_why_no_frame_is_what_a_verb_that_got_none_says(camera: WebRtcCamera) ->
     assert transport.camera_error == "the robot ended the session"
 
 
+def test_why_no_frame_quotes_no_password_from_the_cameras_address() -> None:
+    """A camera reached with a password in its `webrtc://` address had it quoted in full by the
+    line a verb that got no frame repeats. It is quoted as the run's record has it."""
+    camera = WebRtcCamera("webrtc://rok:s3cret-cam@duck.local:8443")
+    said = camera.why_no_frame() or ""
+    assert "s3cret-cam" not in said and "webrtc://***@duck.local:8443" in said, said
+
+
 def test_health_says_what_is_wrong_before_a_frame_arrives(camera: WebRtcCamera) -> None:
     health = camera.health()
     assert health["configured"] is True and health["ok"] is False and health["frames"] == 0

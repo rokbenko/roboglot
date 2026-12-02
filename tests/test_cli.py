@@ -1673,9 +1673,14 @@ def test_env_is_also_read_from_the_cwd(tmp_path: Path, monkeypatch: pytest.Monke
     monkeypatch.chdir(work)
     monkeypatch.delenv("ROBOGLOT_REGISTRY_DIR")  # the suite points it at a throwaway directory
 
+    # A registry a `.env` names is refused (`registry.RegistryNamedByDotenv`), so the refusal is
+    # the sign that the `.env` in the working directory was read.
     listed = runner.invoke(app, ["robot", "list"])
-    assert listed.exit_code == 0, listed.output
-    assert "dotenv-duck" in listed.output, "the .env in the working directory was not read"
+    assert listed.exit_code == 1, listed.output
+    assert "ROBOGLOT_REGISTRY_DIR comes from a .env file here" in " ".join(listed.output.split()), (
+        "the .env in the working directory was not read"
+    )
+    assert "dotenv-duck" not in listed.output
 
     monkeypatch.setenv("ROBOGLOT_REGISTRY_DIR", str(in_the_environment))
     again = runner.invoke(app, ["robot", "list"])
@@ -4450,6 +4455,76 @@ def test_a_secret_on_the_command_line_is_hidden_everywhere_it_is_written_down(
         assert "abc" not in carrier, where
     assert "--api-key" in text and "--token=***" in text, "the flag shows; the value does not"
     assert _events(tmp_path)[0]["command"][-3:] == ["--api-key", "***", "--token=***"]
+
+
+@pytest.mark.parametrize("spelling", ["separate", "equals"])
+def test_a_credential_in_the_extra_body_is_hidden_everywhere_the_command_is_written_down(
+    spelling: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`--extra-body` carries whatever field a vendor asked for, an `authorization` header the
+    canonical one, and the command was written as typed at the top of the saved terminal, in
+    `run_start` and in the summary, while `run_start`'s own `extra_body` showed the same key as
+    `***`. Every file the run and its memory wrote, and the screen, are searched for the bare
+    secret, and the rest of the object is still there for a reader."""
+    secret = "sk-live-in-the-extra-body"
+    body = '{"authorization": "Bearer ' + secret + '", "provider": {"sort": "price"}}'
+    flags = ["--extra-body", body] if spelling == "separate" else [f"--extra-body={body}"]
+    monkeypatch.setenv("ROBOGLOT_LOG", "")  # the narration on, as a person runs it
+    result = _typed_run(tmp_path, monkeypatch, *flags)
+    assert result.exit_code == 0, result.output
+    assert secret not in result.output
+    memory = Path(os.environ["ROBOGLOT_MEMORY_DIR"])
+    holding = [
+        path
+        for root in (tmp_path / "runs", memory)
+        for path in root.rglob("*")
+        if path.is_file() and secret in path.read_text(encoding="utf-8", errors="replace")
+    ]
+    assert not holding, holding
+    command = _events(tmp_path)[0]["command"]
+    assert '"provider": {"sort": "price"}' in command[-1], command
+    assert '"authorization": "***"' in _terminal(tmp_path).splitlines()[0]
+
+
+def test_an_address_typed_with_no_scheme_writes_no_password_into_the_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`--address rok:pw@duck.local:9870`, a URL flag typed without its scheme, was no URL to
+    the redaction, which wrote it down as typed into `summary.json`, `terminal.txt` and
+    `run_start`. Every file the run wrote is searched for the bare password."""
+    secret = "s3cret-typed-with-no-scheme"
+    result = _typed_run(
+        tmp_path, monkeypatch, "--no-memory", "--address", f"rok:{secret}@duck.local:9870"
+    )
+    assert result.exit_code == 0, result.output
+    holding = [
+        path
+        for path in (tmp_path / "runs").rglob("*")
+        if path.is_file() and secret in path.read_text(encoding="utf-8", errors="replace")
+    ]
+    assert not holding, holding
+    assert _events(tmp_path)[0]["command"][-1] == "***@duck.local:9870"
+
+
+@pytest.mark.parametrize("password", ["s3cretA#s3cretB", "P@s3cret#s3cretB"])
+def test_a_camera_password_with_a_hash_in_it_is_in_no_file_of_the_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, password: str
+) -> None:
+    """An IP camera's password with an unencoded `#` is a fragment to the parser, which saw no
+    userinfo in `http://admin:pa#ss@cam/...` and left it whole in `summary.json`, `terminal.txt`
+    and `run_start`, and one with an `@` before its `#` as well is read up to that `@` and no
+    further. The run still goes ahead on the mock; every file it wrote is searched for either
+    half of the password."""
+    typed = f"http://admin:{password}@cam.local/snapshot.jpg"
+    result = _typed_run(tmp_path, monkeypatch, "--no-memory", "--camera-url", typed)
+    assert result.exit_code == 0, result.output
+    holding = [
+        path
+        for path in (tmp_path / "runs").rglob("*")
+        if path.is_file() and "s3cret" in path.read_text(encoding="utf-8", errors="replace")
+    ]
+    assert not holding, holding
+    assert _events(tmp_path)[0]["command"][-1] == "http://***@cam.local/snapshot.jpg"
 
 
 def test_the_record_says_what_was_asked_for_and_which_roboglot_ran_it(

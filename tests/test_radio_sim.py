@@ -27,6 +27,7 @@ from roboglot.passport.beacon import (
 from roboglot.passport.link import Media
 from roboglot.radio import Pipe, Sighting, open_radio, sim
 from roboglot.radio.links import LinkInbox, LinkTable
+from roboglot.radio.proximity import ProximityEvent, ProximityPolicy, Tracker
 from roboglot.radio.sim import (
     OP_WRITE_ACK,
     OP_WRITE_REQ,
@@ -184,6 +185,64 @@ async def test_two_radios_hear_each_other_at_the_strength_their_distance_gives(
         await a.stop()
         await b.stop()
     assert list((tmp_path / "radios").glob("*.json")) == []
+
+
+#: How long the flood test waits for what it asserts: generous, so a slow machine passes too,
+#: since the sim radio reads every radio's file on the air on each tick, and a loaded machine
+#: takes many seconds over a few hundred of them; what comes stops the wait at once.
+FLOOD_WITHIN_S = 120.0
+
+
+async def test_a_robot_heard_after_a_table_full_of_made_up_ids_near_is_tracked_and_comes_near(
+    tmp_path: FilePath,
+) -> None:
+    """A radio loud enough to read as near filled the table of robots heard with made-up
+    beacon ids, and a real robot heard after that was not tracked at all until they went. On
+    the sim air here, as many made-up ids as the table holds stand half a metre away until
+    every one is near, and are then gone from the air; a real robot then starts beside them.
+    It must be tracked, in the place of one of them, and come near. The tracker is never
+    ticked, so the made-up ids stay near however long the machine takes."""
+    listener = Robot(tmp_path, "0,0@0")
+    tracker = Tracker(ProximityPolicy())
+    flood = {f"flood-{i:03d}": new_beacon_id() for i in range(tracker.max_peers)}
+    events: list[ProximityEvent] = []
+    fed = 0
+
+    def take() -> None:
+        nonlocal fed
+        for sighting in listener.heard[fed:]:
+            events.extend(tracker.observe(sighting))
+        fed = len(listener.heard)
+
+    # written once, and dated to stay fresh on the air for as long as the test may wait, as a
+    # flood that keeps writing them would
+    for token, beacon in flood.items():
+        ad = advertising_data(ble_service_data(beacon, lan=False, link=True)).hex()
+        radio_file(tmp_path, token, ad=ad, x=0.5, at=time.time() + 2 * FLOOD_WITHIN_S)
+    await listener.start()
+    real: Robot | None = None
+    try:
+        await until_async(
+            lambda: (take(), all(tracker.is_near(b) for b in flood.values()))[1],
+            FLOOD_WITHIN_S,
+            what="every made-up id near",
+        )
+        for token in flood:
+            (tmp_path / "radios" / f"{token}.json").unlink()
+        assert len(tracker.peers(0.0)) == tracker.max_peers
+        real = Robot(tmp_path, "0.5,0@0")
+        await real.start()
+        beacon = real.beacon
+        await until_async(
+            lambda: (take(), tracker.is_near(beacon))[1], FLOOD_WITHIN_S, what="the real one near"
+        )
+    finally:
+        if real is not None:
+            await real.stop()
+        await listener.stop()
+    assert len(tracker.peers(0.0)) == tracker.max_peers
+    forgotten = [e for e in events if e.kind == "far" and e.reason.startswith("forgotten:")]
+    assert forgotten and all(e.beacon_id in flood.values() for e in forgotten), forgotten
 
 
 async def test_a_request_crosses_a_sim_link_and_comes_back(tmp_path: FilePath) -> None:

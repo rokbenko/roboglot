@@ -1067,6 +1067,35 @@ def test_a_registry_a_dotenv_names_is_not_one_hf_name_reads(
     assert len(hf.requests) == before and not _no_request_reaches_hugging_face
 
 
+@pytest.mark.parametrize(
+    "argv",
+    [[*UP, "--yes"], ["policy", "endpoint", "list"], ["policy", "endpoint", "pause", "arm"]],
+    ids=["up", "list", "pause"],
+)
+def test_no_endpoint_command_reads_or_writes_a_registry_a_dotenv_names(
+    argv: list[str],
+    hf: FakeAPI,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    _no_request_reaches_hugging_face: list[str],
+) -> None:
+    """`endpoint up` in a cloned project whose `.env` names a registry kept the new endpoint's
+    record, its token with it, in the project's folder, and the other endpoint commands acted
+    on the records there. Each refuses that registry in the words `hf:NAME` is refused in,
+    before anything is asked of Hugging Face, and writes nothing into it."""
+    planted = tmp_path / "planted"
+    _cloned_project(tmp_path, monkeypatch, f"ROBOGLOT_REGISTRY_DIR={planted.as_posix()}\n")
+    monkeypatch.delenv("ROBOGLOT_REGISTRY_DIR")
+    before = len(hf.requests)
+    result = _cli(*argv)
+    said = one_line(result.output)
+    assert result.exit_code == 1, said
+    assert "ROBOGLOT_REGISTRY_DIR comes from a .env file here" in said, said
+    assert "export it in the shell, or pass --registry-dir" in said, said
+    assert len(hf.requests) == before and not _no_request_reaches_hugging_face
+    assert not (planted / "endpoints.json").exists()
+
+
 @pytest.mark.parametrize("named", ["by the shell", "by --registry-dir", "not by the .env"])
 def test_hf_name_reads_a_registry_the_shell_or_the_flag_names(
     hf: FakeAPI, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, named: str

@@ -553,6 +553,55 @@ def test_parse_address() -> None:
         parse_address("http://duck.local:9871")
 
 
+@pytest.mark.parametrize(
+    "typed", ["tcp://rok:s3cret-duck@duck.local:nine", "http://rok:s3cret-duck@duck.local:9871"]
+)
+def test_an_address_refused_is_quoted_without_its_password(typed: str) -> None:
+    """A bridge reached with a password in `--address` had it quoted whole by both refusals.
+    Each quotes the address as the run's record has it (`redacted_url`)."""
+    with pytest.raises(TransportError) as refused:
+        parse_address(typed)
+    said = str(refused.value)
+    assert "s3cret-duck" not in said and "***@duck.local" in said, said
+
+
+async def test_a_failed_connect_quotes_no_password(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`tcp://user:pw@duck:9871` reads as a host with the password in it, and the connect that
+    fails quoted the address whole. No connection is made: the open is refused."""
+
+    async def refused(*_args: Any, **_kwargs: Any) -> Any:
+        raise ConnectionRefusedError("refused")
+
+    monkeypatch.setattr(asyncio, "open_connection", refused)
+    with pytest.raises(TransportError) as failed:
+        await OpenDuckBridge("tcp://rok:s3cret-duck@127.0.0.1:1").connect()
+    said = str(failed.value)
+    assert "s3cret-duck" not in said and "tcp://***@127.0.0.1:1" in said, said
+
+
+@pytest.mark.parametrize(
+    "typed", ["rok:s3cret-duck@duck.local:nine", "rok:s3cret-duck@duck.local:9871"]
+)
+async def test_an_address_with_no_scheme_is_quoted_without_its_password(
+    typed: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The bridge takes an address with no `tcp://` as the same address with one, so
+    `rok:pw@duck:9871` reads as the host `rok:pw@duck`, and the redaction left a value with no
+    scheme as it was typed: the bad port's refusal and the failed connect quoted the password."""
+
+    async def refused(*_args: Any, **_kwargs: Any) -> Any:
+        raise ConnectionRefusedError("refused")
+
+    monkeypatch.setattr(asyncio, "open_connection", refused)
+    with pytest.raises(TransportError) as failed:
+        if typed.endswith("nine"):
+            parse_address(typed)
+        else:
+            await OpenDuckBridge(typed).connect()
+    said = str(failed.value)
+    assert "s3cret-duck" not in said and "***@duck.local" in said, said
+
+
 async def test_an_answer_over_asyncios_default_line_reaches_the_client(bridge: FakeBridge) -> None:
     """Over 64 KiB `readline` raised out of the pump, and every request after it, the
     heartbeat's and the stop's among them, waited out its timeout."""
