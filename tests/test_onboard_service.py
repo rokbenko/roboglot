@@ -2106,6 +2106,69 @@ def test_a_lan_hello_naming_a_beacon_comes_from_an_address_that_robots_record_na
         side.close()
 
 
+def test_a_flood_of_made_up_ids_never_pushes_a_robot_met_being_met_or_linked_out_of_the_table() -> (
+    None
+):
+    """A robot met over the LAN holds no link, so the service's table of robots heard did not
+    know it was met, and a flood of made-up ids near pushed it out of a full table: it went
+    far, and the planner parted from a robot it had met. Here three robots come near: one is
+    met over the LAN, one is being met, one holds a link; then they go quiet for less than the
+    stale time while as many made-up ids as the table holds are heard, loud, over and over.
+    None of the three may go far, leave the table, or be parted from."""
+    from types import SimpleNamespace
+
+    from roboglot.onboard.radio_side import RadioSide
+    from roboglot.radio import NoRadio, Sighting
+    from roboglot.radio.links import LinkChange
+    from roboglot.radio.proximity import ProximityPolicy
+
+    policy = ProximityPolicy()
+    now = [0.0]
+    side = RadioSide(
+        NoRadio(),
+        lan=None,
+        server_host="127.0.0.1",
+        record_host="",
+        policy=policy,
+        clock=lambda: now[0],
+        advertising=False,  # dials every robot near at once, so one is being met at once
+    )
+    met, meeting, linked = "1" * 16, "2" * 16, "3" * 16
+    events: list[Any] = []
+    side.on_proximity = events.append
+    loud = policy.near_dbm + policy.hysteresis_db
+    try:
+        t = 0.0
+        while t <= 2.0 + 1e-9:  # each comes near
+            for beacon in (met, meeting, linked):
+                side._sighting(Sighting(beacon, 0, loud, f"sim:{beacon[:2]}", t))
+            t = round(t + 0.2, 6)
+        now[0] = 2.0
+        session = SimpleNamespace(
+            runtime={"beacon": met}, route="http://10.0.0.7:8790", peer="did:key:z6MkMet"
+        )
+        side.on_session(session, True)  # met over the LAN: no link
+        assert meeting in [a.beacon_id for a in side.planner.due(2.0)]  # the met one waits
+        side._link_changed(LinkChange(True, "l1", linked, inbound=False))
+        flood = [f"{i:016x}" for i in range(16, 16 + side.tracker.max_peers)]
+        period, start = policy.near_hold_s / 2, 2.0 + policy.near_hold_s + policy.window_s
+        t = start
+        while t < start + 3 * policy.near_hold_s:  # far less than the stale time
+            for i, beacon in enumerate(flood):
+                at = t + i * period / len(flood)
+                side._sighting(Sighting(beacon, 0, loud, f"sim:f{i}", at))
+            t += period
+        assert t - 2.0 < policy.stale_s
+        gone = [(e.kind, e.beacon_id, e.reason) for e in events if e.kind == "far"]
+        assert not [g for g in gone if g[1] in (met, meeting, linked)], gone
+        in_table = {p.beacon_id for p in side.tracker.peers(t)}
+        assert {met, meeting, linked} <= in_table
+        states = {p.beacon_id: p.state for p in side.planner.peers()}
+        assert (states[met], states[meeting]) == ("met", "meeting"), states
+    finally:
+        side.close()
+
+
 def test_talk_goes_off_when_its_own_passport_stops_checking_out_and_on_when_it_does(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

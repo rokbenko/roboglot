@@ -134,3 +134,18 @@ def test_the_passports_rule_for_an_address_it_quotes_is_the_cores() -> None:
     differ = [(a, fetch._shown(a), redacted_url(a)) for a in ADDRESSES]
     assert all(mine == core for _a, mine, core in differ), differ
     assert "t0k" not in fetch._shown("https://duck.example/p.json?token=t0k&x=1")
+
+
+def test_no_message_of_the_fetch_formats_the_url_as_it_was_typed() -> None:
+    """A passport behind a password is fetched with it in the url, so a message names the url by
+    `_shown` and never by itself. Read off the source: the messages are many, and three about the
+    fetch's deadline, written on another branch, quoted it whole when the two were joined."""
+    tree = ast.parse((PACKAGE / "fetch.py").read_text(encoding="utf-8"))
+    raw = [
+        node.lineno
+        for node in ast.walk(tree)
+        if isinstance(node, ast.FormattedValue)
+        and isinstance(node.value, ast.Name)
+        and node.value.id == "url"
+    ]
+    assert raw == [], f"fetch.py formats the url itself on lines {raw}"
