@@ -336,6 +336,15 @@ journal say `the radio did not answer within 20 s`, and the radio is tried again
 came up down is. Nothing else waits on a radio's start: the service's looks, its stop and the
 answers to `sign`, `pin` and `forget` go on while it starts, and a stop cuts it short.
 
+A Bluetooth radio that came up in part is `degraded`, and `status` names the part that would
+not come up: the GATT service, the advert or scanning. Its watchdog tries each failed part again
+on the waits it tries a radio that is down with, 15 seconds at first and a minute after a while,
+and leaves the parts that run alone. The journal says when one comes back, as in `radio bluez:
+scanning came back, tried again after:` and what had failed, and once every part is back the
+radio is `ready`. A bring-up that BlueZ holds for longer than 60 seconds, as a bluetoothd that
+is running and has stopped answering does, is ended: the radio is `off`, `status` says `BlueZ
+did not answer within 60 s`, and the watchdog tries it again.
+
 Three things turn its talk off until they are fixed, and `status` names each: no valid
 `passport.jws`, its own passport expired, and a clock earlier than the passport's `issued`, which a
 board with no battery for its clock and no network to set it from can reach after a reboot. The fix
