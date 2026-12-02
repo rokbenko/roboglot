@@ -119,11 +119,11 @@ def no_host(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, int]]:
     """Every connect refused, as a host that is down refuses one, and each asked remembered."""
     asked: list[tuple[str, int]] = []
 
-    def refuse(address: tuple[str, int], *_args: object, **_kwargs: object) -> socket.socket:
-        asked.append(address)
+    def refuse(host: str, port: int, *_args: object) -> socket.socket:
+        asked.append((host, port))
         raise ConnectionRefusedError(10061, "No connection could be made")
 
-    monkeypatch.setattr(fetch.socket, "create_connection", refuse)
+    monkeypatch.setattr(fetch, "_connect", refuse)
     return asked
 
 
