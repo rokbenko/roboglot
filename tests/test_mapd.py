@@ -38,7 +38,15 @@ from roboglot_microduck.transports.mapd import (
 )
 from tests.fake_mapd import FakeMapd
 from tests.fake_robotd import FakeRobotd
-from tests.support import WORDY_REASON, SteppedLoop, UnreadWriter, until_async, unused_port
+from tests.support import (
+    WORDY_REASON,
+    SteppedLoop,
+    UnreadWriter,
+    let_go,
+    stuck_link,
+    until_async,
+    unused_port,
+)
 
 
 @pytest.fixture
@@ -247,9 +255,11 @@ def test_a_question_to_a_mapd_that_stops_reading_ends_by_its_deadline() -> None:
     """A question to mapd waited for its line to drain before its deadline began, so a mapd, or
     a tunnel to it, that stopped reading with the socket open held the question for good: the
     map a walk plans on and the first stops a frame is known by never came, and nothing said
-    why. The write, the drain and the answer are one deadline now, the link's own. The drain is
-    held open by a writer that never takes the line, and the loop's clock is the test's, so
-    nothing here waits on the machine's speed."""
+    why. The write, the drain and the answer are one deadline now, the link's own, and at that
+    deadline the link is given up, what was queued on it dropped, so no question it refused
+    reaches mapd later, and the source tries mapd again. The drain is held open by a writer that
+    never takes the line, and the loop's clock is the test's, so nothing here waits on the
+    machine's speed."""
     with asyncio.Runner(loop_factory=SteppedLoop) as runner:
         runner.run(_asked_of_a_mapd_that_stops_reading())
 
@@ -258,9 +268,8 @@ async def _asked_of_a_mapd_that_stops_reading() -> None:
     loop = asyncio.get_running_loop()
     assert isinstance(loop, SteppedLoop)
     bound = 1.0  # the link's own deadline, whichever it is given
-    link = _Link(
-        "tcp://127.0.0.1:1", timeout_s=bound, on_note=lambda _m: None, on_lost=lambda _w: None
-    )
+    lost: list[str] = []
+    link = _Link("tcp://127.0.0.1:1", timeout_s=bound, on_note=lambda _m: None, on_lost=lost.append)
     unread = UnreadWriter()
     link._writer = unread  # type: ignore[assignment]
     asking = asyncio.ensure_future(link.request(mapd_api.MAPD_GRID.name))
@@ -273,7 +282,42 @@ async def _asked_of_a_mapd_that_stops_reading() -> None:
     assert asking.done(), "the question still waits on its drain, past its deadline"
     said = asking.exception()
     assert isinstance(said, TransportError) and f"within {bound:g} s" in str(said), said
-    assert len(unread.written) == 1 and not link._pending and link.lost is None
+    assert len(unread.written) == 1 and not link._pending
+    assert unread.aborted and link.lost is not None and lost == [link.lost], "not given up"
+
+
+def test_a_mapd_links_close_on_a_link_that_stopped_reading_ends() -> None:
+    """mapd's link closed as robotd's did, waiting on `wait_closed()` with no deadline, which
+    asyncio ends only once what is queued has gone, and the transport's own close waits on it.
+    It waits as long as a question may take now, and past it drops the link and what was queued."""
+    with asyncio.Runner(loop_factory=SteppedLoop) as runner:
+        runner.run(_mapd_closed_on_a_stuck_link())
+
+
+async def _mapd_closed_on_a_stuck_link() -> None:
+    loop = asyncio.get_running_loop()
+    assert isinstance(loop, SteppedLoop)
+    bound = JsonRpcUnixTransport("tcp://127.0.0.1:1").request_timeout_s  # what MapdSource passes
+    link = _Link(
+        "tcp://127.0.0.1:1", timeout_s=bound, on_note=lambda _m: None, on_lost=lambda _w: None
+    )
+    reader, writer, far = await stuck_link()
+    link._reader, link._writer = reader, writer
+    link._pump = asyncio.create_task(link._read_loop())
+    try:
+        closing = asyncio.ensure_future(link.close())
+        await loop.turns()
+        loop.now += bound / 2
+        await loop.turns()
+        assert not closing.done(), "a close gave up before its time"
+        loop.now += bound / 2
+        await loop.turns()
+        assert closing.done(), (
+            f"mapd's close still waits on wait_closed() for "
+            f"{writer.transport.get_write_buffer_size()} bytes nobody reads"
+        )
+    finally:
+        await let_go(writer, far)
 
 
 async def test_mapd_gone_mid_walk_ends_the_walk_lost_and_never_walks_on_by_odometry(

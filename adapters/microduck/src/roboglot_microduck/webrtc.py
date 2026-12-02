@@ -559,11 +559,16 @@ class WebRtcCamera:
 
     def _video_refused(self, error: Any) -> None:
         """`mediad` answered the question with an error, which it does when it has no video to
-        describe. A push that already said how to turn the frames still stands."""
+        describe. A push that already said how to turn the frames still stands. Its words go on
+        as robotd's do (`peer_words`), since they become `camera_error`, which a verb quotes."""
+        # imported here: the transport imports this module
+        from roboglot_microduck.transports.jsonrpc_unix import peer_words
+
         if self.rotate is not None:
             return
         said = error.get("message") if isinstance(error, dict) else None
-        self.error = f"mediad would not say what its video is: {said or error!r}"
+        shown = peer_words(said) if said else peer_words(repr(error))
+        self.error = f"mediad would not say what its video is: {shown}"
         self._settled.set()
 
 

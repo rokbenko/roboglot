@@ -249,6 +249,7 @@ class _Link:
         msg: dict[str, Any] = {"jsonrpc": "2.0", "id": req_id, "method": method}
         if params is not None:
             msg["params"] = params
+        taken = False
         try:
             # One deadline for the write, the drain and the answer. The drain came first and
             # outside it, and asyncio's drain waits with no deadline while the send buffer is
@@ -257,8 +258,17 @@ class _Link:
             async with asyncio.timeout(self.timeout_s):
                 self._writer.write(json.dumps(msg, separators=(",", ":")).encode() + b"\n")
                 await self._writer.drain()
+                taken = True
                 return await future
         except TimeoutError:
+            if not taken:
+                # given up, so the question it refuses never reaches mapd later, and the source
+                # tries mapd again (`on_lost`)
+                self._writer.transport.abort()
+                self._lose(
+                    f"the link took nothing within {self.timeout_s:g} s, so Roboglot dropped it "
+                    "and what was queued on it"
+                )
             raise TransportError(
                 f"mapd gave no answer to {method} within {self.timeout_s:g} s"
             ) from None
@@ -267,6 +277,10 @@ class _Link:
             raise TransportError(f"the link to mapd failed: {e}") from e
         finally:
             self._pending.pop(req_id, None)
+            if future.done() and not future.cancelled():
+                # read, so a failure `_lose` set on it while its line was draining, which this
+                # call has already said in its own words, is not logged again as unretrieved
+                future.exception()
 
     async def _read_loop(self) -> None:
         assert self._reader is not None
@@ -329,8 +343,16 @@ class _Link:
             self._pump = None
         if self._writer is not None:
             self._writer.close()
-            with contextlib.suppress(Exception):
-                await self._writer.wait_closed()
+            # asyncio closes a socket only once what is queued on it has gone, so on a mapd that
+            # stopped reading the close waited for good, and the transport's close behind it: a
+            # close waits as long as a question may, and drops the link past that
+            try:
+                async with asyncio.timeout(self.timeout_s):
+                    await self._writer.wait_closed()
+            except TimeoutError:
+                self._writer.transport.abort()
+            except Exception as e:  # the socket's own end, which a close has no use for
+                log.debug("the link to mapd closed with %r", e)
             self._writer = self._reader = None
 
 

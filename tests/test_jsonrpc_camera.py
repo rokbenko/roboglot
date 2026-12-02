@@ -33,7 +33,10 @@ from roboglot_microduck.transports.jsonrpc_unix import (
     fetch_still,
 )
 from tests.fake_robotd import MEMBERS, Member, on_its_own_loop
-from tests.support import WORDY_REASON
+from tests.support import WORDY_REASON, until_async
+
+URL = "http://127.0.0.1:9/still.jpg"
+"""Never dialled: the fetch is a stand-in's."""
 
 #: One small JPEG, the still every camera below sends.
 _STILL = io.BytesIO()
@@ -344,6 +347,76 @@ async def test_a_close_forgets_the_frame_so_a_reconnect_hands_out_none_from_befo
         await t.connect()
         try:
             assert await t.get_frame() is None, "a frame from before the close, after a reconnect"
+        finally:
+            await t.close()
+    finally:
+        await fake.stop()
+
+
+class _Camera:
+    """A stand-in camera for `fetch_still`: the small still, until it is down."""
+
+    def __init__(self) -> None:
+        self.down = False
+
+    def fetch(self, *_a: Any, **_k: Any) -> bytes:
+        if self.down:
+            raise ConnectionRefusedError("the camera is gone")
+        return STILL_JPEG
+
+
+async def test_a_reconnect_after_the_cameras_last_fetch_failed_waits_for_its_new_frame(
+    member: Member, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A robot that rebooted: its camera refused the connection at the last fetch before the
+    close, and serves again by the reconnect. The close forgot the frame and kept the failure,
+    so the reconnect's wait for a first frame ended at once on the old connection's error,
+    before the new snapshot loop had fetched anything, and the run had no camera verbs. A close
+    forgets the failure with the frame now, on either body."""
+    camera = _Camera()
+    monkeypatch.setattr(jsonrpc_unix, "fetch_still", camera.fetch)
+    fake = member.fake()
+    await fake.start()
+    try:
+        t = JsonRpcUnixTransport(fake.address, body=member.body, camera_url=URL)
+        await t.connect()
+        assert t.camera_working, "the first connect saw a frame"
+        camera.down = True
+        await until_async(lambda: t._frame_error is not None, what="the failed fetch")
+        await t.close()
+        camera.down = False
+        await t.connect()
+        try:
+            assert t.camera_working, (
+                f"a camera serving again reads as none after the reconnect: {t.camera_error!r}"
+            )
+        finally:
+            await t.close()
+    finally:
+        await fake.stop()
+
+
+async def test_a_frame_fetched_while_closed_is_not_the_reconnects_frame(
+    member: Member, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """After a reconnect `get_frame` hands out only a frame fetched on the new connection. A
+    `get_frame` made while closed fetches once and keeps what it got, and the connect after it
+    neither forgot that frame nor waited for its own, so a camera down by the reconnect read as
+    working and its old picture went out as the view. A connect starts its camera afresh now."""
+    camera = _Camera()
+    monkeypatch.setattr(jsonrpc_unix, "fetch_still", camera.fetch)
+    fake = member.fake()
+    await fake.start()
+    try:
+        t = JsonRpcUnixTransport(fake.address, body=member.body, camera_url=URL)
+        await t.connect()
+        await t.close()
+        assert await t.get_frame() is not None, "closed, a get_frame fetches once"
+        camera.down = True
+        await t.connect()
+        try:
+            assert not t.camera_working, "a camera that is down reads as working"
+            assert await t.get_frame() is None, "a frame from before the reconnect, handed out"
         finally:
             await t.close()
     finally:

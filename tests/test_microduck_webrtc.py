@@ -25,7 +25,7 @@ import pytest
 from PIL import Image
 
 from roboglot_microduck import upstream_api as up
-from roboglot_microduck.transports.jsonrpc_unix import JsonRpcUnixTransport
+from roboglot_microduck.transports.jsonrpc_unix import SAID_CHARS, JsonRpcUnixTransport
 from roboglot_microduck.webrtc import (
     INTRINSICS_SHOWN,
     NO_MOUNT,
@@ -35,6 +35,7 @@ from roboglot_microduck.webrtc import (
     signalling_url,
     upright_fov_deg,
 )
+from tests.support import WORDY_REASON
 
 OFFER = "v=0\r\no=- 0 0 IN IP4 127.0.0.1\r\n"
 #: The four angles `media.video`'s `rotate` can be, the degrees clockwise the camera is mounted
@@ -473,6 +474,18 @@ async def test_mediad_refusing_the_question_ends_the_wait_unless_it_said_already
     told_channel.deliver(_pushed(_video(90)))
     told_channel.deliver({"jsonrpc": "2.0", "id": told_channel.sent[0]["id"], "error": refusal})
     assert told.rotate == 90 and told.error is None
+
+
+def test_mediads_refusal_to_say_what_its_video_is_goes_on_escaped_and_cut() -> None:
+    """mediad's error answer to `media.video` went into the camera's error whole, and from there
+    into `camera_error` and every verb that quotes it, where mediad's HTTP error line and robotd's
+    words are held to one bound. It goes on as they do now, and an ordinary refusal reads as it
+    did (the test above)."""
+    camera = WebRtcCamera("webrtc://duck.local:8443")
+    camera._video_refused({"code": -32000, "message": WORDY_REASON})
+    said = camera.why_no_frame() or ""
+    assert "\x1b" not in said, said[:80]
+    assert len(said) <= len("mediad would not say what its video is: ") + SAID_CHARS
 
 
 @pytest.mark.parametrize("rotate", QUARTER_TURNS)

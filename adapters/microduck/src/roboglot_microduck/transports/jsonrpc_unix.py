@@ -724,11 +724,23 @@ def peer_words(words: object) -> str:
     """What a peer said in words, as Roboglot passes it on: every character that is not
     printable written as its escape, so that a line it ends up in carries no terminal sequence
     and no line break of its own, and cut to `SAID_CHARS`, so that one answer cannot fill the
-    record or the LLM's next prompt. Printable words that fit read exactly as they were said."""
+    record or the LLM's next prompt. Printable words that fit read exactly as they were said. An
+    escape is kept whole or not at all: cut inside one, it left the reader a backslash and half a
+    code before the "..."."""
     text = str(words)
-    if not text.isprintable():
-        text = "".join(c if c.isprintable() else c.encode("unicode_escape").decode() for c in text)
-    return text if len(text) <= SAID_CHARS else text[: SAID_CHARS - 3] + "..."
+    if len(text) <= SAID_CHARS and text.isprintable():
+        return text
+    kept: list[str] = []
+    size = 0
+    for c in text:
+        piece = c if c.isprintable() else c.encode("unicode_escape").decode()
+        if size + len(piece) > SAID_CHARS:
+            while size > SAID_CHARS - len("..."):
+                size -= len(kept.pop())
+            return "".join(kept) + "..."
+        kept.append(piece)
+        size += len(piece)
+    return "".join(kept)
 
 
 def _flag(safety: dict[str, Any], key: str) -> bool | None:
@@ -1224,7 +1236,10 @@ class JsonRpcUnixTransport:
             self.camera_working = await self._webrtc.start()
         elif self.camera_url:
             # mediad's own `/frame`, the camera the docs start with, or any other HTTP snapshot,
-            # pulled on a timer from here on.
+            # pulled on a timer from here on. Begun afresh: a frame a `get_frame` fetched while the
+            # transport was closed passed for this connection's first, so a camera down by the
+            # connect read as working and its old picture went out as the view.
+            self._frame, self._frame_at = None, None
             self._camera_task = asyncio.create_task(
                 self._camera_loop(), name="roboglot-jsonrpc-camera"
             )
@@ -1313,7 +1328,10 @@ class JsonRpcUnixTransport:
         # Once the loop that kept it has ended: a frame of this connection is no view after it.
         # Kept, a fetch that failed once the transport had closed, or connected again, handed
         # out the picture from before the close as current for as long as it was young enough.
+        # Its last failure goes with it: kept, a reconnect's wait for a first frame ended at once
+        # on it, before the new connection's camera had been asked anything.
         self._frame, self._frame_at = None, None
+        self._frame_error, self._frame_retryable = None, False
         # before the pump, whose answer the question is waiting on
         if self._probe is not None:
             self._probe.cancel()
@@ -1334,8 +1352,16 @@ class JsonRpcUnixTransport:
             self._pump = None
         if self._writer is not None:
             self._writer.close()
-            with contextlib.suppress(Exception):
-                await self._writer.wait_closed()
+            # asyncio closes a socket only once what is queued on it has gone, so on a link that
+            # stopped reading a run's teardown waited here for good: a close waits as long as a
+            # line may, `request_timeout_s`, and drops the link and what was queued past that
+            try:
+                async with asyncio.timeout(self.request_timeout_s):
+                    await self._writer.wait_closed()
+            except TimeoutError:
+                self._writer.transport.abort()
+            except Exception as e:  # the socket's own end, which a close has no use for
+                log.debug("the link to %s closed with %r", self.address, e)
             self._writer = None
             self._reader = None
 
@@ -1441,13 +1467,29 @@ class JsonRpcUnixTransport:
     def _lose(self, why: str) -> None:
         """The link has ended: every request still waiting fails with why, and so does every
         call made after, at once. The first `stop()` after robotd closed the socket used to
-        wait out the whole `request_timeout_s` for an answer nobody could send."""
-        self._lost = why
+        wait out the whole `request_timeout_s` for an answer nobody could send. The first why is
+        kept: a link given up (`_give_up`) ends its read loop too, which would say only that
+        robotd closed the connection."""
+        if self._lost is None:
+            self._lost = why
         for fut in self._pending.values():
             if not fut.done():
                 fut.set_exception(TransportError(why))
         self._pending.clear()
         self._asked.clear()
+
+    def _give_up(self) -> None:
+        """End a link whose socket took nothing within `request_timeout_s`: drop what is queued
+        on it, unsent, and fail every call waiting or to come (`_lose`). Kept, a line refused at
+        its deadline went out once the peer read again, after its refusal: a twist, a pose no
+        stop undoes, a skill refused as "no answer"."""
+        words = self.body.words
+        if self._writer is not None:
+            self._writer.transport.abort()
+        self._lose(
+            f"the link to {words.peer} took nothing within {self.request_timeout_s:g}s, so "
+            "Roboglot dropped it and what was queued on it"
+        )
 
     def _took_state(self, params: Any) -> None:
         """One `robot.state` frame read: the newest state, when it arrived, how many have, which
@@ -1513,7 +1555,10 @@ class JsonRpcUnixTransport:
         The write, the drain and the answer are one deadline, `request_timeout_s`. The drain came
         first and outside it, and asyncio's drain waits with no deadline while the socket's send
         buffer is over its high-water mark, so on a link whose peer, or the tunnel to it, stopped
-        reading with the socket open, a stop never came back and the heartbeat never failed."""
+        reading with the socket open, a stop never came back and the heartbeat never failed. A
+        deadline that passes before the socket took the line gives the link up (`_give_up`), so
+        the refused line never goes out later; one that passes after it, waiting on the answer,
+        leaves the link as it was."""
         if self._lost is not None:
             raise TransportError(f"{method}: {self._lost}")
         req_id = self._next_id
@@ -1523,6 +1568,7 @@ class JsonRpcUnixTransport:
         if params is not None:
             msg["params"] = params
         self._pending[req_id] = fut
+        taken = False
         try:
             async with asyncio.timeout(self.request_timeout_s):
                 # its place on the wire, before anything is awaited: on a loopback the answer
@@ -1530,8 +1576,11 @@ class JsonRpcUnixTransport:
                 # needs it
                 self._asked[req_id] = (self._write(msg), method)
                 await self._drain(method)
+                taken = True
                 return await fut
         except TimeoutError as e:
+            if not taken:
+                self._give_up()
             raise TransportError(f"{method}: no answer within {self.request_timeout_s:g}s") from e
         except TransportError as e:
             if e.code in (up.ERR_METHOD_NOT_FOUND, up.ERR_INVALID_PARAMS):
@@ -1541,6 +1590,10 @@ class JsonRpcUnixTransport:
             # answered, timed out or never written, a request is forgotten once it is over
             self._pending.pop(req_id, None)
             self._asked.pop(req_id, None)
+            if fut.done() and not fut.cancelled():
+                # read, so a failure `_lose` set on it while its line was draining, which this
+                # call has already said in its own words, is not logged again as unretrieved
+                fut.exception()
 
     def _refused_by_name(self, method: str, error: TransportError) -> str:
         """robotd's own words for a call it refused by its name or its params, with what the
@@ -1591,7 +1644,8 @@ class JsonRpcUnixTransport:
         """Send one notification, which robotd answers with nothing, and return its place on the
         wire (`_write`). Fails with `TransportError` however the link has, as `request` does,
         and when the socket has taken nothing within `request_timeout_s`, the deadline a request
-        has: its drain had none, so on a link that stopped reading a twist waited for good."""
+        has: its drain had none, so on a link that stopped reading a twist waited for good. That
+        deadline gives the link up (`_give_up`), so the refused line never goes out later."""
         if self._lost is not None:
             raise TransportError(f"{method}: {self._lost}")
         line = self._write({"jsonrpc": up.JSONRPC_VERSION, "method": method, "params": params})
@@ -1599,6 +1653,7 @@ class JsonRpcUnixTransport:
             async with asyncio.timeout(self.request_timeout_s):
                 await self._drain(method)
         except TimeoutError as e:
+            self._give_up()
             raise TransportError(
                 f"{method}: the link to {self.body.words.peer} took nothing within "
                 f"{self.request_timeout_s:g}s"
@@ -2219,11 +2274,21 @@ class JsonRpcUnixTransport:
         `state_frames` is whether the newest state carries `frames` (`up.STATE_FRAMES`),
         `mediad_frame` whether mediad's `GET /frame` has answered (`up.MEDIAD_FRAME_HTTP`), which
         Roboglot knows only when `--camera-url` points at it. Each is None when nothing has said.
-        A body with no mediad says the hello and what Roboglot read, and neither of the two."""
-        if self.answered is None or not self.body.mediad:
-            return self.answered
+        A body with no mediad says the hello and what Roboglot read, and neither of the two.
+
+        The release and the revision the hello named go into every state, so they go on as the
+        robot's other words do (`peer_words`); `answered`, which the release is compared by,
+        keeps them as they came, and a null stays null."""
+        if self.answered is None:
+            return None
+        record = dict(self.answered)
+        for key in ("daemon_version", "revision"):
+            if isinstance(record.get(key), str):
+                record[key] = peer_words(record[key])
+        if not self.body.mediad:
+            return record
         return {
-            **self.answered,
+            **record,
             "state_frames": (read.state.get("frames") is not None) if read.state else None,
             "mediad_frame": self._mediad_frame_answered(),
         }
@@ -2657,7 +2722,8 @@ class JsonRpcUnixTransport:
                             accepted=False,
                             reason=(
                                 f"{self.body.words.named_peer} did not list {skill!r} among its "
-                                f"skills ({', '.join(listed) or 'none'}), so Roboglot sends no "
+                                f"skills ({', '.join(map(peer_words, listed)) or 'none'}), so "
+                                "Roboglot sends no "
                                 "robot.do for it"
                             ),
                         )
