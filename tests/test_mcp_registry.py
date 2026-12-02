@@ -108,6 +108,86 @@ def test_a_team_task_file_is_still_refused_over_mcp(tmp_path: Path) -> None:
         team_from_flags(glotfile="team-hello", registry_dir=str(tmp_path))
 
 
+@pytest.mark.parametrize("how", ["nobody", "--yes", "--robot", "a mock"])
+def test_a_served_task_files_own_robot_needs_a_yes_nobody_over_mcp_can_give(
+    tmp_path: Path, how: str
+) -> None:
+    """`serve-mcp --glotfile` took the file's `robots:` line as the robot to serve, so a shared
+    file chose `open_duck:bridge` at its default address and the server connected it at its
+    start, with nobody asked. Over MCP nobody can be asked, so it is refused unless `--yes` gives
+    the yes or `--robot` names the robot on purpose; a file naming a mock is served as it always
+    was. Nothing here connects: the plan builds the bodies and its start would connect them."""
+    from tests.test_cli import _shared_lookout
+
+    glot = _shared_lookout(tmp_path, "open_duck:mock" if how == "a mock" else "open_duck:bridge")
+    kwargs: dict[str, Any] = {"glotfile": str(glot), "registry_dir": str(tmp_path)}
+    if how == "--yes":
+        kwargs["yes"] = True
+    elif how == "--robot":
+        kwargs["robot"] = "open_duck:bridge"
+    if how == "nobody":
+        with pytest.raises(SystemExit) as refused:
+            team_from_flags(**kwargs)
+        said = str(refused.value.code)
+        assert said == (
+            "the task file open-duck-lookout names open_duck:bridge at tcp://open-duck.local:9871,"
+            " which it may connect only on a person's yes, and there is nobody here to ask: name "
+            "it on purpose: --robot open_duck:bridge, or the name it is registered under, or pass "
+            "--yes"
+        ), said
+        return
+    plan = team_from_flags(**kwargs)
+    ((name, adapter),) = plan.adapters.items()
+    assert plan.specs[name].key == ("open_duck:mock" if how == "a mock" else "open_duck:bridge")
+    if how != "a mock":
+        assert adapter.transport.address == "tcp://open-duck.local:9871", "built, not connected"
+
+
+def test_a_task_files_robot_is_shown_with_no_credential_in_its_address() -> None:
+    """The question and both refusals name where the robot connects, and all of them are kept in
+    the run's `terminal.txt`, so an address typed with a password in it is shown there as the
+    record shows one."""
+    from roboglot.adapters.factory import parse_robot_spec
+    from roboglot.registry import files_robot, files_robots_question, files_robots_refused
+
+    spec = parse_robot_spec("open_duck:bridge")
+    robots = [files_robot(spec, "tcp://rok:s3cret@duck.local:9871")]
+    assert files_robots_question(robots) == (
+        "Connect open_duck:bridge at tcp://***@duck.local:9871?"
+    )
+    for asked in (True, False):
+        line, hint = files_robots_refused("lookout", robots, asked=asked)
+        assert "tcp://***@duck.local:9871" in line and "s3cret" not in line + hint, line
+
+
+def test_serve_mcp_hands_its_yes_to_the_task_files_own_robot(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The command's `--yes` reaches the plan, and without it the command is refused in one
+    line before any server is built."""
+    from types import SimpleNamespace
+
+    from typer.testing import CliRunner
+
+    from roboglot.cli import app
+    from tests.test_cli import _shared_lookout
+
+    built: list[list[str]] = []
+
+    def build_team_server(adapters: Any, **_kwargs: Any) -> Any:
+        built.append(list(adapters))
+        return SimpleNamespace(run=lambda **_kw: None), None
+
+    monkeypatch.setattr("roboglot.mcp_server.build_team_server", build_team_server)
+    glot = str(_shared_lookout(tmp_path, "open_duck:bridge"))
+    args = ["serve-mcp", "--glotfile", glot, "--no-memory", "--registry-dir", str(tmp_path)]
+    refused = CliRunner().invoke(app, args)
+    assert refused.exit_code == 1 and built == [], refused.output
+    assert "there is nobody here to ask" in " ".join(refused.output.split()), refused.output
+    served = CliRunner().invoke(app, [*args, "--yes"])
+    assert served.exit_code == 0 and len(built) == 1, served.output
+
+
 def test_two_cameras_on_a_one_camera_body_are_refused_before_the_server_starts(
     tmp_path: Path,
 ) -> None:

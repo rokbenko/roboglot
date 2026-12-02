@@ -106,7 +106,7 @@ def held() -> Iterator[Serving]:
 def test_the_address_is_held_redacted_from_construction_and_the_token_never_shown() -> None:
     typed = "https://rok:hunter2@gpu.example.com:9875"
     choice = PolicyChoice(f"  {typed} ", "s3cret-token-of-some-length")
-    assert choice.url == redacted_url(typed) == f"https://rok:{HIDDEN}@gpu.example.com:9875"
+    assert choice.url == redacted_url(typed) == f"https://{HIDDEN}@gpu.example.com:9875"
     assert "hunter2" not in repr(choice) and "s3cret" not in repr(choice)
     assert choice.reach() == (typed, "s3cret-token-of-some-length")
     assert policy_choice(None) is None
@@ -120,11 +120,11 @@ def test_the_address_is_held_redacted_from_construction_and_the_token_never_show
 def test_an_address_redaction_cannot_read_is_refused_without_being_quoted(
     tmp_path: Path, typed: str
 ) -> None:
-    """`redacted_url` hands back what it cannot parse as it was typed, so an address with no
-    host it can find would be held, printed and refused with its password in it. It is refused
-    before anything holds it, by the run, by the choice and by the client `roboglot policy check`
-    builds, in a sentence that does not quote it."""
-    assert redacted_url(typed) == typed, "the premise: redaction leaves this one alone"
+    """An address with no host the parser can find is no address to reach. It is refused before
+    anything holds it, by the run, by the choice and by the client `roboglot policy check`
+    builds, in a sentence that does not quote it, and the record, which takes it apart by hand,
+    keeps no password from it either."""
+    assert "hunter2" not in redacted_url(typed), redacted_url(typed)
     for build in (PolicyChoice, policy_address):
         with pytest.raises(ValueError, match="--policy-url is not a URL") as refused:
             build(typed)

@@ -34,7 +34,7 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-REPO = "rokbenko/quackd"
+REPO = "rokbenko/roboglot"
 """The repository, for a run by hand: a workflow names its own, so a rename changes nothing
 there."""
 API_HOST = "api.github.com"

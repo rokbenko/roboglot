@@ -4,7 +4,7 @@ The first robot in Roboglot that is not a specific product: a ROS 2 base reachab
 `rosbridge_server`. Its manifest is small and honest: one intent (`twist`), odometry,
 optionally a compressed image topic, and therefore `move`, `stop`, `report_state`, plus
 `observe`, `go_to`, `search_scan` and `approach_and` only when a camera topic is given.
-No `say`, no `gaze`. Two backends: `mock` (offline kinematics with deadman semantics) and
+No `say`, no `gaze`. Two backends: `mock` (offline kinematics with no deadman, as the robot) and
 `ws` (roslibpy behind `roboglot[rosbridge]`, never run against a bridge by us).
 
 The name says nothing about the body, so this is the one adapter whose datasheet is not a

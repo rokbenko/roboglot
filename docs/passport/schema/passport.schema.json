@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/rokbenko/quackd/blob/main/docs/passport/schema/passport.schema.json",
+  "$id": "https://github.com/rokbenko/roboglot/blob/main/docs/passport/schema/passport.schema.json",
   "title": "Robot Passport v1.0",
   "description": "One robot's passport, signed by its owner's key: who it is, who owns it, the computer it runs on, what it can and cannot do, how to stop it, and the dates its owner's signature holds between. The normative text is docs/passport/spec.md; where this schema and the spec disagree, the spec wins. Unknown members are allowed because readers must ignore them, and the known vocabularies are strings rather than enums for the same reason. A reader also refuses what no schema can see: a document over 8192 bytes, and duplicate member names.",
   "type": "object",

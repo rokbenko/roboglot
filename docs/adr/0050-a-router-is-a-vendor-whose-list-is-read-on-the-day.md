@@ -72,7 +72,7 @@ routing with no compatible endpoint rather than reaching the provider".
   counts them in `billed_calls`, both written only when there are any. A run's total becomes null
   from the first call that came back with neither a bill nor a rate.
 - **Attribution.** Every request, the list's included, carries
-  `HTTP-Referer: https://github.com/rokbenko/quackd` and `X-OpenRouter-Title: roboglot`, decided
+  `HTTP-Referer: https://github.com/rokbenko/roboglot` and `X-OpenRouter-Title: roboglot`, decided
   with Rok: they credit Roboglot on OpenRouter's public app rankings and carry nothing about the
   person running it.
 - **The browser offers the six rows**, its preflight having answered `204` with

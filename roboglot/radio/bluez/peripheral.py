@@ -92,13 +92,19 @@ class Peripheral:
         self.advert: Advertisement | None = None
         self.serving = False
         self.advertising = False
+        #: whether the GATT service's objects are on the bus, registered with BlueZ or not
+        self._exported = False
         #: set when BlueZ released the advert on its own, as it does when the adapter resets
         self.released = False
 
     async def serve(self) -> None:
-        """Export the GATT service and register it with BlueZ."""
-        for path, obj in ((SERVICE_PATH, self.service), (RX_PATH, self.rx), (TX_PATH, self.tx)):
-            self.bus.export(path, obj)
+        """Export the GATT service and register it with BlueZ. Its objects are exported once:
+        the radio asks again after BlueZ refused the registration, and the bus refuses an
+        interface exported twice on one path."""
+        if not self._exported:
+            for path, obj in ((SERVICE_PATH, self.service), (RX_PATH, self.rx), (TX_PATH, self.tx)):
+                self.bus.export(path, obj)
+            self._exported = True
         await call(
             self.bus,
             self.adapter_path,
@@ -161,6 +167,7 @@ class Peripheral:
             self.serving = False
         for path in (TX_PATH, RX_PATH, SERVICE_PATH):
             self.bus.unexport(path)
+        self._exported = False
         self.core.close_all("the radio stopped")
 
     def notify(self, datagram: bytes) -> None:

@@ -139,7 +139,12 @@ through that run's environment. It is never written to a file, never put on a co
 never shown in the **Same as** lines, and it is gone when the page stops.
 
 The effort, vision, a base URL for a local server, an extra request body and a price are under the
-LLM.
+LLM. The extra request body is kept with the rest of the setup and reaches each run as
+`ROBOGLOT_EXTRA_BODY`, which `roboglot run` and `roboglot drive` read when `--extra-body` is not
+given, because it is where a header such as `authorization` goes: it is never put on a run's
+command line, and the **Same as** lines name the variable in its place. One that is not one JSON
+object is refused on the page before the run starts, in the words `roboglot run` uses for
+`--extra-body`.
 
 **A VLA policy** flies the LeRobot arm instead, through a policy server: its address, whether the
 arm keeps moving while the next chunk is on its way, and whether to accept a policy learned on an
@@ -179,7 +184,10 @@ transport reads.
 
 **Check the connection** connects, asks the robot how it is and closes, as `roboglot robot list
 --probe` does for one robot. It drives the robot nowhere, and it runs in a process of its own, so
-no robot's SDK is ever loaded in the page.
+no robot's SDK is ever loaded in the page. A check holds its robot while it runs, so the page
+ends one that has not answered within a minute, wherever it was started and whether or not a tab
+is watching it. The screen that started it shows what the check printed, or, where it printed
+nothing, `the check said nothing within 60 seconds`.
 
 > [!CAUTION]
 > Connecting the LeRobot arm takes torque off every motor for a moment, as any connect does, a
@@ -203,7 +211,9 @@ no robot's SDK is ever loaded in the page.
 <!-- end generated: connect-rows -->
 
 A robot you have registered with `roboglot robot add` is under **A registered robot**, with its
-address, cameras and token already stored. The Robots screen registers one from the page, its
+address, cameras and token already stored. An address or cameras set on Setup win over the stored
+ones for its runs and for its check alike, and a check is held as the body it opens, so a check of
+a robot a run holds is refused as busy. The Robots screen registers one from the page, its
 token passed by the name of the variable that holds it (`--token-env`), so it is never on a command
 line. [Registered robots and teams](registry.md) has the rest.
 
@@ -290,11 +300,17 @@ network.
   its fold, as a second Ctrl-C does. In a chat every Stop brakes, and the session goes on. While
   the chat's robot connects, or once the chat has quit, a Stop is a Ctrl-C there: it stops an
   arm's fold, and one while the robot connects ends the chat ([drive](drive.md)).
-- **Stop** stops every goal and chat the page has going, on every robot.
+- **Stop** stops every goal and chat the page has going, on every robot, none behind another. No
+  screen it is pressed on is waiting for anything: a screen's own commands, such as reading a
+  robot's memory or pausing an endpoint, run beside it, and the screen shows each answer when it
+  comes. What the page sends a run is written beside it too, so a long chat line to a session
+  still starting holds nothing up. A screen that is being drawn finishes the step it is on first.
 - **A question nobody answers** within five minutes is taken back, and the run records it as
   unanswered, never as a no. A Stop takes it back too, and the run ends on the Stop.
 - **Closing the tab, refreshing, or locking the phone** leaves the run going. The Goal and Chat
-  screens find it again.
+  screens find it again. A tab that started none, on a second device say, shows the newest goal
+  or chat in full and every other one going with its status line and its question, each named,
+  so no question waits where no screen shows it.
 - **A chat no Chat screen has shown for fifteen minutes** is ended in order: the robot stopped,
   folded and let go of, so a robot is never left held by a page nobody has open.
 - **Ctrl-C in the page's terminal** stops the page. It stops each goal as its Stop would, ends
@@ -304,8 +320,20 @@ network.
   pressed. The verb ends, the robot stops and folds, and the record closes with `the page went
   away`. On Windows that held with the page's process killed outright, both as `roboglot.exe` and
   as `python`, while a run waited on a question.
+- **A run whose own process dies**, killed outright or crashed, can neither fold the robot nor
+  close its record. The Goal or Chat screen drops its status and its questions, and says so with
+  the exit code, which was 1 for a run killed outright on Windows:
+
+  ```
+  the run's process ended with exit code 1 before the run ended in order: the robot may not have been stopped or folded
+  ```
 - **One robot, one job.** The page runs one goal, chat or check at a time on a robot, and refuses a
-  second while the first holds it. It cannot see a run on the same robot started from a terminal.
+  second while the first holds it. A robot is the body at the address a run connects to, its
+  backend's default where none is given, read as its adapter reads it. So a registered name and
+  its spec at the same address are one robot, and so are a host alone and its whole address, an
+  address with an option such as `?variant=omni3` and without, `localhost` and `127.0.0.1`, and
+  one serial port by two names, `COM5` and `\\.\COM5`. It cannot see a run on the same robot
+  started from a terminal.
 
 A Yes clicked in the page counts as a person's answer: it can clear a dangerous verb and run the
 arm under a VLA pilot, and the record says a person answered, on the web. That holds only because
@@ -319,8 +347,9 @@ page in your browser that points a name of its own at it
 - **Runs** lists the run directories under the working folder's `runs/`, with how each ended, its
   steps, its seconds and its cost. One replays as `roboglot log` replays it, the system prompt shown
   if you ask, with its frames and what its terminal showed, and a chat's goals one by one.
-- **Robots** is the registry, tokens never shown: register a robot, forget one after a second
-  click, and look for robots announcing themselves on the network, which needs `roboglot[lan]`.
+- **Robots** is the registry, tokens never shown: register a robot, check one, which shows its
+  answer there as Setup's check does, forget one after a second click, and look for robots
+  announcing themselves on the network, which needs `roboglot[lan]`.
   Recording an arm's rest pose and releasing an arm need somebody at the arm, so the screen gives
   the terminal command for each.
 - **Memory** is what a robot remembers between runs: read it, add a note, or clear it after a

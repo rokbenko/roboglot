@@ -78,5 +78,9 @@ page = st.navigation(
     ],
     position="top",
 )
-page.run()
-widgets.floating_stop()
+try:
+    page.run()
+finally:
+    # drawn whatever the screen did: one that raises ends the script, and Streamlit shows its
+    # error, but the Stop must not leave that tab while a run goes on
+    widgets.floating_stop()

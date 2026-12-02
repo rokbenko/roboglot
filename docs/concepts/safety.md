@@ -415,6 +415,11 @@ move the body now run and it should not assess the same doubt again.
 Over MCP there is no terminal and nothing clears it, so the verdict stays pending and the
 LLM is told to ask the person it is chatting with ([guides/mcp.md](../guides/mcp.md)).
 
+All that `--yes` answers on `roboglot run` and `roboglot drive`, so nobody is asked: every confirm
+gate, but for a verb its backend keeps for a person; the pilot's `Go ahead anyway?`, with go; the
+question whether somebody is watching a body that cannot see its own fall; and the question put
+before a robot only the task file's `robots:` line names connects.
+
 ## A pilot that cannot judge: `--controller vla`
 
 `roboglot run --controller vla` flies a LeRobot arm with a scripted pilot that hands its learned
@@ -567,6 +572,10 @@ move. The arm's mock is its real backend over an arm in memory, so the connect, 
 off a calibration, the refusals past it and the rest move are the code that will drive the arm.
 When you do reach the robot, start with `--dry-run` every time, then a `.glot` whose `allow` list
 is the smallest thing that could work, then widen it. **You are responsible for your robot.**
+A task file's `robots:` line names a mock on its own word and any other backend only on your yes,
+to a question put at the console before anything connects that names the backend and the address
+it connects to, which `--robot`, a registered name or `--yes` skips, and with nobody to ask (a
+pipe, a file, the page, `serve-mcp`) the command is refused.
 
 **There are two places where Roboglot takes torque off a robot, and only a person can ask for
 either.** The first is `roboglot run --by-hand`, which releases a LeRobot arm at the start of a

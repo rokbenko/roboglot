@@ -745,7 +745,7 @@ stopped
 
 ## What to report
 
-[Open a LeRobot hardware report](https://github.com/rokbenko/quackd/issues/new?template=lerobot-hardware-report.yml),
+[Open a LeRobot hardware report](https://github.com/rokbenko/roboglot/issues/new?template=lerobot-hardware-report.yml),
 which asks for exactly the list below, or a plain issue with `roboglot doctor` output and
 `runs/<timestamp>-<name>/terminal.txt` from the run. That file is the whole session as plain
 text, opening with the command that started it and the version that ran it, so it is usually

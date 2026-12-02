@@ -275,6 +275,79 @@ def test_resolve_robot_is_the_flag_then_the_task_file_then_whatever_is_installed
     assert not hasattr(factory, "warn_once") and not hasattr(factory, "reset_warnings")
 
 
+@pytest.mark.parametrize("order", ["the official first", "the fork first"])
+def test_a_name_roboglot_publishes_is_taken_only_from_its_own_package(
+    monkeypatch: pytest.MonkeyPatch, order: str
+) -> None:
+    """Any distribution may declare a `roboglot.adapters` entry point under any name, and the
+    last one iterated kept it, silently: a fork of the arm's package beside the official one
+    replaced its module, and a module with no `REST_POSE_BACKENDS` dropped the refusal of a real
+    arm with no rest pose (ADR-0058). Now a name Roboglot publishes comes only from its own
+    package, in either order; the fork is left out and named, with its distribution, in the
+    adapters' rows and table and in the refusal of a missing adapter, as the boards do; a third
+    party's name is taken from whoever declares it; and the machine's own entry points, one
+    claimant per name, list exactly as they did. The machine's real entry points, and stand-ins
+    for the fork's and the third party's (`colorsys` declares nothing of an adapter's)."""
+    import importlib.metadata
+    from types import SimpleNamespace
+
+    from rich.console import Console
+
+    from roboglot import ui
+    from roboglot.adapters import factory
+    from roboglot.adapters.base import AdapterNotInstalled
+    from roboglot.adapters.catalogue import ENTRY_POINT_GROUP
+
+    entry_points = importlib.metadata.entry_points
+    own = list(entry_points(group=ENTRY_POINT_GROUP))
+    official = next(ep for ep in own if ep.name == "lerobot")
+
+    def claim(name: str, distribution: str) -> object:
+        dist = SimpleNamespace(name=distribution, version="9.9")
+        return SimpleNamespace(name=name, value="colorsys", group=ENTRY_POINT_GROUP, dist=dist)
+
+    fork, acme = claim("lerobot", "roboglot-lerobot-fork"), claim("acme", "acme-robots")
+    claims = [official, fork] if order == "the official first" else [fork, official]
+
+    def installed(points: list[object]) -> None:
+        def listed(**kw: object) -> object:
+            return points if kw.get("group") == ENTRY_POINT_GROUP else entry_points(**kw)
+
+        monkeypatch.setattr(importlib.metadata, "entry_points", listed)
+        factory._installed.cache_clear()
+
+    said = "roboglot-lerobot-fork 9.9 also declares the lerobot adapter, which Roboglot takes "
+    said += "only from its own package, roboglot-lerobot, so it was left out"
+    try:
+        installed([*(ep for ep in own if ep.name != "lerobot"), *claims, acme])
+        assert factory._installed()["lerobot"] == "roboglot_lerobot"
+        assert factory.needs_rest_pose("lerobot:real"), "the arm's rest-pose refusal stands"
+        assert factory._installed()["acme"] == "colorsys", "a third party's name is theirs"
+        assert factory.left_out() == {"lerobot": ["roboglot-lerobot-fork 9.9"]}
+        rows = {row["name"]: row for row in factory.list_adapters()}
+        assert rows["lerobot"]["left_out"] == said
+        assert [name for name, row in rows.items() if "left_out" in row] == ["lerobot"]
+        console = Console(width=1000, record=True, color_system=None)
+        console.print(ui.adapters_table(list(rows.values())))
+        table = console.export_text()  # folded inside its cell: each end of the sentence
+        assert "roboglot-lerobot-fork 9.9 also declares" in table, table
+        assert "so it was left out" in table, table
+        # the fork alone: the official package is missing, and the refusal names the fork
+        installed([*(ep for ep in own if ep.name != "lerobot"), fork])
+        with pytest.raises(AdapterNotInstalled) as missing:
+            factory.describe(factory.parse_robot_spec("lerobot:mock"))
+        assert str(missing.value) == (
+            f"adapter 'lerobot' needs an extra: uv pip install 'roboglot[lerobot]'; {said}"
+        )
+        # one claimant per name, as on every machine that installed Roboglot's own
+        installed(own)
+        assert factory.left_out() == {}
+        assert not [row for row in factory.list_adapters() if "left_out" in row]
+    finally:
+        monkeypatch.undo()
+        factory._installed.cache_clear()
+
+
 async def test_factory_describes_and_makes_adapters() -> None:
     from roboglot.adapters.factory import (
         describe,

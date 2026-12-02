@@ -341,7 +341,12 @@ def vectors() -> dict[str, str]:
 
 # ── Bluetooth LE (spec 5.6): an advert, and the frames of a link ────────────────────────────
 
-SPEC_URL = "https://github.com/rokbenko/quackd/blob/main/docs/passport/spec.md"
+#: Fixed by the specification (5.6).
+BLE_UUIDS = {
+    "ble-service": "b68a53ea-46e1-50d4-81a3-039a0500a15d",
+    "ble-rx": "ba6288b5-e97c-51d2-a7b4-9cd04f5ad64c",
+    "ble-tx": "f5d0526f-21e9-599f-8454-cda57ec39c1b",
+}
 #: Beacon ids are 8 random bytes in a real advert, and these are fixed so the vectors are too.
 #: Robot B's is the lower, so it is B that dials A once it hears A's advert.
 BEACON_A = bytes(range(8, 16))
@@ -351,7 +356,7 @@ FLAG_LAN, FLAG_LINK = 0x01, 0x02
 
 
 def ble_uuid(name: str) -> uuid.UUID:
-    return uuid.uuid5(uuid.NAMESPACE_URL, f"{SPEC_URL}#{name}")
+    return uuid.UUID(BLE_UUIDS[name])
 
 
 def frame(kind: int, body: bytes) -> str:

@@ -1177,7 +1177,11 @@ async def test_at_most_one_request_is_outstanding() -> None:
         assert (await transport.send_intent(_do("manipulate", 1e6))).accepted
         clock = transport.clock
         assert isinstance(clock, SteppedClock)
-        await _until(lambda: clock.t > 20 * PERIOD)
+        # the one request is on its thread first: the clock is stepped, not waited for, so it
+        # could pass all twenty periods before that thread had started
+        await _until(runner.inside.is_set)
+        asked = clock.t
+        await _until(lambda: clock.t > asked + 20 * PERIOD)
         assert runner.requests == 0 and len(runner.threads) == 1
     finally:
         runner.open.set()

@@ -189,7 +189,13 @@ class RadioSide:
             on_overdue=self._held_too_long,
             clock=clock,
         )
-        self.tracker = Tracker(policy or ProximityPolicy(), me=self.rotor.current)
+        # a robot being met or met, over the LAN as well as a link, is never pushed out of the
+        # table of robots heard to make room; the planner, made next, is asked when it is needed
+        self.tracker = Tracker(
+            policy or ProximityPolicy(),
+            me=self.rotor.current,
+            keep=lambda beacon: self.planner.engaged(beacon),
+        )
         self.planner = Planner(
             lambda: self.rotor.current, meet_policy or MeetPolicy(), advertising=advertising
         )

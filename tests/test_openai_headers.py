@@ -551,7 +551,7 @@ def test_a_refusal_never_quotes_a_password_in_the_address(monkeypatch: pytest.Mo
     monkeypatch.setenv("OPENAI_API_KEY", KEY)
     with pytest.raises(ProviderError) as e:
         make_provider("openai")
-    assert "hunter2" not in str(e.value) and "rok:***@api.openai.com" in str(e.value)
+    assert "hunter2" not in str(e.value) and "//***@api.openai.com" in str(e.value)
 
 
 def test_a_refusal_never_quotes_an_address_redaction_cannot_read(

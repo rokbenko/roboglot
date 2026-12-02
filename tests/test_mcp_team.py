@@ -600,9 +600,10 @@ async def test_a_pressed_close_is_waited_for_as_long_as_the_body_says_its_close_
     `CLOSE_AFTER_A_PRESS_S` for a body that says nothing: a healthy arm's close was given up with
     time of its own left. The same rule here, for a stand-in that publishes a figure and one that
     does not, each with a close longer than a stop. A stop's bound is set to the session's
-    heartbeat period, a published figure to four of those, and the close answers two after the
-    press: the loop's timers run in the order they fall due, so a close waited only a stop's bound
-    was given up before it answers, whatever the machine's speed. `CLOSE_AFTER_A_PRESS_S` is held
+    heartbeat period, a published figure to half the test's own guard, and the close answers two
+    periods after the press: the loop's timers run in the order they fall due, so a close waited
+    only a stop's bound was given up before it answers, whatever the machine's speed, and one
+    waited its own figure has seconds to spare. `CLOSE_AFTER_A_PRESS_S` is held
     to the one-camera arm's parts, the close of an arm that gives no figure on this tree."""
     import roboglot_lerobot.real as real
     from roboglot.mcp_server import CLOSE_AFTER_A_PRESS_S
@@ -614,7 +615,7 @@ async def test_a_pressed_close_is_waited_for_as_long_as_the_body_says_its_close_
     beat = session.heartbeat.period_s
     monkeypatch.setattr(session.executor, "_stop_wait_s", lambda: beat)
     if figure == "one it publishes":
-        arm.close_bound_s = 4 * beat
+        arm.close_bound_s = HANG_GUARD_S / 2
     await session.connect()
     log.clear()
     arm.close_gate.clear()

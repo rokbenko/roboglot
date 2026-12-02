@@ -249,9 +249,8 @@ Removed in 1.0, for the same reason.
 <a id="ble-rx"></a>
 <a id="ble-tx"></a>
 
-**The UUIDs.** Three 128-bit UUIDs, each the version 5 UUID
-([RFC 9562](https://www.rfc-editor.org/rfc/rfc9562)), in the URL namespace, of this page's URL,
-`https://github.com/rokbenko/quackd/blob/main/docs/passport/spec.md#`, and the name. A version 5 UUID
+**The UUIDs.** Three 128-bit UUIDs, fixed by this table, each a version 5 UUID
+([RFC 9562](https://www.rfc-editor.org/rfc/rfc9562)). A version 5 UUID
 cannot fall in the Bluetooth Base UUID range, so they need no registration.
 
 | Name | UUID | What it is |

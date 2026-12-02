@@ -145,6 +145,15 @@ reads no status topic of the driver's. A key Roboglot does not read is refused, 
 as nothing
 would put a stock default in front of an arm somebody configured otherwise.
 
+**Nothing authenticates this wire.** Roboglot sends the bridge no credential, so the bridge it
+drives an arm through authenticates nobody, and `ws://` is plain text: anything that reaches its
+port can send the arm a trajectory goal or cancel one, with no confirmation asked of anyone, and
+read its joints and its description, as Roboglot does. Keep the port to the cell's own computer
+and reach it through an ssh tunnel (`ssh -L 9090:127.0.0.1:9090 cell.local`, then
+`ws://127.0.0.1:9090`), or, where it must listen on the cell's network, put it behind `wss://`,
+which the address takes, with authentication of your own in front of it, such as a VPN that only
+your machines can join.
+
 At connect each check is a refusal that says what it found: the thread parameter, the action among
 `/rosapi/action_servers`, no goal still running on that action, the first `/joint_states` naming
 every joint, read by name and never by place, and the description's limits. A goal still running
@@ -197,6 +206,12 @@ How `move_joints` works underneath:
 2. **Two points, both at rest**, under a header stamp of zero: the present reading at a time from
    start of 0 and the goal at `duration_s`, each with zero velocities and accelerations. It is the
    one shape all four take, and on the controller it is a quintic that starts and stops smoothly.
+   Roboglot plans no path between the two and checks none: the goal goes straight to the
+   controller, with no planner and no collision check, so the arm sweeps a line in joint space
+   from where it reads to the goal, and nothing Roboglot sends or asks checks that sweep against
+   the cell, what stands in it, or the arm's own links. The confirm question shows the goals
+   alone, so the person who confirms a move judges its path, and the cell's guarding, with
+   whatever safety the integrator set up on the controller, is what covers it.
 3. **One goal at a time.** Roboglot never sends a goal over a running one: MotoROS2 is read to
    take a second goal only once the first has ended, and one rule for four arms is the simpler
    one.
@@ -275,7 +290,15 @@ How `move_joints` works underneath:
   converted in the transport.
 - **The travel is the robot's own**, each joint's lower and upper from the description the bridge
   serves, published to a tenth rounded inward. MotoROS2 publishes no limits, so on the MotoMini
-  the description comes from the owner's `robot_state_publisher`.
+  the description comes from the owner's `robot_state_publisher`. It is never wider than the arm's
+  stock description, as the rated speed is never above it, since anything on the ROS graph can
+  publish the latched description: a joint served wider is held to its stock travel on that
+  side, and the manifest's source for the travel names it, as in `held to the arm's stock travel
+  for shoulder_pan_joint, on each side where the description's is wider`. A cell that narrows a
+  joint keeps its own, a goal refused at an edge says whose edge it was (`the travel it is held
+  to, -360 to 100: the description gives -400 to 100, and the arm's stock description -360 to
+  360`), and a description with nothing of a joint's travel inside the stock one is refused at
+  connect.
 - **A speed ceiling of Roboglot's own:** no joint goes faster than a tenth of its rated velocity,
   18 degrees a second on a UR5e joint rated at 180, at the fastest point of its move and not on
   average. The JointTrajectoryController plays two points at rest as a quintic, whose speed at

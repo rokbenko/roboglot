@@ -10,7 +10,9 @@ also the "same as" line it shows: the command to type at a terminal for the same
 **Secrets never go on a command line.** `--api-key`, `--token`, `--host-token` and
 `--policy-token` are offered as session keys instead, and reach the run through its environment,
 under the variable Roboglot reads for each (`SECRET_ENV`, and the vendor's or the robot's own for
-the first two). A process's command line is readable by every user on a Linux machine.
+the first two). A process's command line is readable by every user on a Linux machine. The extra
+body is chosen as any other option and reaches the run through its environment too
+(`BY_ENVIRONMENT`), since it is where an `authorization` header ends up.
 """
 
 from __future__ import annotations
@@ -38,6 +40,13 @@ page refuses all three (ADR-0069), so it does not offer them."""
 SECRET_ENV = {"host_token": "ROBOGLOT_HOST_TOKEN", "policy_token": "ROBOGLOT_POLICY_TOKEN"}
 """The variable a secret flag's value reaches a run through, where it has one fixed name. The
 pilot's key and a robot's token are named by the vendor and the robot (`catalog`)."""
+
+BY_ENVIRONMENT = {"extra_body": "ROBOGLOT_EXTRA_BODY"}
+"""Options chosen on the page as any other, kept in its setup as any other, and handed to a run
+through the variable Roboglot reads when the flag is absent rather than as the flag. `--extra-body`
+is a JSON object a vendor asked for and the canonical place for an `authorization` header, and a
+child's command line, the one the page keeps and the "same as" line it shows are all read by
+more eyes than its environment. `run` and `drive` both read `ROBOGLOT_EXTRA_BODY`."""
 
 KINDS = ("task", "switch", "either", "list", "integer", "number", "text")
 """`switch` is on or off; `either` is on, off, or left to the task file or the environment,
@@ -199,14 +208,14 @@ def shown_defaults() -> dict[str, Any]:
 def argv_for(command: str, values: Mapping[str, Any]) -> list[str]:
     """`[command, ...]`: the task argument where there is one, then every option whose value in
     `values` differs from its default, in the command's own order. A secret never: it goes by the
-    environment. An option `values` does not name is left at its default, as is one the command
-    does not have, which is how one set of choices makes both commands, but for one whose two
-    defaults differ, which is the default the page shows (`shown_defaults`). What a VLA pilot
-    refuses is left out (`pilot_rule`)."""
+    environment, and so does the extra body (`environment_for`). An option `values` does not name
+    is left at its default, as is one the command does not have, which is how one set of choices
+    makes both commands, but for one whose two defaults differ, which is the default the page
+    shows (`shown_defaults`). What a VLA pilot refuses is left out (`pilot_rule`)."""
     values = pilot_rule({**shown_defaults(), **values})
     argv = [command]
     for option in options(command):
-        if option.secret or option.name not in values:
+        if option.secret or option.name in BY_ENVIRONMENT or option.name not in values:
             continue
         value = values[option.name]
         if option.kind == "task":
@@ -230,6 +239,39 @@ def argv_for(command: str, values: Mapping[str, Any]) -> list[str]:
         elif value not in (None, "") and value != option.default:
             argv += [str(option.flag), str(value)]
     return argv
+
+
+def environment_for(command: str, values: Mapping[str, Any]) -> dict[str, str]:
+    """What `argv_for` leaves off the command line for `BY_ENVIRONMENT` and hands a run through
+    its environment instead: each such option of `command` that `values` sets, under its
+    variable, exactly as it was typed, by the same rules as the command line (`pilot_rule`). A
+    blank one is handed nothing, so a variable the shell set is read as it was with no flag."""
+    values = pilot_rule({**shown_defaults(), **values})
+    taken = {option.name for option in options(command)}
+    return {
+        env: str(values[name])
+        for name, env in BY_ENVIRONMENT.items()
+        if name in taken and str(values.get(name) or "").strip()
+    }
+
+
+def body_refusal(command: str, values: Mapping[str, Any]) -> str | None:
+    """The refusal of an extra body that is not one JSON object a run may take, said by the page
+    before it starts the run, or None. `run` refused such a body for every pilot as it parsed
+    `--extra-body`, and the page hands it on as `ROBOGLOT_EXTRA_BODY` (`environment_for`), which
+    only the pilots on OpenAI's API read: for Anthropic's or Google's the run went ahead with it
+    unread and nothing said. In the words `run` used for the flag (`parse_extra_body`)."""
+    text = environment_for(command, values).get(BY_ENVIRONMENT["extra_body"])
+    if text is None:
+        return None
+    from roboglot.agent.providers.base import ProviderError
+    from roboglot.agent.providers.openai import parse_extra_body
+
+    try:
+        parse_extra_body(text, source="--extra-body")
+    except ProviderError as refused:
+        return str(refused)
+    return None
 
 
 def parsed(argv: Sequence[str]) -> dict[str, Any]:

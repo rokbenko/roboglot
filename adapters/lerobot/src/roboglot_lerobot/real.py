@@ -76,6 +76,7 @@ from roboglot.adapters.base import (
     RestResult,
 )
 from roboglot.adapters.threads import DaemonThreads
+from roboglot.command import redacted_url
 from roboglot.transport.base import (
     Ack,
     CameraFrame,
@@ -403,8 +404,9 @@ def _camera_refusal(
     why: str, url: str, label: str = "real", hint: str = CAMERA_HINT
 ) -> AdapterError:
     """A refused `--camera-url`, from the backend `label` names (`LeRobotReal.label`), with
-    `hint` saying what a camera is there."""
-    return AdapterError(f"lerobot {label}: --camera-url {url!r}: {why}. {hint}")
+    `hint` saying what a camera is there. The url is quoted as the run's record has it
+    (`redacted_url`): an IP camera's url carries its password, and it is refused here."""
+    return AdapterError(f"lerobot {label}: --camera-url {redacted_url(url)!r}: {why}. {hint}")
 
 
 def parse_camera_url(url: str, *, label: str = "real", hint: str = CAMERA_HINT) -> CameraSpec:

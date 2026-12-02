@@ -14,7 +14,7 @@ import streamlit as st
 
 from roboglot.ui import printable, printable_lines
 from roboglot.webui import catalog, jobs, widgets
-from roboglot.webui.options import argv_for
+from roboglot.webui.options import argv_for, body_refusal, environment_for
 from roboglot.webui.state import setup
 
 
@@ -30,10 +30,12 @@ def _current() -> Any:
 def screen() -> None:
     st.title("Chat")
     job = _current()
-    if job is None or not job.running:
+    widgets.others("chat", job)  # every other chat going, so no question is on no screen
+    if job is None or not job.going:
         if job is not None:
-            _conversation(job)
-            widgets.outcome(job.snapshot())
+            view = job.snapshot()
+            _conversation(job, gone=view["end"] is None)
+            widgets.outcome(view)
         if st.button("Start a chat", type="primary", width="stretch"):
             _start()
         st.caption("The chat runs with the robot and pilot chosen on Setup.")
@@ -60,13 +62,16 @@ def screen() -> None:
 def _start() -> None:
     shared = setup()
     values = shared.options()
+    if (refused := body_refusal("drive", values)) is not None:
+        st.error(refused)
+        return
     try:
         job = jobs.table().start(
             "chat",
             argv_for("drive", values),
             robot=str(values.get("robot") or "") or None,
             holds=catalog.robot_identity(values.get("robot"), values.get("address")),
-            env=catalog.session_environment(shared.keys),
+            env={**catalog.session_environment(shared.keys), **environment_for("drive", values)},
         )
     except RuntimeError as e:
         st.error(str(e))
@@ -87,13 +92,18 @@ def _records(job: Any) -> dict[int, dict[str, Any]]:
     return lines
 
 
-def _conversation(job: Any) -> None:
+def _conversation(job: Any, *, gone: bool = False) -> None:
+    """Each line sent and what became of it. `gone` is a session whose process ended with no
+    end record: nothing is working out a line it left unanswered, and the notice under the
+    conversation says what became of the robot."""
     records = _records(job)
     for n, text in enumerate(list(job.sent), start=1):
         with st.chat_message("user"):
             st.write(text)
         said = records.get(n, {})
         routed, ended = said.get("routed"), said.get("ended")
+        if routed is None and gone:
+            continue
         with st.chat_message("assistant"):
             if routed is None:
                 st.caption("working it out")
@@ -131,7 +141,7 @@ def _watch(job: Any) -> None:
         widgets.frame(view)
         with st.container(height=520, autoscroll=True):
             _conversation(job)
-        if not view["running"]:
+        if not view["going"]:
             st.rerun()
 
     live()

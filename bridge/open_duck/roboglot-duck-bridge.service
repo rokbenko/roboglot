@@ -1,6 +1,6 @@
 [Unit]
 Description=Roboglot bridge for the Open Duck Mini v2 (this process IS the 50 Hz walk loop)
-Documentation=https://github.com/rokbenko/quackd/blob/main/docs/adapters/open_duck/README.md
+Documentation=https://github.com/rokbenko/roboglot/blob/main/docs/adapters/open_duck/README.md
 After=network-online.target
 Wants=network-online.target
 ConditionPathExists=/dev/ttyACM0

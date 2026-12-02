@@ -6,7 +6,7 @@ Thanks for taking a toy duck seriously. Two kinds of contribution matter most: *
 ## Dev setup
 
 ```bash
-git clone https://github.com/rokbenko/quackd && cd Roboglot
+git clone https://github.com/rokbenko/roboglot && cd roboglot
 uv sync                        # the core and all ten robots, editable, no robot SDKs, on Python 3.12
 uv tool install pre-commit     # the hooks' runner, in an environment of its own, not in the lock
 pre-commit install

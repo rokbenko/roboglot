@@ -14,9 +14,7 @@ import json
 import re
 import shutil
 import subprocess
-import tomllib
 from pathlib import Path
-from urllib.parse import urlsplit
 
 import pytest
 
@@ -57,33 +55,19 @@ def _line(text: str, offset: int) -> int:
     return text.count("\n", 0, offset) + 1
 
 
-def _repository() -> tuple[str, str]:
-    """The owner and the last segment of the repository's address in pyproject.toml."""
-    project = tomllib.loads((REPO / "pyproject.toml").read_text(encoding="utf-8"))["project"]
-    owner, name = urlsplit(project["urls"]["Repository"]).path.strip("/").split("/")[:2]
-    return owner, name
-
-
-def test_the_earlier_name_is_only_ever_part_of_the_repository_s_address() -> None:
-    """Everything but the GitHub repository took the new name, and the repository keeps the old
-    one until its owner renames it, because people know the project by that link (ADR-0080).
-    Anywhere else the earlier name is a leftover: a word a person reads, a variable, a key on disk
-    that nothing reads any more. The history is held to this as well, since the rename rewrote it.
-
-    The address that may carry it is built from the URL, so on the day the repository is renamed
-    nothing carries it legitimately any more, and every occurrence left fails here."""
-    owner, name = _repository()
-    allowed = re.compile(re.escape(owner) + "(?:/|%2F)" + re.escape(name), re.IGNORECASE)
+def test_the_earlier_name_is_nowhere() -> None:
+    """The repository was the last thing to carry the earlier name, in its address, and it took
+    the new one in December 2026 (ADR-0080). So any occurrence is a leftover: a word a person
+    reads, a variable, a key on disk that nothing reads any more, a link that only works for as
+    long as GitHub redirects it. The history is held to this as well, since the rename rewrote
+    it."""
     needle = re.compile(re.escape(EARLIER), re.IGNORECASE)
-    found = []
-    for path, text in _tracked_texts():
-        inside = [m.span() for m in allowed.finditer(text)]
-        found += [
-            f"{path}:{_line(text, m.start())}"
-            for m in needle.finditer(text)
-            if not any(start <= m.start() and m.end() <= end for start, end in inside)
-        ]
-    assert not found, "the earlier name outside the repository's address:\n" + "\n".join(found)
+    found = [
+        f"{path}:{_line(text, m.start())}"
+        for path, text in _tracked_texts()
+        for m in needle.finditer(text)
+    ]
+    assert not found, "the earlier name:\n" + "\n".join(found)
 
 
 #: Each retired word: what it was, its pattern, and which tracked files may not say it, the
