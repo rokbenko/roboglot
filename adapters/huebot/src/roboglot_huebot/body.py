@@ -97,9 +97,13 @@ pilot beside its body and to a task file that asks for one (`roboglot.glotfile.v
 def _shim_line(shim: dict[str, Any]) -> str:
     """`API v41, build 0.16.1, revision d818af5`: the version, the build and the revision the
     shim answered `hello` with. The protocol lets the last two be null, so either can be
-    missing."""
-    build = shim.get("daemon_version") or "none named"
-    revision = shim.get("revision") or "none"
+    missing. Both are passed on as the shim's other words are (`peer_words`), since the line is
+    a row on `doctor`'s screen."""
+    # imported here, as the Microduck's body imports it: the transport imports the bodies
+    from roboglot_microduck.transports.jsonrpc_unix import peer_words
+
+    build = peer_words(shim.get("daemon_version") or "none named")
+    revision = peer_words(shim.get("revision") or "none")
     return f"API v{shim.get('api_version')}, build {build}, revision {revision}"
 
 

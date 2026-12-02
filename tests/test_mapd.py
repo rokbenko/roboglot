@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 import math
 import threading
 import time
@@ -18,23 +19,34 @@ from roboglot.space.odometry import OdometrySource, OdometryTrack
 from roboglot.space.places import FrameRecord, Place, PlaceBook, PlaceStore
 from roboglot.space.pose import Pose2D
 from roboglot.space.source import SpatialSourceBase
-from roboglot.transport.base import Intent
+from roboglot.transport.base import Intent, TransportError
 from roboglot.verbs.places import PLACE_VERBS, GoToPlaceParams
 from roboglot.verbs.registry import VerbContext
 from roboglot_microduck import MicroduckAdapter
 from roboglot_microduck import mapd_upstream_api as mapd_api
+from roboglot_microduck.transports import jsonrpc_unix
 from roboglot_microduck.transports.jsonrpc_unix import JsonRpcUnixTransport
 from roboglot_microduck.transports.mapd import (
     FINGERPRINT_STOPS,
     LOST_WORDS,
     STALE_S,
     MapdSource,
+    MapdUnavailable,
+    _Link,
     lost_words,
     same_map,
 )
 from tests.fake_mapd import FakeMapd
 from tests.fake_robotd import FakeRobotd
-from tests.support import until_async, unused_port
+from tests.support import (
+    WORDY_REASON,
+    SteppedLoop,
+    UnreadWriter,
+    let_go,
+    stuck_link,
+    until_async,
+    unused_port,
+)
 
 
 @pytest.fixture
@@ -170,6 +182,68 @@ async def test_a_mapd_that_is_not_mapping_leaves_odometry_and_says_why(
         await t.close()
 
 
+class _NotMapping:
+    """mapd's links as `MapdSource` asks them, answering every connect that mapd is not mapping,
+    and why."""
+
+    def __init__(self, why: str) -> None:
+        self.why = why
+
+    async def connect(self) -> dict[str, Any]:
+        return {"state": {}, "unavailable": self.why}
+
+    async def close(self) -> None:
+        return None
+
+
+async def _what_mapd_said_went_on_as(why: str) -> list[str]:
+    """What became of `why`, said by mapd four ways: as why it is not mapping at a connect, and
+    again once the link came back, as an error's message, and as a word for being lost."""
+    loop = asyncio.get_running_loop()
+    assert isinstance(loop, SteppedLoop)
+    source, _ = _source()
+    source.client = _NotMapping(why)  # type: ignore[assignment]
+    with pytest.raises(MapdUnavailable) as refused:
+        await source.start()
+    source._gone("mapd closed the connection")
+    await loop.turns()
+    loop.now += STALE_S  # the wait before the link is tried again
+    await loop.turns()
+    lost = source.fix().lost or ""
+    await source.close()
+    link = _Link(
+        "tcp://127.0.0.1:1", timeout_s=1.0, on_note=lambda _m: None, on_lost=lambda _w: None
+    )
+    waiting: asyncio.Future[Any] = loop.create_future()
+    link._pending[1] = waiting
+    error = {"jsonrpc": "2.0", "id": 1, "error": {"code": 1, "message": why}}
+    link._take(json.dumps(error).encode())
+    return [str(refused.value), lost, str(waiting.exception()), lost_words(why)]
+
+
+def test_what_mapd_says_goes_on_escaped_and_cut_to_one_bound() -> None:
+    """mapd's words went on whole and raw: why it is not mapping into the warning a connect
+    leaves and into every reading once the link came back to a mapd still not mapping, an
+    error's message into the refusal of a question, and a word for being lost, quoted whole. One
+    answer could fill the record and the LLM's next prompt, and carry a sequence that clears a
+    terminal. Each is cut to a bound now, with every unprintable character written as its escape,
+    and an ordinary word reads exactly as it did. The stand-in for mapd answers on a loop whose
+    clock is the test's, so the wait before the link is tried again takes no time."""
+    ordinary = "no ToF frames from tofd"
+    with asyncio.Runner(loop_factory=SteppedLoop) as runner:
+        before = runner.run(_what_mapd_said_went_on_as(ordinary))
+        wordy = runner.run(_what_mapd_said_went_on_as(WORDY_REASON))
+    assert before == [
+        f"mapd at tcp://127.0.0.1:1 is not mapping: {ordinary}",
+        f"the link to mapd is gone (mapd is not mapping: {ordinary})",
+        f"1: {ordinary}",
+        f"mapd says {ordinary!r}, a word Roboglot has not read, which it takes for lost",
+    ], "an ordinary word reads as it did"
+    for was, now in zip(before, wordy, strict=True):
+        assert "\x1b" not in now and "\\x1b[2J" in now, now[:80]
+        assert len(now) <= len(was) + jsonrpc_unix.SAID_CHARS, (len(now), now[:80])
+
+
 async def test_a_slow_mapd_never_holds_robot_move_back(robotd: FakeRobotd, mapd: FakeMapd) -> None:
     """mapd is asked on links of its own: an answer it sits on while a walk goes on never reaches
     robotd's, where `robot.move` goes."""
@@ -197,6 +271,75 @@ async def test_a_slow_mapd_never_holds_robot_move_back(robotd: FakeRobotd, mapd:
             await asking
     finally:
         await t.close()
+
+
+def test_a_question_to_a_mapd_that_stops_reading_ends_by_its_deadline() -> None:
+    """A question to mapd waited for its line to drain before its deadline began, so a mapd, or
+    a tunnel to it, that stopped reading with the socket open held the question for good: the
+    map a walk plans on and the first stops a frame is known by never came, and nothing said
+    why. The write, the drain and the answer are one deadline now, the link's own, and at that
+    deadline the link is given up, what was queued on it dropped, so no question it refused
+    reaches mapd later, and the source tries mapd again. The drain is held open by a writer that
+    never takes the line, and the loop's clock is the test's, so nothing here waits on the
+    machine's speed."""
+    with asyncio.Runner(loop_factory=SteppedLoop) as runner:
+        runner.run(_asked_of_a_mapd_that_stops_reading())
+
+
+async def _asked_of_a_mapd_that_stops_reading() -> None:
+    loop = asyncio.get_running_loop()
+    assert isinstance(loop, SteppedLoop)
+    bound = 1.0  # the link's own deadline, whichever it is given
+    lost: list[str] = []
+    link = _Link("tcp://127.0.0.1:1", timeout_s=bound, on_note=lambda _m: None, on_lost=lost.append)
+    unread = UnreadWriter()
+    link._writer = unread  # type: ignore[assignment]
+    asking = asyncio.ensure_future(link.request(mapd_api.MAPD_GRID.name))
+    await unread.draining.wait()
+    loop.now += bound / 2
+    await loop.turns()
+    assert not asking.done(), "the question ended at half its deadline"
+    loop.now += bound / 2
+    await loop.turns()
+    assert asking.done(), "the question still waits on its drain, past its deadline"
+    said = asking.exception()
+    assert isinstance(said, TransportError) and f"within {bound:g} s" in str(said), said
+    assert len(unread.written) == 1 and not link._pending
+    assert unread.aborted and link.lost is not None and lost == [link.lost], "not given up"
+
+
+def test_a_mapd_links_close_on_a_link_that_stopped_reading_ends() -> None:
+    """mapd's link closed as robotd's did, waiting on `wait_closed()` with no deadline, which
+    asyncio ends only once what is queued has gone, and the transport's own close waits on it.
+    It waits as long as a question may take now, and past it drops the link and what was queued."""
+    with asyncio.Runner(loop_factory=SteppedLoop) as runner:
+        runner.run(_mapd_closed_on_a_stuck_link())
+
+
+async def _mapd_closed_on_a_stuck_link() -> None:
+    loop = asyncio.get_running_loop()
+    assert isinstance(loop, SteppedLoop)
+    bound = JsonRpcUnixTransport("tcp://127.0.0.1:1").request_timeout_s  # what MapdSource passes
+    link = _Link(
+        "tcp://127.0.0.1:1", timeout_s=bound, on_note=lambda _m: None, on_lost=lambda _w: None
+    )
+    reader, writer, far = await stuck_link()
+    link._reader, link._writer = reader, writer
+    link._pump = asyncio.create_task(link._read_loop())
+    try:
+        closing = asyncio.ensure_future(link.close())
+        await loop.turns()
+        loop.now += bound / 2
+        await loop.turns()
+        assert not closing.done(), "a close gave up before its time"
+        loop.now += bound / 2
+        await loop.turns()
+        assert closing.done(), (
+            f"mapd's close still waits on wait_closed() for "
+            f"{writer.transport.get_write_buffer_size()} bytes nobody reads"
+        )
+    finally:
+        await let_go(writer, far)
 
 
 async def test_mapd_gone_mid_walk_ends_the_walk_lost_and_never_walks_on_by_odometry(

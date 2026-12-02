@@ -181,8 +181,13 @@ class WebRtcCamera:
         self.rotate: int | None = None
         """How far clockwise a frame turns to stand upright, once `mediad` has said a quarter turn,
         or None. No frame is handed out while it is None."""
-        self._frame: Image.Image | None = None
+        self._frame: Any = None
+        """The newest frame off the track, as it came: an `av.VideoFrame`, which is not a picture
+        until it is converted (`_converted`)."""
         self._frame_at: float | None = None
+        self._picture: tuple[Any, Image.Image | str] | None = None
+        """The newest frame asked for, beside its picture, or beside why it has none
+        (`_converted`)."""
         self._upright: tuple[Image.Image, int, Image.Image] | None = None
         """The newest frame asked for, turned upright, beside the decoded frame and the turn it
         came from (`_turned`)."""
@@ -211,7 +216,8 @@ class WebRtcCamera:
             return None
         if max_age_s is not None and time.monotonic() - self._frame_at > max_age_s:
             return None
-        return self._turned(frame, rotate)
+        picture = self._converted(frame)
+        return None if picture is None else self._turned(picture, rotate)
 
     @property
     def ready(self) -> bool:
@@ -238,6 +244,9 @@ class WebRtcCamera:
             return f"no frame has decoded from {redacted_url(self.address)} yet"
         if self.rotate is None:
             return UNTURNED
+        kept = self._picture
+        if kept is not None and kept[0] is self._frame and isinstance(kept[1], str):
+            return kept[1]
         age = time.monotonic() - self._frame_at
         window = "" if max_age_s is None else f" the {max_age_s:g} s"
         return (
@@ -431,23 +440,49 @@ class WebRtcCamera:
             log.warning("webrtc camera: could not ask mediad what its video is: %s", e)
 
     async def _drain(self, track: Any) -> None:
-        """Decode frames until the track ends. The newest one is all anybody wants."""
+        """Read frames until the track ends. The newest one is all anybody wants, so none is
+        converted here (`_converted`)."""
         while True:
             try:
                 frame = await track.recv()
             except Exception:  # the track ended, or the session did
                 return
-            self._took_frame(frame.to_image())
+            self._took_frame(frame)
 
-    def _took_frame(self, image: Image.Image) -> None:
-        """Keep a decoded frame as the newest, as it came off the track: it is turned when it is
-        asked for (`_turned`)."""
-        self._frame = image
+    def _took_frame(self, frame: Any) -> None:
+        """Keep a decoded frame as the newest, as it came off the track: it is converted to a
+        picture (`_converted`) and turned (`_turned`) when it is asked for."""
+        self._frame = frame
         self._frame_at = time.monotonic()
         self.frames += 1
         self._first.set()
         if self.rotate is not None:
             self._settled.set()
+
+    def _converted(self, frame: Any) -> Image.Image | None:
+        """`frame` as a picture, converted the first time it is asked for and kept, or None when
+        it will not convert, which `why_no_frame` then says.
+
+        The track hands out frames decoded but not yet pictures, and converting one to RGB holds
+        the event loop for tens of milliseconds at 720p. Converted as each was read, every frame
+        cost that though only the newest is ever handed out, and a backlog on the track, which
+        is read without a pause, was converted in one burst while the heartbeat, the move feed
+        and the abort waited. Converted here, only a frame somebody asked for is, once. A frame
+        that is a picture already is one."""
+        kept = self._picture
+        if kept is not None and kept[0] is frame:
+            return kept[1] if isinstance(kept[1], Image.Image) else None
+        if isinstance(frame, Image.Image):
+            return frame
+        picture: Image.Image | str
+        try:
+            picture = frame.to_image()
+        except Exception as e:  # no picture, and said why: a read of the camera never raises
+            shown = redacted_url(self.address)
+            picture = f"the newest frame from {shown} would not convert to a picture: {e}"
+            log.warning("webrtc camera: %s", picture)
+        self._picture = (frame, picture)
+        return picture if isinstance(picture, Image.Image) else None
 
     def _turned(self, frame: Image.Image, rotate: int) -> Image.Image:
         """`frame` turned upright by `rotate`. Turned when it is asked for rather than as it
@@ -526,11 +561,16 @@ class WebRtcCamera:
 
     def _video_refused(self, error: Any) -> None:
         """`mediad` answered the question with an error, which it does when it has no video to
-        describe. A push that already said how to turn the frames still stands."""
+        describe. A push that already said how to turn the frames still stands. Its words go on
+        as robotd's do (`peer_words`), since they become `camera_error`, which a verb quotes."""
+        # imported here: the transport imports this module
+        from roboglot_microduck.transports.jsonrpc_unix import peer_words
+
         if self.rotate is not None:
             return
         said = error.get("message") if isinstance(error, dict) else None
-        self.error = f"mediad would not say what its video is: {said or error!r}"
+        shown = peer_words(said) if said else peer_words(repr(error))
+        self.error = f"mediad would not say what its video is: {shown}"
         self._settled.set()
 
 

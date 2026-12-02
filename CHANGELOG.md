@@ -859,6 +859,36 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   made while another waited on a slow detector, a board's for one, handed the first its own
   picture under the first's summary and detections, or left the first words with no picture.
   Each call returns what its own `observe` captured.
+- **A Microduck's WebRTC camera converts only the frame it hands out.** Every frame off a
+  `webrtc://` track was converted to a picture as it arrived, on the event loop that the heartbeat,
+  the twists and the stop share, though only the newest is ever handed out, and a backlog on the
+  track was converted in one burst, tens of milliseconds a frame at 720p, while a walking duck's
+  resends waited. A frame is kept as it came now, and only the newest is converted, once, when it
+  is first asked for. The picture handed out, its turn and its age are as they were.
+- **A Microduck, a Huebot and an Open Duck decode a `--camera-url` frame in a worker thread.**
+  The frame was fetched in a worker and then decoded on the event loop, so a large JPEG held the
+  heartbeat, the twists and the stop for as long as the decode took, hundreds of milliseconds for
+  a 4K one. Each frame is decoded in the worker call that fetched it now, and the frame, its time
+  and every refusal are as they were.
+- **A Microduck's or a Huebot's stop and heartbeat end in their time on a link that stops
+  reading.** A request waited for its line to be taken by the socket before its
+  `request_timeout_s` began, and a twist or a held gaze had no limit at all, so a robotd, or an
+  ssh forward to it, that kept the connection open and stopped reading held a stop that never
+  came back, a heartbeat that never failed and a twist that waited for good. The write, the wait
+  for the socket and the answer share the one deadline now, a twist that the socket has not
+  taken within it is refused and a held gaze ends there, and a question to `mapd` ends by its own
+  deadline in the same way. A line the socket has not taken by its deadline is never sent: the
+  link is dropped with what was queued on it, so a twist, a pose or a skill refused that way
+  cannot reach the robot once it reads again, and every call after fails at once, saying why. A
+  close waits as long as a line may and drops the link past that, where a teardown on such a link
+  waited for good. A link that reads works as before.
+- **A Microduck or a Huebot hands out no frame from before a close or a reconnect.** The
+  transport kept its newest frame and when it came across a close, so a fetch that failed after
+  it, with the transport closed or connected again, handed out the picture from the earlier
+  connection as the current view for as long as it was young enough, and a frame a read fetched
+  while the transport was closed passed for the next connection's first, so a camera down by then
+  read as working. A close forgets the frame, its time and the last fetch's failure now, and a
+  connect starts the camera afresh, so only a frame fetched on the new connection is handed out.
 - **`robot_observe` encodes its pictures in a worker thread.** Each camera's PNG was encoded on the
   event loop that every robot's heartbeat and every verb still sending share, so a body walking
   beside the call missed its resends for as long as the encodes took. They are encoded in a worker
@@ -1876,6 +1906,17 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   younger one, which can be a live writer's; and a file the filesystem leaves readable by others
   is written, with a warning on stderr naming it. A write that meets no other writer gives the
   same file as before.
+- **What a Microduck's robotd, a Huebot's shim or `mapd` says goes on escaped and cut.** A health
+  reason, an error's message, a refused intent's reason, the policy the state names, the skills a
+  Huebot's shim listed as a refusal quotes them, the build a version warning quotes, the release
+  and revision every state and `doctor`'s row for the robot show, the first line of a camera's
+  error page, mediad's among them, mediad's refusal to say what its video is, and why `mapd` is
+  not mapping went on whole or raw into the heartbeat's failure, every refusal, the state,
+  `camera_error`, the map warning and the checklist's screen, so one answer could fill the record
+  and the LLM's next prompt, and carry a sequence that clears a terminal. Each is cut to 200
+  characters now, with every character that cannot be printed written as its escape, and never
+  cut inside one, and a word `mapd` uses for being lost that Roboglot has not read is quoted as
+  far as a policy label is. An ordinary reason reads as it did.
 - **An Open Duck bridge whose named token file is missing, or whose token file is empty, refuses
   to start.** A named file that was missing was no token, silently, and an empty one was no token
   with a warning, so either started a bridge that admitted any client. Both refuse to start now,

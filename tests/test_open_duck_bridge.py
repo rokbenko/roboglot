@@ -361,6 +361,30 @@ async def test_a_frame_is_read_under_the_frame_limit_and_the_fetch_ends_there() 
     assert client.CAMERA_MAX_BYTES == SNAPSHOT_MAX_BYTES
 
 
+async def test_a_frame_is_decoded_in_the_worker_thread_that_fetched_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The bytes of a frame came off a worker thread and were then decoded on the event loop, so
+    a large JPEG held the heartbeat, the twists and the stop for as long as Pillow took. A
+    frame is decoded in the worker call that fetched it now, and is the frame and the age the
+    camera served. Where each decode ran is counted, not timed, so one on the loop's thread fails
+    this on any machine."""
+    decoded: list[int] = []
+    decode = client.camera_url_frame
+
+    def counted(data: bytes) -> Image.Image:
+        decoded.append(threading.get_ident())
+        return decode(data)
+
+    monkeypatch.setattr(client, "fetch_frame", lambda *_a, **_k: (_jpeg(), 0.25))
+    monkeypatch.setattr(client, "camera_url_frame", counted)
+    t = OpenDuckBridge(camera_url="http://127.0.0.1:9/snapshot.jpg")  # never dialled
+    frame = await t.get_frame()
+    assert frame is not None and frame.size == (24, 16)
+    assert t.frame_age_s == 0.25 and t.camera_error is None
+    assert decoded and threading.get_ident() not in decoded, "decoded on the event loop"
+
+
 @pytest.mark.parametrize("source", ["hello", "--camera-url"])
 async def test_a_trickling_camera_is_cut_at_one_deadline_and_nothing_reads_on(source: str) -> None:
     """`CAMERA_TIMEOUT_S` bounded each socket read, not the fetch, and `get_frame` awaited the
