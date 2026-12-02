@@ -114,6 +114,8 @@ def _link_fresh(state: RobotState) -> str | None:
     A stale reading means the host is gone: it exits by itself after an hour
     (`upstream_api.CONNECTION_TIME_S`), and its 500 ms watchdog has already stopped the base.
     Refusing here is what makes that legible instead of a verb that claims a move nobody made.
+    A host whose observations are refused is said to be that, in the transport's words
+    (`zmq_host.XLerobotZmq._refused`): it is running, and restarting it would help nothing.
     """
     stale_ms = state.extras.get("stale_ms")
     if stale_ms is None:
@@ -121,10 +123,12 @@ def _link_fresh(state: RobotState) -> str | None:
     window = float(state.extras.get("stale_limit_ms") or 500.0)
     if float(stale_ms) <= window:
         return None
+    late = f"no observation from the robot for {float(stale_ms):.0f} ms (limit {window:.0f} ms)"
+    if refused := state.extras.get("observations_refused"):
+        return f"{late}. {refused}"
     return (
-        f"no observation from the robot for {float(stale_ms):.0f} ms (limit {window:.0f} ms): "
-        "the host is not answering. It exits by itself an hour after it was started, so it "
-        "probably needs restarting on the robot."
+        f"{late}: the host is not answering. It exits by itself an hour after it was started, so "
+        "it probably needs restarting on the robot."
     )
 
 
