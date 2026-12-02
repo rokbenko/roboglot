@@ -1175,6 +1175,9 @@ from tests.test_onboard_brain import Run
 from tests.test_onboard_service import HOUSEHOLD, robot
 
 now = [0.0]
+# a line is waited for as long as a busy machine takes to write it: past its bound the close takes
+# the stream for a held one and ends the process itself, which is another road than this one
+onboard_service.LINE_S = onboard_service.FLUSH_S = 30.0
 
 
 class Stuck(Run):
