@@ -152,12 +152,13 @@ again. Nor are the gaps inside a later batch, from a driver that sends its messa
 back a second or more after the last ones, closer than half its pace between batches: once two
 batches have been seen apart the pace is read between them, the last message of one to the first
 of the next, so a base whose `/odom` comes in a batch every two seconds keeps its heartbeat, and
-a stop just after its second batch or any later one listens for the next. A stream's first
+a stop just after a batch listens for the next. A stream's first
 messages pace it by their own gaps however close together they came, so a stream that dies in
 its first burst is judged as any is, but while everything has come in that first burst it is
 given two seconds at least, the slowest pace taken, since a driver that batches has shown no gap
-between its batches yet. Messages that keep coming back to back for a whole second are a stream
-that fast. A stream is not judged before
+between its batches yet. A first burst that went on for a fifth of a second is a stream that fast
+and not a batch, so after a pause its own gaps are its pace again once five have come, and so are
+messages that keep coming back to back for a whole second. A stream is not judged before
 its pace is known, so a base whose `/odom` comes once every two seconds is not quiet between its
 first messages. A beat past that window is silent whether the bridge has `rosapi` or not. It
 asks the bridge for its topic list in the background, and the answer is a sign of life when it
@@ -209,6 +210,13 @@ is up`. A base that publishes `/odom` only while it moves says this of a stop se
 after it has stood still past that window. A base that never had `/odom`, a camera's base among
 them, is vouched for by its link, as before.
 
+The same holds while `/odom` has brought only its first burst, however lately: nothing has said
+when its next message is due, and its driver may have died with that burst. The stop listens for
+`/odom` alone for two seconds, as long as the heartbeat gives it, so a driver that batches confirms
+its own stop with its next batch, and with only the camera or the bridge heard the stop is not
+known to have reached the base: `but /odom has brought one burst of messages and nothing for 0.5 s
+since`.
+
 Listening is what a stop costs here. On a live link it ends with the next message or the answer,
 and at worst, on a stream at the slowest pace taken, a stop's answer comes four seconds after its
 zero, inside the five the `stop` verb is given and the executor waits for a stop it owes. A base
@@ -220,14 +228,15 @@ which the run says after the close.
 The worst cases follow from the constants: the heartbeat beats every half second (B), the
 floor is a second, a window is five of a stream's pace, two silent beats fail it, the slowest
 pace taken is two seconds, a request is given two seconds before a beat counts it unanswered,
-and a stop listens two of its stream's pace, a second at least.
+and a stop listens two of its stream's pace, a second at least, and two seconds at least while
+`/odom` has brought only its first burst.
 
 | Kind of base | Longest a dead link goes unnoticed | What a stop says meanwhile |
 |---|---|---|
 | `/odom` at 10 Hz, with `rosapi` or without | a second, then 2B: 2 s | `went out but is not known to have reached the body`, after listening 1 s |
 | `/odom` at half a hertz, or slower, or in batches two seconds apart | 5 × 2 s, then 2B: 11 s, the most for any stream | the same, after listening 4 s |
 | `/odom` at 10 Hz after a pause it came back from, of 3 s or 30 s | 2 s again once five fresh gaps have come, and 11 s at most before then | the same, after listening 1 s, and 4 s at most before then |
-| `/odom` that dies in its first burst: a driver's first batch, or a stream faster than a hundredth of a second in its first second | 2 s, then 2B: 3 s, with `rosapi` or without | the same, after listening 1 s |
+| `/odom` that dies in its first burst: a driver's first batch, or a stream faster than a hundredth of a second in its first second | 2 s, then 2B: 3 s, with `rosapi` or without | the same, after listening 2 s for `/odom`, whatever the camera or the bridge sends |
 | `/odom` at 10 Hz gone quiet, while the bridge answers or a camera still sends: the base's driver gone | never while a camera still sends or the bridge answers each ask within a beat, half a second; a bridge slower than that ends the run as a dead link does, a second, then 2B: 2 s after `/odom` went quiet | `went out but is not known to have reached the body`, what the bridge sent and when, `but /odom has brought nothing`, after listening 1 s for `/odom` |
 | no stream, a bridge that answered at connect | a second, B, then twice 2 s and B: 6.5 s | `stopped (velocity zeroed)`, while the socket reads up |
 | no stream, a bridge that did not answer at connect | never: only the socket's own state | `stopped (velocity zeroed)`, while the socket reads up |

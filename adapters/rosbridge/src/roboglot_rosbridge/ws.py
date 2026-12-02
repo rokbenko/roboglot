@@ -92,6 +92,14 @@ a stream's pace: under a hundredth of a second, where those six held messages ca
 apart, and a 100 Hz stream, faster than an /odom or a camera a base publishes, is a hundredth
 apart. After a long gap only messages this close are taken as ones it held (`_Pace`), so a
 stream that starts again at its own rate sets its pace at once."""
+RATE_SHOWN_S = STALE_FLOOR_S / STALE_PERIODS
+"""How long a stream's first burst must have gone on for its own gaps to be taken for the stream's
+rate, which its messages after a pause are then told by (`_Pace`): a fifth of a floor, the slowest
+pace whose window is still the floor. A batch is let go at once, so a first burst shorter than
+that, a small part of the floor or more its driver waits between two, is taken for a batch until a
+gap between them has come. A longer one is a stream past a hundred hertz in its first second: one
+that paused there was taken for a batch when it came back, and kept the pause's window, up to ten
+seconds, for a second more."""
 LISTEN_FLOOR_S = STALE_FLOOR_S
 """The least a stop listens, whatever its stream's pace: a stop gives the link no less time to
 show it is alive than a stream's window gives it, the floor. A pace is measured from arrivals,
@@ -137,7 +145,9 @@ class _Pace:
     driver that batches has shown no gap between its batches yet, though, so while every
     message has come in that first burst the window is held to the slowest pace a stream is
     taken at (`SLOWEST_PACE_S`), the gap a next batch is waited for at the most; the slower
-    pace between batches is taken once a gap outside the burst has come."""
+    pace between batches is taken once a gap outside the burst has come. A first burst that went
+    on for `RATE_SHOWN_S` is no batch, and what it measured is the stream's own rate after a
+    pause."""
 
     def __init__(self) -> None:
         self.at: float | None = None
@@ -189,8 +199,11 @@ class _Pace:
             self._gaps.append(gap)
             self.pace = min(max(self._gaps), SLOWEST_PACE_S)
             if gap >= STALE_FLOOR_S:
-                # a pace the first burst gave is no rate the next burst can be told apart by
-                own = pace if pace is not None and not self._first_burst else None
+                # a pace a short first burst gave, a batch's, is no rate the next burst can be told
+                # apart by; one that went on for `RATE_SHOWN_S` is the stream's own
+                began = self._burst_at
+                shown = began is not None and self.at - began >= RATE_SHOWN_S
+                own = pace if pace is not None and (shown or not self._first_burst) else None
                 self._burst_at = at
                 self._burst_below = BACK_TO_BACK_S if own is None else min(own / 2, BACK_TO_BACK_S)
             else:
@@ -198,14 +211,22 @@ class _Pace:
             self._first_burst = False
         self.at = at
 
-    def window(self) -> float | None:
+    @property
+    def one_burst(self) -> bool:
+        """Whether the stream has a pace and has shown nothing but its first burst, so that
+        nothing yet says when its next message is due."""
+        return self._first_burst and self.pace is not None
+
+    def window(self, *, held: bool = True) -> float | None:
         """How long the stream may bring nothing before it is quiet: five of its pace, a second
-        at least (`STALE_PERIODS`, `STALE_FLOOR_S`), and the slowest pace taken while it has
-        shown only its first burst (`SLOWEST_PACE_S`), or None while no pace is known."""
+        at least (`STALE_PERIODS`, `STALE_FLOOR_S`), or None while no pace is known. With `held`,
+        the heartbeat's, the slowest pace taken (`SLOWEST_PACE_S`) at least while it has shown
+        only its first burst: that keeps a batching driver's run going until its next batch, and
+        is no evidence that anything arrived, so a stop and the close judge without it."""
         if self.pace is None:
             return None
         window = max(STALE_FLOOR_S, STALE_PERIODS * self.pace)
-        return max(window, SLOWEST_PACE_S) if self._first_burst else window
+        return max(window, SLOWEST_PACE_S) if held and self._first_burst else window
 
 
 def _listen_s(pace: float) -> float:
@@ -615,38 +636,48 @@ class RosbridgeWs:
             if base or not base_only:
                 listener.set()
 
-    def _window(self) -> float | None:
+    def _window(self, *, held: bool = True) -> float | None:
         """How long the link may bring nothing before it may be gone: five of its streams' pace
         now, a second at least (`STALE_PERIODS`, `STALE_FLOOR_S`), and never more than five of
-        the slowest pace taken (`SLOWEST_PACE_S`), or None while no pace is known."""
+        the slowest pace taken (`SLOWEST_PACE_S`), or None while no pace is known; with `held`,
+        the heartbeat's, held to `SLOWEST_PACE_S` while the streams have shown only a first
+        burst (`_Pace.window`)."""
         with self._lock:
-            return self._arrivals.window()
+            return self._arrivals.window(held=held)
 
     def _base_quiet(self) -> str | None:
         """Why the base itself may not have taken a zero Twist the link carried, or None: /odom
-        had a pace and has brought nothing for longer than its window (`_Pace.window`). A base
-        that never had one is not judged by it."""
+        had a pace and has brought nothing for longer than its own window (`_Pace.window`), not
+        the first burst's two seconds, which keep a batching driver's run and vouch for nothing;
+        or it has shown only that first burst, however lately, and its driver may have died with
+        it while the camera or the bridge goes on. A base that never had a pace is not judged."""
         with self._lock:
-            at, window = self._odom_arrivals.at, self._odom_arrivals.window()
+            odom = self._odom_arrivals
+            at, window, one_burst = odom.at, odom.window(held=False), odom.one_burst
         if at is None or window is None or self.endpoint.odom is None:
             return None
         age = time.monotonic() - at
-        if age <= window:
-            return None
-        return (
-            f"{self.endpoint.odom} has brought nothing for {age:.1f} s, longer than the "
-            f"{window:.1f} s its pace gives it"
-        )
+        if age > window:
+            return (
+                f"{self.endpoint.odom} has brought nothing for {age:.1f} s, longer than the "
+                f"{window:.1f} s its pace gives it"
+            )
+        if one_burst:
+            return (
+                f"{self.endpoint.odom} has brought one burst of messages and nothing for "
+                f"{age:.1f} s since"
+            )
+        return None
 
-    def _quiet(self) -> str | None:
+    def _quiet(self, *, held: bool = True) -> str | None:
         """Why the link's own streams say it may be gone, or None: nothing has come on any topic
-        this transport subscribes for longer than its window (`_window`). None too while no gap
-        is known, as before a second message: a stream is not judged before its pace is, and
-        one slower than the floor was otherwise quiet between every two of its first three
-        messages."""
+        this transport subscribes for longer than its window (`_window`, `held` as there). None
+        too while no gap is known, as before a second message: a stream is not judged before its
+        pace is, and one slower than the floor was otherwise quiet between every two of its
+        first three messages."""
         with self._lock:
             at = self._heard_at
-        window = self._window()
+        window = self._window(held=held)
         if at is None or window is None:
             return None
         age = time.monotonic() - at
@@ -1115,8 +1146,9 @@ class RosbridgeWs:
         """Why a stop cannot vouch for the link, or None: its streams have gone quiet (`_quiet`)
         and no answer has come within the floor either. Judged by what is heard and nothing kept
         from a beat: a message, or an answer, clears it, so a stop after the link came back is
-        not judged by a heartbeat long gone, and with no stream to go by there is nothing to say."""
-        quiet = self._quiet()
+        not judged by a heartbeat long gone, and with no stream to go by there is nothing to say.
+        The streams' own window judges it, not the first burst's two seconds, as `_base_quiet`."""
+        quiet = self._quiet(held=False)
         if quiet is None:
             return None
         answered = self._answered_at
@@ -1313,14 +1345,17 @@ class RosbridgeWs:
         camera's image, says the zero reached the bridge and nothing of the base. So the stop
         listens for /odom alone, asks the bridge with a request of its own whatever else is out,
         and with only the bridge heard says what it heard and when, and that the base is not
-        known to have taken the zero (`_heard_after`, `_base_not_known`). A base that never had
-        /odom, or has none, is vouched for by its link, and one with no stream at all by its
-        socket, as it always was."""
+        known to have taken the zero (`_heard_after`, `_base_not_known`). The same while /odom has
+        shown only its first burst, whatever its age: the stop then listens for /odom as long as
+        the heartbeat gives it (`SLOWEST_PACE_S`), so a driver that batches confirms its stop
+        with its next batch. A base that never had /odom, or has none, is vouched for by its
+        link, and one with no stream at all by its socket, as it always was."""
         if not self._zero():
             return
         sent_at = time.monotonic()
         with self._lock:
             pace, odom_pace = self._arrivals.pace, self._odom_arrivals.pace
+            one_burst = self._odom_arrivals.one_burst
         if pace is None:
             return
         base = self._base_quiet()
@@ -1335,6 +1370,8 @@ class RosbridgeWs:
                 return
         else:
             listen = _listen_s(odom_pace if odom_pace is not None else pace)
+            if one_burst:
+                listen = max(listen, SLOWEST_PACE_S)
             if await self._hears_within(listen, base_only=True):
                 return
             if (heard := self._heard_after(sent_at, mine)) is not None:

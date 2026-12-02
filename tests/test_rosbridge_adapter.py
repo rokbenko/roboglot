@@ -2058,6 +2058,85 @@ async def test_a_stop_after_the_driver_died_after_its_first_batch_does_not_take_
     assert ws.stop_unconfirmed and "/odom" in said, (result.summary, said, listen.made)
 
 
+async def test_a_stop_a_floor_after_the_driver_died_in_its_first_batch_does_not_take_the_camera(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`_base_quiet` read /odom's window, held to `SLOWEST_PACE_S` while /odom has shown only its
+    first batch, so a stop between a floor and two seconds after a driver died there, over a
+    camera that goes on, listened for any sign of life, and the camera's frame vouched for the
+    base: `stopped (velocity zeroed)`. #159 saw /odom quiet past its floor, listened for /odom
+    alone, and said the base is not known to have taken the zero. The two seconds keep a batching
+    driver's run going and no more: a stop judges /odom by its own window, and only /odom can
+    vouch for the base. (The refuter's, refute-5-ros-2 R2-4.)"""
+    _ros, topics, adapter, ex = await _driving("ws://robot.local:9090?image=/cam/compressed")
+    ws = adapter.transport
+    assert isinstance(ws, RosbridgeWs)
+    clock = _Clock()
+    monkeypatch.setattr(ws_module, "time", clock)
+    camera = topics["/cam/compressed"]
+    assert (await adapter.send_intent(Intent.move(0.2, 0.0, 0.0))).accepted
+    _first_burst("a-first-batch", clock, topics["/odom"])
+    frame_s = 0.1
+    quiet_s = (STALE_FLOOR_S + SLOWEST_PACE_S) / 2  # past the floor, inside the first burst's 2 s
+    for _ in range(round(quiet_s / frame_s)):  # the driver is gone; the camera is not
+        clock.t += frame_s
+        camera.callback({"format": "png", "data": _png((255, 0, 0))})
+        await ws.heartbeat()
+
+    async def listen(seconds: float, *, base_only: bool = False) -> bool:
+        clock.t += BACK_TO_BACK_S  # the camera's next frame, after the zero went out
+        camera.callback({"format": "png", "data": _png((255, 0, 0))})
+        return not base_only  # /odom never comes
+
+    monkeypatch.setattr(ws, "_hears_within", listen)
+    result = await ex.run_verb("stop")
+    said = ws.stop_error or ""
+    assert ws.stop_unconfirmed and "/odom" in said, (result.summary, said)
+
+
+async def test_a_stop_in_a_streams_first_burst_is_confirmed_by_that_stream_and_no_other(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Within a floor of /odom's first batch the camera's frame still vouched for the base, a
+    driver dead since that batch or not. While /odom has shown only its first burst nothing says
+    when its next message is due, so only /odom vouches for the base, whatever the burst's age:
+    a stop that hears the camera alone says what it heard and that the base is not known to have
+    taken the zero. It listens for /odom as long as the heartbeat gives it (`SLOWEST_PACE_S`), so
+    a healthy driver that batches confirms its own stop with its next batch."""
+    _ros, topics, adapter, ex = await _driving("ws://robot.local:9090?image=/cam/compressed")
+    ws = adapter.transport
+    assert isinstance(ws, RosbridgeWs)
+    clock = _Clock()
+    monkeypatch.setattr(ws_module, "time", clock)
+    stamp = _first_burst("a-first-batch", clock, topics["/odom"])
+    clock.t += STALE_FLOOR_S / 2  # well inside the window the batch's own pace gives it
+    camera_alone = _Listen(clock, topics["/cam/compressed"])
+    with monkeypatch.context() as patched:
+        patched.setattr(ws, "_hears_within", camera_alone)
+        imaged = await ex.run_verb("stop")
+    assert not imaged.ok and "sent an image on /cam/compressed" in imaged.summary, imaged.summary
+    assert "/odom has brought one burst of messages and nothing for 0.5 s since" in imaged.summary
+    made = _listens(monkeypatch, ws)
+    back = await _a_stop_hearing(ex, ws, topics["/odom"], _odom(0.0, stamp=stamp + SLOWEST_PACE_S))
+    assert back.ok and back.summary.startswith("stopped"), back.summary
+    assert camera_alone.made + made == [(SLOWEST_PACE_S, True)] * 2, (camera_alone.made, made)
+
+
+async def test_a_close_a_floor_after_a_link_died_in_its_first_batch_says_its_zero_may_be_lost(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The close read the first burst's two seconds too, so between a floor and two seconds after
+    a link died in its first batch it wrote no note, where #159's said the zero is not known to
+    have reached the base. The close judges by the stream's own window, as a stop does."""
+    _ros, topics, adapter, _ex = await _driving()
+    clock = _Clock()
+    monkeypatch.setattr(ws_module, "time", clock)
+    _first_burst("a-first-batch", clock, topics["/odom"])
+    clock.t += (STALE_FLOOR_S + SLOWEST_PACE_S) / 2
+    await adapter.close()
+    assert "not known to have reached the base" in (adapter.close_note or ""), adapter.close_note
+
+
 async def test_a_fast_stream_dead_within_a_floor_of_a_pause_is_noticed_as_on_main(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -2081,6 +2160,55 @@ async def test_a_fast_stream_dead_within_a_floor_of_a_pause_is_noticed_as_on_mai
     # five fresh gaps at its own rate have come; then the link dies
     took = await _noticed_within(ws, clock, STALE_FLOOR_S + (SILENT_BEATS + 1) * BEAT_S)
     assert took > STALE_FLOOR_S, took
+
+
+async def test_a_fast_stream_paused_within_its_first_second_is_noticed_as_on_main(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The same pause within the stream's first second: a pace its first burst gave was never
+    taken for the stream's own, so after a pause of a floor and a half the stream's own messages,
+    twice the back-to-back rate, were a burst for a whole floor, its window stayed five pauses,
+    and a link that died then was noticed after them and two beats. #159 had its own pace back
+    after five fresh gaps and noticed it within the floor and two beats. A first burst that went
+    on for `RATE_SHOWN_S` is the stream's own rate, and a shorter one is still taken for a batch.
+    (The refuter's, refute-5-ros-2 R2-3.)"""
+    _ros, topics, adapter, _ex = await _driving()
+    ws = adapter.transport
+    assert isinstance(ws, RosbridgeWs)
+    clock = _Clock()
+    monkeypatch.setattr(ws_module, "time", clock)
+    odom, gap = topics["/odom"], BACK_TO_BACK_S / 2
+    stamp = _paced(clock, odom, gap, int(STALE_FLOOR_S / 2 / gap), 100.0)
+    pause = 1.5 * STALE_FLOOR_S
+    clock.t += pause  # a pause the link comes back from, within the stream's first second
+    _paced(clock, odom, gap, STALE_PERIODS + 1, stamp + pause)
+    # five fresh gaps at its own rate have come; then the link dies
+    took = await _noticed_within(ws, clock, STALE_FLOOR_S + (SILENT_BEATS + 1) * BEAT_S)
+    assert took > STALE_FLOOR_S, took
+
+
+async def test_a_driver_whose_batches_take_a_tenth_of_a_second_to_come_keeps_its_heartbeat(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The other side of `RATE_SHOWN_S`: a driver that batches two seconds of a fast /odom can take
+    a tenth of a second to send it, at a fast stream's own gaps. Taken for the stream's rate, that
+    first batch made the second one's gaps the pace, the window was the floor, and a healthy base
+    without rosapi failed its heartbeat at its second quiet, as before batches were set aside."""
+    _ros, topics, adapter, _ex = await _driving()
+    ws = adapter.transport
+    assert isinstance(ws, RosbridgeWs)
+    clock = _Clock()
+    monkeypatch.setattr(ws_module, "time", clock)
+    gap, stamp = BACK_TO_BACK_S / 2, 100.0
+    size = round(STALE_FLOOR_S / 10 / gap)  # a tenth of a second of messages
+    for _ in range(STALE_PERIODS):
+        start = clock.t
+        stamp = _paced(clock, topics["/odom"], gap, size, stamp)
+        clock.t = start + BEAT_S / 2
+        while clock.t < start + SLOWEST_PACE_S:
+            await ws.heartbeat()  # raises, and fails the test, on a healthy base
+            clock.t += BEAT_S
+        clock.t = start + SLOWEST_PACE_S
 
 
 @pytest.mark.parametrize("death", ["the-base-side-only", "the-whole-link"])
