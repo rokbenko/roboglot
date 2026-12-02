@@ -17,8 +17,8 @@ dependencies = ["roboglot>=0.34.0,<0.35", "pyzmq>=26"]
 xlerobot = "roboglot_xlerobot"
 
 [project.urls]
-Homepage = "https://github.com/rokbenko/quackd"
-Documentation = "https://github.com/rokbenko/quackd/blob/main/docs/adapters/xlerobot/README.md"
+Homepage = "https://github.com/rokbenko/roboglot"
+Documentation = "https://github.com/rokbenko/roboglot/blob/main/docs/adapters/xlerobot/README.md"
 
 [tool.hatch.version]
 path = "src/roboglot_xlerobot/__init__.py"

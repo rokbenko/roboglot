@@ -109,8 +109,8 @@ Five steps with the arm unplugged. Step 3 spends a little on an LLM, and the oth
    so pin the interpreter. These lines take `git` and [uv](https://docs.astral.sh/uv/).
 
    ```bash
-   git clone https://github.com/rokbenko/quackd
-   cd Roboglot
+   git clone https://github.com/rokbenko/roboglot
+   cd roboglot
    uv venv --python 3.12
    ```
 

@@ -1,6 +1,6 @@
 [Unit]
 Description=Roboglot host daemon for an NVIDIA Jetson (camera, detections and board health over HTTP)
-Documentation=https://github.com/rokbenko/quackd/blob/main/bridge/jetson/README.md
+Documentation=https://github.com/rokbenko/roboglot/blob/main/bridge/jetson/README.md
 # After nvargus-daemon, because --camera csi opens the camera through it and a capture that
 # races it at boot fails to open and leaves the daemon with no camera until restarted. The
 # daemon keeps serving and /healthz says it is not ok, so Restart= below never sees that one.

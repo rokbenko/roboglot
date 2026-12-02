@@ -192,6 +192,11 @@ asks once, before the first thing that moves it, whether you are watching it, as
 asks. A no refuses that command, and the next one asks again. `--yes` says you are watching,
 and a pipe without it is refused.
 
+All that `--yes` answers on `roboglot run` and `roboglot drive`, so nobody is asked: every confirm
+gate, but for a verb its backend keeps for a person; the pilot's `Go ahead anyway?`, with go; the
+question whether somebody is watching a body that cannot see its own fall; and the question put
+before a robot only the task file's `robots:` line names connects.
+
 ## One mover at a time
 
 A command that moves the body ends whatever is moving it, a verb or a goal, and waits for that
@@ -264,6 +269,12 @@ With `--glotfile`, the session drives under that file's contract: its allowlist,
 as the executor reads it, its confirm gates, its abort rules and its budgets. Its body is not
 run. A file that leaves its budgets at their defaults, 40 steps and 5 minutes, refuses every
 call but `stop` past either.
+
+Without `--robot`, the file's `robots:` line names the robot: a mock as it says, and any other
+backend only once you answer yes at the console to a question put before anything connects,
+`Connect open_duck:bridge at tcp://open-duck.local:9871?` for a file naming the Open Duck's
+bridge. `--yes` is that yes, and with no console to ask on, a pipe or a file, the session is
+refused.
 
 Without one, the session drives under a contract of its own:
 

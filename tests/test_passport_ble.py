@@ -39,12 +39,14 @@ LINK = json.loads((VECTORS / "ble-link.json").read_text(encoding="utf-8"))
 BASE_SUFFIX = "-0000-1000-8000-00805f9b34fb"
 
 
-def test_the_uuids_are_the_recipe_and_outside_the_bluetooth_base_range() -> None:
+def test_the_uuids_are_the_specs_and_outside_the_bluetooth_base_range() -> None:
+    """Robots find each other by these three, so they never move: they are what the spec's table
+    and the vectors say, whatever the repository or the project is called."""
     names = {"ble-service": BLE_SERVICE_UUID, "ble-rx": BLE_RX_UUID, "ble-tx": BLE_TX_UUID}
+    spec = (VECTORS.parent / "spec.md").read_text(encoding="utf-8")
     for name, value in names.items():
-        made = uuid.uuid5(uuid.NAMESPACE_URL, f"{beacon.SPEC_URL}#{name}")
-        assert str(made) == value, name
-        assert made.version == 5 and not value.endswith(BASE_SUFFIX)
+        assert f"| `{name}` | `{value}` |" in spec, name
+        assert uuid.UUID(value).version == 5 and not value.endswith(BASE_SUFFIX)
     assert len(set(names.values())) == 3
     assert LINK["uuids"] == names
 

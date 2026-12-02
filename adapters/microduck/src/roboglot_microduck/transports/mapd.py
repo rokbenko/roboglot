@@ -25,6 +25,7 @@ from collections import deque
 from collections.abc import Callable, Coroutine, Sequence
 from typing import TYPE_CHECKING, Any
 
+from roboglot.command import redacted_url
 from roboglot.space.grid import FREE, OCCUPIED, UNKNOWN, OccupancyGrid
 from roboglot.space.pose import Fix, FrameRef, Pose2D, wrap_angle
 from roboglot.space.source import SpatialError, SpatialSourceBase
@@ -66,11 +67,24 @@ def default_map_address() -> str:
     return f"unix://{mapd.MAPD_SOCKET.name}"
 
 
+def peer_words(words: object) -> str:
+    """What mapd says in words, a reason or an error's message, as robotd's are passed on:
+    escaped and cut to the one bound (`jsonrpc_unix.peer_words`), since it goes on into
+    `map_warning` and into every reading the state carries."""
+    # robotd's own bound, so a reason means the same from either daemon
+    from roboglot_microduck.transports.jsonrpc_unix import peer_words as robotds
+
+    return robotds(words)
+
+
 def lost_words(word: object) -> str:
-    """Why mapd does not know where the robot is, in Roboglot's words."""
+    """Why mapd does not know where the robot is, in Roboglot's words. A word Roboglot has not
+    read is quoted as far as a label is (`jsonrpc_unix._quoted`)."""
     if isinstance(word, str) and word in LOST_WORDS:
         return LOST_WORDS[word]
-    return f"mapd says {word!r}, a word Roboglot has not read, which it takes for lost"
+    from roboglot_microduck.transports.jsonrpc_unix import _quoted
+
+    return f"mapd says {_quoted(repr(word))}, a word Roboglot has not read, which it takes for lost"
 
 
 class MapdAbsent(TransportError):
@@ -221,7 +235,7 @@ class _Link:
             else:
                 reader, writer = await asyncio.open_connection(host, port, limit=READER_LIMIT)
         except OSError as e:
-            raise MapdAbsent(f"nothing answers at {self.address}: {e}") from e
+            raise MapdAbsent(f"nothing answers at {redacted_url(self.address)}: {e}") from e
         self._reader, self._writer = reader, writer
         self._pump = asyncio.create_task(self._read_loop(), name="roboglot-mapd-link")
 
@@ -236,11 +250,26 @@ class _Link:
         msg: dict[str, Any] = {"jsonrpc": "2.0", "id": req_id, "method": method}
         if params is not None:
             msg["params"] = params
+        taken = False
         try:
-            self._writer.write(json.dumps(msg, separators=(",", ":")).encode() + b"\n")
-            await self._writer.drain()
-            return await asyncio.wait_for(future, timeout=self.timeout_s)
+            # One deadline for the write, the drain and the answer. The drain came first and
+            # outside it, and asyncio's drain waits with no deadline while the send buffer is
+            # over its high-water mark, so a mapd, or a tunnel to it, that stopped reading with
+            # the socket open held the question for good.
+            async with asyncio.timeout(self.timeout_s):
+                self._writer.write(json.dumps(msg, separators=(",", ":")).encode() + b"\n")
+                await self._writer.drain()
+                taken = True
+                return await future
         except TimeoutError:
+            if not taken:
+                # given up, so the question it refuses never reaches mapd later, and the source
+                # tries mapd again (`on_lost`)
+                self._writer.transport.abort()
+                self._lose(
+                    f"the link took nothing within {self.timeout_s:g} s, so Roboglot dropped it "
+                    "and what was queued on it"
+                )
             raise TransportError(
                 f"mapd gave no answer to {method} within {self.timeout_s:g} s"
             ) from None
@@ -249,6 +278,10 @@ class _Link:
             raise TransportError(f"the link to mapd failed: {e}") from e
         finally:
             self._pending.pop(req_id, None)
+            if future.done() and not future.cancelled():
+                # read, so a failure `_lose` set on it while its line was draining, which this
+                # call has already said in its own words, is not logged again as unretrieved
+                future.exception()
 
     async def _read_loop(self) -> None:
         assert self._reader is not None
@@ -286,7 +319,9 @@ class _Link:
             code = error.get("code") if isinstance(error, dict) else None
             text = error.get("message") if isinstance(error, dict) else error
             number = code if isinstance(code, int) and not isinstance(code, bool) else None
-            future.set_exception(TransportError(f"{code}: {text}", code=number))
+            future.set_exception(
+                TransportError(f"{peer_words(code)}: {peer_words(text)}", code=number)
+            )
         elif isinstance(msg.get("method"), str):
             self._on_note(msg)
 
@@ -309,8 +344,16 @@ class _Link:
             self._pump = None
         if self._writer is not None:
             self._writer.close()
-            with contextlib.suppress(Exception):
-                await self._writer.wait_closed()
+            # asyncio closes a socket only once what is queued on it has gone, so on a mapd that
+            # stopped reading the close waited for good, and the transport's close behind it: a
+            # close waits as long as a question may, and drops the link past that
+            try:
+                async with asyncio.timeout(self.timeout_s):
+                    await self._writer.wait_closed()
+            except TimeoutError:
+                self._writer.transport.abort()
+            except Exception as e:  # the socket's own end, which a close has no use for
+                log.debug("the link to mapd closed with %r", e)
             self._writer = self._reader = None
 
 
@@ -357,22 +400,25 @@ class MapdClient:
             except TransportError as e:
                 if e.code in (up.ERR_METHOD_NOT_FOUND, up.ERR_INVALID_PARAMS):
                     raise MapdRefused(
-                        f"what answers at {self.address} does not take {mapd.MAPD_STREAM.name} "
+                        f"what answers at {redacted_url(self.address)} does not take "
+                        f"{mapd.MAPD_STREAM.name} "
                         f"({e}): Roboglot read mapd's map.* as API v{mapd.API_VERSION}"
                     ) from None
                 if e.code is not None:
                     raise MapdRefused(
-                        f"what answers at {self.address} refused {mapd.MAPD_STREAM.name}: {e}"
+                        f"what answers at {redacted_url(self.address)} refused "
+                        f"{mapd.MAPD_STREAM.name}: {e}"
                     ) from None
                 if stream.lost is None:
                     raise MapdSilent(
-                        f"{self.address} took the connection and answered nothing in "
+                        f"{redacted_url(self.address)} took the connection and answered nothing in "
                         f"{STALE_S:g} s: {e}"
                     ) from None
-                raise MapdAbsent(f"{self.address} hung up: {stream.lost}") from None
+                raise MapdAbsent(f"{redacted_url(self.address)} hung up: {stream.lost}") from None
             if not isinstance(status, dict):
                 raise MapdRefused(
-                    f"what answers at {self.address} answered {mapd.MAPD_STREAM.name} with "
+                    f"what answers at {redacted_url(self.address)} answered "
+                    f"{mapd.MAPD_STREAM.name} with "
                     f"{type(status).__name__}, not mapd's status"
                 )
             if isinstance(state := status.get("state"), dict):
@@ -383,7 +429,8 @@ class MapdClient:
                     await asyncio.wait_for(first.wait(), STALE_S)
                 except TimeoutError:
                     raise MapdSilent(
-                        f"mapd at {self.address} answered and sent no {mapd.MAPD_STATE.name} in "
+                        f"mapd at {redacted_url(self.address)} answered and sent no "
+                        f"{mapd.MAPD_STATE.name} in "
                         f"{STALE_S:g} s"
                     ) from None
             asking = _Link(
@@ -400,7 +447,7 @@ class MapdClient:
             # a link that ended while the other opened would be heard by nobody
             await stream.close()
             await asking.close()
-            raise MapdAbsent(f"{self.address} hung up as it was reached: {why}")
+            raise MapdAbsent(f"{redacted_url(self.address)} hung up as it was reached: {why}")
         self._stream, self._asking, self.status = stream, asking, status
         return status
 
@@ -500,19 +547,23 @@ class MapdSource(SpatialSourceBase):
         status = await self.client.connect()
         if why := status.get("unavailable"):
             await self.client.close()
-            raise MapdUnavailable(f"mapd at {self.address} is not mapping: {why}")
+            raise MapdUnavailable(
+                f"mapd at {redacted_url(self.address)} is not mapping: {peer_words(why)}"
+            )
         generation = self._generation
         try:
             result = await self.client.request(mapd.MAPD_GRID.name)
         except TransportError as e:
-            log.warning("mapd at %s gave no map yet (%s); asking again", self.address, e)
+            shown = redacted_url(self.address)
+            log.warning("mapd at %s gave no map yet (%s); asking again", shown, e)
             return status
         try:
             grid = grid_of(result)
         except ValueError as e:
             await self.client.close()
             raise MapdRefused(
-                f"mapd at {self.address} answered {mapd.MAPD_GRID.name} as Roboglot did not read "
+                f"mapd at {redacted_url(self.address)} answered {mapd.MAPD_GRID.name} as "
+                "Roboglot did not read "
                 f"it: {e}"
             ) from None
         self._learn(grid.keyframes, generation)
@@ -546,7 +597,8 @@ class MapdSource(SpatialSourceBase):
         if self._gone_why is not None or self._closed:
             return
         self._gone_why = why
-        log.warning("the link to mapd at %s is gone (%s); trying it again", self.address, why)
+        shown = redacted_url(self.address)
+        log.warning("the link to mapd at %s is gone (%s); trying it again", shown, why)
         self._spawn(self._again())
 
     async def _again(self) -> None:
@@ -559,11 +611,11 @@ class MapdSource(SpatialSourceBase):
             try:
                 status = await self.client.connect()
             except TransportError as e:
-                log.debug("mapd at %s is not back yet: %s", self.address, e)
+                log.debug("mapd at %s is not back yet: %s", redacted_url(self.address), e)
                 continue
             if why := status.get("unavailable"):
                 await self.client.close()
-                self._gone_why = f"mapd is not mapping: {why}"
+                self._gone_why = f"mapd is not mapping: {peer_words(why)}"
                 continue
             if self._frame is not None:
                 self._was, self._frame = self._frame, None
@@ -572,7 +624,7 @@ class MapdSource(SpatialSourceBase):
             self.off = None
             self._gone_why = None
             await self._learn_stops()
-            log.warning("mapd at %s answers again", self.address)
+            log.warning("mapd at %s answers again", redacted_url(self.address))
             return
 
     # ── what comes in ───────────────────────────────────────────────────────────────────
@@ -831,7 +883,10 @@ class MapdSource(SpatialSourceBase):
         return (math.radians(up.TOF_FOV_DEG), mapd.TOF_MAX_M)
 
     def describe(self) -> str:
-        return f"mapd, the robot's own map, at {self.address} (UNVERIFIED: read at {mapd.BRANCH})"
+        return (
+            f"mapd, the robot's own map, at {redacted_url(self.address)} "
+            f"(UNVERIFIED: read at {mapd.BRANCH})"
+        )
 
     def summary(self) -> dict[str, Any]:
         """What doctor and the state say of it."""

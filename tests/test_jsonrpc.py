@@ -27,7 +27,7 @@ import sys
 import threading
 import time
 import urllib.error
-from collections.abc import Callable
+from collections.abc import Callable, Coroutine
 from functools import partial
 from pathlib import Path
 from typing import Any
@@ -50,6 +50,7 @@ from roboglot.transport.base import (
 from roboglot.transport.mock import MockTransport
 from roboglot.verbs.core import MOVE_RESEND_S, TICK_S, TURN_RATE, SearchScanParams, scan_steps
 from roboglot.verbs.registry import STOP_ENDED, VerbRegistry
+from roboglot_huebot.body import HUEBOT
 from roboglot_microduck import MicroduckAdapter
 from roboglot_microduck import upstream_api as up
 from roboglot_microduck.transports import jsonrpc_unix
@@ -86,7 +87,16 @@ from tests.fake_robotd import (
     Member,
     on_its_own_loop,
 )
-from tests.support import executor_for, until_async, unused_port
+from tests.support import (
+    WORDY_REASON,
+    SteppedLoop,
+    UnreadWriter,
+    executor_for,
+    let_go,
+    stuck_link,
+    until_async,
+    unused_port,
+)
 
 GLOT = parse_glot_text(
     "---\nglot: 0\nname: t\ndescription: d\nverbs:\n  allow: [walk, kick, quack, gaze]\n"
@@ -370,6 +380,120 @@ async def test_an_unhealthy_robot_fails_the_heartbeat(member: Member, robot: Fak
     await adapter.disconnect()
 
 
+async def test_what_the_robot_says_goes_on_escaped_and_cut_to_one_bound(member: Member) -> None:
+    """The robot's words went on whole and raw: a health reason into the heartbeat's failure, an
+    error's message into the refusal of every call, a refused intent's reason into its `Ack`,
+    though the same file cut a policy label to 60 characters. One answer could fill the record
+    and the LLM's next prompt, and carry a sequence that clears a terminal. Each is cut to one
+    bound now, with every unprintable character written as its escape, and an ordinary reason
+    reads exactly as it did, on either body."""
+    t = JsonRpcUnixTransport("tcp://127.0.0.1:1", body=member.body)
+    ordinary = "servo bus timeout"
+
+    async def health_reason(said: str) -> str:
+        async def answer(_method: str, _params: Any = None) -> Any:
+            return {"healthy": False, "reason": said}
+
+        t.request = answer  # type: ignore[method-assign]
+        with pytest.raises(HeartbeatError) as failed:
+            await t.heartbeat()
+        return str(failed.value)
+
+    async def error_message(said: str) -> str:
+        waiting: asyncio.Future[Any] = asyncio.get_running_loop().create_future()
+        t._pending[7] = waiting
+        t._answered(7, {"jsonrpc": "2.0", "id": 7, "error": {"code": up.ERR_BUSY, "message": said}})
+        return str(waiting.exception())
+
+    async def intent_reason(said: str) -> str:
+        return t._ack({"accepted": False, "reason": said}).reason or ""
+
+    for passed_on in (health_reason, error_message, intent_reason):
+        before = await passed_on(ordinary)
+        assert before.endswith(ordinary), (passed_on.__name__, before)
+        ours = before.removesuffix(ordinary)
+        assert (
+            before
+            == {
+                "health_reason": f"{member.body.words.unhealthy}: {ordinary}",
+                "error_message": f"{up.ERR_BUSY}: {ordinary}",
+                "intent_reason": ordinary,
+            }[passed_on.__name__]
+        ), "an ordinary reason reads as it did"
+        wordy = await passed_on(WORDY_REASON)
+        assert "\x1b" not in wordy and "\\x1b[2J" in wordy, (passed_on.__name__, wordy[:80])
+        assert wordy.startswith(ours) and len(wordy) - len(ours) == jsonrpc_unix.SAID_CHARS, (
+            passed_on.__name__,
+            len(wordy),
+        )
+
+
+async def test_the_skills_a_huebot_listed_go_into_a_refusal_escaped_and_cut() -> None:
+    """A `do` for a skill the shim did not list is refused with every skill it did list, as it
+    named them, so one name could clear the terminal and fill the refusal the pilot reads. Each
+    name goes on as the shim's other words do now."""
+    t = JsonRpcUnixTransport("tcp://127.0.0.1:1", body=HUEBOT)
+    t.subscribed = {"skills": [WORDY_REASON, "wave"]}
+    ack = await t.send_intent(Intent(kind="do", params={"skill": "kick"}))
+    reason = ack.reason or ""
+    assert not ack.accepted and "\x1b" not in reason, reason[:80]
+    assert len(reason) < 2 * jsonrpc_unix.SAID_CHARS + 200, len(reason)
+    t.subscribed = {"skills": ["sit", "stand"]}
+    ordinary = (await t.send_intent(Intent(kind="do", params={"skill": "kick"}))).reason or ""
+    assert "(sit, stand)" in ordinary, ordinary
+
+
+async def test_the_release_a_peer_named_goes_into_the_state_escaped_and_cut(member: Member) -> None:
+    """`doctor`'s row passes `daemon_version` and `revision` through `peer_words`, and the same
+    two words went into every `get_state()` as `extras.<health_key>` whole and raw, the state the
+    pilot's observation and the record carry. They go on bounded there too, and the record the
+    release is compared by keeps them as they came."""
+    t = JsonRpcUnixTransport("tcp://127.0.0.1:1", body=member.body)
+    t.answered = {
+        "api_version": t.api_version,
+        "read": t.api_version,
+        "floor": t.api_version,
+        "daemon_version": WORDY_REASON,
+        "revision": WORDY_REASON,
+        "warning": None,
+    }
+    t._last_health = {}
+    record = (await t.get_state()).extras[member.body.health_key]
+    for key in ("daemon_version", "revision"):
+        said = str(record[key])
+        assert "\x1b" not in said and len(said) <= jsonrpc_unix.SAID_CHARS, (key, len(said))
+    assert t.answered["daemon_version"] == WORDY_REASON, "the record compared by is as it came"
+    t.answered.update(daemon_version="0.16.1", revision=None)
+    record = (await t.get_state()).extras[member.body.health_key]
+    assert (record["daemon_version"], record["revision"]) == ("0.16.1", None)
+
+
+def test_the_cut_never_ends_inside_an_escape() -> None:
+    """`peer_words` escaped first and cut after, so the cut could fall inside an escape it wrote,
+    leaving the reader a backslash and half a code before the ellipsis. An escape is kept whole
+    or not at all now."""
+    keep = jsonrpc_unix.SAID_CHARS - 3  # what the cut keeps before its "..."
+    said = jsonrpc_unix.peer_words("a" * (keep - 2) + "\x1b[2J")  # the escape starts at the cut
+    kept = said.removesuffix("...")
+    assert said != kept and len(said) <= jsonrpc_unix.SAID_CHARS, "cut"
+    assert not re.search(r"\\(x[0-9a-f]?|u[0-9a-f]{0,3}|U[0-9a-f]{0,7})?$", kept), said[-12:]
+
+
+def test_an_ordinary_reason_reads_as_it_did() -> None:
+    """Printable words that fit, in any script, come back unchanged, and so does a long one cut
+    as it was, and `None` reads "None", as the f-strings it replaced did."""
+    for words in (
+        "servo bus timeout",
+        "batería baja",
+        "電池残量低下",
+        "x" * jsonrpc_unix.SAID_CHARS,
+    ):
+        assert jsonrpc_unix.peer_words(words) == words
+    long = "y" * (jsonrpc_unix.SAID_CHARS + 1)
+    assert jsonrpc_unix.peer_words(long) == long[: jsonrpc_unix.SAID_CHARS - 3] + "..."
+    assert jsonrpc_unix.peer_words(None) == "None"
+
+
 async def test_connection_refused_is_clean() -> None:
     t = JsonRpcUnixTransport("tcp://127.0.0.1:1")
     with pytest.raises(TransportError, match="cannot connect"):
@@ -381,6 +505,63 @@ def test_parse_address() -> None:
     assert parse_address("tcp://duck.local:9870") == ("tcp", "duck.local", 9870)
     with pytest.raises(TransportError):
         parse_address("http://nope")
+
+
+@pytest.mark.parametrize(
+    "typed", ["tcp://rok:s3cret-duck@duck.local:nine", "ws://rok:s3cret-duck@duck.local:9870"]
+)
+def test_an_address_refused_is_quoted_without_its_password(typed: str) -> None:
+    """A robotd behind a password is reached with it in `--address`, and both refusals quoted
+    the address whole. Each quotes it as the run's record has it (`redacted_url`)."""
+    with pytest.raises(TransportError) as refused:
+        parse_address(typed)
+    said = str(refused.value)
+    assert "s3cret-duck" not in said and "***@duck.local" in said, said
+
+
+async def test_a_failed_connect_and_the_camera_line_quote_no_password(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`tcp://user:pw@duck:9870` reads as a host with the password in it, so the connect that
+    fails quoted it whole, and the camera's line quoted an IP camera's url with its password.
+    Both quote them as the run's record has them. No connection is made: the open is refused."""
+
+    async def refused(*_args: Any, **_kwargs: Any) -> Any:
+        raise ConnectionRefusedError("refused")
+
+    monkeypatch.setattr(asyncio, "open_connection", refused)
+    t = JsonRpcUnixTransport(
+        "tcp://rok:s3cret-duck@127.0.0.1:1",
+        camera_url="http://rok:s3cret-cam@127.0.0.1:1/frame.jpg",
+    )
+    with pytest.raises(TransportError) as failed:
+        await t.connect()
+    said = str(failed.value)
+    assert "s3cret-duck" not in said and "tcp://***@127.0.0.1:1" in said, said
+    camera = t.camera_error or ""
+    assert "s3cret-cam" not in camera and "http://***@127.0.0.1:1/frame.jpg" in camera, camera
+
+
+@pytest.mark.parametrize(
+    "typed", ["tcp://rok:s3cret-duck@[duck.local:nine", "tcp://rok:s3cret-duck@[duck.local:9870"]
+)
+async def test_an_address_the_parser_cannot_read_is_quoted_without_its_password(
+    typed: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One stray `[` makes the parser raise, and the redaction gave back an address it could not
+    read as it was typed, so the refusal and the failed connect quoted its password."""
+
+    async def refused(*_args: Any, **_kwargs: Any) -> Any:
+        raise ConnectionRefusedError("refused")
+
+    monkeypatch.setattr(asyncio, "open_connection", refused)
+    with pytest.raises(TransportError) as failed:
+        if typed.endswith("nine"):
+            parse_address(typed)
+        else:
+            await JsonRpcUnixTransport(typed).connect()
+    said = str(failed.value)
+    assert "s3cret-duck" not in said and "tcp://***@[duck.local" in said, said
 
 
 def test_the_default_address_is_robotds_own_socket_whatever_duck_runtime_dir_says(
@@ -625,6 +806,224 @@ async def test_a_request_with_no_answer_times_out_and_forgets_itself(robotd: Fak
         await t.request("robot.neverAnswered")
     assert not t._pending  # a timed-out request must not leak its future
     await t.close()
+
+
+def test_a_stop_a_heartbeat_and_a_twist_end_by_their_deadline_on_a_link_that_stops_reading(
+    member: Member,
+) -> None:
+    """`request()` waited for its line to drain before its deadline began, and `notify()` had no
+    deadline at all, so on a link whose peer, or the tunnel to it, stopped reading with the socket
+    open, the drain never returned: a stop never came back, the heartbeat never failed and a
+    twist waited for good, though each promises to end. The write, the drain and the answer are
+    one deadline now, `request_timeout_s`, and a notification's drain has the same one. The drain
+    is held open by a writer that never takes the line, and the loop's clock is the test's, so
+    nothing here waits on the machine's speed."""
+    with asyncio.Runner(loop_factory=SteppedLoop) as runner:
+        runner.run(_held_by_a_link_that_stops_reading(member))
+
+
+async def _held_by_a_link_that_stops_reading(member: Member) -> None:
+    """Each call on a link of its own, since the first deadline gives a link up: what it had
+    queued is dropped and every call after fails at once, without a line written."""
+    loop = asyncio.get_running_loop()
+    assert isinstance(loop, SteppedLoop)
+    ended: dict[str, asyncio.Task[Any]] = {}
+    for name in ("stop", "heartbeat", "twist"):
+        t = JsonRpcUnixTransport("tcp://127.0.0.1:1", body=member.body)
+        unread = UnreadWriter()
+        t._writer = unread  # type: ignore[assignment]
+        bound = t.request_timeout_s
+        calls: dict[str, Callable[[], Coroutine[Any, Any, Any]]] = {
+            "stop": t.stop,
+            "heartbeat": t.heartbeat,
+            "twist": lambda t=t: t.notify(up.ROBOT_MOVE.name, {"vx": 0.0, "vy": 0.0, "wz": 0.0}),
+        }
+        task = asyncio.ensure_future(calls[name]())
+        await unread.draining.wait()
+        loop.now += bound / 2
+        await loop.turns()
+        assert not task.done(), f"the {name} ended at half its deadline"
+        loop.now += bound / 2
+        await loop.turns()
+        assert task.done(), f"the {name} still waits on its drain, past request_timeout_s"
+        ended[name] = task
+        assert unread.aborted and t._lost is not None, f"the {name}'s link was not given up"
+        assert len(unread.written) == 1 and not t._pending
+        if name == "stop":
+            assert task.result() is None, "a stop never raises"
+            assert t.stop_error is not None and f"no answer within {bound:g}s" in t.stop_error
+        later = asyncio.ensure_future(t.heartbeat())
+        await loop.turns()
+        assert later.done() and isinstance(later.exception(), HeartbeatError), "a later call"
+        assert len(unread.written) == 1, "a call after the link was given up wrote a line"
+    beat = ended["heartbeat"].exception()
+    assert isinstance(beat, HeartbeatError) and "no answer within" in str(beat)
+    twist = ended["twist"].exception()
+    assert isinstance(twist, TransportError) and "took nothing within" in str(twist)
+
+
+@pytest.mark.parametrize(
+    ("what", "intent", "line"),
+    [
+        ("twist", Intent.move(vx=0.2), {"vx": 0.2, "vy": 0.0, "vyaw": 0.0}),
+        ("pose", Intent(kind="pose", params={"pitch": 0.2}), {"pitch": 0.2}),
+        ("skill", Intent(kind="do", params={"skill": "kick"}), {"skill": "kick"}),
+    ],
+)
+def test_a_line_refused_at_its_deadline_never_reaches_the_robot(
+    member: Member, what: str, intent: Intent, line: dict[str, Any]
+) -> None:
+    """A line the socket took nothing of within `request_timeout_s` was refused, and was left in
+    the writer's buffer on a link nobody gave up, so the moment the far end read again it went
+    out after its refusal: a twist, a pose no stop undoes, a skill refused as "no answer within
+    2s". The link is given up at the deadline now, what was queued on it dropped, and nothing
+    refused reaches the body. The writer is asyncio's own over a loopback socketpair whose far
+    end reads nothing, filled past its high-water mark, and the loop's clock is the test's."""
+    if (what == "pose" and not member.body.poses) or (
+        what == "skill" and member.body.skill_verbs is not None
+    ):
+        pytest.skip(f"{member.body.name} sends no {what} this way")
+    with asyncio.Runner(loop_factory=SteppedLoop) as runner:
+        runner.run(_refused_then_read(member, intent, line))
+
+
+async def _refused_then_read(member: Member, intent: Intent, line: dict[str, Any]) -> None:
+    loop = asyncio.get_running_loop()
+    assert isinstance(loop, SteppedLoop)
+    t = JsonRpcUnixTransport("tcp://127.0.0.1:1", body=member.body)
+    t._move_refusal = lambda _task: None  # type: ignore[method-assign]
+    reader, writer, far = await stuck_link()
+    t._reader, t._writer = reader, writer
+    t._pump = asyncio.create_task(t._read_loop())
+    try:
+        sending = asyncio.ensure_future(t.send_intent(intent))
+        await loop.turns()
+        loop.now += t.request_timeout_s
+        await loop.turns()
+        ack = sending.result()
+        assert not ack.accepted and f"within {t.request_timeout_s:g}s" in (ack.reason or ""), ack
+        sent = json.dumps(line, separators=(",", ":")).encode()
+        far.setblocking(False)  # the far end reads again, as a robot does once let go
+        received = bytearray()
+        while sent not in received[-4096:]:  # until the refused line, or the link's end
+            try:
+                chunk = await loop.sock_recv(far, 2**20)
+            except OSError:
+                break
+            if not chunk:
+                break
+            received += chunk
+        assert sent not in received[-4096:], (
+            f"the {intent.kind} refused with {ack.reason!r} went out once the link read again"
+        )
+        assert t._lost is not None, "and the link was not given up"
+    finally:
+        await let_go(writer, far)
+
+
+def test_a_heartbeat_a_stop_and_a_twist_at_once_each_end_by_their_own_deadline(
+    member: Member,
+) -> None:
+    """Three calls queued on one paused writer each end by their own `request_timeout_s`, none
+    behind another, and the stop says it did not land."""
+    with asyncio.Runner(loop_factory=SteppedLoop) as runner:
+        runner.run(_three_at_once(member))
+
+
+async def _three_at_once(member: Member) -> None:
+    loop = asyncio.get_running_loop()
+    assert isinstance(loop, SteppedLoop)
+    t = JsonRpcUnixTransport("tcp://127.0.0.1:1", body=member.body)
+    reader, writer, far = await stuck_link()
+    t._reader, t._writer = reader, writer
+    t._pump = asyncio.create_task(t._read_loop())
+    bound = t.request_timeout_s
+    try:
+        calls = [
+            asyncio.ensure_future(t.heartbeat()),
+            asyncio.ensure_future(t.stop()),
+            asyncio.ensure_future(t.notify(up.ROBOT_MOVE.name, {"vx": 0.0})),
+        ]
+        await loop.turns()
+        loop.now += bound * 0.99
+        await loop.turns()
+        assert not any(c.done() for c in calls), "ended before the deadline"
+        loop.now += bound * 0.02
+        await loop.turns()
+        assert all(c.done() for c in calls), "one waited behind another"
+        assert "no answer within" in str(calls[0].exception())
+        assert "took nothing within" in str(calls[2].exception())
+        assert t.stop_error and calls[1].result() is None
+        assert not t._pending
+    finally:
+        await let_go(writer, far)
+
+
+def test_a_close_on_a_link_that_stopped_reading_ends(member: Member) -> None:
+    """A close waited on `wait_closed()` with no deadline, and asyncio closes a socket only once
+    what is queued has gone, so on a link that stopped reading a run's teardown never ended. A
+    close waits as long as a line may take now, `request_timeout_s`, and past it drops the link
+    and what was queued, on either body."""
+    with asyncio.Runner(loop_factory=SteppedLoop) as runner:
+        runner.run(_closed_on_a_stuck_link(member))
+
+
+async def _closed_on_a_stuck_link(member: Member) -> None:
+    loop = asyncio.get_running_loop()
+    assert isinstance(loop, SteppedLoop)
+    t = JsonRpcUnixTransport("tcp://127.0.0.1:1", body=member.body)
+    reader, writer, far = await stuck_link()
+    t._reader, t._writer = reader, writer
+    t._pump = asyncio.create_task(t._read_loop())
+    try:
+        closing = asyncio.ensure_future(t.close())
+        await loop.turns()
+        loop.now += t.request_timeout_s / 2
+        await loop.turns()
+        assert not closing.done(), "a close gave up before its time"
+        loop.now += t.request_timeout_s / 2
+        await loop.turns()
+        assert closing.done(), (
+            f"close() still waits on wait_closed() for {writer.transport.get_write_buffer_size()} "
+            "bytes nobody reads, past request_timeout_s"
+        )
+    finally:
+        await let_go(writer, far)
+
+
+class _Prompt:
+    """A writer whose drain returns at once, as asyncio's does under its high-water mark."""
+
+    def __init__(self) -> None:
+        self.written: list[bytes] = []
+
+    def write(self, data: bytes) -> None:
+        self.written.append(data)
+
+    async def drain(self) -> None:
+        return None
+
+
+def test_a_cancel_that_lands_as_the_answer_arrives_is_not_swallowed(member: Member) -> None:
+    """Python 3.11's `wait_for` returned the answer and dropped a cancel landing in the same turn,
+    and the executor's one cancel of a verb was lost with it. `asyncio.timeout` raises it, on
+    both Pythons."""
+    with asyncio.Runner(loop_factory=SteppedLoop) as runner:
+        runner.run(_cancelled_as_answered(member))
+
+
+async def _cancelled_as_answered(member: Member) -> None:
+    loop = asyncio.get_running_loop()
+    assert isinstance(loop, SteppedLoop)
+    t = JsonRpcUnixTransport("tcp://127.0.0.1:1", body=member.body)
+    t._writer = _Prompt()  # type: ignore[assignment]
+    asking = asyncio.ensure_future(t.request(up.ROBOT_HEALTH.name))
+    await loop.turns(1)
+    (req_id,) = t._pending
+    t._answered(req_id, {"jsonrpc": "2.0", "id": req_id, "result": {"healthy": True}})
+    asking.cancel()
+    await loop.turns()
+    assert asking.cancelled(), "a cancel that landed as the answer did was swallowed"
 
 
 async def test_a_substituted_sound_says_it_was_substituted(robotd: FakeRobotd) -> None:
@@ -2769,6 +3168,24 @@ def test_doctor_says_which_robotd_answered_and_what_it_cannot_see() -> None:
     assert (rows["  move_hold"].value, rows["  move_hold"].state) == ("none", "plain")
     advice = "\n".join(report.advisories)
     assert "API v" not in advice and "holding" not in advice, advice
+
+
+def test_doctors_row_for_the_peer_shows_its_release_escaped_and_cut_to_one_bound(
+    member: Member,
+) -> None:
+    """The release and the revision a robot's `hello` names went into `doctor`'s row for it
+    whole and raw, so one answer could carry a sequence that clears the terminal onto the
+    checklist's go/no-go screen, or a line as long as it liked. Both go on as the robot's other
+    words do now, escaped and cut to the one bound, on either body, and a real release reads as
+    it did."""
+    hello: dict[str, Any] = {"api_version": CURRENT_API, "daemon_version": "0.16.1"}
+    before = member.body.health_line(hello | {"revision": "d818af5"})
+    assert "0.16.1" in before and "revision d818af5" in before, before
+    line = member.body.health_line(
+        {**hello, "daemon_version": WORDY_REASON, "revision": WORDY_REASON}
+    )
+    assert "\x1b" not in line and line.count("\\x1b[2J") == 2, line[:80]
+    assert len(line) <= len(before) + 2 * jsonrpc_unix.SAID_CHARS, len(line)
 
 
 # ── the gaze hold, and where the camera points ──────────────────────────────────────────

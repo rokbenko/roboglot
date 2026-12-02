@@ -17,8 +17,8 @@ dependencies = ["roboglot>=0.34.0,<0.35"]
 open_duck = "roboglot_open_duck"
 
 [project.urls]
-Homepage = "https://github.com/rokbenko/quackd"
-Documentation = "https://github.com/rokbenko/quackd/blob/main/docs/adapters/open_duck/README.md"
+Homepage = "https://github.com/rokbenko/roboglot"
+Documentation = "https://github.com/rokbenko/roboglot/blob/main/docs/adapters/open_duck/README.md"
 
 [tool.hatch.version]
 path = "src/roboglot_open_duck/__init__.py"

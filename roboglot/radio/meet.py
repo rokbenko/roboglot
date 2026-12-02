@@ -359,6 +359,14 @@ class Planner:
         with self._lock:
             return self._did_of.get(beacon_id)
 
+    def engaged(self, beacon_id: str) -> bool:
+        """Whether this robot is being met, or has been and not yet parted, by any road, the
+        LAN as well as a link, or holds a link it dialled to this one: what the tracker of
+        robots heard never forgets to make room (`Tracker.keep`)."""
+        with self._lock:
+            plan = self._plans.get(beacon_id)
+            return plan is not None and (plan.state in ("meeting", "met") or plan.inbound > 0)
+
     # ── the rules ────────────────────────────────────────────────────────────────────────
 
     def _wait(self, plan: PeerPlan, now: float, *, fresh: bool) -> None:

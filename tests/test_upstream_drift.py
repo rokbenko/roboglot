@@ -1004,7 +1004,7 @@ def test_a_baseline_that_went_is_drift_and_not_an_outage() -> None:
     assert report.drift is True and report.blocked == {}
     assert script.exit_code([report]) == 1
     gh = FakeGh([])
-    script.sync_issues([report], "rokbenko/quackd", gh)
+    script.sync_issues([report], "rokbenko/roboglot", gh)
     assert gh.verbs() == ["label create", "issue list", "issue create"]
 
     repo = _github(script, {})
@@ -1064,7 +1064,7 @@ def test_a_version_nobody_can_read_holds_the_issue_open() -> None:
     assert script.exit_code([report]) == 2
     body = "- **moved:** PyPI widget is 1.1.0; Roboglot read 1.0.0"
     gh = FakeGh([{"number": 7, "title": "upstream drift: widget", "body": body}])
-    script.sync_issues([report], "rokbenko/quackd", gh)
+    script.sync_issues([report], "rokbenko/roboglot", gh)
     assert gh.verbs() == ["label create", "issue list"], "neither closed nor edited"
 
 
@@ -1076,7 +1076,7 @@ def test_what_became_of_a_ref_earns_a_word_when_it_changes() -> None:
         _one(script, module, Store(_github(script, {"src/thing.py": (PINNED, CHANGED)})))
     )
     gh = FakeGh([{"number": 7, "title": "upstream drift: widget", "body": changed}])
-    script.sync_issues([went], "rokbenko/quackd", gh)
+    script.sync_issues([went], "rokbenko/roboglot", gh)
     assert gh.verbs()[-1] == "issue comment", "a line that changed and then went"
 
 
@@ -1094,10 +1094,10 @@ def test_one_upstreams_refusal_is_said_and_stops_no_other() -> None:
             return super().__call__(args)
 
     gh = Refuses([])
-    done = script.sync_issues([first, second], "rokbenko/quackd", gh)
+    done = script.sync_issues([first, second], "rokbenko/roboglot", gh)
     assert done == [
         "first: issue not synced: gh issue: HTTP 403",
-        "second: issue opened (https://github.com/rokbenko/quackd/issues/99)",
+        "second: issue opened (https://github.com/rokbenko/roboglot/issues/99)",
     ]
 
 
@@ -1119,7 +1119,7 @@ def test_what_the_issues_did_goes_in_the_report_too(
     )
     monkeypatch.setattr(script, "unread_adapters", lambda: [])
     report = tmp_path / "summary.md"
-    assert script.main(["--report", str(report), "--issues", "rokbenko/quackd"]) == 1
+    assert script.main(["--report", str(report), "--issues", "rokbenko/roboglot"]) == 1
     text = report.read_text(encoding="utf-8")
     assert text.endswith("\n## Issues\n\n- `widget: issue not synced: HTTP 403`\n"), text
 
@@ -1326,7 +1326,7 @@ class FakeGh:
         if list(args[:2]) == ["issue", "list"]:
             return json.dumps(self.listed)
         if list(args[:2]) == ["issue", "create"]:
-            return "https://github.com/rokbenko/quackd/issues/99\n"
+            return "https://github.com/rokbenko/roboglot/issues/99\n"
         return ""
 
     def verbs(self) -> list[str]:
@@ -1358,7 +1358,7 @@ def test_a_drifted_upstream_opens_one_issue_and_a_clean_night_closes_it() -> Non
     script = _script()
     report = _drifted_report(script)
     gh = FakeGh([])
-    done = script.sync_issues([report], "rokbenko/quackd", gh)
+    done = script.sync_issues([report], "rokbenko/roboglot", gh)
     assert gh.verbs() == ["label create", "issue list", "issue create"]
     create = gh.calls[2]
     assert create[create.index("--title") + 1] == "upstream drift: widget"
@@ -1366,17 +1366,17 @@ def test_a_drifted_upstream_opens_one_issue_and_a_clean_night_closes_it() -> Non
     body = create[create.index("--body") + 1]
     assert "| `READ` | `src/thing.py:2` | changed |" in body
     assert "upstream-drift.yml" in body and "fake_api" in body
-    assert done == ["widget: issue opened (https://github.com/rokbenko/quackd/issues/99)"]
+    assert done == ["widget: issue opened (https://github.com/rokbenko/roboglot/issues/99)"]
 
     gh = FakeGh(_open(99, body))
-    done = script.sync_issues([_clean_report(script)], "rokbenko/quackd", gh)
+    done = script.sync_issues([_clean_report(script)], "rokbenko/roboglot", gh)
     assert gh.verbs() == ["label create", "issue list", "issue close"]
     assert gh.calls[2][2] == "99"
     assert done == ["widget: issue #99 closed"]
 
     # and a clean night with no issue open does nothing at all
     gh = FakeGh([])
-    assert script.sync_issues([_clean_report(script)], "rokbenko/quackd", gh) == []
+    assert script.sync_issues([_clean_report(script)], "rokbenko/roboglot", gh) == []
     assert gh.verbs() == ["label create", "issue list"]
 
 
@@ -1390,13 +1390,13 @@ def test_a_night_that_could_not_check_closes_nothing_and_rewrites_nothing() -> N
     assert outage.drift is False and outage.blocked
 
     gh = FakeGh(_open(7, body))
-    done = script.sync_issues([outage], "rokbenko/quackd", gh)
+    done = script.sync_issues([outage], "rokbenko/roboglot", gh)
     assert gh.verbs() == ["label create", "issue list"], "neither closed nor edited"
     assert done == ["widget: not all of it could be checked, issue #7 left"]
 
     # with no issue open there is nothing to leave, and nothing to open for an outage alone
     gh = FakeGh([])
-    assert script.sync_issues([outage], "rokbenko/quackd", gh) == []
+    assert script.sync_issues([outage], "rokbenko/roboglot", gh) == []
     assert gh.verbs() == ["label create", "issue list"]
 
     # what a half-checked night did find still opens one
@@ -1406,7 +1406,7 @@ def test_a_night_that_could_not_check_closes_nothing_and_rewrites_nothing() -> N
     half = _one(script, module, Store(urls))
     assert half.drift is True and half.blocked
     gh = FakeGh([])
-    script.sync_issues([half], "rokbenko/quackd", gh)
+    script.sync_issues([half], "rokbenko/roboglot", gh)
     assert gh.verbs() == ["label create", "issue list", "issue create"]
 
 
@@ -1430,7 +1430,7 @@ def test_a_night_that_could_not_check_everything_still_adds_what_it_newly_found(
     assert half.blocked and half.drift
 
     gh = FakeGh(_open(7, opened))
-    done = script.sync_issues([half], "rokbenko/quackd", gh)
+    done = script.sync_issues([half], "rokbenko/roboglot", gh)
     assert gh.verbs() == ["label create", "issue list", "issue edit", "issue comment"]
     assert gh.calls[2][2] == "7"
     body = gh.calls[2][gh.calls[2].index("--body") + 1]
@@ -1441,7 +1441,7 @@ def test_a_night_that_could_not_check_everything_still_adds_what_it_newly_found(
     assert done == ["widget: not all of it could be checked, issue #7 given what was new"]
 
     gh = FakeGh(_open(7, body))
-    done = script.sync_issues([half], "rokbenko/quackd", gh)
+    done = script.sync_issues([half], "rokbenko/roboglot", gh)
     assert gh.verbs() == ["label create", "issue list"], "nothing new, nothing written"
     assert done == ["widget: not all of it could be checked, issue #7 left"]
 
@@ -1452,7 +1452,7 @@ def test_a_ref_that_cannot_be_followed_opens_an_issue_too() -> None:
     report = _one(script, module, Store(_github(script, {"src/thing.py": (PINNED, PINNED)})))
     assert report.broken is True and report.drift is False
     gh = FakeGh([])
-    script.sync_issues([report], "rokbenko/quackd", gh)
+    script.sync_issues([report], "rokbenko/roboglot", gh)
     assert gh.verbs() == ["label create", "issue list", "issue create"]
     body = gh.calls[2][gh.calls[2].index("--body") + 1]
     assert "| `BLANK` | `src/thing.py:3` | bad anchor |" in body
@@ -1467,23 +1467,23 @@ def test_an_open_issue_is_edited_in_place_and_commented_only_when_what_needs_som
     report = _drifted_report(script)
     first_body = script.section(report)
     same_set = FakeGh(_open(7, first_body))
-    done = script.sync_issues([report], "rokbenko/quackd", same_set)
+    done = script.sync_issues([report], "rokbenko/roboglot", same_set)
     assert same_set.verbs() == ["label create", "issue list", "issue edit"]
     assert done == ["widget: issue #7 updated"]
 
     older = first_body.replace("| `READ` |", "| `OTHER` |")
     changed_set = FakeGh(_open(7, older))
-    script.sync_issues([report], "rokbenko/quackd", changed_set)
+    script.sync_issues([report], "rokbenko/roboglot", changed_set)
     assert changed_set.verbs() == ["label create", "issue list", "issue edit", "issue comment"]
 
     # a version that moved is part of what needs somebody, so a release on PyPI earns a comment
     earlier = first_body + "\n- **moved:** PyPI widget is 1.1.0; Roboglot read 1.0.0"
     versions = FakeGh(_open(7, earlier))
-    script.sync_issues([report], "rokbenko/quackd", versions)
+    script.sync_issues([report], "rokbenko/roboglot", versions)
     assert versions.verbs()[-1] == "issue comment"
 
     unrelated = FakeGh([{"number": 8, "title": "upstream drift: other", "body": ""}])
-    script.sync_issues([report], "rokbenko/quackd", unrelated)
+    script.sync_issues([report], "rokbenko/roboglot", unrelated)
     assert unrelated.verbs() == ["label create", "issue list", "issue create"]
 
 
@@ -1536,7 +1536,7 @@ def test_a_repeat_of_an_upstreams_issue_is_closed_for_the_oldest() -> None:
     ]
 
     gh = FakeGh(two)
-    done = script.sync_issues([report], "rokbenko/quackd", gh)
+    done = script.sync_issues([report], "rokbenko/roboglot", gh)
     assert gh.verbs() == ["label create", "issue list", "issue edit", "issue close"]
     assert gh.calls[2][2] == "7", "the oldest is the one kept"
     assert gh.calls[3][2] == "12"
@@ -1545,12 +1545,12 @@ def test_a_repeat_of_an_upstreams_issue_is_closed_for_the_oldest() -> None:
 
     # a clean night closes both, and a night that could not check the upstream closes neither
     gh = FakeGh(two)
-    done = script.sync_issues([_clean_report(script)], "rokbenko/quackd", gh)
+    done = script.sync_issues([_clean_report(script)], "rokbenko/roboglot", gh)
     assert gh.verbs() == ["label create", "issue list", "issue close", "issue close"]
     assert [call[2] for call in gh.calls[2:]] == ["7", "12"]
     assert done == ["widget: issue #7 closed", "widget: issue #12 closed"]
     gh = FakeGh(two)
-    done = script.sync_issues([_outage_report(script)], "rokbenko/quackd", gh)
+    done = script.sync_issues([_outage_report(script)], "rokbenko/roboglot", gh)
     assert gh.verbs() == ["label create", "issue list"]
     assert done == ["widget: not all of it could be checked, issue #7 left"]
 
@@ -1568,7 +1568,7 @@ def test_an_issue_for_an_upstream_no_adapter_reads_is_closed_saying_why() -> Non
     ]
     gh = FakeGh(listed)
     done = script.sync_issues(
-        [_clean_report(script)], "rokbenko/quackd", gh, known=["widget", "lerobot"]
+        [_clean_report(script)], "rokbenko/roboglot", gh, known=["widget", "lerobot"]
     )
     closed = [call for call in gh.calls if call[:2] == ["issue", "close"]]
     assert [call[2] for call in closed] == ["8", "5"], "an issue a person opened is left"
@@ -1580,13 +1580,13 @@ def test_an_issue_for_an_upstream_no_adapter_reads_is_closed_saying_why() -> Non
 
     # an upstream the walk knows is not touched on a night it was not run, as under --only
     gh = FakeGh([{"number": 9, "title": "upstream drift: lerobot", "body": ""}])
-    assert script.sync_issues([], "rokbenko/quackd", gh, known=["widget", "lerobot"]) == []
+    assert script.sync_issues([], "rokbenko/roboglot", gh, known=["widget", "lerobot"]) == []
     assert gh.verbs() == ["label create", "issue list"]
 
     # without the walk, and on a night anything could not be checked, nothing is closed
     for reports, known in (([_clean_report(script)], None), ([_outage_report(script)], ["widget"])):
         gh = FakeGh(listed[:1])
-        assert script.sync_issues(reports, "rokbenko/quackd", gh, known=known) == []
+        assert script.sync_issues(reports, "rokbenko/roboglot", gh, known=known) == []
         assert gh.verbs() == ["label create", "issue list"]
 
 
@@ -1644,11 +1644,11 @@ def test_the_command_says_which_upstreams_it_knows_only_after_a_walk_of_every_ad
     monkeypatch.setattr(script, "sync_issues", sync)
     monkeypatch.setattr(script, "unread_adapters", lambda: [])
     report = tmp_path / "summary.md"
-    assert script.main(["--report", str(report), "--issues", "rokbenko/quackd"]) == 0
+    assert script.main(["--report", str(report), "--issues", "rokbenko/roboglot"]) == 0
     assert asked == [["widget", "other"]]
 
     monkeypatch.setattr(script, "unread_adapters", lambda: ["toddlerbot could not be read: boom"])
-    script.main(["--report", str(report), "--issues", "rokbenko/quackd"])
+    script.main(["--report", str(report), "--issues", "rokbenko/roboglot"])
     assert asked[-1] is None
     assert "since toddlerbot could not be read: boom" in report.read_text(encoding="utf-8")
 
@@ -1656,7 +1656,7 @@ def test_the_command_says_which_upstreams_it_knows_only_after_a_walk_of_every_ad
         raise AssertionError("a run of one upstream walks no adapter for the issues")
 
     monkeypatch.setattr(script, "unread_adapters", unasked)
-    assert script.main(["--only", "widget", "--issues", "rokbenko/quackd"]) == 0
+    assert script.main(["--only", "widget", "--issues", "rokbenko/roboglot"]) == 0
     assert asked[-1] is None
 
 
@@ -1707,9 +1707,9 @@ def test_what_was_done_before_a_refusal_stays_in_the_summary() -> None:
                 raise script.Unreachable("gh issue: HTTP 403")
             return super().__call__(args)
 
-    done = script.sync_issues([report], "rokbenko/quackd", Refuses(two))
+    done = script.sync_issues([report], "rokbenko/roboglot", Refuses(two))
     assert done == ["widget: issue #7 updated", "widget: issue not synced: gh issue: HTTP 403"]
-    done = script.sync_issues([_clean_report(script)], "rokbenko/quackd", Refuses(two))
+    done = script.sync_issues([_clean_report(script)], "rokbenko/roboglot", Refuses(two))
     assert done == ["widget: issue #7 closed", "widget: issue not synced: gh issue: HTTP 403"]
 
 

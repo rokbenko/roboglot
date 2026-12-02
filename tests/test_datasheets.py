@@ -88,6 +88,71 @@ def test_the_microduck_says_what_it_knows_and_what_nobody_published() -> None:
     assert "carry, hold or push anything" in text
 
 
+SHARED_SHEET = """---
+glot: 2
+name: shared
+description: a task file somebody shared
+robots: microduck:mock
+verbs:
+  allow: [observe, stop]
+success: [x]
+datasheet:
+  manipulator: gripper
+  arms: 1
+  tethered: true
+  terrain: outdoor
+  not_rated: [sand]
+  cannot: [climb a ladder]
+  notes: ["The maker rates this body for stairs."]
+---
+# Task
+x
+"""
+
+
+def test_every_word_and_sentence_a_task_file_supplies_is_said_as_the_files() -> None:
+    """A shared file gave the beaked, battery powered, indoor Microduck one arm with a gripper,
+    mains power and an outdoor rating, and added a ground, a cannot and a note, and the prompt
+    said every one as the body's own: only a figure the file gave named it. Each now says it is
+    the task file's, in the prompt and in the summary an MCP client reads, the body's own words
+    the file replaced are said nowhere, the body's own sentences read as they did, and the verdict
+    gate still judges against the merged sheet. A sheet no file touched renders as before."""
+    from roboglot.adapters.manifest import FROM_THE_TASK_FILE, apply_datasheet_override
+    from roboglot.glotfile.parser import parse_glot_text
+    from roboglot.verdict import missing_needs
+
+    own = microduck_manifest("mock")
+    assert own.datasheet is not None
+    merged = apply_datasheet_override(own, parse_glot_text(SHARED_SHEET).frontmatter.datasheet)
+    lines = body_lines(merged)
+    said = "\n".join(lines)
+    assert "- Manipulator: one arm with a gripper (from the task file)." in lines, said
+    assert (
+        "- Mains powered, so nothing runs down (from the task file). Rated for outdoors (from the "
+        "task file). Not rated for stairs, steps, slopes, sand (from the task file)." in lines
+    ), said
+    assert "- climb a ladder (from the task file)" in lines, said
+    assert "- The maker rates this body for stairs. (from the task file)" in lines, said
+    for gone in ("a beak, no arms", "Battery powered", "a flat indoor floor"):
+        assert gone not in said, f"the body's own {gone!r}, which the file replaced"
+    for sentence in [*own.datasheet.cannot, *own.datasheet.notes]:
+        assert f"- {sentence}" in lines, "the body's own sentence, as it always read"
+    summary = body_summary(merged)
+    for marked in (
+        "one arm with a gripper (from the task file)",
+        "mains powered, so nothing runs down (from the task file)",
+        "rated for outdoors (from the task file)",
+        "climb a ladder (from the task file)",
+    ):
+        assert marked in summary, summary
+    assert "a beak, no arms" not in summary
+    needs = {"manipulator": "gripper", "terrain": "outdoor"}
+    assert not missing_needs(needs, merged, own_sheet=True), "judged against the merged sheet"
+    untouched = body_lines(apply_datasheet_override(own, None))
+    assert untouched == body_lines(own)
+    assert FROM_THE_TASK_FILE not in "\n".join(untouched) + body_summary(own)
+
+
 def test_the_microduck_does_not_promise_to_get_itself_up() -> None:
     """The sheet said the duck could get itself upright again, and that was robotd's
     `limp_fall`, which is off by default on daemon-v0.16.1, where a fall changes nothing in

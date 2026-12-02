@@ -407,7 +407,7 @@ you opt in, and that it does not route to a provider that logs, or whose policy 
 confirm, unless you switch on the model training toggle in your OpenRouter privacy settings.
 `--extra-body` narrows the providers further per run, with `{"provider": {"data_collection":
 "deny"}}` or `{"provider": {"zdr": true}}` for zero data retention. Every request to it
-also carries `HTTP-Referer: https://github.com/rokbenko/quackd` and
+also carries `HTTP-Referer: https://github.com/rokbenko/roboglot` and
 `X-OpenRouter-Title: roboglot`, which credit Roboglot's traffic on OpenRouter's public app
 rankings and say nothing about you. The `fake`
 pilot and any local LLM (`ollama`, `vllm`,

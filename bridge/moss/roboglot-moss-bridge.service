@@ -17,7 +17,7 @@
 # tracks and the arm.
 [Unit]
 Description=Roboglot bridge for a MOSS rover (twist, frames, arm cycle and mission stop over HTTP)
-Documentation=https://github.com/rokbenko/quackd/blob/main/bridge/moss/README.md
+Documentation=https://github.com/rokbenko/roboglot/blob/main/bridge/moss/README.md
 # The bus: dimOS's LCM needs loopback multicast and its route, which MOSS's own
 # tools/lcm-loopback.service sets at boot, the same as for the cockpit.
 Wants=lcm-loopback.service

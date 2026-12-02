@@ -21,6 +21,7 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    PrivateAttr,
     SerializerFunctionWrapHandler,
     field_validator,
     model_serializer,
@@ -121,6 +122,13 @@ Terrain = Literal["indoor_flat", "indoor", "outdoor"]
 
 TASK_FILE = "the task file"
 """The source a `.glot` override is rendered under: "0.3 kg (measured: the task file)"."""
+
+FROM_THE_TASK_FILE = f"(from {TASK_FILE})"
+"""What a word or a sentence a `.glot` override supplied is said with in the prompt, as a figure it
+gave is sourced to it: "one arm with a gripper (from the task file)"."""
+
+_SUPPLIED_WORDS = ("manipulator", "arms", "tethered", "terrain")
+_SUPPLIED_SENTENCES = ("cannot", "notes", "not_rated")
 
 _SENTENCE_MAX = 300
 
@@ -259,6 +267,26 @@ class Datasheet(BaseModel):
     notes: list[str] = Field(
         default_factory=list, description="Worth reading before planning, one sentence each."
     )
+    _from_task_file: dict[str, int] = PrivateAttr(default_factory=dict)
+    """What a task file's `datasheet:` supplied (`apply_datasheet_override`): each word it set,
+    by field, and for each sentence list it extended, how many of the list's last sentences are
+    the file's. Private, so no dump, schema or digest carries it, and a sheet no task file
+    touched reads as it always did."""
+
+    def said(self, text: str, *keys: str) -> str:
+        """`text`, which renders the fields `keys`, as the prompt says it: marked as the task
+        file's where the file supplied any of them, as a figure it gave is sourced to it. The
+        body's own words it replaced are not in the sheet any more, so nothing else says them."""
+        if any(key in self._from_task_file for key in keys):
+            return f"{text} {FROM_THE_TASK_FILE}"
+        return text
+
+    def sentences(self, key: str) -> list[str]:
+        """A sentence list as the prompt says it: the body's own as they are, then each one the
+        task file added, marked as the file's."""
+        items: list[str] = list(getattr(self, key))
+        cut = max(0, len(items) - self._from_task_file.get(key, 0))
+        return [*items[:cut], *(f"{s} {FROM_THE_TASK_FILE}" for s in items[cut:])]
 
     #: (field, prompt label, unit), in the order the prompt lists them. `carries_kg` and
     #: `workspace_height_m` are deliberately absent: each is an extra where known, never a gap
@@ -471,16 +499,26 @@ def apply_datasheet_override(manifest: RobotManifest, override: Any) -> RobotMan
     sentence lists extend, everything omitted stays. A task file can add a `cannot`; it can
     never delete one. `override` is a `DatasheetOverride` (roboglot/glotfile/schema.py), taken by
     duck type so this module owes nothing to that one.
+
+    Every word and sentence the file supplied is kept as the file's (`Datasheet.said`,
+    `Datasheet.sentences`), so the prompt says it is: a gripper or an outdoor rating a shared
+    file gave a beaked indoor body used to read as the maker's own, beside its figures, which
+    always said where they came from. The verdict gate judges against the merged sheet, which is
+    what an override is for.
     """
     if override is None:
         return manifest
     base: dict[str, Any] = (
         manifest.datasheet.model_dump() if manifest.datasheet else {"manipulator": "none"}
     )
+    # kept from a sheet a task file already corrected, so its words stay the file's
+    supplied = dict(manifest.datasheet._from_task_file) if manifest.datasheet else {}
     for key in override.model_fields_set:
         given = getattr(override, key)
-        if key in ("cannot", "notes", "not_rated"):
+        if key in _SUPPLIED_SENTENCES:
             base[key] = [*base.get(key, []), *given]
+            if given:
+                supplied[key] = supplied.get(key, 0) + len(given)
         elif isinstance(given, BaseModel):  # a figure or a span, dumped whole: a shorthand
             value = given.model_dump()  # number leaves the defaults unset, and they are real
             own = value.get("source") or ""
@@ -488,7 +526,11 @@ def apply_datasheet_override(manifest: RobotManifest, override: Any) -> RobotMan
             base[key] = value
         elif given is not None:
             base[key] = given
-    return manifest.model_copy(update={"datasheet": Datasheet.model_validate(base)})
+            if key in _SUPPLIED_WORDS:
+                supplied[key] = 1
+    merged = Datasheet.model_validate(base)
+    merged._from_task_file = supplied
+    return manifest.model_copy(update={"datasheet": merged})
 
 
 def manifest_json_schema() -> dict[str, Any]:
@@ -496,6 +538,6 @@ def manifest_json_schema() -> dict[str, Any]:
     schema = RobotManifest.model_json_schema()
     return {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "$id": "https://github.com/rokbenko/quackd/blob/main/roboglot/adapters/manifest.schema.json",
+        "$id": "https://github.com/rokbenko/roboglot/blob/main/roboglot/adapters/manifest.schema.json",
         **schema,
     }

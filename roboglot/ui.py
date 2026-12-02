@@ -1082,6 +1082,10 @@ def _adapters_table(rows: Sequence[Mapping[str, Any]], g: Glyphs, title: str | N
         extra = Text(str(row["extra"] or "built-in"))
         if row["extra"]:
             extra.append(*_install_state(row))
+        if row.get("left_out"):
+            # another distribution's claim to the name, left out (`factory.left_out_line`), and
+            # a third party's words, so through `printable`
+            extra.append(f"\n{printable(str(row['left_out']))}", STYLES["warn"])
         out.add_row(
             Text(str(row["name"])),
             Text(f" {g.dot} ".join(row["backends"])),

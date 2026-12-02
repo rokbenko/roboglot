@@ -235,9 +235,14 @@ robotd."""
 def _robotd_line(robotd: dict[str, Any]) -> str:
     """`0.16.1, API v41, revision d818af5`: the release, the version and the build that answered
     `hello`. robotd sends null for a release number its own build cannot parse as one, and for
-    the revision of a build that did not come out of its CI, so either can be missing."""
-    build = robotd.get("daemon_version") or "a build that names no release"
-    revision = robotd.get("revision") or "none"
+    the revision of a build that did not come out of its CI, so either can be missing. Both are
+    passed on as robotd's other words are (`peer_words`), since the line is a row on `doctor`'s
+    screen."""
+    # imported here: the transport imports this module
+    from roboglot_microduck.transports.jsonrpc_unix import peer_words
+
+    build = peer_words(robotd.get("daemon_version") or "a build that names no release")
+    revision = peer_words(robotd.get("revision") or "none")
     return f"{build}, API v{robotd.get('api_version')}, revision {revision}"
 
 

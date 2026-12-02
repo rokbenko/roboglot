@@ -72,6 +72,24 @@ def test_the_safety_page_and_the_readme_put_the_question_after_the_gates_that_re
     )
 
 
+def test_the_safety_and_drive_pages_say_everything_yes_answers() -> None:
+    """`--yes` on `run` and `drive` answers more than the confirm gates its line in `--help`
+    names: the pilot's doubt, with go, the question whether somebody is watching a body that
+    cannot see its own fall, and the question before a robot only the task file named connects.
+    The help stays as it is until its owner says otherwise, so both pages say all of it, in one
+    sentence each that a script's author can find."""
+    said = (
+        "All that `--yes` answers on `roboglot run` and `roboglot drive`, so nobody is asked: "
+        "every confirm gate, but for a verb its backend keeps for a person; the pilot's `Go "
+        "ahead anyway?`, with go; the question whether somebody is watching a body that cannot "
+        "see its own fall; and the question put before a robot only the task file's `robots:` "
+        "line names connects."
+    )
+    for page in ("concepts/safety.md", "guides/drive.md"):
+        text = " ".join((REPO / "docs" / page).read_text(encoding="utf-8").split())
+        assert said in text, page
+
+
 def test_the_microduck_page_lists_every_microduck_upstream_ref() -> None:
     """The Microduck has two upstreams and its page carries both: `robotd`'s API, and
     `microduck_rl`'s walking task, whose velocity command ranges cap the duck's walk.
@@ -816,7 +834,7 @@ def test_readme_images_are_absolute_and_exist() -> None:
         + re.findall(r'<source[^>]+srcset="([^"]+)"', README)
     )
     assert srcs, "README has no images"
-    raw = "https://raw.githubusercontent.com/rokbenko/quackd/main/"
+    raw = "https://raw.githubusercontent.com/rokbenko/roboglot/main/"
     for src in srcs:
         assert src.startswith("https://"), f"relative image breaks on PyPI: {src}"
         if src.startswith(raw):
@@ -2108,7 +2126,7 @@ def test_the_readme_hero_is_the_real_arm_and_its_caption_says_when_and_who() -> 
     dates it, names the LLM and names the body. And that it does not call itself scripted,
     which is the one word that would make it the old claim again."""
     gifs = re.findall(
-        r'src="https://raw\.githubusercontent\.com/rokbenko/quackd/main/(docs/assets/[^"?]+\.gif)',
+        r'src="https://raw\.githubusercontent\.com/rokbenko/roboglot/main/(docs/assets/[^"?]+\.gif)',
         README,
     )
     assert gifs, "the README shows no GIF at all"
@@ -2708,6 +2726,15 @@ def test_robot_passport_says_nothing_of_it_has_met_a_jetson_or_a_radio() -> None
         "the README's Robot Passport section no longer says nothing of it has run on a Jetson or "
         "over a real Bluetooth radio"
     )
+
+
+def test_security_md_says_where_the_owner_key_lives_once() -> None:
+    """A rewrap of SECURITY.md's Robot Passport paragraph kept the old line beside the new one,
+    so it read "... sealed with a word passes. The owner key, the one to guard most, lives in
+    the robot's directory sealed with a passphrase", the sentence twice and garbled once."""
+    security = (REPO / "SECURITY.md").read_text(encoding="utf-8")
+    assert security.count("The owner key, the one to guard most") == 1
+    assert "sealed with a word passes." not in " ".join(security.split())
 
 
 def test_the_readme_counts_the_passport_schemas_the_folder_holds() -> None:
@@ -4104,7 +4131,7 @@ _MAKES_A_MINOR = ("Added", "Changed", "Deprecated", "Removed")
 _CHANGELOG_HEADINGS = frozenset(
     (*_MAKES_A_MINOR, "Fixed", "Security", "Documentation", "Known limitations")
 )
-_COMPARE = "https://github.com/rokbenko/quackd/compare/"
+_COMPARE = "https://github.com/rokbenko/roboglot/compare/"
 
 
 def _changelog_sections(text: str) -> list[tuple[str, str]]:
@@ -4203,7 +4230,7 @@ def test_every_release_links_the_compare_the_procedure_writes() -> None:
     wanted = [f"[Unreleased]: {_COMPARE}v{versions[0]}...HEAD"]
     wanted += [f"[{new}]: {_COMPARE}v{old}...v{new}" for new, old in itertools.pairwise(versions)]
     first = versions[-1]
-    wanted.append(f"[{first}]: https://github.com/rokbenko/quackd/releases/tag/v{first}")
+    wanted.append(f"[{first}]: https://github.com/rokbenko/roboglot/releases/tag/v{first}")
     missing = [line for line in wanted if line not in lines]
     assert not missing, "CHANGELOG.md's link block does not say:\n" + "\n".join(missing)
 

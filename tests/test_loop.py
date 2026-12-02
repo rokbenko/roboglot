@@ -5134,6 +5134,36 @@ async def test_the_hands_get_their_seconds_before_the_fold_however_the_question_
     assert COUNT in [e["text"] for e in events if e["kind"] == "note"], "and the record says so"
 
 
+async def test_the_count_is_the_seconds_release_gives_when_it_runs_not_at_the_first_import(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The loop kept a copy of `HANDS_AWAY_S`, taken from `roboglot.release` the first time a
+    process imported the loop. A test that had set it to nothing for `robot release` while its
+    run imported the loop for the first time left every later run in that process folding with
+    no count at all, so a hand-back test failed or passed by which tests shared its worker. The
+    count, the line that says it and the sentence before the question read it as they run."""
+    monkeypatch.setattr("roboglot.release.HANDS_AWAY_S", 7.0)
+    mock = LeRobotMock(rest_pose=REST)
+    person = ClockedPerson(mock, places=PLACED, answers=[True, True])
+    real = mock.go_to_rest
+    folds_at: list[float] = []
+
+    async def clocked() -> RestResult:
+        folds_at.append(mock.now())
+        return await real()
+
+    mock.go_to_rest = clocked  # type: ignore[method-assign]
+    result = await run_glot(_by_hand(mock, person, tmp_path))
+    assert result.outcome == "success", result.reason
+    count = FOLDING_IN.format(name="the arm", seconds=7.0)
+    said = [text for text, _at in person.stamps]
+    assert count in said, said
+    said_at = next(at for text, at in person.stamps if text == count)
+    assert folds_at[-1] - said_at == pytest.approx(7.0), "the count release gives now"
+    assert "and 7 s later the arm folds up" in AgentLoop.HAND_IT_BACK, AgentLoop.HAND_IT_BACK
+    assert person.asked[1][0] == AgentLoop.HAND_IT_BACK, "the question asked says the same"
+
+
 def _presses_while_opening(mock: LeRobotMock, person: Presser) -> None:
     """A press the moment the first `gripper` goal has gone out."""
     send = mock.send_intent

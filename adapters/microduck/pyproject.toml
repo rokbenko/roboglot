@@ -22,8 +22,8 @@ camera = ["aiortc>=1.9", "av>=12", "websockets>=13"]
 microduck = "roboglot_microduck"
 
 [project.urls]
-Homepage = "https://github.com/rokbenko/quackd"
-Documentation = "https://github.com/rokbenko/quackd/blob/main/docs/adapters/microduck/README.md"
+Homepage = "https://github.com/rokbenko/roboglot"
+Documentation = "https://github.com/rokbenko/roboglot/blob/main/docs/adapters/microduck/README.md"
 
 [tool.hatch.version]
 path = "src/roboglot_microduck/__init__.py"
