@@ -105,12 +105,12 @@ DEADMAN_MAX_MS = 500
 def parse_address(address: str) -> tuple[str, int]:
     text = address[len("tcp://") :] if address.startswith("tcp://") else address
     if "://" in text:
-        raise TransportError(f"unknown address {address!r}; use tcp://host:port")
+        raise TransportError(f"unknown address {redacted_url(address)!r}; use tcp://host:port")
     host, _, port = text.rpartition(":")
     if not host:
         return text, DEFAULT_PORT
     if not port.isdigit():
-        raise TransportError(f"bad address {address!r}; expected tcp://host:port")
+        raise TransportError(f"bad address {redacted_url(address)!r}; expected tcp://host:port")
     return host, int(port)
 
 
@@ -474,7 +474,7 @@ class OpenDuckBridge:
             )
         except OSError as e:
             raise TransportError(
-                f"cannot connect to the bridge at {self.address}: {e}. Is "
+                f"cannot connect to the bridge at {redacted_url(self.address)}: {e}. Is "
                 "roboglot-duck-bridge running on the duck's Pi?"
             ) from e
         self._pump = asyncio.create_task(self._read_loop(), name="roboglot-open-duck-pump")
@@ -487,8 +487,8 @@ class OpenDuckBridge:
             await self.close()
             if "2:" in str(e) and not self.token:
                 raise TransportError(
-                    f"the bridge at {self.address} wants a token and none was given. Its "
-                    f"installer writes one on the robot; pass it with --token or "
+                    f"the bridge at {redacted_url(self.address)} wants a token and none was given. "
+                    f"Its installer writes one on the robot; pass it with --token or "
                     f"{TOKEN_ENV}. Original answer: {e}"
                 ) from e
             raise
@@ -687,17 +687,19 @@ class OpenDuckBridge:
             return None
         url = self.camera_url
 
-        def fetch() -> tuple[bytes, float | None]:
+        def fetch() -> tuple[Image.Image, float | None]:
             # The one deadline is kept here, in the worker thread, which therefore ends by it.
             # A deadline around `to_thread` would only stop waiting, and leave the thread
             # reading. camd stamps every frame with how old it is (X-Frame-Age), which is how a
             # live camera is told from one serving its last good JPEG for an hour: what a ribbon
-            # working loose on a walking duck looks like from here.
-            return fetch_frame(url, deadline_s=CAMERA_TIMEOUT_S, max_bytes=CAMERA_MAX_BYTES)
+            # working loose on a walking duck looks like from here. The frame is decoded here
+            # too: decoded back on the event loop, a large JPEG held the heartbeat, the twists
+            # and the stop for as long as the decode took.
+            data, age = fetch_frame(url, deadline_s=CAMERA_TIMEOUT_S, max_bytes=CAMERA_MAX_BYTES)
+            return camera_url_frame(data), age
 
         try:
-            data, age = await asyncio.to_thread(fetch)
-            frame = camera_url_frame(data)
+            frame, age = await asyncio.to_thread(fetch)
         except Exception as e:
             self.camera_error = str(e)
             self.frame_age_s = None

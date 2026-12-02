@@ -1,7 +1,7 @@
 # roboglot-lerobot
 
 The [LeRobot](https://github.com/huggingface/lerobot) SO-101 arm adapter for
-[Roboglot](https://github.com/rokbenko/quackd). Install it through Roboglot rather than directly:
+[Roboglot](https://github.com/rokbenko/roboglot). Install it through Roboglot rather than directly:
 
 ```bash
 uv pip install "roboglot[lerobot]"       # the mock, and the real arm through LeRobot on Python 3.12+
@@ -15,7 +15,7 @@ LeRobot name it relies on is read from upstream source at a pinned commit and li
 `roboglot policy serve` runs a learned policy for the arm, an ACT, a SmolVLA or a pi05 checkpoint,
 in a process of its own and never beside the serial bus, and `--policy-url` hands it the arm's
 `pick` and `manipulate`. No policy has driven an arm through it yet:
-[docs/guides/policies.md](https://github.com/rokbenko/quackd/blob/main/docs/guides/policies.md).
+[docs/guides/policies.md](https://github.com/rokbenko/roboglot/blob/main/docs/guides/policies.md).
 
 What it does, what it refuses and why:
-[docs/adapters/lerobot/README.md](https://github.com/rokbenko/quackd/blob/main/docs/adapters/lerobot/README.md).
+[docs/adapters/lerobot/README.md](https://github.com/rokbenko/roboglot/blob/main/docs/adapters/lerobot/README.md).

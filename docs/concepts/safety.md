@@ -290,7 +290,8 @@ are its own.
   runs in drive, nested or not.
 - **A body that cannot see a fall is driven only with somebody watching it.** Before the first
   thing that moves such a body, drive asks whether the person is watching, as `roboglot run`
-  asks. `--yes` says they are, and a pipe without it is refused.
+  asks, and as a team asks about each such member before any of its bodies moves
+  ([guides/team.md](../guides/team.md)). `--yes` says they are, and a pipe without it is refused.
 - **A session is held to a contract**, a `--glotfile`'s or one of its own: every verb that is
   not dangerous, the battery rule, and the schema's ceilings for its budgets. A goal runs inside
   it: the body's safe verbs behind the session's confirm gates, no more budget than the session
@@ -413,6 +414,11 @@ started to go ahead without asking anybody, and, as after a person's go, that th
 move the body now run and it should not assess the same doubt again.
 Over MCP there is no terminal and nothing clears it, so the verdict stays pending and the
 LLM is told to ask the person it is chatting with ([guides/mcp.md](../guides/mcp.md)).
+
+All that `--yes` answers on `roboglot run` and `roboglot drive`, so nobody is asked: every confirm
+gate, but for a verb its backend keeps for a person; the pilot's `Go ahead anyway?`, with go; the
+question whether somebody is watching a body that cannot see its own fall; and the question put
+before a robot only the task file's `robots:` line names connects.
 
 ## A pilot that cannot judge: `--controller vla`
 
@@ -566,6 +572,10 @@ move. The arm's mock is its real backend over an arm in memory, so the connect, 
 off a calibration, the refusals past it and the rest move are the code that will drive the arm.
 When you do reach the robot, start with `--dry-run` every time, then a `.glot` whose `allow` list
 is the smallest thing that could work, then widen it. **You are responsible for your robot.**
+A task file's `robots:` line names a mock on its own word and any other backend only on your yes,
+to a question put at the console before anything connects that names the backend and the address
+it connects to, which `--robot`, a registered name or `--yes` skips, and with nobody to ask (a
+pipe, a file, the page, `serve-mcp`) the command is refused.
 
 **There are two places where Roboglot takes torque off a robot, and only a person can ask for
 either.** The first is `roboglot run --by-hand`, which releases a LeRobot arm at the start of a

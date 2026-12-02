@@ -16,11 +16,13 @@ rotated.
 
 from __future__ import annotations
 
+import json
+import re
 import shlex
 import sys
 from collections.abc import Mapping, Sequence
 from typing import Any
-from urllib.parse import urlsplit, urlunsplit
+from urllib.parse import SplitResult, urlsplit
 
 SECRET_FLAGS = ("--api-key", "--token", "--host-token", "--policy-token")
 """Flags whose VALUE never appears in a record. The flag itself does, so a reader can see
@@ -75,60 +77,149 @@ SECRET_BODY_KEYS = SECRET_QUERY_KEYS
 """The same names, for `--extra-body`, which is a JSON object a vendor asked for and is
 therefore exactly where an `authorization` header ends up."""
 
+BODY_FLAGS = ("--extra-body",)
+"""Flags that take a JSON object for the vendor's request. Its credential-named keys are
+hidden in the command line as `run_start`'s own `extra_body` hides them (`redacted_body`), so
+one record never shows a key as `***` in one field and in full in the next."""
+
 HIDDEN = "***"
 
 
+_STRIPPED = "".join(chr(code) for code in range(0x21))
+"""What the parser strips from the start of an address before it reads one, the C0 controls and
+the space (`urllib.parse.urlsplit`, as the WHATWG URL standard does)."""
+
+_REMOVED = "\t\r\n"
+"""What the parser takes out of an address wherever it stands, before it reads one."""
+
+
 def _query_name(pair: str) -> str:
-    """The name half of one `a=b`, folded for comparison. A pair with no `=` is all name."""
-    return pair.split("=", 1)[0].lower()
+    """The name half of one `a=b`, folded for comparison, as the parser reads it: without a tab
+    or a line break in it. A pair with no `=` is all name."""
+    name = pair.split("=", 1)[0]
+    for removed in _REMOVED:
+        name = name.replace(removed, "")
+    return name.lower()
+
+
+def _redacted_query(query: str) -> str:
+    """`query` with the value of every pair named in `SECRET_QUERY_KEYS` replaced.
+
+    Split by hand rather than through `parse_qsl`, which percent-decodes: rebuilding from its
+    output turns `goal=pick%20up` into a URL with a space in it and, worse, turns a value
+    holding `%26` into two parameters. Every pair but a secret one is carried across as the
+    exact substring it was typed as, and a query with none comes back as it was."""
+    pairs = query.split("&")
+    if not any(_query_name(pair) in SECRET_QUERY_KEYS for pair in pairs):
+        return query
+    return "&".join(
+        f"{pair.split('=', 1)[0]}={HIDDEN}" if _query_name(pair) in SECRET_QUERY_KEYS else pair
+        for pair in pairs
+    )
+
+
+_SCHEME = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*:")
+"""A URL's scheme and its `:`, at the very start of a value, as RFC 3986 spells one."""
+
+
+def _authority_start(value: str) -> int:
+    """Where the authority of an address as typed begins: after `scheme://`, after a bare `//`,
+    after the one-slash typo `scheme:/`, or at the value's start, where it has no scheme."""
+    if value.startswith("//"):
+        return 2
+    scheme = _SCHEME.match(value)
+    if scheme is not None:
+        if value.startswith("//", scheme.end()):
+            return scheme.end() + 2
+        if value.startswith("/", scheme.end()):
+            return scheme.end() + 1
+    return 0
+
+
+def as_a_client_reads(value: str) -> SplitResult | None:
+    """`value` as the clients read an address, by the parser (`urlsplit`), or None where none of
+    them can: the parser raises, finds no host, or finds a port that is not a number from 0 to
+    65535."""
+    try:
+        parts = urlsplit(value)
+        _ = parts.port  # raises for a port no client sends to: not a number, or out of range
+    except ValueError:
+        return None
+    return parts if parts.hostname else None
+
+
+def _without_userinfo(value: str) -> str:
+    """`value` with its userinfo replaced by `***`, the user name with the password, since a token
+    is often typed as the user name. The userinfo is the one the clients read
+    (`as_a_client_reads`), found in the text as it was typed, and where an `@` follows it, all of
+    it up to the last: `P@ssw0rd#1` ends at its `#` to a client, which takes `ssw0rd` for the
+    host. Where no client can read the address, it is the one a person typed
+    (`_without_userinfo_by_hand`). An address with neither comes back byte for byte."""
+    parts = as_a_client_reads(value)
+    if parts is None:
+        return _without_userinfo_by_hand(value)
+    if "@" not in parts.netloc:
+        return value
+    # the parser reads the text with its start stripped and every tab and line break taken out,
+    # so its netloc is found in the text as typed through the characters it kept
+    lead = len(value) - len(value.lstrip(_STRIPPED))
+    kept = [i for i in range(lead, len(value)) if value[i] not in _REMOVED]
+    start = len(parts.scheme) + 3 if parts.scheme else 2
+    if "".join(value[i] for i in kept[start : start + len(parts.netloc)]) != parts.netloc:
+        # a parser that reads the text some other way than this one is read by hand
+        return _without_userinfo_by_hand(value)
+    return f"{value[: kept[start]]}{HIDDEN}{value[value.rindex('@') :]}"
+
+
+def _without_userinfo_by_hand(value: str) -> str:
+    """`value`, an address no client can read, with its userinfo replaced, found where a person
+    typed it rather than where the parser ends it. From the authority's start
+    (`_authority_start`), everything up to the last `@` that has a `:` anywhere before it, or
+    that comes before the authority's first `/`, `?` or `#`, becomes `***`, whatever the password
+    holds: one holding an unencoded `#`, `?` or `/`, as an IP camera's often does, is no userinfo
+    to the parser, which ends the authority at the first of them. A value with no such `@` comes
+    back byte for byte."""
+    start = _authority_start(value)
+    rest = value[start:]
+    colon = rest.find(":")
+    ends = [i for i in (rest.find("/"), rest.find("?"), rest.find("#")) if i != -1]
+    authority_end = min(ends) if ends else len(rest)
+    cut = -1
+    for i, char in enumerate(rest):
+        if char == "@" and (0 <= colon < i or i < authority_end):
+            cut = i
+    if cut == -1:
+        return value
+    return f"{value[:start]}{HIDDEN}@{rest[cut + 1 :]}"
 
 
 def redacted_url(value: str) -> str:
     """A URL with its credentials taken out and everything a reader needs left in.
 
-    Only the userinfo and the named query parameters go. The scheme, the host, the port and
-    the path are the whole reason the flag is in the record: somebody reading a failed run
-    needs to see which gateway it was pointed at.
+    The userinfo goes whole, user name and password (`_without_userinfo`), and so does the value
+    of every query parameter named like a credential. The scheme, the host, the port and the path
+    are the whole reason the flag is in the record: somebody reading a failed run needs to see
+    which gateway it was pointed at.
 
-    Anything that does not parse as a URL is returned unchanged rather than guessed at. This
-    runs over a string a person typed, and a mangled value in the record would send a reader
-    after the wrong bug.
+    The userinfo is the one the clients read, so what a record shows of the host is the host they
+    reach, unless an `@` after it says the password may go on, when everything up to the last `@`
+    goes. An address no client can read, or one with no scheme, loses whatever a person typed as
+    a userinfo all the same. Nothing is rebuilt through the parser, so an address with no
+    credential comes back exactly as it was typed, an `@` in its path or its query and an IPv6
+    host among them: a mangled value in the record would send a reader after the wrong bug.
     """
-    try:
-        parts = urlsplit(value)
-    except ValueError:
-        return value
-    if not parts.scheme or not parts.netloc:
-        return value
-    netloc = parts.netloc
-    if "@" in netloc:
-        userinfo, _, host = netloc.rpartition("@")
-        user = userinfo.partition(":")[0]
-        # the username stays: it is how somebody recognises which account was used, and it
-        # is not the half that has to be rotated
-        netloc = f"{user}:{HIDDEN}@{host}" if ":" in userinfo else f"{userinfo}@{host}"
-    query = parts.query
-    if query:
-        # Split by hand rather than through `parse_qsl`, which percent-decodes: rebuilding
-        # from its output turns `goal=pick%20up` into a URL with a space in it and, worse,
-        # turns a value holding `%26` into two parameters. Every pair but the secret one is
-        # carried across as the exact substring it was typed as.
-        pairs = query.split("&")
-        if any(_query_name(pair) in SECRET_QUERY_KEYS for pair in pairs):
-            query = "&".join(
-                f"{pair.split('=', 1)[0]}={HIDDEN}"
-                if _query_name(pair) in SECRET_QUERY_KEYS
-                else pair
-                for pair in pairs
-            )
-    return urlunsplit((parts.scheme, netloc, parts.path, query, parts.fragment))
+    shown = _without_userinfo(value)
+    head, hashed, fragment = shown.partition("#")
+    head, asked, query = head.partition("?")
+    if not asked:
+        return shown
+    return f"{head}{asked}{_redacted_query(query)}{hashed}{fragment}"
 
 
 def readable_url(value: str) -> bool:
-    """Whether `redacted_url` can read `value`, which is a URL with a scheme and a host, and
-    so take its credentials out. What it cannot read it returns unchanged, which is right for
-    a record of what was typed and wrong for a refusal quoting it: `http://rok:pw@[::1` has a
-    password in it and no host redaction can find, so a sentence about it must not quote it."""
+    """Whether the parser can read `value` as a URL with a scheme and a host. A refusal that would
+    rather not guess at one it cannot read quotes none of it, though `redacted_url` takes such a
+    value apart by hand and finds a userinfo and a query wherever a person typed them."""
     try:
         parts = urlsplit(value)
     except ValueError:
@@ -154,6 +245,29 @@ def redacted_body(body: Any) -> Any:
     return body
 
 
+def redacted_body_text(value: str) -> str:
+    """An `--extra-body` value as the command line keeps it: the object with the keys
+    `redacted_body` hides written as `***`, or the value as it was typed when it holds none.
+
+    A value that is not one JSON object is hidden whole. Nothing can find a key in text that
+    does not parse, a body cut short by a shell or a `.env` is what a pasted header looks
+    like, and Roboglot sends no body but an object (`parse_extra_body` refuses the rest before
+    any request), so a reader loses nothing a run used. A blank one is left as it was, since
+    there is nothing to hide and the record should show the mistake as it was made. A body
+    nested deeper than the parser or the walk will go is hidden whole too, rather than failing
+    the record it is written into."""
+    if not value.strip():
+        return value
+    try:
+        parsed = json.loads(value)
+        if not isinstance(parsed, dict):
+            return HIDDEN
+        cleaned = redacted_body(parsed)
+        return value if cleaned == parsed else json.dumps(cleaned)
+    except (ValueError, RecursionError):
+        return HIDDEN
+
+
 def redacted_argv(argv: Sequence[str]) -> list[str]:
     """The arguments as they were typed, with any secret replaced.
 
@@ -172,19 +286,26 @@ def redacted_argv(argv: Sequence[str]) -> list[str]:
     out: list[str] = []
     hide_next = False
     clean_next = False
+    body_next = False
     for arg in argv:
         flag, sep, value = arg.partition("=")
         secret = flag in SECRET_FLAGS
         url = flag in URL_FLAGS
-        if hide_next and not secret and not url:
+        body = flag in BODY_FLAGS
+        named = secret or url or body
+        if hide_next and not named:
             out.append(HIDDEN)
             hide_next = False
             continue
-        if clean_next and not secret and not url:
+        if clean_next and not named:
             out.append(redacted_url(arg))
             clean_next = False
             continue
-        hide_next = clean_next = False
+        if body_next and not named:
+            out.append(redacted_body_text(arg))
+            body_next = False
+            continue
+        hide_next = clean_next = body_next = False
         if secret:
             out.append(f"{flag}={HIDDEN}" if sep and value else arg)
             hide_next = not sep
@@ -192,6 +313,10 @@ def redacted_argv(argv: Sequence[str]) -> list[str]:
         if url:
             out.append(f"{flag}={redacted_url(value)}" if sep and value else arg)
             clean_next = not sep
+            continue
+        if body:
+            out.append(f"{flag}={redacted_body_text(value)}" if sep and value else arg)
+            body_next = not sep
             continue
         out.append(arg)
     return out

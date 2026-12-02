@@ -17,7 +17,7 @@ carries `body_summary` for each of its peers, which is the same paragraph this A
 the pilot's own body. A pilot team uses no `team.roles`, so role `needs` is still exercised
 only at the coordinator and in unit tests.
 
-**Amended 2026-09-17 by [#26](https://github.com/rokbenko/quackd/pull/26):** the gate reads one
+**Amended 2026-09-17 by [#26](https://github.com/rokbenko/roboglot/pull/26):** the gate reads one
 thing beside `BEFORE_VERDICT`, the verb's own `read_only` flag, which an adapter already sets so
 that a sensing verb runs under `--dry-run`. The set below names the verbs Roboglot ships, and the
 test that holds every shipped verb to it also rejects a name no shipped adapter offers, so the
@@ -33,7 +33,7 @@ learned verb never carries the flag, so it is refused until somebody classifies 
 The sentence below that anything not in the set waits is true of everything Roboglot ships and of
 every verb that is not read-only.
 
-**Amended 2026-09-17 by [#24](https://github.com/rokbenko/quackd/pull/24):** a `feasible`
+**Amended 2026-09-17 by [#24](https://github.com/rokbenko/roboglot/pull/24):** a `feasible`
 verdict is no longer recorded unconditionally. `needs` was defined here as what the task
 requires in the datasheet's own field names, and it was read by the matcher, by a role and by
 the coordinator judging a bid, but never against the sheet of the body the pilot was about to

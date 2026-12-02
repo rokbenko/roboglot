@@ -1531,7 +1531,7 @@ owners report that nobody here has reproduced.
 
 ### 14. What to report
 
-[Open a LeRobot hardware report](https://github.com/rokbenko/quackd/issues/new?template=lerobot-hardware-report.yml),
+[Open a LeRobot hardware report](https://github.com/rokbenko/roboglot/issues/new?template=lerobot-hardware-report.yml),
 or a plain issue with the transcript and your `roboglot doctor` output. A report that says it
 did not work is worth as much as one that says it did.
 
@@ -3439,7 +3439,7 @@ the config's `env` block, turns the log off and leaves everything else.
 
 ### M14. What to report
 
-[Open a LeRobot hardware report](https://github.com/rokbenko/quackd/issues/new?template=lerobot-hardware-report.yml),
+[Open a LeRobot hardware report](https://github.com/rokbenko/roboglot/issues/new?template=lerobot-hardware-report.yml),
 or a plain issue with the chat pasted into it. A report that says it did not work is worth as
 much as one that says it did, and this half of the page is the half with the least behind it.
 

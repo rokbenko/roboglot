@@ -888,6 +888,21 @@ def test_extra_body_must_be_a_json_object(bad: str, monkeypatch: pytest.MonkeyPa
         make_provider("vllm", llm_id="m", base_url="http://gpu:8000/v1", extra_body=bad)
 
 
+@pytest.mark.parametrize("source", ["--extra-body", "ROBOGLOT_EXTRA_BODY"])
+def test_an_extra_body_that_is_not_json_is_refused_without_quoting_it(source: str) -> None:
+    """The refusal quoted the first 60 characters of the value, and a body cut short is most
+    often one holding a header, so a key went to the terminal in the one sentence written about
+    it. It says what is wrong, where, and how much arrived, which is what tells a value a
+    `.env` cut short from one typed wrong, and never a character of the value."""
+    typed = '{"authorization": "Bearer sk-live-refused-body"'
+    with pytest.raises(ProviderError) as refused:
+        parse_extra_body(typed, source=source)
+    said = str(refused.value)
+    assert source in said and "not valid JSON" in said, said
+    assert "sk-live" not in said and "Bearer" not in said and "authorization" not in said, said
+    assert f"{len(typed)} characters" in said, said
+
+
 @pytest.mark.parametrize("provider", ["openai", "grok", "vllm", "openrouter"])
 def test_extra_body_reaches_every_provider_that_speaks_openais_api(
     provider: str, monkeypatch: pytest.MonkeyPatch
@@ -2467,7 +2482,7 @@ def test_openrouter_builds_its_client_with_roboglots_attribution(
     GrokProvider()
     assert openrouter.kwargs["base_url"] == BASE_URL == "https://openrouter.ai/api/v1"
     assert ATTRIBUTION == {
-        "HTTP-Referer": "https://github.com/rokbenko/quackd",
+        "HTTP-Referer": "https://github.com/rokbenko/roboglot",
         "X-OpenRouter-Title": "roboglot",
     }
     sent = {k: v for k, v in openrouter.handed.items() if not isinstance(v, fake_sdk.Omit)}
@@ -2581,7 +2596,7 @@ def test_the_list_is_asked_for_by_roboglot_with_no_key() -> None:
     (asked,) = stand_in.gets()
     assert asked.path == "/api/v1/models"
     assert asked.headers["user-agent"] == f"roboglot/{__version__}"
-    assert asked.headers["http-referer"] == "https://github.com/rokbenko/quackd"
+    assert asked.headers["http-referer"] == "https://github.com/rokbenko/roboglot"
     assert asked.headers["x-openrouter-title"] == "roboglot"
     assert "authorization" not in asked.headers and "anthropic-version" not in asked.headers
 
@@ -2988,12 +3003,166 @@ def test_a_list_that_trickles_in_is_refused_when_its_time_is_up() -> None:
     assert "did not answer the LLM list within 1 s" in str(e.value)
 
 
+def _endless(piece: bytes, gap_s: float) -> Callable[[Any, Any], None]:
+    """A list reply that never ends: `piece` every `gap_s` until the server stops, with no
+    length, so only a closed connection would end it."""
+
+    def answer(conn: Any, stop: Any) -> None:
+        conn.sendall(
+            b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n"
+        )
+        conn.sendall(b'{"data": [')
+        while not stop.wait(gap_s):
+            conn.sendall(piece)
+
+    return answer
+
+
+def _list_readers() -> list[Any]:
+    import threading
+
+    return [t for t in threading.enumerate() if t.name == "openrouter-models"]
+
+
+def test_a_list_that_never_ends_is_refused_and_its_reader_stops() -> None:
+    """The caller's wait was bounded and the reader was not: refused after `timeout_s`, the run
+    went on, and the thread kept reading a body that did not end into memory for as long as the
+    server sent each piece inside the socket's own timeout. A long-lived caller that builds a
+    provider per goal started one more such thread at every attempt. Here the server never stops
+    sending, so the reader thread ends only if the read itself keeps a deadline; the join
+    waits for that end, up to a bound no slow machine comes near."""
+    from roboglot.agent.providers.openrouter import LIST_TIMEOUT_S, fetch_llms
+    from tests.support import UNTIL_WITHIN_S
+
+    timeout_s = LIST_TIMEOUT_S / 20  # scaled down so the test takes half a second
+    with RawServer(_endless(b" " * 1024, timeout_s / 10)) as server:
+        with pytest.raises(ProviderError) as e:
+            fetch_llms(f"http://127.0.0.1:{server.port}/api/v1", timeout_s=timeout_s)
+        readers = _list_readers()
+        for reader in readers:
+            reader.join(UNTIL_WITHIN_S)
+        alive = [t for t in readers if t.is_alive()]
+    assert f"did not answer the LLM list within {timeout_s:g} s" in str(e.value)
+    assert not alive, f"the list's reader still reading {UNTIL_WITHIN_S:g} s after the refusal"
+
+
+def test_a_list_longer_than_its_bound_is_refused_in_the_lists_own_words(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A body past `LIST_MAX_BYTES` is no LLM list: the read stops there, closes its connection
+    and the run is refused saying so, rather than reading on into memory until the time bound.
+    The bound is set small here so that the test sends little; the timeout is one no stand-in on
+    127.0.0.1 comes near, so only the size can end the read."""
+    from roboglot.agent.providers import openrouter
+    from tests.support import UNTIL_WITHIN_S
+
+    monkeypatch.setattr(openrouter, "LIST_MAX_BYTES", 64 * 1024)  # small, so little is sent
+    with RawServer(_endless(b" " * 1024, 0.0)) as server:
+        with pytest.raises(ProviderError) as e:
+            openrouter.fetch_llms(
+                f"http://127.0.0.1:{server.port}/api/v1", timeout_s=UNTIL_WITHIN_S
+            )
+        readers = _list_readers()
+        for reader in readers:
+            reader.join(UNTIL_WITHIN_S)
+    host = f"127.0.0.1:{server.port}"
+    assert str(e.value) == (
+        f"openrouter: {host} sent an LLM list longer than "
+        f"{openrouter.LIST_MAX_BYTES:,} bytes, so the LLM could not be checked against it"
+    )
+    assert not [t for t in readers if t.is_alive()]
+
+
+def test_a_list_that_fits_is_read_whole_however_it_is_sent() -> None:
+    """Read in pieces, a list that fits is still the list: one sent a few bytes at a time,
+    with no length, comes back entry for entry."""
+    from roboglot.agent.providers.openrouter import fetch_llms
+    from tests.support import UNTIL_WITHIN_S
+
+    body = json.dumps({"data": [or_entry("roboglot-stub/one"), or_entry("roboglot-stub/two")]})
+
+    def answer(conn: Any, stop: Any) -> None:
+        conn.sendall(
+            b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n"
+        )
+        raw = body.encode()
+        for at in range(0, len(raw), 7):
+            conn.sendall(raw[at : at + 7])
+
+    with RawServer(answer) as server:
+        llms = fetch_llms(f"http://127.0.0.1:{server.port}/api/v1", timeout_s=UNTIL_WITHIN_S)
+    assert llms == json.loads(body)["data"]
+
+
 def test_a_base_url_with_no_scheme_is_refused_not_a_traceback(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
     with pytest.raises(ProviderError, match="could not read the LLM list"):
         OpenRouterProvider(llm_id="qwen/qwen3.8-flash", base_url="example.invalid/api/v1")
+
+
+def _not_json(conn: Any, stop: Any) -> None:
+    conn.sendall(b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 4\r\n\r\nnope")
+
+
+@pytest.mark.parametrize(
+    "typed",
+    [
+        "https://rok:s3cret-in-the-url@gw.example.invalid/api/v1",
+        "rok:s3cret-in-the-url@gw.example.invalid/api/v1",
+    ],
+    ids=["a-password", "a-password-with-no-scheme"],
+)
+def test_a_list_refusal_quotes_no_password_from_the_base_url(
+    typed: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`--base-url https://user:pw@gw/...` is how a gateway is reached, and the list's refusals
+    quoted the address's whole authority, and the error urllib raised beside it, which repeats
+    the password as a port it could not read. The address is quoted as the run's record has it,
+    and one redaction cannot read is not quoted at all. Refused before any connection is made."""
+    from roboglot.agent.providers.openrouter import fetch_llms
+
+    for proxy in ("HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"):
+        monkeypatch.delenv(proxy, raising=False)
+    with pytest.raises(ProviderError) as refused:
+        fetch_llms(typed, timeout_s=5.0)
+    said = str(refused.value)
+    assert said.startswith("openrouter: could not"), said
+    assert "s3cret-in-the-url" not in said, said
+
+
+@pytest.mark.parametrize(
+    ("url", "host"),
+    [
+        ("https://rok:s3cret@gw.example.invalid/api/v1/models", "gw.example.invalid"),
+        ("https://gw.example.invalid:8443/@x/api/v1/models", "gw.example.invalid:8443"),
+        ("http://admin:s3cretA#s3cretB@cam.local/api/v1/models", "admin"),
+    ],
+    ids=["a-password", "an-at-sign-in-the-path", "a-port-that-is-not-a-number"],
+)
+def test_a_list_refusal_names_the_host_the_request_goes_to(url: str, host: str) -> None:
+    """The host a refusal names was read from what the record shows of the address, `***@x` for
+    an address with an `@` in its path, which the request never goes to. It is read from the
+    address itself now, as urllib reads it, with no userinfo, and alone where the port is not a
+    number, since that port can be half a password."""
+    from roboglot.agent.providers.openrouter import _said
+
+    shown, named, _wordy = _said(url)
+    assert named == host, (shown, named)
+    assert "s3cret" not in shown + named, (shown, named)
+
+
+def test_a_list_refusal_quotes_no_credential_from_the_base_urls_query() -> None:
+    """A list answered with something other than JSON is refused quoting the whole address, and
+    `?token=` is the other place a gateway takes a credential."""
+    from roboglot.agent.providers.openrouter import fetch_llms
+
+    with RawServer(_not_json) as server, pytest.raises(ProviderError) as refused:
+        fetch_llms(f"http://127.0.0.1:{server.port}/api/v1?token=t0k3n-in-the-query", timeout_s=5.0)
+    said = str(refused.value)
+    assert "did not answer with an LLM list" in said and f"127.0.0.1:{server.port}" in said, said
+    assert "t0k3n-in-the-query" not in said and "token=***" in said, said
 
 
 @pytest.mark.parametrize("blank", ["", "  "], ids=["empty", "spaces"])

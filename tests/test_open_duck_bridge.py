@@ -334,13 +334,17 @@ def _picture(conn: socket.socket, camera: RawCamera, _: str) -> None:
     camera.send(conn, head.encode() + body)
 
 
-async def test_a_frame_is_read_under_the_frame_limit_and_the_fetch_ends_there() -> None:
+async def test_a_frame_is_read_under_the_frame_limit_and_the_fetch_ends_there(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """A frame was read with `resp.read()`, whole and with no cap, so a camera, or a bridge that
     named one, could make the laptop hold whatever it sent. It is read in chunks now and given
     up past `CAMERA_MAX_BYTES`, the Microduck transport's limit for one picture, which is the
-    frame limit Roboglot already reads HTTP cameras under; the client hangs up there."""
+    frame limit Roboglot already reads HTTP cameras under; the client hangs up there. The
+    fetch's own second is made a minute here, so the limit ends it on a busy machine too."""
     from roboglot_microduck.transports.jsonrpc_unix import SNAPSHOT_MAX_BYTES
 
+    monkeypatch.setattr(client, "CAMERA_TIMEOUT_S", 60.0)
     endless_bytes = 3 * SNAPSHOT_MAX_BYTES
 
     def endless(conn: socket.socket, camera: RawCamera, _: str) -> None:
@@ -359,6 +363,30 @@ async def test_a_frame_is_read_under_the_frame_limit_and_the_fetch_ends_there() 
     finally:
         camera.finish()
     assert client.CAMERA_MAX_BYTES == SNAPSHOT_MAX_BYTES
+
+
+async def test_a_frame_is_decoded_in_the_worker_thread_that_fetched_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The bytes of a frame came off a worker thread and were then decoded on the event loop, so
+    a large JPEG held the heartbeat, the twists and the stop for as long as Pillow took. A
+    frame is decoded in the worker call that fetched it now, and is the frame and the age the
+    camera served. Where each decode ran is counted, not timed, so one on the loop's thread fails
+    this on any machine."""
+    decoded: list[int] = []
+    decode = client.camera_url_frame
+
+    def counted(data: bytes) -> Image.Image:
+        decoded.append(threading.get_ident())
+        return decode(data)
+
+    monkeypatch.setattr(client, "fetch_frame", lambda *_a, **_k: (_jpeg(), 0.25))
+    monkeypatch.setattr(client, "camera_url_frame", counted)
+    t = OpenDuckBridge(camera_url="http://127.0.0.1:9/snapshot.jpg")  # never dialled
+    frame = await t.get_frame()
+    assert frame is not None and frame.size == (24, 16)
+    assert t.frame_age_s == 0.25 and t.camera_error is None
+    assert decoded and threading.get_ident() not in decoded, "decoded on the event loop"
 
 
 @pytest.mark.parametrize("source", ["hello", "--camera-url"])
@@ -527,6 +555,55 @@ def test_parse_address() -> None:
     assert parse_address("duck.local") == ("duck.local", 9871)
     with pytest.raises(TransportError):
         parse_address("http://duck.local:9871")
+
+
+@pytest.mark.parametrize(
+    "typed", ["tcp://rok:s3cret-duck@duck.local:nine", "http://rok:s3cret-duck@duck.local:9871"]
+)
+def test_an_address_refused_is_quoted_without_its_password(typed: str) -> None:
+    """A bridge reached with a password in `--address` had it quoted whole by both refusals.
+    Each quotes the address as the run's record has it (`redacted_url`)."""
+    with pytest.raises(TransportError) as refused:
+        parse_address(typed)
+    said = str(refused.value)
+    assert "s3cret-duck" not in said and "***@duck.local" in said, said
+
+
+async def test_a_failed_connect_quotes_no_password(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`tcp://user:pw@duck:9871` reads as a host with the password in it, and the connect that
+    fails quoted the address whole. No connection is made: the open is refused."""
+
+    async def refused(*_args: Any, **_kwargs: Any) -> Any:
+        raise ConnectionRefusedError("refused")
+
+    monkeypatch.setattr(asyncio, "open_connection", refused)
+    with pytest.raises(TransportError) as failed:
+        await OpenDuckBridge("tcp://rok:s3cret-duck@127.0.0.1:1").connect()
+    said = str(failed.value)
+    assert "s3cret-duck" not in said and "tcp://***@127.0.0.1:1" in said, said
+
+
+@pytest.mark.parametrize(
+    "typed", ["rok:s3cret-duck@duck.local:nine", "rok:s3cret-duck@duck.local:9871"]
+)
+async def test_an_address_with_no_scheme_is_quoted_without_its_password(
+    typed: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The bridge takes an address with no `tcp://` as the same address with one, so
+    `rok:pw@duck:9871` reads as the host `rok:pw@duck`, and the redaction left a value with no
+    scheme as it was typed: the bad port's refusal and the failed connect quoted the password."""
+
+    async def refused(*_args: Any, **_kwargs: Any) -> Any:
+        raise ConnectionRefusedError("refused")
+
+    monkeypatch.setattr(asyncio, "open_connection", refused)
+    with pytest.raises(TransportError) as failed:
+        if typed.endswith("nine"):
+            parse_address(typed)
+        else:
+            await OpenDuckBridge(typed).connect()
+    said = str(failed.value)
+    assert "s3cret-duck" not in said and "***@duck.local" in said, said
 
 
 async def test_an_answer_over_asyncios_default_line_reaches_the_client(bridge: FakeBridge) -> None:

@@ -44,6 +44,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from PIL import Image
 
+from roboglot.command import redacted_url
 from roboglot.transport.base import Ack, HeartbeatError, Intent, RobotState, TransportError
 from roboglot_rosarm import upstream_api as up
 from roboglot_rosarm.bodies import ArmBody
@@ -158,7 +159,9 @@ def parse_address(address: str | None, body: ArmBody) -> Endpoint:
     """The address, every key defaulted from the body record (`up.STOCK_NAMES`)."""
     parts = urlsplit(address or DEFAULT_ADDRESS)
     if parts.scheme not in ("ws", "wss"):
-        raise TransportError(f"rosarm address must start with ws:// or wss://, not {address!r}")
+        # quoted as the run's record has it: a bridge behind a password is reached with one
+        shown = redacted_url(address) if address else address
+        raise TransportError(f"rosarm address must start with ws:// or wss://, not {shown!r}")
     query = {k: v[-1] for k, v in parse_qs(parts.query, keep_blank_values=True).items()}
     unknown = sorted(set(query) - set(KEYS))
     if unknown:

@@ -45,9 +45,11 @@ from __future__ import annotations
 import datetime as _dt
 import difflib
 import http.client
+import io
 import json
 import math
 import threading
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -71,11 +73,16 @@ from roboglot.agent.providers.openai import (
     parse_response,
     read_usage,
 )
+from roboglot.command import as_a_client_reads, readable_url, redacted_url
 
 BASE_URL = "https://openrouter.ai/api/v1"
 
+UNREAD_ADDRESS = "an address Roboglot cannot read"
+"""What a refusal says in place of an address redaction cannot read and that may hold a
+credential, as the provider's own refusals say it (`openai._quoted`)."""
+
 ATTRIBUTION: dict[str, str] = {
-    "HTTP-Referer": "https://github.com/rokbenko/quackd",
+    "HTTP-Referer": "https://github.com/rokbenko/roboglot",
     "X-OpenRouter-Title": "roboglot",
 }
 """Sent with every request, the LLM list's included. OpenRouter credits an app on its public
@@ -106,6 +113,20 @@ RESPONSES_HINT = (
 LIST_TIMEOUT_S = 10.0
 """How long the LLM list may take before the run is refused. It is a public GET a few
 hundred kilobytes long; a host that cannot answer it in ten seconds will not answer a turn."""
+
+_LIST_ENTRY_BYTES = 4 * 1024
+"""What one entry of the list can need: an id, a name, a description of a paragraph or two, and
+some thirty short fields (its rates, modalities, limits and the parameters it supports). That is
+well inside 4 KiB, written out the way the list writes it."""
+
+_LIST_ENTRIES = 2048
+"""A generous number of entries: more than four times the LLMs the list named when it was first
+read (the 465 counted above)."""
+
+LIST_MAX_BYTES = _LIST_ENTRY_BYTES * _LIST_ENTRIES
+"""The most of the LLM list that is read before the run is refused: what one entry can need,
+times a generous number of entries, 8 MiB. A body longer than that is no LLM list, and the read
+stops there rather than filling memory with it."""
 
 _LISTINGS: dict[str, list[dict[str, Any]]] = {}
 """The LLM list, read once per process and base URL. A pilot team builds a provider per run,
@@ -152,6 +173,40 @@ def _plain(value: Any) -> Any:
     return value
 
 
+def _said(url: str) -> tuple[str, str, bool]:
+    """How the list's refusals quote `url`: the address, its host, and whether an error's own
+    words may stand beside them.
+
+    The address is the run's record's (`redacted_url`): a password and any query parameter
+    named like a credential become `***`, and the rest reads as typed. Where that took anything
+    out, an error's own words are left out too, because urllib and http.client repeat a piece
+    of the address in them: a password read as a port it cannot use, a whole address of a
+    scheme it does not know. An address redaction cannot read is quoted as typed only where it
+    holds no `@` and no `?`, which is where a credential sits in one, and is otherwise not
+    quoted at all. The host is the one the request goes to (`_host`)."""
+    if readable_url(url):
+        shown = redacted_url(url)
+        return shown, _host(url), shown == url
+    if "@" in url or "?" in url:
+        return UNREAD_ADDRESS, UNREAD_ADDRESS, False
+    try:
+        host = urllib.parse.urlsplit(url).netloc
+    except ValueError:
+        host = ""
+    return url, host or url, True
+
+
+def _host(url: str) -> str:
+    """The host, with its port, that the list's request for `url` goes to, read from the address
+    itself as urllib reads it and never from what the record shows of it, with no userinfo. One
+    whose port is not a number is sent nowhere, and the host the parser reads in it is named
+    alone, without the port."""
+    parts = urllib.parse.urlsplit(url)
+    if as_a_client_reads(url) is not None:
+        return parts.netloc.rpartition("@")[2]
+    return parts.hostname or UNREAD_ADDRESS
+
+
 def fetch_llms(base_url: str, *, timeout_s: float = LIST_TIMEOUT_S) -> list[dict[str, Any]]:
     """`GET {base_url}/models`, OpenRouter's public LLM list, or a ProviderError saying why not.
 
@@ -172,10 +227,12 @@ def fetch_llms(base_url: str, *, timeout_s: float = LIST_TIMEOUT_S) -> list[dict
     `timeout_s` bounds the whole of it, not each read. A socket timeout alone lets a server that
     sends one byte a second hold a run before it starts for as long as it likes, so the GET runs
     on a thread of its own and the run is refused once the time is up, whatever that thread is
-    still waiting on.
+    still waiting on. That thread keeps the same bound itself, and `LIST_MAX_BYTES` as well, and
+    ends when either is passed, so a body that never ends is not read on after the refusal, nor
+    once more at every provider a long-lived caller builds.
     """
     url = base_url.rstrip("/") + "/models"
-    host = urllib.parse.urlsplit(url).netloc or url
+    shown, host, wordy = _said(url)
     got: dict[str, Any] = {}
 
     def fetch() -> None:
@@ -187,12 +244,17 @@ def fetch_llms(base_url: str, *, timeout_s: float = LIST_TIMEOUT_S) -> list[dict
     worker = threading.Thread(target=fetch, name="openrouter-models", daemon=True)
     worker.start()
     worker.join(timeout_s)
-    if worker.is_alive():
+    error = got.get("error")
+    if worker.is_alive() or isinstance(error, _ListTooSlow):
         raise ProviderError(
             f"openrouter: {host} did not answer the LLM list within {timeout_s:g} s, so the "
             "LLM could not be checked against it"
         )
-    error = got.get("error")
+    if isinstance(error, _ListTooLong):
+        raise ProviderError(
+            f"openrouter: {host} sent an LLM list longer than {LIST_MAX_BYTES:,} bytes, so the "
+            "LLM could not be checked against it"
+        ) from error
     if isinstance(error, urllib.error.HTTPError):
         raise ProviderError(
             f"openrouter: {host} answered the LLM list with HTTP {error.code}, so the LLM "
@@ -201,13 +263,15 @@ def fetch_llms(base_url: str, *, timeout_s: float = LIST_TIMEOUT_S) -> list[dict
     if isinstance(error, urllib.error.URLError | TimeoutError | OSError):
         why = getattr(error, "reason", None) or error
         raise ProviderError(
-            f"openrouter: could not reach {host} to check the LLM against its list ({why})"
+            f"openrouter: could not reach {host} to check the LLM against its list "
+            f"({why if wordy else type(why).__name__})"
         ) from error
     if isinstance(error, http.client.HTTPException | ValueError):
         # a reply that is not HTTP at all (a captive portal), one cut short, or an address
         # urllib cannot use, such as a --base-url with no scheme
+        what = f"{type(error).__name__}: {error}" if wordy else type(error).__name__
         raise ProviderError(
-            f"openrouter: could not read the LLM list from {host} ({type(error).__name__}: {error})"
+            f"openrouter: could not read the LLM list from {host} ({what})"
         ) from error
     if error is not None:
         raise error
@@ -215,7 +279,7 @@ def fetch_llms(base_url: str, *, timeout_s: float = LIST_TIMEOUT_S) -> list[dict
     try:
         body = json.loads(payload.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError) as e:
-        raise ProviderError(f"openrouter: {url} did not answer with an LLM list: not JSON") from e
+        raise ProviderError(f"openrouter: {shown} did not answer with an LLM list: not JSON") from e
     data = body.get("data") if isinstance(body, dict) else None
     if not isinstance(data, list) or not data:
         why = "no LLMs in it"
@@ -225,11 +289,25 @@ def fetch_llms(base_url: str, *, timeout_s: float = LIST_TIMEOUT_S) -> list[dict
         why = "no entry says which parameters it supports"
     else:
         return data
-    raise ProviderError(f"openrouter: {url} did not answer with OpenRouter's LLM list: {why}")
+    raise ProviderError(f"openrouter: {shown} did not answer with OpenRouter's LLM list: {why}")
+
+
+class _ListTooSlow(Exception):
+    """The reader's own deadline passed before the body ended."""
+
+
+class _ListTooLong(Exception):
+    """The body went past `LIST_MAX_BYTES` before it ended."""
 
 
 def _get(url: str, timeout_s: float) -> bytes:
-    """The bytes of one GET, with Roboglot's own headers and no key."""
+    """The bytes of one GET, with Roboglot's own headers and no key.
+
+    Read a buffer at a time, so that the read itself ends once it passes `timeout_s` from its
+    start or `LIST_MAX_BYTES` in size, and the connection is closed as it ends. A read that is
+    waiting on a silent server when the time is up ends at the socket's own timeout, the same
+    `timeout_s`."""
+    deadline = time.monotonic() + timeout_s
     headers = {"Accept": "application/json", "User-Agent": f"roboglot/{__version__}", **ATTRIBUTION}
     request = urllib.request.Request(url, headers=headers)
     # Proxies from the environment only, which is what the SDK's httpx client honours. urllib's
@@ -238,9 +316,22 @@ def _get(url: str, timeout_s: float) -> bytes:
     opener = urllib.request.build_opener(
         urllib.request.ProxyHandler(urllib.request.getproxies_environment())
     )
+    pieces: list[bytes] = []
+    size = 0
     with opener.open(request, timeout=timeout_s) as response:
-        payload: bytes = response.read()
-    return payload
+        while piece := response.read1(io.DEFAULT_BUFFER_SIZE):
+            size += len(piece)
+            if size > LIST_MAX_BYTES:
+                raise _ListTooLong
+            pieces.append(piece)
+            if time.monotonic() >= deadline:
+                raise _ListTooSlow
+        # `read1` ends quietly where a body stops short of its stated length, which `read`
+        # did not: raise what `read` raised, so a connection cut partway reads as it did.
+        left = getattr(response, "length", None)
+        if isinstance(left, int) and left > 0:
+            raise http.client.IncompleteRead(b"".join(pieces), left)
+    return b"".join(pieces)
 
 
 def listing(base_url: str) -> list[dict[str, Any]]:

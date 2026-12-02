@@ -18,7 +18,10 @@ way the core finds one.
 
 > [!NOTE]
 > That entry point is the whole of the contract, so the ten above have no privileges you
-> do not have. A robot Roboglot has never heard of can be published to PyPI by anyone, and
+> do not have but their names: the core takes each of the ten only from its own package, and
+> an entry point under one of them from any other distribution is left out, which `roboglot
+> list-adapters` and `roboglot doctor` say beside the name. A robot Roboglot has never heard
+> of can be published to PyPI by anyone, and
 > `roboglot list-adapters` finds it the moment it is installed, listed after the ten. The
 > rest of this page is written for an adapter that lands in this repository, because that is
 > the longer version; [publishing one yourself](#publishing-one-yourself) says which of it

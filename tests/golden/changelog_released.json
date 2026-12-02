@@ -12,8 +12,8 @@
     "0.30.1": "0bb551478121ad9bc3131e9d435479e96726dcf9f21e136f70afcf0e19f36f91",
     "0.30.0": "e4d79f169a474bbb3462b2c11dc9dcf6878258edfc59a5a66a8e42f2b47d5be0",
     "0.29.1": "66ce97d6a13c8053bda093d50638663c9941b974eea4e33f10471bc9486c902f",
-    "0.29.0": "5405f42ff4cddd03f6eec50b5c7acbaa8faa733602579a7e37abe2041da7502f",
-    "0.28.0": "481276eb666af49a19d9fcf86dae465cae67bbd775a555fd54e069e0e38b5e23",
+    "0.29.0": "b5804b64a16699a520b21865239623ed8b55fd8535639b1ee96d8d1ddfc51cd4",
+    "0.28.0": "d7d5f392f95494a03c121e605e895b8609a34c6cb02efb8f0c90198000cc48e6",
     "0.27.0": "df026ca9a137069944bf5eb04eb3651111f6c69fa914323bccefa26ec645920c",
     "0.26.0": "eb6cca7b6fe9cb45f684c89244d609e5458acfb99030a9aa9eacbd9e1553a2c2",
     "0.25.0": "e114758554e4bb4ec4f894f45422863a7b4dcf27e0c3d874ff5e1dbbd85e8872",
@@ -28,11 +28,11 @@
     "0.18.0": "0da3c66b0dec0004bf0b93b0c257d5bc68b077c06f7625aa8024d701abe2507d",
     "0.17.1": "b1487df758c36e9117bd048d6fece78baf377d8cdea9bc25a2deeac4b8977752",
     "0.17.0": "bbdf457b6495ae50266ad137f235f0b37300acafe72b0a0ac7094cb20977655a",
-    "0.16.1": "fd5d7f281c2560ce34550d5e51c7671d576f0706d7d4a381cac3961ea30e1574",
+    "0.16.1": "2f13c38ca1df4fa755dab13ad416a671d3787924955b5401b08524b19cee9afc",
     "0.16.0": "848190c5606a071a43234463ef7592997fb56711a72480c8b0709f1220cc5b24",
-    "0.15.0": "04a0d0f19a7d46809b5b33470922437b1f5c69c6bfd534c40641158de608e2e2",
+    "0.15.0": "19b42bf4a9e87d97fefc5dcae3e0ceafb945bff350b1c506e1958fc5106b4504",
     "0.14.0": "8a709e43cc295425f2c1d81495be80d8969fe7972a272ff9d01f1a07172c0405",
-    "0.13.0": "fcba4da3a0df49f1d6950e3e5ccd80fec18c45fa894d1c86a088f2b9abf35993",
+    "0.13.0": "b7dff42cffbb095f70edd9e9516853485af72e1c7f7726ab9ee8001b88603384",
     "0.12.0": "117900d2b699e016e97c98fd2a049ed3fa0b8886c06093faac3f36a4fb4a4b84",
     "0.11.0": "678fd1106c534043a62e413cfd08e931db7f9d0f74d53c0178a5c0f0e2de4c5a",
     "0.10.0": "7136854b7f2e1f312efb758d59c5fb96119630b0313e99762eb56e7fbe6fe008",
@@ -46,5 +46,41 @@
     "0.2.0": "f1928cac640547ce1b5410987f35fc05ed2a785308dff11c493c4049128bd655",
     "0.1.0": "5cf097aa779967c9ce71bfcc0432396738112a49f7f673d9dde765eeb40e6e4a"
   },
-  "accepted": []
+  "accepted": [
+    {
+      "version": "0.29.0",
+      "old": "5405f42ff4cddd03f6eec50b5c7acbaa8faa733602579a7e37abe2041da7502f",
+      "new": "b5804b64a16699a520b21865239623ed8b55fd8535639b1ee96d8d1ddfc51cd4",
+      "reason": "the repository took the new name in December 2026, and the links here carry its address",
+      "date": "2026-12-02"
+    },
+    {
+      "version": "0.28.0",
+      "old": "481276eb666af49a19d9fcf86dae465cae67bbd775a555fd54e069e0e38b5e23",
+      "new": "d7d5f392f95494a03c121e605e895b8609a34c6cb02efb8f0c90198000cc48e6",
+      "reason": "the repository took the new name in December 2026, and the links here carry its address",
+      "date": "2026-12-02"
+    },
+    {
+      "version": "0.16.1",
+      "old": "fd5d7f281c2560ce34550d5e51c7671d576f0706d7d4a381cac3961ea30e1574",
+      "new": "2f13c38ca1df4fa755dab13ad416a671d3787924955b5401b08524b19cee9afc",
+      "reason": "the repository took the new name in December 2026, and the links here carry its address",
+      "date": "2026-12-02"
+    },
+    {
+      "version": "0.15.0",
+      "old": "04a0d0f19a7d46809b5b33470922437b1f5c69c6bfd534c40641158de608e2e2",
+      "new": "19b42bf4a9e87d97fefc5dcae3e0ceafb945bff350b1c506e1958fc5106b4504",
+      "reason": "the repository took the new name in December 2026, and the links here carry its address",
+      "date": "2026-12-02"
+    },
+    {
+      "version": "0.13.0",
+      "old": "fcba4da3a0df49f1d6950e3e5ccd80fec18c45fa894d1c86a088f2b9abf35993",
+      "new": "b7dff42cffbb095f70edd9e9516853485af72e1c7f7726ab9ee8001b88603384",
+      "reason": "the repository took the new name in December 2026, and the links here carry its address",
+      "date": "2026-12-02"
+    }
+  ]
 }

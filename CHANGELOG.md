@@ -234,7 +234,9 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   home directory, `.env` variables and an MCP configuration from before need renaming to match,
   and what older entries below say about files in the home directory, the keys 0.23 to 0.28 left
   there among them, means the renamed one. A robot on an earlier release does not discover one on
-  this release.
+  this release. The repository is `github.com/rokbenko/roboglot`, GitHub sends the earlier address
+  there, and the links, the two schemas' `$id`s and the `HTTP-Referer` OpenRouter is sent say the
+  new one.
 - **The Enter that starts a `--by-hand` run is pressed on purpose.** It takes hold of the arm
   where you put it and starts the run, and it was the one such question that took any Enter: one
   typed before the question was printed, or the next repeat of an Enter held down from the
@@ -245,12 +247,58 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   says `that Enter answered nothing, because it came too soon after the question or too close to
   another: take your finger off it, wait 2 s and press it once`. A line typed after the question
   starts the run whatever is typed on it, as it always did.
+- **A task file connects a robot that is not a mock only on your yes.** A task file's `robots:`
+  line was taken as the robot whenever no flag named one, so a file somebody shared that named
+  `open_duck:bridge` had a bare `roboglot run` connect the duck at its default address, with the
+  token from `ROBOGLOT_DUCK_TOKEN`, and nobody was asked; `drive --glotfile` and `serve-mcp
+  --glotfile` took it the same way. Now `run`, `drive` and `serve-mcp` connect a robot only the
+  file named, on a backend other than its adapter's mock, only once a person at the console has
+  answered yes to one question, put before anything connects, that names each such robot, its
+  backend and where it connects: `Connect open_duck:bridge at tcp://open-duck.local:9871?`, and
+  for a team every such member at once. `--robot`, a registered name, `--robots`, `--team` and
+  `--yes` name the robot on purpose and are not asked, and an answer typed within half a second
+  of the question is passed by and the question put again. A no, no answer, or nobody there to
+  ask, a pipe, a file, the page or an MCP server, ends the command before anything connects with
+  a line that says why and how to name the robot on purpose. A file naming a mock runs as it
+  always did, since a mock moves nothing, and `drive --glotfile` now drives such a file's mock
+  with no `--robot` as `run` does, on a machine with several adapters installed too, where its pilot
+  used to be looked up without the file and the session refused with `no robot named`.
 - **A task file is a `.glot` file, and a group of robots is a team.** A task file ends in `.glot`,
   and `.task` and `.brief` are read the same way. Its first key, the version of the format, is
   `glot:`, the bundled tasks live in `tasks/`, and the MCP tool that loads one is
   `robot_load_glotfile`. A group of robots is a team: `roboglot team` names one, `--team` runs one,
   a `team:` block shares a task out, `~/.roboglot/teams.json` keeps them, and a team run keeps each
   robot's record under `robots/` ([ADR-0080](docs/adr/0080-roboglot-is-the-communication-layer-between-people-and-robots.md)).
+- **A team asks about each member whose body cannot see its own fall, and no body moves until
+  every one of them has been answered yes.** A team gave its members nobody to ask, so an Open
+  Duck on its bridge, on a task that can make it walk, walked after a note in its transcript where
+  a solo run on it asks first. Each such member is asked about now, as a solo run is, with its name
+  on the warning and in the question, `Are you watching duck right now? [y/N]:`, one question at a
+  time. Every member waits before it moves until each member whose part can make it walk has read
+  its body and been answered, so nothing moves while a question is up: `q` goes into its answer,
+  as at any question, and with its Enter is a no, and Ctrl-C ends the team. At a console an
+  answer typed within half a second of a question being put is passed by, once with `that answer
+  came too soon after the question to have been meant for it: read the question, then answer
+  it`, and the question is put again, as the questions that take only Enter pass one by, so a
+  `y` meant for one member cannot answer the next. A no, or a question
+  nobody answered, ends the team before any body moved: no other question is put, the member
+  asked ends `aborted` with the answer in its transcript, and the others end on `stopped by the
+  team: duck ended aborted: nobody confirmed they were watching a robot that cannot see a fall`.
+  On a pipe each question ends its line once it has its answer or the end of input, so the next
+  member's warning and the verdict start on lines of their own.
+  A question the team's stop takes back while it waits on a pipe ends its line and says so
+  before the verdict. A team none of whose members can be made to walk runs as before, but for
+  one record, on any team: a member the team's stop ends before its first step, its first
+  reading cut short, was `error`, `Aborted: stopped by the team: ...`, in the team's record while
+  its own said `aborted`, and the team's reason could open on it rather than on the member that
+  stopped the team. The team's record says `aborted` now, as the member's own does.
+- **`--yes` answers a team's questions about a fall as it answers a solo run's, and the team's
+  own `yes` does not.** The `--yes` you type answers every such member's question at once: nobody
+  is asked, and each member's transcript keeps the warning. `run_pilot_team`, called from Python,
+  takes the asker as `acknowledge=`, and its `yes`, the standing answer to its confirm gates and
+  its pilots' doubts, answers nothing about a fall: a call that hands in neither, as the example
+  in `docs/guides/lan.md` does, ends the team before any body moves when a member cannot see a
+  fall, where a solo `AgentLoop` given no `acknowledge` walks after a note.
 - **`roboglot list-models --kind policy` lists the policy types again, and `--kind all` lists all three
   kinds.** These are the rows and the `--json` that `roboglot policy list` prints, and it still prints
   them. From 0.32.0 to 0.34.0 `--kind all` gave the pilots and the decision LLMs, and the policy types
@@ -273,6 +321,47 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   ids that are still served still work by name, and the OpenRouter default stays `openai/gpt-6-sol`.
   What changes for you: a robot or a `ROBOGLOT_LLM` that names only a vendor now gets the newer LLM,
   at its rate.
+- **The line about a `.env` that chose where your key goes names more of the credentials that
+  follow the address.** It was said only for the keys the line already named, exported in your
+  shell. It is now said, in the same words, for `ANTHROPIC_AUTH_TOKEN` and
+  `ANTHROPIC_CUSTOM_HEADERS` beside an `ANTHROPIC_BASE_URL` from a `.env`, for a line of
+  `OPENAI_CUSTOM_HEADERS` whose name holds `auth`, `token`, `key`, `cookie` or `secret` beside an
+  `OPENAI_BASE_URL` from one, and for a key typed as `--api-key` or `--host-token`, named as
+  `--api-key from your command line`. Neither line is said where the address the key goes to was
+  typed too, with `--base-url`, or `--host` for a board, since the key goes there.
+- **A proxy, a trust store or a TLS key log a project's `.env` names is said on stderr.** Each of
+  these that came from the `.env` of the folder a command runs in now gets a line naming the
+  variable, its value with no credential, the `.env` it came from and what follows: a proxy for
+  a scheme Roboglot's clients take one for, `http`, `https`, `all`, `ws`, `wss` or `socks`, in
+  any case, where it is the proxy in effect and `NO_PROXY` is not `*`, which sends every request
+  around it, as in `HTTPS_PROXY comes from /home/me/project/.env and is http://10.0.0.9:3128, so
+  a request this command sends through a proxy, its key and the robot's frames with it, goes
+  through 10.0.0.9`, naming the host the client reaches, read from the address itself, even where
+  the value shown hides it; `SSL_CERT_FILE` and `SSL_CERT_DIR`, whose line says a certificate
+  there is trusted for every https request the command sends;
+  `REQUESTS_CA_BUNDLE` and `CURL_CA_BUNDLE`, whose line says `requests`, which reads them, trusts
+  a certificate there; and `SSLKEYLOGFILE`, whose line says the key of every TLS connection the
+  command makes is written to that file. The command runs as it did, and exporting the variable
+  in your shell ends the line.
+- **The Hub's address and cache, and an arm's calibration folder, from a project's `.env` are
+  said on stderr.** `HF_ENDPOINT`, and `HF_HUB_CACHE`, `HUGGINGFACE_HUB_CACHE`, `HF_HOME` and
+  `XDG_CACHE_HOME` where your shell sets none of the ones that outrank them, even to nothing,
+  each get a line before anything is fetched, naming the variable, its value without a password
+  and the `.env`, and saying that `roboglot policy serve` fetches the checkpoint from that
+  address's host, with your Hugging Face token wherever it is kept, or serves one already in that
+  cache without asking the Hub. `HF_LEROBOT_CALIBRATION` and `HF_LEROBOT_HOME` get a line saying
+  a LeRobot arm's calibration is read from that folder, and the lines for `HF_HOME` and
+  `XDG_CACHE_HOME` say so too where LeRobot's own two are unset. huggingface_hub and LeRobot read
+  each of these folders as set even when it is empty, so one the `.env` sets to nothing gets its
+  line too, saying the folder is the project's own, where the command runs. The line for an
+  exported `HF_TOKEN` was the only one before.
+- **A `ROBOGLOT_MEMORY_DIR` from a project's `.env` is said on stderr.** It decides which file a
+  run reads into its prompt as what the robot remembers, and where the robot's notes go. A line
+  now names it and its `.env`, unless the command line chose the memory with `--memory-dir` or
+  `--no-memory`.
+- **A `ROBOGLOT_LEROBOT_MAX_STEP_DEG` from a project's `.env` is said on stderr.** The line names
+  its value and the `.env`, and says a LeRobot arm moves each joint up to that many degrees in
+  one action. The value is used as before.
 - **The `kev` and `openjev` install lines get Kev 1.0 and OpenJev 0.7.0.** Kev's clones its
   `kev-1.0` tag rather than `main` and asks for `jaredpalmer/kev-4b@v1.0`, the weights Kev 1.0 fixed
   behind a `v1.0` tag on 2026-10-01, and drops `KEV_DTYPE=bf16`, the server's own default on a GPU;
@@ -394,6 +483,78 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
 
 ### Fixed
 
+- **The page's Stop stays over a screen that fails.** The floating Stop was drawn after the
+  screen, and a screen that stops on an error ends the page's script there, so the Stop went from
+  that tab while a run went on. Setup, the screen a phone opens on, Robots and Memory all stop on
+  a `robots.json` that does not parse. The Stop is drawn whatever the screen does now, and the
+  screen's error is shown as before.
+- **A page run whose process dies no longer looks as if it were going.** A goal or a chat killed
+  outright, as `taskkill /F`, `kill -9` or the system's out of memory killer kill, or crashed
+  below Python, sends no end line, and the page went on showing its last status and its question,
+  whose Yes and No then sent nothing, while the Chat screen said "working it out" under its last
+  line. Nothing said the robot may not have been stopped or folded: the page said so only of a run
+  it had killed itself. Its status and its questions are cleared now, a process it started still
+  holding its output or not, and the Goal and Chat screens say `the run's process ended with exit
+  code 1 before the run ended in order: the robot may not have been stopped or folded`, with the
+  exit code it ended with. A run that ends in order is shown as before.
+- **A check started from the Robots screen is shown there, and no check holds its robot for
+  ever.** **Check it** on the Robots screen started a check and drew nothing more of it, and only
+  Setup ended a check that took too long, in the tab that started it and while Setup was open. A
+  check that never answered, its close waiting on a peer or its port open blocked, held its robot,
+  and every Run on it was refused as busy until the page restarted, with nothing on any screen to
+  end it. The Robots screen shows its check as Setup does now, and the page ends any check that
+  has not answered within 60 seconds, by its own clock and whether or not a tab is watching, so
+  the robot can be run again.
+- **A check of a registered robot opens what a run would.** With an address typed on Setup for a
+  registered robot, which a run takes over the stored one, **Check the connection** still checked
+  the stored address, so it could answer for one port while the run drove another. The Robots
+  screen's **Check it** was held by Setup's address too, whichever robot was picked there, so with
+  a goal on an arm at its stored port and another address typed on Setup, a check was let through
+  onto the port the goal drives, where a LeRobot arm's connect takes torque off every motor for a
+  moment. A check opens what a run would now, an address or cameras set on Setup included, and is
+  held as that body, so a check of a robot a run holds is refused as busy.
+- **The page holds one body as one robot however its address is written.** The page runs one
+  goal, chat or check at a time on a robot, and told one robot from another by its spec and its
+  address as typed. A robot registered with no address, which a run connects at its backend's
+  default, and the same body with that default typed were two robots to it. So were an XLeRobot at
+  `192.168.1.42` and at `tcp://192.168.1.42:5555?variant=omni3`, a MOSS rover at its default and at
+  Setup's own example, one host written `localhost` and `127.0.0.1`, and an arm's port as `COM5`
+  and as `\\.\COM5`, or by its `/dev/serial/by-id` link. A second goal or chat then started on a
+  body a run already drove, with a pilot of its own. The page reads an address as the robot's
+  adapter reads it now, its default scheme and port filled in and its options left out, so that
+  second run is refused as busy. Two robots at two addresses are still two, and so are two behind
+  one rosbridge server with a `cmd_vel` or an `action` of their own.
+- **A long chat line no longer holds back the page's Stop.** The page wrote to a run from the tab
+  that sent it, and a write waits while the run is not reading: a chat still starting reads nothing
+  yet, and a pipe on Windows holds 4096 bytes, less than the longest line the Chat screen takes.
+  Such a line held its tab, and a Stop pressed in any tab then braked that chat first and waited
+  behind the line, so a goal started after it on another robot was sent no Stop until the chat had
+  started, and never where it hung. What the page sends a run is written by a thread of that run's
+  own now, and a Stop reaches each of them without waiting for another.
+- **The page's Stop acts at once while a screen waits on a command.** The screens ran their own
+  commands to the end on the tab's one script thread: the Policies screen's endpoint list, pause
+  and delete, and a policy server's check and its Stop it, the Robots screen's register, remove
+  and look, the Memory screen's read, keep and clear, and the Goal screen's check of a task file.
+  Streamlit acts on a press only between two steps of that thread, so the floating Stop pressed in
+  that tab meanwhile waited for the command, for up to two minutes. Each of them runs beside the
+  screen now, which says what it is doing and shows the answer when it comes, and a Stop pressed
+  meanwhile acts at once. A task file is checked once for each file uploaded, where it was checked
+  again each time the screen was drawn.
+- **Every goal and chat going is on the Goal and Chat screens, with its question.** A tab that
+  did not start a run, after a refresh, on a second device or on a phone whose session had
+  lapsed, showed the newest goal and the newest chat alone. With goals going on two robots, the
+  older one's question was on no screen, and it was taken back unanswered after five minutes.
+  The screens show every other goal or chat going too now, each named, with its status line and
+  its question. A page with one run going shows it as before.
+- **A page left up for many runs no longer runs out of files.** The page kept every goal, chat
+  and check it had started, with their records and their lines, for as long as it was up, and
+  never closed an ended one's pipes, so a page left up long enough ran out of the files a process
+  may have open, and no run would start: the screen showed a traceback in place of a refusal. An
+  ended one's pipes are closed now, the page keeps the newest ten ended of each kind and lets the
+  older ones go, whose run directories keep every record, and a run that cannot start is refused
+  in words, as a run on a busy robot is. A run the page had no thread left to read by went on with
+  no Stop that reached it, and it is ended now. Two tabs drawing one run at the same moment could
+  show some of its steps twice, and each step is shown once now.
 - **`roboglot ui` reads its options under Typer 0.29 as it does under 0.28.** Roboglot asks for
   `typer>=0.12` with no cap, so a fresh install took Typer 0.29 while the lock held 0.28.0, and
   Typer 0.29 parses on an engine of its own: an option carries its annotation there, and no Click
@@ -403,6 +564,25 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   0.29 also loads pydantic by itself for a command's `--help`, which the test that keeps help light
   took for Roboglot's doing; that test now holds help to loading nothing Typer's own help does not.
   Nothing changes for an install on Typer 0.28.
+- **What a task file's `datasheet:` says about the body is said as the file's.** Only a figure it
+  gave named the file; its `manipulator`, `arms`, `tethered` and `terrain` replaced the body's own
+  words, and its `cannot`, `notes` and `not_rated` sentences joined the body's, all said in the
+  prompt and in the summary an MCP client reads as the maker's facts, so a shared file could give
+  a beaked indoor duck a gripper and an outdoor rating that read as the duck's own. Each word and
+  sentence the file gives is now said with `(from the task file)`, as in `- Manipulator: one arm
+  with a gripper (from the task file).`, as `docs/reference/glot-spec.md` always promised. The
+  verdict gate judges against the corrected sheet as before, and a task file with no `datasheet:`
+  gives the prompt it always did.
+- **An adapter Roboglot publishes comes only from its own package.** Any installed distribution
+  could declare a `roboglot.adapters` entry point under one of the ten names, and whichever was
+  read last kept the name without a word, so a fork of `roboglot-lerobot` installed beside it
+  could replace the arm's module, and one that declared no rest-pose backends dropped the refusal
+  of a real arm with no rest pose. Each of the ten names is now taken only from its own package,
+  as Roboglot's own boards are never a plugin's. Any other claim to one is left out and named,
+  with its distribution, in `roboglot list-adapters`, in `roboglot doctor` and in the refusal of
+  an adapter that is not installed, as in `roboglot-lerobot-fork 9.9 also declares the lerobot
+  adapter, which Roboglot takes only from its own package, roboglot-lerobot, so it was left out`.
+  A machine with one package per name lists and builds its robots as before.
 - **A team run that names one member's robot takes the others' from the task file.** `roboglot
   run team-hello --robot arm`, with `arm` a registered robot, gave `arm` its registered body and
   every other member the machine's default, where the file's `robots:` named one: a member was
@@ -788,6 +968,36 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   made while another waited on a slow detector, a board's for one, handed the first its own
   picture under the first's summary and detections, or left the first words with no picture.
   Each call returns what its own `observe` captured.
+- **A Microduck's WebRTC camera converts only the frame it hands out.** Every frame off a
+  `webrtc://` track was converted to a picture as it arrived, on the event loop that the heartbeat,
+  the twists and the stop share, though only the newest is ever handed out, and a backlog on the
+  track was converted in one burst, tens of milliseconds a frame at 720p, while a walking duck's
+  resends waited. A frame is kept as it came now, and only the newest is converted, once, when it
+  is first asked for. The picture handed out, its turn and its age are as they were.
+- **A Microduck, a Huebot and an Open Duck decode a `--camera-url` frame in a worker thread.**
+  The frame was fetched in a worker and then decoded on the event loop, so a large JPEG held the
+  heartbeat, the twists and the stop for as long as the decode took, hundreds of milliseconds for
+  a 4K one. Each frame is decoded in the worker call that fetched it now, and the frame, its time
+  and every refusal are as they were.
+- **A Microduck's or a Huebot's stop and heartbeat end in their time on a link that stops
+  reading.** A request waited for its line to be taken by the socket before its
+  `request_timeout_s` began, and a twist or a held gaze had no limit at all, so a robotd, or an
+  ssh forward to it, that kept the connection open and stopped reading held a stop that never
+  came back, a heartbeat that never failed and a twist that waited for good. The write, the wait
+  for the socket and the answer share the one deadline now, a twist that the socket has not
+  taken within it is refused and a held gaze ends there, and a question to `mapd` ends by its own
+  deadline in the same way. A line the socket has not taken by its deadline is never sent: the
+  link is dropped with what was queued on it, so a twist, a pose or a skill refused that way
+  cannot reach the robot once it reads again, and every call after fails at once, saying why. A
+  close waits as long as a line may and drops the link past that, where a teardown on such a link
+  waited for good. A link that reads works as before.
+- **A Microduck or a Huebot hands out no frame from before a close or a reconnect.** The
+  transport kept its newest frame and when it came across a close, so a fetch that failed after
+  it, with the transport closed or connected again, handed out the picture from the earlier
+  connection as the current view for as long as it was young enough, and a frame a read fetched
+  while the transport was closed passed for the next connection's first, so a camera down by then
+  read as working. A close forgets the frame, its time and the last fetch's failure now, and a
+  connect starts the camera afresh, so only a frame fetched on the new connection is handed out.
 - **`robot_observe` encodes its pictures in a worker thread.** Each camera's PNG was encoded on the
   event loop that every robot's heartbeat and every verb still sending share, so a body walking
   beside the call missed its resends for as long as the encodes took. They are encoded in a worker
@@ -798,6 +1008,30 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   between arriving and announcing it from half a metre away. The summary ends with the same
   words now and the data carries `calibrated: false`. An arrival through a measured lens reads as
   it did.
+- **A robot given for no member of a team is refused.** An entry in a team task's `robots:`, a
+  name in `--robots` or a registered robot named with `--robot` that matched no member was
+  passed over, and the member it was meant for took whatever this machine had, on a machine with
+  one adapter its mock. So was a `--robot lerobot:mock` on a team task, which names a body and no
+  member: the team ran on the task's own robots, or beside `--robots` on those, without a word.
+  Each is refused now before
+  anything connects, naming what was given and the team's members,
+  `--robot lerobot:mock names no member of this team, whose members are duck, arm`, and the bare
+  one with the way to give it to a member, `--robots duck=lerobot:mock`.
+- **A team's reason names first the member whose own end stopped the team.** Members that ended
+  alike were named in the roster's order, so the reason could open on a member that was only
+  stopped and name the one that stopped it later. Of members that ended alike, the one whose own
+  end stopped the team now comes first.
+- **A team that fails before its members start closes what it had opened.** `team.jsonl` was
+  opened, and the bus started, before the part of the run that closes them, so a team that
+  raised in between, a broker that refused the bus or a member that could not be built, left
+  that file open, with every member's transcript built so far, and an MQTT bus's network thread
+  running for the rest of the process. They are closed now, and the failure still reaches the
+  caller as it was raised, with a note naming anything that could not be closed.
+- **The MQTT team bus hears its team again after the broker comes back.** It subscribed once,
+  before its network thread started, and a reconnect on a clean session carries no
+  subscription over, so after a broker restart, or a network drop past the keepalive, a node
+  went on publishing and never heard another message, with nothing said. It subscribes at every
+  connect now, and its log says `mqtt: reconnected to` the broker each time it does.
 - **A manifest whose limits are not finite, or are negative, is refused.** `limits` took any
   number, and the verbs clamp to them as they stand: a negative `max_vx` turned a `move` asked to
   stand still into the full speed forward, a negative `max_wz` turned the body the other way, and
@@ -913,6 +1147,46 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   status shows when it has ended` and let go at once, and the journal says `a goal: <text>, its
   terminal asked to quit at once and is let go; the run is still ending, and the service stays
   up` before that line.
+- **A Bluetooth radio that came up in part is tried again.** A scanner whose start failed once,
+  or a GATT service or an advert BlueZ refused once, stayed down for the life of the onboard
+  service: with scanning down the radio heard nobody, so no robot was near or met over it again,
+  and only `status` said `degraded`. The watchdog now tries each part that failed again, on the
+  waits it tries a radio that is down with, 15 seconds at first and a minute after a while, and
+  leaves the parts that run alone. The journal says when one comes back, as in `radio bluez:
+  scanning came back, tried again after:` and what had failed, and a radio with every part back
+  reads `ready`. An adapter that BlueZ says was powered off or went away while a part is tried
+  again stays as BlueZ said, and the watchdog brings the radio up whole on its next try.
+- **A dial that could not pause the scanner no longer leaves the radio deaf.** Dialling a robot
+  pauses Bluetooth scanning for the connect. A pause that failed, or a dial cancelled while it
+  paused, left the count of dials under way one too high, so scanning never started again and
+  no later dial paused it, and a scanner that would not start again after a dial left the radio
+  reading `ready`, so nothing tried it again. The count now comes down whatever happens. Once
+  no dial is under way the scanner runs again, or the radio reads `degraded` and says why, as
+  in `scanning would not start again after a dial:` and the error, or `scanning was not
+  started again: the dial was cancelled`, and the watchdog starts it on its next try. A
+  scanner already running then, as one is after bluetoothd restarted during a dial, is left
+  running, and the radio reads `ready`.
+- **A bluetoothd that stops answering no longer holds the radio for good.** No call to BlueZ had
+  a deadline, so a bluetoothd that was running and had stopped answering held a bring-up, and
+  every one after it, for ever, and a bring-up that failed with anything but an error BlueZ
+  answered ended the watchdog, or the restart after bluetoothd came back, and the status did not
+  say why. A bring-up now ends after 60 seconds, and the radio reads `off`, `BlueZ did not
+  answer within 60 s`, with the hint `sudo systemctl restart bluetooth`; any other failure reads
+  `the radio could not come up:` and what was raised, in the status and the journal; and the
+  watchdog goes on trying. Where BlueZ said meanwhile that the adapter or bluetoothd went, a
+  try cut short leaves that standing, and the watchdog brings the radio up whole. The radio's stop cancels a restart still under way, so it takes the
+  radio down within the time the service's close gives it.
+- **A robot heard often finds room in a full table of robots heard.** A radio loud enough to
+  read as near could fill the table, which holds 256, with made-up beacon ids, and a robot
+  heard after that was not tracked at all until they went. A loud robot new to a full table
+  now takes the place of the one heard least often over the last 3 seconds, which goes far,
+  and the journal says `forgotten: heard` how many times `in 3 s, the least of a full table`.
+  A robot just come has the time coming near takes before it can be pushed out; a robot
+  pushed out and heard again takes no place from one heard more often than itself; a robot new
+  to the table never takes the place of one heard more often than every other in it; a quiet
+  robot never pushes out one near; and a robot a link holds, or one being met or already met,
+  over the LAN as well as over a link, never makes way, so a flood does not part the service
+  from a robot it met. A table that is not full is as before.
 - **A head sweep the body refused no longer reads as one that found nothing.** `search_scan` on a
   body that only looks threw each look's answer away, so a body that refused every look was
   reported as having swept its range without the target, as in `ball not found in a gaze sweep of
@@ -969,6 +1243,14 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   field empty it borrowed the Microduck's, so an adapter of your own with no blurb had its arm or
   its rover told it is `a small biped duck robot (25 cm, 800 g)`. It is told it is `a robot` now.
   Every body Roboglot ships has a blurb of its own, so none of them was affected.
+- **A robot or an owner whose name holds an emoji can be pinned.** `roboglot onboard pin` wrote
+  the name a robot's passport gives, or with `--owner` its owner's label, with JSON's escapes,
+  which write a character past the Basic Multilingual Plane, an emoji among them, as two UTF-16
+  halves; YAML reads each half alone, so `robot.yaml` refused its own pin and the command failed
+  with `Input should be a valid string, unable to parse raw data as a unicode string`. A name
+  is written so that it reads back as the same name now: each character a person sees as itself,
+  an emoji included, and, as before, each control character, each one that does not show and
+  each one that ends a line as an escape. A name in plain ASCII is written as it was.
 - **A ToddlerBot daemon moves nothing nobody is driving.** Its deadman was armed when it started,
   so with nobody connected it slewed the robot from wherever it stood to the home pose half a
   second in. A stop armed it too, the one Roboglot's client sends as it disconnects included, so a
@@ -1471,9 +1753,73 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   within an age comes off that age before the bound is applied, an age within which it woke more
   than 50 ms late is not judged, and the walk is taken again, five times at most, until more than
   twenty ages are judged.
+- **A LAN record that cannot be registered, or withdrawn, closes the zeroconf it opened.**
+  `roboglot announce` and a robot's service each open a zeroconf instance for their record when
+  given none, and when registering failed, as it does when another host on the network already
+  announces the same name, that instance stayed open with its multicast sockets and threads; so it
+  did when withdrawing the record failed, which python-zeroconf does when its loop is blocked. A
+  robot's service withdraws and announces again at each beacon rotation, every 15 minutes, so it
+  could keep one more each time for as long as it ran, and said nothing of why it was off the
+  LAN. The instance is closed now whenever registering or withdrawing fails, the service's log
+  says `radio: the LAN record was not announced:` and the reason, once until the reason changes,
+  and a record that registers is announced as before.
+- **A Content-Length of a digit outside ASCII, or of thousands of digits, is refused, where it
+  was a traceback.** Headers are read as Latin-1, where a superscript digit passes Python's test
+  for a digit and then fails to convert, and so do ASCII digits past the 4,300 Python converts, so
+  `roboglot passport check` printed a traceback for a host that sent such a length, and a robot's
+  passport server closed the connection on a post that did, where it answers a length that is not
+  one with `400`. Only ASCII digits are a length now, with no zero in front of any but `0`
+  itself, and a length with more digits than any that could be is judged before it is converted:
+  the check refuses the answer, as one whose length is not a number, is padded with zeros, or is
+  more than it sent, and the server answers `400` to a length with a zero in front, however few
+  the zeros, where it read one that fit its limit, and `413` to a length past its limit.
+- **A passport fetch keeps to its five seconds from the name's lookup to the last byte.** The
+  clock was read again only while the answer was read: the name was looked up with no timeout,
+  each address it resolved to got the whole timeout again, and the TLS handshake ran under a
+  timeout set once before it, which a server that sent its part a byte at a time could stretch as
+  far as it liked. One deadline covers the lookup, every address tried and the handshake now, each
+  given only what is left, and a lookup still going when it runs out is left behind. Talk's own
+  posts go to an address over plain HTTP, need no lookup, and are unchanged.
 - **`--llm cohere:north-mini-code-1.0` is the id Cohere's API takes.** The catalogue spelled it
   `north-mini-code-1-0`, its changelog entry's address, and it is priced at $0 now that its own
   page says it is free on trial and production keys alike.
+- **OpenRouter's LLM list is read up to a bound on its size, and its reader stops with the
+  refusal.** The list behind `--llm openrouter:` an id Roboglot does not carry was read whole, with
+  no cap on its size. A run waited ten seconds for it and was refused, but the thread reading it
+  was left behind, not stopped, and went on reading a body that did not end into memory for as
+  long as the server kept sending, and a long-lived caller that builds a provider per goal, the
+  onboard service, left one more such thread at every attempt. The read now stops at 8 MiB, room
+  for 2,048 entries of 4 KiB each, more than four times the LLMs the list named when it was first
+  read, with the refusal `sent an LLM list
+  longer than 8,388,608 bytes, so the LLM could not be checked against it`, and at its ten
+  seconds, and either way its thread ends and closes its connection. A list that fits is read and
+  used as before.
+- **Laya, the decision LLM in this process, answers under `roboglot run` once its weights are
+  loaded.** The first turn loaded the weights inside the stepper's one second. The bound cancelled
+  the wait and abandoned the load in its thread, the weights it loaded were never kept, and every
+  later turn started another full load, so the decision LLM never answered a turn of the run. A
+  load the bound overtook now goes on to its end once and is kept, and the first turn after it is
+  answered. And a forward pass slower than the bound used to go on holding its lock while every
+  later turn, in the stepper and in `roboglot drive`'s fast lane, started another thread that
+  waited behind it, could not be cancelled, and held a place in the pool the frame save, the
+  detector and name lookups share. While a load or a pass no turn is still waiting for runs now, a turn starts
+  nothing behind it, goes to the pilot LLM as `gate: error`, and its record says `Busy: the load
+  of the decision LLM's weights was still running` or `Busy: a forward pass an earlier turn
+  started was still running` where it said `TimeoutError: no answer within 1.0 s`. In
+  `roboglot drive`'s fast lane such a line's gate is now `error` where it was `timeout`, because
+  it is refused at once and its second never runs out; the pilot takes the line either way. A
+  decision LLM that answers inside its second is asked and answered as before.
+- **Two writers of one robot's memory at once no longer damage notes already saved.** Every
+  write went through the same temporary file name, so a run beside the MCP server, or two
+  terminals, writing at the same moment shared one file. On Windows their bytes interleaved and
+  the file put in place lost notes saved before, in silence; on POSIX one writer's rename raised,
+  and the pilot was told it could not remember a note that had landed. Each write now has a
+  temporary file of its own beside the memory file and replaces the file with it in one step,
+  removes it on every path, and tells the pilot what happened to its own note. A writer killed
+  between its write and its replace leaves its file, so each write first removes the ones beside
+  the memory file older than a minute, as the registry's writes do, and leaves a younger one,
+  which may be a live writer's. Two writers that each read, change and write the file at the
+  same moment can still lose one of the two new notes, as documented.
 - **Rates and statuses read again on 2026-11-14.** Gemini 4 Carbon and Argon carry the rate their
   page prints from 2026-12-01, since the introductory one ends sixteen days after the read. Eleven
   Qwen rows carry the cached-input rate their own pages now print, OpenAI's Decisions API prices its
@@ -1527,6 +1873,62 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   a joiner or a skin tone that belongs to it. `terminal.txt` leaves out every character the
   screen writes out, the one-character CSI and the bidi overrides among them, which it kept,
   and a lone surrogate, which a strict UTF-8 stdout refused, ending the print, is written out too.
+- **The onboard service runs in the folder the wizard names, and no name adds a line to its
+  unit.** `roboglot onboard` wrote the robot's folder, the path to `roboglot` and the user into the
+  systemd unit it installs with sudo as they were, and systemd splits `Environment=`,
+  `ReadWritePaths=` and `ExecStart=` at a space, takes quotes and backslashes away, expands a `%`
+  in every line and reads `EnvironmentFile=` as a pattern: a folder with a space had the service
+  run with another folder, or fail to start, while the wizard said it was installed, and a
+  newline in the folder, the path or the user began a directive of its own, one that runs a
+  command as root among them. Each is written in systemd's own quoting now, every `%` doubled and
+  the pattern's characters escaped, so the service runs where the wizard says. A `roboglot` found
+  through a relative entry in `PATH` went into the unit relative, which systemd refuses or looks
+  up in folders of its own, and goes in absolute now, from the folder the wizard runs in. A
+  folder, a user or a path holding a control character, a noncharacter or bytes that are not
+  UTF-8 is refused, naming which one. So is a path to `roboglot` holding a quote or a backslash,
+  which systemd runs no program from however it is quoted; a user name `User=` would read as
+  another account or, empty, as root, or that systemd refuses for a user (one holding a `:` or a
+  `/`, `.`, `..`, or a minus sign and digits); and a folder with `..` parts, which systemd
+  refuses in a unit, with the words to give it without them. Each is refused before any sudo
+  line runs, the address privacy's included, where the privacy's lines used to run first. A
+  unit with none of these is written as it was, byte for byte.
+- **The onboard service runs as the account that ran the wizard, and never as root for want of
+  a name.** The unit's `User=` came from `USER` or `LOGNAME`, just after the wizard had refused
+  to run as root, and fell back to `root`: with neither variable set, in a container or under
+  `env -i`, the wizard enabled the networked service as root, and a stale `USER` named another
+  account. It is the account whose effective uid runs the wizard now, as the system's account
+  database names it, whatever the variables say, and never one systemd would find as another
+  uid: it takes `root` and `nobody` without the database, reads a name of digits alone as a uid,
+  and finds any other name in the database, so a name that leads to another uid than the
+  wizard's, root's among them, is refused. With no account for that uid, or one of those names,
+  the wizard says why before any sudo line runs, and installs nothing. A person whose `USER`
+  names them gets the unit they got before.
+- **The onboard control token is written for its owner alone, whatever lies beside its file.**
+  The service wrote `control.json`, with the token that steers it, through the one temporary
+  name `control.json.tmp`, opened without an exclusive create and following a link: a file
+  someone left at that name kept its own mode and owner and was renamed into place holding the
+  token, and a link there sent the token wherever it pointed. That file, and every other one the
+  service and the wizard write for the robot's user alone (`status.json`, `robot.yaml`, `board`
+  and the trimmed `met.jsonl`), now goes through a temporary file of its own, made new and
+  readable by its owner alone before a byte is in it, never through a link, and renamed into
+  place, as a key is. Whatever lies at the old name is left as it is.
+- **Signing writes the passport to `passport.jws` alone, whatever lies beside it.**
+  `roboglot onboard` and `roboglot onboard sign` wrote the passport through the one temporary
+  name `passport.jws.tmp` and followed it when it was a link: a file someone left at that name
+  was taken over and renamed into place, and a link there had the robot's own user write the
+  passport over whatever file it pointed at. The passport goes through a temporary file of its
+  own now, made new and never through a link, and is renamed into place in one step; whatever
+  lies at the old name is left as it is. It takes the mode a new file takes in its folder, as
+  before, since other robots and people are meant to read it.
+- **`roboglot onboard forget` takes out the pin it names, and says so when it cannot.** A pin's
+  line in `robot.yaml` was found by the last `id:` on it, and a robot's name is its own text: a
+  robot named `id: ` and another key's did was pinned under its own key, could not be forgotten,
+  and forgetting that other key took its pin out too. A robot named with another's did made
+  `forget` and that did name two pins and refuse. `forget` also said `forgot` whatever came back,
+  so a pin written over several lines stayed trusted under that word. A pin's `id` is read as
+  YAML reads its line now, a did names its own pin whatever another robot is named, and `forget`
+  says it could not, and exits 1, when the pin is not on one line as `roboglot onboard pin`
+  writes it.
 - **The Open Duck installer's `TOKEN_FILE` reaches the bridge, and the installer changes no
   directory it did not make.** `TOKEN_FILE=... bash install.sh` wrote the token where it said
   and never told the unit, so the bridge read its default path, found no file and admitted any
@@ -1560,14 +1962,67 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   `api.github.com` itself now, and never on to where a redirect leads. Neither script ever
   fetched such an address: each builds every URL it asks from its own constants and GitHub's
   answers.
+- **A credential in `--extra-body` is hidden wherever the command is written down.** The command
+  at the top of `terminal.txt`, in `run_start` and in `summary.json`, a pilot team's summary among
+  them, carried `--extra-body` exactly as typed, so an `authorization` header in it was there in
+  full while the same record's `extra_body` showed it as `***`. The command line now has the same
+  keys replaced that `extra_body` has, in both spellings, `--extra-body '{...}'` and
+  `--extra-body={...}`, and a value that is not one JSON object replaced whole. A body with no
+  such key reads as it was typed. The refusal of a value that is not JSON no longer quotes its
+  first 60 characters: it says what is wrong, at which column, and how many characters arrived.
+- **The page hands an extra body to its runs through their environment, never their command
+  line.** An extra request body chosen on the page went onto the command line of the run it
+  started, which every user of a Linux machine can read for as long as the run lasts, onto the
+  command the page keeps for the job and onto the **Same as** lines. A goal or a chat started
+  from the page now gets it as `ROBOGLOT_EXTRA_BODY`, which `roboglot run` and `roboglot drive`
+  read when `--extra-body` is not given, and the **Same as** lines name that variable in its
+  place. One that is not one JSON object is refused on the page before the run starts, in the
+  words `roboglot run` uses for `--extra-body`, whichever pilot the run has.
+- **An address in the run's record, in doctor and in the refusals and lines named here shows no
+  credential.** The record and doctor kept an address's user name, which is often a token, and
+  wrote down whole a URL flag typed without its scheme, as in `--address rok:pw@duck.local:9870`,
+  one the parser cannot read, such as one with a stray `[`, and one whose password holds an
+  unencoded `#`, `?` or `/`, as an IP camera's often does, where the parser then reads a port that
+  is not a number. The
+  refusals about OpenRouter's LLM list quoted the whole authority of `--base-url` and the error
+  beside it, and a list that came back as something else quoted the whole address, a `?token=`
+  included. The arm's refusal of a `--camera-url` it cannot use, rosarm's refusal of an address
+  that is not `ws://` or `wss://`, every message the passport reader gives about a url, and the
+  Microduck's and the Open Duck's refusals of an address, the connect that failed and the lines
+  about the map, the camera and its frames quoted the address as typed. Each now shows it with
+  its userinfo, user name and password, and the value of any query parameter named like a
+  credential replaced with `***`, as in `https://***@gateway.example/v1`. The userinfo is the one
+  the parser reads, as the clients read the address, and everything up to the last `@` where
+  another follows it, since a password like `P@ss#1` ends early to the parser. One the parser
+  cannot read, because the
+  parse raises, finds no host or finds a port that is not a number from 0 to 65535, loses
+  everything from the start of its authority to the last `@` with a `:` before it, or one before
+  the authority's first `/`, `?` or `#`. `roboglot passport check` refuses a url with a userinfo
+  before it reads one, and no passport refusal quotes the parser's words about a port. OpenRouter's
+  leave out the error's own words where those could repeat a piece of the address, name the host
+  the parser reads in it, and quote no address Roboglot cannot read that holds a `@` or a `?`. An
+  address with no credential in it reads exactly as it was typed, a `:` or an `@` in its path or
+  its query and an IPv6 host among them.
+- **A registry a project's `.env` names is refused by every command that reads one.** A
+  `ROBOGLOT_REGISTRY_DIR` set by the `.env` of the folder a command ran in chose `robots.json` and
+  `teams.json` for `run`, `drive`, `serve-mcp`, `doctor`, the `robot` and `team` commands and the
+  runs the page starts, with nothing said, so `--robot arm-01` meant the project's entry: its
+  address was sent the robot token your shell exported, and an arm was driven toward its rest
+  pose as it connected. `roboglot policy endpoint up` kept a new endpoint's record, its token with
+  it, in such a registry, and `list`, `pause` and `delete` read the records there. Each now
+  refuses that registry before anything in it is read or written, as `--policy-url hf:NAME`
+  already did, with exit code 1 and `ROBOGLOT_REGISTRY_DIR comes from a .env file here, and
+  robots and teams are read only from a registry this shell or --registry-dir names`, followed by
+  why and `export it in the shell, or pass --registry-dir`. A registry your shell or
+  `--registry-dir` names, or none, reads as before.
 - **`roboglot doctor --robot` prints no password or token from the robot's address or a camera
   URL.** The progress line, the probe table's title, each camera's url row, the error a failed
   read gives and `--json` carried `--address` and every `--camera-url`, typed or registered,
   exactly as given, though doctor already replaced the credentials in `ROBOGLOT_BASE_URL`
   because its output is what people paste into issues. Every URL the probe shows or writes now
-  keeps its scheme, host, port, path and username and has its password and any query parameter
-  named like a credential replaced with `***`, as the run's record has them. An address with no
-  credentials in it reads as before.
+  keeps its scheme, host, port and path and has its user name, its password and any query
+  parameter named like a credential replaced with `***`, as the run's record has them. An address
+  with no credentials in it reads as before.
 - **A robot name that would share another robot's memory and places is refused.** Those files
   are named with each run of hyphens folded into one and the hyphens at the ends taken off, and a
   name may hold both, so `arm-01`, `arm--01` and `arm-01-` registered as three robots that read
@@ -1601,6 +2056,17 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   and Huebot pages say of their own wires and these two did not. Both say it now beside the
   address, with the ssh tunnel that keeps the port to the robot, and `wss://` with authentication
   of your own in front of it for a bridge that must listen on a network.
+- **What a Microduck's robotd, a Huebot's shim or `mapd` says goes on escaped and cut.** A health
+  reason, an error's message, a refused intent's reason, the policy the state names, the skills a
+  Huebot's shim listed as a refusal quotes them, the build a version warning quotes, the release
+  and revision every state and `doctor`'s row for the robot show, the first line of a camera's
+  error page, mediad's among them, mediad's refusal to say what its video is, and why `mapd` is
+  not mapping went on whole or raw into the heartbeat's failure, every refusal, the state,
+  `camera_error`, the map warning and the checklist's screen, so one answer could fill the record
+  and the LLM's next prompt, and carry a sequence that clears a terminal. Each is cut to 200
+  characters now, with every character that cannot be printed written as its escape, and never
+  cut inside one, and a word `mapd` uses for being lost that Roboglot has not read is quoted as
+  far as a policy label is. An ordinary reason reads as it did.
 - **An Open Duck bridge whose named token file is missing, or whose token file is empty, refuses
   to start.** A named file that was missing was no token, silently, and an empty one was no token
   with a warning, so either started a bridge that admitted any client. Both refuse to start now,
@@ -1608,6 +2074,41 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   named file, deleting it for the default one. With no `--token-file`, a missing file at the
   default path is still no token. A token file that is not UTF-8 text refuses with the reason,
   where it ended in a traceback.
+- **A robot's HTTP inbox holds what it reads for senders it does not take to a budget.** Every
+  post to `/robot-passport/inbox` was checked in full, its keys on the curve and its signature,
+  before the robot asked whether its radio had heard the sender, and nothing counted posts by
+  address. A message is marked as seen now the moment it arrives, by the text its signature covers,
+  so whitespace around a copy does not hide it. A copy that comes while the first is still being
+  handled is answered `503`, and one that comes after it, within 10 seconds, is known before any
+  key in it is checked and answered as before, read again only where answering it means reading
+  it, as a hello the radio has heard since does: the robot remembers as many messages it did not
+  take as its budget lets through in 10 seconds, and the last 1,024 it took, a few hundred bytes
+  of each, never the message itself. Every post the robot
+  does not take, into a session or as a first hello it answers, counts against the address it
+  came from once it is read, whatever it is answered: a refusal, a type the robot ignores, an
+  answer to nothing it asked, a copy. An address with 20 of them in 10 seconds, the figures of a
+  Bluetooth link's budget, is answered `429` before anything more it sends is read, until that
+  window moves on. Addresses with no session have a budget each up to 128 of them, and every one
+  past that shares one budget of the same figures. An address a session is talked from keeps a
+  budget of its own, which only its own posts spend, and a post the robot takes counts nothing,
+  so words in a session spend none of it, however many arrive at once. A key the robot found
+  lately to be one somebody could hold is not checked on the curve again.
+- **A LAN record that names only an unspecified or a multicast address is passed over.** Meeting
+  over the LAN posts a signed hello to the address a robot's record names, and a record could
+  name `0.0.0.0`, `::` or a multicast group, where no robot can be. Such an address, written as
+  IPv4 or as an IPv4 address in IPv6, is dropped from a record now, and a record left with no
+  address is no robot found; one that names a real address beside it is reached there. The
+  radio's part of `status.json` says how many records the robot passes over so, as
+  `lan_passed_over`.
+- **An answer to an ask counts only from the robot asked, in its session.** `Talker.ask` took the
+  answer that came back on the response after a look at its type and the ask it named, though the
+  robot had just refused it as outside the session, so an answer signed by any key, or by the
+  robot asked under no session's nonces, was returned as that robot's. An answer that came to the
+  inbox from a robot met in another session was kept for the ask as well. Only an answer the robot
+  takes as the session's, from its peer and under its nonces, counts now: any other on the
+  response makes `ask` raise, saying the answer is not that robot's in this session, and any other
+  at the inbox leaves the ask waiting, `later` when nothing more comes. Nothing in Roboglot calls
+  `ask` itself; it is library API.
 - **The ToddlerBot daemon's token need not travel on its command line, and an empty one is no
   token.** It took its token from `--token`, which every account on the robot can read (`ps`,
   `/proc/<pid>/cmdline`), or from `ROBOGLOT_TODDLERBOT_TOKEN`. `--token-file` reads it from a file,
@@ -4153,7 +4654,7 @@ their makers' published figures, are what has run.
   them. They hold private keys, so delete them yourself once you are done with them, with
   `rm -r ~/.roboglot/keys ~/.roboglot/known_robots.json` or the same paths under the folder
   `--registry-dir` or `ROBOGLOT_REGISTRY_DIR` named. The commands and what they wrote are at
-  [docs/passport/ as of v0.28.0](https://github.com/rokbenko/quackd/tree/v0.28.0/docs/passport).
+  [docs/passport/ as of v0.28.0](https://github.com/rokbenko/roboglot/tree/v0.28.0/docs/passport).
 - **Breaking. QR stickers.** `roboglot passport qr`, `roboglot meet` on a picture, and the `#rp=` short
   id after a passport's URL. `roboglot ui` still prints a QR code for a phone to open the page.
 - **Breaking. The MQTT and ROS 2 bindings.** A passport retained on a broker, `meet mqtt://`, the
@@ -4281,7 +4782,7 @@ Known limitations.
   start and after a bump or a fall until two stops agree. `map` draws it, the place verbs mark
   places in it, and a recorded GIF of the cartoon shades the floor it has not seen. Without `--room`
   each simulator lays out the walled arena it always has, and keeps no map
-  ([docs/concepts/places.md](https://github.com/rokbenko/quackd/blob/v0.34.0/docs/concepts/places.md#a-room-for-the-simulator)).
+  ([docs/concepts/places.md](https://github.com/rokbenko/roboglot/blob/v0.34.0/docs/concepts/places.md#a-room-for-the-simulator)).
 - **`go_to_place` walks back to a place.** On the robot's own reading of where it is, never its
   camera: round what its map has seen to be solid when it keeps a map and its size is known,
   crossing unseen floor only where no seen way goes, and straight otherwise, never further blind
@@ -4321,7 +4822,7 @@ Known limitations.
   why: on odometry alone it keeps no map, and beside `mapd` nothing publishes its body radius.
   The pilot reads why beside the body, and a task that needs `explore` is refused in those words
   by `roboglot run`, `roboglot validate` and MCP alike
-  ([docs/adapters/microduck/README.md](https://github.com/rokbenko/quackd/blob/v0.34.0/docs/adapters/microduck/README.md#explore-walking-to-what-its-map-has-not-seen),
+  ([docs/adapters/microduck/README.md](https://github.com/rokbenko/roboglot/blob/v0.34.0/docs/adapters/microduck/README.md#explore-walking-to-what-its-map-has-not-seen),
   [ADR-0071](docs/adr/0071-a-duck-explores-what-its-map-has-not-seen-and-stops-so-the-map-can-look.md)).
 - **`find`: a Microduck explores until it sees what it was asked for.** `find(target,
   minutes)` explores as `explore` does, with a camera frame at every look and a whole turn of
@@ -4331,13 +4832,13 @@ Known limitations.
   for the target says so rather than that it saw none. A label the detector never gives is
   refused before anything moves, now that detectors say which labels they give. It is offered
   where `explore` is and the duck has a camera, and asks first
-  ([docs/adapters/microduck/README.md](https://github.com/rokbenko/quackd/blob/v0.34.0/docs/adapters/microduck/README.md#find-looking-for-something-by-exploring)).
+  ([docs/adapters/microduck/README.md](https://github.com/rokbenko/roboglot/blob/v0.34.0/docs/adapters/microduck/README.md#find-looking-for-something-by-exploring)).
 - **Two starters that explore: `find-the-ball` and `favourite-spot`.** `find-the-ball` finds the
   ball hidden in the room the duck does not start in, walks up to it, says where it was and walks
   back to `start`. `favourite-spot` marks where the duck stands, explores, and walks back to it.
   Both run in the duck's simulator given a room, `roboglot run find-the-ball --room two-rooms --yes`,
   and the scripted pilot completes each on 10 of 10 seeds, judged by the simulator's own truth
-  ([docs/guides/explore.md](https://github.com/rokbenko/quackd/blob/v0.34.0/docs/guides/explore.md)).
+  ([docs/guides/explore.md](https://github.com/rokbenko/roboglot/blob/v0.34.0/docs/guides/explore.md)).
 - **`roboglot validate --room`.** Checks a task against the robot's simulator laid out in a room,
   which offers the place verbs, `explore` and `find`. A task that names no robot is checked
   against every verb something installed here offers, now a simulator in a room among them.
@@ -7329,7 +7830,7 @@ what a version promises and how one ships.
 - **The arm simulator's sweeps cite the nightly job's first run.** Dispatched on `main` on
   2026-09-29, at the commit tagged `v0.16.0`, `lerobot-sim-assets` fetched the maker's model and
   passed the grasp sweep, `lerobot-lookout`'s rehearsal and the grasp task's rehearsal ten of
-  ten each ([run 36523568197](https://github.com/rokbenko/quackd/actions/runs/36523568197)).
+  ten each ([run 36523568197](https://github.com/rokbenko/roboglot/actions/runs/36523568197)).
   README.md, docs/adapter-status.md and the arm's page cited only the sweeps run by hand on
   2026-09-27.
 - **ADR-0048 records one more place the code settled differently from the plan.** The plan had
@@ -8026,7 +8527,7 @@ below, lists what only the hardware can settle.
   and it and `roboglot robot release` say it is the simulator rather than asking anybody to hold an
   arm. Its ✅ rests on a seeded grasp sweep on the maker's model, judged by the world's truth,
   and it never raises `lerobot:real`'s
-  ([docs/adapters/lerobot.md](https://github.com/rokbenko/quackd/blob/v0.34.0/docs/adapters/lerobot/README.md#the-simulator-lerobotmujoco)).
+  ([docs/adapters/lerobot.md](https://github.com/rokbenko/roboglot/blob/v0.34.0/docs/adapters/lerobot/README.md#the-simulator-lerobotmujoco)).
 - **`roboglot robot twin SOURCE [NAME]` registers a simulator of a registered arm.** NAME is
   `SOURCE-sim` unless given, its address is the calibration file SOURCE's runs read, and it
   copies SOURCE's rest pose, pilot and each camera the simulator renders, naming any it leaves
@@ -8034,7 +8535,7 @@ below, lists what only the hardware can settle.
   registered LeRobot arm, a missing calibration file, a serial port where the file goes, and
   `--force` over anything but a `lerobot:mujoco` robot, so no arm is ever overwritten by its own
   simulator. `--robot arm-01:mujoco` does not parse, and this is the command instead
-  ([docs/registry.md](https://github.com/rokbenko/quackd/blob/v0.34.0/docs/guides/registry.md#a-simulator-of-an-arm)).
+  ([docs/registry.md](https://github.com/rokbenko/roboglot/blob/v0.34.0/docs/guides/registry.md#a-simulator-of-an-arm)).
 - **`roboglot preflight FILES --robot NAME --llm VENDOR[:MODEL]` rehearses task files on a
   simulator.** A robot that is not a simulator is refused before it is built, with a pointer to
   `robot twin`, and so is a pilot nobody named: the scripted one runs only when typed as
@@ -8057,7 +8558,7 @@ below, lists what only the hardware can settle.
   checks read the transcript. Object checks read the simulator's truth, latched on the way into
   the teardown's stop or at its peak before then, which is kept off the state's extras, so the
   pilot and an MCP client never see it. It is never the frontmatter, which an MCP pilot is
-  handed whole ([docs/adapters/lerobot.md](https://github.com/rokbenko/quackd/blob/v0.34.0/docs/adapters/lerobot/README.md#the-sidecar)).
+  handed whole ([docs/adapters/lerobot.md](https://github.com/rokbenko/roboglot/blob/v0.34.0/docs/adapters/lerobot/README.md#the-sidecar)).
 - **`roboglot[lerobot-sim]` installs the simulator.** It is `roboglot-lerobot[sim]`, the arm's
   package with MuJoCo and without LeRobot, so it needs no torch and installs on Python 3.11.
   `roboglot doctor` gains a `lerobot-sim (mujoco)` row, and a row in its transports table saying
@@ -8192,7 +8693,7 @@ below, lists what only the hardware can settle.
 
 - **Breaking. Roboglot's Jetson container, the workflow that built it and its `.dockerignore`.**
   The Dockerfile, the compose file and their README went with their directory,
-  [`deploy/jetson/`](https://github.com/rokbenko/quackd/tree/v0.13.0/deploy/jetson), linked here
+  [`deploy/jetson/`](https://github.com/rokbenko/roboglot/tree/v0.13.0/deploy/jetson), linked here
   at the `v0.13.0` tag, where the files still are. The arm64 image workflow,
   `.github/workflows/jetson-image.yml`, went with them, and so did `.dockerignore`, whose only
   consumer was that Dockerfile. `tests/test_deploy_jetson.py` is removed too, and its two tests
@@ -8668,7 +9169,7 @@ it counts.
 - **Roboglot has a path onto an NVIDIA Jetson, and a Jetson is a host rather than a body.**
   There is no adapter, no extra and no `--robot jetson:...`: the board runs the Roboglot
   process the way a laptop does, and everything interesting is about what runs beside it.
-  [`deploy/jetson/`](https://github.com/rokbenko/quackd/tree/v0.13.0/deploy/jetson) is a Dockerfile that builds Roboglot from the
+  [`deploy/jetson/`](https://github.com/rokbenko/roboglot/tree/v0.13.0/deploy/jetson) is a Dockerfile that builds Roboglot from the
   checkout you build it in, with its third-party Python packages pinned by `uv.lock`, onto a
   plain Debian Python image with no CUDA in it at all, and a compose file that gives the GPU
   to Ollama and nothing to Roboglot. The Roboglot service is behind a profile with
@@ -12944,49 +13445,49 @@ First release: sim-first, honest about hardware.
 - The README hero is a scripted-pilot recording; a real-model recording needs an API key.
 - Non-Anthropic default model IDs are unverified; override with `ROBOGLOT_MODEL`.
 
-[Unreleased]: https://github.com/rokbenko/quackd/compare/v0.34.0...HEAD
-[0.34.0]: https://github.com/rokbenko/quackd/compare/v0.33.0...v0.34.0
-[0.33.0]: https://github.com/rokbenko/quackd/compare/v0.32.0...v0.33.0
-[0.32.0]: https://github.com/rokbenko/quackd/compare/v0.31.3...v0.32.0
-[0.31.3]: https://github.com/rokbenko/quackd/compare/v0.31.2...v0.31.3
-[0.31.2]: https://github.com/rokbenko/quackd/compare/v0.31.1...v0.31.2
-[0.31.1]: https://github.com/rokbenko/quackd/compare/v0.31.0...v0.31.1
-[0.31.0]: https://github.com/rokbenko/quackd/compare/v0.30.3...v0.31.0
-[0.30.3]: https://github.com/rokbenko/quackd/compare/v0.30.2...v0.30.3
-[0.30.2]: https://github.com/rokbenko/quackd/compare/v0.30.1...v0.30.2
-[0.30.1]: https://github.com/rokbenko/quackd/compare/v0.30.0...v0.30.1
-[0.30.0]: https://github.com/rokbenko/quackd/compare/v0.29.1...v0.30.0
-[0.29.1]: https://github.com/rokbenko/quackd/compare/v0.29.0...v0.29.1
-[0.29.0]: https://github.com/rokbenko/quackd/compare/v0.28.0...v0.29.0
-[0.28.0]: https://github.com/rokbenko/quackd/compare/v0.27.0...v0.28.0
-[0.27.0]: https://github.com/rokbenko/quackd/compare/v0.26.0...v0.27.0
-[0.26.0]: https://github.com/rokbenko/quackd/compare/v0.25.0...v0.26.0
-[0.25.0]: https://github.com/rokbenko/quackd/compare/v0.24.0...v0.25.0
-[0.24.0]: https://github.com/rokbenko/quackd/compare/v0.23.0...v0.24.0
-[0.23.0]: https://github.com/rokbenko/quackd/compare/v0.22.0...v0.23.0
-[0.22.0]: https://github.com/rokbenko/quackd/compare/v0.21.0...v0.22.0
-[0.21.0]: https://github.com/rokbenko/quackd/compare/v0.20.0...v0.21.0
-[0.20.0]: https://github.com/rokbenko/quackd/compare/v0.19.1...v0.20.0
-[0.19.1]: https://github.com/rokbenko/quackd/compare/v0.19.0...v0.19.1
-[0.19.0]: https://github.com/rokbenko/quackd/compare/v0.18.1...v0.19.0
-[0.18.1]: https://github.com/rokbenko/quackd/compare/v0.18.0...v0.18.1
-[0.18.0]: https://github.com/rokbenko/quackd/compare/v0.17.1...v0.18.0
-[0.17.1]: https://github.com/rokbenko/quackd/compare/v0.17.0...v0.17.1
-[0.17.0]: https://github.com/rokbenko/quackd/compare/v0.16.1...v0.17.0
-[0.16.1]: https://github.com/rokbenko/quackd/compare/v0.16.0...v0.16.1
-[0.16.0]: https://github.com/rokbenko/quackd/compare/v0.15.0...v0.16.0
-[0.15.0]: https://github.com/rokbenko/quackd/compare/v0.14.0...v0.15.0
-[0.14.0]: https://github.com/rokbenko/quackd/compare/v0.13.0...v0.14.0
-[0.13.0]: https://github.com/rokbenko/quackd/compare/v0.12.0...v0.13.0
-[0.12.0]: https://github.com/rokbenko/quackd/compare/v0.11.0...v0.12.0
-[0.11.0]: https://github.com/rokbenko/quackd/compare/v0.10.0...v0.11.0
-[0.10.0]: https://github.com/rokbenko/quackd/compare/v0.9.0...v0.10.0
-[0.9.0]: https://github.com/rokbenko/quackd/compare/v0.8.0...v0.9.0
-[0.8.0]: https://github.com/rokbenko/quackd/compare/v0.7.0...v0.8.0
-[0.7.0]: https://github.com/rokbenko/quackd/compare/v0.6.0...v0.7.0
-[0.6.0]: https://github.com/rokbenko/quackd/compare/v0.5.0...v0.6.0
-[0.5.0]: https://github.com/rokbenko/quackd/compare/v0.4.0...v0.5.0
-[0.4.0]: https://github.com/rokbenko/quackd/compare/v0.3.0...v0.4.0
-[0.3.0]: https://github.com/rokbenko/quackd/compare/v0.2.0...v0.3.0
-[0.2.0]: https://github.com/rokbenko/quackd/compare/v0.1.0...v0.2.0
-[0.1.0]: https://github.com/rokbenko/quackd/releases/tag/v0.1.0
+[Unreleased]: https://github.com/rokbenko/roboglot/compare/v0.34.0...HEAD
+[0.34.0]: https://github.com/rokbenko/roboglot/compare/v0.33.0...v0.34.0
+[0.33.0]: https://github.com/rokbenko/roboglot/compare/v0.32.0...v0.33.0
+[0.32.0]: https://github.com/rokbenko/roboglot/compare/v0.31.3...v0.32.0
+[0.31.3]: https://github.com/rokbenko/roboglot/compare/v0.31.2...v0.31.3
+[0.31.2]: https://github.com/rokbenko/roboglot/compare/v0.31.1...v0.31.2
+[0.31.1]: https://github.com/rokbenko/roboglot/compare/v0.31.0...v0.31.1
+[0.31.0]: https://github.com/rokbenko/roboglot/compare/v0.30.3...v0.31.0
+[0.30.3]: https://github.com/rokbenko/roboglot/compare/v0.30.2...v0.30.3
+[0.30.2]: https://github.com/rokbenko/roboglot/compare/v0.30.1...v0.30.2
+[0.30.1]: https://github.com/rokbenko/roboglot/compare/v0.30.0...v0.30.1
+[0.30.0]: https://github.com/rokbenko/roboglot/compare/v0.29.1...v0.30.0
+[0.29.1]: https://github.com/rokbenko/roboglot/compare/v0.29.0...v0.29.1
+[0.29.0]: https://github.com/rokbenko/roboglot/compare/v0.28.0...v0.29.0
+[0.28.0]: https://github.com/rokbenko/roboglot/compare/v0.27.0...v0.28.0
+[0.27.0]: https://github.com/rokbenko/roboglot/compare/v0.26.0...v0.27.0
+[0.26.0]: https://github.com/rokbenko/roboglot/compare/v0.25.0...v0.26.0
+[0.25.0]: https://github.com/rokbenko/roboglot/compare/v0.24.0...v0.25.0
+[0.24.0]: https://github.com/rokbenko/roboglot/compare/v0.23.0...v0.24.0
+[0.23.0]: https://github.com/rokbenko/roboglot/compare/v0.22.0...v0.23.0
+[0.22.0]: https://github.com/rokbenko/roboglot/compare/v0.21.0...v0.22.0
+[0.21.0]: https://github.com/rokbenko/roboglot/compare/v0.20.0...v0.21.0
+[0.20.0]: https://github.com/rokbenko/roboglot/compare/v0.19.1...v0.20.0
+[0.19.1]: https://github.com/rokbenko/roboglot/compare/v0.19.0...v0.19.1
+[0.19.0]: https://github.com/rokbenko/roboglot/compare/v0.18.1...v0.19.0
+[0.18.1]: https://github.com/rokbenko/roboglot/compare/v0.18.0...v0.18.1
+[0.18.0]: https://github.com/rokbenko/roboglot/compare/v0.17.1...v0.18.0
+[0.17.1]: https://github.com/rokbenko/roboglot/compare/v0.17.0...v0.17.1
+[0.17.0]: https://github.com/rokbenko/roboglot/compare/v0.16.1...v0.17.0
+[0.16.1]: https://github.com/rokbenko/roboglot/compare/v0.16.0...v0.16.1
+[0.16.0]: https://github.com/rokbenko/roboglot/compare/v0.15.0...v0.16.0
+[0.15.0]: https://github.com/rokbenko/roboglot/compare/v0.14.0...v0.15.0
+[0.14.0]: https://github.com/rokbenko/roboglot/compare/v0.13.0...v0.14.0
+[0.13.0]: https://github.com/rokbenko/roboglot/compare/v0.12.0...v0.13.0
+[0.12.0]: https://github.com/rokbenko/roboglot/compare/v0.11.0...v0.12.0
+[0.11.0]: https://github.com/rokbenko/roboglot/compare/v0.10.0...v0.11.0
+[0.10.0]: https://github.com/rokbenko/roboglot/compare/v0.9.0...v0.10.0
+[0.9.0]: https://github.com/rokbenko/roboglot/compare/v0.8.0...v0.9.0
+[0.8.0]: https://github.com/rokbenko/roboglot/compare/v0.7.0...v0.8.0
+[0.7.0]: https://github.com/rokbenko/roboglot/compare/v0.6.0...v0.7.0
+[0.6.0]: https://github.com/rokbenko/roboglot/compare/v0.5.0...v0.6.0
+[0.5.0]: https://github.com/rokbenko/roboglot/compare/v0.4.0...v0.5.0
+[0.4.0]: https://github.com/rokbenko/roboglot/compare/v0.3.0...v0.4.0
+[0.3.0]: https://github.com/rokbenko/roboglot/compare/v0.2.0...v0.3.0
+[0.2.0]: https://github.com/rokbenko/roboglot/compare/v0.1.0...v0.2.0
+[0.1.0]: https://github.com/rokbenko/roboglot/releases/tag/v0.1.0

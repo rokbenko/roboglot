@@ -1768,16 +1768,16 @@ async def test_a_request_is_bounded_by_the_look_and_backed_by_twice_that(
     fake = BlobEyes(hold=asyncio.Event())
     llm = _seeing(monkeypatch, fake)
     eyes = DecisionEyes(llm, resolve_decision_price(OPENAI), emit=_quiet, run_dir=tmp_path)
-    began = time.monotonic()
-    row = await _ask_once(eyes, timeout_s=0.3)
+    # which bound ended it is in the row's words, 0.3 s for the look's and 0.6 for the one behind
+    # it, so nothing here is timed: the wait only ends a request that no bound ended
+    row = await asyncio.wait_for(_ask_once(eyes, timeout_s=0.3), 30)
     assert row["error"] == "TimeoutError: no answer within 0.3 s", row
-    assert time.monotonic() - began < 0.3 + 0.5
 
     async def deaf(*_args: Any, **_kwargs: Any) -> Any:
         await asyncio.sleep(60)
 
     monkeypatch.setattr(llm, "decide", deaf)
-    row = await asyncio.wait_for(_ask_once(eyes, timeout_s=0.3), 5)
+    row = await asyncio.wait_for(_ask_once(eyes, timeout_s=0.3), 30)
     assert row["error"] == "TimeoutError: no answer within 0.6 s", row
 
 

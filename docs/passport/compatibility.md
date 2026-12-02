@@ -98,4 +98,4 @@ robot with no software to a robot that talks, and listed recipes for a Raspberry
 A2A, and a passport inside an A2A Agent Card. The planned ones were never built, and ADR-0073 dropped
 them with the rest of phase 7: a passport now lives on a robot that can run Roboglot itself, and a robot
 that cannot carries none. The page as it was is at the
-[v0.28.0 tag](https://github.com/rokbenko/quackd/blob/v0.28.0/docs/passport/compatibility.md).
+[v0.28.0 tag](https://github.com/rokbenko/roboglot/blob/v0.28.0/docs/passport/compatibility.md).
