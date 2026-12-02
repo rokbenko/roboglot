@@ -293,7 +293,7 @@ v=0.16.1 last=0.16.0 out="$(mktemp -d)"
    git switch main
    git merge --no-ff release/$v -m "Merge release/$v: <the tag's clause>"
    git push origin main
-   gh run watch -R rokbenko/quackd
+   gh run watch -R rokbenko/roboglot
    ```
 
    Every job of `main`'s run has to pass: the six test jobs, `packaging`, `ui`, `onboard`,
@@ -305,7 +305,7 @@ v=0.16.1 last=0.16.0 out="$(mktemp -d)"
 
    ```bash
    git push -u origin release/$v
-   gh run watch -R rokbenko/quackd
+   gh run watch -R rokbenko/roboglot
    ```
 
    Step 9 then tags the release commit, and the branch merges into `main` only at step 18.
@@ -342,7 +342,7 @@ v=0.16.1 last=0.16.0 out="$(mktemp -d)"
 11. **The GitHub Release**, with all twenty-two attached:
 
     ```bash
-    gh release create "v$v" --verify-tag -R rokbenko/quackd \
+    gh release create "v$v" --verify-tag -R rokbenko/roboglot \
       --title "v$v <the tag's clause>" --notes-file "$out/body.md" "$out"/dist/*
     ```
 
@@ -366,7 +366,7 @@ v=0.16.1 last=0.16.0 out="$(mktemp -d)"
     names="roboglot roboglot-microduck roboglot-lerobot roboglot-rosbridge roboglot-open-duck roboglot-xlerobot roboglot-alohamini roboglot-toddlerbot roboglot-huebot roboglot-moss roboglot-rosarm"
     (cd "$out/dist" && sha256sum *) | awk '{sub(/^\*/, "", $2); print "sha256:" $1, $2}' | sort > "$out/local.txt"
     for n in $names; do curl -s "https://pypi.org/pypi/$n/$v/json" | python -c "import json, sys; [print('sha256:' + u['digests']['sha256'], u['filename']) for u in json.load(sys.stdin)['urls']]"; done | tr -d '\r' | sort > "$out/pypi.txt"
-    gh release view "v$v" -R rokbenko/quackd --json assets --jq '.assets[] | "\(.digest) \(.name)"' | tr -d '\r' | sort > "$out/github.txt"
+    gh release view "v$v" -R rokbenko/roboglot --json assets --jq '.assets[] | "\(.digest) \(.name)"' | tr -d '\r' | sort > "$out/github.txt"
     (cd "$out" && wc -l < local.txt && diff local.txt pypi.txt && diff local.txt github.txt && echo "one hash each")
     ```
 
@@ -406,11 +406,11 @@ v=0.16.1 last=0.16.0 out="$(mktemp -d)"
     night.
 
     ```bash
-    gh workflow run upstream-drift.yml --ref main -R rokbenko/quackd
+    gh workflow run upstream-drift.yml --ref main -R rokbenko/roboglot
     ```
 
 17. **The About text and the topics** change only for a minor or a major whose positioning
-    changed: `gh repo edit -R rokbenko/quackd --description "..."`, within GitHub's 350
+    changed: `gh repo edit -R rokbenko/roboglot --description "..."`, within GitHub's 350
     characters, and at most 20 topics.
 18. **A patch cut from the last tag** merges `release/X.Y.Z` into `main` now, with `--no-ff`,
     and `main`'s `[Unreleased]` loses the entries that shipped in it.

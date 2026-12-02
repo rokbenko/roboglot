@@ -834,7 +834,7 @@ def test_readme_images_are_absolute_and_exist() -> None:
         + re.findall(r'<source[^>]+srcset="([^"]+)"', README)
     )
     assert srcs, "README has no images"
-    raw = "https://raw.githubusercontent.com/rokbenko/quackd/main/"
+    raw = "https://raw.githubusercontent.com/rokbenko/roboglot/main/"
     for src in srcs:
         assert src.startswith("https://"), f"relative image breaks on PyPI: {src}"
         if src.startswith(raw):
@@ -2126,7 +2126,7 @@ def test_the_readme_hero_is_the_real_arm_and_its_caption_says_when_and_who() -> 
     dates it, names the LLM and names the body. And that it does not call itself scripted,
     which is the one word that would make it the old claim again."""
     gifs = re.findall(
-        r'src="https://raw\.githubusercontent\.com/rokbenko/quackd/main/(docs/assets/[^"?]+\.gif)',
+        r'src="https://raw\.githubusercontent\.com/rokbenko/roboglot/main/(docs/assets/[^"?]+\.gif)',
         README,
     )
     assert gifs, "the README shows no GIF at all"
@@ -4131,7 +4131,7 @@ _MAKES_A_MINOR = ("Added", "Changed", "Deprecated", "Removed")
 _CHANGELOG_HEADINGS = frozenset(
     (*_MAKES_A_MINOR, "Fixed", "Security", "Documentation", "Known limitations")
 )
-_COMPARE = "https://github.com/rokbenko/quackd/compare/"
+_COMPARE = "https://github.com/rokbenko/roboglot/compare/"
 
 
 def _changelog_sections(text: str) -> list[tuple[str, str]]:
@@ -4230,7 +4230,7 @@ def test_every_release_links_the_compare_the_procedure_writes() -> None:
     wanted = [f"[Unreleased]: {_COMPARE}v{versions[0]}...HEAD"]
     wanted += [f"[{new}]: {_COMPARE}v{old}...v{new}" for new, old in itertools.pairwise(versions)]
     first = versions[-1]
-    wanted.append(f"[{first}]: https://github.com/rokbenko/quackd/releases/tag/v{first}")
+    wanted.append(f"[{first}]: https://github.com/rokbenko/roboglot/releases/tag/v{first}")
     missing = [line for line in wanted if line not in lines]
     assert not missing, "CHANGELOG.md's link block does not say:\n" + "\n".join(missing)
 

@@ -23,7 +23,7 @@ from typing import Any
 
 from hatchling.metadata.plugin.interface import MetadataHookInterface
 
-BLOB = "https://github.com/rokbenko/quackd/blob/main/"
+BLOB = "https://github.com/rokbenko/roboglot/blob/main/"
 
 _NOT_ABSOLUTE = r"(?!https?://|#|mailto:)"
 

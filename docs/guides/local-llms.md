@@ -298,7 +298,7 @@ Roboglot sends rather than replacing it ([openrouter.md](openrouter.md)).
 - **What Qwen3-32B-AWQ did at the feasibility gate, over 108 runs.** From the contributor who
   asked for `--extra-body`, on an NVIDIA GB10, and the largest measurement anybody has made of
   this gate: nine tasks in five classes, three repeats each with thinking on and off, before
-  and after the patch in [#24](https://github.com/rokbenko/quackd/pull/24), memory off so that
+  and after the patch in [#24](https://github.com/rokbenko/roboglot/pull/24), memory off so that
   each verdict came from the datasheet rather than from yesterday's answer. The transcripts are
   not published, so read the numbers as their report rather than as files you can check: a
   noise floor of about 2 per six run cell, measured from the 48 runs the patch never fired on.
@@ -320,7 +320,7 @@ Roboglot sends rather than replacing it ([openrouter.md](openrouter.md)).
   before the verdict contradicts it.
 
 - **`--goal` and the same task as a file are not the same question.** Also theirs, filed as
-  [#25](https://github.com/rokbenko/quackd/issues/25). `roboglot run find-and-kick` was
+  [#25](https://github.com/rokbenko/roboglot/issues/25). `roboglot run find-and-kick` was
   `feasible` 6 of 6 and succeeded 6 of 6. The same words as
   `--goal "Find the ball and kick it."`, same body, same seed, same LLM, were `uncertain` 5
   of 6 and aborted 5 of 6. They rebuilt the goal contract as a `.glot` whose system prompt

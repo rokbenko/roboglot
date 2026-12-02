@@ -762,7 +762,7 @@ had its owner stamp it, pinned the robots it met and talked for it, in a run and
 that went in 0.29.0, with the commands and flags that did it, and so did QR stickers, owner stamps
 and the MQTT and ROS 2 bindings. [CHANGELOG.md](../../CHANGELOG.md) says what replaced each
 command, and the pages as they were are at the
-[v0.28.0 tag](https://github.com/rokbenko/quackd/tree/v0.28.0/docs/passport).
+[v0.28.0 tag](https://github.com/rokbenko/roboglot/tree/v0.28.0/docs/passport).
 
 What the laptop kept, its keys and its pins, is left on disk and never read again. The keys are
 private keys in plain files, and CHANGELOG.md says where they are and how to delete them once you

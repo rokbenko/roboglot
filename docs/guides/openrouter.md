@@ -153,7 +153,7 @@ providers for one run, with `{"provider": {"data_collection": "deny"}}` or
 `{"provider": {"zdr": true}}` for zero data retention.
 
 Every request, the LLM list's included, also carries two headers naming Roboglot:
-`HTTP-Referer: https://github.com/rokbenko/quackd` and `X-OpenRouter-Title: roboglot`. OpenRouter
+`HTTP-Referer: https://github.com/rokbenko/roboglot` and `X-OpenRouter-Title: roboglot`. OpenRouter
 credits an app on its public rankings by them. They say nothing about you, your robot or your
 key, and nothing else is added to what a request would carry without them.
 

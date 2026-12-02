@@ -2482,7 +2482,7 @@ def test_openrouter_builds_its_client_with_roboglots_attribution(
     GrokProvider()
     assert openrouter.kwargs["base_url"] == BASE_URL == "https://openrouter.ai/api/v1"
     assert ATTRIBUTION == {
-        "HTTP-Referer": "https://github.com/rokbenko/quackd",
+        "HTTP-Referer": "https://github.com/rokbenko/roboglot",
         "X-OpenRouter-Title": "roboglot",
     }
     sent = {k: v for k, v in openrouter.handed.items() if not isinstance(v, fake_sdk.Omit)}
@@ -2596,7 +2596,7 @@ def test_the_list_is_asked_for_by_roboglot_with_no_key() -> None:
     (asked,) = stand_in.gets()
     assert asked.path == "/api/v1/models"
     assert asked.headers["user-agent"] == f"roboglot/{__version__}"
-    assert asked.headers["http-referer"] == "https://github.com/rokbenko/quackd"
+    assert asked.headers["http-referer"] == "https://github.com/rokbenko/roboglot"
     assert asked.headers["x-openrouter-title"] == "roboglot"
     assert "authorization" not in asked.headers and "anthropic-version" not in asked.headers
 

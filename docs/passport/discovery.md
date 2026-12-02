@@ -27,8 +27,8 @@ A robot sends a legacy advertisement, which holds 31 bytes, and fills it exactly
 The flags say how to reach the robot: `LAN`, look it up on the local network; `LINK`, it accepts a
 Bluetooth link now; `BUSY`, it is at a limit on links or sessions. There
 is no name in the advert, no transmit power, no owner and no part of any key. The UUID is not one
-the Bluetooth SIG assigned: it is a version 5 UUID made from the specification's URL, which anybody
-can recompute and which sits outside the range the SIG reserves ([naming.md](naming.md)).
+the Bluetooth SIG assigned: it is a version 5 UUID that the specification fixes, which sits outside
+the range the SIG reserves ([naming.md](naming.md)).
 
 ### The beacon id changes every 15 minutes
 
@@ -166,4 +166,4 @@ Version 0.1 carried a beacon five ways: the well-known URL, a QR sticker or NFC 
 broker and a ROS 2 topic, with Bluetooth reserved until its ids could rotate. 1.0 keeps DNS-SD and
 the well-known URL and adds Bluetooth LE, now that its ids rotate. The sticker, the broker and the
 ROS 2 topic went, since none of them can say whether a robot is near. The page as it was is at the
-[v0.28.0 tag](https://github.com/rokbenko/quackd/blob/v0.28.0/docs/passport/discovery.md).
+[v0.28.0 tag](https://github.com/rokbenko/roboglot/blob/v0.28.0/docs/passport/discovery.md).

@@ -70,7 +70,7 @@ upstream imports to read a gamepad, then runs upstream's own script. Three thing
 `.py` files across:
 
 ```bash
-git clone https://github.com/rokbenko/quackd
+git clone https://github.com/rokbenko/roboglot
 cd roboglot/bridge/open_duck
 bash install.sh          # read it first: it checks rather than fixes
 ```
