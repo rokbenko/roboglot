@@ -458,11 +458,15 @@ def test_closing_fits_the_units_stop_timeout_the_run_first_and_says_what_it_left
     unit = systemd.unit_text(user="robot", directory=tmp_path, roboglot="/usr/bin/roboglot")
     assert f"\nTimeoutStopSec={systemd.STOP_TIMEOUT_S}\n" in unit
     assert onboard_service.CLOSE_S < systemd.STOP_TIMEOUT_S
-    hung, now = threading.Event(), [0.0]
+    hung, inside, now = threading.Event(), threading.Event(), [0.0]
+
+    def call() -> None:
+        inside.set()
+        hung.wait(DEADLINE_S)
 
     class Stuck(Run):
         async def run(self) -> Any:
-            await asyncio.to_thread(hung.wait, DEADLINE_S)
+            await asyncio.to_thread(call)
             return await super().run()
 
     lines: list[str] = []
@@ -489,6 +493,7 @@ def test_closing_fits_the_units_stop_timeout_the_run_first_and_says_what_it_left
         service.talker.peers_open = lambda: {"did:key:z6MkOne", "did:key:z6MkTwo"}  # type: ignore[method-assign]
         service.talker.leave = leave  # type: ignore[method-assign]
         assert service.slot.goal("Wait by the door.") is None
+        assert inside.wait(DEADLINE_S), "the run never made the call that is left at its end"
         service.stop()
         assert wait_for(lambda: "the goal is stopping: the service is stopping" in lines)
         now[0] = onboard_service.CLOSE_S  # the run took the whole budget
@@ -543,11 +548,15 @@ def test_the_close_budget_counts_from_the_stop_and_not_from_the_start_of_close(
     from roboglot.radio import NoRadio
     from tests.test_onboard_brain import Run
 
-    hung, now, ended = threading.Event(), [0.0], []
+    hung, inside, now, ended = threading.Event(), threading.Event(), [0.0], []
+
+    def call() -> None:
+        inside.set()
+        hung.wait(DEADLINE_S)
 
     class Stuck(Run):
         async def run(self) -> Any:
-            await asyncio.to_thread(hung.wait, DEADLINE_S)
+            await asyncio.to_thread(call)
             return await super().run()
 
     service = Service(
@@ -571,6 +580,9 @@ def test_the_close_budget_counts_from_the_stop_and_not_from_the_start_of_close(
         assert running is not None and running.thread is not None
         spy = JoinSpy(running.thread, threading.Event())
         running.thread = SimpleNamespace(join=spy.join, is_alive=spy.is_alive)  # type: ignore[assignment]
+        # a close that comes before the run's thread has made its call finds nothing holding the
+        # process, and ends it by the ordinary road
+        assert inside.wait(DEADLINE_S), "the run never made the call that is left at its end"
         service.stop()  # what the SIGTERM handler and the shutdown op call, at nought
         now[0] = onboard_service.CLOSE_S + 1.0  # the look in hand held the stop past it all
         closer.start()
@@ -1163,6 +1175,9 @@ from tests.test_onboard_brain import Run
 from tests.test_onboard_service import HOUSEHOLD, robot
 
 now = [0.0]
+# a line is waited for as long as a busy machine takes to write it: past its bound the close takes
+# the stream for a held one and ends the process itself, which is another road than this one
+onboard_service.LINE_S = onboard_service.FLUSH_S = 30.0
 
 
 class Stuck(Run):

@@ -334,13 +334,17 @@ def _picture(conn: socket.socket, camera: RawCamera, _: str) -> None:
     camera.send(conn, head.encode() + body)
 
 
-async def test_a_frame_is_read_under_the_frame_limit_and_the_fetch_ends_there() -> None:
+async def test_a_frame_is_read_under_the_frame_limit_and_the_fetch_ends_there(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """A frame was read with `resp.read()`, whole and with no cap, so a camera, or a bridge that
     named one, could make the laptop hold whatever it sent. It is read in chunks now and given
     up past `CAMERA_MAX_BYTES`, the Microduck transport's limit for one picture, which is the
-    frame limit Roboglot already reads HTTP cameras under; the client hangs up there."""
+    frame limit Roboglot already reads HTTP cameras under; the client hangs up there. The
+    fetch's own second is made a minute here, so the limit ends it on a busy machine too."""
     from roboglot_microduck.transports.jsonrpc_unix import SNAPSHOT_MAX_BYTES
 
+    monkeypatch.setattr(client, "CAMERA_TIMEOUT_S", 60.0)
     endless_bytes = 3 * SNAPSHOT_MAX_BYTES
 
     def endless(conn: socket.socket, camera: RawCamera, _: str) -> None:
