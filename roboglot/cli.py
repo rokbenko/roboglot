@@ -1134,6 +1134,100 @@ def _robot_specs(
     return [resolve_robot_ref(robot, registry)]
 
 
+def _files_robots_agreed(
+    task: str, robots: Sequence[Any], *, yes: bool, in_a_loop: bool = False
+) -> None:
+    """Go on only with a person's yes to the robots a task file named on its own word that are
+    not mocks (`roboglot.registry.asked_first`), and otherwise refuse in one line that says why,
+    with a hint naming them on purpose, before anything connects.
+
+    `--yes` is that yes, as `--robot` or a registered name would have named the robot, so none
+    of them is asked. The question is put only at a console: with nobody there to answer it, a
+    pipe, a file or the page, a stranger's file would have nobody to stop it, so it is refused.
+
+    `in_a_loop` is for a caller on a running event loop, a team about to connect its members,
+    where the question is put on that loop; anywhere else it gets one of its own."""
+    import asyncio
+
+    from roboglot.registry import files_robots_question, files_robots_refused, files_robots_said
+
+    if not robots or yes:
+        return
+
+    def refused(*, asked: bool) -> None:
+        line, hint = files_robots_refused(task, robots, asked=asked)
+        # said above any status line, which a team's start already shows
+        with ui.pause_status():
+            _fail(line, hint=hint)
+
+    if not _can_prompt():
+        refused(asked=False)
+        return
+    said, question = files_robots_said(task, robots), files_robots_question(robots)
+
+    async def put() -> bool:
+        return _asked_on_purpose(said, question)
+
+    if not (_asked_on_purpose(said, question) if in_a_loop else asyncio.run(put())):
+        refused(asked=True)
+
+
+def _asked_on_purpose(
+    detail: str, question: str, *, clock: Callable[[], float] | None = None
+) -> bool:
+    """A yes or no put before anything connects, `detail` above it, read through the kill
+    switch's reader of the console (`_ask`), never an `input()` of its own. `clock` is the
+    monotonic clock an answer's time is read off, a seam for the tests.
+
+    By the rule a team's questions keep (`_member_acknowledge_prompt`): an answer typed within
+    `TYPED_AHEAD_S` of the question being put was typed before anybody could have read it, a `y`
+    typed while the command was starting among them, so it is passed by, said once
+    (`ANSWER_TOO_SOON`), and the question is put again in the same words. A press, or keys that
+    can no longer be read, is a no.
+
+    Called with an event loop running, which the switch reports to. Where no switch reads the
+    console yet, one is installed for the question and taken down after it, so the run's own,
+    or `roboglot drive`'s keyboard, has the console to itself."""
+    import asyncio
+    import inspect
+    import time
+
+    from roboglot.safety import TYPED_AHEAD_S, KillSwitch
+
+    now = clock if clock is not None else time.monotonic
+    global _SWITCH
+    own: KillSwitch | None = None
+    if _SWITCH is None:
+        own = KillSwitch(asyncio.Event(), log=_switch_pressed)
+        own.install()
+        _SWITCH = own
+    try:
+        told = False
+        with ui.pause_status():
+            ui.err_console.print(_reason(detail))
+            while True:
+                switch = _SWITCH
+                put_at = now()
+                asked = _ask(question)
+                if not isinstance(asked, bool):
+                    # `_ask` answers at once at a console, the only place this is put
+                    # (`_can_prompt`): a question left waiting on a stream would be read by
+                    # nobody, so this is a bug if hit
+                    if inspect.iscoroutine(asked):
+                        asked.close()
+                    raise RuntimeError("a task file's robot is asked about only at a console")
+                typed = switch is not None and switch.unanswered is None
+                if not typed or now() - put_at >= TYPED_AHEAD_S:
+                    return asked
+                if not told:
+                    ui.err_console.print(Text(ANSWER_TOO_SOON, style=ui.STYLES["warn"]))
+                    told = True
+    finally:
+        if own is not None:
+            _SWITCH = None
+            own.uninstall()
+
+
 # ── validate ────────────────────────────────────────────────────────────────────────────
 
 
@@ -2807,6 +2901,9 @@ def _run_impl(
                 ),
                 soft_wrap=True,
             )
+        # the members only the task file gave a robot that is not a mock, asked about once the
+        # team's own checks have passed (`_run_pilots_impl`); none for a stored team
+        files_robots: list[Any] = []
         if roster is None and section is not None:
             bare = next((s for s in specs if s.name is None), None)
             if robot is not None and robots:
@@ -2859,6 +2956,25 @@ def _run_impl(
                 )
                 for name, member in roster.items()
             }
+            # Each member whose body only the task file named, on a backend that is not a mock,
+            # connects only on a person's yes: one question lists all of them, before any
+            # connects. `--robots` names its members on purpose, and a registered robot is one.
+            from roboglot.registry import asked_first, files_robot
+            from roboglot.team.pilots import SpecEntry
+
+            by_file = glot.frontmatter.robots
+            on_its_word = set(by_file) if isinstance(by_file, dict) else set(roster)
+            if by_file is None:
+                on_its_word = set()
+            if robots:
+                on_its_word -= {s.name for s in specs if s.name}
+            files_robots = [
+                files_robot(member.robot_spec)
+                for name, member in roster.items()
+                if name in on_its_word
+                and isinstance(member, SpecEntry)
+                and asked_first(member.robot_spec)
+            ]
         if roster is None:
             _fail(
                 "a team needs members: name them in team.members, "
@@ -2895,6 +3011,7 @@ def _run_impl(
             price=price,
             play=play,
             effort=effort,
+            files_robots=files_robots,
         )
         return
     # The lens a detector built now measures through: --fov-deg, else the body's own. Never
@@ -3168,6 +3285,17 @@ def _run_impl(
         decision_frames=frames,
         front="jsonl" if front is not None else None,
     )
+    if robot is None and not robots and roster is None and glot.frontmatter.robots is not None:
+        # the task file's own robot, which no flag named: one that is not a mock connects only
+        # on a person's yes, asked once everything that can refuse the run has had its say
+        from dataclasses import replace
+
+        from roboglot.registry import asked_first, files_robot
+
+        if asked_first(spec):
+            _files_robots_agreed(
+                glot.name, [files_robot(replace(spec, name=None), address)], yes=yes
+            )
     # Nothing is left that can refuse the run, and the body is connected next, so this is
     # where a backend its adapter is retiring is said, above the header as the root callback's
     # deprecations are, and only for the one robot this run drives: a `--robots` member that a
@@ -3395,8 +3523,14 @@ def _run_pilots_impl(
     price: str | None = None,
     play: bool | None = None,
     effort: str | None = None,
+    files_robots: Sequence[Any] = (),
 ) -> None:
-    """A pilot per body, all at once. The other team is `_run_team_impl`."""
+    """A pilot per body, all at once. The other team is `_run_team_impl`.
+
+    `files_robots` are the members only the task file gave a robot that is not a mock
+    (`_files_robots_agreed`), asked about once every check that needs nothing connected has
+    passed, this team's own and every member's build (`run_pilot_team`'s `before_connect`), so
+    nobody says yes to connecting robots for a team that is then refused."""
     import asyncio
 
     from roboglot.agent.loop import resolve_play
@@ -3432,6 +3566,15 @@ def _run_pilots_impl(
     except (ProviderError, ImportError) as e:
         _fail(str(e))
         return
+
+    def before_connect(specs: Sequence[Any]) -> None:
+        """Once every member is built and before any connects: the question about the members
+        only the task file gave a robot, after every check that needs nothing connected, a body
+        that cannot be built among them; and only then what is said of bodies about to connect
+        (`_deprecated_backends`), which a team refused here never connects."""
+        _files_robots_agreed(glot.name, files_robots, yes=yes, in_a_loop=True)
+        _deprecated_backends(specs)
+
     memories = (
         {name: RobotMemory(entry.memory_key, memory_dir) for name, entry in roster.items()}
         if memory
@@ -3497,10 +3640,11 @@ def _run_pilots_impl(
                 run_name=run_name,
                 price=price,
                 on_run_dir=ui.attach_capture,
-                # once every member is built, just before they connect: a backend its adapter
-                # is retiring is said for the members that are on it, wherever they come in
-                # the roster, and for none when the team is refused first
-                before_connect=_deprecated_backends,
+                # once every member is built, just before they connect: the question about the
+                # task file's own robots, then a backend its adapter is retiring is said for the
+                # members that are on it, wherever they come in the roster, and for none when
+                # the team is refused first
+                before_connect=before_connect,
                 play=play,
                 acknowledge=_yes_watching if yes else _member_acknowledge_prompt,
             )
@@ -4778,7 +4922,17 @@ def _drive_command(
             "a time and each waited for, as from a pipe"
         )
     try:
-        run_dir = asyncio.run(run_drive(args, say=say, keyboard=keyboard, front=front))
+        run_dir = asyncio.run(
+            run_drive(
+                args,
+                say=say,
+                keyboard=keyboard,
+                front=front,
+                # a robot only the --glotfile named is asked about at a console, and with nobody
+                # there to answer, a pipe, a file or the page, refused (`team_from_flags`)
+                ask=_asked_on_purpose if at_terminal else None,
+            )
+        )
     except (
         DriveError,
         ProviderError,

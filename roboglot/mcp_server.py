@@ -110,6 +110,7 @@ from roboglot.verdict import (
 
 if TYPE_CHECKING:  # the factory is imported inside the functions that build robots
     from roboglot.adapters.factory import RobotSpec
+    from roboglot.registry import FilesRobot
 
 logger = logging.getLogger("roboglot.mcp")
 
@@ -1907,6 +1908,9 @@ class ServedTeamPlan:
     specs: dict[str, RobotSpec] = field(default_factory=dict)
     """name -> the robot each body was built from, which `serve` reads just before the server
     connects a robot, to say whether it is on a backend its adapter is retiring."""
+    files_robots: list[FilesRobot] = field(default_factory=list)
+    """The robot only the task file named, on a backend that is not a mock, which its caller
+    still has to put to a person before it connects (`team_from_flags(ask_later=True)`)."""
 
 
 def team_from_flags(
@@ -1928,8 +1932,17 @@ def team_from_flags(
     async_chunks: bool = True,
     map_address: str | None = None,
     fov_deg: float | None = None,
+    yes: bool = False,
+    ask_later: bool = False,
 ) -> ServedTeamPlan:
     """Which robots this server fronts, from the flags that name them.
+
+    A robot only a task file's `robots:` line named, on a backend that is not a mock, is taken
+    only on a person's yes (`roboglot.registry.asked_first`): `yes` is the `--yes` that gives it.
+    Without it, it is refused here, once everything here that can refuse has, as over MCP it
+    always is, since nobody there can be asked; unless `ask_later`, for a caller with somebody
+    to ask, `roboglot drive` at a console, which puts the question itself after checks of its
+    own and before it connects anything, and finds the robot on the plan (`files_robots`).
 
     Three ways in: one robot, an ad-hoc team, or a stored team. The last is the only one
     where each robot brings its own address, token and camera, because it is the only one
@@ -1956,6 +1969,9 @@ def team_from_flags(
         Registry,
         RegistryError,
         Resolved,
+        asked_first,
+        files_robot,
+        files_robots_refused,
         no_rest_pose_refusal,
         resolve_robot_ref,
     )
@@ -2007,6 +2023,8 @@ def team_from_flags(
         resolved = [Resolved(spec) for spec in parse_robots(robots)]
     else:
         resolved = [resolve_robot_ref(robot, registry, glot_default=default)]
+    # the task file chose this robot, which no flag named
+    on_its_word = not team and not robots and robot is None and default is not None
     specs: list[RobotSpec] = [r.spec for r in resolved]
     # A real arm with no rest pose has nothing to be folded to when its session closes, and
     # would be left holding itself up wherever it stopped (ADR-0058). Refused before anything is
@@ -2163,6 +2181,12 @@ def team_from_flags(
                     ask()
             except RuntimeError as e:
                 raise SystemExit(str(e)) from e
+    the_files: list[FilesRobot] = []
+    if on_its_word and not yes and asked_first(specs[0]) and probe is not None:
+        the_files = [files_robot(specs[0], address)]
+        if not ask_later:
+            line, hint = files_robots_refused(probe.name, the_files, asked=False)
+            raise SystemExit(f"{line}: {hint}")
     memory_keys = {
         name: one.memory_key
         for name, one in zip(manifests, resolved, strict=True)
@@ -2176,6 +2200,7 @@ def team_from_flags(
         host_choice,
         chosen,
         specs=dict(zip(manifests, specs, strict=True)),
+        files_robots=the_files,
     )
 
 
@@ -2222,6 +2247,7 @@ def serve(
         accept_other_frame=accept_other_frame,
         async_chunks=async_chunks,
         map_address=map_address,
+        yes=yes,
     )
     logging.basicConfig(
         stream=sys.stderr, level=logging.INFO, format="roboglot-mcp %(levelname)s %(message)s"

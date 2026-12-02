@@ -72,6 +72,24 @@ def test_the_safety_page_and_the_readme_put_the_question_after_the_gates_that_re
     )
 
 
+def test_the_safety_and_drive_pages_say_everything_yes_answers() -> None:
+    """`--yes` on `run` and `drive` answers more than the confirm gates its line in `--help`
+    names: the pilot's doubt, with go, the question whether somebody is watching a body that
+    cannot see its own fall, and the question before a robot only the task file named connects.
+    The help stays as it is until its owner says otherwise, so both pages say all of it, in one
+    sentence each that a script's author can find."""
+    said = (
+        "All that `--yes` answers on `roboglot run` and `roboglot drive`, so nobody is asked: "
+        "every confirm gate, but for a verb its backend keeps for a person; the pilot's `Go "
+        "ahead anyway?`, with go; the question whether somebody is watching a body that cannot "
+        "see its own fall; and the question put before a robot only the task file's `robots:` "
+        "line names connects."
+    )
+    for page in ("concepts/safety.md", "guides/drive.md"):
+        text = " ".join((REPO / "docs" / page).read_text(encoding="utf-8").split())
+        assert said in text, page
+
+
 def test_the_microduck_page_lists_every_microduck_upstream_ref() -> None:
     """The Microduck has two upstreams and its page carries both: `robotd`'s API, and
     `microduck_rl`'s walking task, whose velocity command ranges cap the duck's walk.

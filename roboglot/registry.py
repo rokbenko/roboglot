@@ -61,6 +61,7 @@ from roboglot.adapters.factory import (
     parse_robot_spec,
     refusal,
 )
+from roboglot.command import redacted_url
 from roboglot.dotenv_names import from_dotenv
 from roboglot.host import clean_token, parse_host
 from roboglot.memory import robot_slug
@@ -1295,6 +1296,90 @@ def resolve_robot_ref(
             f"{text!r} is neither a registered robot (roboglot robot list) nor "
             f"<adapter>[:<backend>]: {e}"
         ) from e
+
+
+# ── a task file's own robot ─────────────────────────────────────────────────────────────
+
+
+@dataclass(frozen=True)
+class FilesRobot:
+    """A robot a task file's `robots:` line chose and no flag named, on a backend a file may name
+    only with a person's yes (`asked_first`): what the person is shown before it connects."""
+
+    spec: RobotSpec
+    address: str | None
+    """Where it connects: `--address`, else its backend's own default (`Connect.default`), or
+    None where neither says."""
+
+    def __str__(self) -> str:
+        where = redacted_url(self.address) if self.address else None
+        said = f"{self.spec.key} at {where}" if where else self.spec.key
+        return f"{self.spec.name} ({said})" if self.spec.name else said
+
+
+def asked_first(spec: RobotSpec) -> bool:
+    """Whether a task file may name this robot only with a person's yes: every backend but an
+    adapter's mock, on an adapter that drives one.
+
+    A task file is a thing people share, and its `robots:` line was taken as the robot: a
+    stranger's file naming `open_duck:bridge` had a bare `roboglot run` connect the duck at its
+    default address with the token from the environment, and nobody was asked. A mock is a
+    file's to name on its own word, as it always was, and so is a body Roboglot only describes,
+    which reaches nothing (ADR-0077)."""
+    return drives(spec.adapter) and spec.backend != "mock"
+
+
+def files_robot(spec: RobotSpec, address: str | None = None) -> FilesRobot:
+    """`spec` with where it connects: `address` where a flag gave one, else its backend's own
+    default, which the catalogue holds equal to the transport's (`Connect.default`)."""
+    from roboglot.adapters.factory import info
+
+    if not address:
+        connect = info(spec.adapter).connect.get(spec.backend)
+        address = connect.default if connect is not None else None
+    return FilesRobot(spec, address)
+
+
+def _listed(robots: Sequence[FilesRobot]) -> str:
+    said = [str(robot) for robot in robots]
+    return said[0] if len(said) == 1 else f"{', '.join(said[:-1])} and {said[-1]}"
+
+
+def files_robots_said(task: str, robots: Sequence[FilesRobot]) -> str:
+    """The line put above the question: why a person is asked."""
+    one = len(robots) == 1
+    return (
+        f"the task file {task} names {'this robot' if one else 'these robots'}, and no flag named "
+        f"{'it' if one else 'them'}: a task file connects a robot that is not a mock only on a "
+        "person's yes"
+    )
+
+
+def files_robots_question(robots: Sequence[FilesRobot]) -> str:
+    """The question itself, naming every robot it is about, its backend and where it connects."""
+    return f"Connect {_listed(robots)}?"
+
+
+def files_robots_refused(
+    task: str, robots: Sequence[FilesRobot], *, asked: bool
+) -> tuple[str, str]:
+    """The line a refusal says and its hint: `asked` once a person was asked and gave no yes (a
+    no, no answer, a press), else for a command with nobody to ask (a pipe, a file, the page, an
+    MCP server). The hint names the robots on purpose, in the flags that do."""
+    one = len(robots) == 1
+    if asked:
+        line = f"nobody said yes to connecting {_listed(robots)}, which the task file {task} names"
+    else:
+        line = (
+            f"the task file {task} names {_listed(robots)}, which it may connect only on a "
+            "person's yes, and there is nobody here to ask"
+        )
+    if one and robots[0].spec.name is None:
+        named = f"--robot {robots[0].spec.key}, or the name it is registered under"
+    else:
+        members = ",".join(f"{robot.spec.name}={robot.spec.key}" for robot in robots)
+        named = f"--robots {members}, or a stored team with --team NAME"
+    return line, f"name {'it' if one else 'them'} on purpose: {named}, or pass --yes"
 
 
 # ── probing ─────────────────────────────────────────────────────────────────────────────

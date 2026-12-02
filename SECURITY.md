@@ -271,6 +271,10 @@ Also in scope:
 - The MCP server executing verbs a loaded `.glot` contract does not allow.
 - Anything that lets a `.glot` file (untrusted input — people will share them) execute
   code, read files, or reach the network.
+  A file's `robots:` line names a mock on its own word and any other backend only on a person's
+  yes, to a question put at a console before anything connects that names the backend and its
+  address, which `--robot`, a registered name or `--yes` skips, and with nobody to ask (a pipe,
+  a file, the page, `serve-mcp`) the command is refused.
 - An adapter sending a body's "go limp" call (`robot.relax`, `disable_motors`,
   `disable_torque`, an XLeRobot `disconnect()`, a ToddlerBot torque-off) as if it were
   `stop`. Stop means stop, never collapse.

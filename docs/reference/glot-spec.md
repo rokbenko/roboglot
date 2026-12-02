@@ -52,7 +52,7 @@ non-comment line must be `---`.
 | `team` | mapping, see below (v1) | no | **pilots** | Cooperating robots, one LLM pilot each. Absent means a single robot, unless the run names a stored team (`--team NAME`), which makes it a team all the same. |
 | `requires` | list of verb names ⊆ `allow` (v1) | no (default `[]`) | `validate --robot` | The verbs the task *needs*. Checked against each robot's manifest. For a v0 file every allowed verb is required. |
 | `datasheet` (v2) | mapping, see below | no | loop and MCP session | Corrections and additions to the robot's own datasheet, for the build in front of you. Rendered in the prompt as coming from the task file. |
-| `robots` | `<adapter>[:<backend>]`, or a mapping member → spec (v1) | no | CLI | The robot the task runs on, or one per team member, so `roboglot run <task>` needs no `--robot`. Flags win over the file. |
+| `robots` | `<adapter>[:<backend>]`, or a mapping member → spec (v1) | no | CLI | The robot the task runs on, or one per team member, so `roboglot run <task>` needs no `--robot`. Flags win over the file. An adapter's mock is the file's to name; any other backend connects only on a person's yes: `run`, `drive --glotfile` and `serve-mcp --glotfile` put one question at a console before anything connects, naming each such robot, its backend and the address it connects to, and refuse where nobody can be asked (a pipe, a file, the page, an MCP server). `--robot`, a registered name, `--robots`, `--team` or `--yes` names the robot on purpose, and is not asked. |
 | `policy` (v3) | mapping, see below | no | **executor** and the robot | The instructions `manipulate` may give the robot's learned policy, how long each segment runs and how long they may run in all ([`policy`](#policy-v3)). Needs `manipulate` in `verbs.allow`. |
 
 ### `requires` and `robots` (v1)
@@ -223,7 +223,10 @@ so the pilot can see which numbers are the maker's and which are yours. A bare n
 shorthand for `{value: n}`, and its confidence defaults to `estimate`. The words can be
 corrected too, not only the figures: `manipulator`, `arms`, `tethered` and `terrain`. The
 sentence lists (`cannot`, `notes`, `not_rated`) **extend** the robot's: a task file can add
-something a body cannot do, and can never delete one. A sentence must start with a word and
+something a body cannot do, and can never delete one. Each word and each sentence the file
+gives is said with `(from the task file)` in the prompt and in the summary an MCP client reads,
+as in `- Manipulator: one arm with a gripper (from the task file).`, and the robot's own words it
+replaced are not said at all. A sentence must start with a word and
 stay under 300 characters, so the leading `-`, `` ` `` or `*` that a list invites is refused
 at parse time: the prompt bullets these itself, and a backtick is how it spells a verb. A correction the body contradicts, a
 payload on a robot with nothing to hold with, is refused by `validate` before the run starts. A team

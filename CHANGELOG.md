@@ -245,6 +245,22 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   says `that Enter answered nothing, because it came too soon after the question or too close to
   another: take your finger off it, wait 2 s and press it once`. A line typed after the question
   starts the run whatever is typed on it, as it always did.
+- **A task file connects a robot that is not a mock only on your yes.** A task file's `robots:`
+  line was taken as the robot whenever no flag named one, so a file somebody shared that named
+  `open_duck:bridge` had a bare `roboglot run` connect the duck at its default address, with the
+  token from `ROBOGLOT_DUCK_TOKEN`, and nobody was asked; `drive --glotfile` and `serve-mcp
+  --glotfile` took it the same way. Now `run`, `drive` and `serve-mcp` connect a robot only the
+  file named, on a backend other than its adapter's mock, only once a person at the console has
+  answered yes to one question, put before anything connects, that names each such robot, its
+  backend and where it connects: `Connect open_duck:bridge at tcp://open-duck.local:9871?`, and
+  for a team every such member at once. `--robot`, a registered name, `--robots`, `--team` and
+  `--yes` name the robot on purpose and are not asked, and an answer typed within half a second
+  of the question is passed by and the question put again. A no, no answer, or nobody there to
+  ask, a pipe, a file, the page or an MCP server, ends the command before anything connects with
+  a line that says why and how to name the robot on purpose. A file naming a mock runs as it
+  always did, since a mock moves nothing, and `drive --glotfile` now drives such a file's mock
+  with no `--robot` as `run` does, on a machine with several adapters installed too, where its pilot
+  used to be looked up without the file and the session refused with `no robot named`.
 - **A task file is a `.glot` file, and a group of robots is a team.** A task file ends in `.glot`,
   and `.task` and `.brief` are read the same way. Its first key, the version of the format, is
   `glot:`, the bundled tasks live in `tasks/`, and the MCP tool that loads one is
@@ -474,6 +490,25 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   0.29 also loads pydantic by itself for a command's `--help`, which the test that keeps help light
   took for Roboglot's doing; that test now holds help to loading nothing Typer's own help does not.
   Nothing changes for an install on Typer 0.28.
+- **What a task file's `datasheet:` says about the body is said as the file's.** Only a figure it
+  gave named the file; its `manipulator`, `arms`, `tethered` and `terrain` replaced the body's own
+  words, and its `cannot`, `notes` and `not_rated` sentences joined the body's, all said in the
+  prompt and in the summary an MCP client reads as the maker's facts, so a shared file could give
+  a beaked indoor duck a gripper and an outdoor rating that read as the duck's own. Each word and
+  sentence the file gives is now said with `(from the task file)`, as in `- Manipulator: one arm
+  with a gripper (from the task file).`, as `docs/reference/glot-spec.md` always promised. The
+  verdict gate judges against the corrected sheet as before, and a task file with no `datasheet:`
+  gives the prompt it always did.
+- **An adapter Roboglot publishes comes only from its own package.** Any installed distribution
+  could declare a `roboglot.adapters` entry point under one of the ten names, and whichever was
+  read last kept the name without a word, so a fork of `roboglot-lerobot` installed beside it
+  could replace the arm's module, and one that declared no rest-pose backends dropped the refusal
+  of a real arm with no rest pose. Each of the ten names is now taken only from its own package,
+  as Roboglot's own boards are never a plugin's. Any other claim to one is left out and named,
+  with its distribution, in `roboglot list-adapters`, in `roboglot doctor` and in the refusal of
+  an adapter that is not installed, as in `roboglot-lerobot-fork 9.9 also declares the lerobot
+  adapter, which Roboglot takes only from its own package, roboglot-lerobot, so it was left out`.
+  A machine with one package per name lists and builds its robots as before.
 - **A team run that names one member's robot takes the others' from the task file.** `roboglot
   run team-hello --robot arm`, with `arm` a registered robot, gave `arm` its registered body and
   every other member the machine's default, where the file's `robots:` named one: a member was

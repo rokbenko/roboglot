@@ -661,11 +661,14 @@ def _hands(ds: Datasheet) -> str:
 
 
 def _power_and_ground(ds: Datasheet, *, mobile: bool, embodiment: Embodiment) -> str:
+    """The power and the ground the body is rated for, each word a task file supplied marked
+    as the file's (`Datasheet.said`)."""
     power = {
         True: "Mains powered, so nothing runs down",
         False: "Battery powered",
         None: "Power source not published",
     }[ds.tethered]
+    power = ds.said(power, "tethered")
     if not mobile:
         # The verdict gate quotes "it does not move" back to a body that stays put, when its
         # sheet publishes no terrain and a task asks for more than a flat indoor floor, so every
@@ -683,7 +686,8 @@ def _power_and_ground(ds: Datasheet, *, mobile: bool, embodiment: Embodiment) ->
     }.get(ds.terrain or "") or (
         "Terrain not published: assume a flat indoor floor and decline anything else"
     )
-    rated = f". Not rated for {', '.join(ds.not_rated)}" if ds.not_rated else ""
+    ground = ds.said(ground, "terrain")
+    rated = f". Not rated for {', '.join(ds.sentences('not_rated'))}" if ds.not_rated else ""
     return f"{power}. {ground}{rated}"
 
 
@@ -721,7 +725,8 @@ def body_lines(manifest: RobotManifest) -> list[str]:
     if _from_a_maker(manifest):
         lines.append(DESCRIBED_LINE)
     lines += [f"- {label}: {fig.text(unit)}" for label, fig, unit in ds.known()]
-    lines.append(f"- Manipulator: {_hands(ds)}.")
+    # the words a task file supplied are said as the file's, as its figures are sourced to it
+    lines.append(f"- Manipulator: {ds.said(_hands(ds), 'manipulator', 'arms')}.")
     if unknown := ds.unknown():
         # It used to say "Decline any task that hinges on any of them", and on an arm whose
         # reach nobody had published that forbids reaching for anything, which is the whole of
@@ -771,14 +776,14 @@ def body_lines(manifest: RobotManifest) -> list[str]:
         lines.append(f"- Senses: {', '.join(manifest.sensors)}.")
     if ds.cannot:
         lines.append("Whatever the task says, this body cannot:")
-        lines += [f"- {s}" for s in ds.cannot]
+        lines += [f"- {s}" for s in ds.sentences("cannot")]
     if lacks := _not_offered(manifest):
         # what it lacks here, beside what the body cannot do anywhere
         lines.append("Here, on this connection, it does not offer:")
         lines += [f"- {', '.join(verbs)}: {why}" for verbs, why in lacks]
     if ds.notes:
         lines.append("Worth knowing:")
-        lines += [f"- {s}" for s in ds.notes]
+        lines += [f"- {s}" for s in ds.sentences("notes")]
     return lines
 
 
@@ -804,7 +809,7 @@ def body_summary(manifest: RobotManifest) -> str:
     if ds is None:
         return f"{manifest.model}: no datasheet published; treat every physical limit as unknown."
     facts = [f"{label.lower()} {fig.text(unit)}" for label, fig, unit in ds.known()]
-    facts.append(_hands(ds))
+    facts.append(ds.said(_hands(ds), "manipulator", "arms"))
     facts.append(
         _power_and_ground(
             ds, mobile=manifest.mobility != "none", embodiment=manifest.embodiment
@@ -815,7 +820,7 @@ def body_summary(manifest: RobotManifest) -> str:
     if unknown := ds.unknown():
         text += f" Not published: {', '.join(unknown)}."
     if ds.cannot:
-        text += " Cannot: " + "; ".join(ds.cannot) + "."
+        text += " Cannot: " + "; ".join(ds.sentences("cannot")) + "."
     if lacks := _not_offered(manifest):
         text += (
             " Not offered here: "
