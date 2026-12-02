@@ -1546,7 +1546,9 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   about the map, the camera and its frames quoted the address as typed. Each now shows it with
   its userinfo, user name and password, and the value of any query parameter named like a
   credential replaced with `***`, as in `https://***@gateway.example/v1`. The userinfo is the one
-  the parser reads, as the clients read the address. One the parser cannot read, because the
+  the parser reads, as the clients read the address, and everything up to the last `@` where
+  another follows it, since a password like `P@ss#1` ends early to the parser. One the parser
+  cannot read, because the
   parse raises, finds no host or finds a port that is not a number from 0 to 65535, loses
   everything from the start of its authority to the last `@` with a `:` before it, or one before
   the authority's first `/`, `?` or `#`. `roboglot passport check` refuses a url with a userinfo

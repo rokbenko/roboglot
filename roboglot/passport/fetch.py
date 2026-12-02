@@ -106,8 +106,9 @@ def _as_read(url: str) -> SplitResult | None:
 
 def _without_userinfo(url: str) -> str:
     """`url` with its userinfo replaced, user name and password: the one the parser reads, found
-    in the text as typed, or, where it cannot read the url, the one a person typed
-    (`_without_userinfo_by_hand`). A url with neither comes back as it was."""
+    in the text as typed, up to the last `@` where another follows it, or, where it cannot read
+    the url, the one a person typed (`_without_userinfo_by_hand`). A url with neither comes back
+    as it was."""
     parts = _as_read(url)
     if parts is None:
         return _without_userinfo_by_hand(url)
@@ -119,8 +120,7 @@ def _without_userinfo(url: str) -> str:
     start = len(parts.scheme) + 3 if parts.scheme else 2
     if "".join(url[i] for i in kept[start : start + len(parts.netloc)]) != parts.netloc:
         return _without_userinfo_by_hand(url)
-    at = start + parts.netloc.rindex("@")
-    return f"{url[: kept[start]]}{HIDDEN}{url[kept[at] :]}"
+    return f"{url[: kept[start]]}{HIDDEN}{url[url.rindex('@') :]}"
 
 
 def _without_userinfo_by_hand(url: str) -> str:

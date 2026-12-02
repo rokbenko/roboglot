@@ -4506,14 +4506,16 @@ def test_an_address_typed_with_no_scheme_writes_no_password_into_the_run(
     assert _events(tmp_path)[0]["command"][-1] == "***@duck.local:9870"
 
 
+@pytest.mark.parametrize("password", ["s3cretA#s3cretB", "P@s3cret#s3cretB"])
 def test_a_camera_password_with_a_hash_in_it_is_in_no_file_of_the_run(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, password: str
 ) -> None:
     """An IP camera's password with an unencoded `#` is a fragment to the parser, which saw no
     userinfo in `http://admin:pa#ss@cam/...` and left it whole in `summary.json`, `terminal.txt`
-    and `run_start`. The run still goes ahead on the mock; every file it wrote is searched for
-    either half of the password."""
-    typed = "http://admin:s3cretA#s3cretB@cam.local/snapshot.jpg"
+    and `run_start`, and one with an `@` before its `#` as well is read up to that `@` and no
+    further. The run still goes ahead on the mock; every file it wrote is searched for either
+    half of the password."""
+    typed = f"http://admin:{password}@cam.local/snapshot.jpg"
     result = _typed_run(tmp_path, monkeypatch, "--no-memory", "--camera-url", typed)
     assert result.exit_code == 0, result.output
     holding = [

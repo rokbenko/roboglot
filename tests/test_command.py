@@ -363,6 +363,36 @@ def test_an_address_with_no_credential_in_it_comes_back_byte_for_byte(typed: str
     assert redacted_url(typed) == typed
 
 
+@pytest.mark.parametrize(
+    ("typed", "expected"),
+    [
+        (
+            "http://admin:P@ssw0rd#1@cam.local/snapshot.jpg",
+            f"http://{HIDDEN}@cam.local/snapshot.jpg",
+        ),
+        (
+            "http://admin:P@ssw0rd/1@cam.local/snapshot.jpg",
+            f"http://{HIDDEN}@cam.local/snapshot.jpg",
+        ),
+        (
+            "http://admin:P@ssw0rd?1@cam.local/snapshot.jpg",
+            f"http://{HIDDEN}@cam.local/snapshot.jpg",
+        ),
+        ("https://rok:pw@gw.example/teams/@ops/v1", f"https://{HIDDEN}@ops/v1"),
+    ],
+    ids=["hash", "slash", "question-mark", "an-at-sign-in-the-path"],
+)
+def test_a_password_with_an_at_sign_before_its_hash_is_hidden_whole(
+    typed: str, expected: str
+) -> None:
+    """`P@ssw0rd#1` holds an `@` and then a `#`, so the clients read a userinfo in it and can use
+    it: the password `P`, the host `ssw0rd` and the fragment `1@cam.local/...`. Only `admin:P`
+    was taken out, and the rest of the password was in the record, doctor and every refusal.
+    Where an address has a userinfo and another `@` after it, everything up to the last one goes,
+    which hides the host too of an address with a userinfo and an `@` in its path."""
+    assert redacted_url(typed) == expected
+
+
 def test_a_port_before_an_at_sign_in_the_path_keeps_the_host() -> None:
     """A port and then an `@` in the path read as a userinfo by hand, and the host went with it:
     the record named `ops` for an address the client sends to `gw.example`. The clients read this
@@ -391,7 +421,7 @@ def test_a_clean_address_keeps_its_host(value: str, kept: str) -> None:
 @pytest.mark.parametrize(
     ("typed", "expected"),
     [
-        ("\thttps://rok:pw@gw.example/a:b/@ops", f"\thttps://{HIDDEN}@gw.example/a:b/@ops"),
+        ("\thttps://rok:pw@gw.example/a:b/v1", f"\thttps://{HIDDEN}@gw.example/a:b/v1"),
         ("ht\ttps://us\ter:p\nw@gw.example/v1", f"ht\ttps://{HIDDEN}@gw.example/v1"),
         ("https://gw.example/v1?to\tken=abc&x=1", f"https://gw.example/v1?to\tken={HIDDEN}&x=1"),
     ],

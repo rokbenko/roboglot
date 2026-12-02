@@ -151,9 +151,10 @@ def as_a_client_reads(value: str) -> SplitResult | None:
 def _without_userinfo(value: str) -> str:
     """`value` with its userinfo replaced by `***`, the user name with the password, since a token
     is often typed as the user name. The userinfo is the one the clients read
-    (`as_a_client_reads`), found in the text as it was typed; where no client can read the
-    address, the one a person typed (`_without_userinfo_by_hand`). An address with neither comes
-    back byte for byte."""
+    (`as_a_client_reads`), found in the text as it was typed, and where an `@` follows it, all of
+    it up to the last: `P@ssw0rd#1` ends at its `#` to a client, which takes `ssw0rd` for the
+    host. Where no client can read the address, it is the one a person typed
+    (`_without_userinfo_by_hand`). An address with neither comes back byte for byte."""
     parts = as_a_client_reads(value)
     if parts is None:
         return _without_userinfo_by_hand(value)
@@ -167,8 +168,7 @@ def _without_userinfo(value: str) -> str:
     if "".join(value[i] for i in kept[start : start + len(parts.netloc)]) != parts.netloc:
         # a parser that reads the text some other way than this one is read by hand
         return _without_userinfo_by_hand(value)
-    at = start + parts.netloc.rindex("@")
-    return f"{value[: kept[start]]}{HIDDEN}{value[kept[at] :]}"
+    return f"{value[: kept[start]]}{HIDDEN}{value[value.rindex('@') :]}"
 
 
 def _without_userinfo_by_hand(value: str) -> str:
@@ -202,8 +202,9 @@ def redacted_url(value: str) -> str:
     which gateway it was pointed at.
 
     The userinfo is the one the clients read, so what a record shows of the host is the host they
-    reach, and an address no client can read, or one with no scheme, loses whatever a person
-    typed as one all the same. Nothing is rebuilt through the parser, so an address with no
+    reach, unless an `@` after it says the password may go on, when everything up to the last `@`
+    goes. An address no client can read, or one with no scheme, loses whatever a person typed as
+    a userinfo all the same. Nothing is rebuilt through the parser, so an address with no
     credential comes back exactly as it was typed, an `@` in its path or its query and an IPv6
     host among them: a mangled value in the record would send a reader after the wrong bug.
     """

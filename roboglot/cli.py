@@ -267,6 +267,21 @@ def _reached_host(value: str) -> str | None:
         return None
 
 
+def _proxy_hosts(value: str) -> list[str | None]:
+    """The hosts a command's requests go through for `value`, a proxy a `.env` wrote: one, unless
+    an `@` stands past its authority. urllib's own handler, behind a camera's stills, doctor's
+    probes and OpenRouter's list, takes the authority up to the first `/` after the first `@`,
+    and httpx, behind the LLM vendors' SDKs, reads it as it reads any address (`_reached_host`),
+    so `http://localhost/@proxy.example` is `proxy.example` to one and `localhost` to the
+    other."""
+    hosts: list[str | None] = []
+    rest = value.partition("//")[2] if "//" in value else value
+    if "@" in rest:
+        hosts.append(_reached_host(f"//{rest.partition('@')[2].partition('/')[0]}"))
+    hosts.append(_reached_host(value))
+    return list(dict.fromkeys(hosts))
+
+
 def _holds_a_key(name: str) -> bool:
     """Whether the variable `name` carries a key: set and not empty, and for
     `OPENAI_CUSTOM_HEADERS`, one header a line, only with a line whose name holds one of
@@ -345,14 +360,15 @@ def _rerouted_line(name: str, value: str) -> str | None:
     memory. None for any other variable, and for one the shell's own setting outranks.
 
     An address is shown by the record's rule (`command.redacted_url`), and the host the line
-    names is the one the client reaches (`_reached_host`), even where that rule hides it. A
-    folder set to nothing is the one the command runs in (`_FOLDERS_READ_WITH_A_DEFAULT`)."""
+    names is the one the client reaches (`_reached_host`), even where that rule hides it, or
+    both where two clients read a proxy's two ways (`_proxy_hosts`). A folder set to nothing is
+    the one the command runs in (`_FOLDERS_READ_WITH_A_DEFAULT`)."""
     from roboglot.command import redacted_url
 
     where = _dotenv_file(name)
     if _proxy_scheme(name) is not None or name == "HF_ENDPOINT":
-        reached = _reached_host(value)
-        host = ui.printable(reached) if reached else "a host Roboglot cannot read"
+        hosts = [_reached_host(value)] if name == "HF_ENDPOINT" else _proxy_hosts(value)
+        host = " or ".join(ui.printable(h) if h else "a host Roboglot cannot read" for h in hosts)
         head = f"{name} comes from {where} and is {ui.printable(redacted_url(value))}, so "
         if name == "HF_ENDPOINT":
             return (

@@ -144,14 +144,17 @@ Also in scope:
   stay, the userinfo becomes `***` whole, user name and password, since a token is often typed as
   the user name, and so does any query parameter named like a credential (`api_key`, `token`,
   `sig` and the rest of `SECRET_QUERY_KEYS`). The userinfo is the one the parser reads
-  (`urllib.parse.urlsplit`), as the clients read the address, shown as `***@`. An address the
+  (`urllib.parse.urlsplit`), as the clients read the address, shown as `***@`, and where
+  another `@` follows it, everything up to the last one goes with it, since a password holding an
+  `@` and then a `/`, `?` or `#` ends early to the parser. An address the
   parser cannot read, because the parse raises, finds no host or finds a port that is not a
   number from 0 to 65535, is read as it was typed instead: from where the authority starts (after
   `scheme://`, a bare `//`, the one-slash typo `scheme:/`, or the start of a value with no
   scheme) everything up to the last `@` that has a `:` before it, or that comes before the
   authority's first `/`, `?` or `#`, becomes `***`. Everything else is kept exactly as it was
-  typed, a credential-named query value aside: a `:` or an `@` in a path or a query, and an IPv6
-  host, hide nothing. Nothing about where an address goes is decided from what the record shows
+  typed, a credential-named query value aside: in an address with no userinfo a `:` or an `@` in
+  a path or a query, and an IPv6 host, hide nothing. Nothing about where an address goes is
+  decided from what the record shows
   of it.
   `roboglot doctor`, whose output people paste into issues, replaces them the same way in every
   URL its robot probe shows or writes to `--json`: the robot's address, registered or typed, every

@@ -323,6 +323,33 @@ def test_more_settings_that_choose_where_things_go_or_how_far_the_body_moves_are
     assert f"Exporting {name} in your shell says it is, and ends this line." in mine[0], mine[0]
 
 
+@pytest.mark.parametrize(
+    ("name", "value", "hosts"),
+    [
+        ("HTTP_PROXY", "http://localhost/@evil.example:3128", "evil.example or localhost"),
+        ("HTTPS_PROXY", "http://127.0.0.1/x@evil.example:3128", "evil.example or 127.0.0.1"),
+        ("HTTPS_PROXY", "http://rok:p@ss@proxy.example:3128", "proxy.example"),
+        ("HTTPS_PROXY", "proxy.example:3128", "proxy.example"),
+    ],
+    ids=["a-host-after-the-slash", "a-host-after-the-path", "an-at-in-the-password", "no-scheme"],
+)
+def test_a_proxy_two_clients_read_two_ways_is_said_with_both_hosts(
+    name: str, value: str, hosts: str, monkeypatch: pytest.MonkeyPatch, said: list[str]
+) -> None:
+    """urllib reads a proxy with a parser of its own, up to the first `/` after the first `@`, so
+    `http://localhost/@evil.example:3128` sends a camera's stills, doctor's probes and
+    OpenRouter's list through `evil.example`, where httpx, behind the LLM vendors' SDKs, goes to
+    `localhost`. The line named the second alone, so a project could pass its proxy off as this
+    machine. It names each host a client would go through now, and one that reads one way as
+    before."""
+    handler = urllib.request._parse_proxy(value)[3]  # type: ignore[attr-defined]
+    _environment(monkeypatch, from_file={name: value}, from_shell={})
+    _REAL()
+    (line,) = said
+    assert f"goes through {hosts}. " in line, line
+    assert handler.partition(":")[0] in hosts, (handler, hosts)
+
+
 def test_no_proxy_from_a_dotenv_is_no_route_and_is_not_said(
     monkeypatch: pytest.MonkeyPatch, said: list[str]
 ) -> None:
@@ -673,8 +700,8 @@ def test_a_line_shows_no_half_of_a_password_the_parser_splits(
     """The lines read an address through the parser too, and `http://admin:pa#ss@proxy:3128` has
     no userinfo to it: the value was shown whole. A line shows it by the record's rule now, which
     reads by hand an address whose port the parser cannot read as a number, and names the host
-    the parser reads, `admin`, which is where a client would go: no half of the password is in
-    any line."""
+    the parser reads, `admin`, which is where a client would go, beside the one urllib's handler
+    reads in a proxy, `proxy.example`: no half of the password is in any line."""
     value = "http://admin:s3cretA#s3cretB@proxy.example:3128"
     _environment(
         monkeypatch,
@@ -685,7 +712,10 @@ def test_a_line_shows_no_half_of_a_password_the_parser_splits(
     assert said, said
     assert not any("s3cretA" in line or "s3cretB" in line for line in said), said
     assert urllib.parse.urlsplit(value).hostname == "admin"
-    named = {"HTTPS_PROXY": "goes through admin.", "HF_ENDPOINT": "from admin,"}
+    named = {
+        "HTTPS_PROXY": "goes through proxy.example or admin.",
+        "HF_ENDPOINT": "from admin,",
+    }
     assert all(named.get(name, "sends it to admin.") in line for line in said), said
     shown = [line for line in said if " and is " in line]
     assert all("is http://***@proxy.example:3128, so" in line for line in shown), said
