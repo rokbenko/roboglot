@@ -1074,7 +1074,7 @@ def test_an_address_with_more_than_a_host_is_refused_and_told_the_address_alone(
 def test_a_refused_address_never_quotes_its_password() -> None:
     with pytest.raises(DecisionError) as e:
         resolve_decision_address(OPENAI, "https://rok:hunter2@api.openai.com/v1")
-    assert "hunter2" not in str(e.value) and "rok:***@api.openai.com" in str(e.value)
+    assert "hunter2" not in str(e.value) and "//***@api.openai.com" in str(e.value)
 
 
 @pytest.mark.parametrize(

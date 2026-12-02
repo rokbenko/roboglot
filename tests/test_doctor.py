@@ -1034,7 +1034,7 @@ def test_the_servers_table_asks_the_presets_on_the_host(
     said: list[str] = []
     report = doctor.collect(host=hostd.address, progress=said.append)
     assert {s.preset: s.url for s in report.servers} == {
-        "local": "http://me:***@gpu-box:8000/v1",
+        "local": "http://***@gpu-box:8000/v1",
         "ollama": "http://127.0.0.1:11434/v1",
         "vllm": "http://127.0.0.1:8000/v1",
         "llamacpp": "http://127.0.0.1:8080/v1",
@@ -2107,10 +2107,10 @@ def test_doctor_shows_and_serialises_no_password_from_an_address_or_a_camera_url
     }
     leaked = {where: text.count(PASSWORD) for where, text in places.items() if PASSWORD in text}
     assert not leaked, f"the password reached {leaked}"
-    shown = "ws://roboglot:***@robot.local:9090/?token=***"
+    shown = "ws://***@robot.local:9090/?token=***"
     assert any(f"at {shown}" in p for p in progress), progress
     assert _probe_of(ok).address == shown
-    assert _row(ok, "  url").value == "rtsp://admin:***@192.168.1.20/stream1"
+    assert _row(ok, "  url").value == "rtsp://***@192.168.1.20/stream1"
     assert failed.robot is not None and failed.robot.probe is not None
     assert failed.robot.probe.error == f"lerobot:mock at {shown}: no answer from {shown}"
 
@@ -2198,9 +2198,9 @@ def test_a_note_or_a_warning_that_quotes_the_address_shows_no_password(
     )
     report = doctor.collect("lerobot:mock", address=address, rest_pose=dict(REST))
     assert _probe_of(report).advisories[:3] == [
-        "the first connect to ws://roboglot:***@robot.local:9090 timed out, and connect ran again",
-        "the bridge named its camera [rtsp://cam:***@[fe80::2]].",
-        "and a relay at ws://relay:***@relay.local, which answered",
+        "the first connect to ws://***@robot.local:9090 timed out, and connect ran again",
+        "the bridge named its camera [rtsp://***@[fe80::2]].",
+        "and a relay at ws://***@relay.local, which answered",
     ]
     assert PASSWORD not in json.dumps(report.to_dict())
 

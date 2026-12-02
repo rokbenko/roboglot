@@ -46,6 +46,10 @@ TABLE_BAR = chr(9474)
 ELLIPSIS = chr(8230)
 """What Rich puts in place of the end of a cell too narrow for its text."""
 
+WORDY_REASON = "\x1b[2J\x1b[H" + "the servo bus timed out and nothing answers on it " * 200
+"""A reason far longer than any a robot gives, which begins by clearing the terminal and sending
+the cursor home: what a broken peer, or one that is not what it claims, can put in one answer."""
+
 
 def until(
     done: Callable[[], object],
@@ -86,6 +90,108 @@ async def until_async(
         if time.monotonic() > deadline:
             raise AssertionError(f"{what} within {within_s:g} s")
         await asyncio.sleep(every_s)
+
+
+LOOP_TURNS = 10
+"""How many times round `SteppedLoop.turns` lets the loop go after a test moves its clock: a timer
+that came due runs in the first turn and the task it cancels unwinds in the second, so the rest
+is margin, which costs no time."""
+
+
+class SteppedLoop(asyncio.SelectorEventLoop):
+    """An event loop whose clock is the test's: it reads `now`, which moves only when the test
+    moves it, so a deadline kept on the loop's clock, as `asyncio.timeout` keeps one, passes when
+    the test says and at no other moment, however fast or slow the machine is. A scenario runs on
+    one with `asyncio.Runner(loop_factory=SteppedLoop)`.
+
+    A timer due later on this clock is waited for in real time once nothing else is ready, so a
+    test drives the loop by letting it turn (`turns`), never by awaiting a timer."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.now = 0.0
+
+    def time(self) -> float:
+        return self.now
+
+    async def turns(self, count: int = LOOP_TURNS) -> None:
+        """Let the loop go `count` times round, with nothing waited for on any clock."""
+        for _ in range(count):
+            await asyncio.sleep(0)
+
+
+class UnreadWriter:
+    """A stream writer whose peer has stopped reading, as asyncio's is on a transport over its
+    high-water mark: each line written is kept, and `drain` never returns. `draining` is set
+    once a drain waits, so a test waits for that and not for a time. It is its own transport as
+    far as a link that gives it up reaches: `abort` drops what was queued and is noted."""
+
+    def __init__(self) -> None:
+        self.written: list[bytes] = []
+        self.draining = asyncio.Event()
+        self.aborted = False
+
+    @property
+    def transport(self) -> UnreadWriter:
+        return self
+
+    def abort(self) -> None:
+        self.aborted = True
+
+    def write(self, data: bytes) -> None:
+        self.written.append(data)
+
+    async def drain(self) -> None:
+        self.draining.set()
+        await asyncio.Event().wait()
+
+
+STUCK_BYTES = 16 * 2**20
+"""Bytes of zero twists `stuck_link` queues: far past what loopback's kernel buffers take for a
+peer that reads nothing, so asyncio keeps the rest and its writer stays paused."""
+
+STUCK_PIECE = 2**16
+"""How much each write of that fill carries. Windows takes one non-blocking send of any size
+whole, and only the sends after the first find the kernel full, so the fill goes a piece at a
+time, as a run's resends do."""
+
+
+def zero_twist_line() -> bytes:
+    """A zero twist, as the Microduck transport puts a `robot.move` on the wire."""
+    import json
+
+    from roboglot_microduck import upstream_api as up
+
+    message = {"jsonrpc": up.JSONRPC_VERSION, "method": up.ROBOT_MOVE.name}
+    message["params"] = {"vx": 0.0, "vy": 0.0, "vyaw": 0.0}
+    return (json.dumps(message, separators=(",", ":")) + "\n").encode()
+
+
+async def stuck_link() -> tuple[asyncio.StreamReader, asyncio.StreamWriter, socket.socket]:
+    """A stream pair over a loopback socketpair whose far end reads nothing, its writer filled
+    with zero twists past its high-water mark and paused there, so asyncio's own drain and close
+    wait on it as they do on a robot that stopped reading. The far end comes back too, to read
+    what reaches it later, and `let_go` ends both."""
+    from roboglot_microduck.transports.jsonrpc_unix import READER_LIMIT
+
+    near, far = socket.socketpair()
+    reader, writer = await asyncio.open_connection(sock=near, limit=READER_LIMIT)
+    line = zero_twist_line()
+    piece = line * (STUCK_PIECE // len(line))
+    for _ in range(STUCK_BYTES // len(piece)):
+        writer.write(piece)
+    _low, high = writer.transport.get_write_buffer_limits()
+    if writer.transport.get_write_buffer_size() <= high:
+        raise AssertionError("loopback took the whole fill, so the link is not stuck")
+    return reader, writer, far
+
+
+async def let_go(writer: asyncio.StreamWriter, far: socket.socket) -> None:
+    """End a `stuck_link`: its writer dropped, its far end closed, and the loop let turn."""
+    writer.transport.abort()
+    far.close()
+    for _ in range(LOOP_TURNS):
+        await asyncio.sleep(0)
 
 
 def unused_port() -> int:

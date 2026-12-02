@@ -112,6 +112,28 @@ def test_a_robot_met_that_goes_far_is_parted_from_then_not_met_again_at_once() -
     assert meets(p.due(10.0 + POLICY.remeet_s)) == [HIGH]
 
 
+def test_a_robot_being_met_or_met_over_the_lan_or_a_link_is_one_the_table_keeps() -> None:
+    """A robot met over the LAN holds no link, so nothing told the table of robots heard to
+    keep it, and a flood near could push it out and have the planner part from it. `engaged`
+    is what the table asks: true while a robot is being met, once it is met by either road,
+    and while it holds a link it dialled; false for one only waiting, and once it is parted."""
+    p = planner(MID)
+    p.on_proximity(ev("near", HIGH, 0.0))
+    assert not p.engaged(HIGH)
+    assert meets(p.due(0.0)) == [HIGH] and p.engaged(HIGH)
+    p.on_outcome(HIGH, Outcome("met", DID_B, "http://10.0.0.2", "lan"), 0.5)
+    assert p.engaged(HIGH)
+    p.on_proximity(ev("far", HIGH, 10.0))
+    p.due(10.0)
+    assert not p.engaged(HIGH)
+    p.on_link(LOW, opened=True, inbound=True, now=11.0)
+    assert p.engaged(LOW)
+    p.on_session(LOW, opened=True, route="http://10.0.0.1", did=DID_A, now=11.5)
+    p.on_link(LOW, opened=False, inbound=True, now=12.0)
+    assert p.engaged(LOW), "met over the LAN, with no link"
+    assert not p.engaged("f" * 16)
+
+
 def test_a_robot_whose_session_ends_as_it_goes_far_is_still_parted_from() -> None:
     """A lost link ends its session as it puts the robot far, and a bye can cross, and either
     could get in before `due`: a person is still told the robots parted."""

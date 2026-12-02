@@ -139,7 +139,12 @@ through that run's environment. It is never written to a file, never put on a co
 never shown in the **Same as** lines, and it is gone when the page stops.
 
 The effort, vision, a base URL for a local server, an extra request body and a price are under the
-LLM.
+LLM. The extra request body is kept with the rest of the setup and reaches each run as
+`ROBOGLOT_EXTRA_BODY`, which `roboglot run` and `roboglot drive` read when `--extra-body` is not
+given, because it is where a header such as `authorization` goes: it is never put on a run's
+command line, and the **Same as** lines name the variable in its place. One that is not one JSON
+object is refused on the page before the run starts, in the words `roboglot run` uses for
+`--extra-body`.
 
 **A VLA policy** flies the LeRobot arm instead, through a policy server: its address, whether the
 arm keeps moving while the next chunk is on its way, and whether to accept a policy learned on an

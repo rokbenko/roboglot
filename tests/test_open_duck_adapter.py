@@ -296,9 +296,9 @@ def test_a_port_out_of_range_is_refused_and_no_refusal_prints_a_password() -> No
             make("bridge", camera_url=url)
     with pytest.raises(AdapterError) as refused:
         make("bridge", camera_url="ftp://duck:s3cret@cam.local/x.jpg")
-    assert "s3cret" not in str(refused.value) and "duck:***@cam.local" in str(refused.value)
+    assert "s3cret" not in str(refused.value) and "//***@cam.local" in str(refused.value)
     said = hello_camera_refusal("http://duck:s3cret@cam.local/x.jpg", "127.0.0.1", "127.0.0.1")
-    assert said is not None and "s3cret" not in said and "duck:***@cam.local" in said
+    assert said is not None and "s3cret" not in said and "//***@cam.local" in said
 
 
 def test_the_bring_up_task_does_not_require_the_dangerous_flag() -> None:

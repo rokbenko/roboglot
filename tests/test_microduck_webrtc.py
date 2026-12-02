@@ -16,6 +16,7 @@ from __future__ import annotations
 import asyncio
 import json
 import math
+import threading
 import time
 from collections.abc import AsyncIterator, Callable
 from typing import Any
@@ -24,7 +25,7 @@ import pytest
 from PIL import Image
 
 from roboglot_microduck import upstream_api as up
-from roboglot_microduck.transports.jsonrpc_unix import JsonRpcUnixTransport
+from roboglot_microduck.transports.jsonrpc_unix import SAID_CHARS, JsonRpcUnixTransport
 from roboglot_microduck.webrtc import (
     INTRINSICS_SHOWN,
     NO_MOUNT,
@@ -34,6 +35,7 @@ from roboglot_microduck.webrtc import (
     signalling_url,
     upright_fov_deg,
 )
+from tests.support import WORDY_REASON
 
 OFFER = "v=0\r\no=- 0 0 IN IP4 127.0.0.1\r\n"
 #: The four angles `media.video`'s `rotate` can be, the degrees clockwise the camera is mounted
@@ -292,6 +294,85 @@ def test_every_quarter_turn_stands_a_frame_up_as_upstream_does(
         assert camera.latest() is not upright, "and a newer frame is turned anew"
 
 
+#: One second of the track at the rate `_turned` names, "up to thirty frames a second".
+BACKLOG = 30
+
+
+class _Decoded:
+    """A frame as it comes off the track, `av.VideoFrame` as far as the camera uses one: not a
+    picture until `to_image()` converts it, which notes which frame it was and on which thread.
+    Each is one solid shade, so the picture handed out says which frame it came from."""
+
+    def __init__(self, shade: int, conversions: list[tuple[int, int]]) -> None:
+        self.shade, self._conversions = shade, conversions
+
+    def to_image(self) -> Image.Image:
+        self._conversions.append((self.shade, threading.get_ident()))
+        return Image.new("RGB", (4, 2), (self.shade, 0, 0))
+
+
+class _QueuedTrack:
+    """A video track with frames waiting in its queue, as aiortc's remote track holds the ones
+    its decoder has finished, which ends once they run out. `Queue.get` does not suspend while
+    the queue holds a frame, so the camera reads a backlog in one go."""
+
+    kind = "video"
+
+    def __init__(self, frames: list[Any]) -> None:
+        self._queue: asyncio.Queue[Any] = asyncio.Queue()
+        for frame in [*frames, None]:
+            self._queue.put_nowait(frame)
+
+    async def recv(self) -> Any:
+        frame = await self._queue.get()
+        if frame is None:
+            raise ConnectionError("the track ended")
+        return frame
+
+
+async def test_a_frame_nobody_asked_for_is_never_converted_on_the_event_loop(
+    camera: WebRtcCamera,
+) -> None:
+    """Every frame off the track was converted to a picture as it was read, on the event loop,
+    though only the newest is ever handed out, and a backlog on the track was read and converted
+    in one burst while the heartbeat, the move feed and the abort waited: tens of milliseconds a
+    frame at 720p. Now a frame is kept as it came and only the newest is converted, once, when it
+    is asked for. The conversions are counted, not timed, so one made on the loop's thread while
+    nobody asked fails this on any machine."""
+    conversions: list[tuple[int, int]] = []
+    camera._took_video(_video(90))
+    await camera._drain(_QueuedTrack([_Decoded(shade, conversions) for shade in range(BACKLOG)]))
+    loop_thread = threading.get_ident()
+    assert camera.frames == BACKLOG
+    assert [c for c in conversions if c[1] == loop_thread] == [], "converted while nobody asked"
+
+    newest = camera.latest()
+    assert newest is not None and newest.size == (2, 4), "handed out upright, as before"
+    assert newest.getpixel((0, 0)) == (BACKLOG - 1, 0, 0), "and it is the newest frame"
+    assert camera.latest() is newest and camera.health()["size"] == [2, 4]
+    assert [shade for shade, _ in conversions] == [BACKLOG - 1], "the newest alone, converted once"
+
+
+def test_a_frame_that_will_not_convert_is_no_picture_and_says_why(camera: WebRtcCamera) -> None:
+    """A frame is converted when it is first read now, and a read of the camera must not raise:
+    `get_frame`, `doctor` and the state all read it. A frame that will not convert is no picture
+    and `why_no_frame` says why, and the next frame is a picture as ever."""
+
+    class Broken:
+        width, height = 4, 2
+
+        def to_image(self) -> Image.Image:
+            raise ValueError("no such pixel format")
+
+    camera._took_video(_video(90))
+    camera._took_frame(Broken())
+    assert camera.latest() is None and camera.health()["ok"] is False
+    said = camera.why_no_frame()
+    assert said is not None and "would not convert" in said and "no such pixel format" in said
+    camera._took_frame(_Decoded(7, []))
+    assert camera.latest() is not None and camera.why_no_frame() is None
+
+
 @pytest.mark.parametrize("rotate", [90, 270])
 def test_a_frame_the_pipeline_already_turned_is_handed_out_as_it_came(
     camera: WebRtcCamera, rotate: int
@@ -395,6 +476,18 @@ async def test_mediad_refusing_the_question_ends_the_wait_unless_it_said_already
     assert told.rotate == 90 and told.error is None
 
 
+def test_mediads_refusal_to_say_what_its_video_is_goes_on_escaped_and_cut() -> None:
+    """mediad's error answer to `media.video` went into the camera's error whole, and from there
+    into `camera_error` and every verb that quotes it, where mediad's HTTP error line and robotd's
+    words are held to one bound. It goes on as they do now, and an ordinary refusal reads as it
+    did (the test above)."""
+    camera = WebRtcCamera("webrtc://duck.local:8443")
+    camera._video_refused({"code": -32000, "message": WORDY_REASON})
+    said = camera.why_no_frame() or ""
+    assert "\x1b" not in said, said[:80]
+    assert len(said) <= len("mediad would not say what its video is: ") + SAID_CHARS
+
+
 @pytest.mark.parametrize("rotate", QUARTER_TURNS)
 def test_the_lens_of_an_upright_frame_is_mediads_own_turned_with_it(rotate: int) -> None:
     """The intrinsics are for the frame as mediad sends it, which nothing on the robot turns, so a
@@ -482,6 +575,14 @@ def test_why_no_frame_is_what_a_verb_that_got_none_says(camera: WebRtcCamera) ->
     assert transport.camera_error is not None and "s old" in transport.camera_error
     camera.error = "the robot ended the session"
     assert transport.camera_error == "the robot ended the session"
+
+
+def test_why_no_frame_quotes_no_password_from_the_cameras_address() -> None:
+    """A camera reached with a password in its `webrtc://` address had it quoted in full by the
+    line a verb that got no frame repeats. It is quoted as the run's record has it."""
+    camera = WebRtcCamera("webrtc://rok:s3cret-cam@duck.local:8443")
+    said = camera.why_no_frame() or ""
+    assert "s3cret-cam" not in said and "webrtc://***@duck.local:8443" in said, said
 
 
 def test_health_says_what_is_wrong_before_a_frame_arrives(camera: WebRtcCamera) -> None:

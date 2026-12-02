@@ -475,6 +475,18 @@ def test_a_key_typed_in_the_page_never_reaches_the_same_as_line() -> None:
     ), "never written to the saved setup"
 
 
+def test_an_extra_body_typed_in_the_page_never_reaches_the_same_as_line() -> None:
+    """The extra body holds whatever header a vendor asked for, and the "same as" lines showed it
+    as typed. They name the variable a run is handed it through instead, and show none of it."""
+    at = _screen("setup")
+    body = next(t for t in at.text_input if t.label.startswith("--extra-body"))
+    body.input('{"authorization": "Bearer sk-in-the-page-body"}').run()
+    lines = " ".join(c.value for c in at.code)
+    assert "roboglot run" in lines and "--extra-body" not in lines, lines
+    assert "sk-in-the-page-body" not in lines
+    assert any("ROBOGLOT_EXTRA_BODY" in c.value for c in at.caption), "the variable is named"
+
+
 def test_the_robots_screen_shows_a_robots_type_and_asks_for_one(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

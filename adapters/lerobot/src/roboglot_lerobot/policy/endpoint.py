@@ -123,6 +123,16 @@ class EndpointError(ValueError):
         self.status = status
 
 
+DOTENV_STORE_REFUSAL = (
+    f"{REGISTRY_ENV} comes from a .env file here, and an endpoint's record is read only "
+    "from a registry this shell or --registry-dir names, since a project's .env could "
+    "otherwise choose which endpoint drives the arm: export it in the shell, or pass "
+    "--registry-dir"
+)
+"""What `reach` and every endpoint command say of a registry a `.env` chose, before any record
+is read or written there (`registry.named_by_dotenv`)."""
+
+
 class EndpointFailed(EndpointError):
     """An endpoint that reached `failed` or `updateFailed` while `up` waited for it."""
 
@@ -693,6 +703,10 @@ class EndpointStore:
 
     def __init__(self, base_dir: str | Path | None = None) -> None:
         self.path = registry_dir(base_dir) / STORE_FILE
+        self.named_by_dotenv = named_by_dotenv(base_dir)
+        """Whether a `.env` chose the registry, in which case no record is read from it or
+        written into it: `up` there would keep a new endpoint's token in the project's folder,
+        and every other command would act on records the project wrote."""
 
     def read(self) -> dict[str, EndpointRecord]:
         """Every record, each checked, or an `EndpointError` naming the first that is not what
@@ -703,6 +717,8 @@ class EndpointStore:
         """The records as the file holds them, unchecked but for the file being one: what
         `save` and `forget` rewrite, so one bad record never stops another being kept or
         forgotten, and `delete` can still forget the bad one."""
+        if self.named_by_dotenv:
+            raise EndpointError(DOTENV_STORE_REFUSAL)
         if not self.path.exists():
             return {}
         try:
@@ -789,6 +805,8 @@ class EndpointStore:
         return name in self._load()
 
     def _write(self, section: Mapping[str, Any]) -> None:
+        if self.named_by_dotenv:
+            raise EndpointError(DOTENV_STORE_REFUSAL)
         payload = {"version": STORE_VERSION, "endpoints": {k: section[k] for k in sorted(section)}}
         try:
             write_json(self.path, payload, private=True)
@@ -1471,12 +1489,7 @@ def reach(
     ):
         return None  # no record holds an address that is not an endpoint's
     if named_by_dotenv(registry_dir):
-        raise EndpointError(
-            f"{REGISTRY_ENV} comes from a .env file here, and an endpoint's record is read only "
-            "from a registry this shell or --registry-dir names, since a project's .env could "
-            "otherwise choose which endpoint drives the arm: export it in the shell, or pass "
-            "--registry-dir"
-        )
+        raise EndpointError(DOTENV_STORE_REFUSAL)
     store = EndpointStore(registry_dir)
     if match is not None:
         name = match.group(1)

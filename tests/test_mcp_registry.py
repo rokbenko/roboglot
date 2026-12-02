@@ -143,6 +143,23 @@ def test_a_served_task_files_own_robot_needs_a_yes_nobody_over_mcp_can_give(
         assert adapter.transport.address == "tcp://open-duck.local:9871", "built, not connected"
 
 
+def test_a_task_files_robot_is_shown_with_no_credential_in_its_address() -> None:
+    """The question and both refusals name where the robot connects, and all of them are kept in
+    the run's `terminal.txt`, so an address typed with a password in it is shown there as the
+    record shows one."""
+    from roboglot.adapters.factory import parse_robot_spec
+    from roboglot.registry import files_robot, files_robots_question, files_robots_refused
+
+    spec = parse_robot_spec("open_duck:bridge")
+    robots = [files_robot(spec, "tcp://rok:s3cret@duck.local:9871")]
+    assert files_robots_question(robots) == (
+        "Connect open_duck:bridge at tcp://***@duck.local:9871?"
+    )
+    for asked in (True, False):
+        line, hint = files_robots_refused("lookout", robots, asked=asked)
+        assert "tcp://***@duck.local:9871" in line and "s3cret" not in line + hint, line
+
+
 def test_serve_mcp_hands_its_yes_to_the_task_files_own_robot(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

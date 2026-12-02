@@ -319,6 +319,47 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   ids that are still served still work by name, and the OpenRouter default stays `openai/gpt-6-sol`.
   What changes for you: a robot or a `ROBOGLOT_LLM` that names only a vendor now gets the newer LLM,
   at its rate.
+- **The line about a `.env` that chose where your key goes names more of the credentials that
+  follow the address.** It was said only for the keys the line already named, exported in your
+  shell. It is now said, in the same words, for `ANTHROPIC_AUTH_TOKEN` and
+  `ANTHROPIC_CUSTOM_HEADERS` beside an `ANTHROPIC_BASE_URL` from a `.env`, for a line of
+  `OPENAI_CUSTOM_HEADERS` whose name holds `auth`, `token`, `key`, `cookie` or `secret` beside an
+  `OPENAI_BASE_URL` from one, and for a key typed as `--api-key` or `--host-token`, named as
+  `--api-key from your command line`. Neither line is said where the address the key goes to was
+  typed too, with `--base-url`, or `--host` for a board, since the key goes there.
+- **A proxy, a trust store or a TLS key log a project's `.env` names is said on stderr.** Each of
+  these that came from the `.env` of the folder a command runs in now gets a line naming the
+  variable, its value with no credential, the `.env` it came from and what follows: a proxy for
+  a scheme Roboglot's clients take one for, `http`, `https`, `all`, `ws`, `wss` or `socks`, in
+  any case, where it is the proxy in effect and `NO_PROXY` is not `*`, which sends every request
+  around it, as in `HTTPS_PROXY comes from /home/me/project/.env and is http://10.0.0.9:3128, so
+  a request this command sends through a proxy, its key and the robot's frames with it, goes
+  through 10.0.0.9`, naming the host the client reaches, read from the address itself, even where
+  the value shown hides it; `SSL_CERT_FILE` and `SSL_CERT_DIR`, whose line says a certificate
+  there is trusted for every https request the command sends;
+  `REQUESTS_CA_BUNDLE` and `CURL_CA_BUNDLE`, whose line says `requests`, which reads them, trusts
+  a certificate there; and `SSLKEYLOGFILE`, whose line says the key of every TLS connection the
+  command makes is written to that file. The command runs as it did, and exporting the variable
+  in your shell ends the line.
+- **The Hub's address and cache, and an arm's calibration folder, from a project's `.env` are
+  said on stderr.** `HF_ENDPOINT`, and `HF_HUB_CACHE`, `HUGGINGFACE_HUB_CACHE`, `HF_HOME` and
+  `XDG_CACHE_HOME` where your shell sets none of the ones that outrank them, even to nothing,
+  each get a line before anything is fetched, naming the variable, its value without a password
+  and the `.env`, and saying that `roboglot policy serve` fetches the checkpoint from that
+  address's host, with your Hugging Face token wherever it is kept, or serves one already in that
+  cache without asking the Hub. `HF_LEROBOT_CALIBRATION` and `HF_LEROBOT_HOME` get a line saying
+  a LeRobot arm's calibration is read from that folder, and the lines for `HF_HOME` and
+  `XDG_CACHE_HOME` say so too where LeRobot's own two are unset. huggingface_hub and LeRobot read
+  each of these folders as set even when it is empty, so one the `.env` sets to nothing gets its
+  line too, saying the folder is the project's own, where the command runs. The line for an
+  exported `HF_TOKEN` was the only one before.
+- **A `ROBOGLOT_MEMORY_DIR` from a project's `.env` is said on stderr.** It decides which file a
+  run reads into its prompt as what the robot remembers, and where the robot's notes go. A line
+  now names it and its `.env`, unless the command line chose the memory with `--memory-dir` or
+  `--no-memory`.
+- **A `ROBOGLOT_LEROBOT_MAX_STEP_DEG` from a project's `.env` is said on stderr.** The line names
+  its value and the `.env`, and says a LeRobot arm moves each joint up to that many degrees in
+  one action. The value is used as before.
 - **The `kev` and `openjev` install lines get Kev 1.0 and OpenJev 0.7.0.** Kev's clones its
   `kev-1.0` tag rather than `main` and asks for `jaredpalmer/kev-4b@v1.0`, the weights Kev 1.0 fixed
   behind a `v1.0` tag on 2026-10-01, and drops `KEV_DTYPE=bf16`, the server's own default on a GPU;
@@ -853,6 +894,36 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   made while another waited on a slow detector, a board's for one, handed the first its own
   picture under the first's summary and detections, or left the first words with no picture.
   Each call returns what its own `observe` captured.
+- **A Microduck's WebRTC camera converts only the frame it hands out.** Every frame off a
+  `webrtc://` track was converted to a picture as it arrived, on the event loop that the heartbeat,
+  the twists and the stop share, though only the newest is ever handed out, and a backlog on the
+  track was converted in one burst, tens of milliseconds a frame at 720p, while a walking duck's
+  resends waited. A frame is kept as it came now, and only the newest is converted, once, when it
+  is first asked for. The picture handed out, its turn and its age are as they were.
+- **A Microduck, a Huebot and an Open Duck decode a `--camera-url` frame in a worker thread.**
+  The frame was fetched in a worker and then decoded on the event loop, so a large JPEG held the
+  heartbeat, the twists and the stop for as long as the decode took, hundreds of milliseconds for
+  a 4K one. Each frame is decoded in the worker call that fetched it now, and the frame, its time
+  and every refusal are as they were.
+- **A Microduck's or a Huebot's stop and heartbeat end in their time on a link that stops
+  reading.** A request waited for its line to be taken by the socket before its
+  `request_timeout_s` began, and a twist or a held gaze had no limit at all, so a robotd, or an
+  ssh forward to it, that kept the connection open and stopped reading held a stop that never
+  came back, a heartbeat that never failed and a twist that waited for good. The write, the wait
+  for the socket and the answer share the one deadline now, a twist that the socket has not
+  taken within it is refused and a held gaze ends there, and a question to `mapd` ends by its own
+  deadline in the same way. A line the socket has not taken by its deadline is never sent: the
+  link is dropped with what was queued on it, so a twist, a pose or a skill refused that way
+  cannot reach the robot once it reads again, and every call after fails at once, saying why. A
+  close waits as long as a line may and drops the link past that, where a teardown on such a link
+  waited for good. A link that reads works as before.
+- **A Microduck or a Huebot hands out no frame from before a close or a reconnect.** The
+  transport kept its newest frame and when it came across a close, so a fetch that failed after
+  it, with the transport closed or connected again, handed out the picture from the earlier
+  connection as the current view for as long as it was young enough, and a frame a read fetched
+  while the transport was closed passed for the next connection's first, so a camera down by then
+  read as working. A close forgets the frame, its time and the last fetch's failure now, and a
+  connect starts the camera afresh, so only a frame fetched on the new connection is handed out.
 - **`robot_observe` encodes its pictures in a worker thread.** Each camera's PNG was encoded on the
   event loop that every robot's heartbeat and every verb still sending share, so a body walking
   beside the call missed its resends for as long as the encodes took. They are encoded in a worker
@@ -1002,6 +1073,46 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   status shows when it has ended` and let go at once, and the journal says `a goal: <text>, its
   terminal asked to quit at once and is let go; the run is still ending, and the service stays
   up` before that line.
+- **A Bluetooth radio that came up in part is tried again.** A scanner whose start failed once,
+  or a GATT service or an advert BlueZ refused once, stayed down for the life of the onboard
+  service: with scanning down the radio heard nobody, so no robot was near or met over it again,
+  and only `status` said `degraded`. The watchdog now tries each part that failed again, on the
+  waits it tries a radio that is down with, 15 seconds at first and a minute after a while, and
+  leaves the parts that run alone. The journal says when one comes back, as in `radio bluez:
+  scanning came back, tried again after:` and what had failed, and a radio with every part back
+  reads `ready`. An adapter that BlueZ says was powered off or went away while a part is tried
+  again stays as BlueZ said, and the watchdog brings the radio up whole on its next try.
+- **A dial that could not pause the scanner no longer leaves the radio deaf.** Dialling a robot
+  pauses Bluetooth scanning for the connect. A pause that failed, or a dial cancelled while it
+  paused, left the count of dials under way one too high, so scanning never started again and
+  no later dial paused it, and a scanner that would not start again after a dial left the radio
+  reading `ready`, so nothing tried it again. The count now comes down whatever happens. Once
+  no dial is under way the scanner runs again, or the radio reads `degraded` and says why, as
+  in `scanning would not start again after a dial:` and the error, or `scanning was not
+  started again: the dial was cancelled`, and the watchdog starts it on its next try. A
+  scanner already running then, as one is after bluetoothd restarted during a dial, is left
+  running, and the radio reads `ready`.
+- **A bluetoothd that stops answering no longer holds the radio for good.** No call to BlueZ had
+  a deadline, so a bluetoothd that was running and had stopped answering held a bring-up, and
+  every one after it, for ever, and a bring-up that failed with anything but an error BlueZ
+  answered ended the watchdog, or the restart after bluetoothd came back, and the status did not
+  say why. A bring-up now ends after 60 seconds, and the radio reads `off`, `BlueZ did not
+  answer within 60 s`, with the hint `sudo systemctl restart bluetooth`; any other failure reads
+  `the radio could not come up:` and what was raised, in the status and the journal; and the
+  watchdog goes on trying. Where BlueZ said meanwhile that the adapter or bluetoothd went, a
+  try cut short leaves that standing, and the watchdog brings the radio up whole. The radio's stop cancels a restart still under way, so it takes the
+  radio down within the time the service's close gives it.
+- **A robot heard often finds room in a full table of robots heard.** A radio loud enough to
+  read as near could fill the table, which holds 256, with made-up beacon ids, and a robot
+  heard after that was not tracked at all until they went. A loud robot new to a full table
+  now takes the place of the one heard least often over the last 3 seconds, which goes far,
+  and the journal says `forgotten: heard` how many times `in 3 s, the least of a full table`.
+  A robot just come has the time coming near takes before it can be pushed out; a robot
+  pushed out and heard again takes no place from one heard more often than itself; a robot new
+  to the table never takes the place of one heard more often than every other in it; a quiet
+  robot never pushes out one near; and a robot a link holds, or one being met or already met,
+  over the LAN as well as over a link, never makes way, so a flood does not part the service
+  from a robot it met. A table that is not full is as before.
 - **A head sweep the body refused no longer reads as one that found nothing.** `search_scan` on a
   body that only looks threw each look's answer away, so a body that refused every look was
   reported as having swept its range without the target, as in `ball not found in a gaze sweep of
@@ -1058,6 +1169,14 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   field empty it borrowed the Microduck's, so an adapter of your own with no blurb had its arm or
   its rover told it is `a small biped duck robot (25 cm, 800 g)`. It is told it is `a robot` now.
   Every body Roboglot ships has a blurb of its own, so none of them was affected.
+- **A robot or an owner whose name holds an emoji can be pinned.** `roboglot onboard pin` wrote
+  the name a robot's passport gives, or with `--owner` its owner's label, with JSON's escapes,
+  which write a character past the Basic Multilingual Plane, an emoji among them, as two UTF-16
+  halves; YAML reads each half alone, so `robot.yaml` refused its own pin and the command failed
+  with `Input should be a valid string, unable to parse raw data as a unicode string`. A name
+  is written so that it reads back as the same name now: each character a person sees as itself,
+  an emoji included, and, as before, each control character, each one that does not show and
+  each one that ends a line as an escape. A name in plain ASCII is written as it was.
 - **A ToddlerBot daemon moves nothing nobody is driving.** Its deadman was armed when it started,
   so with nobody connected it slewed the robot from wherever it stood to the home pose half a
   second in. A stop armed it too, the one Roboglot's client sends as it disconnects included, so a
@@ -1646,6 +1765,62 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   a joiner or a skin tone that belongs to it. `terminal.txt` leaves out every character the
   screen writes out, the one-character CSI and the bidi overrides among them, which it kept,
   and a lone surrogate, which a strict UTF-8 stdout refused, ending the print, is written out too.
+- **The onboard service runs in the folder the wizard names, and no name adds a line to its
+  unit.** `roboglot onboard` wrote the robot's folder, the path to `roboglot` and the user into the
+  systemd unit it installs with sudo as they were, and systemd splits `Environment=`,
+  `ReadWritePaths=` and `ExecStart=` at a space, takes quotes and backslashes away, expands a `%`
+  in every line and reads `EnvironmentFile=` as a pattern: a folder with a space had the service
+  run with another folder, or fail to start, while the wizard said it was installed, and a
+  newline in the folder, the path or the user began a directive of its own, one that runs a
+  command as root among them. Each is written in systemd's own quoting now, every `%` doubled and
+  the pattern's characters escaped, so the service runs where the wizard says. A `roboglot` found
+  through a relative entry in `PATH` went into the unit relative, which systemd refuses or looks
+  up in folders of its own, and goes in absolute now, from the folder the wizard runs in. A
+  folder, a user or a path holding a control character, a noncharacter or bytes that are not
+  UTF-8 is refused, naming which one. So is a path to `roboglot` holding a quote or a backslash,
+  which systemd runs no program from however it is quoted; a user name `User=` would read as
+  another account or, empty, as root, or that systemd refuses for a user (one holding a `:` or a
+  `/`, `.`, `..`, or a minus sign and digits); and a folder with `..` parts, which systemd
+  refuses in a unit, with the words to give it without them. Each is refused before any sudo
+  line runs, the address privacy's included, where the privacy's lines used to run first. A
+  unit with none of these is written as it was, byte for byte.
+- **The onboard service runs as the account that ran the wizard, and never as root for want of
+  a name.** The unit's `User=` came from `USER` or `LOGNAME`, just after the wizard had refused
+  to run as root, and fell back to `root`: with neither variable set, in a container or under
+  `env -i`, the wizard enabled the networked service as root, and a stale `USER` named another
+  account. It is the account whose effective uid runs the wizard now, as the system's account
+  database names it, whatever the variables say, and never one systemd would find as another
+  uid: it takes `root` and `nobody` without the database, reads a name of digits alone as a uid,
+  and finds any other name in the database, so a name that leads to another uid than the
+  wizard's, root's among them, is refused. With no account for that uid, or one of those names,
+  the wizard says why before any sudo line runs, and installs nothing. A person whose `USER`
+  names them gets the unit they got before.
+- **The onboard control token is written for its owner alone, whatever lies beside its file.**
+  The service wrote `control.json`, with the token that steers it, through the one temporary
+  name `control.json.tmp`, opened without an exclusive create and following a link: a file
+  someone left at that name kept its own mode and owner and was renamed into place holding the
+  token, and a link there sent the token wherever it pointed. That file, and every other one the
+  service and the wizard write for the robot's user alone (`status.json`, `robot.yaml`, `board`
+  and the trimmed `met.jsonl`), now goes through a temporary file of its own, made new and
+  readable by its owner alone before a byte is in it, never through a link, and renamed into
+  place, as a key is. Whatever lies at the old name is left as it is.
+- **Signing writes the passport to `passport.jws` alone, whatever lies beside it.**
+  `roboglot onboard` and `roboglot onboard sign` wrote the passport through the one temporary
+  name `passport.jws.tmp` and followed it when it was a link: a file someone left at that name
+  was taken over and renamed into place, and a link there had the robot's own user write the
+  passport over whatever file it pointed at. The passport goes through a temporary file of its
+  own now, made new and never through a link, and is renamed into place in one step; whatever
+  lies at the old name is left as it is. It takes the mode a new file takes in its folder, as
+  before, since other robots and people are meant to read it.
+- **`roboglot onboard forget` takes out the pin it names, and says so when it cannot.** A pin's
+  line in `robot.yaml` was found by the last `id:` on it, and a robot's name is its own text: a
+  robot named `id: ` and another key's did was pinned under its own key, could not be forgotten,
+  and forgetting that other key took its pin out too. A robot named with another's did made
+  `forget` and that did name two pins and refuse. `forget` also said `forgot` whatever came back,
+  so a pin written over several lines stayed trusted under that word. A pin's `id` is read as
+  YAML reads its line now, a did names its own pin whatever another robot is named, and `forget`
+  says it could not, and exits 1, when the pin is not on one line as `roboglot onboard pin`
+  writes it.
 - **The Open Duck installer's `TOKEN_FILE` reaches the bridge, and the installer changes no
   directory it did not make.** `TOKEN_FILE=... bash install.sh` wrote the token where it said
   and never told the unit, so the bridge read its default path, found no file and admitted any
@@ -1679,14 +1854,67 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   `api.github.com` itself now, and never on to where a redirect leads. Neither script ever
   fetched such an address: each builds every URL it asks from its own constants and GitHub's
   answers.
+- **A credential in `--extra-body` is hidden wherever the command is written down.** The command
+  at the top of `terminal.txt`, in `run_start` and in `summary.json`, a pilot team's summary among
+  them, carried `--extra-body` exactly as typed, so an `authorization` header in it was there in
+  full while the same record's `extra_body` showed it as `***`. The command line now has the same
+  keys replaced that `extra_body` has, in both spellings, `--extra-body '{...}'` and
+  `--extra-body={...}`, and a value that is not one JSON object replaced whole. A body with no
+  such key reads as it was typed. The refusal of a value that is not JSON no longer quotes its
+  first 60 characters: it says what is wrong, at which column, and how many characters arrived.
+- **The page hands an extra body to its runs through their environment, never their command
+  line.** An extra request body chosen on the page went onto the command line of the run it
+  started, which every user of a Linux machine can read for as long as the run lasts, onto the
+  command the page keeps for the job and onto the **Same as** lines. A goal or a chat started
+  from the page now gets it as `ROBOGLOT_EXTRA_BODY`, which `roboglot run` and `roboglot drive`
+  read when `--extra-body` is not given, and the **Same as** lines name that variable in its
+  place. One that is not one JSON object is refused on the page before the run starts, in the
+  words `roboglot run` uses for `--extra-body`, whichever pilot the run has.
+- **An address in the run's record, in doctor and in the refusals and lines named here shows no
+  credential.** The record and doctor kept an address's user name, which is often a token, and
+  wrote down whole a URL flag typed without its scheme, as in `--address rok:pw@duck.local:9870`,
+  one the parser cannot read, such as one with a stray `[`, and one whose password holds an
+  unencoded `#`, `?` or `/`, as an IP camera's often does, where the parser then reads a port that
+  is not a number. The
+  refusals about OpenRouter's LLM list quoted the whole authority of `--base-url` and the error
+  beside it, and a list that came back as something else quoted the whole address, a `?token=`
+  included. The arm's refusal of a `--camera-url` it cannot use, rosarm's refusal of an address
+  that is not `ws://` or `wss://`, every message the passport reader gives about a url, and the
+  Microduck's and the Open Duck's refusals of an address, the connect that failed and the lines
+  about the map, the camera and its frames quoted the address as typed. Each now shows it with
+  its userinfo, user name and password, and the value of any query parameter named like a
+  credential replaced with `***`, as in `https://***@gateway.example/v1`. The userinfo is the one
+  the parser reads, as the clients read the address, and everything up to the last `@` where
+  another follows it, since a password like `P@ss#1` ends early to the parser. One the parser
+  cannot read, because the
+  parse raises, finds no host or finds a port that is not a number from 0 to 65535, loses
+  everything from the start of its authority to the last `@` with a `:` before it, or one before
+  the authority's first `/`, `?` or `#`. `roboglot passport check` refuses a url with a userinfo
+  before it reads one, and no passport refusal quotes the parser's words about a port. OpenRouter's
+  leave out the error's own words where those could repeat a piece of the address, name the host
+  the parser reads in it, and quote no address Roboglot cannot read that holds a `@` or a `?`. An
+  address with no credential in it reads exactly as it was typed, a `:` or an `@` in its path or
+  its query and an IPv6 host among them.
+- **A registry a project's `.env` names is refused by every command that reads one.** A
+  `ROBOGLOT_REGISTRY_DIR` set by the `.env` of the folder a command ran in chose `robots.json` and
+  `teams.json` for `run`, `drive`, `serve-mcp`, `doctor`, the `robot` and `team` commands and the
+  runs the page starts, with nothing said, so `--robot arm-01` meant the project's entry: its
+  address was sent the robot token your shell exported, and an arm was driven toward its rest
+  pose as it connected. `roboglot policy endpoint up` kept a new endpoint's record, its token with
+  it, in such a registry, and `list`, `pause` and `delete` read the records there. Each now
+  refuses that registry before anything in it is read or written, as `--policy-url hf:NAME`
+  already did, with exit code 1 and `ROBOGLOT_REGISTRY_DIR comes from a .env file here, and
+  robots and teams are read only from a registry this shell or --registry-dir names`, followed by
+  why and `export it in the shell, or pass --registry-dir`. A registry your shell or
+  `--registry-dir` names, or none, reads as before.
 - **`roboglot doctor --robot` prints no password or token from the robot's address or a camera
   URL.** The progress line, the probe table's title, each camera's url row, the error a failed
   read gives and `--json` carried `--address` and every `--camera-url`, typed or registered,
   exactly as given, though doctor already replaced the credentials in `ROBOGLOT_BASE_URL`
   because its output is what people paste into issues. Every URL the probe shows or writes now
-  keeps its scheme, host, port, path and username and has its password and any query parameter
-  named like a credential replaced with `***`, as the run's record has them. An address with no
-  credentials in it reads as before.
+  keeps its scheme, host, port and path and has its user name, its password and any query
+  parameter named like a credential replaced with `***`, as the run's record has them. An address
+  with no credentials in it reads as before.
 - **A robot name that would share another robot's memory and places is refused.** Those files
   are named with each run of hyphens folded into one and the hyphens at the ends taken off, and a
   name may hold both, so `arm-01`, `arm--01` and `arm-01-` registered as three robots that read
@@ -1713,6 +1941,17 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   younger one, which can be a live writer's; and a file the filesystem leaves readable by others
   is written, with a warning on stderr naming it. A write that meets no other writer gives the
   same file as before.
+- **What a Microduck's robotd, a Huebot's shim or `mapd` says goes on escaped and cut.** A health
+  reason, an error's message, a refused intent's reason, the policy the state names, the skills a
+  Huebot's shim listed as a refusal quotes them, the build a version warning quotes, the release
+  and revision every state and `doctor`'s row for the robot show, the first line of a camera's
+  error page, mediad's among them, mediad's refusal to say what its video is, and why `mapd` is
+  not mapping went on whole or raw into the heartbeat's failure, every refusal, the state,
+  `camera_error`, the map warning and the checklist's screen, so one answer could fill the record
+  and the LLM's next prompt, and carry a sequence that clears a terminal. Each is cut to 200
+  characters now, with every character that cannot be printed written as its escape, and never
+  cut inside one, and a word `mapd` uses for being lost that Roboglot has not read is quoted as
+  far as a policy label is. An ordinary reason reads as it did.
 - **An Open Duck bridge whose named token file is missing, or whose token file is empty, refuses
   to start.** A named file that was missing was no token, silently, and an empty one was no token
   with a warning, so either started a bridge that admitted any client. Both refuse to start now,

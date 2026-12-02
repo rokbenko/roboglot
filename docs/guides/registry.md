@@ -521,6 +521,23 @@ microduck:mock` is a spec, and a bare word that is neither says so in one line.
 | Files | `robots.json`, and `teams.json` for [teams](team.md) |
 | Format | one JSON object, the name of each robot as its key |
 
+A `ROBOGLOT_REGISTRY_DIR` that came from a project's `.env`, rather than your shell, is refused
+by every command that reads the registry, `run`, `drive`, `serve-mcp`, `doctor`, `robot`, `team`
+and `policy endpoint` among them, and by the runs the page starts, before anything in it is read
+or written: a registered name decides the address your shell's robot token is sent to and the
+pose an arm folds to as it connects, and a project cloned from somebody else brings its `.env`
+along. The command says, and exits 1:
+
+```
+✗ error: ROBOGLOT_REGISTRY_DIR comes from a .env file here, and robots and teams are read only from
+         a registry this shell or --registry-dir names, since a project's .env could otherwise
+         choose which address a robot's name reaches, with your shell's token, and which pose an
+         arm folds to: export it in the shell, or pass --registry-dir
+```
+
+Exporting the variable in your shell, or passing `--registry-dir`, chooses that registry on
+purpose, and it is read as before.
+
 `robots.json` holds tokens, so on Linux and macOS it is readable by its owner alone (mode 0600)
 from the moment the file exists. On a filesystem that will not keep that mode, such as vfat or
 exfat with its default mask, or some network mounts, the file is written all the same, and the
