@@ -136,7 +136,7 @@ def _start(task: dict[str, Any]) -> None:
 
 
 def _watch(job: Any) -> None:
-    @st.fragment(run_every=0.5 if job.running else None)
+    @st.fragment(run_every=0.5 if job.going else None)
     def live() -> None:
         view = job.snapshot()
         widgets.status(view)
@@ -151,8 +151,9 @@ def _watch(job: Any) -> None:
         if run_dir is not None:
             st.caption(f"Run folder: {run_dir}")
         widgets.terminal(view)
-        # once the run ends, the whole screen is drawn again, so the form comes back above it
-        if view["running"]:
+        # once the run has ended, and what it said last has been read, the whole screen is drawn
+        # again, so the form comes back above it
+        if view["going"]:
             st.session_state["_goal_live"] = job.id
         elif st.session_state.pop("_goal_live", None) == job.id:
             st.rerun()

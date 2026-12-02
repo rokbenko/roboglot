@@ -434,10 +434,10 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   below Python, sends no end line, and the page went on showing its last status and its question,
   whose Yes and No then sent nothing, while the Chat screen said "working it out" under its last
   line. Nothing said the robot may not have been stopped or folded: the page said so only of a run
-  it had killed itself. Its status and its questions are cleared now, and the Goal and Chat
-  screens say `the run's process ended with exit code 1 before the run ended in order: the robot
-  may not have been stopped or folded`, with the exit code it ended with. A run that ends in order
-  is shown as before.
+  it had killed itself. Its status and its questions are cleared now, a process it started still
+  holding its output or not, and the Goal and Chat screens say `the run's process ended with exit
+  code 1 before the run ended in order: the robot may not have been stopped or folded`, with the
+  exit code it ended with. A run that ends in order is shown as before.
 - **A check started from the Robots screen is shown there, and no check holds its robot for
   ever.** **Check it** on the Robots screen started a check and drew nothing more of it, and only
   Setup ended a check that took too long, in the tab that started it and while Setup was open. A
@@ -454,14 +454,24 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   onto the port the goal drives, where a LeRobot arm's connect takes torque off every motor for a
   moment. A check opens what a run would now, an address or cameras set on Setup included, and is
   held as that body, so a check of a robot a run holds is refused as busy.
-- **The page holds one body as one robot however it is named.** The page runs one goal, chat or
-  check at a time on a robot, and told one robot from another by its spec and its address as
-  typed. A robot registered with no address, which a run connects at its backend's default, and
-  the same body with that default typed were two robots to it, as was one host written
-  `localhost` and `127.0.0.1`, in capitals or with a trailing slash, so a second goal or chat
-  started on a body a run already drove, with a pilot of its own. The page fills in the backend's
-  default address and writes a host one way now, so that second run is refused as busy. Two robots
-  at two addresses are still two.
+- **The page holds one body as one robot however its address is written.** The page runs one
+  goal, chat or check at a time on a robot, and told one robot from another by its spec and its
+  address as typed. A robot registered with no address, which a run connects at its backend's
+  default, and the same body with that default typed were two robots to it. So were an XLeRobot at
+  `192.168.1.42` and at `tcp://192.168.1.42:5555?variant=omni3`, a MOSS rover at its default and at
+  Setup's own example, one host written `localhost` and `127.0.0.1`, and an arm's port as `COM5`
+  and as `\\.\COM5`, or by its `/dev/serial/by-id` link. A second goal or chat then started on a
+  body a run already drove, with a pilot of its own. The page reads an address as the robot's
+  adapter reads it now, its default scheme and port filled in and its options left out, so that
+  second run is refused as busy. Two robots at two addresses are still two, and so are two behind
+  one rosbridge server with a `cmd_vel` or an `action` of their own.
+- **A long chat line no longer holds back the page's Stop.** The page wrote to a run from the tab
+  that sent it, and a write waits while the run is not reading: a chat still starting reads nothing
+  yet, and a pipe on Windows holds 4096 bytes, less than the longest line the Chat screen takes.
+  Such a line held its tab, and a Stop pressed in any tab then braked that chat first and waited
+  behind the line, so a goal started after it on another robot was sent no Stop until the chat had
+  started, and never where it hung. What the page sends a run is written by a thread of that run's
+  own now, and a Stop reaches each of them without waiting for another.
 - **The page's Stop acts at once while a screen waits on a command.** The screens ran their own
   commands to the end on the tab's one script thread: the Policies screen's endpoint list, pause
   and delete, and a policy server's check and its Stop it, the Robots screen's register, remove
@@ -483,8 +493,9 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   may have open, and no run would start: the screen showed a traceback in place of a refusal. An
   ended one's pipes are closed now, the page keeps the newest ten ended of each kind and lets the
   older ones go, whose run directories keep every record, and a run that cannot start is refused
-  in words, as a run on a busy robot is. Two tabs drawing one run at the same moment could show
-  some of its steps twice, and each tab draws its own now.
+  in words, as a run on a busy robot is. A run the page had no thread left to read by went on with
+  no Stop that reached it, and it is ended now. Two tabs drawing one run at the same moment could
+  show some of its steps twice, and each step is shown once now.
 - **`roboglot ui` reads its options under Typer 0.29 as it does under 0.28.** Roboglot asks for
   `typer>=0.12` with no cap, so a fresh install took Typer 0.29 while the lock held 0.28.0, and
   Typer 0.29 parses on an engine of its own: an option carries its annotation there, and no Click

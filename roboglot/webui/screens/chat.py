@@ -31,7 +31,7 @@ def screen() -> None:
     st.title("Chat")
     job = _current()
     widgets.others("chat", job)  # every other chat going, so no question is on no screen
-    if job is None or not job.running:
+    if job is None or not job.going:
         if job is not None:
             view = job.snapshot()
             _conversation(job, gone=view["end"] is None)
@@ -138,7 +138,7 @@ def _watch(job: Any) -> None:
         widgets.frame(view)
         with st.container(height=520, autoscroll=True):
             _conversation(job)
-        if not view["running"]:
+        if not view["going"]:
             st.rerun()
 
     live()

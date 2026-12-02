@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import base64
 import threading
-import uuid
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
@@ -336,45 +335,53 @@ def others(kind: str, shown: Any) -> None:
     watch()
 
 
-_RENDERED: dict[tuple[str, str, int | None], tuple[Any, list[str], int]] = {}
-"""Per tab, job and view: the terminal's own renderer, the lines it has made, the next record to
-read. A tab of its own each: two tabs drawing one run at the same moment fed one renderer the
-same records, and the run's steps showed those lines twice."""
+class _Lines:
+    """One job's records as lines, for one view of it and for every tab: the terminal's own
+    renderer, the lines it has made, and the next record to read."""
+
+    def __init__(self) -> None:
+        from roboglot.log import LineLog
+
+        self.made: list[str] = []
+        self.next = 0
+        self.renderer = LineLog(lambda text, _style: self.made.append(text), prompt=False)
+        self.lock = threading.Lock()
+
+
+_RENDERED: dict[tuple[str, int | None], _Lines] = {}
+"""By job and view. One for every tab, since a job keeps only its newest records
+(`jobs.EVENTS_KEPT`) and a tab opened later draws the older steps from here."""
 _RENDERED_LOCK = threading.Lock()
 
 
-def lines(job: Any, *, goal: int | None = None, tab: str | None = None) -> list[str]:
-    """The job's records as a terminal narrates them (`log.LineLog`), each read once in each tab,
-    `tab` being this session's where not given. A burst of intents is folded into one line as at
-    a terminal, and flushed when the job has ended. The system prompt is left out, as
-    `--no-log-prompt` leaves it out at a terminal: it would push the steps out of view, and it is
-    in the run's transcript and in its terminal below. A job the table has let go of
-    (`jobs.ENDED_KEPT`) has its lines let go of too."""
-    from roboglot.log import LineLog, LogEvent
+def lines(job: Any, *, goal: int | None = None) -> list[str]:
+    """The job's records as a terminal narrates them (`log.LineLog`), each fed once, whichever
+    tab's drawing gets to it first. A burst of intents is folded into one line as at a terminal,
+    and flushed when the job has ended. The system prompt is left out, as `--no-log-prompt`
+    leaves it out at a terminal: it would push the steps out of view, and it is in the run's
+    transcript and in its terminal below. A job the table has let go of (`jobs.ENDED_KEPT`) has
+    its lines let go of too."""
+    from roboglot.log import LogEvent
 
-    if tab is None:
-        tab = str(st.session_state.setdefault("_tab", uuid.uuid4().hex))
-    cache_key = (tab, str(job.id), goal)
     with _RENDERED_LOCK:
-        renderer, made, index = _RENDERED.get(cache_key, (None, [], 0))
-    if renderer is None:
-        made = []
-        renderer = LineLog(lambda text, _style: made.append(text), prompt=False)
-    for line in job.since(index):
-        index = line["i"] + 1
-        if line.get("ev") != "event" or (goal is not None and line.get("goal") != goal):
-            continue
-        event = LogEvent(
-            kind=str(line.get("kind")), t=float(line.get("t") or 0), data=line.get("data") or {}
-        )
-        renderer(event)
-    if not job.running:
-        renderer.flush()
-    with _RENDERED_LOCK:
-        _RENDERED[cache_key] = (renderer, made, index)
-        for gone in [key for key in _RENDERED if not jobs_mod.kept(key[1])]:
+        for gone in [key for key in _RENDERED if not jobs_mod.kept(key[0])]:
             del _RENDERED[gone]
-    return made
+        held = _RENDERED.setdefault((str(job.id), goal), _Lines())
+    found = job.since(held.next)
+    with held.lock:
+        for line in found:
+            if line["i"] < held.next:
+                continue  # another tab, drawing at the same moment, has fed it
+            held.next = line["i"] + 1
+            if line.get("ev") != "event" or (goal is not None and line.get("goal") != goal):
+                continue
+            event = LogEvent(
+                kind=str(line.get("kind")), t=float(line.get("t") or 0), data=line.get("data") or {}
+            )
+            held.renderer(event)
+        if not job.running:
+            held.renderer.flush()
+    return held.made
 
 
 def narration(job: Any, *, goal: int | None = None, tail: int = 300) -> None:

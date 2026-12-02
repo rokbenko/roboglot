@@ -295,9 +295,11 @@ network.
   its fold, as a second Ctrl-C does. In a chat every Stop brakes, and the session goes on. While
   the chat's robot connects, or once the chat has quit, a Stop is a Ctrl-C there: it stops an
   arm's fold, and one while the robot connects ends the chat ([drive](drive.md)).
-- **Stop** stops every goal and chat the page has going, on every robot. It acts at once whatever
-  the screen it is pressed on is doing: a screen's own commands, such as reading a robot's memory
-  or pausing an endpoint, run beside it, and the screen shows each answer when it comes.
+- **Stop** stops every goal and chat the page has going, on every robot, none behind another. No
+  screen it is pressed on is waiting for anything: a screen's own commands, such as reading a
+  robot's memory or pausing an endpoint, run beside it, and the screen shows each answer when it
+  comes. What the page sends a run is written beside it too, so a long chat line to a session
+  still starting holds nothing up. A screen that is being drawn finishes the step it is on first.
 - **A question nobody answers** within five minutes is taken back, and the run records it as
   unanswered, never as a no. A Stop takes it back too, and the run ends on the Stop.
 - **Closing the tab, refreshing, or locking the phone** leaves the run going. The Goal and Chat
@@ -322,9 +324,11 @@ network.
   ```
 - **One robot, one job.** The page runs one goal, chat or check at a time on a robot, and refuses a
   second while the first holds it. A robot is the body at the address a run connects to, its
-  backend's default where none is given, so a registered name and its spec at the same address,
-  or one host written `localhost` and `127.0.0.1`, are one robot. It cannot see a run on the same
-  robot started from a terminal.
+  backend's default where none is given, read as its adapter reads it. So a registered name and
+  its spec at the same address are one robot, and so are a host alone and its whole address, an
+  address with an option such as `?variant=omni3` and without, `localhost` and `127.0.0.1`, and
+  one serial port by two names, `COM5` and `\\.\COM5`. It cannot see a run on the same robot
+  started from a terminal.
 
 A Yes clicked in the page counts as a person's answer: it can clear a dangerous verb and run the
 arm under a VLA pilot, and the record says a person answered, on the web. That holds only because

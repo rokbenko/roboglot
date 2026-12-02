@@ -66,8 +66,8 @@ def robot_identity(
 ) -> str | None:
     """The body a run would drive, as one key: a registered name and its spec at the same address
     are one robot, so the page holds them as one job. The address is the one the run connects
-    to, the backend's own default where none is given or stored, written one way (`_place`). The
-    spec alone where there is no address at all, as for a mock."""
+    to, the backend's own default where none is given or stored, read as its adapter reads it
+    (`_place`). The spec alone where there is no address at all, as for a mock."""
     if not robot:
         return None
     spec, where = robot.strip(), (address or "").strip()
@@ -77,33 +77,66 @@ def robot_identity(
         entry = Registry(registry_dir).robots().get(spec)
         if entry is not None:
             spec, where = entry.spec, where or (entry.address or "")
-    if not where and ":" in spec:
-        adapter, _, backend = spec.partition(":")
-        where = str(getattr(connect(adapter, backend), "default", None) or "")
-    return f"{spec.lower()}@{_place(where)}" if where else spec.lower()
+    spec = spec.lower()
+    adapter, _, backend = spec.partition(":")
+    if is_mock(backend):  # a body of the run's own, whatever the address asks of it
+        return f"{spec}@{where.lower()}" if where else spec
+    block = connect(adapter, backend)
+    default = str(getattr(block, "default", None) or UNSAID_DEFAULTS.get(spec, ""))
+    where = where or default
+    example = str(getattr(block, "example", None) or "")
+    return f"{spec}@{_place(where, default, example)}" if where else spec
 
 
-def _place(address: str) -> str:
-    """Where `address` reaches, written one way: an address with a scheme has its host in lower
-    case, `localhost` and every loopback address as `127.0.0.1`, no user name or password and no
-    trailing slash, so one host spelled two ways is one robot. Anything else, a serial port or a
-    path, is folded to lower case alone."""
-    from urllib.parse import urlsplit
+UNSAID_DEFAULTS = {"rosarm:ws": "ws://localhost:9090"}
+"""The default of a backend whose catalogue row says nothing of connecting it, as its transport
+has it. A test reads each back from its adapter."""
 
-    text = address.strip()
-    if "://" not in text:
-        return text.lower()
+NAMES_A_BODY = {"cmd_vel": "/cmd_vel", "action": ""}
+"""What in an address's query tells one body from another behind one rosbridge server, and what
+it is where not given: the topic a base is driven by, and the action an arm is. The rest of a
+query is options of the one body: which version of it, a side port, a topic that is read."""
+
+
+def _place(address: str, default: str, example: str) -> str:
+    """Where a run connects for `address`, written one way, as the backend's adapter reads it: a
+    host alone takes the default's scheme and port, an address with no port the default's, and
+    of a query only `NAMES_A_BODY` counts. `localhost` and every loopback address are one host,
+    and a user name, a password and a trailing slash are nothing. `default` and `example` are the
+    catalogue's, so no adapter is imported to ask it: a test holds this to each one's reader. A
+    backend whose addresses have no scheme takes a serial port (`_serial_port`)."""
+    import os
+    from urllib.parse import parse_qs, urlsplit
+
+    scheme, shaped, _ = (default or example).partition("://")
+    if "://" not in address:
+        if not shaped:
+            return _serial_port(address)
+        address = f"{'unix' if address.startswith('/') else scheme}://{address}"
     try:
-        parts = urlsplit(text)
-    except ValueError:  # a bracket left open: kept as typed, and the run refuses it itself
-        return text.lower()
-    host = (parts.hostname or "").lower()
-    host = "127.0.0.1" if _loopback(host) else f"[{host}]" if ":" in host else host
-    at = parts.netloc.rpartition("@")[2]
-    port = at.rpartition(":")[2] if ":" in at and not at.endswith("]") else ""
-    query = f"?{parts.query}" if parts.query else ""
-    netloc = f"{host}:{port}" if port else host
-    return f"{parts.scheme}://{netloc}{parts.path.rstrip('/')}{query}".lower()
+        parts = urlsplit(address)
+        port = parts.port or urlsplit(default).port
+    except ValueError:  # a bracket left open, a port that is no number: the run refuses it itself
+        return address.lower()
+    host = (parts.hostname or "").rstrip(".")
+    if not host:  # a socket's path, which may be a link to it
+        return f"{parts.scheme}:{os.path.realpath(parts.path)}" if parts.path else address.lower()
+    query = {name: values[-1] for name, values in parse_qs(parts.query).items()}
+    named = [f"{n}={query[n]}" for n, usual in NAMES_A_BODY.items() if query.get(n, usual) != usual]
+    where = "127.0.0.1" if _loopback(host) else host
+    return " ".join([f"{where}:{port}" if port else where, *named])
+
+
+def _serial_port(name: str) -> str:
+    """A serial port, one way: `\\\\.\\COM5` is `COM5`, macOS names one port `cu.` and `tty.`, and
+    a `/dev/serial/by-id` link is the device it leads to."""
+    import os
+
+    if name.startswith(("\\\\.\\", "\\\\?\\")):
+        name = name[4:]
+    elif name.startswith("/") or os.path.isabs(name):
+        name = os.path.realpath(name.replace("/dev/cu.", "/dev/tty.", 1))
+    return name.lower()
 
 
 def _loopback(host: str) -> bool:

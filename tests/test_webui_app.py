@@ -188,8 +188,9 @@ def test_an_ended_run_shows_the_last_frame_it_saved_and_its_folder_under_the_pag
 def test_two_tabs_drawing_one_run_at_once_draw_each_of_its_lines_once() -> None:
     """Every tab drew a run's steps through one renderer the page kept for the run, with no
     lock, so two tabs drawing it at the same moment fed it the same records twice and the run's
-    steps showed those lines twice. Each tab draws its own. The two tabs are made to read the
-    run at the same moment: the newest record is handed to each only once both are waiting."""
+    steps showed those lines twice. Each record is fed once, whichever tab gets to it first. The
+    two are made to read the run at the same moment: the newest record is handed to each only
+    once both are waiting."""
     import threading
 
     records = [
@@ -204,14 +205,14 @@ def test_two_tabs_drawing_one_run_at_once_draw_each_of_its_lines_once() -> None:
         return [r for r in records if r["i"] >= index]
 
     job = SimpleNamespace(id="goal-1", running=True, since=since)
-    first = list(widgets.lines(job, tab="one"))
-    assert len(first) == 3 and widgets.lines(job, tab="two") == first, first
+    first = list(widgets.lines(job))
+    assert len(first) == 3 and widgets.lines(job) == first, first
     records.append({"ev": "event", "kind": "note", "t": 0.0, "data": {"text": "step 3"}, "i": 3})
     together.append(threading.Barrier(2))
     drawn: dict[str, list[str]] = {}
 
     def draw(tab: str) -> None:
-        drawn[tab] = list(widgets.lines(job, tab=tab))
+        drawn[tab] = list(widgets.lines(job))
 
     readers = [threading.Thread(target=draw, args=(tab,)) for tab in ("one", "two")]
     for reader in readers:
@@ -219,9 +220,52 @@ def test_two_tabs_drawing_one_run_at_once_draw_each_of_its_lines_once() -> None:
     for reader in readers:
         reader.join(60)
     together.clear()
-    alone = list(widgets.lines(job, tab="alone"))  # the run as one tab draws it by itself
+    alone = list(widgets.lines(job))  # the run as the next tab to draw it draws it
     assert len(alone) == len(set(alone)) == len(records), alone
     assert drawn == {"one": alone, "two": alone}, drawn
+
+
+def _steps_of_goal_one() -> None:
+    from roboglot.webui import jobs, widgets
+
+    widgets.narration(jobs.table().get("chat-1"), goal=1)
+
+
+def test_a_tab_opened_later_draws_an_older_goals_steps_as_one_open_all_along_does(
+    page: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A job keeps its newest `EVENTS_KEPT` records and the page the lines they made, so a long
+    chat's older goals are drawn from the lines. With lines of each tab's own, a tab opened later
+    (a refresh, a phone whose session lapsed, a second device) drew nothing of a goal the first
+    tab still showed. The refuter's test, with a session for each tab; the chat has no process."""
+    table = jobs.Jobs(cwd=page)
+    monkeypatch.setattr(jobs, "_TABLE", table)
+    alive = SimpleNamespace(poll=lambda: None, stdin=None)
+    chat = jobs.Job(id="chat-1", kind="chat", robot="arm", argv=[], proc=alive)
+    table._jobs[chat.id] = chat
+
+    def steps(goal: int, count: int) -> None:
+        for n in range(count):
+            data = {"text": f"goal {goal} step {n}"}
+            note = {"ev": "event", "kind": "note", "t": float(n), "data": data, "goal": goal}
+            chat.take(json.dumps(note) + "\n")
+
+    def drawn(at: AppTest) -> list[str]:
+        at.run()
+        assert not at.exception, [str(e.value) for e in at.exception]
+        return [c.value for c in at.code]
+
+    try:
+        steps(1, 5)
+        all_along = AppTest.from_function(_steps_of_goal_one, default_timeout=60)
+        first = drawn(all_along)
+        assert first and "goal 1 step 4" in first[0], first
+        steps(2, jobs.EVENTS_KEPT)
+        assert drawn(all_along) == first
+        later = drawn(AppTest.from_function(_steps_of_goal_one, default_timeout=60))
+        assert later == first, f"the tab opened later draws {later} of goal 1"
+    finally:
+        table._jobs.clear()  # nothing for the fixture to shut down
 
 
 def test_a_paid_endpoint_starts_only_once_its_box_is_ticked_and_then_with_yes(
@@ -533,6 +577,52 @@ def test_quit_at_once_is_offered_for_a_stopped_run_while_a_chat_goes_on(
         job.wait(30)
 
 
+def test_the_floating_stop_reaches_a_goal_while_a_chat_line_waits_on_a_child_not_yet_reading(
+    page: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The jobs file's test with the floating Stop's real callback, run on a thread of its own
+    as a tab's script thread runs it: a chat line longer than a pipe holds, sent to a chat
+    whose child is still starting, held the tab that sent it, and the Stop pressed then in any
+    tab braked that chat first and waited behind the line, so the goal on another robot was not
+    sent its Stop. The refuter's test, its look at the write widened to the job's own writer."""
+    import threading
+
+    from roboglot.front import CHAT_LINE_MAX
+    from tests.support import until
+    from tests.test_webui_jobs import _starting, held_in_a_write
+    from tests.test_webui_jobs import _until as soon
+
+    table = jobs.Jobs(cwd=page, spawn=_starting(page))
+    monkeypatch.setattr(jobs, "_TABLE", table)
+    chat = table.start("chat", ["drive"], robot="arm")
+    goal = table.start("goal", ["run", "hello-world"], robot="duck")
+    sender = threading.Thread(target=chat.line, args=("x" * CHAT_LINE_MAX,), daemon=True)
+    stopper = threading.Thread(target=widgets._stop_everything, daemon=True)
+    try:
+        soon(lambda: goal.hello is not None)
+        sender.start()
+        soon(held_in_a_write)
+        stopper.start()
+        stopped = {"op": "stop", "now": False}
+        until(
+            lambda: stopped in [x["data"] for x in goal.since(0) if x.get("kind") == "got"],
+            within_s=30.0,
+            every_s=0.05,
+            what="the goal on the other robot to be sent its Stop",
+        )
+        assert goal.stop_sent
+        for thread in (sender, stopper):
+            thread.join(30)
+            assert not thread.is_alive(), "a tab's thread waits on the chat's child"
+    finally:
+        (page / "go").write_text("go", encoding="utf-8")
+        sender.join(30)
+        stopper.join(30)
+        for job in (chat, goal):
+            job.end_input()
+            job.wait(30)
+
+
 def test_a_chat_under_a_vla_pilot_is_drive_flying_it(
     page: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -639,6 +729,54 @@ def test_the_floating_stop_stops_a_run_waiting_on_a_question(page: Path) -> None
     assert job.stop_sent
     assert job.wait(60)
     assert job.snapshot()["end"]["outcome"] == "aborted"
+
+
+@pytest.mark.parametrize("kind", ["goal", "chat"])
+def test_a_screen_draws_a_dead_run_whose_helper_holds_its_output_as_ended(
+    page: Path, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    """The screens' half of the jobs file's helper test: a run's process is killed outright
+    while one it started holds its output, and its screen kept the last status and the question's
+    Yes and No and never said the run ended out of order. A screen looks on until what the run
+    said last has been read, or given up on as it is here (`settle`, with the table's own wait
+    put out of the way), so the last drawing is the true one. AppTest has no timers: what each
+    screen's live fragment asked for is recorded as it is made."""
+    import streamlit as st
+
+    from tests.test_webui_jobs import _until as soon
+    from tests.test_webui_jobs import with_a_helper
+
+    looks: dict[str, Any] = {}
+    real = st.fragment
+
+    def fragment(**kw: Any) -> Any:
+        def made(func: Any) -> Any:
+            looks[f"{func.__module__}.{func.__name__}"] = kw.get("run_every")
+            return real(**kw)(func)
+
+        return made
+
+    monkeypatch.setattr(st, "fragment", fragment)
+    monkeypatch.setattr(jobs, "READ_GRACE_S", 600.0)
+    table = jobs.Jobs(cwd=page, spawn=with_a_helper(page))
+    monkeypatch.setattr(jobs, "_TABLE", table)
+    run = table.start(kind, ["run"], robot="duck")
+    try:
+        soon(lambda: bool(run.snapshot()["asks"]))
+        run.proc.kill()
+        run.proc.wait(30)
+        _screen(kind)
+        live = f"roboglot.webui.screens.{kind}.live"
+        assert looks.get(live), f"the {kind} screen looks no more, and the end is still to be said"
+        run.settle()
+        at = _screen(kind)
+        texts = [t.value for t in at.text]
+        assert not [b.label for b in at.button if str(b.key or "").endswith(f"{run.id}-1")], texts
+        assert not [t for t in texts if "move_joints" in t], texts
+        assert [t for t in texts if "before the run ended in order" in t], texts
+    finally:
+        (page / "release").write_text("go", encoding="utf-8")
+        run.readers[0].join(60)
 
 
 def test_the_floating_stop_stays_on_a_screen_that_raises_while_a_run_goes_on(

@@ -182,6 +182,118 @@ def test_one_body_is_one_key_at_its_backends_default_and_however_its_host_is_wri
         goal.wait(30)
 
 
+@pytest.mark.parametrize(
+    ("spec", "module", "reader", "spellings"),
+    [
+        (
+            "xlerobot:zmq",
+            "roboglot_xlerobot.zmq_host",
+            "split_address",
+            [
+                "tcp://192.168.1.42:5555",
+                "192.168.1.42",
+                "192.168.1.42:5555",
+                "tcp://192.168.1.42",
+                "tcp://192.168.1.42:5555?variant=omni3",
+            ],
+        ),
+        (
+            "alohamini:zmq",
+            "roboglot_alohamini.zmq_host",
+            "split_address",
+            ["tcp://192.168.1.50:5555", "192.168.1.50", "tcp://192.168.1.50?obs=5556"],
+        ),
+        (
+            "moss:cockpit",
+            "roboglot_moss",
+            "split_address",
+            [None, "http://127.0.0.1:8904", "127.0.0.1", "http://127.0.0.1:8904?bridge=9876"],
+        ),
+        (
+            "open_duck:bridge",
+            "roboglot_open_duck.bridge",
+            "parse_address",
+            ["tcp://192.168.1.60:9871", "192.168.1.60", "tcp://192.168.1.60"],
+        ),
+        (
+            "toddlerbot:bridge",
+            "roboglot_toddlerbot.bridge",
+            "parse_address",
+            ["tcp://192.168.1.61:9873", "192.168.1.61", "192.168.1.61:9873"],
+        ),
+        (
+            "microduck:jsonrpc",
+            "roboglot_microduck.transports.jsonrpc_unix",
+            "parse_address",
+            ["unix:///run/robotd.sock", "/run/robotd.sock"],
+        ),
+        (
+            "rosbridge:ws",
+            "roboglot_rosbridge.ws",
+            "parse_address",
+            [
+                "ws://robot.local:9090",
+                "ws://ROBOT.local",
+                "ws://robot.local:9090/?cmd_vel=/cmd_vel&odom=/odom",
+            ],
+        ),
+    ],
+)
+def test_one_body_is_one_key_however_its_adapter_lets_its_address_be_written(
+    spec: str, module: str, reader: str, spellings: list[str | None]
+) -> None:
+    """The key kept an address without a scheme as typed, filled in no default port and kept the
+    query, while the adapters take a host alone, fill in their own scheme and port and read
+    options from the query: XLeRobot's `192.168.1.42` and `tcp://192.168.1.42:5555?variant=omni3`,
+    or MOSS's default and Setup's own example for it, were two robots, and a second run started
+    on a body one already drove. The oracle is the adapter's own reader, the function its
+    transport connects with, which must first read every spelling as one place."""
+    read = getattr(pytest.importorskip(module), reader)
+    places = [read(address) for address in spellings]
+    assert all(place == places[0] for place in places), f"the adapter reads several: {places}"
+    keys = {catalog.robot_identity(spec, address) for address in spellings}
+    assert len(keys) == 1, f"one body, {len(keys)} keys: {sorted(map(str, keys))}"
+
+
+def test_two_bodies_behind_one_rosbridge_server_keep_two_keys() -> None:
+    """What an address's query names is an option of the one body, but for the topic a base is
+    driven by and the action an arm is, which tell two bodies behind one server apart. The
+    defaults the key fills in without importing an adapter are read back from them here."""
+    server = "ws://robot.local:9090"
+
+    def key(spec: str, query: str = "", where: str | None = server) -> str | None:
+        return catalog.robot_identity(spec, None if where is None else where + query)
+
+    assert key("rosbridge:ws") != key("rosbridge:ws", "?cmd_vel=/second/cmd_vel")
+    assert key("rosbridge:ws") == key("rosbridge:ws", "?image=/camera/image/compressed")
+    assert key("rosarm:ws", "?action=/left/follow") != key("rosarm:ws", "?action=/right/follow")
+    assert key("rosarm:ws", where=None) == key("rosarm:ws", where="ws://127.0.0.1")
+    ws = pytest.importorskip("roboglot_rosbridge.ws")
+    assert catalog.NAMES_A_BODY["cmd_vel"] == ws.DEFAULT_CMD_VEL
+    arm = pytest.importorskip("roboglot_rosarm.transport")
+    assert catalog.UNSAID_DEFAULTS == {"rosarm:ws": arm.DEFAULT_ADDRESS}
+
+
+def test_a_serial_port_is_one_key_however_it_is_spelled(tmp_path: Path) -> None:
+    """A check of an arm stored at `COM5` was let onto the port a run drove as `\\\\.\\COM5`, where
+    a LeRobot connect takes torque off every motor: Windows opens one port by both names, macOS
+    by `cu.` and `tty.`, and Linux by the device and by its `/dev/serial/by-id` link."""
+    com = catalog.robot_identity("lerobot:real", "COM5")
+    assert com == catalog.robot_identity("lerobot:real", "\\\\.\\COM5")
+    assert com != catalog.robot_identity("lerobot:real", "COM6")
+    assert catalog.robot_identity("lerobot:real", "/dev/cu.usbmodem101") == (
+        catalog.robot_identity("lerobot:real", "/dev/tty.usbmodem101")
+    )
+    device, link = tmp_path / "ttyACM0", tmp_path / "usb-arm-if00"
+    device.write_bytes(b"")
+    try:
+        link.symlink_to(device)
+    except OSError:
+        return  # Windows lets an account make no link, and has no by-id links either
+    linked = catalog.robot_identity("lerobot:real", link.as_posix())
+    assert linked == catalog.robot_identity("lerobot:real", device.as_posix())
+
+
 def test_a_registered_name_and_its_spec_at_the_same_address_are_one_robot(tmp_path: Path) -> None:
     """The page holds one job per body, whichever way the body is named."""
     from roboglot.registry import Registry, RobotEntry
