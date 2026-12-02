@@ -171,6 +171,19 @@ def _starting(tmp_path: Path) -> Callable[..., Any]:
     return spawn
 
 
+LINES = 40
+"""How many chat lines, each as long as the Chat screen takes, are more than any pipe holds: one is
+on Windows, whose pipe holds 4096 bytes, and Linux's holds 64 KiB."""
+
+
+def more_lines_than_a_pipe_holds(chat: Job) -> None:
+    """What a tab sends a chat whose child is not reading yet, until a write has to wait."""
+    from roboglot.front import CHAT_LINE_MAX
+
+    for _ in range(LINES):
+        chat.line("x" * CHAT_LINE_MAX)
+
+
 def held_in_a_write() -> bool:
     """Whether some thread stands at the write or the flush of a child's input, in `Job.send`
     or in the job's own writer where it has one: a look at the threads' frames, no clock."""
@@ -202,7 +215,8 @@ def test_a_stop_reaches_a_goal_while_a_chat_line_waits_on_a_child_not_yet_readin
 ) -> None:
     """A chat is started on one robot and a goal is going on another. The chat's child is still
     starting, and the Chat screen already takes a line as long as its `max_chars`
-    (`CHAT_LINE_MAX` characters): more than a Windows pipe holds (4096 bytes), so the write
+    (`CHAT_LINE_MAX` characters): more than a Windows pipe holds (4096 bytes), and a few of them
+    more than any (`LINES`), so the write
     blocked the tab's own thread, holding the job's lock. A Stop pressed then, in any tab,
     braked the chat first, the table's order, and its write waited behind the line: the goal on
     the other robot was not sent its Stop until the chat's child read. Nothing a tab or the
@@ -213,7 +227,7 @@ def test_a_stop_reaches_a_goal_while_a_chat_line_waits_on_a_child_not_yet_readin
     table = Jobs(cwd=tmp_path, spawn=_starting(tmp_path))
     chat = table.start("chat", ["drive"], robot="arm")
     goal = table.start("goal", ["run", "hello-world"], robot="duck")
-    sender = threading.Thread(target=chat.line, args=("x" * CHAT_LINE_MAX,), daemon=True)
+    sender = threading.Thread(target=more_lines_than_a_pipe_holds, args=(chat,), daemon=True)
     stopper = threading.Thread(target=stop_every_run, args=(table,), daemon=True)
     try:
         _until(lambda: goal.hello is not None)
@@ -230,7 +244,7 @@ def test_a_stop_reaches_a_goal_while_a_chat_line_waits_on_a_child_not_yet_readin
         for thread in (sender, stopper):
             thread.join(30)
             assert not thread.is_alive(), "a tab's thread waits on the chat's child"
-        assert chat.sent == ["x" * CHAT_LINE_MAX], "the line is handed to the chat"
+        assert chat.sent == ["x" * CHAT_LINE_MAX] * LINES, "each line is handed to the chat"
     finally:
         (tmp_path / "go").write_text("go", encoding="utf-8")
         sender.join(30)

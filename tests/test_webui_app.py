@@ -587,16 +587,15 @@ def test_the_floating_stop_reaches_a_goal_while_a_chat_line_waits_on_a_child_not
     sent its Stop. The refuter's test, its look at the write widened to the job's own writer."""
     import threading
 
-    from roboglot.front import CHAT_LINE_MAX
     from tests.support import until
-    from tests.test_webui_jobs import _starting, held_in_a_write
+    from tests.test_webui_jobs import _starting, held_in_a_write, more_lines_than_a_pipe_holds
     from tests.test_webui_jobs import _until as soon
 
     table = jobs.Jobs(cwd=page, spawn=_starting(page))
     monkeypatch.setattr(jobs, "_TABLE", table)
     chat = table.start("chat", ["drive"], robot="arm")
     goal = table.start("goal", ["run", "hello-world"], robot="duck")
-    sender = threading.Thread(target=chat.line, args=("x" * CHAT_LINE_MAX,), daemon=True)
+    sender = threading.Thread(target=more_lines_than_a_pipe_holds, args=(chat,), daemon=True)
     stopper = threading.Thread(target=widgets._stop_everything, daemon=True)
     try:
         soon(lambda: goal.hello is not None)
