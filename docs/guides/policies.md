@@ -312,7 +312,12 @@ it by the minute, and a token of that account that may create, pause and delete 
 which the API's own document marks as writes. Make it on huggingface.co, fine-grained where you
 can, since what the token may do goes wherever it does. Roboglot finds it where huggingface_hub
 does, in `HF_TOKEN`, then `HUGGING_FACE_HUB_TOKEN`, then the file `hf auth login` writes, and no
-variable moves where it is sent. The laptop needs `roboglot[lerobot]` and nothing more: the
+variable moves where `roboglot policy endpoint` sends it. `roboglot policy serve` fetches its
+checkpoint through huggingface_hub, which sends the token wherever `HF_ENDPOINT` points and answers
+a pinned checkpoint from its cache (`HF_HUB_CACHE`, `HUGGINGFACE_HUB_CACHE`, `HF_HOME`,
+`XDG_CACHE_HOME`) without asking; each of those that came from a project's `.env` is said on
+stderr before anything is fetched. The laptop needs
+`roboglot[lerobot]` and nothing more: the
 container installs the server's extra itself.
 
 **Start it**, with the flags the checkpoint needs, as `roboglot policy serve` would take them:

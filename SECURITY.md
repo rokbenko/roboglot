@@ -99,6 +99,32 @@ Also in scope:
   the clear: an LLM server you run is reached with a local preset, which sends it no hosted key.
   Where a project's `.env` chose that address and the key came from your shell, Roboglot says so on
   stderr, naming the variable and the host, and goes on: it is your call and it may be on purpose.
+  The host is the one the client reaches, read from the address itself as the parser reads it and
+  never from what a line shows of it, and no line is said for a host that is `localhost`,
+  `127.0.0.1` or `::1`.
+  The same holds for `ANTHROPIC_AUTH_TOKEN` and `ANTHROPIC_CUSTOM_HEADERS` beside
+  `ANTHROPIC_BASE_URL`, a line of `OPENAI_CUSTOM_HEADERS` whose name holds `auth`, `token`, `key`,
+  `cookie` or `secret` beside `OPENAI_BASE_URL`, and a key typed as `--api-key` or `--host-token`,
+  which the line names as from your command line. Neither line is said where the address the key
+  goes to is typed too (`--base-url`, or `--host` for a board). These that came from a project's
+  `.env` are said the same way whatever key is about, naming the variable, its value with no
+  credential, by the record's rule below, the `.env` it came from and what follows: a proxy for
+  a scheme Roboglot's clients take one for (`http`, `https`, `all`, `ws`, `wss` and `socks`, in
+  any case), where it is the one in effect and `NO_PROXY` is not `*`, which sends every request
+  around it, a trust store (`SSL_CERT_FILE` and `SSL_CERT_DIR`,
+  and `REQUESTS_CA_BUNDLE` and `CURL_CA_BUNDLE`, which the line says only `requests` reads), the
+  TLS key log (`SSLKEYLOGFILE`), the
+  Hub's address and cache (`HF_ENDPOINT`, `HF_HUB_CACHE`, `HUGGINGFACE_HUB_CACHE`, `HF_HOME`,
+  `XDG_CACHE_HOME`), the folder a LeRobot arm's calibration is read from
+  (`HF_LEROBOT_CALIBRATION`, `HF_LEROBOT_HOME`, and `HF_HOME` and `XDG_CACHE_HOME` again), the
+  arm's step (`ROBOGLOT_LEROBOT_MAX_STEP_DEG`, the one variable that sets how far a body moves)
+  and the robot's memory folder (`ROBOGLOT_MEMORY_DIR`). The names of the Hub's cache and of the
+  calibration folder are read as set even when empty, so one a `.env` sets to nothing is said
+  too: the empty name makes the folder the one the command runs in, the project's own, and the
+  line names it. Set to nothing in your shell, a name still outranks the ones below it. A line
+  about where something goes names the host the client reaches, as the key's line does, even
+  where the value it shows hides that host. A registry folder
+  (`ROBOGLOT_REGISTRY_DIR`) that came from one is refused by every command that reads it.
   What would be a security issue: a line of `OPENAI_CUSTOM_HEADERS`, or `OPENAI_ORG_ID` or
   `OPENAI_PROJECT_ID`, reaching an address that is neither OpenAI's own API nor the one
   `OPENAI_BASE_URL` gives `--llm openai`, an authorization other than the provider's own key on any
@@ -114,15 +140,33 @@ Also in scope:
   `--policy-token` are replaced with `***` everywhere that line is written, so a reader sees
   that a key was passed and never what it was. The five flags that take a URL, `--base-url`,
   `--address`, `--camera-url`, `--decision-url` and `--policy-url`, keep the half a reader
-  needs and lose the half that has to be rotated: the scheme, the host, the port, the path and
-  the username stay, a password in the URL becomes `***`, and so does any query parameter named
-  like a credential (`api_key`, `token`, `sig` and the rest of `SECRET_QUERY_KEYS`).
+  needs and lose the half that has to be rotated: the scheme, the host, the port and the path
+  stay, the userinfo becomes `***` whole, user name and password, since a token is often typed as
+  the user name, and so does any query parameter named like a credential (`api_key`, `token`,
+  `sig` and the rest of `SECRET_QUERY_KEYS`). The userinfo is the one the parser reads
+  (`urllib.parse.urlsplit`), as the clients read the address, shown as `***@`, and where
+  another `@` follows it, everything up to the last one goes with it, since a password holding an
+  `@` and then a `/`, `?` or `#` ends early to the parser. An address the
+  parser cannot read, because the parse raises, finds no host or finds a port that is not a
+  number from 0 to 65535, is read as it was typed instead: from where the authority starts (after
+  `scheme://`, a bare `//`, the one-slash typo `scheme:/`, or the start of a value with no
+  scheme) everything up to the last `@` that has a `:` before it, or that comes before the
+  authority's first `/`, `?` or `#`, becomes `***`. Everything else is kept exactly as it was
+  typed, a credential-named query value aside: in an address with no userinfo a `:` or an `@` in
+  a path or a query, and an IPv6 host, hide nothing. Nothing about where an address goes is
+  decided from what the record shows
+  of it.
   `roboglot doctor`, whose output people paste into issues, replaces them the same way in every
   URL its robot probe shows or writes to `--json`: the robot's address, registered or typed, every
   camera URL, and an error or a note that quotes one. `--extra-body`, and `ROBOGLOT_EXTRA_BODY` behind it, is a JSON object a vendor asked for and
   Roboglot never reads, which makes it exactly where an `authorization` header ends up; it reaches
   the transcript's `run_start` as `extra_body`, and it is walked to the bottom on the way in
-  with every credential-named key replaced. All of that is redaction **by name**, of flag names
+  with every credential-named key replaced. The command line holds `--extra-body` with the same
+  keys replaced, in both spellings, and a value that is not one JSON object as `***` whole, and
+  the refusal of a value that is not JSON says what is wrong without quoting it. The page
+  `roboglot ui` hands an extra body to the runs it starts as `ROBOGLOT_EXTRA_BODY`, as it hands a
+  key, and puts it on no command line, kept or shown.
+  All of that is redaction **by name**, of flag names
   and of key names and nothing cleverer, which is worth stating plainly because it decides what
   is safe to paste into an issue. A secret typed as the value of some **other** flag is written
   down in full, and so is a credential a vendor asked for under a name these lists do not carry.
@@ -130,8 +174,9 @@ Also in scope:
   the right one, is in no part of the record, and `ROBOGLOT_EXTRA_BODY` is the one environment
   variable that reaches it at all. What would be a security issue: the value of any of the four
   secret flags reaching any of the places above, a password or a named credential surviving a
-  URL flag, a credential-named key surviving `extra_body`, or a new flag that takes a secret and
-  is in neither `SECRET_FLAGS` nor `URL_FLAGS` (`roboglot/command.py`).
+  URL flag, a credential-named key surviving `extra_body` or `--extra-body` in the command line,
+  or a new flag that takes a secret and is in none of `SECRET_FLAGS`, `URL_FLAGS` and
+  `BODY_FLAGS` (`roboglot/command.py`).
 - **What the discrete stepper is sent** (`roboglot run --decision-llm`, off unless you name one,
   [docs/guides/decision-llms/README.md](docs/guides/decision-llms/README.md)). Whichever one answers
   is sent the same thing, once a turn: the task's goal, the robot's own description of itself and
@@ -387,7 +432,8 @@ Also in scope:
   record's token that no other endpoint carries, at that address. A run reads the record only from
   a registry the shell or `--registry-dir` names: a `ROBOGLOT_REGISTRY_DIR` that came from a
   project's `.env` is refused before anything is asked, since that `.env` could set an account
-  token of its own beside a record of its own and choose which endpoint's policy drives the arm. A
+  token of its own beside a record of its own and choose which endpoint's policy drives the arm,
+  and `up`, `list`, `pause` and `delete` refuse it before any record is read or written. A
   record outlives an endpoint deleted on huggingface.co, so whatever record is read, the token
   goes to no address the API has not confirmed, and `up`, `pause` and `delete` make the same read
   and leave alone an endpoint it does not confirm. That read trusts Hugging Face to answer for an
@@ -396,7 +442,14 @@ Also in scope:
   [the endpoint's table](docs/adapters/lerobot/README.md#the-endpoints-upstream-hugging-face-inference-endpoints)),
   so an organisation the account belongs to is trusted as the account is. The token goes to
   nothing else: not into the endpoint, not to PyPI and not to the price list, which is asked with
-  no token. No variable moves where it is sent. A Hub token for a gated checkpoint, named by
+  no token. No variable moves where `roboglot policy endpoint` or a run sends it. `roboglot policy
+  serve` fetches its checkpoint through huggingface_hub, which sends the account's token, from
+  wherever it finds one, to the address `HF_ENDPOINT` names, and answers a pinned checkpoint from
+  its cache (`HF_HUB_CACHE`, `HUGGINGFACE_HUB_CACHE`, `HF_HOME`, `XDG_CACHE_HOME`) without
+  asking: each of those that came from a project's `.env` is said on stderr, naming the file,
+  before anything is fetched, and so is a cache name set to nothing there, which puts the cache
+  in the folder the command runs in.
+  A Hub token for a gated checkpoint, named by
   `--hub-token-from`, goes only into the endpoint's secrets and to huggingface.co, and is refused
   when it is the account's own. A record whose address is not an endpoint's is refused, and every
   log line or refusal quoted has every token taken out. What would be a security issue: the

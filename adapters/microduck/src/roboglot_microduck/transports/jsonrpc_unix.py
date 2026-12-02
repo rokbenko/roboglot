@@ -108,6 +108,7 @@ from typing import TYPE_CHECKING, Any, NamedTuple
 
 from PIL import Image
 
+from roboglot.command import redacted_url
 from roboglot.space.odometry import OdometrySource, OdometryTrack
 from roboglot.space.pose import where_record
 from roboglot.transport.base import (
@@ -916,11 +917,15 @@ def parse_address(address: str) -> tuple[str, str, int | None]:
     if address.startswith("tcp://"):
         host, _, port = address[len("tcp://") :].rpartition(":")
         if not host or not port.isdigit():
-            raise TransportError(f"bad tcp address {address!r}; expected tcp://host:port")
+            raise TransportError(
+                f"bad tcp address {redacted_url(address)!r}; expected tcp://host:port"
+            )
         return "tcp", host, int(port)
     if address.startswith("/"):
         return "unix", address, None
-    raise TransportError(f"unknown address {address!r}; use unix:///path or tcp://host:port")
+    raise TransportError(
+        f"unknown address {redacted_url(address)!r}; use unix:///path or tcp://host:port"
+    )
 
 
 class JsonRpcUnixTransport:
@@ -1128,7 +1133,7 @@ class JsonRpcUnixTransport:
                     host, port, limit=READER_LIMIT
                 )
         except OSError as e:
-            raise TransportError(f"cannot connect to {self.address}: {e}") from e
+            raise TransportError(f"cannot connect to {redacted_url(self.address)}: {e}") from e
         self._pump = asyncio.create_task(self._read_loop(), name="roboglot-jsonrpc-pump")
         # Past this point a task and a socket are open, so every exit has to close them. The
         # callers retry (`mcp_server`, `team.member`), so a leak here is one task and one fd
@@ -1152,7 +1157,8 @@ class JsonRpcUnixTransport:
         if not isinstance(remote, int) or isinstance(remote, bool):
             raise TransportError(
                 f"{words.peer_s} hello carried api_version {remote!r}, which is not a version "
-                f"number, so whatever answered at {self.address} is not {words.a_peer} Roboglot "
+                f"number, so whatever answered at {redacted_url(self.address)} is not "
+                f"{words.a_peer} Roboglot "
                 f"can check against the API v{self.api_version} it read; refusing"
             )
         if remote < floor:
@@ -1524,12 +1530,13 @@ class JsonRpcUnixTransport:
         said = f"{method}: {error}"
         if method == up.HELLO.name and error.code == up.ERR_METHOD_NOT_FOUND:
             return (
-                f"{said}. Whatever answered at {self.address} has no {method}, so it is not "
-                f"{words.no_hello}"
+                f"{said}. Whatever answered at {redacted_url(self.address)} has no {method}, so "
+                f"it is not {words.no_hello}"
             )
         if method == up.ROBOT_SUBSCRIBE.name and error.code == up.ERR_METHOD_NOT_FOUND:
             return (
-                f"{said}. Whatever answered at {self.address} answered {up.HELLO.name} but has "
+                f"{said}. Whatever answered at {redacted_url(self.address)} answered "
+                f"{up.HELLO.name} but has "
                 f"no {method}, which every robotd from API v{int(up.API_FLOOR.name)} up has, so "
                 f"it is not robotd{words.no_subscribe}"
             )
@@ -1805,13 +1812,13 @@ class JsonRpcUnixTransport:
         if self.frame_age_s() is not None:
             return None
         if self._frame_error is not None:
-            return f"GET {self.camera_url}: {self._frame_error}"
+            return f"GET {redacted_url(str(self.camera_url))}: {self._frame_error}"
         if self._frame_at is None:
-            return f"no frame has come from {self.camera_url} yet"
+            return f"no frame has come from {redacted_url(str(self.camera_url))} yet"
         age = time.monotonic() - self._frame_at
         return (
-            f"the newest frame from {self.camera_url} is {age:.1f} s old, older than the "
-            f"{camera_stale_after_s(self.camera_fps):g} s Roboglot steers on"
+            f"the newest frame from {redacted_url(str(self.camera_url))} is {age:.1f} s old, "
+            f"older than the {camera_stale_after_s(self.camera_fps):g} s Roboglot steers on"
         )
 
     def camera_health(self) -> dict[str, Any]:
@@ -2115,7 +2122,7 @@ class JsonRpcUnixTransport:
             why = (
                 str(e)
                 if isinstance(e, TransportError)
-                else f"{address} answered as mapd does not: {e!r}"
+                else f"{redacted_url(address)} answered as mapd does not: {e!r}"
             )
             remote = (self.answered or {}).get("api_version")
             api = f", and robotd here speaks API v{remote}" if isinstance(remote, int) else ""

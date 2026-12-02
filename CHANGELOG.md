@@ -303,6 +303,47 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   ids that are still served still work by name, and the OpenRouter default stays `openai/gpt-6-sol`.
   What changes for you: a robot or a `ROBOGLOT_LLM` that names only a vendor now gets the newer LLM,
   at its rate.
+- **The line about a `.env` that chose where your key goes names more of the credentials that
+  follow the address.** It was said only for the keys the line already named, exported in your
+  shell. It is now said, in the same words, for `ANTHROPIC_AUTH_TOKEN` and
+  `ANTHROPIC_CUSTOM_HEADERS` beside an `ANTHROPIC_BASE_URL` from a `.env`, for a line of
+  `OPENAI_CUSTOM_HEADERS` whose name holds `auth`, `token`, `key`, `cookie` or `secret` beside an
+  `OPENAI_BASE_URL` from one, and for a key typed as `--api-key` or `--host-token`, named as
+  `--api-key from your command line`. Neither line is said where the address the key goes to was
+  typed too, with `--base-url`, or `--host` for a board, since the key goes there.
+- **A proxy, a trust store or a TLS key log a project's `.env` names is said on stderr.** Each of
+  these that came from the `.env` of the folder a command runs in now gets a line naming the
+  variable, its value with no credential, the `.env` it came from and what follows: a proxy for
+  a scheme Roboglot's clients take one for, `http`, `https`, `all`, `ws`, `wss` or `socks`, in
+  any case, where it is the proxy in effect and `NO_PROXY` is not `*`, which sends every request
+  around it, as in `HTTPS_PROXY comes from /home/me/project/.env and is http://10.0.0.9:3128, so
+  a request this command sends through a proxy, its key and the robot's frames with it, goes
+  through 10.0.0.9`, naming the host the client reaches, read from the address itself, even where
+  the value shown hides it; `SSL_CERT_FILE` and `SSL_CERT_DIR`, whose line says a certificate
+  there is trusted for every https request the command sends;
+  `REQUESTS_CA_BUNDLE` and `CURL_CA_BUNDLE`, whose line says `requests`, which reads them, trusts
+  a certificate there; and `SSLKEYLOGFILE`, whose line says the key of every TLS connection the
+  command makes is written to that file. The command runs as it did, and exporting the variable
+  in your shell ends the line.
+- **The Hub's address and cache, and an arm's calibration folder, from a project's `.env` are
+  said on stderr.** `HF_ENDPOINT`, and `HF_HUB_CACHE`, `HUGGINGFACE_HUB_CACHE`, `HF_HOME` and
+  `XDG_CACHE_HOME` where your shell sets none of the ones that outrank them, even to nothing,
+  each get a line before anything is fetched, naming the variable, its value without a password
+  and the `.env`, and saying that `roboglot policy serve` fetches the checkpoint from that
+  address's host, with your Hugging Face token wherever it is kept, or serves one already in that
+  cache without asking the Hub. `HF_LEROBOT_CALIBRATION` and `HF_LEROBOT_HOME` get a line saying
+  a LeRobot arm's calibration is read from that folder, and the lines for `HF_HOME` and
+  `XDG_CACHE_HOME` say so too where LeRobot's own two are unset. huggingface_hub and LeRobot read
+  each of these folders as set even when it is empty, so one the `.env` sets to nothing gets its
+  line too, saying the folder is the project's own, where the command runs. The line for an
+  exported `HF_TOKEN` was the only one before.
+- **A `ROBOGLOT_MEMORY_DIR` from a project's `.env` is said on stderr.** It decides which file a
+  run reads into its prompt as what the robot remembers, and where the robot's notes go. A line
+  now names it and its `.env`, unless the command line chose the memory with `--memory-dir` or
+  `--no-memory`.
+- **A `ROBOGLOT_LEROBOT_MAX_STEP_DEG` from a project's `.env` is said on stderr.** The line names
+  its value and the `.env`, and says a LeRobot arm moves each joint up to that many degrees in
+  one action. The value is used as before.
 - **The `kev` and `openjev` install lines get Kev 1.0 and OpenJev 0.7.0.** Kev's clones its
   `kev-1.0` tag rather than `main` and asks for `jaredpalmer/kev-4b@v1.0`, the weights Kev 1.0 fixed
   behind a `v1.0` tag on 2026-10-01, and drops `KEV_DTYPE=bf16`, the server's own default on a GPU;
@@ -1748,14 +1789,67 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   `api.github.com` itself now, and never on to where a redirect leads. Neither script ever
   fetched such an address: each builds every URL it asks from its own constants and GitHub's
   answers.
+- **A credential in `--extra-body` is hidden wherever the command is written down.** The command
+  at the top of `terminal.txt`, in `run_start` and in `summary.json`, a pilot team's summary among
+  them, carried `--extra-body` exactly as typed, so an `authorization` header in it was there in
+  full while the same record's `extra_body` showed it as `***`. The command line now has the same
+  keys replaced that `extra_body` has, in both spellings, `--extra-body '{...}'` and
+  `--extra-body={...}`, and a value that is not one JSON object replaced whole. A body with no
+  such key reads as it was typed. The refusal of a value that is not JSON no longer quotes its
+  first 60 characters: it says what is wrong, at which column, and how many characters arrived.
+- **The page hands an extra body to its runs through their environment, never their command
+  line.** An extra request body chosen on the page went onto the command line of the run it
+  started, which every user of a Linux machine can read for as long as the run lasts, onto the
+  command the page keeps for the job and onto the **Same as** lines. A goal or a chat started
+  from the page now gets it as `ROBOGLOT_EXTRA_BODY`, which `roboglot run` and `roboglot drive`
+  read when `--extra-body` is not given, and the **Same as** lines name that variable in its
+  place. One that is not one JSON object is refused on the page before the run starts, in the
+  words `roboglot run` uses for `--extra-body`, whichever pilot the run has.
+- **An address in the run's record, in doctor and in the refusals and lines named here shows no
+  credential.** The record and doctor kept an address's user name, which is often a token, and
+  wrote down whole a URL flag typed without its scheme, as in `--address rok:pw@duck.local:9870`,
+  one the parser cannot read, such as one with a stray `[`, and one whose password holds an
+  unencoded `#`, `?` or `/`, as an IP camera's often does, where the parser then reads a port that
+  is not a number. The
+  refusals about OpenRouter's LLM list quoted the whole authority of `--base-url` and the error
+  beside it, and a list that came back as something else quoted the whole address, a `?token=`
+  included. The arm's refusal of a `--camera-url` it cannot use, rosarm's refusal of an address
+  that is not `ws://` or `wss://`, every message the passport reader gives about a url, and the
+  Microduck's and the Open Duck's refusals of an address, the connect that failed and the lines
+  about the map, the camera and its frames quoted the address as typed. Each now shows it with
+  its userinfo, user name and password, and the value of any query parameter named like a
+  credential replaced with `***`, as in `https://***@gateway.example/v1`. The userinfo is the one
+  the parser reads, as the clients read the address, and everything up to the last `@` where
+  another follows it, since a password like `P@ss#1` ends early to the parser. One the parser
+  cannot read, because the
+  parse raises, finds no host or finds a port that is not a number from 0 to 65535, loses
+  everything from the start of its authority to the last `@` with a `:` before it, or one before
+  the authority's first `/`, `?` or `#`. `roboglot passport check` refuses a url with a userinfo
+  before it reads one, and no passport refusal quotes the parser's words about a port. OpenRouter's
+  leave out the error's own words where those could repeat a piece of the address, name the host
+  the parser reads in it, and quote no address Roboglot cannot read that holds a `@` or a `?`. An
+  address with no credential in it reads exactly as it was typed, a `:` or an `@` in its path or
+  its query and an IPv6 host among them.
+- **A registry a project's `.env` names is refused by every command that reads one.** A
+  `ROBOGLOT_REGISTRY_DIR` set by the `.env` of the folder a command ran in chose `robots.json` and
+  `teams.json` for `run`, `drive`, `serve-mcp`, `doctor`, the `robot` and `team` commands and the
+  runs the page starts, with nothing said, so `--robot arm-01` meant the project's entry: its
+  address was sent the robot token your shell exported, and an arm was driven toward its rest
+  pose as it connected. `roboglot policy endpoint up` kept a new endpoint's record, its token with
+  it, in such a registry, and `list`, `pause` and `delete` read the records there. Each now
+  refuses that registry before anything in it is read or written, as `--policy-url hf:NAME`
+  already did, with exit code 1 and `ROBOGLOT_REGISTRY_DIR comes from a .env file here, and
+  robots and teams are read only from a registry this shell or --registry-dir names`, followed by
+  why and `export it in the shell, or pass --registry-dir`. A registry your shell or
+  `--registry-dir` names, or none, reads as before.
 - **`roboglot doctor --robot` prints no password or token from the robot's address or a camera
   URL.** The progress line, the probe table's title, each camera's url row, the error a failed
   read gives and `--json` carried `--address` and every `--camera-url`, typed or registered,
   exactly as given, though doctor already replaced the credentials in `ROBOGLOT_BASE_URL`
   because its output is what people paste into issues. Every URL the probe shows or writes now
-  keeps its scheme, host, port, path and username and has its password and any query parameter
-  named like a credential replaced with `***`, as the run's record has them. An address with no
-  credentials in it reads as before.
+  keeps its scheme, host, port and path and has its user name, its password and any query
+  parameter named like a credential replaced with `***`, as the run's record has them. An address
+  with no credentials in it reads as before.
 - **A robot name that would share another robot's memory and places is refused.** Those files
   are named with each run of hyphens folded into one and the hyphens at the ends taken off, and a
   name may hold both, so `arm-01`, `arm--01` and `arm-01-` registered as three robots that read
