@@ -258,9 +258,9 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   of the question is passed by and the question put again. A no, no answer, or nobody there to
   ask, a pipe, a file, the page or an MCP server, ends the command before anything connects with
   a line that says why and how to name the robot on purpose. A file naming a mock runs as it
-  always did, and `drive --glotfile` now drives such a file's mock with no `--robot` on a machine
-  with several adapters installed, where its pilot used to be looked up without the file and the
-  session refused with `no robot named`.
+  always did, since a mock moves nothing, and `drive --glotfile` now drives such a file's mock
+  with no `--robot` as `run` does, on a machine with several adapters installed too, where its pilot
+  used to be looked up without the file and the session refused with `no robot named`.
 - **A task file is a `.glot` file, and a group of robots is a team.** A task file ends in `.glot`,
   and `.task` and `.brief` are read the same way. Its first key, the version of the format, is
   `glot:`, the bundled tasks live in `tasks/`, and the MCP tool that loads one is

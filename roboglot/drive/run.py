@@ -466,8 +466,9 @@ async def run_drive(
     and Stops come from there, questions go there, and every record is read there too.
 
     `ask` puts a yes or no to the person at the console before anything connects, the one a
-    robot only the `--glotfile`'s `robots:` line named asks (`team_from_flags`), or None where
-    nobody can answer, which refuses that robot."""
+    robot only the `--glotfile`'s `robots:` line named asks, once this session's own checks have
+    passed (`team_from_flags(ask_later=True)`), or None where nobody can answer, which refuses
+    that robot."""
     from roboglot.adapters.base import backend_name
     from roboglot.agent.decision.factory import (
         decision_llm_is_available,
@@ -541,7 +542,9 @@ async def run_drive(
         map_address=args.map_address,
         fov_deg=args.fov_deg,
         yes=args.yes,
-        ask=ask,
+        # with somebody to ask, the question waits for this session's own checks below; with
+        # nobody, the plan refuses the robot as it does over MCP
+        ask_later=ask is not None,
     )
     if len(plan.adapters) != 1:
         raise DriveError("drive drives one robot at a time: name it with --robot")
@@ -642,6 +645,22 @@ async def run_drive(
             f"{POLICY_VERB}, and {adopted.name} does not allow it: add {POLICY_VERB} to its "
             "verbs.allow, or drive without --glotfile"
         )
+    if plan.files_robots and adopted is not None:
+        # The robot only the --glotfile named, asked about now: once the pilot LLM is built,
+        # the decision LLM resolved and the vla check made, none of which needs anything
+        # connected, so nobody says yes to a robot for a session that is then refused, and
+        # before anything connects. `ask` is there, or the plan would have refused it.
+        from roboglot.registry import (
+            files_robots_question,
+            files_robots_refused,
+            files_robots_said,
+        )
+
+        the_files = plan.files_robots
+        said = files_robots_said(adopted.name, the_files)
+        if ask is None or not ask(said, files_robots_question(the_files)):
+            line, hint = files_robots_refused(adopted.name, the_files, asked=ask is not None)
+            raise SystemExit(f"{line}: {hint}")
 
     run_dir = new_run_dir(args.runs_dir, "drive", _slug(args.run_name) if args.run_name else None)
     transcript = Transcript(run_dir)

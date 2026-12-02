@@ -806,31 +806,42 @@ def _robot_specs(
     return [resolve_robot_ref(robot, registry)]
 
 
-def _files_robots_agreed(task: str, robots: Sequence[Any], *, yes: bool) -> None:
+def _files_robots_agreed(
+    task: str, robots: Sequence[Any], *, yes: bool, in_a_loop: bool = False
+) -> None:
     """Go on only with a person's yes to the robots a task file named on its own word that are
     not mocks (`roboglot.registry.asked_first`), and otherwise refuse in one line that says why,
     with a hint naming them on purpose, before anything connects.
 
     `--yes` is that yes, as `--robot` or a registered name would have named the robot, so none
     of them is asked. The question is put only at a console: with nobody there to answer it, a
-    pipe, a file or the page, a stranger's file would have nobody to stop it, so it is refused."""
+    pipe, a file or the page, a stranger's file would have nobody to stop it, so it is refused.
+
+    `in_a_loop` is for a caller on a running event loop, a team about to connect its members,
+    where the question is put on that loop; anywhere else it gets one of its own."""
     import asyncio
 
     from roboglot.registry import files_robots_question, files_robots_refused, files_robots_said
 
     if not robots or yes:
         return
+
+    def refused(*, asked: bool) -> None:
+        line, hint = files_robots_refused(task, robots, asked=asked)
+        # said above any status line, which a team's start already shows
+        with ui.pause_status():
+            _fail(line, hint=hint)
+
     if not _can_prompt():
-        line, hint = files_robots_refused(task, robots, asked=False)
-        _fail(line, hint=hint)
+        refused(asked=False)
         return
+    said, question = files_robots_said(task, robots), files_robots_question(robots)
 
     async def put() -> bool:
-        return _asked_on_purpose(files_robots_said(task, robots), files_robots_question(robots))
+        return _asked_on_purpose(said, question)
 
-    if not asyncio.run(put()):
-        line, hint = files_robots_refused(task, robots, asked=True)
-        _fail(line, hint=hint)
+    if not (_asked_on_purpose(said, question) if in_a_loop else asyncio.run(put())):
+        refused(asked=True)
 
 
 def _asked_on_purpose(
@@ -2562,6 +2573,9 @@ def _run_impl(
                 ),
                 soft_wrap=True,
             )
+        # the members only the task file gave a robot that is not a mock, asked about once the
+        # team's own checks have passed (`_run_pilots_impl`); none for a stored team
+        files_robots: list[Any] = []
         if roster is None and section is not None:
             bare = next((s for s in specs if s.name is None), None)
             if robot is not None and robots:
@@ -2626,17 +2640,13 @@ def _run_impl(
                 on_its_word = set()
             if robots:
                 on_its_word -= {s.name for s in specs if s.name}
-            _files_robots_agreed(
-                glot.name,
-                [
-                    files_robot(member.robot_spec)
-                    for name, member in roster.items()
-                    if name in on_its_word
-                    and isinstance(member, SpecEntry)
-                    and asked_first(member.robot_spec)
-                ],
-                yes=yes,
-            )
+            files_robots = [
+                files_robot(member.robot_spec)
+                for name, member in roster.items()
+                if name in on_its_word
+                and isinstance(member, SpecEntry)
+                and asked_first(member.robot_spec)
+            ]
         if roster is None:
             _fail(
                 "a team needs members: name them in team.members, "
@@ -2673,6 +2683,7 @@ def _run_impl(
             price=price,
             play=play,
             effort=effort,
+            files_robots=files_robots,
         )
         return
     # The lens a detector built now measures through: --fov-deg, else the body's own. Never
@@ -3184,8 +3195,14 @@ def _run_pilots_impl(
     price: str | None = None,
     play: bool | None = None,
     effort: str | None = None,
+    files_robots: Sequence[Any] = (),
 ) -> None:
-    """A pilot per body, all at once. The other team is `_run_team_impl`."""
+    """A pilot per body, all at once. The other team is `_run_team_impl`.
+
+    `files_robots` are the members only the task file gave a robot that is not a mock
+    (`_files_robots_agreed`), asked about once every check that needs nothing connected has
+    passed, this team's own and every member's build (`run_pilot_team`'s `before_connect`), so
+    nobody says yes to connecting robots for a team that is then refused."""
     import asyncio
 
     from roboglot.agent.loop import resolve_play
@@ -3221,6 +3238,15 @@ def _run_pilots_impl(
     except (ProviderError, ImportError) as e:
         _fail(str(e))
         return
+
+    def before_connect(specs: Sequence[Any]) -> None:
+        """Once every member is built and before any connects: the question about the members
+        only the task file gave a robot, after every check that needs nothing connected, a body
+        that cannot be built among them; and only then what is said of bodies about to connect
+        (`_deprecated_backends`), which a team refused here never connects."""
+        _files_robots_agreed(glot.name, files_robots, yes=yes, in_a_loop=True)
+        _deprecated_backends(specs)
+
     memories = (
         {name: RobotMemory(entry.memory_key, memory_dir) for name, entry in roster.items()}
         if memory
@@ -3286,10 +3312,11 @@ def _run_pilots_impl(
                 run_name=run_name,
                 price=price,
                 on_run_dir=ui.attach_capture,
-                # once every member is built, just before they connect: a backend its adapter
-                # is retiring is said for the members that are on it, wherever they come in
-                # the roster, and for none when the team is refused first
-                before_connect=_deprecated_backends,
+                # once every member is built, just before they connect: the question about the
+                # task file's own robots, then a backend its adapter is retiring is said for the
+                # members that are on it, wherever they come in the roster, and for none when
+                # the team is refused first
+                before_connect=before_connect,
                 play=play,
                 acknowledge=_yes_watching if yes else _member_acknowledge_prompt,
             )

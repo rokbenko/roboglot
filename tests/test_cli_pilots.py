@@ -348,6 +348,83 @@ def test_one_question_names_every_member_a_task_file_alone_gives_a_robot_that_is
     assert "Traceback" not in result.output
 
 
+@pytest.mark.parametrize("refusal", ["a confirm gate and no --yes", "a pilot it cannot build"])
+def test_a_team_its_own_checks_refuse_asks_nobody_about_the_task_files_robots(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, refusal: str
+) -> None:
+    """Check first, then ask: nobody is asked about a call, or a robot, the run would then
+    refuse. A team's two refusals of its own, a confirm gate it cannot put per member without
+    `--yes` and a pilot it cannot build, need nothing connected, and came after the question
+    about the robots only the task file named, so a person said yes to connecting them and the
+    team was refused anyway. Both now come first, and the question is not put."""
+    from roboglot import cli as cli_mod
+
+    put: list[str] = []
+
+    def person(_detail: str, question: str) -> bool:
+        put.append(question)
+        return True
+
+    monkeypatch.setattr(cli_mod, "_asked_on_purpose", person)
+    monkeypatch.setattr(cli_mod, "_can_prompt", lambda: not put)
+    bundled = Path(__file__).resolve().parents[1] / "tasks" / "team-hello.glot"
+    text = bundled.read_text(encoding="utf-8")
+    mapping = "  duck: microduck:mock\n  arm: lerobot:mock\n"
+    assert mapping in text and "  confirm: []\n" in text
+    text = text.replace(mapping, "  duck: open_duck:bridge\n  arm: toddlerbot:bridge\n")
+    args = ["run", "--extra-body", "[1]"] if refusal.startswith("a pilot") else ["run"]
+    if refusal.startswith("a confirm"):
+        text = text.replace("  confirm: []\n", "  confirm: [say]\n")
+    task = tmp_path / "relay.glot"
+    task.write_text(text, encoding="utf-8")
+    result = runner.invoke(app, [*args, str(task), *_run_args(tmp_path)])
+    said = " ".join(result.output.split())
+    assert result.exit_code == 1, said
+    assert (
+        "a pilot team cannot prompt y/N per member" in said
+        if refusal.startswith("a confirm")
+        else "--extra-body" in said
+    ), said
+    assert put == [], f"asked about a team it then refused: {put}"
+    assert not (tmp_path / "runs").exists(), "nothing was written"
+    assert "Traceback" not in result.output
+
+
+def test_a_team_with_a_member_it_cannot_build_asks_nobody_about_the_task_files_robots(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Check first, then ask, to the last check before anything connects: a team builds every
+    member's body before any connects, and a build that refuses, a Huebot with no address for
+    its shim, came after the question, so a person said yes to connecting the duck for a team
+    that was then refused. The question is put once every member is built, and here not at
+    all. Building connects nothing: the duck's bridge is made, never dialled."""
+    from roboglot import cli as cli_mod
+
+    put: list[str] = []
+
+    def person(_detail: str, question: str) -> bool:
+        put.append(question)
+        return True
+
+    monkeypatch.setattr(cli_mod, "_asked_on_purpose", person)
+    monkeypatch.setattr(cli_mod, "_can_prompt", lambda: not put)
+    bundled = Path(__file__).resolve().parents[1] / "tasks" / "team-hello.glot"
+    text = bundled.read_text(encoding="utf-8")
+    mapping = "  duck: microduck:mock\n  arm: lerobot:mock\n"
+    assert mapping in text
+    task = tmp_path / "relay.glot"
+    task.write_text(
+        text.replace(mapping, "  duck: open_duck:bridge\n  arm: huebot:jsonrpc\n"), "utf-8"
+    )
+    result = runner.invoke(app, ["run", str(task), *_run_args(tmp_path)])
+    said = " ".join(result.output.split())
+    assert result.exit_code == 1, said
+    assert "huebot:jsonrpc needs --address" in said, said
+    assert put == [], f"asked about a team it then refused: {put}"
+    assert not (tmp_path / "runs").exists(), "nothing was written"
+    assert "Traceback" not in result.output
+
+
 def test_a_gated_verb_needs_yes(tmp_path: Path) -> None:
     glot = tmp_path / "gated.glot"
     glot.write_text(

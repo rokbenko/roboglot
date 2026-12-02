@@ -307,6 +307,56 @@ def test_drive_hands_the_question_about_a_glotfiles_robot_only_where_a_person_ca
     assert handed["ask"] is (roboglot.cli._asked_on_purpose if terminal else None)
 
 
+@pytest.mark.parametrize(
+    "refusal", ["a pilot it cannot build", "a decision LLM it does not know", "vla, no manipulate"]
+)
+async def test_drive_asks_about_its_glotfiles_robot_only_once_its_own_checks_have_passed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, refusal: str
+) -> None:
+    """Check first, then ask: the question about a robot only the `--glotfile` named was put as
+    the plan was made, before the session built its pilot LLM, resolved its decision LLM and
+    checked that a vla session's file allows `manipulate`, none of which needs anything
+    connected, so a person said yes to connecting the duck for a session that was then refused.
+    It is put after all three now, and here not at all. Nothing is dialled: each body is its
+    adapter's mock, built in place of the backend asked for."""
+    from roboglot.adapters import factory
+    from roboglot.agent.decision.base import DecisionError
+    from roboglot.agent.providers.base import ProviderError
+    from roboglot.drive.run import DriveError
+    from tests.test_cli import _shared_lookout
+
+    build = factory.make_adapter
+    monkeypatch.setattr(
+        factory,
+        "make_adapter",
+        lambda spec, **_kw: build(factory.RobotSpec(spec.adapter, "mock", spec.name)),
+    )
+    put: list[str] = []
+
+    def person(_detail: str, question: str) -> bool:
+        put.append(question)
+        return True
+
+    flags: dict[str, Any] = {"llm": "fake"}
+    if refusal.startswith("a pilot"):
+        flags["extra_body"] = "[1]"
+    elif refusal.startswith("a decision"):
+        flags["decision_llm"] = "no-such-decision-llm"
+    else:
+        flags = {"controller": "vla"}
+    args = DriveArgs(
+        glotfile=str(_shared_lookout(tmp_path, "open_duck:bridge")),
+        runs_dir=str(tmp_path / "runs"),
+        **flags,
+    )
+    with pytest.raises((ProviderError, DecisionError, DriveError)):
+        await run_drive(
+            args, say=lambda _line: None, stream=io.StringIO("quit\n"), keyboard=False, ask=person
+        )
+    assert put == [], f"asked about a session it then refused: {put}"
+    assert not (tmp_path / "runs").exists(), "nothing was written"
+
+
 def _summary_of(runs: Path) -> dict[str, Any]:
     (run,) = runs.glob("*-drive")
     summary: dict[str, Any] = json.loads((run / "summary.json").read_text(encoding="utf-8"))
