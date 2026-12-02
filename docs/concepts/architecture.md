@@ -395,7 +395,8 @@ moves into the directory the moment there is one, so a run refused before there 
 leaves nothing behind to clean up. A line dropped for a terminal that fell behind is missing
 from the file too, and the line that says how many were dropped stands in its place. The file
 takes each line after the terminal has, so where the end of a run gives up on a terminal that
-holds a write, a line in the file says where the terminal stopped.
+holds a write, or a press ends the process first, a line in the file says where the terminal
+stopped; and it names a question never shown, its wait over before the terminal took it.
 
 `--no-log-prompt` or `ROBOGLOT_LOG_PROMPT=0` keeps the narration and drops the system prompt,
 which is forty to seventy lines and worth reading once. `ROBOGLOT_LOG_THINKING` is how much of

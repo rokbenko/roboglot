@@ -2721,14 +2721,20 @@ class AfterTheClose:
     def __call__(self, _signum: int, _frame: Any) -> None:
         AfterTheClose.heard += 1
         if time.monotonic() - self.since >= OUTSTAYED_S:
-            # Not while a command's writer still has something for the terminal: the terminal may
-            # be holding it, and a write of its own there would wait on that write, here on the
-            # main thread, and the press would never reach its way out (`roboglot.ui.writing`)
             ui = sys.modules.get("roboglot.ui")
-            if ui is None or not ui.terminal_behind():
-                with contextlib.suppress(OSError):
-                    os.write(2, OUTSTAYED.encode())
-            os._exit(EXIT_PRESSED)
+            try:
+                if ui is not None:
+                    # what a normal exit gives `terminal.txt`, its last line and its flush, for a
+                    # bound of its own (`roboglot.ui.last_word`)
+                    ui.last_word()
+                # Not while a command's writer still has something for the terminal: the terminal
+                # may be holding it, and a write of its own there would wait on that write, here on
+                # the main thread, and the press would never reach its way out (`ui.writing`)
+                if ui is None or not ui.terminal_behind():
+                    with contextlib.suppress(OSError):
+                        os.write(2, OUTSTAYED.encode())
+            finally:
+                os._exit(EXIT_PRESSED)
 
     def _deaf_to_the_end(self) -> None:
         with contextlib.suppress(ValueError):

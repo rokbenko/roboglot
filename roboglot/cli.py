@@ -249,25 +249,37 @@ def _terminal_record() -> Iterator[None]:
     is a refusal that has already printed its own line. A `KeyboardInterrupt` is somebody
     pressing Ctrl-C twice, which prints nothing at all. Anything else is a crash, and the
     traceback for it is drawn by `sys.excepthook` after this has closed, so the file would
-    otherwise end mid-sentence with no sign of why.
+    otherwise end mid-sentence with no sign of why (`_ended_on`).
 
     Inside it the terminal is written by a thread of its own (`ui.writing`), so a terminal that
     holds a write never holds the run's loop, and the capture closes only once that thread has
-    written what came before, the verdict among it."""
+    written what came before, the verdict among it. What the command ended on is told to the
+    capture before that wait as well, for a press that ends the process from inside it
+    (`ui.last_word`)."""
     capture = ui.begin_capture(header=_terminal_header())
     try:
         with ui.writing():
-            yield
-    except typer.Exit:
-        raise
-    except KeyboardInterrupt:
-        ui.note("^C")
-        raise
+            try:
+                yield
+            except BaseException as e:
+                capture.owed = _ended_on(e)
+                raise
     except BaseException as e:
-        ui.note(f"Roboglot crashed: {type(e).__name__}: {e}")
+        line = _ended_on(e)
+        if line is not None:
+            ui.note(line)
         raise
     finally:
         capture.close()
+
+
+def _ended_on(e: BaseException) -> str | None:
+    """What the saved terminal says of the way a command left, where nothing it printed does."""
+    if isinstance(e, typer.Exit):
+        return None
+    if isinstance(e, KeyboardInterrupt):
+        return "^C"
+    return f"Roboglot crashed: {type(e).__name__}: {e}"
 
 
 def _version_callback(value: bool) -> None:
@@ -1454,6 +1466,14 @@ class _TerminalHandOff:
     }
     """What the saved terminal says about each way a wait ends, since none of them printed."""
 
+    NOT_SHOWN = "(never shown, its wait over before the terminal took it) {question}"
+    """What the saved terminal says of a question whose wait ended while the terminal still held
+    what came before it: taken back (`ui.OnItsWay`), and never written."""
+
+    NO_LONGER_ASKED = "That question is no longer asked: its wait was over before you saw it."
+    """The line after a question whose own write the terminal held until its wait was over, which
+    nothing could take back, so nobody answers a question nobody waits for."""
+
     def __init__(self) -> None:
         self.switch: KillSwitch | None = None
         self.ended: str | None = None
@@ -1501,17 +1521,28 @@ class _TerminalHandOff:
         # a stale `pressed` from before the count would end the wait for the question below; one
         # set from now on is a press made as the question is put, and ends it
         self.switch.pressed.clear()
+        # and a stale no: the wait for Enter says afresh whether a line was typed, and one that
+        # never began left the last question's, so a question nobody saw was filed as answered no
+        self.switch.declined = False
         loop = asyncio.get_running_loop()
         began = loop.time()
-        self.say(text)
+        under_a_writer = ui.writer_on()
+        question = ui.OnItsWay(lambda: self.say(text))  # here and now with no writer on
         with ui.asking_a_person():
             # and the wait for Enter begins once the question is on the terminal, after every
             # line printed before it: a terminal that held its writes showed it late, and an Enter
             # typed before it could be read counted from when it was printed (`ui.writing`). What
             # ends the wait for Enter ends this wait too, and its time counts against the deadline
-            shown = not ui.writer_on() or await self._on_the_terminal(
-                presses, until_abort=until_abort, timeout_s=timeout_s
-            )
+            shown = False
+            try:
+                shown = not under_a_writer or await self._on_the_terminal(
+                    presses, until_abort=until_abort, timeout_s=timeout_s
+                )
+            finally:
+                if not shown:  # a second Ctrl-C, which cancels this, among the ways
+                    self._over_before_it_showed(question, text)
+            if shown and question.refused is not None:
+                raise question.refused  # nobody saw it, so no Enter answers it, as with no writer
             came = False
             if shown:
                 left = None if timeout_s is None else max(0.0, timeout_s - (loop.time() - began))
@@ -1536,6 +1567,22 @@ class _TerminalHandOff:
         ui.note(self.WAIT_ENDED[self.ended])
         return came
 
+    def _over_before_it_showed(self, question: ui.OnItsWay, text: str) -> None:
+        """A wait that ended while its question was still on its way to the terminal, on a press,
+        the abort, its deadline or a cancel: the question is taken back and never written, since
+        the Enter somebody pressed for it would answer the teardown's next one, which folds the
+        arm. One whose own write the terminal was holding is on the screen once it is let go, so
+        the line after it says it is over."""
+        if question.take_back():
+            ui.note(self.NOT_SHOWN.format(question=text))
+            return
+
+        def over() -> None:
+            if question.held:
+                self.say(self.NO_LONGER_ASKED)
+
+        ui.after_the_rest(over)
+
     async def _on_the_terminal(
         self, presses: int, *, until_abort: bool, timeout_s: float | None
     ) -> bool:
@@ -1544,7 +1591,8 @@ class _TerminalHandOff:
         first, a press since `presses` were counted, the abort where the wait watches it, or the
         wait's own deadline. A terminal that held its writes held the question, and the stop and
         the deadline with it, while the arm held its pose. The end of the keys stops this wait and
-        leaves the answer to the wait for Enter, which can still take an Enter it had read."""
+        leaves the answer to the wait for Enter: no key is read after it, for this question or a
+        later one."""
         import asyncio
 
         switch = self.switch

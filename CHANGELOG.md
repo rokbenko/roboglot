@@ -976,11 +976,11 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   run says it left the body doing, and once it takes a write again a line says how many, as in
   `log: 3 line(s) were not shown while the terminal took no writes; transcript.jsonl has every
   event`. A question is put once every line before it is on the terminal, and what ends its wait
-  for an answer, a press, the run's stop or its deadline, ends its wait for those lines too. The
-  end of a run waits for its last lines, the verdict among them, as long as the terminal goes on
-  taking them; past a minute, once the terminal holds a write, the process leaves without them,
-  with the run's own exit code, a crash's or a Ctrl-C's included, and `terminal.txt` says where
-  the terminal stopped.
+  for an answer, a press, the run's stop or its deadline, ends its wait for those lines too; one
+  still behind them then is never written. The end of a run waits for its last lines, the verdict
+  among them, as long as the terminal goes on taking them; past a minute, once the terminal holds
+  a write, the process leaves without them, with the run's own exit code, a crash's or a Ctrl-C's
+  included, and `terminal.txt` says where the terminal stopped.
 - **`roboglot log` replays a folder that is not what Roboglot writes without a traceback.** A
   transcript line that was JSON but not an object, one nested thousands deep, one that was not
   UTF-8, a `summary.json` that was not an object or not JSON, a `connect_s` that was a string,

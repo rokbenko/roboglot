@@ -171,9 +171,11 @@ have been: `log: 3 line(s) were not shown while the terminal took no writes; tra
 has every event`. What a person is asked is never dropped, nor is the verdict or what the end of
 the run says it left the body doing. A question is put only once every line before it has
 reached the terminal, and what ends its wait for an answer, a press, the run's stop or its
-deadline, ends its wait for those lines too. The end of a run waits for its last lines as long
-as the terminal goes on taking them; past a minute, once the terminal holds a write, the process
-leaves without them, and `terminal.txt` says where the terminal stopped.
+deadline, ends its wait for those lines too. One still behind them then is never written, so it
+is never on the screen above the next one, whose answer may move an arm. The end of a run waits
+for its last lines as long as the terminal goes on taking them; past a minute, once the terminal
+holds a write, the process leaves without them, and `terminal.txt` says where the terminal
+stopped.
 
 ## A detector on another machine
 

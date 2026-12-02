@@ -899,9 +899,10 @@ class AgentLoop:
         filled, is said where it can be: on the run's own error, which is what leaves `run`, and
         handed back for a run that has none. `text` can carry a transport's own words, so every
         character a terminal could act on is written out, as everywhere the terminal prints
-        outside text. While a command's writer is on it writes the line, in turn and kept, so the
-        teardown never waits on a terminal holding a write (`roboglot.ui.on_stderr`); a stream
-        that refuses it there is counted with the console's lines that could not be shown."""
+        outside text. While a command's writer is on it writes the line, in turn and kept, and the
+        teardown waits `ui.HELD_WRITE_S` for it at most: a refusal within that is handed back as
+        one made here is, and a terminal holding a write holds the teardown no longer
+        (`roboglot.ui.on_stderr`)."""
         try:
             from roboglot.ui import on_stderr, printable
 

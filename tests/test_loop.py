@@ -3103,6 +3103,42 @@ def test_a_line_the_loop_writes_to_stderr_itself_never_waits_for_a_held_terminal
     assert terminal.getvalue() == STOP_UNRECORDED.format(reason="the bus refused it") + "\n"
 
 
+class _StderrRefusesAll:
+    """A stderr that refuses every write, as one redirected to a file on a full disk refuses it."""
+
+    def write(self, s: str) -> int:
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    def flush(self) -> None:
+        pass
+
+
+@pytest.mark.parametrize("writer", [False, True], ids=["no writer", "under the writer"])
+def test_the_loop_is_told_when_stderr_refuses_its_own_line(
+    writer: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`_on_stderr` hands back a stderr that refused its line, for the run's own error and for
+    `RunResult.record_incomplete`, which the page and the exit code carry. Under a run's writer
+    the write was made later, on its thread, and its refusal only counted with the console's lines
+    that could not be shown, so the page was told the record was incomplete and not that stderr
+    refused to say so too. The writer's refusal is handed back now, as one made here always was,
+    where it comes within the wait for it (`ui.HELD_WRITE_S`, long enough here for any machine)."""
+    from roboglot import ui
+    from tests.support import UNTIL_WITHIN_S
+
+    monkeypatch.setattr(ui, "HELD_WRITE_S", UNTIL_WITHIN_S)
+    monkeypatch.setattr(ui, "_writer", None)  # put back as it was, whatever this leaves
+    monkeypatch.setattr(sys, "stderr", _StderrRefusesAll())
+    loop_like: Any = NS(_raising=None)
+    with ui.writing() if writer else contextlib.nullcontext():
+        refused = AgentLoop._on_stderr(loop_like, "the run's record is incomplete")
+        failed = ui.prints_failed()
+    assert refused is not None and "stderr refused it too" in refused, (
+        f"stderr refused the line and `_on_stderr` handed back {refused!r}"
+    )
+    assert failed == 0, f"the refusal was handed back and counted as an unshown line too: {failed}"
+
+
 async def test_what_the_teardown_says_about_the_body_is_never_dropped_for_a_held_terminal(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
