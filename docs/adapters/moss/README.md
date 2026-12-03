@@ -1,34 +1,28 @@
 # MOSS
 
-A small tracked rover that picks up litter: two tracks, a bin on top, and an arm derived from the
-SO-101 with a parallel gripper widened to 90 mm, which drops what it picks into the bin. It is
-mostly 3D printed and built by its owner from a bill of materials, by Laurent Genoud (Show
+A small tracked rover that picks up litter: two tracks, a bin on top, and an arm derived from
+the SO-101 with a parallel gripper widened to 90 mm, which drops what it picks into the bin. It
+is mostly 3D printed and built by its owner from a bill of materials, by Laurent Genoud (Show
 Robotics, Thailand). The maker's own word on where it stands, in the README at the pin: "The
 physical rover drives and demonstrates pick-and-drop motions. Autonomous litter picking and the
 full field test are not yet demonstrated."
 
-Upstream: [metrox-eth/moss](https://github.com/metrox-eth/moss). Its code is Apache-2.0, its
-hardware designs CC BY-NC-SA 4.0 from 1 November 2026, where copies given out before then keep
-the CERN-OHL-S-2.0 they came with, and its documentation CC BY 4.0. Read on **2026-12-03**,
-pinned at
-[`e6c46cf`](https://github.com/metrox-eth/moss/tree/e6c46cf6a50f047e56420feb861a8e11794131b0)
-(`main`, 2026-11-25). MOSS's software is `moss_dimos`, a blueprint package for dimOS, which is
-read at
-[`a7d19f7`](https://github.com/dimensionalOS/dimos/tree/a7d19f76158b01739b26e7a17390f89764aaef83),
-the commit MOSS's own Software.md installs. Neither has a software release, and MOSS's CHANGELOG
-says nothing is frozen, so a commit is the only honest pin, and every name was read from code
-rather than from docs. The maker's own words and figures are the exception, read from MOSS's
-README, its BOM, one of its docs and an issue, and each ref says which. Every name Roboglot's
-package spells in its code lives in
-[`adapters/moss/src/roboglot_moss/upstream_api.py`](../../../adapters/moss/src/roboglot_moss/upstream_api.py),
-and a test scans the package for any other spelling. The bridge imports nothing of Roboglot, so it
-spells its own, and its tests pin them to those refs.
-
 **Roboglot has never driven a MOSS rover.** The `cockpit` backend is exercised against a fake of
 MOSS's cockpit and against Roboglot's own bridge in `--fake`, both over loopback, and by hand
 against MOSS's own cockpit in its `--demo` mode, on Windows and on Linux
-([below](#the-check-against-mosss-own-cockpit)).
-Nothing here has run on a rover.
+([below](#the-check-against-mosss-own-cockpit)). Nothing here has run on a rover. What it can do
+is under [The manifest](#the-manifest) and [Its own verbs](#its-own-verbs).
+
+**Upstream** is [metrox-eth/moss](https://github.com/metrox-eth/moss). Its code is Apache-2.0,
+its hardware designs CC BY-NC-SA 4.0 from 1 November 2026, where copies given out before then
+keep the CERN-OHL-S-2.0 they came with, and its documentation CC BY 4.0. What was read of it is
+under [Upstream API](#upstream-api).
+
+**What you need.** `roboglot[moss]`, Roboglot's own adapter package, which needs no robot
+library. That is all the mock needs. A real rover needs its cockpit, Roboglot's bridge and the
+tunnel up ([Before it will answer](#before-it-will-answer)).
+
+**The shortest way to try it** is the first two commands.
 
 ```bash
 uv pip install 'roboglot[moss]'     # Roboglot's own adapter package, which needs no robot library
@@ -42,6 +36,8 @@ roboglot run moss-lookout --robot moss:cockpit --address http://127.0.0.1:8904
 
 ## Backends
 
+`moss:mock` runs every verb offline, and `moss:cockpit` is the real rover.
+
 | `--robot` | What it is | Status |
 |---|---|---|
 | `moss:mock` | the rover in memory: the tracks with their power floor and full power pivots, the ramp, the planner, the explorer, the arm cycle, the litter mission and the idle stop, with a synthetic nose and wrist camera | ✅ every verb runs offline in the test suite |
@@ -49,13 +45,20 @@ roboglot run moss-lookout --robot moss:cockpit --address http://127.0.0.1:8904
 
 The mock takes the rover's shape from its address, which a test or a dry run uses to see what a
 rover without a bridge, an arm or a mission is offered:
-`--address "mock://rover?stack=moss-nav&bridge=0&arm=0"`. With `arm` on, the mock's arm runs after
-the base stack, as on the rover, so its cockpit shows moss-arm, and with no bridge it is refused as
-the rover is. It reads `stack`, `bridge`, `arm`, `mission`, `camera`, `stamps`, `wall` (a wall at
-that x, which stalls the tracks), `idle` (the idle stop's limit in seconds) and `litter` (how many
-pieces of litter to lay out ahead).
+`--address "mock://rover?stack=moss-nav&bridge=0&arm=0"`. With `arm` on, the mock's arm runs
+after the base stack, as on the rover, so its cockpit shows moss-arm, and with no bridge it is
+refused as the rover is.
+
+It reads `stack`, `bridge`, `arm`, `mission`, `camera` and `stamps`, and three keys with a
+value:
+
+* **`wall`** is a wall at that x, which stalls the tracks.
+* **`idle`** is the idle stop's limit in seconds.
+* **`litter`** is how many pieces of litter to lay out ahead.
 
 ## How Roboglot reaches it
+
+Roboglot speaks to the rover over two HTTP surfaces: MOSS's own cockpit, and Roboglot's bridge.
 
 ```
 laptop: Roboglot, moss:cockpit                 the rover, with MOSS's own .venv
@@ -65,24 +68,28 @@ laptop: Roboglot, moss:cockpit                 the rover, with MOSS's own .venv
 ```
 
 **MOSS's cockpit** (`tools/moss_cockpit.py`) is the rover's only network surface. It is a
-standard library HTTP server on port 8904 that taps the stack's LCM bus. Roboglot reads its
-`/state.json` for the stack, the pose, the battery, the firmware's mode, the stall flag, the nav
-state and the idle stop, and sends its commands: a goal for the planner, the explorer's start
-and stop, the soft stop and the idle stop's keepalive. Every command carries the
-`X-Requested-With: moss-cockpit` header the cockpit asks for.
+standard library HTTP server on port 8904 that taps the stack's LCM bus.
 
-**Roboglot's bridge** ([`bridge/moss/`](../../../bridge/moss/README.md)) is one file the owner copies
-to the rover and runs with MOSS's own interpreter, beside the cockpit. It is what the cockpit
-has no command for: a twist with a deadman of its own, a frame that says when it was taken, the
-maker's arm cycle with a cancel that leaves the arm holding, and the litter mission's own stop.
-It never imports Roboglot.
+* **Roboglot reads** its `/state.json`, for the stack, the pose, the battery, the firmware's
+  mode, the stall flag, the nav state and the idle stop.
+* **Roboglot sends** its commands: a goal for the planner, the explorer's start and stop, the
+  soft stop and the idle stop's keepalive. Every command carries the
+  `X-Requested-With: moss-cockpit` header the cockpit asks for.
 
-**Roboglot imports neither MOSS nor dimOS.** Both run on the rover, in MOSS's own environment, and
-dimOS's RPC is pickled Python on the rover's LCM bus, which is nothing a laptop should join. So
-`roboglot[moss]` is `roboglot-moss`, which speaks the two HTTP surfaces with the standard library and
-installs anywhere Roboglot does.
+**Roboglot's bridge** ([`bridge/moss/`](../../../bridge/moss/README.md)) is one file the owner
+copies to the rover and runs with MOSS's own interpreter, beside the cockpit. It is what the
+cockpit has no command for: a twist with a deadman of its own, a frame that says when it was
+taken, the maker's arm cycle with a cancel that leaves the arm holding, and the litter mission's
+own stop. It never imports Roboglot.
+
+**Roboglot imports neither MOSS nor dimOS.** Both run on the rover, in MOSS's own environment,
+and dimOS's RPC is pickled Python on the rover's LCM bus, which is nothing a laptop should join.
+So `roboglot[moss]` is `roboglot-moss`, which speaks the two HTTP surfaces with the standard
+library and installs anywhere Roboglot does.
 
 ## What this robot cannot do
+
+It is a rover on two tracks with an arm, and it cannot:
 
 - **Slide sideways.** It runs on two tracks, so `max_vy` is 0 and `vy` is dropped.
 - **Turn slowly on the spot.** MOSS's base adapter raises any moving track below 20% to 20%, and
@@ -107,13 +114,19 @@ Its datasheet, which the pilot is shown and told to judge a task against before 
 | Terrain | a flat indoor floor, which is what has been demonstrated. Not rated for stairs, steps, kerbs or slopes |
 | Not published | payload, reach, endurance, height. Of the battery bay the maker writes that it is "not a claim about battery capacity or runtime" |
 
-And its notes: 0.32 m/s at full power, measured by its maker. A 3S battery whose BMS cuts at
-10.2 V, under the launcher's own floor of 10.8 V. Jaws that open to 90 mm. The maker's own
-warning, a prototype with a lithium battery and no certified protection: "Put it on blocks for
-the first run". And built for streets and beaches, with neither autonomous picking nor a field
-test demonstrated yet.
+And its notes:
+
+* **Speed:** 0.32 m/s at full power, measured by its maker.
+* **Battery:** a 3S battery whose BMS cuts at 10.2 V, under the launcher's own floor of 10.8 V.
+* **Jaws:** they open to 90 mm.
+* **The maker's own warning:** a prototype with a lithium battery and no certified protection:
+  "Put it on blocks for the first run".
+* **Where it stands:** built for streets and beaches, with neither autonomous picking nor a
+  field test demonstrated yet.
 
 ## The manifest
+
+The manifest says what Roboglot may ask of the rover and what it holds the rover to.
 
 | Field | Value |
 |---|---|
@@ -124,12 +137,13 @@ test demonstrated yet.
 | `safety_authority` | `native: none`, `deadman: true` with the bridge and `false` without it, `heartbeat_hz: 2` |
 | `extras` | the blueprint and the stacks the manifest covers, the cameras, the cockpit's URL, the bridge's URL and version or why there is none, the track width, the stop ramp, the firmware and driver names, `deadman_scope`, `speech: none` and `assumptions` |
 
-`max_vx` is Roboglot's schema cap of 0.3 m/s, which binds, since MOSS's full power is 0.32.
-`max_wz` is MOSS's own `SERVO_W_MAX`, the litter mission's fastest servo turn. `deadman: true`
-is claimed only when the bridge answers and can publish on the rover's bus, and
-`extras.deadman_scope` says what its deadman covers: its own twist deadman, and three missed
-keepalives after a session goes quiet, the arm cycle and whatever that session started through
-the cockpit.
+* **`max_vx`** is Roboglot's schema cap of 0.3 m/s, which binds, since MOSS's full power is
+  0.32.
+* **`max_wz`** is MOSS's own `SERVO_W_MAX`, the litter mission's fastest servo turn.
+* **`deadman: true`** is claimed only when the bridge answers and can publish on the rover's
+  bus. `extras.deadman_scope` says what its deadman covers: its own twist deadman, and three
+  missed keepalives after a session goes quiet, the arm cycle and whatever that session started
+  through the cockpit.
 
 `roboglot list-verbs` describes every stack's verbs together, which is what a task is validated
 against before anything connects. Connect narrows it to what answered:
@@ -144,14 +158,22 @@ against before anything connects. Connect narrows it to what answered:
 | where it is, by the cockpit's pose: `map`, `mark_place`, `forget_place` (all core) | ✓ | ✓ | ✓ |
 | with the planner and the bridge: its own `go_to_place` | no planner | ✓ | no |
 
-**Refused at connect**, each in a sentence that names the fix: no cockpit, a cockpit that answers
-its state with an error, a cockpit in `--demo` mode, a bridge that refuses the token or speaks
-another version of Roboglot's protocol, no stack, a stack that is not MOSS's or one of MOSS's that
-Roboglot does not know, `moss-gamepad` or `moss-base` (the pad and the base alone, with no odometry),
-a cockpit that shows the `moss-arm` run, the newest whenever the arm runs, with no bridge to see the
-base stack behind it, a bus that is not LCM, and `moss-litter` without the bridge or without the
-mission's RPC answering. A bridge that answers but cannot publish on the rover's bus counts as no
-bridge, and says why. This is the mock's, refused as the rover would be:
+**Refused at connect**, each in a sentence that names the fix:
+
+* no cockpit,
+* a cockpit that answers its state with an error,
+* a cockpit in `--demo` mode,
+* a bridge that refuses the token or speaks another version of Roboglot's protocol,
+* no stack,
+* a stack that is not MOSS's or one of MOSS's that Roboglot does not know,
+* `moss-gamepad` or `moss-base` (the pad and the base alone, with no odometry),
+* a cockpit that shows the `moss-arm` run, the newest whenever the arm runs, with no bridge to
+  see the base stack behind it,
+* a bus that is not LCM,
+* and `moss-litter` without the bridge or without the mission's RPC answering.
+
+A bridge that answers but cannot publish on the rover's bus counts as no bridge, and says why.
+This is the mock's, refused as the rover would be:
 
 ```
 ✗ error: moss:mock at mock://rover?stack=moss-litter&bridge=0&arm=0: moss: on moss-litter the mission listens to no stop the cockpit can send, and only Roboglot's bridge can call the mission's own:
@@ -184,16 +206,18 @@ cockpit on the rover (tools/moss-fly.sh cockpit) and reach it through the tunnel
 
 ## Where it is, and its places
 
-The cockpit's pose is the stack's odometry, and Roboglot reads it as where the rover is, dated on
-the rover's clock: the state's own `ts` less the pose's age. That date wanders by milliseconds,
-since the cockpit rounds the age to a hundredth of a second and reads its wall clock after other
-work, so the same pose read again is taken for the same reading and keeps its date. Its frame is
-the stack's run, `odom:moss:<run_id>`, and nothing but a new run begins it again, a date going
-back included: a place marked in one run is there to drive back to over any connection to the
-same run, and orphaned once the stack starts again. A pose older than the rover's own odom rate
-allows (`pose_limit_s`) is no reading. The map MOSS keeps is its own, and Roboglot draws none of
-it: `map` says where the rover is and lists its places
-([concepts/places.md](../../concepts/places.md)).
+The cockpit's pose is the stack's odometry, and Roboglot reads it as where the rover is.
+
+* **Its date** is on the rover's clock: the state's own `ts` less the pose's age. That date
+  wanders by milliseconds, since the cockpit rounds the age to a hundredth of a second and reads
+  its wall clock after other work, so the same pose read again is taken for the same reading and
+  keeps its date.
+* **Its frame** is the stack's run, `odom:moss:<run_id>`, and nothing but a new run begins it
+  again, a date going back included. A place marked in one run is there to drive back to over
+  any connection to the same run, and orphaned once the stack starts again.
+* **A pose older** than the rover's own odom rate allows (`pose_limit_s`) is no reading.
+* **The map** MOSS keeps is its own, and Roboglot draws none of it: `map` says where the rover
+  is and lists its places ([concepts/places.md](../../concepts/places.md)).
 
 ## Its own verbs
 
@@ -202,32 +226,53 @@ None of them is named `pick`, which is a policy verb.
 | Verb | Class | What it does |
 |---|---|---|
 | `drive_to(x_m, y_m, frame)` | `safe`, as core `go_to` | a goal for MOSS's own planner, at most 2 m from the rover, in the body frame (forward and left) or along the map's axes. It trusts `goal_reached` only once the cockpit echoes the goal it sent, fails if another goal replaces it, stops on a stall or after 48 s, and always ends with a stop |
-| `go_to_place(name, face, timeout_s)` | `safe`, as the core verb it stands in for | to a place `mark_place` kept, by the planner: `drive_to`'s goals, at most 2 m each along the straight line to it, and never a twist while one is out, since every message on the pad's topic cancels the planner's goal. Before each goal it hears a stop and reads the run's `abort_when` rules and the planner's gates that can change on the way (`cockpit_fresh`, `pose_fresh`, `battery_ok`, `not_stalled`) again, and each goal gets only what is left of `timeout_s`. It does not turn to face the way the place faced, since the rover's pivots run at full power and its odometry under-reads them, and says so when asked. It says what the planner said and how far the odometry puts the rover from the place, and when it ends short, why and after how many goals |
+| `go_to_place(name, face, timeout_s)` | `safe`, as the core verb it stands in for | to a place `mark_place` kept, by the planner, in `drive_to`'s goals ([how it walks](#how-go_to_place-walks)) |
 | `explore(minutes)` | `confirm` | MOSS's own explorer, at most 8 minutes. It checks for an interruption every second and ends with the explorer's stop and the soft stop, early if the explorer runs out of frontier |
 | `collect_litter(minutes)` | `dangerous` | the rover handed to MOSS's own litter mission, at most 8 minutes: it explores, drives to any litter it confirms and runs the arm cycle by itself. It ends with the mission's own stop, and succeeds only if the bridge confirmed it |
 | `pick_and_drop(pick_pose)` | `confirm` | the maker's fixed cycle, about 37 s: out of the drive pose, the jaws closed at one point in front, and whatever they hold into the bin. `pick` for an object standing, `pick_low` for one lying down. Every parameter has a default, so `approach_and(then="pick_and_drop")` can run it |
 | `stow_arm` | `confirm` | the cycle from its own `back_to_clear`, which first moves the arm over the bin if it is elsewhere, then back to its drive pose. Nothing checks the scene on the way |
 
-`collect_litter` works **once per stack start**. Every stop Roboglot sends on `moss-litter` ends the
-mission, the `stop` verb's and the one at the end of every run among them, and a stopped mission
-stays stopped until the owner restarts the stack. A session that started nothing sends no stop
-when it closes, so a `roboglot doctor` on `moss-litter` leaves the mission running and reports
-the rover healthy.
+`collect_litter` works **once per stack start**. Every stop Roboglot sends on `moss-litter` ends
+the mission, the `stop` verb's and the one at the end of every run among them, and a stopped
+mission stays stopped until the owner restarts the stack. A session that started nothing sends
+no stop when it closes, so a `roboglot doctor` on `moss-litter` leaves the mission running and
+reports the rover healthy.
 
-`collect_litter` is `dangerous`, so it runs only when a person answers its confirm at a terminal.
-Under `--yes`, a team's standing answer, the MCP server or a pipe on stdin nobody is asked, and
-it is refused before its question is put. With no task file it is not allowed at all, so it needs
-a `.glot` that allows it ([ADR-0056](../../adr/0056-moss-through-its-cockpit-and-a-bridge.md)).
+`collect_litter` is `dangerous`, so it runs only when a person answers its confirm at a
+terminal. Under `--yes`, a team's standing answer, the MCP server or a pipe on stdin nobody is
+asked, and it is refused before its question is put. With no task file it is not allowed at all,
+so it needs a `.glot` that allows it
+([ADR-0056](../../adr/0056-moss-through-its-cockpit-and-a-bridge.md)).
 
-Over MCP, a verb that runs for minutes, `explore` among them, may outlast the client's own timeout
-for one tool call, and `collect_litter` does not run there at all. So may `stop` at its worst.
-Its own timeout is 72 s, the bridge's worst case with every RPC on the rover answering at its
-timeout and Roboglot's wait beyond it, and a client's own limit for a tool call, often about
-60 s, can fire first. With the rover answering, a stop off `moss-litter` takes a few round
-trips, a zero, one cancel and the soft stop, and on `moss-litter` it also waits for the
-mission's stop to be confirmed, at most 4 s after it went out.
+### How `go_to_place` walks
+
+It walks to a place `mark_place` kept, by the planner.
+
+* **Its goals** are `drive_to`'s goals, at most 2 m each along the straight line to the place,
+  and never a twist while one is out, since every message on the pad's topic cancels the
+  planner's goal.
+* **Before each goal** it hears a stop and reads the run's `abort_when` rules and the planner's
+  gates that can change on the way (`cockpit_fresh`, `pose_fresh`, `battery_ok`, `not_stalled`)
+  again, and each goal gets only what is left of `timeout_s`.
+* **It does not turn to face** the way the place faced, since the rover's pivots run at full
+  power and its odometry under-reads them, and says so when asked.
+* **What it says** is what the planner said and how far the odometry puts the rover from the
+  place, and when it ends short, why and after how many goals.
+
+### Over MCP
+
+* **A long verb** that runs for minutes, `explore` among them, may outlast the client's own
+  timeout for one tool call, and `collect_litter` does not run there at all.
+* **So may `stop`** at its worst. Its own timeout is 72 s, the bridge's worst case with every
+  RPC on the rover answering at its timeout and Roboglot's wait beyond it, and a client's own
+  limit for a tool call, often about 60 s, can fire first.
+* **With the rover answering,** a stop off `moss-litter` takes a few round trips, a zero, one
+  cancel and the soft stop, and on `moss-litter` it also waits for the mission's stop to be
+  confirmed, at most 4 s after it went out.
 
 ## The stop contract
+
+The table gives, for each thing that can move, what `stop` does and what a dropped link does.
 
 | What is moving | Roboglot's `stop` | A dropped link, with the bridge | Without the bridge |
 |---|---|---|---|
@@ -237,131 +282,161 @@ mission's stop to be confirmed, at most 4 s after it went out.
 | the arm cycle, through the bridge | the cancel: the script stopped, `cancel_trajectory`, the joints read twice, then 12 s of watching them for a trajectory sent before the stop, so the arm holds where it was | the bridge cancels the cycle that session started, and reads the arm. A script that dies any way but its own has the trajectory it sent cancelled and the arm read as soon as the bridge reads its exit | no arm verbs exist |
 | the litter mission | the mission's own stop, then at once the zero, then the end of the mission's own pick script and the arm's cancel, then the mission's stop confirmed, and the soft stop beside it all | the bridge runs the whole stop for the session that started the mission, and leaves running a mission the session only watched | `moss-litter` is refused at connect |
 
-- **The transport's `stop()`** is the bridge's `/stop` and the cockpit's `/cmd/stop`, sent at
-  once, every time. Each failure is kept and reported, and neither half skips the other or waits
-  for it. Off `moss-litter` the bridge sends its zero first and cancels the arm after it, so a
-  coordinator that hangs never holds back the zero that ends a twist or a planner goal. Roboglot
-  waits 67 s for the bridge's answer, which covers the bridge's own worst case with every RPC on
-  the rover answering at its timeout, and a stop not answered by then is reported as not
-  delivered. The stop verb's own timeout, 72 s, covers that wait, so a slow stop is waited out
-  and never cut short into a second one, and a close after a stop that reached both surfaces,
-  with nothing started since, sends nothing. Every stop does the same arm step, a verb's own at
-  its end as much as the stop verb's: `cancel_trajectory`, and when it finds nothing executing,
-  with no cycle of Roboglot's and no pick of the mission's in play, that is all, with no reads
-  and no watch. The `stop` verb sends it, and so does the end of every run, a run refused
-  before it moved anything among them, and of every MCP session. On `moss-litter` that ends the
-  mission whoever started it, and that is by plan: the mission runs again once the owner
-  restarts the stack.
-- **A stop is for the run Roboglot connected to.** The stop and every keepalive name the base
-  stack's run, and the bridge goes by whether that run is still alive, not by which run is
-  newest: a second dimOS run started beside it by hand changes nothing, and the stop and a
-  halt still reach it. Once it has ended, the owner having restarted the stack, the bridge's
-  stop sends the new run no mission stop and no zero, cancels only an arm cycle the stopping
-  session started, and says why, and the cockpit's soft stop is not sent either. The bridge's
-  last keepalive answer says whether the run still runs. With no bridge the cockpit's own
-  state says, which shows only the newest run: a newer run of the same blueprint is taken as
-  a restart, and one of any other, moss-arm's among them, says nothing of the base's run, so
-  the soft stop then goes out. A stop that names no run stops whatever runs. A session kept
-  on a run that has gone halts nothing of the new one when it drops, and its close note says
-  the stack restarted.
-- **`close()` halts what its session started, and nothing else.** After `collect_litter` it is
+### What the transport's `stop()` sends
+
+* **It is the bridge's `/stop` and the cockpit's `/cmd/stop`,** sent at once, every time. Each
+  failure is kept and reported, and neither half skips the other or waits for it.
+* **Off `moss-litter` the bridge sends its zero first** and cancels the arm after it, so a
+  coordinator that hangs never holds back the zero that ends a twist or a planner goal.
+* **Roboglot waits 67 s for the bridge's answer,** which covers the bridge's own worst case with
+  every RPC on the rover answering at its timeout, and a stop not answered by then is reported
+  as not delivered. The stop verb's own timeout, 72 s, covers that wait, so a slow stop is
+  waited out and never cut short into a second one, and a close after a stop that reached both
+  surfaces, with nothing started since, sends nothing.
+* **Every stop does the same arm step,** a verb's own at its end as much as the stop verb's:
+  `cancel_trajectory`, and when it finds nothing executing, with no cycle of Roboglot's and no
+  pick of the mission's in play, that is all, with no reads and no watch. The `stop` verb sends
+  it, and so does the end of every run, a run refused before it moved anything among them, and
+  of every MCP session.
+* **On `moss-litter`** that ends the mission whoever started it, and that is by plan: the
+  mission runs again once the owner restarts the stack.
+
+### A stop is for the run Roboglot connected to
+
+* **The stop and every keepalive name the base stack's run,** and the bridge goes by whether
+  that run is still alive, not by which run is newest: a second dimOS run started beside it by
+  hand changes nothing, and the stop and a halt still reach it.
+* **Once it has ended,** the owner having restarted the stack, the bridge's stop sends the new
+  run no mission stop and no zero, cancels only an arm cycle the stopping session started, and
+  says why, and the cockpit's soft stop is not sent either.
+* **The bridge's last keepalive answer** says whether the run still runs. With no bridge the
+  cockpit's own state says, which shows only the newest run: a newer run of the same blueprint
+  is taken as a restart, and one of any other, moss-arm's among them, says nothing of the base's
+  run, so the soft stop then goes out.
+* **A stop that names no run** stops whatever runs. A session kept on a run that has gone halts
+  nothing of the new one when it drops, and its close note says the stack restarted.
+
+### What `close()` halts
+
+* **`close()` halts what its session started, and nothing else.** After `collect_litter` it is
   the whole stop. Otherwise it cancels the session's own arm cycle by its id, through the
   bridge's `/arm/cancel`, zeroes a twist of its own that the bridge may still be repeating, and
   sends the soft stop for a goal or an exploration it started. A session that started nothing
   sends nothing when it closes, and one that sent no stop either, `roboglot doctor` among them,
   leaves no close note.
-- **The mission's stop goes out first, the zero at once after it, and then the arm's cancel.**
-  The base stops whatever ending the pick and the arm's cancel take. A cycle cancelled under a
-  mission not yet told to stop makes the maker's script exit on its lag watch, the mission marks
-  the pick failed, and its next tick sets the rover exploring again. The mock reproduces that
-  race, and a test proves the order prevents it. Nothing waits on the mission before the arm is
-  cancelled, and a test with a mission slow to stop proves that too.
-- **The mission's own pick is ended before the cancel.** The mission's stop leaves its pick
-  running (`MISSION_STOP_LEAVES_PICK`), and a pick whose script is still importing dimOS and
-  reading the joints has sent nothing for a cancel to find: its trajectory would go out after
-  the cancel and play the whole cycle. So the bridge finds the maker's script among the stack's
-  own processes, or the stack's `MOSS_PICK_CMD`, sends it and every process under it SIGTERM,
-  then SIGKILL for any that outlives its grace, and only then cancels the trajectory and reads
-  the arm twice. A `MOSS_PICK_CMD` of one argument is refused, since a program alone is what
-  the stack's own workers may run too: the bridge's hello and every stop on `moss-litter` say
-  so, and only the maker's script is looked for. A hold is always a reading: an arm whose
-  joints did not answer after the cancel is reported unread, never held.
-  Two still reads are not a hold on their own either, since a trajectory in one of its pauses
-  reads still: a last cancel must find nothing executing. A cycle of Roboglot's cancelled while
-  it was still starting is cancelled once more half a second later, for an `execute_trajectory`
-  its script sent just before it was ended. On `moss-litter`, once the mission's stop has had
-  its time, the stack's picks are looked for again and ended, for one the mission's last tick
-  started after the first look, and the arm is cancelled and read once more, no sooner than
-  half a second after the first cancel. The watch starts after a stop whose cancel found a
-  trajectory executing, or that ended a cycle of Roboglot's or a pick of the mission's: the bridge
-  then watches the arm for `ARM_GUARD_S`, 12 s from the stop's last cancel, since a pick its
-  looks did not find sends its trajectory within the maker's script's startup, which Roboglot
-  bounds at 10 s (`ARM_PLAY_STARTUP`), and a trajectory once sent lands within one RPC's
-  timeout, 2 s. Joints that move inside the window are cancelled again, and the arm is called
-  held only once it has passed. Until then the stop says the arm read still, the verbs and the
-  close say the bridge still watches it, and a cycle is refused. A routine stop whose cancel
-  found nothing executing, a verb's own at its end among them, starts no watch, so the cycle
-  after it runs.
-- **The mission's stop is confirmed by silence.** dimOS sends a module's stop without waiting
-  for an answer, because the module closes its RPC service as it stops. So after the cancel and
-  the zero the bridge asks `mission_status` until it falls silent, at most 4 s after the stop
-  went out, and counts that silence only from a mission it heard answer before, as it does
-  when Roboglot connects. Each probe that still hears the mission sends its stop again, since a
-  stop sent without an answer may never have arrived. The silence counts only when the arm's
-  coordinator answers in the same breath: with both silent the bus itself may be down. A stop
-  it cannot confirm is reported as a failure, the close note says the mission may still be
-  running, and the arm's cancel and the zero have gone out either way.
-- **A dropped session halts what that session started.** The session's keepalives go from the
-  loop's own heartbeat, one each beat, first in it and again every half second while the beat
-  waits on a cockpit slow to answer, so a dead process, a dead link and a wedged loop all stop
-  them, and the deadman covers all three. Each session is named by an id its transport draws at
-  random, and each keepalive declares the bridge's own 1 s cap as its period,
-  never a measured one, so the window is 3 s and one keepalive late by a second or two costs
-  nothing. Three missed periods later the bridge halts what that session said it started and
-  nothing else: its own arm cycle, and a goal or an exploration it started, with
-  `stop_explore_cmd`, `stop_movement` and a zero. Every keepalive answer after says what was
-  halted, from the moment the halt starts, so a session back while a long halt runs reads it at
-  once, and a halt of something the session started fails its heartbeat, which stops the run
-  with the reason. A prompt on the terminal holds the loop too, and nothing is started while a
-  question is on the screen, so a halt then halts nothing and is no event. A start is said to
-  the bridge before it goes out, and a start whose answer is lost is kept and stopped, so a
-  Roboglot that dies the instant after is still covered. A doctor or a second Roboglot beside a run
-  never touches the run's session. On `moss-litter` the whole stop runs only for a session that
-  started the mission: a run that only watched the owner's mission, or a `roboglot doctor`, leaves
-  it running when its link drops, and an explicit stop, the end of every run among them, still
-  ends it.
-- **`close()` never sends a go limp call**, and **Roboglot never posts `/cmd/stack`**, whose stop
-  ends every dimOS run and turns the arm's torque off. A test reads the package's source to
+* **`close()` never sends a go limp call**, and **Roboglot never posts `/cmd/stack`**, whose
+  stop ends every dimOS run and turns the arm's torque off. A test reads the package's source to
   prove no code path can send either.
-- **The arm and the idle stop.** A run that moved the arm and ends with it out of its drive
-  pose leaves it there, and the close note says so. It says the arm is holding only when the
-  arm was read to hold after its cancel, and otherwise what reading there was. The cockpit's
-  idle stop counts idle time only while the newest dimOS run is `moss-nav` or `moss-explore`,
-  so with moss-arm started after the base stack it counts none. A stack it does end, after
-  300 s, goes with `tools/moss-fly.sh stop`, which ends the arm's run too, and the arm's adapter
-  turns its torque off as its run ends. Roboglot sends the cockpit's keepalive from its loop's own
-  heartbeat while it is connected, and nothing does after. A prompt holds the loop, so none goes
-  while a question waits: one left open longer than about two thirds of the cockpit's idle limit
-  lets a stack the idle stop counts be ended under it, the arm's torque with it. Stow the arm
-  before you leave a prompt open.
-- **How long a stop takes** is the firmware's own ramp, which the bridge reads from the stack
+
+### The mission's stop and the arm's cancel
+
+**The mission's stop goes out first, the zero at once after it, and then the arm's cancel.** The
+base stops whatever ending the pick and the arm's cancel take. A cycle cancelled under a mission
+not yet told to stop makes the maker's script exit on its lag watch, the mission marks the pick
+failed, and its next tick sets the rover exploring again. The mock reproduces that race, and a
+test proves the order prevents it. Nothing waits on the mission before the arm is cancelled, and
+a test with a mission slow to stop proves that too.
+
+**The mission's own pick is ended before the cancel.**
+
+* **The mission's stop leaves its pick running** (`MISSION_STOP_LEAVES_PICK`), and a pick whose
+  script is still importing dimOS and reading the joints has sent nothing for a cancel to find:
+  its trajectory would go out after the cancel and play the whole cycle.
+* **The bridge finds the maker's script** among the stack's own processes, or the stack's
+  `MOSS_PICK_CMD`, sends it and every process under it SIGTERM, then SIGKILL for any that
+  outlives its grace, and only then cancels the trajectory and reads the arm twice.
+* **A `MOSS_PICK_CMD` of one argument** is refused, since a program alone is what the stack's
+  own workers may run too: the bridge's hello and every stop on `moss-litter` say so, and only
+  the maker's script is looked for.
+* **A hold is always a reading:** an arm whose joints did not answer after the cancel is
+  reported unread, never held. Two still reads are not a hold on their own either, since a
+  trajectory in one of its pauses reads still: a last cancel must find nothing executing.
+* **A cycle of Roboglot's cancelled while it was still starting** is cancelled once more half a
+  second later, for an `execute_trajectory` its script sent just before it was ended.
+* **On `moss-litter`,** once the mission's stop has had its time, the stack's picks are looked
+  for again and ended, for one the mission's last tick started after the first look, and the arm
+  is cancelled and read once more, no sooner than half a second after the first cancel.
+* **The watch** starts after a stop whose cancel found a trajectory executing, or that ended a
+  cycle of Roboglot's or a pick of the mission's.
+* **The bridge then watches the arm** for `ARM_GUARD_S`, 12 s from the stop's last cancel, since
+  a pick its looks did not find sends its trajectory within the maker's script's startup, which
+  Roboglot bounds at 10 s (`ARM_PLAY_STARTUP`), and a trajectory once sent lands within one
+  RPC's timeout, 2 s. Joints that move inside the window are cancelled again, and the arm is
+  called held only once it has passed. Until then the stop says the arm read still, the verbs
+  and the close say the bridge still watches it, and a cycle is refused.
+* **No watch** follows a routine stop whose cancel found nothing executing, a verb's own at its
+  end among them, so the cycle after it runs.
+
+**The mission's stop is confirmed by silence.**
+
+* **dimOS sends a module's stop without waiting for an answer,** because the module closes its
+  RPC service as it stops. So after the cancel and the zero the bridge asks `mission_status`
+  until it falls silent, at most 4 s after the stop went out, and counts that silence only from
+  a mission it heard answer before, as it does when Roboglot connects.
+* **Each probe** that still hears the mission sends its stop again, since a stop sent without an
+  answer may never have arrived.
+* **The silence counts only when the arm's coordinator answers in the same breath:** with both
+  silent the bus itself may be down.
+* **A stop it cannot confirm** is reported as a failure, the close note says the mission may
+  still be running, and the arm's cancel and the zero have gone out either way.
+
+### A dropped session halts what that session started
+
+* **The session's keepalives go from the loop's own heartbeat,** one each beat, first in it and
+  again every half second while the beat waits on a cockpit slow to answer, so a dead process, a
+  dead link and a wedged loop all stop them, and the deadman covers all three.
+* **Each session is named by an id its transport draws at random,** and each keepalive declares
+  the bridge's own 1 s cap as its period, never a measured one, so the window is 3 s and one
+  keepalive late by a second or two costs nothing.
+* **Three missed periods later the bridge halts** what that session said it started and nothing
+  else: its own arm cycle, and a goal or an exploration it started, with `stop_explore_cmd`,
+  `stop_movement` and a zero. Every keepalive answer after says what was halted, from the moment
+  the halt starts, so a session back while a long halt runs reads it at once, and a halt of
+  something the session started fails its heartbeat, which stops the run with the reason.
+* **A prompt on the terminal** holds the loop too, and nothing is started while a question is on
+  the screen, so a halt then halts nothing and is no event.
+* **A start is said to the bridge before it goes out,** and a start whose answer is lost is kept
+  and stopped, so a Roboglot that dies the instant after is still covered.
+* **A doctor or a second Roboglot** beside a run never touches the run's session.
+* **On `moss-litter`** the whole stop runs only for a session that started the mission: a run
+  that only watched the owner's mission, or a `roboglot doctor`, leaves it running when its link
+  drops, and an explicit stop, the end of every run among them, still ends it.
+
+### The arm and the idle stop
+
+* **A run that moved the arm** and ends with it out of its drive pose leaves it there, and the
+  close note says so. It says the arm is holding only when the arm was read to hold after its
+  cancel, and otherwise what reading there was.
+* **The cockpit's idle stop** counts idle time only while the newest dimOS run is `moss-nav` or
+  `moss-explore`, so with moss-arm started after the base stack it counts none. A stack it does
+  end, after 300 s, goes with `tools/moss-fly.sh stop`, which ends the arm's run too, and the
+  arm's adapter turns its torque off as its run ends.
+* **Roboglot sends the cockpit's keepalive** from its loop's own heartbeat while it is
+  connected, and nothing does after. A prompt holds the loop, so none goes while a question
+  waits: one left open longer than about two thirds of the cockpit's idle limit lets a stack the
+  idle stop counts be ended under it, the arm's torque with it. Stow the arm before you leave a
+  prompt open.
+* **How long a stop takes** is the firmware's own ramp, which the bridge reads from the stack
   and reports: with MOSS's launcher, 5 ms per percent, half a second from full power.
 
 ## Motion on a base that pivots only at full power
 
-No core verb is overridden. The bridge shapes every twist on the rover, where the timing is real,
-and every rule is the maker's own.
+No core verb is overridden. The bridge shapes every twist on the rover, where the timing is
+real, and every rule is the maker's own.
 
 - **Arcs.** With `vx` not zero, `|wz|` is kept at or under `2|vx| / track`, with the stack's own
   track width, so the inner track never reverses into a full power pivot. The answer reports any
   clip, and `move`'s description tells the pilot the rover turns slower than asked, never faster.
-- **Spins.** With `vx` zero, a turn is sent as the maker's own pulses: `PULSE_S` of twist, then a
-  rest of zeros. Only the rest scales: every pulse is the same full power pulse, and the rest is
-  the maker's `REST_S` scaled by `max_wz / |wz|`. At the manifest's ceiling that is the maker's
-  own rhythm, and a smaller turn rate turns slower by a longer rest between the same pulses,
-  though not in exact proportion, since the pulse itself does not shrink. The pulses are timed
-  on the rover: timed from the laptop, each would last as long as the deadman.
-  How far one pulse turns the rover nobody has measured.
+- **Spins.** With `vx` zero, a turn is sent as the maker's own pulses: `PULSE_S` of twist, then
+  a rest of zeros.
+  * Only the rest scales: every pulse is the same full power pulse, and the rest is the maker's
+    `REST_S` scaled by `max_wz / |wz|`.
+  * At the manifest's ceiling that is the maker's own rhythm, and a smaller turn rate turns
+    slower by a longer rest between the same pulses, though not in exact proportion, since the
+    pulse itself does not shrink.
+  * The pulses are timed on the rover: timed from the laptop, each would last as long as the
+    deadman.
+  * How far one pulse turns the rover nobody has measured.
 - **The core verbs.** `search_scan` turns in steps at 0.4 rad/s, which become pulses, and the real
   angle per step is step 6 of the hardware checklist. `go_to`'s turn to find a lost target and
   its holds become pulses too, and its steering arcs keep both tracks forward.
@@ -370,6 +445,8 @@ and every rule is the maker's own.
   wall, so a test that passes on the mock has not been given a kinder rover.
 
 ## Units
+
+These are the units Roboglot uses for the rover.
 
 - `vx` is m/s and `wz` rad/s, `+x` forward and `+wz` a turn to the left, as MOSS's own
   `twist_to_tracks` mixes them. `vy` is dropped.
@@ -382,31 +459,40 @@ and every rule is the maker's own.
 
 ## Cameras
 
-**With the bridge**, both cameras come through `GET /frame`: the first image that reached the
-bridge after the request did, with its own stamp on the rover's clock at least 10 ms after the
-request too. So `frame_taken_at` is the moment the request went out, a true lower bound, and
-`frame_period_s` is the stack's 5 fps, or the time the last fetch that brought a frame took
-when that is longer. A frame whose stamp sits more than 10 ms after its own arrival at the
-bridge, or long before it, fails the bridge's check and carries no `frame_taken_at`. A frame
-older than four of the camera's own periods, at least 2 s, is not handed out, however long the
-fetches since have taken. The nose camera is primary, for detection and steering, and the wrist
-camera is the extra view `wrist`.
+The nose camera is primary, for detection and steering, and the wrist camera is the extra view
+`wrist`.
 
-**Without the bridge**, the nose comes from the cockpit's own MJPEG stream, through one
+**With the bridge,** both cameras come through `GET /frame`.
+
+* **The first image that reached the bridge after the request did,** with its own stamp on the
+  rover's clock at least 10 ms after the request too.
+* **So `frame_taken_at`** is the moment the request went out, a true lower bound, and
+  `frame_period_s` is the stack's 5 fps, or the time the last fetch that brought a frame took
+  when that is longer.
+* **A frame whose stamp sits more than 10 ms after its own arrival** at the bridge, or long
+  before it, fails the bridge's check and carries no `frame_taken_at`.
+* **A frame older than four of the camera's own periods,** at least 2 s, is not handed out,
+  however long the fetches since have taken.
+
+**Without the bridge,** the nose comes from the cockpit's own MJPEG stream, through one
 persistent reader, which takes one of the cockpit's four viewer slots and leaves room for the
 owner's page. An arrival time is all a stream says of a frame's age, which is an upper bound, so
 no `frame_taken_at` is offered, and no steering verb exists in that mode anyway.
 
-**The field of view** comes from the stack's own `camera_info`, through the bridge, when the stack
-publishes it. MOSS streams 640 by 480, which may be a crop of the sensor, so without it no lens is
-declared and `--fov-deg` says it.
+**The field of view** comes from the stack's own `camera_info`, through the bridge, when the
+stack publishes it. MOSS streams 640 by 480, which may be a crop of the sensor, so without it no
+lens is declared and `--fov-deg` says it.
 
 ## Before it will answer
 
-On the rover, in the MOSS checkout, MOSS's launcher runs its gates, the stack and the cockpit, and
-the arm's coordinator runs on its own, as MOSS's own docs/litter.md starts it. Start the launcher
-first, since its first gate refuses to start beside any dimOS run, the arm's included, and start
-the stack without `EXPLORE=1`, which would set the rover exploring before Roboglot asks:
+To reach a real rover, start its stack and the arm's coordinator on the rover, then Roboglot's
+bridge, then open a tunnel from the laptop.
+
+**On the rover,** in the MOSS checkout, MOSS's launcher runs its gates, the stack and the
+cockpit, and the arm's coordinator runs on its own, as MOSS's own docs/litter.md starts it.
+Start the launcher first, since its first gate refuses to start beside any dimOS run, the arm's
+included, and start the stack without `EXPLORE=1`, which would set the rover exploring before
+Roboglot asks:
 
 ```bash
 tools/moss-fly.sh explore                   # or map, or litter: first
@@ -415,11 +501,16 @@ tools/moss-fly.sh explore                   # or map, or litter: first
 
 The cockpit reads only the newest dimOS run, which is then moss-arm, so it cannot see the base
 stack behind it: its own nav never shows an exploration, its goal never waits for the explorer
-to stop, and its idle stop counts no idle time. Roboglot's bridge reads the base stack and the
-arm's run apart, so with the bridge up Roboglot takes the base stack's navigation from the bridge
-(`GET /nav`), off the same channels the cockpit's own reads, and `drive_to` stops an exploration
-the cockpit cannot see before it sends its goal. Without the bridge, a cockpit that shows
-moss-arm is refused at connect.
+to stop, and its idle stop counts no idle time.
+
+Roboglot's bridge reads the base stack and the arm's run apart, so with the bridge up Roboglot
+takes the base stack's navigation from the bridge (`GET /nav`), off the same channels the
+cockpit's own reads, and `drive_to` stops an exploration the cockpit cannot see before it sends
+its goal. Without the bridge, a cockpit that shows moss-arm is refused at connect.
+
+**Nothing authenticates MOSS's cockpit.** It binds `0.0.0.0` on port 8904, and anything that
+reaches that port reads the rover and commands it. The header it asks for stops a cross site
+form, not a stranger. Reach it through the tunnel, or keep the rover on a network you trust.
 
 Then start Roboglot's bridge, which [`bridge/moss/README.md`](../../../bridge/moss/README.md)
 installs as a service with its token. On the laptop, read the token once and open one tunnel for
@@ -430,20 +521,19 @@ export ROBOGLOT_MOSS_TOKEN="$(ssh <rover> cat /etc/roboglot/moss-bridge.token)"
 ssh -L 8904:127.0.0.1:8904 -L 9876:127.0.0.1:9876 <rover>
 ```
 
-`--address http://127.0.0.1:8904` then reaches the cockpit, and the bridge on 9876 beside it.
-A bridge on another port goes in the address as `?bridge=PORT`. The token comes from `--token`
-or `ROBOGLOT_MOSS_TOKEN`, never from the address, which is printed and lands in transcripts.
-Roboglot takes no `--camera-url` here, since both cameras come from the rover itself.
-
-**Nothing authenticates MOSS's cockpit.** It binds `0.0.0.0` on port 8904, and anything that
-reaches that port reads the rover and commands it. The header it asks for stops a cross site
-form, not a stranger. Reach it through the tunnel, or keep the rover on a network you trust.
+* **`--address http://127.0.0.1:8904`** then reaches the cockpit, and the bridge on 9876 beside
+  it. A bridge on another port goes in the address as `?bridge=PORT`.
+* **The token** comes from `--token` or `ROBOGLOT_MOSS_TOKEN`, never from the address, which is
+  printed and lands in transcripts.
+* **No `--camera-url`.** Roboglot takes none here, since both cameras come from the rover
+  itself.
 
 ## The check against MOSS's own cockpit
 
-On 2026-10-20 Roboglot's client was pointed by hand at MOSS's own cockpit at `d288647`, started with
-`--demo` from a copy outside this repository and never vendored, on Windows, with Roboglot's own
-Python 3.11.8. `--demo` serves a synthetic rover with no bus and no stack behind it.
+On 2026-10-20 Roboglot's client was pointed by hand at MOSS's own cockpit at `d288647`, started
+with `--demo` from a copy outside this repository and never vendored, on Windows, with
+Roboglot's own Python 3.11.8. `--demo` serves a synthetic rover with no bus and no stack behind
+it.
 
 | Asked | The cockpit answered | Roboglot |
 |---|---|---|
@@ -455,12 +545,14 @@ Python 3.11.8. `--demo` serves a synthetic rover with no bus and no stack behind
 | `POST /cmd/stack` | nothing: it was never sent | the client refused it before anything went out |
 | `MossCockpit.connect` | the same 500 | refused: "the cockpit at http://127.0.0.1:50982 answered, but not with the rover's state" |
 
-The 500 is the cockpit's machine metrics, which read `/proc/stat` and call `os.getloadavg`, and
-Windows has neither. The demo answers commands with code of its own rather than the live
-cockpit's, so the check proved the HTTP side, the header, the framing and the refusals, and not
-the live cockpit's goal deferral while exploring. One thing the maker may want to know: the 500s
-left no line in the cockpit's log, because its handler logs failures through `log_error`, which
-the standard library sends through `log_message`, and the cockpit silences `log_message`.
+* **The 500** is the cockpit's machine metrics, which read `/proc/stat` and call
+  `os.getloadavg`, and Windows has neither.
+* **The demo answers commands with code of its own** rather than the live cockpit's, so the
+  check proved the HTTP side, the header, the framing and the refusals, and not the live
+  cockpit's goal deferral while exploring.
+* **One thing the maker may want to know:** the 500s left no line in the cockpit's log, because
+  its handler logs failures through `log_error`, which the standard library sends through
+  `log_message`, and the cockpit silences `log_message`.
 
 The same day the same copy ran on Linux, in a `python:3.12-slim` container, Python 3.12.15 with
 numpy 2.5.4 the only package added, its port published on the laptop's loopback, and Roboglot's
@@ -476,6 +568,23 @@ past it needs a live cockpit, since a `--demo` one is refused on purpose, before
 asked.
 
 ## Upstream API
+
+What Roboglot spells of MOSS and dimOS was read from their code at two pinned commits.
+
+* **MOSS** was read on **2026-12-03**, pinned at
+  [`e6c46cf`](https://github.com/metrox-eth/moss/tree/e6c46cf6a50f047e56420feb861a8e11794131b0)
+  (`main`, 2026-11-25).
+* **MOSS's software** is `moss_dimos`, a blueprint package for dimOS, which is read at
+  [`a7d19f7`](https://github.com/dimensionalOS/dimos/tree/a7d19f76158b01739b26e7a17390f89764aaef83),
+  the commit MOSS's own Software.md installs.
+* **Neither has a software release,** and MOSS's CHANGELOG says nothing is frozen, so a commit
+  is the only honest pin, and every name was read from code rather than from docs.
+* **The exception** is the maker's own words and figures, read from MOSS's README, its BOM, one
+  of its docs and an issue, and each ref says which.
+* **Every name Roboglot's package spells in its code** lives in
+  [`adapters/moss/src/roboglot_moss/upstream_api.py`](../../../adapters/moss/src/roboglot_moss/upstream_api.py),
+  and a test scans the package for any other spelling. The bridge imports nothing of Roboglot,
+  so it spells its own, and its tests pin them to those refs.
 
 ### VERIFIED (read from upstream source at `e6c46cf` on 2026-12-03, and at dimOS `a7d19f7` on 2026-10-20)
 
@@ -623,37 +732,32 @@ are pinned by tests that read both files instead.
 
 ## What the cockpit would need to answer to retire Roboglot's bridge
 
-This part is for MOSS's maker. Roboglot runs a small bridge on the rover because the cockpit has no
-way to do six things. If the cockpit could do them, Roboglot would talk to the cockpit alone and
-the bridge would not be needed.
+This part is for MOSS's maker. Roboglot runs a small bridge on the rover because the cockpit has
+no way to do six things. If the cockpit could do them, Roboglot would talk to the cockpit alone
+and the bridge would not be needed.
 
-The first is driving with a velocity, with a deadman: for example `POST /cmd/twist {vx, wz}`,
-passed on to the base while new requests keep arriving and stopped by the cockpit itself a
-short time after the last one. Turning would be safest if it worked like the litter mission's
-own turns, short pulses for a turn on the spot and arcs that keep the inner track moving
-forward, so the base never pivots at full power by accident.
-
-The second is playing the arm cycle and cancelling it: for example `POST /cmd/arm {pick_pose,
-from}` to play the cycle in `tools/moss_arm_play.py`, a cancel that leaves the arm holding where
-it is, and a way to read how the cycle ended, whether done, refused, lag or cancelled.
-
-The third is starting and stopping the litter mission. Right now nothing stops the mission but
-its own `stop` RPC and `tools/moss-fly.sh stop`, which ends the whole stack and the arm's run
-with it, torque and all. A command for each, with the mission's state in `/state.json`, would
-let any client stop it without going through dimOS and without ending the stack.
-
-The fourth is saying when a frame was taken, and what the camera sees: the capture time on the
-rover's clock, as a header on a single frame request, and the nose camera's `camera_info` in
-`/state.json`, so a client knows the field of view.
-
-The fifth is saying which cockpit it is, with one field in `/state.json`, a commit or a
-protocol number.
-
-The sixth is asking for a token. The cockpit listens on `0.0.0.0`, and anything that can reach
-it can drive the rover. An optional token, read from a file and checked on every request, would
-turn away anything that does not hold it. Over plain HTTP it can be read off the network by
-anything else on it, as Roboglot's own bridge token can, so on a shared network a tunnel is still
-what keeps the rover to its owner.
+1. **Driving with a velocity, with a deadman:** for example `POST /cmd/twist {vx, wz}`, passed
+   on to the base while new requests keep arriving and stopped by the cockpit itself a short
+   time after the last one. Turning would be safest if it worked like the litter mission's own
+   turns, short pulses for a turn on the spot and arcs that keep the inner track moving forward,
+   so the base never pivots at full power by accident.
+2. **Playing the arm cycle and cancelling it:** for example `POST /cmd/arm {pick_pose, from}` to
+   play the cycle in `tools/moss_arm_play.py`, a cancel that leaves the arm holding where it is,
+   and a way to read how the cycle ended, whether done, refused, lag or cancelled.
+3. **Starting and stopping the litter mission.** Right now nothing stops the mission but its own
+   `stop` RPC and `tools/moss-fly.sh stop`, which ends the whole stack and the arm's run with
+   it, torque and all. A command for each, with the mission's state in `/state.json`, would let
+   any client stop it without going through dimOS and without ending the stack.
+4. **Saying when a frame was taken, and what the camera sees:** the capture time on the rover's
+   clock, as a header on a single frame request, and the nose camera's `camera_info` in
+   `/state.json`, so a client knows the field of view.
+5. **Saying which cockpit it is,** with one field in `/state.json`, a commit or a protocol
+   number.
+6. **Asking for a token.** The cockpit listens on `0.0.0.0`, and anything that can reach it can
+   drive the rover. An optional token, read from a file and checked on every request, would turn
+   away anything that does not hold it. Over plain HTTP it can be read off the network by
+   anything else on it, as Roboglot's own bridge token can, so on a shared network a tunnel is
+   still what keeps the rover to its owner.
 
 A small thing we noticed while testing against the cockpit's demo mode: a request that fails
 inside the cockpit leaves nothing in its log. The handler reports it through `log_error`, the
@@ -663,10 +767,16 @@ the log quiet.
 ## How to help
 
 If you have built a MOSS, the useful thing is a first run. Work through
-[the hardware checklist](hardware-checklist.md) in order. It starts on blocks, as the maker asks,
-and the first thing it asks for is `roboglot doctor --robot moss:cockpit --address
-http://127.0.0.1:8904`, which connects, rather than `list-verbs`, which does not.
+[the hardware checklist](hardware-checklist.md) in order. It starts on blocks, as the maker
+asks, and the first thing it asks for is
+`roboglot doctor --robot moss:cockpit --address http://127.0.0.1:8904`, which connects, rather
+than `list-verbs`, which does not.
 
-What most needs a real rover: how far a pulse turns it, whether the stamp on a nose frame is on
-the rover's clock, whether the mission's stop ends it cleanly from the bridge, and whether the
-arm holds after a cancel. Open an issue with the transcript.
+What most needs a real rover:
+
+* how far a pulse turns it,
+* whether the stamp on a nose frame is on the rover's clock,
+* whether the mission's stop ends it cleanly from the bridge,
+* and whether the arm holds after a cancel.
+
+Open an issue with the transcript.
