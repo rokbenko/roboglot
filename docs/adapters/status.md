@@ -187,7 +187,7 @@ team, and drives no part of
 here has met Roboglot on hardware, and nothing here moves.
 
 * **What it is.** One file under `roboglot/adapters/bodies/`, holding what its maker publishes
-  and a source for every figure. It holds nothing a body nobody drives could honestly claim: no
+  and a source for every figure. What a body nobody drives cannot honestly claim is not in it: no
   verbs that move, no limits, no sensors, no safety authority.
 * **What a pilot gets.** Its only verbs are `report_state` and `stop`, and a pilot handed one is
   told before it reads a single figure that nothing here moves it.

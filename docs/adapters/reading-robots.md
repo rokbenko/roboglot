@@ -58,8 +58,10 @@ on, and the ToddlerBot and MOSS's arm unconditionally. The ToddlerBot's also ins
 C-level `atexit` handler that disconnects every client. So **any** normal interpreter exit
 de-torques a standing robot, and `SIGTERM` does not even reach it.
 
-**What to do:** treat teardown as part of the stop contract. Roboglot never calls those, and the
-daemon it ships settles to a safe pose before anything is allowed to exit.
+**What to do:** treat teardown as part of the stop contract. Of those five Roboglot calls
+LeRobot's alone. It asks that one for torque off only where the arm is at its rest pose, or where
+it refuses an arm it has just connected to. The daemon it ships for the ToddlerBot settles to a
+safe pose before anything is allowed to exit.
 
 ## A partial message that means something else
 

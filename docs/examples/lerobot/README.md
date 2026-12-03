@@ -270,8 +270,9 @@ which is sections 05 and 07 of
 
 After that Enter:
 
-* **Keep a hand on a link until it prints `you can let go`.** Torque comes back on under your hand,
-  and an arm it refuses to take hold of stays limp.
+* **Keep a hand on a link until it prints `you can let go`.** Torque comes back on under your hand.
+  An arm it refuses to take hold of stays limp, or holds in part, and the line it prints says
+  which.
 * **At the end of the run,** Enter at the last question opens the gripper all the way, with
   whatever it holds in your hand. 3 seconds later the arm folds and the gripper closes again. Take
   your hands away in those seconds. A Ctrl-C or `q` in them, or in the fold, holds it where it is.
