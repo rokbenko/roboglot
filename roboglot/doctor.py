@@ -1429,8 +1429,9 @@ def probe(
             report.advisories.append(str(warning))
     if told.get("places_by") == "mapd":
         report.advisories.append(
-            "places are by mapd's map, and what Roboglot reads of mapd was read on a branch, before "
-            "a release carried it (UNVERIFIED): watch a walk to a place before you trust one"
+            "places are by mapd's map, and what Roboglot reads of mapd was read on a branch, "
+            "before a release carried it (UNVERIFIED): watch a walk to a place before you trust "
+            "one"
         )
     elif told.get("places_by") == "odometry":
         report.advisories.append(

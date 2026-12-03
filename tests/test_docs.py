@@ -281,8 +281,8 @@ def test_the_microduck_page_says_which_read_it_is() -> None:
     assert linked == {up.PIN}, f"the page links the robot's repository at {sorted(linked)}"
     faq = " ".join((REPO / "docs" / "faq.md").read_text(encoding="utf-8").split())
     version = up.API_VERSION.name
-    said = f"Roboglot read it at {up.RELEASE}, API v{version}, serves a robot on any version from "
-    said += f"API v{up.API_FLOOR.name} up with a warning when it is not v{version}"
+    said = f"Roboglot read it at {up.RELEASE}, API v{version}, and serves a robot on any version "
+    said += f"from API v{up.API_FLOOR.name} up, with a warning when it is not v{version}"
     assert said in faq, f"docs/faq.md does not say {said!r}"
 
 
