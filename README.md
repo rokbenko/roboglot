@@ -48,7 +48,7 @@
 </details>
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/rokbenko/roboglot/main/docs/assets/lerobot.gif" alt="A phone recording of a real SO-101 robot arm. It opens on a laptop with the run's command in a terminal, watches the run scroll past, then pans to the bench, where the arm starts folded, raises its shoulder and elbow into an extended pose, rolls its wrist back and forth four times as a wave, returns to centre and stops. A webcam on a stand watches it from table height across a calibration mat." width="640">
+  <img src="https://raw.githubusercontent.com/rokbenko/roboglot/main/docs/assets/lerobot.gif" alt="A phone recording of a real SO-101 robot arm. It opens on a laptop with the run's command in a terminal, watches the run scroll past, then pans to the bench, where the arm starts folded, raises its forearm into an extended pose, rolls its wrist back and forth four times as a wave, returns to centre and stops. A webcam on a stand watches it from table height across a calibration mat." width="640">
   <br>
   <sub><strong>A real arm, a real LLM, one sentence.</strong> <code>roboglot run --goal "Wave to the camera with an extended arm"</code> on an SO-101 follower arm, piloted by OpenAI's <code>gpt-6-astra</code> on 2026-09-15. The LLM was handed the arm's five verbs and its datasheet, and chose one call at a time. Nobody wrote a wave. All ten of its calls, what it was told and what went wrong are in <a href="#what-happened-in-that-run">What happened in that run</a>.</sub>
 </p>
@@ -56,7 +56,7 @@
 <details>
 <summary>What the recording shows, and how it was made</summary>
 
-The whole run at ten times speed, filmed on a phone. It opens on the command going into a terminal, watches the run scroll, then pans to the bench. The LLM raised the shoulder and elbow, rolled the wrist four times, returned and stopped, and the wave itself is the part where the wrist rocks. It was filmed under the project's earlier name, so the command on the laptop's screen is spelled as it was then. How every recording here was made is in [docs/assets](docs/assets/README.md).
+The whole run at ten times speed, filmed on a phone. It opens on the command going into a terminal, watches the run scroll, then pans to the bench. The LLM raised the forearm, rolled the wrist four times, returned and stopped, and the wave itself is the part where the wrist rocks. It was filmed under the project's earlier name, so the command on the laptop's screen is spelled as it was then. How every recording here was made is in [docs/assets](docs/assets/README.md).
 
 </details>
 
@@ -291,7 +291,7 @@ Either way you need the arm and its serial port, a USB webcam, and Python 3.12 o
 
 - **At the start** the arm is driven to its rest pose first, torque comes off there, and Roboglot waits. Lift the arm, put whatever the task needs into the gripper, close the gripper on it, hold the arm where the run should begin, and press Enter. **Lift it out of its fold before you press Enter,** even where the run should begin next to it.
 - **You can let go** once Roboglot prints the angles it is now holding. The pilot works from there. If a joint is outside its calibrated travel when you press Enter, torque stays off instead, and the run ends with the arm limp, in your hands or still lying at its rest pose. Nothing moves it or puts torque on it after that.
-- **At the end** the arm is still holding whatever it ended on, so it is handed back to you before anything opens. Take hold of what is in the gripper and press Enter. The gripper opens all the way, and 3 seconds later the arm folds back to the rest pose and the gripper closes again, with a Ctrl-C or `q` holding it where it is. Leave it alone and it folds up with the gripper still shut.
+- **At the end** the arm is still holding whatever it ended on, so it is handed back to you before anything opens. Take hold of what is in the gripper and press Enter. The gripper opens all the way, and 3 seconds later the arm folds back to the rest pose and the gripper closes again, with a Ctrl-C or `q` in that time holding it where it is. Leave it alone and it folds up with the gripper still shut. A Ctrl-C at the question itself only skips the question: the gripper stays shut, and the arm still folds 3 seconds later unless you press again.
 
 ```bash
 roboglot run --goal "draw a circle on the paper in front of you" --robot arm-01 --by-hand
@@ -1196,7 +1196,7 @@ The robots and the teams are two files under `~/.roboglot/`, and `--registry-dir
 
 `roboglot robot rest-pose` records the folded pose an arm is driven to at both ends of a run. A real arm without one is refused a run, a dry run and an MCP session before anything connects. It exists because a LeRobot arm goes limp the moment it is disconnected: LeRobot's `disconnect()` disables torque by its own default.
 
-Fold the arm by hand, which you can do because nothing is connected to it and it is limp, then record the pose it is in:
+Fold the arm by hand while it is limp and nothing is connected to it, then record the pose it is in. An arm that is [holding itself up](#an-arm-that-is-holding-itself-up) has to be let go of into your hands first, and `roboglot doctor` leaves a real arm with no rest pose that way unless you tell it to let go:
 
 ```
 $ roboglot robot rest-pose arm-01 --yes     # without --yes it prints the joints and asks
@@ -2437,19 +2437,7 @@ After a yes, everything that can change while a person is asked is read again, o
 - **`stop` always means stop, never collapse**, on every body. Roboglot sends no robot's go limp call, ever.
 - **The end of a session on the arm** is different, because LeRobot's own `disconnect()` releases torque by its default. So an arm with a [rest pose](#your-robots-by-name) recorded is driven back to it first, and when it cannot get there Roboglot leaves torque on and says so.
 
-**When Roboglot goes quiet,** a body with a deadman stops itself, and not every body has one. **On the SO-101 arm and a rosbridge base, Roboglot's heartbeat and `stop` are the only stop authority.** Each manifest declares its own answer in `safety_authority`, and [docs/concepts/safety.md](docs/concepts/safety.md) has the table.
-
-<details>
-<summary>What stops each of the other eight when commands stall</summary>
-
-- **Microduck:** its `robotd` has a deadman.
-- **Huebot:** its shim is asked to keep the same, which nobody has seen it do.
-- **Open Duck and ToddlerBot:** the daemon Roboglot ships is the deadman.
-- **XLeRobot and AlohaMini:** their hosts stop the wheels but not the arms.
-- **MOSS:** its firmware ends a twist, and the bridge Roboglot ships for the rover halts the rest of what Roboglot started.
-- **An industrial arm** finishes the move it was given and has its pendant's stop.
-
-</details>
+**When Roboglot goes quiet,** a body with a deadman stops itself, and not every body has one. **On the SO-101 arm and a rosbridge base, Roboglot's heartbeat and `stop` are the only stop authority.** Each manifest declares its own answer in `safety_authority`. [Safety](#safety) says it for all ten, and [docs/concepts/safety.md](docs/concepts/safety.md) has the table.
 
 **The adapters.** The robot is an *adapter* that declares a *manifest*: what body it has, which intents and sensors, which verbs, what stops it.
 
