@@ -112,7 +112,9 @@ bracket is a bad anchor, which fails the job as a broken ref, and a line that re
 in its file is a weak one, which the job lists because it cannot follow it once it leaves its
 line. A module names the branch its pin sits on in a `BRANCH` constant, as the Open Duck's and
 `microduck_rl`'s do, and must when that is not the default, or in `BRANCHES`, by `owner/repo`,
-for a second repository; one pinned at a release names it in `TAG`, `RELEASE` or `VERSION`; and
+for a second repository; one pinned at a release names it in `TAG`, `RELEASE` or `VERSION`; one
+whose own repository installs the second at a commit, as MOSS's Software.md installs dimOS, names
+that page in `INSTALLED_BY`, and the job compares the second at the commit the page names; and
 a module `roboglot doctor` does not list in its adapter's `UPSTREAMS` is one the job never reads,
 which `tests/test_upstream_drift.py` holds against the suite's own list. To check one upstream
 by hand, `uv run --no-sync python scripts/upstream_drift.py --only lerobot` reaches the network:

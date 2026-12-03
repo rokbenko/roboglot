@@ -4,13 +4,13 @@
 reaches it with `--policy-url hf:NAME` (`endpoint.py`). Every constant here is tagged VERIFIED,
 read on the day from the source linked, or UNVERIFIED, an assumption of ours with what Roboglot
 does about it. The sources are the API's own OpenAPI document (version 2.0.0 on the day),
-Hugging Face's pages about it, huggingface_hub at the commit its v2.4.0 tag names, uv's own
+Hugging Face's pages about it, huggingface_hub at the commit its v2.5.0 tag names, uv's own
 documentation for the image the container runs, and PyPI's for the release a container
-installs. huggingface_hub 2.4.0 is its newest release, and the one CI's policy job runs, where
-nothing holds the hub below 2, and the wheel and the tag were compared file by file for every
-file cited. `uv.lock` holds 1.33.0, where diffusers 0.39.0 keeps it (`LOCK_PIN`), and the 17
-lines the rows cited there were read at 2.4.0 as well: they read the same in both, most at other
-line numbers, but for ENDPOINT_TYPES's, whose fourth type 2.4.0 has dropped. Roboglot's endpoint
+installs. huggingface_hub 2.5.0 is its newest release, and CI's policy job, where nothing holds
+the hub below 2, installs the newest LeRobot allows. The wheel and the tag were compared file by
+file for every file cited. `uv.lock` holds 1.33.0, where diffusers 0.39.0 keeps it (`LOCK_PIN`),
+and the 17 lines the rows cited there read the same at 2.4.0 and at 2.5.0, most at other line
+numbers, but for ENDPOINT_TYPES's, whose fourth type 2.4.0 dropped. Roboglot's endpoint
 code imports no huggingface_hub, so either one installed beside it is the same to it.
 The day is `READ_ON` for huggingface_hub, 2026-11-08 for the Hub's answers MODEL_INFO quotes,
 and 2026-10-25 for everything else. `docs/adapters/lerobot/README.md` is the human-readable
@@ -33,13 +33,13 @@ API_VERSION = "2.0.0"
 """The OpenAPI document's own `info.version`, on the day it was read."""
 DOCS = "https://huggingface.co/docs/inference-endpoints"
 HUB_REPO = "https://github.com/huggingface/huggingface_hub"
-PIN = "3739729b86489e4ae28b5a62e622be320b141493"  # the v2.4.0 tag
-HUB_VERSION = "2.4.0"
+PIN = "58c96d05d1e7e5f2b0c9580954a73a896425d47d"  # the v2.5.0 tag
+HUB_VERSION = "2.5.0"
 LOCK_PIN = "9eeace5e467939b8f6af6ff280a134bc7c22802f"  # the v1.33.0 tag
 LOCK_HUB_VERSION = "1.33.0"
 """The huggingface_hub `uv.lock` holds, at the commit its tag names, whose cited lines were read
-beside 2.4.0's, so a lock that moves the hub is a re-read."""
-READ_ON = "2026-11-09"
+beside 2.4.0's, whose text 2.5.0 keeps, so a lock that moves the hub is a re-read."""
+READ_ON = "2026-12-03"
 
 
 def hub_src(path: str, line: int | None = None, *, pin: str = PIN) -> str:
@@ -109,7 +109,7 @@ ENDPOINT_TYPES = UpstreamRef(
     f"`InferenceEndpointType` ({hub_src(_ENDPOINTS, 104)}). 1.33.0 kept a fourth, "
     '`"protected"`, as deprecated for `"authenticated"` '
     f"({hub_src(_ENDPOINTS, 105, pin=LOCK_PIN)}), and 2.4.0 has dropped it: its "
-    "`create_inference_endpoint` refuses `protected` (hf_api.py line 9412). Roboglot creates "
+    "`create_inference_endpoint` refuses `protected` (hf_api.py line 9435). Roboglot creates "
     "`authenticated` and nothing else: `public` would put no account between anybody and the "
     "server, and what `private` admits is read two ways (PRIVATE_TYPE)",
 )
@@ -154,7 +154,7 @@ CREATE_BODY = UpstreamRef(
     API_DOC,
     "the body `POST /v2/endpoint/{namespace}` takes, `name`, `type`, `provider`, `compute` and "
     "`model` required, and the shape huggingface_hub builds for it "
-    f"({hub_src(_API, 9437)}). `framework` is `custom` for a container of one's own, `command` "
+    f"({hub_src(_API, 9460)}). `framework` is `custom` for a container of one's own, `command` "
     "replaces the image's entrypoint and `args` are passed to it. Roboglot sends one replica at "
     "most, scaled to zero when idle, the uv image, `uvx` installing this Roboglot's release, and "
     "`roboglot policy serve` behind the proxy's TLS",
@@ -210,7 +210,7 @@ HEALTH_PROBE = UpstreamRef(
 RESUME_RUNNING = UpstreamRef(
     "POST .../resume on a running endpoint answers 400 'already running'",
     "VERIFIED",
-    hub_src(_API, 9996),
+    hub_src(_API, 10019),
     "huggingface_hub takes that answer as no error and reads the endpoint again, and so does "
     "`roboglot policy endpoint up`",
 )
@@ -247,16 +247,16 @@ HOME_VARIABLE = "HF_HOME"
 WHOAMI = UpstreamRef(
     "GET https://huggingface.co/api/whoami-v2",
     "VERIFIED",
-    hub_src(_API, 2262),
+    hub_src(_API, 2273),
     "the account a token belongs to: its `name`, and a `type` of `user` for a person, which is the "
-    f"namespace an endpoint is created in unless one is named ({hub_src(_API, 10082)}). The "
+    f"namespace an endpoint is created in unless one is named ({hub_src(_API, 10105)}). The "
     "route is rate limited, strictly on purpose, so `up` asks it once",
 )
 WHOAMI_PATH = "/api/whoami-v2"
 MODEL_INFO = UpstreamRef(
     "GET https://huggingface.co/api/models/{repo}/revision/{revision}",
     "VERIFIED",
-    hub_src(_API, 3205),
+    hub_src(_API, 3221),
     "a repository at a revision, with `private` true or false and `gated` false, `auto` or "
     "`manual`, read on the day for lerobot/smolvla_base (public) and google/paligemma-3b-pt-224 "
     "(manual). An endpoint fetches its checkpoint with a token of its own or none, so `up` "
@@ -337,7 +337,7 @@ GHCR_PULLS = UpstreamRef(
     doc("engines/custom_container"),
     "that an endpoint pulls a public image from ghcr.io with no credentials, named by its tag and "
     "its digest. huggingface_hub's own example of a custom image is one on ghcr.io "
-    f"({hub_src(_API, 9380)}), and the page names Docker Hub, Amazon ECR, Azure ACR and Google "
+    f"({hub_src(_API, 9404)}), and the page names Docker Hub, Amazon ECR, Azure ACR and Google "
     "GCR as registries an endpoint can reach, and not ghcr.io. The API takes `credentials` for "
     "a registry that wants them. Roboglot sends none, and keeps `IMAGE_FALLBACK`, the same image "
     "by the same digest on Docker Hub, for the day ghcr.io will not do",

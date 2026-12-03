@@ -94,6 +94,22 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
 - **The page `roboglot ui` serves forgets its saved choice of a bundled task file once.** The choice
   is kept in `ui-setup.json` under a new name, so one saved before is not read, and the Task file
   picker starts on `hello-world` until another is chosen.
+- **The nightly drift job compares MOSS's dimOS with the commit MOSS installs, and three upstreams
+  are read again.** MOSS's Software.md installs dimOS at one commit, `a7d19f7`, which is what a rover
+  runs and what Roboglot read. The job compared those refs with dimOS's own main, so its issue stayed
+  open every night for lines no rover had. A module can name the page that installs a second
+  repository now (`INSTALLED_BY`), and its refs there are compared at the commit the page names.
+  When the page stops naming one full commit, the job says so as drift. Every other adapter is
+  compared as before. MOSS's own pin moves from `d1cbe1f` to `e6c46cf` (2026-11-25): its cockpit,
+  its stack and its arm script are unchanged between the two, two cited lines of its README and its
+  parts list moved, and seven refs that sat on a line like others in its file have a line of their
+  own. What changed beside them is the motor firmware, whose v5 takes a button that stops the tracks
+  and holds them stopped until it is cleared by hand, and Roboglot reads nothing of it. The
+  endpoint's huggingface_hub rows are read at 2.5.0, where every line they cite reads as it did at
+  2.4.0. The arm's rustypot rows are read at 1.16.0, where the torque call and everything else they
+  cite read as in 1.13.1, which is still the one Roboglot installs. The module names both, and a
+  test holds the second to `uv.lock`. All of it was read and none of it was run, and nothing
+  Roboglot sends to a robot or to Hugging Face changes.
 - **`uv.lock` moves 37 packages inside the ranges Roboglot already asks for, and the `dev` group
   brings `pytest-cov` and `pytest-timeout`.** A refresh of the lock changes no requirement a user
   installs against, so what it moves is a checkout and CI: `openai` 3.46.0 to 3.51.0, `laya` 0.4.26
