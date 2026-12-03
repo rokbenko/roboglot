@@ -341,6 +341,7 @@ files = [
     "scripts/models_docs.py",
     "scripts/connect_docs.py",
     "scripts/bodies_docs.py",
+    "scripts/hardware_docs.py",
     "scripts/example_log.py",
     "scripts/upstream_drift.py",
     "scripts/changelog_lock.py",

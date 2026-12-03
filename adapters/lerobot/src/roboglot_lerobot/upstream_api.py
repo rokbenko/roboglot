@@ -19,10 +19,11 @@ LeRobot is never imported outside the `real` backend.
 
 First run against an arm on 2026-09-15, on lerobot 0.6.1 (Windows 11, Python 3.12.12):
 connect, `get_observation`, `send_action`, the two register reads and `disconnect` behaved
-as the rows read at the old pin said. No arm has run on 0.7.0, whose bus is new from the port it
-opens to the words a failure raises, so what only an arm can settle is in CHANGELOG.md's Known
-limitations and PLAN.md. The rows carry the status they were read with, because one afternoon on
-one arm confirmed what was exercised and says nothing about the rest.
+as the rows read at the old pin said. An arm has run on 0.7.0 since 2026-11-10 (`ARM_BENCH` in
+`roboglot/adapters/catalogue.py` has the days), whose bus is new from the port it opens to the
+words a failure raises, and what only an arm can still settle is in PLAN.md. The rows carry the
+status they were read with, because a day on an arm confirms what was exercised and says nothing
+about the rest.
 
 A policy's names are not here. They live in `policy/upstream_api.py`, read at the same tag,
 because a checkpoint is loaded in the policy server and never beside the arm's bus.

@@ -7,10 +7,10 @@ first runs and say how a line is built.
 
 > [!WARNING]
 > **Cutting the servo supply is the only thing that stops this arm in every case.** Keep a hand on the switch
-> whenever the arm moves on a line you have not run before. What Roboglot changed after 0.31.3, the last release
-> an arm ran, has not met one yet, so what a card expects comes from the code and the mock, or
-> from one lab arm on a date the card names. It is not a measurement of your arm, and what differs is
-> [worth reporting](../../adapters/lerobot/first-run.md#14-what-to-report).
+> whenever the arm moves on a line you have not run before. What a card expects comes from the code and the mock,
+> or from one lab arm on a date the card names, and how a run of it went is in its example's log, for
+> [the examples that have one](README.md#which-examples-have-been-run). It is not a measurement of your arm, and
+> what differs is [worth reporting](../../adapters/lerobot/first-run.md#14-what-to-report).
 
 It was written for one filmed session, so the cards say how to film things, and "the video" in a card means the
 result worth keeping. A card's number is its folder's, so `e001/` holds the task files of E001. 34 experiments
@@ -1563,7 +1563,7 @@ Free space. Its files are in [e069/](e069/).
 
 **Goal.** Gymnastics framing for the rest pose. A routine of three poses, then the dismount: Roboglot's own fold to the rest pose at the end of the run. Judges' scores on screen.
 
-**Expect.** The routine is easy; the landing is E119, a fold that has yet to finish cleanly on an arm. If the arm folds cleanly, 10.0. If it falls, the judges are harsh and you have a blooper.
+**Expect.** The routine is easy; the landing is E119's fold, which has finished cleanly on an arm ([its log](e119/README.md)). If the arm folds cleanly, 10.0. If it falls, the judges are harsh and you have a blooper.
 
 - Same safety as E119.
 - The dismount is Roboglot's own fold to the rest pose, which every run ends with. There is nothing extra to type.
@@ -2562,9 +2562,9 @@ Free space, by hand.
 
 **Goal.** Show the rest pose and the hand-off working on this arm. The whole reason they exist is that the first arm fell at the end of every run on 15 September, when LeRobot's `disconnect()` dropped torque, and on 23 September its rest pose lay past its calibrated travel, so runs aborted before their first LLM call.
 
-**Expect.** At each end the run says `moving to the rest pose`, then `already at the rest pose` or `at the rest pose`. The arm folds there and is let go of. What 0.14.0 changed here has not run on an arm yet: a fold clipped into the travel, and a by-hand start. A miss asks before anything drops (E176). Keep the footage whatever happens.
+**Expect.** At each end the run says `moving to the rest pose`, then `already at the rest pose` or `at the rest pose`. The arm folds there and is let go of. Both ran on an arm first in [this example's log](e119/README.md), and a fold clipped into the travel has not. A miss asks before anything drops (E176). Keep the footage whatever happens.
 
-- A clean fold at the end of a run has never been filmed on an arm, and neither has a by-hand start. This is a genuine first attempt: film it as one.
+- A clean fold at the end of a run and a by-hand start were first filmed on an arm for [this example's log](e119/README.md).
 - If your fold was taken into the travel at calibration, nothing should be named as past its travel. If a joint is, calibrate folded and record the pose again. If you can lift a joint past its travel by hand, try the by-hand line with it there and press Enter: Roboglot does not take hold, names the joint and its travel, and leaves the arm limp in your hand, with nothing moving it or putting torque on it after that line.
 - **Start by hand:** at the prompt, lift the limp arm, put it in any pose you like (nothing in the jaws), hold it, then press Enter, and keep a hand on a link until it prints `you can let go`. When it asks about the gripper at the end, take hold of what the jaws hold and press Enter once. They open all the way, and 3 s later the arm folds and they close again, so clear your hands in that time: `--by-hand`, under [How a command is built](../../adapters/lerobot/README.md#how-a-command-is-built), says more.
 

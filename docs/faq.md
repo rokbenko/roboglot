@@ -357,8 +357,8 @@ operator, not a hardened multi-user product. There's almost no authentication an
 files with a `team:` block are refused over MCP for exactly that reason: the session is one
 LLM, and a team needs one LLM per robot rather than one for all of them. Nothing arbitrates
 two sessions driving the same robot at once. Every real-hardware transport but one is
-experimental and unverified end to end, and the one that has run, `lerobot:real`, ran for two
-afternoons on one arm, 2026-09-15 and 2026-09-23 ([adapters/status.md](adapters/status.md)); the
+experimental and unverified end to end, and the one that has run, `lerobot:real`, has run on an
+SO-101 on the days [adapters/status.md](adapters/status.md) lists; the
 CLI and MCP server are both thin callers of the same executor and verb registry, so a real
 client like a phone app would mean adding a network-reachable server and auth on top, not
 rewriting the core.

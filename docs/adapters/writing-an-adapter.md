@@ -520,8 +520,9 @@ this repository claims a robot moved unless one did.
 
 One backend has been through that. `lerobot:real` drove an SO-101 on 2026-09-15: the lookout
 duck, free-form waves, the gripper and a USB webcam
-([adapters/lerobot/first-run.md](lerobot/first-run.md)), and the same arm ran again on 2026-09-23
-under a registered name with a rest pose recorded ([adapters/status.md](status.md)). It is the only
+([adapters/lerobot/first-run.md](lerobot/first-run.md)), the same arm ran again on 2026-09-23
+under a registered name with a rest pose recorded, and every day on record since is in
+[adapters/status.md](status.md). It is the only
 body here any of this has been tested against. Every other adapter is still 🧪 on the backend
 that reaches its robot, which is the state this page is mostly written for.
 

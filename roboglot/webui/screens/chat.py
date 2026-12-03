@@ -99,7 +99,7 @@ def _conversation(job: Any, *, gone: bool = False) -> None:
     records = _records(job)
     for n, text in enumerate(list(job.sent), start=1):
         with st.chat_message("user"):
-            st.write(text)
+            st.text(printable_lines(text))  # as it was sent: never Markdown, whoever wrote it
         said = records.get(n, {})
         routed, ended = said.get("routed"), said.get("ended")
         if routed is None and gone:
