@@ -16,8 +16,8 @@ the deadman, then `robot.stop`. It lies on a mat at step 9, and its feet touch t
   The velocity goes to zero once `robot.move` stops arriving for 500 ms. Huebot's shim is asked
   to keep that ([what the shim must answer](README.md#what-huebots-shim-must-answer)), and
   nobody has seen it do so. Step 3 is where you find out.
-* **A stop of Huebot's own,** a button or its maker's app, is the maker's to say. Know it, and
-  keep it in reach.
+* **Whether Huebot has a stop of its own,** a button or its maker's app, is the maker's to say.
+  Know it, and keep it in reach.
 
 ## 0. Rehearse on the mock
 
@@ -87,7 +87,8 @@ roboglot run hello-world --robot huebot:jsonrpc --address tcp://127.0.0.1:9870 \
 
 Watch the robot while it runs: it should not twitch. Then read `report_state` in the transcript.
 **`posture` must not be `unknown`.** `unknown` means Roboglot cannot vouch for the robot's
-posture, and it refuses to walk on purpose. `extras.posture_reason` says why:
+posture, and `extras.posture_reason` says why. Roboglot refuses to walk in every one of these
+cases, on purpose:
 
 - no `robot.state` has arrived
 - the newest is older than a second

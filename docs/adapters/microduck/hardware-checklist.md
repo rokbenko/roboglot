@@ -13,7 +13,7 @@ change to make only once whoever owns the duck has said yes.
 
 **The gamepad does not out-rank Roboglot.** robotd, the duck's own daemon, walks on the newest
 twist from any client and ranks none above another. Somebody should be holding the pad all the
-same, and should know which of these they are reaching for.
+same, and should know which of the things below they are reaching for.
 
 What ends a Roboglot walk outright:
 
@@ -30,9 +30,10 @@ What does not:
 * **Letting go of sticks you were not touching.** A pad whose sticks nobody touches sends a stop
   every 100 ms, and Roboglot re-sends its twist as often. So a walk goes on between the pad's
   stops.
-* **Pushing a stick, for long.** The pad then sends on every tick, more often than Roboglot, so
-  it takes the walk over at once. Roboglot stops sending a walk once robotd's state no longer
-  shows it. Letting go after that stops the duck, but only until the pilot sends its next walk.
+* **Pushing a stick and letting go.** While you push, the pad sends on every tick, more often
+  than Roboglot, so it takes the walk over at once. Roboglot stops sending a walk once robotd's
+  state no longer shows it. Letting go after that stops the duck, but only until the pilot sends
+  its next walk.
 
 **A newer duck can also be driving itself, and no `stop` ends that.** From `daemon-v0.19.0`
 robotd can have the duck follow a laser dot. From `daemon-v0.21.0` it can play soccer with it, or
@@ -42,9 +43,10 @@ duck on after a `stop` of Roboglot's, which zeroes only the twist robotd's clien
 Roboglot sends nothing that moves a duck one of them has, ends a walk one of them takes over, and
 says which it is and what ends it.
 
-**See that all three are off before anything moves.** `ssh microduck@<duck> robotctl autonomous`
-says whether the duck is on its own. With its owner's yes, `robotctl autonomous off`,
-`robotctl soccer off` and `robotctl laser-track off` switch them off.
+**On such a robot, see that all three are off before anything moves.**
+`ssh microduck@<duck> robotctl autonomous` says whether the duck is on its own. With its owner's
+yes, `robotctl autonomous off`, `robotctl soccer off` and `robotctl laser-track off` switch them
+off.
 
 ## 0. Rehearse on the mock
 
@@ -199,10 +201,10 @@ roboglot doctor --robot microduck:jsonrpc --address tcp://127.0.0.1:9870 \
 * **On a beta,** a wide one, 1280 by 720 at `mediad`'s default quality. Roboglot measures through
   the focal length of upstream's own solve of a beta's lens, 85.2° across the frame.
 
-Roboglot goes by the shape alone, an assumption every state lists in `extras.assumptions`
-([the Microduck page](README.md#getting-a-picture-off-a-real-microduck)). The route needs no
-extra, takes no media session, and installs and stops nothing on the duck. It arrived in
-`daemon-v0.13.0`.
+Roboglot takes either shape for that duck's camera, an assumption every state then lists in
+`extras.assumptions` ([the Microduck page](README.md#getting-a-picture-off-a-real-microduck)).
+The route needs no extra, takes no media session, and installs and stops nothing on the duck. It
+arrived in `daemon-v0.13.0`.
 
 > Abort if no frame arrives. Roboglot waits 5 s for the first one, through the `503` that `mediad`
 > answers while it cannot hand a frame out, and `doctor` prints the last failure under the
@@ -274,7 +276,7 @@ step would prove nothing about the deadman.
 3. **Leave `robotctl monitor` running there.** It shows what robotd was asked for beside what it
    applied and what limited it.
 4. **Start a short walk,** and kill the ssh tunnel while it is moving. `--llm fake` answers a
-   free-form goal with a fixed script that ignores it, so it needs a real LLM:
+   free-form goal with a fixed script that ignores it, so this walk needs a real LLM:
 
 ```bash
 roboglot run --goal "walk in place with small steps, do not turn, then stop" \
@@ -309,8 +311,8 @@ then `--memory-dir` so the campaign's notes stay in a folder of their own.
 > Abort and let the gamepad take it if the duck goes over. Nothing Roboglot sends is known to
 > stand a fallen duck up: `stand_up` asks the policy to drive again with
 > `robot.enable {on: true}`, only for a duck nobody holds, and calls it upright only if it then
-> reads standing. Nobody has seen any of what follows on a duck under Roboglot, so watch what it
-> does and write it down (step 10).
+> reads standing. Nobody has seen any of that on a duck under Roboglot, nor what robotd does by
+> itself, below. So watch what the duck does and write it down (step 10).
 
 What robotd itself does about a fall depends on its release:
 
@@ -333,9 +335,9 @@ Roboglot checks each walk against robotd's own `move.requested`, counting the fr
 after it has answered a call of Roboglot's. A `search_scan` counts its turns together, since the
 scan's own stop ends each one.
 
-* **When a walk fails.** Robotd's state has gone three frames in a walk without showing
-  Roboglot's twist, or two past the first of each turn across a scan's turns. The `search_scan`
-  or `walk_to` sending it then stops the duck at its next twist. It fails with
+* **A walk fails** once robotd's state has gone three frames in it without showing Roboglot's
+  twist, or two past the first of each turn across a scan's turns. The `search_scan` or `walk_to`
+  sending it then stops the duck at its next twist. It fails with
   `robotd has not taken robot.move`, robotd still saying it was asked for `[0, 0, 0]`.
 * **How often** depends on how the pad's stops and Roboglot's twists fall between robotd's
   frames, so it may come on some walks and not others.
@@ -347,7 +349,7 @@ scan's own stop ends each one.
   have turned to.
 
 **A stick you push** takes the walk over, and Roboglot's verb soon fails the same way, saying
-what the stick asked for.
+what the stick asked for. Let go, and the duck stops until the pilot sends its next walk.
 
 ## 10. Tell everyone
 
@@ -361,9 +363,10 @@ an issue.
   one record rather than the session.
 * **The memory file** is an index of what you tried, not evidence.
 
-Read that first line before you paste it. The values of `--api-key` and `--token` are replaced
-there, and so is a password or a credential-named query parameter in `--base-url`, `--address`
-and `--camera-url`. Nothing else on the screen is ([SECURITY.md](../../../SECURITY.md)).
+Read the first line of that session's plain text before you paste it. The values of `--api-key`
+and `--token` are replaced there, and so is a password or a credential-named query parameter in
+`--base-url`, `--address` and `--camera-url`. Nothing else on the screen is
+([SECURITY.md](../../../SECURITY.md)).
 
 What is most worth writing down, because it is what nobody can check without a duck:
 

@@ -96,7 +96,7 @@ every verb that walks is held to them, and the datasheet calls them Roboglot's c
   `[policy] accel_vx` and its two siblings. Only the roller's forward and back has one by default:
   "walking never asked for a limit".
 * **The policy** "only follows commands inside the range it was trained on"
-([which is](#the-walks-training-ranges)).
+([that range](#the-walks-training-ranges)).
 * **A gamepad's full stick**, `[pad_drive]`, is "what the *pad* asks for, not a limit on the
   robot": 0.4 m/s forward, 0.3 m/s back and sideways and 1.0 rad/s of turn. Upstream says these
   "still feel right on the robot" on the velstand it went back to. Back was 0.4 m/s too from
@@ -148,8 +148,8 @@ Roboglot is not the only one to change `move.requested`.
 * **`robot.stop`** zeroes it, and robotd answers the stop at once. The deadman does not.
 * **A gamepad** [sends its own](#a-gamepad-beside-roboglot).
 * **Laser tracking**, from `daemon-v0.19.0`, and later soccer, put a twist of their own there on
-  every tick they have the legs, and the same frame says so. Roboglot reads which driver has the
-  duck first, since that twist used to read as another client's.
+  every tick they have the legs, and the same frame says so. Roboglot reads that first, since their
+  twist stands there in place of its own and used to read as another client's.
 * **An emotion**, a head, body and beak timeline with a sound, which `robot.do` plays from
   `daemon-v0.18.8`. While it plays, robotd puts a zero twist in place of the one asked for on every
   tick, and `requested` reports that zero.
@@ -287,7 +287,7 @@ the head meanwhile. Once the duck stands:
   within the fade, so the hold and the wait do their work.
 * **Retuned to glance sooner or fade longer,** a robot can make the hold let go, taking the glance
   for another client's head, and `go_to` and `search_scan` steer on a frame a glance is still
-  fading out of. Roboglot cannot see it.
+  fading out of. Roboglot cannot see that a robot was retuned.
 * **Retuned the other way,** or with the look-around off, Roboglot only waits longer than it needs.
 
 ### A fall, and `stand_up`
@@ -297,12 +297,13 @@ stand-up call for a duck on the floor, so `stand_up` asks robotd's policy to dri
 and waits to see whether it stands.
 
 **What robotd does about a fall.** `[safety] limp_fall` is "The only thing the daemon does about a
-fall", and it is on by default at this pin.
+fall", and it is on by default at this pin, as it has been since `daemon-v0.16.2`. With it off, as
+by default at `daemon-v0.16.1`, robotd does none of this.
 
 1. **It catches the fall.** It takes the duck off its policy once fresh readings from a ready IMU
    predict a fall while the walking or standing network drives it, unless the duck is already down.
-   So it catches none during a skill, a ground pick, a sit or the rise from one, Roboglot's `kick`
-   and `grab` among them.
+   It catches none during a skill, a ground pick, a sit or the rise from one, Roboglot's `kick` and
+   `grab` among them.
 2. **It lets the duck land limp,** labelled `limp_fall` with `safety.limp` true, until it has
    landed or 1.5 s have passed.
 3. **It ramps the duck** to the standing pose over 0.6 s, labelled `limp_pose`, and hands it back
@@ -325,17 +326,20 @@ ends.
 
 * a fallen duck
 * one whose posture is `unknown`, where no refusal below applies
-* from `daemon-v0.21.0`, one whose gravity says that it lies though it is not `fallen`, so one
-  lying on its front is asked for where it was called `already upright`.
+* from `daemon-v0.21.0`, one whose gravity says that it lies though it is not `fallen`. So one
+  lying on its front is asked for there, where it used to be called `already upright`.
 
 The request only sets the flag again on a robot whose policy is enabled already, as it is when the
-duck fell while the policy drove it, and on a parked duck. `stand_up` does not ask:
+duck fell while the policy drove it, and on a parked duck. `stand_up` refuses, and sends nothing
+to:
 
 * a duck somebody holds, one nothing reports on, and one a driver of its own has
 * a robot that does not report `safety.picked_up` at all, since nothing there can say the duck is
   not in somebody's hands
-* any duck while a walk is held back for a verb still running
-* one already standing, which it says, and one on its seat, which it points at `stand`.
+* any duck while a walk is held back for a verb still running.
+
+It sends nothing either to a duck already standing, which it says, or to one on its seat, which it
+points at `stand`.
 
 **How long it waits.** It reads the duck every quarter second, with nothing more sent, for up to
 ten seconds. On a robotd that names `daemon-v0.21.0` or later in its `hello`, the wait is as long
@@ -392,12 +396,13 @@ WebRTC side is that a pairing PIN which is `000000` on every robot "authenticate
 
 ### Any HTTP camera
 
-An HTTP URL that is not `mediad`'s is read as a snapshot server of its own, which has to answer
-with a JPEG or a PNG. These rules are for every HTTP camera, `/frame` among them:
+An HTTP URL other than `/frame` is read as a snapshot server of its own, which has to answer with a
+JPEG or a PNG. These rules are for every HTTP camera, `/frame` among them:
 
 * **One fetch is bounded:** 3 s from the request to the last byte of the picture, and 8 MB.
 * **A stream, `multipart/*`, or a redirect** is refused by name at the first fetch.
-* **A camera that is neither one still nor fast enough** is no camera for the run, and says why.
+* **A camera that is neither one still nor fast enough** is no camera for the run, and says why,
+  rather than one that hands out nothing.
 
 ### `/frame`, the one to start with
 
@@ -603,7 +608,7 @@ picked up while the head was held, lands on no row.
 | `error` | something raised that is no exit of the call's own, a link to the robot that dropped among them: the executor's result names it, and the row of the look it ended has its type |
 | `abort`, `timeout`, `cancel` | the kill switch or a failed heartbeat, the verb's own 45 s, or a caller that went away. The executor ends the call, sends a stop of its own, and answers with its own message |
 
-None of them sends the head anywhere on its way out. On a duck Roboglot's gaze hold keeps the head
+None of these sends the head anywhere on its way out. On a duck Roboglot's gaze hold keeps the head
 where it was last sent, but for `stopped`, `abort`, `timeout` and `cancel`. There the stop that
 ended the call, or that the executor sends after it, ends that hold, after which robotd's own idle
 glances may turn the head.
@@ -689,7 +694,8 @@ grew: no call, member, field, error code or socket it had is gone or renamed.
 
 ### What each release does differently
 
-robotd has changed what it does more than what it says. The rows below say what each change does to
+robotd has changed what it does more than what it says.
+[How Roboglot drives it](#how-roboglot-drives-it) and the rows below say what each change does to
 Roboglot.
 
 | From | What changed |
@@ -731,7 +737,7 @@ Sources: [duck-ipc-proto/src/lib.rs](https://github.com/pollen-robotics/microduc
 
 | Thing | Value | Used for |
 |---|---|---|
-| API version | `68` |  `hello` handshake: the version Roboglot read, and the one it sends. `extras.robotd` names the release and the revision the robot answered with as well |
+| API version | `68` | `hello` handshake: the version Roboglot read, and the one it sends. `extras.robotd` names the release and the revision the robot answered with as well |
 | API floor | `23`, the version note for v23 in `lib.rs` | the oldest `duck-ipc-proto` Roboglot has read end to end, the read of 2026-09-04's, on which `daemon-v0.11.0` was the first release. A robotd below it is refused at connect, naming both numbers, and so is a `hello` that names no integer version |
 | `No daemon refuses a call because this number differs` | upstream's rule for two peers on different versions: "A bump promises nothing in either direction", robotd answers `hello` without comparing, and `robotctl` warns once and carries on, because "a call that cannot be served will name itself". The doc comment above the rule still says a peer on a different version "is refused rather than misparsed"; the rule and robotd's own `hello` say otherwise | why Roboglot serves a robotd it has not read. A `hello` that is `METHOD_NOT_FOUND` says the socket is not robotd's, as does a `robot.subscribe` that is (`updaterd answers hello too`, below). An `IntentResult` that carries no `accepted` Roboglot can read is refused by nothing upstream, and Roboglot reads it as a refusal that names what came back |
 | Framing | `NDJSON: one JSON-RPC 2.0 object per line` | wire. No one line robotd writes ends the link: one Roboglot cannot read, an answer whose `id` it did not send, and one whose `error` is not an object are skipped or fail the call they answer, and only robotd closing the socket, or the socket failing, ends it, every call after saying so at once |

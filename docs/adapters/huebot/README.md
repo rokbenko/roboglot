@@ -2,9 +2,10 @@
 
 A 25 cm biped from Leif Rydenfalk, in Shenzhen ([ce-net.com/huebot](https://ce-net.com/huebot)),
 with fifteen servos, an Arduino UNO Q for a brain, and
-[behaviour code of its own](#huebots-own-behaviours). Its own API is closed, so its maker is
-writing a shim for the robot, a program that is to answer the same calls the Microduck's `robotd`
-answers, the same way. **Roboglot has never run on a Huebot, and nobody has seen the shim.**
+[behaviour code of its own](#huebots-own-behaviours). It does not run the Microduck runtime, and
+its own API is closed, so its maker is writing a shim for the robot, a program that is to answer
+the same calls the Microduck's `robotd` answers, the same way. **Roboglot has never run on a
+Huebot, and nobody has seen the shim.**
 
 This page is what Roboglot sends and reads, and
 [what the shim is asked to answer](#what-huebots-shim-must-answer) for that to work.
@@ -207,8 +208,8 @@ Each has to be `true` or `false`.
 | `sit` | while it is seated |
 | anything else | a skill's own name while the skill runs, `held`, `homing`, or anything that drives the legs other than Roboglot's twists ([Huebot's own behaviours](#huebots-own-behaviours)) |
 
-Only the first three are read as a posture. Every other label, one Roboglot has not read among
-them, reads as `unknown`, and nothing walks.
+Only `walk`, `stand` and `sit` are read as a posture. Every other label reads as `unknown`, and
+nothing walks, a label Roboglot has not read included.
 
 #### How the state shows a twist was taken
 
@@ -253,7 +254,7 @@ even a zero, and a `robot.stop` it cannot deliver leaves the deadman to stop the
 Step 3 of the [hardware checklist](hardware-checklist.md) tests it, on a stand, before anything
 walks on the floor. The manifest claims it once a Huebot has passed that step. Until then
 `huebot:jsonrpc` describes its `safety_authority` as `native: none` with no deadman, and Roboglot
-relies on the shim's all the same.
+relies on the shim's all the same, since nothing else stops a walk whose link died.
 
 ### `robot.stop` and `robot.health`
 
