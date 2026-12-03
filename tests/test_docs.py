@@ -62,8 +62,8 @@ def test_the_safety_page_and_the_readme_put_the_question_after_the_gates_that_re
     table = page.split("## The executor", 1)[1].split("| Gate |", 1)[1].split("\n\n", 1)[0]
     order = re.findall(r"^\| `(\w+)` \|", table, flags=re.M)
     before = [
-        *("abort", "allowlist", "unknown", "verdict", "params", "segment", "budget"),
-        *("abort_when", "precondition", "confirm"),
+        *("abort", "allowlist", "unknown", "peer", "paused", "verdict", "params", "stopped"),
+        *("segment", "budget", "preempted", "abort_when", "precondition", "confirm"),
     ]
     assert order[: len(before)] == before, order
     assert (

@@ -112,7 +112,6 @@ SENTENCES: dict[str, tuple[str, ...]] = {
     ),
     "RELEASING.md": ("schema to its model;",),
     "SECURITY.md": (
-        "model). It",
         "and refuses a model the checkpoint",
         "code trusted, a model a checkpoint",
     ),
