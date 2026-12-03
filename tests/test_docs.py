@@ -26,6 +26,7 @@ from roboglot.agent.providers.factory import (
 from roboglot.verbs.registry import default_registry
 from roboglot_microduck import upstream_api as up
 from tests.adapter_layout import adapter_module
+from tests.support import docs_script, load_script
 
 REPO = Path(__file__).resolve().parents[1]
 README = (REPO / "README.md").read_text(encoding="utf-8")
@@ -52,70 +53,162 @@ def test_every_body_roboglot_ships_has_a_row_on_the_safety_pages_other_bodies() 
     assert not missing, f"docs/concepts/safety.md has no row on other bodies for {missing}"
 
 
+def _what_stops_each_body() -> dict[str, str]:
+    """The safety page's own cell for each adapter: what stops its body when Roboglot goes quiet.
+    A cell whose detail stands in a section of the page, which it links, is read with that
+    section."""
+    page = (REPO / "docs" / "concepts" / "safety.md").read_text(encoding="utf-8")
+    section = page.split("## On other bodies", 1)[1].split("\n## ", 1)[0]
+    rows = re.findall(r"^\| [^|]*\(`(\w+):\*`\) \| ((?:[^|\\]|\\.)*) \|", section, flags=re.M)
+    told = {_github_slug(part.split("\n", 1)[0]): part for part in page.split("\n### ")[1:]}
+    return {
+        name: "\n".join(
+            [cell, *(told[to] for to in re.findall(r"\]\(#([^)]+)\)", cell) if to in told)]
+        )
+        for name, cell in rows
+    }
+
+
+def test_the_safety_page_says_of_each_body_what_its_manifest_says() -> None:
+    """Which bodies stop by themselves, and how, is what a person decides by where to stand. The
+    page told it in a table of its own, beside each manifest's `safety_authority`, and nothing held
+    the two together. Each row opens with the manifest's `native` in a code span. It says there is
+    no deadman where the manifest of the real robot claims none and only there, and names the
+    scope where the manifest gives it one word."""
+    from roboglot.adapters.catalogue import OFFICIAL
+    from roboglot.adapters.factory import RobotSpec, describe
+
+    cells = _what_stops_each_body()
+    assert set(cells) == {info.name for info in OFFICIAL}
+    for info in OFFICIAL:
+        cell = cells[info.name]
+        # the last backend is the real robot's, as each row's is
+        manifest = describe(RobotSpec(info.name, info.backends[-1]))
+        authority = manifest.safety_authority
+        assert cell.startswith(f"`{authority.native}`"), f"{info.name}: {authority}: {cell}"
+        for key in ("deadman_scope", "torque_limit_scope"):
+            scope = str(manifest.extras.get(key) or "")
+            if scope and " " not in scope:
+                assert f"`{scope}`" in cell, f"{info.name}: {key} is {scope}: {cell}"
+        if info.kind == "described":
+            continue  # nothing of Roboglot's moves it, so there is nothing a deadman would stop
+        says_none = re.search(
+            r"\b(?:no|neither|nothing|without)\b[^.;]*\b(?:deadman|watchdog)\b",
+            cell.split("\n")[0],
+            re.I,
+        )
+        assert bool(says_none) != authority.deadman, f"{info.name}: {authority}: {cell}"
+
+
+def test_the_safety_page_gives_each_deadman_the_time_the_code_has() -> None:
+    """How long a body goes on after silence is typed in that table too, and each one is a constant
+    somewhere: the daemon Roboglot ships for the body, or the upstream name its adapter read."""
+    from roboglot_alohamini import upstream_api as alohamini
+    from roboglot_moss import upstream_api as moss
+    from roboglot_rosarm.verbs import MOVE_MAX_S
+    from roboglot_xlerobot import upstream_api as xlerobot
+
+    duck = load_script(
+        REPO / "bridge" / "open_duck" / "roboglot_duck_bridge.py", "duck_bridge_in_test_docs"
+    )
+    toddler = load_script(
+        REPO / "bridge" / "toddlerbot" / "roboglot_toddlerbot_bridge.py",
+        "toddlerbot_bridge_in_test_docs",
+    )
+    cells = _what_stops_each_body()
+    for name, seconds in (
+        ("open_duck", duck.DEADMAN_S),
+        ("xlerobot", float(xlerobot.WATCHDOG_TIMEOUT_MS.name) / 1000),
+        ("alohamini", float(alohamini.WATCHDOG_TIMEOUT_MS.name) / 1000),
+        ("toddlerbot", toddler.DEADMAN_S),
+        ("moss", float(moss.FIRMWARE_DEADMAN_S.name)),
+        ("moss", float(moss.VELOCITY_TASK_TIMEOUT_S.name)),
+        ("rosarm", MOVE_MAX_S),
+    ):
+        said = re.search(rf"(?<![\d.])(?:{seconds:g} s|{seconds * 1000:.0f} ms)\b", cells[name])
+        assert said, f"{name}'s row never says {seconds:g} s: {cells[name]}"
+
+
+def _gates_on_the_safety_page() -> list[str]:
+    page = (REPO / "docs" / "concepts" / "safety.md").read_text(encoding="utf-8")
+    table = page.split("## The executor", 1)[1].split("| Gate |", 1)[1].split("\n\n", 1)[0]
+    return re.findall(r"^\| `(\w+)` \|", table, flags=re.M)
+
+
 def test_the_safety_page_and_the_readme_put_the_question_after_the_gates_that_refuse() -> None:
     """The executor used to put the confirm question before the segment gate, the budget, the
     battery rule and the preconditions, so a person said yes to a call they then refused, and both
     pages listed that order. The gates now run before the question (`Executor._run_verb`), and
     the table and the README's sentence are held to it, so neither can drift back to the old
     one."""
-    page = (REPO / "docs" / "concepts" / "safety.md").read_text(encoding="utf-8")
-    table = page.split("## The executor", 1)[1].split("| Gate |", 1)[1].split("\n\n", 1)[0]
-    order = re.findall(r"^\| `(\w+)` \|", table, flags=re.M)
     before = [
-        *("abort", "allowlist", "unknown", "verdict", "params", "segment", "budget"),
-        *("abort_when", "precondition", "confirm"),
+        *("abort", "allowlist", "unknown", "peer", "paused", "verdict", "params", "stopped"),
+        *("segment", "budget", "preempted", "abort_when", "precondition", "confirm"),
     ]
-    assert order[: len(before)] == before, order
+    order = [gate for gate in _gates_on_the_safety_page() if gate in before]
+    assert order == before, order
+    words = ", ".join(words for _gate, words in _the_gates_before_the_question())
     assert (
-        f"{_the_gates_before_the_question()}, and only then the confirm gate, so nobody is asked "
+        f"{words}, and only then the confirm gate, so nobody is asked "
         "about a call a gate before it would refuse" in README
     )
 
 
-def _the_gates_before_the_question() -> str:
-    """The README's words for the gates a call meets before anybody is asked about it, in the
-    order the executor's own source has them. The README kept an order of its own, and left out
-    the verb nobody knows, the robot Roboglot met, the pause, the `stop` that overtook the call,
-    the policy segment and the newer command, as each of them joined the code."""
+def test_the_safety_page_has_the_gates_in_the_code_s_order() -> None:
+    """The page says the executor "applies these in order and stops at the first one that refuses",
+    so a reader takes a row's place for when it is checked."""
+    order = _gates_on_the_safety_page()
+    expected = [gate for gate, _words in _the_gates_before_the_question()]
+    assert order[: order.index("confirm")] == expected
+
+
+def _the_gates_before_the_question() -> list[tuple[str, str]]:
+    """The gates a call meets before anybody is asked about it, in the order the executor's own
+    source has them, each with the README's words for it. The README kept an order of its own, and
+    left out the verb nobody knows, the robot Roboglot met, the pause, the `stop` that overtook the
+    call, the policy segment and the newer command, as each of them joined the code."""
     import inspect
 
     from roboglot.safety import Executor
 
-    steps = (
+    steps: tuple[tuple[object, dict[str, tuple[str, str] | None]], ...] = (
         (
             Executor._before_the_question,
             {
-                'gate="abort"': "abort flag",
-                'gate="allowlist"': "allowlist",
-                'gate="unknown"': "a verb Roboglot does not know",
-                'gate="peer"': "what a robot it met may run",
-                "self._hold_still_for(": "a pause it granted one",
-                "self._no_verdict(": "the pilot's feasibility verdict",
-                "self._parsed(": "parameter validation",
-                "self._overtaken(": "a `stop` that overtook the call",
+                'gate="abort"': ("abort", "abort flag"),
+                'gate="allowlist"': ("allowlist", "allowlist"),
+                'gate="unknown"': ("unknown", "a verb Roboglot does not know"),
+                'gate="peer"': ("peer", "what a robot it met may run"),
+                "self._hold_still_for(": ("paused", "a pause it granted one"),
+                "self._no_verdict(": ("verdict", "the pilot's feasibility verdict"),
+                "self._parsed(": ("params", "parameter validation"),
+                "self._overtaken(": ("stopped", "a `stop` that overtook the call"),
                 "self._segment_and_budget(": None,  # its two gates are the next row's
             },
         ),
         (
             Executor._segment_and_budget,
-            {'gate="segment"': "one policy segment at a time", 'gate="budget"': "budgets"},
+            {
+                'gate="segment"': ("segment", "one policy segment at a time"),
+                'gate="budget"': ("budget", "budgets"),
+            },
         ),
         (
             Executor._on_the_reading,
             {
-                'gate="preempted"': "a newer command in `roboglot drive`",
-                "self._read_abort_rules(": "`abort_when`",
-                'gate="precondition"': "preconditions",
+                'gate="preempted"': ("preempted", "a newer command in `roboglot drive`"),
+                "self._read_abort_rules(": ("abort_when", "`abort_when`"),
+                'gate="precondition"': ("precondition", "preconditions"),
             },
         ),
     )
-    said: list[str] = []
-    for method, words in steps:
+    said: list[tuple[str, str]] = []
+    for method, gates in steps:
         source = inspect.getsource(method)
-        missing = [mark for mark in words if mark not in source]
-        assert not missing, f"{method.__name__} no longer has {missing}"
-        said += [word for mark in sorted(words, key=source.index) if (word := words[mark])]
-    return ", ".join(said)
+        missing = [mark for mark in gates if mark not in source]
+        assert not missing, f"{method} no longer has {missing}"
+        said += [gate for mark in sorted(gates, key=source.index) if (gate := gates[mark])]
+    return said
 
 
 def test_the_safety_and_drive_pages_say_everything_yes_answers() -> None:
@@ -4652,76 +4745,56 @@ DOCS = REPO / "docs"
 MODELS_DOCS = DOCS / "models"
 
 
-def _models_docs_script() -> ModuleType:
-    """`scripts/models_docs.py`, loaded by path: `scripts/` is not a package, and this keeps the
-    script a script."""
-    import importlib.util
-
-    script = REPO / "scripts" / "models_docs.py"
-    spec = importlib.util.spec_from_file_location("models_docs", script)
-    assert spec and spec.loader, f"{script} could not be loaded as a module"
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+#: The scripts that write blocks into pages (`scripts/docs_blocks.py`), found rather than listed, so
+#: the next one is held to its pages the day it is written.
+_DOCS_SCRIPTS = [
+    docs_script(path.stem).SCRIPT for path in sorted((REPO / "scripts").glob("*_docs.py"))
+]
 
 
-def _connect_docs_script() -> ModuleType:
-    """`scripts/connect_docs.py`, loaded by path as `scripts/models_docs.py` is."""
-    import importlib.util
-
-    script = REPO / "scripts" / "connect_docs.py"
-    spec = importlib.util.spec_from_file_location("connect_docs", script)
-    assert spec and spec.loader, f"{script} could not be loaded as a module"
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-def test_the_web_ui_guides_connect_table_is_what_scripts_connect_docs_writes() -> None:
-    """The guide's table of what connecting each robot takes is the catalogue's connect blocks
-    rendered, the blocks Setup shows beside its address field, so the page and the guide cannot
-    say different things. Read off the page directly too, since a renderer that dropped a row
-    would agree with itself."""
-    from roboglot.adapters.catalogue import OFFICIAL
-
-    script = _connect_docs_script()
-    committed = script.PAGE.read_text(encoding="utf-8").replace("\r\n", "\n")
-    assert script.rewrite(committed) == committed, (
-        "docs/guides/web-ui.md is not what scripts/connect_docs.py writes from the catalogue: run "
-        "uv run --no-sync python scripts/connect_docs.py and commit what it changes"
-    )
-    for info in OFFICIAL:
-        for backend in info.connect:
-            assert f"| `{info.name}:{backend}` |" in committed, f"no row for {info.name}:{backend}"
+@pytest.mark.parametrize(
+    ("script", "page"),
+    [pytest.param(s, page, id=f"{s.name}-{page}") for s in _DOCS_SCRIPTS for page in s.pages],
+)
+def test_the_page_holds_what_the_script_writes(script, page: str) -> None:
+    """A rendered block that nothing renders again is a stale block with a comment on it. So each
+    script runs here over every page it writes, and what it would write is what is committed."""
+    committed = (REPO / page).read_text(encoding="utf-8").replace("\r\n", "\n")
+    if script.rewrite(committed, page) != committed:
+        # not an assert: pytest takes minutes to diff two pages this long
+        pytest.fail(
+            f"{page} is not what scripts/{script.name}.py writes from the code: run "
+            f"uv run --no-sync python scripts/{script.name}.py and commit what it changes"
+        )
 
 
-def _bodies_docs_script() -> ModuleType:
-    """`scripts/bodies_docs.py`, loaded by path as `scripts/models_docs.py` is."""
-    import importlib.util
+def test_the_connect_tables_have_a_row_for_every_real_backend() -> None:
+    """The web page's guide and the README each show what connecting a robot takes, from the
+    blocks Setup shows beside its address field. The test above holds both to what
+    scripts/connect_docs.py writes, and a renderer that dropped a row would agree with itself, so
+    the rows are read off the pages here."""
+    from roboglot.adapters.catalogue import ADAPTERS
 
-    script = REPO / "scripts" / "bodies_docs.py"
-    spec = importlib.util.spec_from_file_location("bodies_docs", script)
-    assert spec and spec.loader, f"{script} could not be loaded as a module"
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+    guide = (DOCS / "guides" / "web-ui.md").read_text(encoding="utf-8")
+    table = README.split("<!-- generated: real-robots", 1)[1].split("<!-- end generated", 1)[0]
+    rows = [line for line in table.splitlines() if line.startswith("| [")]
+    assert len(rows) == len(ADAPTERS)
+    for info, row in zip(ADAPTERS, rows, strict=True):
+        assert f"(docs/adapters/{info.name}/README.md)" in row and f"`{info.extra}`" in row, row
+        for backend, block in info.connect.items():
+            assert f"| `{info.name}:{backend}` |" in guide, f"no row for {info.name}:{backend}"
+            assert f"`{info.name}:{backend}`" in row and block.example in row, row
 
 
-def test_the_described_bodies_table_is_what_scripts_bodies_docs_writes() -> None:
+def test_the_described_bodies_table_has_a_row_for_every_body() -> None:
     """A described body is one YAML and no code (ADR-0077), so this table is the only page its
-    numbers are on. It is the body files rendered, and read off the page directly too, since a
-    renderer that dropped a row would agree with itself."""
+    numbers are on. It is held to what scripts/bodies_docs.py writes above, and a renderer that
+    dropped a row would agree with itself, so the rows are read off the page."""
     from roboglot.adapters.catalogue import DESCRIBED, DESCRIBED_BODIES
 
-    script = _bodies_docs_script()
-    committed = script.PAGE.read_text(encoding="utf-8").replace("\r\n", "\n")
-    assert script.rewrite(committed) == committed, (
-        "docs/adapters/status.md is not what scripts/bodies_docs.py writes from the body files: "
-        "run uv run --no-sync python scripts/bodies_docs.py and commit what it changes"
-    )
+    committed = (DOCS / "adapters" / "status.md").read_text(encoding="utf-8")
     for body in DESCRIBED_BODIES:
         assert f"| `{DESCRIBED}:{body}` |" in committed, f"no row for {DESCRIBED}:{body}"
-    assert script.main(["--check"]) == 0
 
 
 def test_the_readme_sends_a_reader_to_the_described_bodies() -> None:
@@ -4743,10 +4816,54 @@ def test_the_readme_sends_a_reader_to_the_described_bodies() -> None:
         assert f"| {mark} **{name}** |" in section, f"the README's legend lacks the {name} tier"
 
 
+def test_the_tiers_legend_says_one_backend_where_the_catalogue_has_one() -> None:
+    """`TIER_MEANING` names the one backend that is verified and the one adapter's backend that is
+    described, and sends a reader to the README's table for which bound one is which. The day a
+    second arm is verified the legend would be wrong on both pages, so the names in it are held to
+    the tiers, and the README's marks to both."""
+    from roboglot.adapters.catalogue import ADAPTERS, TIER_MEANING
+
+    in_tier: dict[str, list[str]] = {}
+    for info in ADAPTERS:
+        for backend, tier in info.tiers.items():
+            in_tier.setdefault(tier.name, []).append(f"{info.name}:{backend}")
+    for tier_name in ("verified", "described"):
+        assert re.findall(r"`(\w+:\w+)`", TIER_MEANING[tier_name]) == in_tier[tier_name]
+        assert "One backend" in TIER_MEANING[tier_name] and len(in_tier[tier_name]) == 1
+    marks = {
+        "verified": "🤖 hardware",
+        "bound": "(?:🧪 daemon|🧪 names)",
+        "described": "📄 described",
+    }
+    for tier_name, mark in marks.items():
+        for spec in in_tier[tier_name]:
+            assert re.search(rf"^\| \| `{spec}` \| [^|]* \| {mark}\b", README, flags=re.M), spec
+
+
+def test_every_list_of_the_adapters_packages_and_extras_is_the_catalogues() -> None:
+    """Two lists stand in running text, where no table can be written: the packages of the
+    workspace in CONTRIBUTING.md, and the names a person may put in the brackets, in the README's
+    install lines. Each is held to the code, in its order."""
+    from roboglot.adapters.catalogue import ADAPTERS
+
+    contributing = " ".join((REPO / "CONTRIBUTING.md").read_text(encoding="utf-8").split())
+    listed = re.search(r"each robot under `adapters/` is another \(([^)]*)\)", contributing)
+    assert listed, "CONTRIBUTING.md's list of the workspace's packages has moved"
+    packages = [f"`roboglot-{info.name.replace('_', '-')}`" for info in ADAPTERS]
+    assert listed.group(1).split(", ") == packages
+
+    first, *others = [info.name for info in ADAPTERS]
+    assert f'"roboglot[{first}]"' in README
+    assert re.search(rf"# then a body: or {', '.join(others)}$", README, flags=re.M)
+    first, *others = [EXTRA_FOR[name] for name in CLOUD_NAMES]
+    assert f'"roboglot[{first}]"' in README
+    assert re.search(rf"# the brain: or {', '.join(others)}, all$", README, flags=re.M)
+
+
 def _architecture_script() -> ModuleType:
-    """`docs/assets/architecture.py`, loaded by path as `scripts/models_docs.py` is, and registered
-    under its name first: its dataclasses carry string annotations, which the standard library
-    resolves through `sys.modules`."""
+    """`docs/assets/architecture.py`, loaded by path and registered under its name first: its
+    dataclasses carry string annotations, which the standard library resolves through
+    `sys.modules`."""
     import importlib.util
     import sys
 
@@ -4875,31 +4992,12 @@ def test_the_architecture_section_shows_the_picture_for_both_themes(
             assert (path.parent / target).resolve().is_file(), target
 
 
-def test_the_models_pages_are_what_scripts_models_docs_writes() -> None:
-    """Every table on those pages is a catalogue rendered, and a rendered table that
-    nothing renders again is a stale table with a comment on it. So the script runs here over
-    every page, and what it would write is compared with what is committed."""
-    script = _models_docs_script()
-    for page in script.PAGES:
-        committed = (DOCS / page).read_text(encoding="utf-8").replace("\r\n", "\n")
-        assert script.rewrite(committed, page) == committed, (
-            f"docs/{page} is not what scripts/models_docs.py writes from the code: run "
-            "uv run --no-sync python scripts/models_docs.py and commit what it changes"
-        )
-
-
-def test_every_block_the_script_renders_is_on_one_page_once() -> None:
+def test_every_block_of_the_models_is_on_one_page_once() -> None:
     """A block rendered onto no page is a table nobody reads, and one on two pages is two
     places to look for the same row."""
-    script = _models_docs_script()
-    placed = [name for blocks in script.PAGES.values() for name in blocks]
-    assert sorted(placed) == sorted(script.BLOCKS), "a block is rendered onto no page, or two"
-    for path in sorted(MODELS_DOCS.glob("*.md")):
-        found = re.findall(
-            r"^<!-- generated: ([a-z0-9-]+)\b", path.read_text(encoding="utf-8"), flags=re.M
-        )
-        page = path.relative_to(DOCS).as_posix()
-        assert tuple(found) == script.PAGES.get(page, ()), f"docs/{page} carries the blocks {found}"
+    script = docs_script("models_docs").SCRIPT
+    placed = [name for blocks in script.pages.values() for name in blocks]
+    assert sorted(placed) == sorted(script.blocks), "a block is rendered onto no page, or two"
 
 
 def test_the_models_pages_name_every_row_in_the_code() -> None:
@@ -4938,6 +5036,88 @@ def test_the_models_pages_say_what_has_never_run() -> None:
     assert "**No OpenRouter LLM has answered a real Roboglot request.**" in pilots
     decisions = (MODELS_DOCS / "decision-llms.md").read_text(encoding="utf-8")
     assert "**Nothing here has ever answered a real robot.**" in decisions
+
+
+_PAGES_THAT_COUNT_PICTURES = (
+    "README.md",
+    "docs/adapters/lerobot/README.md",
+    "docs/adapters/lerobot/first-run.md",
+    "docs/adapters/lerobot/hardware-checklist.md",
+    "docs/concepts/architecture.md",
+    "docs/faq.md",
+    "docs/guides/local-llms.md",
+    "docs/guides/registry.md",
+)
+
+
+def test_every_page_that_counts_the_pictures_in_a_request_counts_them_as_the_loop_does() -> None:
+    """How many pictures a request carries is what a second camera costs, and a dozen paragraphs
+    on these pages say it in words of their own, each with the numbers typed in. They come from
+    three places: how many exchanges keep their pictures (`RunConfig.keep_images_for_last_n`), how
+    many calls apart the trim moves for an LLM that binds its thinking (`BINDING_TRIM_PERIOD`), and
+    which LLMs do (`LLMSpec.binds_thinking`). Every living page is read, so a copy somebody adds is
+    held too."""
+    from types import SimpleNamespace
+    from typing import Any, cast
+
+    from roboglot.agent.loop import AgentLoop, RunConfig
+    from roboglot.agent.providers.anthropic import BINDING_TRIM_PERIOD
+
+    word = docs_script("models_docs").number_word
+    keep = RunConfig.keep_images_for_last_n
+    binding = cast(
+        Any,
+        SimpleNamespace(
+            cfg=SimpleNamespace(keep_images_for_last_n=keep),
+            _trim_period=lambda: BINDING_TRIM_PERIOD,
+        ),
+    )
+    # what is left once the loop's own cut is made, on the call where most is
+    most = max(n - AgentLoop._image_cut(binding, n) for n in range(1, 5 * BINDING_TRIM_PERIOD))
+    labels = [m.label.removeprefix("Claude ") for m in llms_for("anthropic") if m.binds_thinking]
+    llms = f"{', '.join(labels[:-1])} and {labels[-1]}"
+
+    # each shape the pages use, and what the words it catches have to be
+    shapes: tuple[tuple[str, tuple[str, ...]], ...] = (
+        (r"\blast (?!few\b)(\w+) (?:exchanges|observations|turns)\b", (word(keep),)),
+        (r"\bkeep their image, (\w+) on most LLMs", (word(keep),)),
+        (r"\btrimmed every (\w+) exchanges", (word(BINDING_TRIM_PERIOD),)),
+        (r"\bup to (\w+) where one camera is (\w+)", (word(2 * most), word(most))),
+        (r"\btwo cameras (?:is|means) (\w+) pictures", (word(2 * keep),)),
+        (
+            r"\bcarries (\w+) pictures in every request where [\w -]+ (\w+)\.",
+            (word(2 * keep), word(keep)),
+        ),
+        (
+            r"\b(\w+) pictures per request on a body with one camera and (\w+)",
+            (word(keep), word(2 * keep)),
+        ),
+        (r"\bpictures a step, which is (\w+) in every request", (word(2 * keep),)),
+        (r"\bup to the last (\w+) on\b", (word(most),)),
+        (r"\bup to (\w+) observations on the Claude LLMs", (word(most),)),
+    )
+    read: dict[str, int] = {}
+    for path in _living_docs():
+        page = path.relative_to(REPO).as_posix()
+        text = re.sub(r"^ *> ?", "", path.read_text(encoding="utf-8"), flags=re.M)
+        for paragraph in (" ".join(p.split()) for p in re.split(r"\n\s*\n", text)):
+            binds = "bind their thinking" in paragraph
+            if not binds and not re.search(shapes[0][0], paragraph):
+                continue
+            for shape, right in shapes:
+                for found in re.finditer(shape, paragraph, flags=re.I):
+                    read[page] = read.get(page, 0) + 1
+                    assert found.groups() == right, f"{page}: {found.group(0)!r}, and not {right}"
+            # the one shape two numbers fit: pictures where the paragraph is of two cameras
+            for found in re.finditer(
+                r"\bup to (\w+) on (?:`--llm anthropic` with one of )?the Claude LLMs that bind",
+                paragraph,
+            ):
+                cameras = 2 if "two cameras" in paragraph[: found.start()].lower() else 1
+                assert found.group(1) == word(cameras * most), f"{page}: {found.group(0)!r}"
+            assert not binds or f"bind their thinking ({llms})" in paragraph, f"{page}: {llms}"
+    missing = [page for page in _PAGES_THAT_COUNT_PICTURES if page not in read]
+    assert not missing, f"these no longer count the pictures in words this test reads: {missing}"
 
 
 def test_every_count_of_the_catalogue_is_the_catalogue_s() -> None:

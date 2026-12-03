@@ -140,10 +140,9 @@ def data_url(png: bytes) -> str:
 
 
 class FakeAnthropic:
-    """`beta_ok=False` is an SDK that predates the keyword `predates` names on the beta
-    endpoint, and refuses it the way Python does, only when it is passed."""
+    """The two endpoints the provider asks, each answering with `response`."""
 
-    def __init__(self, response: Any, *, beta_ok: bool = True, predates: str = "fallbacks") -> None:
+    def __init__(self, response: Any) -> None:
         self.kwargs: dict[str, Any] = {}
         self.beta_used = False
         self.beta_calls = 0
@@ -155,8 +154,6 @@ class FakeAnthropic:
 
         async def beta(**kwargs: Any) -> Any:
             self.beta_calls += 1
-            if not beta_ok and predates in kwargs:
-                raise TypeError(f"create() got an unexpected keyword argument '{predates}'")
             self.beta_used = True
             self.kwargs = kwargs
             return self._response
@@ -324,16 +321,6 @@ def test_anthropic_replays_raw_blocks() -> None:
     assert msgs[1]["content"][0]["type"] == "thinking"
 
 
-async def test_anthropic_falls_back_to_plain_endpoint_on_old_sdk() -> None:
-    client = FakeAnthropic(
-        anthropic_response(NS(type="tool_use", id="1", name="walk", input={})), beta_ok=False
-    )
-    p = AnthropicProvider(llm_id="claude-opus-5", client=client)
-    await p.step("S", history()[:1], TOOLS)
-    assert not client.beta_used and p.fallbacks is False
-    assert "fallbacks" not in client.kwargs
-
-
 async def test_anthropic_refusal_yields_no_tool_call() -> None:
     resp = anthropic_response(
         NS(type="text", text="no", model_dump=lambda: {"type": "text", "text": "no"}),
@@ -347,11 +334,15 @@ async def test_anthropic_refusal_yields_no_tool_call() -> None:
 
 
 async def test_anthropic_errors_are_classified() -> None:
-    class RateLimitError(Exception):
+    """By the status and not by the name: the SDK raises a 429 over a spend limit as a subclass of
+    its `RateLimitError`, whose name no list here held."""
+
+    class EnforcedSpendLimitReachedError(Exception):
+        status_code = 429
         response = NS(headers={"retry-after": "7"})
 
     async def boom(**_: Any) -> Any:
-        raise RateLimitError("429")
+        raise EnforcedSpendLimitReachedError("429")
 
     client = NS(messages=NS(create=boom), beta=NS(messages=NS(create=boom)))
     with pytest.raises(ProviderError, match=r"rate limited \(retry-after 7s\)"):
@@ -1349,7 +1340,9 @@ def test_factory_reports_missing_extra_or_key(monkeypatch: pytest.MonkeyPatch) -
 
 
 class BadRequestError(Exception):
-    """Named as the SDK names it, because `_classify` and the thinking retry match on that."""
+    """The SDK's 400. `_classify` and the two repairs read the status."""
+
+    status_code = 400
 
     def __init__(self, message: str) -> None:
         super().__init__(message)
@@ -1469,10 +1462,9 @@ async def test_the_real_sdk_message_shape_still_matches_a_top_level_thinking_com
     assert len(calls) == 2 and p.thinking_display is None
 
 
-async def test_a_type_error_inside_the_request_is_not_an_old_sdk() -> None:
-    """Only a TypeError about the two fallback keywords means the SDK predates them. One
-    raised inside the request is a real failure: retrying on the plain endpoint would hide it
-    and drop server-side fallbacks for the rest of the run."""
+async def test_a_type_error_inside_the_request_is_a_failure_and_not_asked_again() -> None:
+    """One raised inside the request is a real failure: retrying on the plain endpoint would hide
+    it and drop server-side fallbacks for the rest of the run."""
     plain_calls: list[dict[str, Any]] = []
 
     async def plain(**kwargs: Any) -> Any:
@@ -1646,56 +1638,6 @@ def test_leaving_a_turn_s_thinking_out_keeps_everything_else_it_said() -> None:
     assert turn.raw == raw and len(raw) == 4, "the run's own history was edited"
     for other in (None, {"content": raw}):
         assert p.without_thinking(Decision(tool_call=call, raw=other)).raw == other
-
-
-async def test_an_sdk_too_old_for_fallbacks_keeps_the_binding_beta() -> None:
-    """An SDK that predates `fallbacks` still sends betas. A binding LLM keeps its own, and
-    with it `block_binding`: without them the first trim of an old frame is a 400."""
-    client = FakeAnthropic(anthropic_response(tool_use_block()), beta_ok=False)
-    p = AnthropicProvider(llm_id="claude-opus-5-5", client=client)
-    await p.step("S", history()[:1], TOOLS)
-    assert client.beta_used and client.kwargs["betas"] == [BINDING_BETA]
-    assert "fallbacks" not in client.kwargs
-    assert client.kwargs["thinking"]["block_binding"] == {"prefix_mismatch_behavior": "drop_block"}
-    assert p.binds_thinking is True and p.fallbacks is False
-    await p.step("S", history()[:1], TOOLS)
-    assert client.beta_calls == 3, "the second turn paid a failed call"
-
-
-async def test_a_type_error_naming_fallbacks_once_they_are_off_is_raised_not_retried() -> None:
-    """The fallbacks retry switches fallbacks off before it asks again, and that is the only
-    thing that ends it: a TypeError that still names them after that came from somewhere else,
-    and asking again would ask forever."""
-    beta_calls: list[dict[str, Any]] = []
-
-    async def beta(**kwargs: Any) -> Any:
-        beta_calls.append(kwargs)
-        raise TypeError("fallbacks: 'NoneType' object is not iterable")
-
-    async def plain(**_: Any) -> Any:
-        raise AssertionError("a binding LLM reached the plain endpoint")
-
-    client = NS(messages=NS(create=plain), beta=NS(messages=NS(create=beta)))
-    p = AnthropicProvider(llm_id="claude-opus-5-5", client=client)
-    with pytest.raises(ProviderError, match="TypeError"):
-        await p.step("S", history()[:1], TOOLS)
-    assert len(beta_calls) == 2, "asked again more than once"
-    assert "fallbacks" in beta_calls[0] and "fallbacks" not in beta_calls[1]
-
-
-async def test_an_sdk_too_old_for_betas_refuses_a_binding_llm_up_front() -> None:
-    """Without betas there is no `block_binding`, and a binding LLM's first trim of an old
-    frame would be a 400 nine turns in. It is said on the first call instead."""
-    client = FakeAnthropic(anthropic_response(tool_use_block()), beta_ok=False, predates="betas")
-    p = AnthropicProvider(llm_id="claude-opus-5-5", client=client)
-    with pytest.raises(ProviderError, match="sends no betas"):
-        await p.step("S", history()[:1], TOOLS)
-    assert client.kwargs == {}, "nothing reached the plain endpoint"
-
-    plain = FakeAnthropic(anthropic_response(tool_use_block()), beta_ok=False, predates="betas")
-    q = AnthropicProvider(llm_id="claude-opus-5", client=plain)
-    await q.step("S", history()[:1], TOOLS)
-    assert not plain.beta_used and "fallbacks" not in plain.kwargs and q.fallbacks is False
 
 
 async def test_deepseek_turns_thinking_off_and_insists_on_its_one_call() -> None:
@@ -3286,6 +3228,139 @@ async def test_a_provider_keeps_the_sdk_error_beneath_its_own(provider: Any) -> 
     assert failure.status == 429 and failure.retry_after_s == 7.0, failure
 
 
+THEIR_CREDENTIALS = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN")
+THEIR_PLACE = ("ANTHROPIC_BASE_URL", "ANTHROPIC_CUSTOM_HEADERS")
+
+
+def _stand_in_for_anthropic(monkeypatch: pytest.MonkeyPatch, built: list[dict[str, Any]]) -> None:
+    """The SDK as a module that keeps what each client was built with, in an environment that sets
+    none of its variables."""
+    import sys
+    import types
+
+    class AsyncAnthropic:
+        def __init__(self, **kwargs: Any) -> None:
+            built.append(kwargs)
+
+    module = types.ModuleType("anthropic")
+    module.AsyncAnthropic = AsyncAnthropic  # type: ignore[attr-defined]
+    module.DefaultAsyncHttpxClient = lambda **kwargs: kwargs  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "anthropic", module)
+    for name in (*THEIR_CREDENTIALS, *THEIR_PLACE):
+        monkeypatch.delenv(name, raising=False)
+
+
+@pytest.mark.parametrize(
+    ("variables", "flags", "handed"),
+    [
+        (
+            {"ANTHROPIC_API_KEY": "a-key", "ANTHROPIC_AUTH_TOKEN": ""},
+            {},
+            {"api_key": "a-key", "base_url": "https://api.anthropic.com"},
+        ),
+        (
+            {"ANTHROPIC_AUTH_TOKEN": "a-token", "ANTHROPIC_BASE_URL": "https://gw.example"},
+            {},
+            {"auth_token": "a-token", "base_url": "https://gw.example"},
+        ),
+        (
+            {"ANTHROPIC_API_KEY": "a-key", "ANTHROPIC_AUTH_TOKEN": "a-token"},
+            {"api_key": "typed", "base_url": "https://typed.example"},
+            {"api_key": "typed", "base_url": "https://typed.example"},
+        ),
+        ({}, {}, {"base_url": None}),
+    ],
+    ids=["a key", "a token and an address", "typed beats both", "none, so the sdk looks"],
+)
+def test_the_anthropic_client_is_handed_one_credential_and_its_address(
+    variables: dict[str, str],
+    flags: dict[str, str],
+    handed: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`--api-key` and `--base-url` were taken and dropped for Claude. With no credential anywhere
+    the SDK is handed none and no address, so a profile it finds still brings its own."""
+    from roboglot.agent.providers.factory import make_provider
+
+    built: list[dict[str, Any]] = []
+    _stand_in_for_anthropic(monkeypatch, built)
+    for name, value in variables.items():
+        monkeypatch.setenv(name, value)
+    make_provider("anthropic", **flags)
+    assert built == [
+        {**handed, "max_retries": 0, "http_client": {"follow_redirects": False}},
+    ]
+
+
+def test_two_anthropic_credentials_in_the_environment_are_refused_by_name(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A request carries one. 1.x sent both, and 2.x takes the key and says so in a log line
+    nobody sees."""
+    from roboglot.agent.providers.factory import make_provider
+
+    built: list[dict[str, Any]] = []
+    _stand_in_for_anthropic(monkeypatch, built)
+    for name in THEIR_CREDENTIALS:
+        monkeypatch.setenv(name, "a-secret")
+    with pytest.raises(ProviderError) as refused:
+        make_provider("anthropic")
+    assert all(name in str(refused.value) for name in THEIR_CREDENTIALS)
+    assert "unset one" in str(refused.value) and "a-secret" not in str(refused.value)
+    assert built == []
+
+
+def test_headers_set_for_the_sdks_own_address_do_not_go_to_a_typed_one(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`ANTHROPIC_CUSTOM_HEADERS` holds a gateway's credential, and the SDK adds its lines to every
+    request, wherever the client points. Anthropic's own address, typed, is not somewhere else."""
+    from roboglot.agent.providers.factory import make_provider
+
+    built: list[dict[str, Any]] = []
+    _stand_in_for_anthropic(monkeypatch, built)
+    monkeypatch.setenv("ANTHROPIC_CUSTOM_HEADERS", "X-Gateway-Key: a-secret")
+    with pytest.raises(ProviderError, match="ANTHROPIC_CUSTOM_HEADERS") as refused:
+        make_provider("anthropic", api_key="typed", base_url="https://typed.example")
+    assert "a-secret" not in str(refused.value) and built == []
+    make_provider("anthropic", api_key="typed", base_url="https://api.anthropic.com/")
+    assert len(built) == 1
+
+
+def test_the_gemini_client_is_handed_all_the_environment_could_decide_for_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import sys
+    import types
+
+    from roboglot.agent.providers.base import CALL_TIMEOUT_S
+    from roboglot.agent.providers.factory import make_provider
+
+    built: list[dict[str, Any]] = []
+    genai = types.ModuleType("google.genai")
+    genai.Client = lambda **kwargs: built.append(kwargs)  # type: ignore[attr-defined]
+    google = types.ModuleType("google")
+    google.genai = genai  # type: ignore[attr-defined]
+    httpx2 = types.ModuleType("httpx2")
+    httpx2.AsyncClient = lambda **kwargs: kwargs  # type: ignore[attr-defined]
+    for module in (google, genai, httpx2):
+        monkeypatch.setitem(sys.modules, module.__name__, module)
+    monkeypatch.setenv("GEMINI_API_KEY", "a-key")
+    monkeypatch.setenv("GOOGLE_GEMINI_BASE_URL", "")
+    make_provider("gemini")
+    make_provider("gemini", api_key="typed", base_url="https://typed.example")
+    options = {
+        "api_version": "v1beta",
+        "timeout": CALL_TIMEOUT_S * 1000,
+        "httpx_async_client": {"follow_redirects": False},
+    }
+    own, typed = "https://generativelanguage.googleapis.com", "https://typed.example"
+    assert built == [
+        {"api_key": "a-key", "vertexai": False, "http_options": {"base_url": own, **options}},
+        {"api_key": "typed", "vertexai": False, "http_options": {"base_url": typed, **options}},
+    ]
+
+
 @pytest.mark.parametrize("preset", ["openai", "grok", "openrouter", "local", "anthropic"])
 def test_every_sdk_client_is_built_to_retry_nothing_of_its_own(
     preset: str, monkeypatch: pytest.MonkeyPatch
@@ -3294,8 +3369,6 @@ def test_every_sdk_client_is_built_to_retry_nothing_of_its_own(
     first Ctrl-C and on the record. Left to retry, the SDKs sit out a `retry-after` inside the
     call, the anthropic SDK's at any length, where none of that holds, so each client is built
     to retry nothing (`NO_SDK_RETRIES`), the clients built only to be read included."""
-    import sys
-    import types
 
     from roboglot.agent.providers.base import NO_SDK_RETRIES
     from roboglot.agent.providers.factory import KEY_ENV, make_provider
@@ -3305,16 +3378,10 @@ def test_every_sdk_client_is_built_to_retry_nothing_of_its_own(
     if preset == "anthropic":
         built: list[dict[str, Any]] = []
 
-        class FakeAnthropic:
-            def __init__(self, **kwargs: Any) -> None:
-                built.append(kwargs)
-
-        module = types.ModuleType("anthropic")
-        module.AsyncAnthropic = FakeAnthropic  # type: ignore[attr-defined]
-        monkeypatch.setitem(sys.modules, "anthropic", module)
+        _stand_in_for_anthropic(monkeypatch, built)
         monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-not-a-real-key")
         make_provider("anthropic")
-        assert built == [{"max_retries": 0}], built
+        assert [client["max_retries"] for client in built] == [0], built
         return
     fake = fake_sdk.install(monkeypatch, fake_sdk.FakeOpenAI())
     monkeypatch.setenv(KEY_ENV[preset], "sk-not-a-real-key")
