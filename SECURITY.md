@@ -165,7 +165,10 @@ Also in scope:
   keys replaced, in both spellings, and a value that is not one JSON object as `***` whole, and
   the refusal of a value that is not JSON says what is wrong without quoting it. The page
   `roboglot ui` hands an extra body to the runs it starts as `ROBOGLOT_EXTRA_BODY`, as it hands a
-  key, and puts it on no command line, kept or shown.
+  key, and puts it on no command line, kept or shown. A password typed in an address goes to what
+  the page starts the same way, and the command line holds the address with `***` in its place.
+  Nor is the page's own token on the command line of the browser `roboglot ui` opens: a file only
+  its owner can read sends the browser on to the page.
   All of that is redaction **by name**, of flag names
   and of key names and nothing cleverer, which is worth stating plainly because it decides what
   is safe to paste into an issue. A secret typed as the value of some **other** flag is written

@@ -483,6 +483,10 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
 
 ### Fixed
 
+- **The Memory screen reads a robot's memory only when it may have changed.** It started a whole
+  `roboglot memory show` each time it was drawn, any widget's change included. It reads when the screen
+  is opened, when another robot is picked, when a note is kept or the notes are cleared, once a run
+  on the page has gone further, and after a reading that failed.
 - **The page's Stop stays over a screen that fails.** The floating Stop was drawn after the
   screen, and a screen that stops on an error ends the page's script there, so the Stop went from
   that tab while a run went on. Setup, the screen a phone opens on, Robots and Memory all stop on
@@ -1132,6 +1136,11 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   terminal how. The line speaks only of the stops sent since the service's stop came, the last
   one winning, in the run's record's own words. Where the run had not ended, the robot is as it
   left it: an arm keeps its torque on and holds where it stood.
+- **The onboard service's close looks at a worker thread that got an ended one's id.** The close
+  names a call still running on a thread pool of a library's, and ends the process in its place.
+  It told the workers there were before the service started from the later ones by their thread
+  ids, and the system gives an ended thread's id to a new one. A call still running on such a
+  worker was not named, and the process waited on it.
 - **`roboglot onboard stop` says the run stopped only once it has.** It printed `stopped the
   run in hand` as soon as the service had passed the stop on, so a run whose stop had not
   landed, or whose teardown was still sending, read as stopped. The service waits now, 5 s at
@@ -2033,6 +2042,24 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   `--extra-body={...}`, and a value that is not one JSON object replaced whole. A body with no
   such key reads as it was typed. The refusal of a value that is not JSON no longer quotes its
   first 60 characters: it says what is wrong, at which column, and how many characters arrived.
+- **The page draws what a command, a file or a server said as text, never as Markdown.** An image
+  link in a Markdown box is fetched by the browser that shows it, from whatever address it names.
+  The refusal of an uploaded task file, which quotes the file, its name, what `roboglot memory` and
+  `roboglot robot` printed for the Memory and Robots screens, a line sent to a chat and the name of a
+  Hugging Face endpoint were still drawn as Markdown. Each reads as its own characters now, under a
+  box that says only how it went.
+- **The browser `roboglot ui` opens is given the page's token by a private file, never on its command
+  line.** The address it was opened at carried the token, and on Linux a browser is started with
+  that address as an argument, which every user of the machine can read. The browser is opened at
+  `ui-open.html` in the Roboglot home now, which only its owner can read and which sends it on to the
+  page. Where that file cannot be written, `roboglot ui` says so and opens nothing. The address it
+  prints is the same.
+- **The page puts no password from an address on the command line of what it starts.** A password
+  typed in a URL option, such as `--camera-url http://user:pw@cam.local/snapshot.jpg`, went onto the
+  command line of the run, the check or the `roboglot robot add` the page started, which every user of
+  a Linux machine can read, and onto the command the page keeps for the job. The address goes
+  through the child's environment now, and the command line shows it with `***`, as the run's
+  record does. What the child does with the address is the same.
 - **The page hands an extra body to its runs through their environment, never their command
   line.** An extra request body chosen on the page went onto the command line of the run it
   started, which every user of a Linux machine can read for as long as the run lasts, onto the
@@ -2043,7 +2070,7 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   words `roboglot run` uses for `--extra-body`, whichever pilot the run has.
 - **An address in the run's record, in doctor and in the refusals and lines named here shows no
   credential.** The record and doctor kept an address's user name, which is often a token, and
-  wrote down whole a URL flag typed without its scheme, as in `--address rok:pw@duck.local:9870`,
+  wrote down whole a URL flag typed without its scheme, as in `--address user:pw@duck.local:9870`,
   one the parser cannot read, such as one with a stray `[`, and one whose password holds an
   unencoded `#`, `?` or `/`, as an IP camera's often does, where the parser then reads a port that
   is not a number. The
