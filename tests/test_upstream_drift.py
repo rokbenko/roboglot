@@ -46,7 +46,7 @@ PINNED = b"import os\ndef read():\n\n    return 1\nclass Bus:\n"
 CHANGED = PINNED.replace(b"def read():", b"def read(self):")
 
 
-# The script loaded by path, as `tests/test_docs.py` loads `scripts/models_docs.py`, and
+# The script loaded by path, as `tests/test_docs.py` loads `docs/assets/architecture.py`, and
 # registered under its name first: its dataclasses carry string annotations, which the
 # standard library resolves through `sys.modules` and cannot for a module that is not there.
 _script = partial(load_script, SCRIPT, "upstream_drift")

@@ -23,10 +23,10 @@ import sys
 import threading
 import time
 from collections.abc import Callable
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
-    from pathlib import Path
     from types import ModuleType
 
     from roboglot.safety import Executor
@@ -304,6 +304,17 @@ def load_script(path: Path, name: str) -> ModuleType:
     sys.modules[name] = module
     spec.loader.exec_module(module)
     return module
+
+
+def docs_script(name: str) -> ModuleType:
+    """`scripts/<name>.py`, one of the scripts that write blocks into pages, imported as it is when
+    it is run: with `scripts/` on the path, where the module they share is."""
+    scripts = str(Path(__file__).resolve().parents[1] / "scripts")
+    sys.path.insert(0, scripts)
+    try:
+        return importlib.import_module(name)
+    finally:
+        sys.path.remove(scripts)
 
 
 def executor_for(
