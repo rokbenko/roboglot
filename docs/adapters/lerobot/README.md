@@ -1912,19 +1912,61 @@ Roboglot, side by side, is [concepts/safety.md](../../concepts/safety.md).
 
 ## The rest pose
 
-A LeRobot arm goes limp when a session ends, because `disconnect()` disables torque by its own
-default, and until 0.24 a clean close with no rest pose recorded asked for exactly that. On the
-bench on
-2026-09-15 that meant the arm fell at the end of every single run. Runs also started from wherever the previous one had left the
-arm, so the pose an LLM was improvising from was different every time.
+An SO-101 has no brake: let go of where it stands, it drops. A rest pose is a fold it holds with
+torque off. You fold the arm by hand, record where that is, and Roboglot drives it there at both
+ends of every run.
 
-A rest pose fixes both. You fold the arm by hand, tell Roboglot where that is, and Roboglot drives
-it there at both ends of every run. A real arm without one is refused a run, a dry run and an
-MCP session, before anything connects, because there would be nothing to fold it to at the
-end, and its close, which no longer lets go of an arm with none where it stands, would leave it
-holding itself up wherever it stopped
-([ADR-0058](../../adr/0058-letting-go-of-the-arm-means-putting-it-down-first.md)). Captured on a
-scratch registry with `arm-01` registered as `lerobot:real` and no pose recorded:
+* **Your arm is holding itself up:** read the next heading first.
+* **You were told it has no rest pose recorded:** go to [Recording it](#recording-it).
+* **You want to understand it all:** go to
+  [Why a real arm needs one](#why-a-real-arm-needs-one).
+
+#### Your arm is holding itself up right now
+
+**Put it down now, and do not leave it holding.** Holding a pose heats the servos, and nothing
+reads them once the run or command has closed. A servo that reaches its own cut-off takes its
+torque off without a word, so an arm left holding for hours can drop.
+
+1. **Clear whatever is in its way first.** A fold that runs into what stopped the last one stops
+   again.
+2. **Run `roboglot robot release NAME`,** with the name the arm is registered under. It connects
+   once you answer `y`, so **support the arm before you answer, and while it connects.**
+   Connecting takes torque off every motor for a moment.
+3. **Take your hands away when it says so.** You have 3 seconds before it folds. It folds the
+   arm to its rest pose, closes its gripper and lets go of it there. Ctrl-C or `q` in those
+   seconds stops it with nothing moved, and during the fold holds it where it is with nothing
+   released.
+
+Or hold the arm and cut its power.
+
+| What you see | What to do |
+|---|---|
+| A question says the arm did not reach its rest pose, and Enter tries the fold once more | clear its way, keep your hands out of its path, then press Enter |
+| A question says **the arm will drop** | **hold it before you press Enter.** Enter takes torque off where the arm stands. Anything but Enter drops nothing |
+| The arm has no rest pose recorded | run `roboglot robot release NAME`, which asks whether to drop it before it connects. Hold the arm, then press Enter |
+| The recorded pose is itself wrong | run `roboglot robot rest-pose NAME --clear`, then do as for an arm with no rest pose |
+| Roboglot cannot tell whether the arm is holding itself up, or could not confirm its torque | hold it as though it may move or drop, and cut its power |
+| `torque still reads on` | cut the power. Hold the arm first, unless the last line says to leave it where it rests |
+| The fold was told to stop, twice, and did not end | it may still be moving. Keep your hands out of its path until it is still, then hold it and cut its power |
+| The arm is limp and in your hands | put it down before you let go of it, because nothing is holding it up |
+
+The whole command is under [Releasing it](#releasing-it), and the messages it ends on under
+[What the last lines mean](#what-the-last-lines-mean).
+
+#### Why a real arm needs one
+
+LeRobot's `disconnect()` disables torque by its own default, so an arm goes limp when a session
+ends. Until 0.24 a clean close with no rest pose recorded asked for exactly that. On the bench
+on 2026-09-15 that meant the arm fell at the end of every single run. Runs also started from
+wherever the previous one had left the arm, so the pose an LLM was improvising from was
+different every time.
+
+A rest pose fixes both. So a real arm without one is refused a run, a dry run and an MCP
+session, before anything connects
+([ADR-0058](../../adr/0058-letting-go-of-the-arm-means-putting-it-down-first.md)). There would
+be nothing to fold it to at the end. Its close no longer lets go of such an arm where it stands,
+so it would be left holding itself up wherever it stopped. Captured on a scratch registry with
+`arm-01` registered as `lerobot:real` and no pose recorded:
 
 ```
 $ roboglot run lerobot-lookout --robot arm-01 --llm fake
@@ -1936,19 +1978,21 @@ stopped
 
 > [!IMPORTANT]
 > **The first arm to run a rest pose could not reach it.** On 2026-09-23 the SO-101 of the 15th
-> ran with a pose recorded, and that pose had `shoulder_lift` folded about 20 degrees past the
-> floor of the travel its calibration recorded, because the calibration never saw the shoulder
-> folded all the way back. LeRobot's calibration writes that travel into each servo as its
-> position limits, and the servo clamps every goal to them. So the rest move drove the shoulder
-> to the limit, stalled there and called the arm lost: runs aborted before their first LLM
-> call, every run that got to its end kept torque on and finished at the power switch, and the
-> `stop` at the end of a run hauled a folded shoulder up out of its fold. What Roboglot does with
-> a pose past the travel now is [A pose past the travel](#a-pose-past-the-travel), below, and
-> the whole account is [ADR-0045](../../adr/0045-a-rest-pose-the-calibration-cannot-reach.md).
-> That answer has run against a fake arm that clamps the way the servo does and against
-> `lerobot:mock`, and not yet on the arm, so read
-> [section 07 of the first run](first-run.md#07-record-the-rest-pose) with a hand
-> near the power switch and say what happened.
+> ran with a pose recorded. That pose had `shoulder_lift` folded about 20 degrees past the floor
+> of the travel its calibration recorded, because the calibration never saw the shoulder folded
+> all the way back. The servo will not be driven there, so the rest move drove the shoulder to
+> the limit, stalled there and called the arm lost:
+>
+> * Runs aborted before their first LLM call.
+> * Every run that got to its end kept torque on and finished at the power switch.
+> * The `stop` at the end of a run hauled a folded shoulder up out of its fold.
+>
+> What Roboglot does now is [A pose past the travel](#a-pose-past-the-travel), and the whole
+> account is [ADR-0045](../../adr/0045-a-rest-pose-the-calibration-cannot-reach.md). **That
+> answer has run against a fake arm that clamps the way the servo does and against
+> `lerobot:mock`, and not yet on the arm.** So read
+> [section 07 of the first run](first-run.md#07-record-the-rest-pose) with a hand near the power
+> switch and say what happened.
 
 ### Recording it
 
@@ -1956,26 +2000,31 @@ stopped
 roboglot robot rest-pose NAME [--clear] [--yes] [--address ADDR] [--registry-dir DIR] [--json]
 ```
 
-**Calibrate with the arm folded, before you record.** A servo will not be driven past the
-travel its calibration recorded, so the fold you record should be inside that travel. When
-`lerobot-calibrate` asks you to move every joint through its whole range, take each one all
-the way into the fold you mean to rest the arm in. Where the fold still lies past the travel,
-`rest-pose` says so as a warning before it asks, in the same sentence a run will use, and
-records the pose anyway: it is where the arm rests, and a run parks as near it as the servo
-goes ([A pose past the travel](#a-pose-past-the-travel)). A new calibration also moves the zero
-of any joint whose travel it records differently, because a joint's zero in degrees is the
-middle of its recorded travel. So a pose recorded before it names a different shape after it:
-record the pose again, and read any task or remembered note that names an angle as meaning a
-different pose too.
+1. **Calibrate with the arm folded, before you record.** A servo will not be driven past the
+   travel its calibration recorded, so the fold should be inside that travel. When
+   `lerobot-calibrate` asks you to move every joint through its whole range, take each one all
+   the way into the fold you mean to rest the arm in.
+2. **Fold the arm, with nothing connected,** so the pose you record is one it can hold with
+   torque off. An arm still powered with no pose recorded can be let go of into your hands
+   first, at [`doctor`'s question](#over-an-arm-with-no-rest-pose-doctor-asks).
+3. **Run the command.** It connects, reads every joint, prints them and asks. It opens no
+   camera, because reading joints needs none. It drives the arm nowhere, because the point is to
+   let go of it at the pose you are choosing now rather than the one you are replacing.
+4. **Answer yes.** The pose is kept in `~/.roboglot/robots.json` beside the address and the
+   cameras, and the arm is let go of where it lies, since that is the pose now recorded.
 
-Then fold the arm, with nothing connected, so the pose you record is one it can hold with
-torque off, and run the command: it connects, reads every joint, prints them, asks, and keeps
-the pose in `~/.roboglot/robots.json` beside the address and the cameras. Only a yes, or `--yes`,
-lets go of the arm, where it lies, since that is the pose now recorded: a no, or a read that
-fails, keeps a real arm powered in its fold, and its close says how to put it down. Until 0.24
-the close let go of it before the question was answered. It opens no camera,
-because reading joints needs none, and it drives the arm nowhere, because the point is to let
-go of it at the pose you are choosing now rather than the one you are replacing.
+**Only a yes, or `--yes`, lets go of the arm.** A no, or a read that fails, keeps a real arm
+powered in its fold, and its close says how to put it down. Until 0.24 the close let go of it
+before the question was answered.
+
+**A fold past the travel is recorded anyway.** `rest-pose` warns before it asks, in the same
+sentence a run will use. That fold is where the arm rests, and a run parks as near it as the
+servo goes ([A pose past the travel](#a-pose-past-the-travel)).
+
+**After a new calibration, record the pose again.** A joint's zero in degrees is the middle of
+its recorded travel, so a new calibration moves the zero of any joint whose travel it records
+differently. A pose recorded before it names a different shape after it, and so does any task or
+remembered note that names an angle.
 
 ```
 $ roboglot robot rest-pose arm-01 --yes     # without --yes it prints the joints and asks
@@ -1990,8 +2039,8 @@ gripper        100.0
   roboglot run <task> --robot arm-01 starts from it and returns to it before letting go
 ```
 
-Those numbers are the **mock** arm's, which is where that transcript was captured. A real
-SO-101 folded on a desk reports its own, and they will not look like these.
+That transcript was captured on the **mock** arm. A real SO-101 folded on a desk reports its own
+numbers, and they will not look like these.
 
 `roboglot robot show NAME` prints the pose back in a `rest pose` row, and `--json` puts it under
 `rest_pose`. `--clear` forgets it:
@@ -2003,25 +2052,24 @@ $ roboglot robot rest-pose arm-01 --clear
   roboglot robot rest-pose arm-01
 ```
 
-That is a real arm's line. A mock, which is not refused a run, says instead that a run now leaves
+That is a real arm's line. A mock is not refused a run, so it says instead that a run now leaves
 the arm where it stands, and torque drops there.
 
-A rest pose belongs to a **registered** robot, because it is read off the arm and kept under
-its name. There is no `--rest-pose` flag on `roboglot run`.
+A rest pose belongs to a **registered** robot, because it is read off the arm and kept under its
+name. There is no `--rest-pose` flag on `roboglot run`.
 
 ### What a run does with it
 
 | When | What happens |
 |---|---|
 | the start of every run | the arm is driven to the pose before the pilot gets control, so what the LLM improvises from is the same arm every time. A run that cannot get there aborts **before the first LLM call** |
-| the end of every run | between the `stop` and the disconnect, which is the only window in which putting the arm down changes whether it falls. On every exit path there is: success, failure, infeasible, a spent budget, an abort, an error and Ctrl-C. Where that rest move misses, a run at a terminal asks you to clear the arm's way and folds it once more, and only if that fold misses too, releases it into your hands on Enter at a question that says it will drop ([Releasing it](#releasing-it)) |
-| a `--by-hand` run | the rest move still happens first, and then the arm is released **at** that pose for somebody to place, at the edge of the travel for a joint recorded past it. The pose is what makes the release safe rather than something the flag skips, and the run ends back at it unless Roboglot refuses to take hold of what you left. It refuses while any joint reads past its travel, a fold nobody lifted the arm out of included, so lift every joint inside its travel before you press Enter. After a refused take-hold nothing moves the arm again, and the run ends with it where it is rather than folding it: in your hands, or still at its rest pose if you never lifted it ([Placing it by hand](#placing-it-by-hand)) |
+| the end of every run | the arm is driven to the pose between the `stop` and the disconnect, the only window in which putting it down changes whether it falls. It happens on every exit path there is: success, failure, infeasible, a spent budget, an abort, an error and Ctrl-C. Where that move misses, a run at a terminal asks you [two questions](#the-same-two-questions-at-the-end-of-a-run), and Enter at the second drops the arm into your hands |
+| a `--by-hand` run | the rest move still happens first, and then the arm is released **at** that pose for somebody to place. The pose is what makes the release safe rather than something the flag skips. **Lift every joint inside its travel before you press Enter**, or Roboglot [refuses to take hold](#when-roboglot-refuses-to-take-hold) and the arm is not folded at the end. Otherwise the run ends back at the pose ([Placing it by hand](#placing-it-by-hand)) |
 | a dry run | nothing. `--dry-run` never moves the arm, and that includes the rest move |
 | an MCP session | the same at both ends, and the session refuses to start if it cannot get there |
-| a pose past the travel | the arm is driven as near the pose as its servos go, which is the edge of the travel, and that counts as getting there. Torque is released at the edge, and the run says once which joint is free to settle the rest of the way ([A pose past the travel](#a-pose-past-the-travel)) |
+| a pose past the travel | the arm is driven to the edge of the travel, and that counts as getting there. Torque is released at the edge ([A pose past the travel](#a-pose-past-the-travel)) |
 
-Both ends are narrated, so the transcript says what happened rather than leaving you to infer
-it from a joint reading:
+The transcript narrates both ends, so you need not infer them from a joint reading:
 
 ```
 ·  note    moving to the rest pose
@@ -2030,48 +2078,71 @@ it from a joint reading:
 
 ### A pose past the travel
 
-A servo on this arm will not be driven outside the travel its calibration recorded. LeRobot's
-calibration writes each joint's travel into its servo as two position limits, and the servo
-clamps every goal it is written to them (`up.POSITION_LIMITS_CLAMP_GOALS`). A reading is not
-clamped: with torque off a joint goes wherever a hand or its own weight puts it, past either
-end. So a pose recorded off a hand-folded arm can lie past the travel, and a goal of that pose
-is one the arm drives to the limit, stops at, and never reaches. That is the bench of
-2026-09-23 in the box above.
+You can fold a joint by hand past the travel its calibration recorded, and its servo will not be
+driven there.
 
-Roboglot now plans for it, on any joint, at either end of its travel, from the numbers this
-arm's own calibration gives it at connect:
+- **A goal is clamped.** LeRobot's calibration writes each joint's travel into its servo as two
+  position limits, and the servo clamps every goal it is written to them
+  (`up.POSITION_LIMITS_CLAMP_GOALS`).
+- **A reading is not.** With torque off a joint goes wherever a hand or its own weight puts it,
+  past either end.
+
+So an arm sent such a fold drives to the limit, stops, and never reaches it. That is the bench
+of 2026-09-23 in the box above.
+
+**The fix is a calibration that saw the fold.** Calibrate again with every joint taken all the
+way into the fold during the sweep, then record the pose again ([Recording it](#recording-it)).
+Until then Roboglot plans for it, on any joint, at either end of its travel, from the numbers
+this arm's own calibration gives it at connect.
+
+#### Where the arm parks, and is let go of
 
 - **The rest move drives to the reachable pose.** Each body joint of the recorded pose is
   clipped into its travel. The pose in `robots.json` stays exactly as you recorded it, because
   the clip is a fact about this calibration and not about your fold.
-- **A clipped joint is at rest anywhere from 5 degrees short of the edge of its travel out
-  past it**, on the side its fold lies. Nothing Roboglot sends can drive a joint past its limit,
-  so a joint that reads well past it was put there with torque off: it is folded, not lost.
-  Every other joint keeps the ordinary rule of within 5 degrees of its recorded angle.
-- **So the arm parks at the edge, which counts as arriving, and torque is released there.** The
-  joint is then free to settle the rest of the way toward its fold. An arm already folded past
-  the edge is `already` at rest, and the rest move sends that joint nothing, because the only
-  goal it could send is the limit, and that would haul the joint up out of its fold.
-- **A stop writes no goal for a joint that reads past its travel**, and the take-hold of a
-  [hand-placed start](#placing-it-by-hand) does not switch torque on under one at all. "Stay
-  where you are" written to that joint arrives as "go to the limit", and the servo does it at
-  full speed: on the bench, the stop at the end of a run hauled a folded shoulder up out of its
-  fold this way. The joint keeps whatever goal its servo already holds instead, and the stop's
-  summary names each joint it wrote no goal for and says why, so the pilot and the record can
-  tell a stop that held all five from one that held some. If every body joint reads past its
-  travel, nothing is sent at all. What the skip does is avoid *starting* a rise, and that is
-  all: any goal Roboglot writes to a joint while it reads past its travel is the limit to the
-  servo, so a joint a move had already begun lifting out of its fold keeps rising to that limit
-  whatever a stop writes or leaves out. Only the power switch stops that stretch
-  ([concepts/safety.md](../../concepts/safety.md)).
-- **A move out of the fold starts at the edge.** `move_joints` on a joint that reads past its
-  travel paces its ramp from the edge of the travel, not from the reading: any goal between the
-  two is, to the servo, the edge, so the joint rises to it at the servo's own speed first,
-  whatever Roboglot sends. Only the rest of the move is paced by `duration_s`
-  ([The manifest](#the-manifest)).
+- **The arm parks at the edge of the travel, which counts as arriving, and torque is released
+  there.** The joint is then free to settle the rest of the way toward its fold.
+- **A clipped joint is at rest anywhere from 5 degrees short of the edge out past it**, on the
+  side its fold lies. Nothing Roboglot sends can drive a joint past its limit, so one that reads
+  well past it was put there with torque off: it is folded, not lost. Every other joint keeps
+  [the ordinary rule](#the-torque-rule).
+- **An arm already folded past the edge is `already` at rest.** The rest move sends that joint
+  nothing. The only goal it could send is the limit, which would haul the joint up out of its
+  fold.
 - **A joint that stops short *inside* its travel is still a miss.** A hand, the desk or a
   tripped servo in the way keeps torque on, as it did in 0.13.0, and prints the line in
   [The torque rule](#the-torque-rule).
+
+> [!NOTE]
+> **Parking at the edge and letting go there has run against a fake arm that clamps goals the
+> way the servo does and against `lerobot:mock`, and not yet on the arm.** Two things only a
+> bench can say: whether a joint let go at the edge settles onto its fold, and gently, and
+> whether one folded past its *ceiling* settles at all, since its weight need not pull it toward
+> the fold. The note a run prints says the joint is free to settle, not that it will.
+
+#### What moves a joint that reads past its travel
+
+Any goal Roboglot writes to such a joint is the limit to its servo, and the servo drives there
+at full speed.
+
+- **A stop writes it no goal.** "Stay where you are" would arrive as "go to the limit". On the
+  bench, the stop at the end of a run hauled a folded shoulder up out of its fold this way. The
+  joint keeps whatever goal its servo already holds instead. If every body joint reads past its
+  travel, nothing is sent at all.
+- **The stop's summary names each joint it wrote no goal for and says why.** So the pilot and
+  the record can tell a stop that held all five from one that held some.
+- **Only the power switch stops a rise that has begun.** The skip avoids *starting* one, and
+  that is all. A joint a move had already begun lifting out of its fold keeps rising to the
+  limit, whatever a stop writes or leaves out ([concepts/safety.md](../../concepts/safety.md)).
+- **A move out of the fold starts at the edge.** Any goal between the reading and the edge of
+  the travel is, to the servo, the edge. So the joint rises to it at the servo's own speed
+  first, whatever Roboglot sends. `move_joints` paces its ramp from the edge and not from the
+  reading, and only the rest of the move is paced by `duration_s`
+  ([The manifest](#the-manifest)).
+- **A [hand-placed start](#placing-it-by-hand) does not switch torque on under one at all**
+  (step 4 there), rather than trust `up.TORQUE_ENABLE_HOLDS_PRESENT` below with it.
+
+#### What the run and the pilot are told
 
 The run says what happened, once, right after its first `at the rest pose`, in this arm's own
 numbers. Captured on `lerobot:mock`, whose `shoulder_lift` travels -100 to 100, registered as
@@ -2084,121 +2155,120 @@ numbers. Captured on `lerobot:mock`, whose `shoulder_lift` travels -100 to 100, 
 ```
 
 The end of that run's transcript reads `already at the rest pose`, and says nothing more,
-because the note is about the pose rather than about either move. The same sentence is what
-`doctor` prints as advice under its table, with the `rest pose` row still green
-([doctor](#doctor-and-robot-list---probe)), what an MCP session logs when it parks at connect,
-and what `roboglot robot rest-pose` warns before it asks. It names only a joint clipped by more
-than 5 degrees, since a smaller clip is inside the tolerance any reached pose may miss by. The
-run's first record names every clipped joint, whatever the amount, in the manifest:
+because the note is about the pose rather than about either move. The same sentence is what:
+
+- `doctor` prints as advice under its table, with the `rest pose` row still green
+  ([doctor](#doctor-and-robot-list---probe))
+- an MCP session logs when it parks at connect
+- `roboglot robot rest-pose` warns before it asks
+
+It names only a joint clipped by more than 5 degrees, since a smaller clip is inside the
+tolerance any reached pose may miss by. It goes away once no joint of the pose lies further past
+its travel than that. The run's first record names every clipped joint, whatever the amount, in
+the manifest:
 
 ```
 "rest_pose_clipped": {"shoulder_lift": {"recorded": -118.0, "reachable": -100.0}}
 ```
 
-**The pilot is told why a joint can read past its travel.** The travel line of its system prompt
-now ends *A joint can read past its travel when it was folded or placed there with torque off,
-which is where a rest pose usually is; goals are still limited to the travel.* And
-`report_state` adds a clause for each joint that reads more than 2 degrees past its travel, in
-the form
-`<joint> reads <angle>, past the <limit> its servo can be driven to; goals are still limited to its travel`.
-On the bench, a pilot handed a shoulder reading past the end of its travel line, with nothing to
-explain it, refused to move the arm at all.
+**The pilot is told why a joint can read past its travel.** On the bench, one handed a shoulder
+reading past the end of its travel line, with nothing to explain it, refused to move the arm at
+all.
 
-**The fix is a calibration that saw the fold.** Calibrate again with every joint taken all the
-way into the fold during the sweep, then record the pose again, for the reasons in
-[Recording it](#recording-it). The note goes away once no joint of the pose lies more than 5
-degrees past its travel.
-
-> [!NOTE]
-> Parking at the edge and letting go there has run against a fake arm that clamps goals the way
-> the servo does and against `lerobot:mock`, and not yet on the arm. Two things only a bench
-> can say: whether a joint let go at the edge settles onto its fold, and gently, and whether one
-> folded past its *ceiling* settles at all, since its weight need not pull it toward the fold.
-> The note says the joint is free to settle, not that it will. And the take-hold leaves torque
-> off under a joint placed past its travel rather than trust `up.TORQUE_ENABLE_HOLDS_PRESENT`
-> below with it ([Placing it by hand](#placing-it-by-hand), step 4).
+- **The travel line of its system prompt** now ends *A joint can read past its travel when it
+  was folded or placed there with torque off, which is where a rest pose usually is; goals are
+  still limited to the travel.*
+- **`report_state`** adds a clause for each joint that reads more than 2 degrees past its
+  travel, in the form `<joint> reads <angle>, past the <limit> its servo can be driven to; goals
+  are still limited to its travel`.
 
 ### Placing it by hand
 
-A rest pose is a fold, and a fold is the wrong place to begin some tasks from. A drawing run
-starts with a pencil in the gripper and its tip near the paper, and nothing the arm can be
-driven to from a folded start puts it there: the pencil has to be handed to it. `roboglot run
---by-hand` gives you the arm for exactly that moment and takes it back when you are done:
+`roboglot run --by-hand` gives you the limp arm to pose before the run starts, and takes it back
+when you are done. A fold is the wrong place to begin some tasks from. A drawing run starts with
+a pencil in the gripper and its tip near the paper. Nothing the arm can be driven to from a fold
+puts it there: the pencil has to be handed to it.
 
 ```bash
 roboglot run --goal "draw the circle in the picture" --robot arm-01 --by-hand \
   --image circle.png --llm anthropic --max-steps 12
 ```
 
-The order below is the whole of the feature, and none of it is a step you can skip:
+This order is the whole of the feature, and you can skip none of it:
 
 1. **The arm goes to its recorded rest pose first**, the same move that starts every other run.
    A run that cannot get there aborts here, before any torque is touched, because an arm that
-   did not reach the pose is precisely an arm that must not be released at it.
-2. **Torque comes off, at that pose and nowhere else.** `let_go()` re-reads the joints and
-   refuses anywhere but the recorded pose, judged exactly as the close judges it, so a joint
-   recorded past its travel counts at the edge of it or beyond
-   ([A pose past the travel](#a-pose-past-the-travel)): an arm held up by torque alone falls the
-   moment torque goes, and the person who asked for this still has their hands nowhere near it.
-   It also refuses a pose that names no joint this arm drives, and an arm that still reports
-   torque on after the call, which is a release that did not take rather than one to walk away
-   from. LeRobot tries each torque write once unless told otherwise, and one lost packet there
-   would release the motors before it and not the ones after, so the release asks for the five
-   retries LeRobot's own `disconnect()` gives the same writes, and so does the take-hold in
-   step 4.
-3. **You are told the arm is yours, and Roboglot waits for Enter.** There is no timeout on this
-   wait. The arm is limp at a pose it holds by its own shape, so nothing is being spent by
-   waiting, and somebody who has gone to find a pencil should come back to a run that is still
-   there. The Enter takes hold of the arm where it is, so one that comes too soon is passed by,
-   as at the end's question: an Enter or a line typed before the question was put, however late
-   it is read, without a word, and one within half a second after it, a bare Enter within 2
-   seconds of the last one or from a key held down, the first of which says so. A line typed
-   after the question starts the run, whatever is typed on it.
+   did not reach the pose must not be released at it.
+2. **Torque comes off, at that pose and nowhere else**
+   ([what the release checks](#what-the-release-checks)).
+3. **You are told the arm is yours, and Roboglot waits for Enter.** Lift it, close the gripper
+   on whatever it needs, and **hold it where you want the run to start, with every joint inside
+   its travel, before you press Enter.** There is no timeout. The arm is limp at a pose it holds
+   by its own shape, so nothing is spent by waiting while you find a pencil.
 4. **Roboglot takes hold of whatever you left.** The present position is written as the goal
-   *before* torque comes on, written again after, and then the arm is read back. A joint that
-   moved more than the same **5 degrees** every other goal on this page is judged by is a
-   refusal and the run ends, because a run that started from a pose nobody chose is a run whose
-   first observation is a lie. A joint you placed past its calibrated travel is refused before
-   any of that: nothing is written, torque stays off, and the run ends with the arm still in
-   your hands. Nothing Roboglot can do would keep that joint where you put it. A goal written
-   where it is lies past the travel and is pulled to the end of it, so torque would drive the
-   joint there under your hand, and with no goal written its servo keeps the last one it had,
-   the rest move's, which can be the far end of the travel from where you put it. The refusal
-   names each such joint, where it reads and its travel, in this arm's numbers, and says the arm
-   is taken hold of only with it inside. A fold that lies past the travel
-   ([A pose past the travel](#a-pose-past-the-travel)) counts, so lift every joint out of it
-   before you press Enter. Press Enter with the arm still lying in that fold and you are told it
-   is still limp at its rest pose, with the joint to lift inside its travel, rather than that it
-   is in your hands. A take-hold refused after torque was asked for, because the torque
-   register did not answer or the call failed on the way, is a different arm: it may be holding
-   itself up, all of it or part of it, and you are told Roboglot could not confirm whether it has
-   torque, to hold it as though it may move or drop, and to cut its power to be sure. Where the
-   read after the torque write found motors on, some of them or every one, you are told what
-   it found instead: which joints hold, that any joint it does not name is limp, and to keep
-   hold of it and cut its power.
+   *before* torque comes on, written again after, and then the arm is read back. **Keep hold of
+   it until you are told you can let go.** A take-hold that is
+   [refused](#when-roboglot-refuses-to-take-hold) ends the run.
 5. **The pilot runs from those angles.** The step cap, the range refusal, the heat gate and the
-   budgets are all the ones any other run gets. The minutes clock restarts the moment the arm
-   is holding your pose, so the time you spent looking for a pencil is not taken out of the
-   LLM's: a person's time and a pilot's budget are not the same clock.
+   budgets are the ones any other run gets. The minutes clock restarts the moment the arm is
+   holding your pose, so the time you took is not taken out of the LLM's.
 6. **At the end you are asked before the gripper opens.** The run's own `stop` is holding the
-   arm where it finished; the question comes next and the opening after it, because an arm
-   folding to its rest pose with a pencil still in the jaws drives that pencil into the bench,
-   and the person who put it there is the one who should take it out. That wait is bounded at
-   **120 seconds**, since a run has to end even when the room is empty.
-7. **Then the fold.** Only a bare Enter is a yes: a line with anything typed on it is a no, and
-   an Enter close behind a `q`, too soon to have read the question, within 2 seconds of the last
-   one, or from a key held down, is passed by, and all but the first of those says so. It drives the
-   gripper all the way open, every send of it through the logged transport, so it is in the record
-   like every other intent. A gripper that cannot get
-   there is said out loud, and the arm stays where it is, because you have just been told to
-   reach in. Then, however the question ended, Roboglot says it is about to fold and gives your
-   hands 3 seconds. A Ctrl-C or `q` during the opening, those seconds or the fold holds the arm
-   where it is, with nothing released. Otherwise the rest move folds the arm and torque drops at
-   the fold exactly as it would have without the flag, after one more thing: a gripper this step
-   opened closes again once the fold has arrived, so the arm is not put away with its jaws wide
-   open. A gripper nobody opened, because the question ended without an Enter, stays as it was,
-   on whatever it holds. Jaws that stop short of shut are said and the arm is let go of all the
-   same, and a Ctrl-C or `q` while they close stops them where they are.
+   arm where it finished. An arm folding with a pencil still in the jaws drives that pencil into
+   the bench, and the person who put it there should take it out. So **take hold of what is in
+   the gripper, then press Enter.** The wait is bounded at **120 seconds**, since a run has to
+   end even when the room is empty.
+7. **Then the gripper opens, and 3 seconds later the arm folds.** **Take your hands away as soon
+   as the gripper is open.** Torque drops at the fold exactly as it would have without the flag
+   ([how it ends](#how-a-run-placed-by-hand-ends)).
+
+> [!WARNING]
+> There is one window in which you are holding an arm that nothing is holding up, and it runs
+> from the release to the moment Roboglot takes hold again. A run that ends inside it goes into
+> a teardown that tries to pick the arm back up once, and only where no take-hold has been
+> refused since the release.
+>
+> Where one has, and left the arm in your hands, nothing touches the arm again. The close says
+> what it reads in its own words. The line about torque being left on would tell somebody with a
+> limp arm in their hand that it is holding itself up.
+>
+> ```
+> the arm is limp and in your hands (...): put it down before you let go of it, because
+> nothing is holding it up
+> ```
+>
+> Put it back in the fold before you let go, then run again.
+
+#### What the release checks
+
+An arm held up by torque alone falls the moment torque goes, and the person who asked for this
+still has their hands nowhere near it. So `let_go()` re-reads the joints, and refuses:
+
+- **an arm anywhere but at the recorded pose**, judged exactly as the close judges it
+  ([The torque rule](#the-torque-rule)), so a joint recorded past its travel counts at the edge
+  of it or beyond
+- **a pose that names no joint this arm drives**
+- **an arm that still reports torque on after the call**, which is a release that did not take
+  rather than one to walk away from
+
+LeRobot tries each torque write once unless told otherwise. One lost packet there would release
+the motors before it and not the ones after. So the release asks for the five retries LeRobot's
+own `disconnect()` gives the same writes, and so does the take-hold.
+
+#### Which Enter counts
+
+The first Enter takes hold of the arm where it is and the second opens the gripper, so one that
+comes too soon is passed by.
+
+- **At both questions** that is an Enter typed before the question was put, however late it is
+  read, and that one goes without a word. It is also one within half a second after the
+  question, within 2 seconds of the last one, or from a key held down, and the first of those
+  says so.
+- **At the start** a line typed before the question was put, or within the half second, is
+  passed by in the same way. A line typed after it starts the run, whatever is typed on it.
+- **At the end** only a bare Enter is a yes, and a line with anything typed on it is a no. An
+  Enter close behind a `q` is passed by without a word.
+
+#### What you are told, and what the record says
 
 What the person at the arm is told, in order, captured from a `--by-hand` run on `lerobot:mock`
 in which the arm was placed at `shoulder_lift` -20, `elbow_flex` 40, `wrist_flex` 15 with the
@@ -2220,9 +2290,9 @@ closing the gripper: keep your hands out of its jaws
 ```
 
 The second line reads the arm back rather than repeating what it was told to hold, which is how
-you find out that the wrist sagged two degrees as it took the weight. The same run in the
-transcript, where every stage is a `hand` event, with the LLM's side of each turn, the
-verdict, the declaration and the `asked` record of each question left out:
+you find out that the wrist sagged two degrees as it took the weight. Here is the same run in
+the transcript, where every stage is a `hand` event. The LLM's side of each turn, the verdict,
+the declaration and the `asked` record of each question are left out:
 
 ```
 ·  note    moving to the rest pose
@@ -2242,27 +2312,41 @@ verdict, the declaration and the `asked` record of each question left out:
 ```
 
 **The pilot is told where it is starting from**, in a `## Where this run starts` section of the
-system prompt that only a hand-placed run has. An LLM that assumed the fold would improvise
-from a shape the arm is not in, so it is told to read `report_state` and work from the angles
-rather than from any remembered geometry. That section also says what `holding nothing` above
-means, in whichever of the two ways applies: a task whose allowlist has the gripper verb is
-told to close on the object before leaning on it, and a task like `lerobot-lookout`, which
-cannot work the gripper at all, is told that whatever is between the jaws is held at the
-squeeze the person left and cannot be tightened.
+system prompt that only a hand-placed run has. An LLM that assumed the fold would improvise from
+a shape the arm is not in. So it is told to read `report_state` and work from the angles rather
+than from any remembered geometry. The section also says what `holding nothing` above means:
 
-**Ctrl-C in the first wait** ends the run with the arm limp in your hands, and the teardown it
-goes into is built for exactly that arm. Every teardown starts with a `stop`, and a `stop` on an
-arm somebody is holding takes hold of it first: the arm is re-energised where your hand has it,
-and only then does the rest move fold it. A `stop` that sent a goal to a limp servo would stop
-nothing, and the fold after it would be a fold of an arm that is not listening. Not while a
-joint reads outside its travel: the take-hold refuses there as it does in step 4, you are told
-so once, naming the joint, and then nothing is written to the arm and nothing folds it. The
-close says what its own read finds, the arm limp in your hands, or, where the joint outside its
-travel is a fold nobody lifted the arm out of, the arm limp at its rest pose (captured on
-`lerobot:mock` registered as `arm-03`, its pose's `shoulder_lift` recorded at -110, past the
-mock's -100, with the capture script letting the joint settle there once torque was off, as a
-fold past the travel does, and pressing Ctrl-C in the wait, with the invitation, the kill
-switch's own line and the record of the question left out):
+- **A task whose allowlist has the gripper verb** is told to close on the object before leaning
+  on it.
+- **A task that cannot work the gripper**, like `lerobot-lookout`, is told that whatever is
+  between the jaws is held at the squeeze the person left and cannot be tightened.
+
+#### Ctrl-C while you hold the arm
+
+Ctrl-C in the first wait ends the run with the arm limp in your hands. Every teardown starts
+with a `stop`, and a `stop` on an arm somebody is holding **takes hold of it first**: the arm is
+re-energised where your hand has it, and only then does the rest move fold it. A `stop` that
+sent a goal to a limp servo would stop nothing, and the fold after it would be a fold of an arm
+that is not listening.
+
+**While a joint reads outside its travel the take-hold
+[refuses](#when-roboglot-refuses-to-take-hold).** You are told so once, naming the joint, and
+then nothing is written to the arm and nothing folds it. The close says what its own read finds:
+
+- **The arm lifted, and a joint placed past its travel:** the line said to you at the stop gives
+  the joint, its reading and its travel in the words of the refusal at Enter, after `Roboglot
+  did not take hold of the arm when the run stopped and the arm is still in your hands:`. The
+  close is the one for an arm limp in your hands.
+- **A fold past the travel that nobody lifted the arm out of:** the arm is limp at its rest
+  pose.
+
+<details>
+<summary>The second one, captured: Ctrl-C with the arm still in a fold past its travel</summary>
+
+Captured on `lerobot:mock` registered as `arm-03`, its pose's `shoulder_lift` recorded at -110,
+past the mock's -100. The capture script let the joint settle there once torque was off, as a
+fold past the travel does, and pressed Ctrl-C in the wait. The invitation, the kill switch's own
+line and the record of the question are left out:
 
 ```
 ·  hand    released: torque is off at the rest pose
@@ -2276,18 +2360,18 @@ hold of the arm only once shoulder_lift is lifted inside its travel
 ·  note    the arm is limp at its rest pose, where it was let go of for you to place and where it still reads: it rests there with no torque, as it does at the end of every run
 ```
 
-With the arm lifted and a joint placed past its travel, the line said to you at the stop gives
-the joint, its reading and its travel in the same words as the refusal at Enter below, after
-`Roboglot did not take hold of the arm when the run stopped and the arm is still in your hands:`,
-and the close is the one for an arm limp in your hands.
+</details>
 
-A wait that ends any other way lands in the same teardown and says so rather than blaming a
-key nobody touched. There is no clock on the first wait, so that ending means the keyboard
-itself went away: the terminal was closed, or the input it was reading finished. Roboglot
-notices, because a wait for a keystroke that nothing can deliver has to end rather than hold an
-arm limp for ever (captured on `lerobot:mock`, where nobody had moved the arm out of the fold
-either, so the rest move had nothing to do, with the invitation and the record of the question
-left out):
+**The keyboard itself can go away.** The first wait has no clock, so it ends any other way only
+when the terminal was closed or the input it was reading finished. Roboglot notices, because a
+wait for a keystroke that nothing can deliver has to end rather than hold an arm limp for ever.
+It lands in the same teardown and says so, rather than blaming a key nobody touched.
+
+<details>
+<summary>That ending, captured</summary>
+
+Captured on `lerobot:mock`, where nobody had moved the arm out of the fold either, so the rest
+move had nothing to do. The invitation and the record of the question are left out:
 
 ```
 ·  hand    released: torque is off at the rest pose
@@ -2303,52 +2387,111 @@ left out):
 └─────────────────────────────────────────────────────────────────────────────────────┘
 ```
 
-**Ctrl-C in the second wait means "skip this and finish"**, not "abandon the arm". The gripper
-stays shut, the stage is recorded as skipped, and the rest of the teardown runs anyway, which
-is the difference between a run that ends with the arm folded and a record written and one that
-leaves an energised arm and no transcript. The 3 seconds still follow, and a press in them or in
-the fold holds the arm where it is, with the close and the record still to come, and no press
-quits a `--by-hand` run, however many there are:
+</details>
+
+#### How a run placed by hand ends
+
+**If you press Enter** at the end's question:
+
+1. **The gripper is driven all the way open.** Every send goes through the logged transport, so
+   it is in the record like every other intent. A gripper that cannot get there is said out
+   loud, and the arm stays where it is, because you have just been told to reach in.
+2. **Roboglot says it is about to fold and gives your hands 3 seconds.**
+3. **The rest move folds the arm.**
+4. **The gripper this run opened closes again** once the fold has arrived, so the arm is not put
+   away with its jaws wide open. **Keep your hands out of its jaws.** Jaws that stop short of
+   shut are said, and the arm is let go of all the same. Then torque drops at the fold.
+
+**If the question ends without an Enter,** the gripper stays as it was, on whatever it holds,
+and the arm still folds after the same 3 seconds.
+
+**No press quits a `--by-hand` run, however many there are.**
+
+- **A Ctrl-C or `q` during the opening, the 3 seconds or the fold** holds the arm where it is,
+  with nothing released. The close and the record are still to come.
+- **A Ctrl-C or `q` while the jaws close** stops them where they are.
+- **A Ctrl-C in the second wait, the one at the end's question, means "skip this and finish"**,
+  not "abandon the arm". The stage is recorded as skipped and the rest of the teardown runs
+  anyway. So the run ends with the arm folded and a record written, not with an energised arm
+  and no transcript:
 
 ```
 ·  hand    skipped: interrupted while waiting
 ·  note    the gripper was left as it is, and the arm still folds up
 ```
 
-The first Ctrl-C of a run nobody had stopped yet, or `q`, ends this wait without raising
-anything, since the wait watches for a fresh key press and not for the run being stopped, and it
-is recorded in the same words. It used to be filed as nobody answering. A terminal with no keys
-to read says so. Captured on `lerobot:mock` with the key reader stood in for, Enter at the first
-wait and the kill switch at this one:
+**The first Ctrl-C of a run nobody had stopped yet, or `q`,** ends the second wait without
+raising anything. The wait watches for a fresh key press and not for the run being stopped. It
+is recorded in the same words, where it used to be filed as nobody answering. Captured on
+`lerobot:mock` with the key reader stood in for, Enter at the first wait and the kill switch at
+this one:
 
 ```
 ·  hand    skipped: interrupted while waiting
 ·  note    the gripper was left as it is, and the arm still folds up
 ```
 
-and with no keys to read:
+A terminal with no keys to read says so:
 
 ```
 ·  hand    skipped: no key could be read
 ·  note    no key could be read, so the gripper stays shut and the arm folds up
 ```
 
-Walking away and pressing nothing at all is the same ending by a different route, once the
-120 seconds are up:
+Walking away and pressing nothing at all ends the same way, once the 120 seconds are up:
 
 ```
 ·  hand    skipped: nobody answered
 ·  note    nobody unloaded the gripper, so it stays shut and the arm folds up
 ```
 
-**A joint placed past its travel ends the run with the arm in your hands**, as step 4 says. You
-are told at once, not only in the summary, and from then on nothing touches the arm: the stop
-that begins the teardown takes no second hold and writes nothing, the gripper is left for you to
-empty by hand rather than asked about, the rest move writes nothing either and the run says once
-that the arm is not folded, no question about a fold is put over an arm in your hands, and the
-close ends on the line for an arm in your hands. Captured on `lerobot:mock` registered as
-`arm-01`, with your hand stood in for by the capture script, which set `wrist_flex` to 112, past
-the mock's 100, before the Enter, and with the log's copy of the second line said to you left out:
+#### When Roboglot refuses to take hold
+
+A refused take-hold ends the run. Where it leaves the arm in your hands or limp at its rest pose
+you are told at once, not only in the summary, and what you do next depends on why:
+
+| Why | What the arm is | What to do |
+|---|---|---|
+| [A joint you placed past its travel](#a-joint-placed-past-its-travel) | limp in your hands | put it down before you let go of it, and run again with every joint inside its travel |
+| [A fold past the travel that nobody lifted](#enter-pressed-over-a-fold-nobody-lifted) | limp at its rest pose | run again, and lift every joint out of that fold before you press Enter |
+| [Torque was asked for and nothing confirmed it](#a-take-hold-refused-after-torque-was-asked-for) | it may hold itself up, all of it or part of it | hold it as though it may move or drop, and cut its power to be sure |
+| A read after the torque write found motors on, some of them or every one | the joints you are told of hold, and any joint not named is limp | keep hold of it and cut its power |
+
+After any of those four nothing moves the arm again, and it is not folded. Nothing takes hold of
+it until it is released again.
+
+**A joint that moved more than 5 degrees** as the arm took hold is a refusal too, **and that arm
+still folds.** Its torque is on and it is holding where it is now, so the run ends as any run
+placed by hand does: you are asked about the gripper, and the arm folds 3 seconds after you are
+told to take your hands away ([how it ends](#how-a-run-placed-by-hand-ends)).
+
+The 5 degrees are the tolerance every other goal on this page is judged by. A run that started
+from a pose nobody chose is a run whose first observation is a lie.
+
+#### A joint placed past its travel
+
+The take-hold is refused before anything is written, and torque stays off, because nothing
+Roboglot can do would keep that joint where you put it:
+
+- **A goal written where it is** lies past the travel and is pulled to the end of it, so torque
+  would drive the joint there under your hand.
+- **With no goal written** its servo keeps the last one it had, the rest move's, which can be
+  the far end of the travel from where you put it.
+
+The refusal names each such joint, where it reads and its travel, in this arm's numbers. It says
+the arm is taken hold of only with that joint inside. From then on nothing touches the arm:
+
+- The stop that begins the teardown takes no second hold and writes nothing.
+- The gripper is left for you to empty by hand rather than asked about.
+- The rest move writes nothing, and the run says once that the arm is not folded.
+- No question about a fold is put, and the close ends on the line for an arm in your hands.
+
+Moving the joint back inside its travel changes none of that, on the arm or on the mock. Torque
+coming on under your hand with nothing said is the one thing you were told would not happen.
+
+Captured on `lerobot:mock` registered as `arm-01`. The capture script stood in for your hand and
+set `wrist_flex` to 112, past the mock's 100, before the Enter. The log's copy of the second
+line said to you is left out:
 
 ```
 ·  hand    hold refused: wrist_flex reads 112.0, outside its calibrated travel of -100.0..100.0, so Roboglot left torque off: a goal written where that joint is lies past its travel and the servo would pull it to the end of its travel, and with none written the servo may drive it to the last goal it was given, with a hand on the arm either way. Roboglot takes hold of the arm only with wrist_flex inside its travel
@@ -2366,17 +2509,19 @@ it by hand, and keep hold of the arm
 ·  note    the arm is limp and in your hands (it was let go of for you to place and never taken hold of again): put it down before you let go of it, because nothing is holding it up
 ```
 
-Moving the joint back inside its travel changes none of that, on the arm or on the mock. Nothing
-takes hold of the arm again after a refusal until it is released again, because torque coming
-on under your hand with nothing said is the one thing the lines above told you would not
-happen. Put the arm down, and run again with every joint inside its travel.
+#### Enter pressed over a fold nobody lifted
 
-**Enter pressed over a fold nobody lifted** is refused the same way and said as what it is. The
-take-hold's own read finds the whole arm at its rest pose with every motor off, so you are told
-the arm is still limp at its rest pose and which joint to lift inside its travel, not that it is
-in your hands and to keep hold of it, and the close's own read says the same. Captured on
-`lerobot:mock` registered as `arm-03`, as in the Ctrl-C capture above, with Enter pressed and
-nothing lifted, and with the log's copies of the lines said to you left out:
+A [fold that lies past the travel](#a-pose-past-the-travel) counts as a joint outside it, and
+the take-hold is refused the same way. Its own read finds the whole arm at its rest pose with
+every motor off. So you are told the arm is still limp at its rest pose and which joint to lift
+inside its travel, not that it is in your hands and to keep hold of it. The close's own read
+says the same.
+
+<details>
+<summary>That refusal, captured</summary>
+
+Captured on `lerobot:mock` registered as `arm-03`, as in the Ctrl-C capture above, with Enter
+pressed and nothing lifted. The log's copies of the lines said to you are left out:
 
 ```
 ·  hand    hold refused: shoulder_lift reads -110.0, outside its calibrated travel of -100.0..100.0, and Roboglot takes hold of the arm only once shoulder_lift is lifted inside its travel
@@ -2393,17 +2538,21 @@ shoulder_lift is lifted inside its travel
 ·  note    the arm is limp at its rest pose, where it was let go of for you to place and where it still reads: it rests there with no torque, as it does at the end of every run
 ```
 
-**A take-hold refused after torque was asked for** ends the same way and is said differently,
-because that arm may be holding itself up: the torque register did not answer the read after the
-torque write, or the call raised with the write on the wire. Nothing folds it and nothing is
-written to it, and the close says what a read found, or that none did. A read after the torque
-write that found motors on, some of them or every one, is said by what it found: that those
-joints hold and any joint it does not name is limp, to keep hold of the arm, and to cut its
-power. A read counts only when the bus carried it after the torque write, so a heartbeat read
-that got the bus just before the write never answers for it. Captured on `lerobot:mock`
-registered as `arm-01`, placed inside its travel, with the capture script standing in for a
-torque register that does not answer, and with the log's copy of the second line said to you
-left out:
+</details>
+
+#### A take-hold refused after torque was asked for
+
+**Hold that arm as though it may move or drop.** It may be holding itself up, all of it or part
+of it. The torque register did not answer the read after the torque write, or the call raised
+with the write on the wire. Nothing folds it and nothing is written to it, and the close says
+what a read found, or that none did.
+
+A read counts only when the bus carried it after the torque write. A heartbeat read that got the
+bus just before the write never answers for it.
+
+Captured on `lerobot:mock` registered as `arm-01`, placed inside its travel, with the capture
+script standing in for a torque register that does not answer. The log's copy of the second line
+said to you is left out:
 
 ```
 ·  hand    hold refused: the arm did not say whether torque came back on (ConnectionError: Incorrect status packet!), and a hold nothing confirmed is not a hold
@@ -2420,51 +2569,45 @@ is in the gripper
 ·  note    the arm is in your hands, and Roboglot asked its motors for torque to take hold of it and nothing read back what they did, so it may hold itself up or be limp, all of it or part of it: keep hold of it as though it may move or drop, and cut its power to be sure
 ```
 
-> [!WARNING]
-> There is one window in which you are holding an arm that nothing is holding up, and it runs
-> from the release to the moment Roboglot takes hold again. A run that ends inside it goes into
-> a teardown that tries to pick the arm back up once, and only where no take-hold has been
-> refused since the release. Where one has, nothing touches the arm again, and the close says
-> what it reads in its own words rather than printing the line about torque being left on,
-> which would tell somebody with a limp arm in their hand that it is holding itself up.
->
-> ```
-> the arm is limp and in your hands (...): put it down before you let go of it, because
-> nothing is holding it up
-> ```
->
-> Put it back in the fold before you let go, then run again.
+#### The five refusals of `--by-hand`
 
-**The five refusals**, all five of them before anything is released, before anything
-connects and before a run directory exists:
+All five come before anything is released, before anything connects and before a run directory
+exists:
 
 | What you see | Why |
 |---|---|
-| `--by-hand is one person placing one arm, and this run has several robots` | one pair of hands and one terminal. Dropping `--team` and `--robots` is the fix, and the flag is refused rather than quietly applied to the first body |
-| `--by-hand and --dry-run ask for opposite things: one takes torque off the arm, the other moves nothing` | a dry run moves nothing at either end, and taking torque off an arm is the one thing here that is not a command to the robot but a change to it. Rehearse with `--dry-run`, then run it again with `--by-hand` |
+| `--by-hand is one person placing one arm, and this run has several robots` | one pair of hands and one terminal. Drop `--team` and `--robots`. The flag is refused rather than quietly applied to the first body |
+| `--by-hand and --dry-run ask for opposite things: one takes torque off the arm, the other moves nothing` | taking torque off an arm is the one thing here that is not a command to the robot but a change to it. Rehearse with `--dry-run`, then run it again with `--by-hand` |
 | `--by-hand waits for you to press Enter, and there is no terminal to ask on` | the wait reads a real keystroke. With nobody to ask, the release would happen and nothing would ever pick the arm back up |
 | `microduck:mock is not a body a person places by hand: only the LeRobot arm is` | a body declares `supports_hand_off`, and nine of the ten do not. `roboglot list-adapters` |
-| `--by-hand releases the arm at its recorded rest pose, and this arm has none recorded` | the release refuses anywhere but the recorded pose, so an arm without one could never be handed over at all. Said here rather than after it has connected: `roboglot robot rest-pose NAME`. A real arm never gets this far, because every run of one with no rest pose is refused first, `--by-hand` or not ([The rest pose](#the-rest-pose)), so this line is the mock's |
+| `--by-hand releases the arm at its recorded rest pose, and this arm has none recorded` | the release refuses anywhere but the recorded pose, so an arm without one could never be handed over. Record one: `roboglot robot rest-pose NAME`. This line is the mock's, because every run of a real arm with no rest pose is refused first, `--by-hand` or not ([The rest pose](#the-rest-pose)) |
 
 > [!NOTE]
-> The hand-off has run on an arm. In [E119](../../examples/lerobot/e119/README.md) Roboglot took
-> hold of it where a hand held it and kept it there for 38 s, and in
-> [E171](../../examples/lerobot/e171/README.md) an arm held that way still read within a degree of
-> the pose it was set to after the run had been killed. Whether a servo re-energised under the
-> weight of an outstretched arm always stays within 5 degrees of where a hand left it is
-> `up.TORQUE_ENABLE_HOLDS_PRESENT` in the table below, and it stays an assumption, which is why
-> every take-hold is checked. Say what yours did.
+> **The hand-off has run on an arm.** In [E119](../../examples/lerobot/e119/README.md) Roboglot
+> took hold of it where a hand held it and kept it there for 38 s. In
+> [E171](../../examples/lerobot/e171/README.md) an arm held that way still read within a degree
+> of the pose it was set to after the run had been killed.
+>
+> **One thing stays an assumption,** which is why every take-hold is checked: that a servo
+> re-energised under the weight of an outstretched arm always stays within 5 degrees of where a
+> hand left it (`up.TORQUE_ENABLE_HOLDS_PRESENT` in the table below). Say what yours did.
 
 ### The torque rule
 
-Torque is released **only** where the arm is known to be at the pose you recorded, or as near
-it as its calibration lets the servos go. A joint is at its recorded angle when it reads within
-**5 degrees** of it, the same tolerance a `move_joints` goal is judged by, and every joint of
-the pose has to be reported and within it. A joint recorded past its travel is at rest within
-the same 5 degrees of the edge of that travel, or anywhere beyond the edge on the side its fold
-lies, for the reasons in [A pose past the travel](#a-pose-past-the-travel). Where that does not
-hold, Roboglot writes LeRobot's `disable_torque_on_disconnect` as False on the config instance
-before the call, closes the port with every motor still holding its goal, and prints one line:
+Torque is released **only** where the arm is known to be at the pose you recorded, or as near it
+as its calibration lets the servos go.
+
+- **A joint is at its recorded angle** when it reads within **5 degrees** of it, the same
+  tolerance a `move_joints` goal is judged by. Every joint of the pose has to be reported and
+  within it.
+- **A joint recorded past its travel** is judged from the edge of that travel instead
+  ([Where the arm parks](#where-the-arm-parks-and-is-let-go-of)).
+
+#### The line an arm left holding itself up gets
+
+Where the arm is not known to be there, Roboglot writes LeRobot's `disable_torque_on_disconnect`
+as False on the config instance before the call. It closes the port with every motor still
+holding its goal, and prints one line:
 
 ```
 the arm is not at its rest pose (...), so torque was left on and it is holding its pose.
@@ -2475,92 +2618,110 @@ that connects, because connecting takes torque off every motor for a moment. Or 
 its power
 ```
 
-The parenthesis names the joints and how far short they are, and, where the rest move itself
-failed, why it failed. It never names a joint that is folded past its travel, because that
-joint is at rest. An arm parked at the edge of its travel and let go there prints nothing at
-the close: the sentence about its fold was said once, by the rest move, and a close line is
-read everywhere as torque left on.
+**It does not say that the arm will stay up.** And "it is holding its pose" is true of the arm
+as it stands and of nothing that connects to it. What to do, and why in that order, is
+[at the top of this section](#your-arm-is-holding-itself-up-right-now).
 
-The line says the arm is holding its pose, and not that it will stay up. From the close on
-nothing reads the servos, holding a pose is what heats them, and a servo that reaches its own
-cut-off takes its torque off without a word, so an arm left holding for hours can drop. The
-clearing comes first because a fold that runs into what stopped the last one stops again, and
-the support comes with its reason: the command connects, and connecting takes every motor's
-torque off for a moment, so "it is holding its pose" is true of the arm as it stands and of
-nothing that connects to it. Two closes say something else, because this line would be wrong in
-them. An arm that did not answer the close's own read may be one whose supply you have just cut,
-limp in your hands, as easily as one whose cable came out in front of live servos, so its line
-says Roboglot cannot tell whether the arm is holding itself up, and to hold it and cut its power.
-And an arm whose release you have just asked for and been refused is not sent back to that
-release ([Releasing it](#releasing-it)).
+- **The parenthesis** names the joints and how far short they are, and, where the rest move
+  itself failed, why. It never names a joint that is folded past its travel, because that joint
+  is at rest.
+- **`NAME`** is the name the arm was registered under wherever Roboglot built it from the
+  registry: a run, an MCP session, a team, `doctor --robot NAME` and the `robot` commands. A
+  bare spec such as `doctor --robot lerobot:real` builds the arm with no name. It leaves `NAME`
+  as it is rather than offer the calibration id as a name nobody may have registered.
 
-`NAME` is the name the arm was registered under wherever Roboglot built it from the registry,
-which is a run, an MCP session, a team, `doctor --robot NAME` and the `robot` commands. A bare
-spec such as `doctor --robot lerobot:real` builds the arm with no name, and leaves `NAME` as it
-is rather than offering the calibration id as a name nobody may have registered. Captured from a
-`--dry-run` on `lerobot:mock` registered as `arm-01` with its pose's `shoulder_pan` at 30, which
-a dry run never drives it to, so the parenthesis ends on nothing having moved it there:
+These closes do not print it, because it would be wrong in them:
+
+- **An arm that did not answer the close's own read** may be one whose supply you have just cut,
+  limp in your hands. It may as easily be one whose cable came out in front of live servos. So
+  its line says Roboglot cannot tell whether the arm is holding itself up, and to hold it and
+  cut its power.
+- **An arm whose release you have just asked for and been refused** is not sent back to that
+  release ([What the last lines mean](#what-the-last-lines-mean)).
+- **An arm parked at the edge of its travel and let go there** prints nothing at the close. The
+  rest move said the sentence about its fold once, and a close line is read everywhere as torque
+  left on.
+
+Captured from a `--dry-run` on `lerobot:mock` registered as `arm-01` with its pose's
+`shoulder_pan` at 30. A dry run never drives it there, so the parenthesis ends on nothing having
+moved it:
 
 ```
 ·  note    the arm is not at its rest pose (shoulder_pan is at 0 with a goal of 30; nothing moved it there), so torque was left on and it is holding its pose. Holding heats the servos, and a servo that reaches its cut-off goes slack without announcing it, so do not leave it holding. To put it down, clear whatever is in its way and run roboglot robot release arm-01, which folds it to its rest pose and lets go of it there: support the arm while that connects, because connecting takes torque off every motor for a moment. Or hold it and cut its power
 ```
 
 > [!CAUTION]
-> This is a behaviour change. A probe or a dry run on an arm away from its recorded rest pose
-> now leaves torque **on** where it used to drop it. The arm is holding itself up and the
-> servos are drawing current until something stops them: clear its way and run
-> `roboglot robot release NAME`, which folds it and lets go at the pose, or cut its power. The
-> command connects, and connecting drops torque for a moment, so support the arm while it does.
-> An arm with no rest pose recorded keeps its torque too, at the end of a probe, `doctor` or
-> `robot list --probe`, where 0.23 and before let go of it where it stood, and a run or a dry
-> run of one is refused before it connects. At a terminal `doctor` asks first whether to drop
-> it into your hands ([doctor](#doctor-and-robot-list---probe)).
+> **This is a behaviour change. A probe or a dry run on an arm away from its recorded rest pose
+> now leaves torque on where it used to drop it.** The arm is holding itself up and the servos
+> are drawing current until something stops them. Clear its way and run
+> `roboglot robot release NAME`, supporting the arm while it connects, or cut its power.
+>
+> **An arm with no rest pose recorded keeps its torque too,** at the end of a probe, `doctor` or
+> `robot list --probe`, where 0.23 and before let go of it where it stood. A run or a dry run of
+> one is refused before it connects. At a terminal `doctor` asks first whether to drop it into
+> your hands ([doctor](#doctor-and-robot-list---probe)).
 
-**The exceptions are a person asking for it, out loud.** Everything above is about Roboglot's own
-initiative, and on its own initiative Roboglot still de-energises nothing: no verb disables
-torque, no LLM can reach it, and `stop` is a hold rather than a release. `let_go()` is the
-single call in the project that takes torque off a robot, and it has two doors, both opened by
-a person at a terminal and neither by anything else.
+#### When a person asks for torque off
 
-The first releases the arm at its recorded rest pose and nowhere else, guarded by the rule above
-read from the other side. The close keeps torque on where the arm is not at its recorded rest
-pose; the release refuses where the arm is not at it. Both are the same question, *is this arm
-somewhere it can be let go of*, asked of the same joint reading with the same 5 degrees of
-slack, and the answer that leaves an arm holding itself up is also the answer that will not let
-go of it. [`--by-hand`](#placing-it-by-hand) opens it to hand you the arm to place, and
-[`roboglot robot release`](#releasing-it) opens it once it has folded the arm there, because you
-asked for torque off.
+Everything above is Roboglot's own initiative, and beyond that close at the rest pose it
+de-energises nothing. No verb disables torque, no LLM can reach it, and `stop` is a hold rather
+than a release. **The exceptions are a person asking for it, out loud.** `let_go()` is the
+single call in the project that takes torque off a robot. It has two doors, both opened by a
+person at a terminal and neither by anything else:
 
-The second releases the arm wherever it stands, which drops it, so it opens only on Enter at a
-question that says so, put after two folds to the rest pose missed, or before connecting to an
-arm with no rest pose to fold to: [Releasing it](#releasing-it), below, which is
-`roboglot robot release` and the same two questions a run puts at a terminal when its rest move
-missed.
+1. **At the recorded rest pose and nowhere else.** [`--by-hand`](#placing-it-by-hand) opens it
+   to hand you the arm to place. [`roboglot robot release`](#releasing-it) opens it once it has
+   folded the arm there, because you asked for torque off.
+2. **Wherever the arm stands, which drops it.** It opens only on Enter at a question that says
+   so. That question is put after two folds to the rest pose missed, or before connecting to an
+   arm with no rest pose to fold to. [`roboglot robot release`](#releasing-it) puts it, and so
+   does a run at a terminal when its rest move missed.
+
+The first door is the torque rule read from the other side. Where the arm is not at its recorded
+rest pose the close keeps torque on, and the release refuses. Both ask *is this arm somewhere it
+can be let go of* of the same joint reading with the same 5 degrees of slack.
 
 <a id="releasing-it-where-it-stands"></a>
 
 ### Releasing it
 
-On 2026-09-23 every run that got to its end kept torque on, because its rest pose could not be
-reached, and every one of them finished at the power switch: `let_go()` refused anywhere but the
-rest pose, and nothing else in Roboglot would take torque off. 0.14.0 added a command for that arm
-which took torque off wherever it stood, and an SO-101 has no brake: let go of where it stands,
-it drops. Releasing the arm now means putting it down first
+This command puts down an arm that is holding itself up, and then lets go of it
 ([ADR-0058](../../adr/0058-letting-go-of-the-arm-means-putting-it-down-first.md)):
 
 ```
 roboglot robot release NAME [--yes] [--address ADDR] [--registry-dir DIR]
 ```
 
-It says what it will do before it touches anything. Connecting takes torque off every motor for
-a moment, since LeRobot's `configure()` runs inside `torque_disabled()`, so a warning printed
-after the connect would come after the arm had already been limp once, and you support it while
-it connects. Then the arm folds to its recorded rest pose, so you take your hands away before it
-moves. Then it asks, and only then connects, with no camera and with the registered rest pose. It
-prints the joints and says it folds in 3 seconds (`roboglot.release.HANDS_AWAY_S`), which is when
-you take your hands away, and a Ctrl-C or `q` in those seconds stops it with nothing moved. Then
-it folds the arm to its rest pose as a run's teardown does, closes its gripper, lets go of it
-there through the first door, reads `Torque_Enable` back off every motor, and says what it read.
+1. **It says what it will do before it touches anything, and asks.** Connecting takes torque off
+   every motor for a moment, since LeRobot's `configure()` runs inside `torque_disabled()`. A
+   warning printed after the connect would come after the arm had already been limp once.
+2. **Only then it connects,** with no camera and with the registered rest pose. **Support the
+   arm while it connects.**
+3. **It prints the joints and says it folds in 3 seconds** (`roboglot.release.HANDS_AWAY_S`).
+   **Take your hands away then, before it moves.** A Ctrl-C or `q` in those seconds stops it
+   with nothing moved.
+4. **It folds the arm to its rest pose** as a run's teardown does, closes its gripper, and lets
+   go of it there through [the first door](#when-a-person-asks-for-torque-off).
+5. **It reads `Torque_Enable` back off every motor,** and says what it read.
+
+> [!WARNING]
+> **The fold before the release and `roboglot robot release` itself have run on an arm.** In
+> [E117](../../examples/lerobot/e117/README.md) and
+> [E171](../../examples/lerobot/e171/README.md) the release folded the arm to its rest pose and
+> let go of it there. The questions and a Ctrl-C during a fold have run on one at the end of a
+> run, which shares them, **and not in the command**:
+>
+> * **[E172](../../examples/lerobot/e172/README.md):** Enter at the first question folded the
+>   arm the rest of the way.
+> * **[E173](../../examples/lerobot/e173/README.md):** a soft roll held back both folds, the
+>   second one stalled against it, and Enter at the second question took torque off.
+> * **[E175](../../examples/lerobot/e175/README.md):** a Ctrl-C stopped the fold partway and the
+>   arm held.
+>
+> **Three things are for the bench to say:** whether a person supporting the arm through the
+> connect can take their hands away before the fold starts, how far it drops when the second
+> question's Enter reaches it away from its fold, and whether one hand is enough to catch it.
+
 Captured on `lerobot:mock` registered as `arm-01` with its pose's `shoulder_pan` at 30, the mock
 standing at 0, with `y` typed at the question:
 
@@ -2584,38 +2745,53 @@ folding arm-01 to its rest pose and closing its gripper: keep your hands out of 
 where it still reads: it rests there with no torque, as it does at the end of every run
 ```
 
-The gripper closes last, while there is torque to close it with, and only over an arm its fold
-put down. A run's fold and `roboglot doctor`'s leave the jaws as they are, because what is in them
-at the end of a run is somebody's, and this command is you putting the arm away. The one run that
-closes them is a [`--by-hand`](#placing-it-by-hand) run, and only after its own hand-back opened
-them. It is sent shut
-until it reads the end of its range or stops moving, at the step cap. Stopped within 8 of shut, on
-its 0 to 100 range, which is what the arm calls empty, it is closed. Stopped further out it has met
-something, and the command says so, lets go of the arm all the same and exits 0, because the arm
-is down. After a second fold, which no line about the gripper came before, it first says
-`closing the gripper: keep your hands out of its jaws`. Captured with the mock's gripper scripted
-to stop at 30:
+#### The gripper closes last
+
+It closes while there is torque to close it with, and only over an arm its fold put down. A
+run's fold and `roboglot doctor`'s leave the jaws as they are, because what is in them at the
+end of a run is somebody's. This command is you putting the arm away. The one run that closes
+them is a [`--by-hand`](#placing-it-by-hand) run, and only after its own hand-back opened them.
+
+The gripper is sent shut, at the step cap, until it reads the end of its range or stops moving:
+
+- **Stopped within 8 of shut,** on its 0 to 100 range, which is what the arm calls empty, it is
+  closed.
+- **Stopped further out** it has met something. The command says so, lets go of the arm all the
+  same and exits 0, because the arm is down.
+
+After a second fold, which no line about the gripper came before, it first says
+`closing the gripper: keep your hands out of its jaws`. Captured with the mock's gripper
+scripted to stop at 30:
 
 ```
 ⚠ the gripper stopped at 30/100, short of closed: something may be in its jaws
 ```
 
-`--yes` skips that question and nothing else. With no terminal and no `--yes` it refuses before
-anything connects (`no terminal to ask on: pass --yes to fold it to its rest pose and let go
-there`), and answering `n` connects nothing. Ctrl-C or `q` during the fold stops it where it is,
-a step cap at most past where you pressed (5 degrees by default, the goal already sent), holds
-it there with nothing released, and exits 1:
-`the fold was stopped where it was, and nothing was released: torque is as the fold left it`.
-During the gripper they stop it the same way, and it exits 1 on `the gripper was stopped where it
-was. The close still lets go of the arm where it reads at its rest pose, so expect it to go limp
-there`, which is where the arm is, since the gripper moves only once it is down.
+#### Saying no, and stopping it
 
-**When the fold misses.** A fold that stalls against something in its way, or runs out of time,
-leaves the arm holding itself up where it stopped, and the command asks you, in this order, the
-two questions a run asks too. First, to clear whatever is in the arm's way and press Enter, and
-it folds once more. Captured with `--yes`, the first fold scripted to miss, since a mock cannot
-miss on its own (`shoulder_pan stopped 30 deg short` is the capture script's wording), and the
-second left to fold as the mock does, which is what clearing the way looks like:
+- **Answering `n`** connects nothing.
+- **`--yes`** skips that question and nothing else.
+- **With no terminal and no `--yes`** it refuses before anything connects (`no terminal to ask
+  on: pass --yes to fold it to its rest pose and let go there`).
+- **Ctrl-C or `q` during the fold** stops it where it is, a step cap at most past where you
+  pressed (5 degrees by default, the goal already sent). It holds it there with nothing
+  released, and exits 1: `the fold was stopped where it was, and nothing was released: torque is
+  as the fold left it`.
+- **Ctrl-C or `q` while the gripper closes** stops it the same way. It exits 1 on `the gripper
+  was stopped where it was. The close still lets go of the arm where it reads at its rest pose,
+  so expect it to go limp there`. That is where the arm is, since the gripper moves only once it
+  is down.
+
+#### When the fold misses
+
+A fold that stalls against something in its way, or runs out of time, leaves the arm holding
+itself up where it stopped. The command then asks you two questions, in this order.
+
+**At the first, clear whatever is in the arm's way,** keep your hands out of its path and press
+Enter, and it folds once more. Captured with `--yes`, the first fold scripted to miss, since a
+mock cannot miss on its own (`shoulder_pan stopped 30 deg short` is the capture script's
+wording). The second was left to fold as the mock does, which is what clearing the way looks
+like:
 
 ```
 folding arm-01 to its rest pose in 3 s: take your hands away from it now. Ctrl-C or q stops it
@@ -2629,10 +2805,11 @@ Enter and it tries the fold once more. Leave it, and after 60 s it stays that wa
 where it still reads: it rests there with no torque, as it does at the end of every run
 ```
 
-Only when that fold misses too comes the second question, and it says before anything else you
-could act on that Enter now takes torque off where the arm stands and that it will drop, so you
-hold it first. Enter releases it through the second door, into your hands, with its gripper as
-it was. The same capture with both folds scripted to miss, and Enter at both questions:
+**The second drops the arm, so hold it before you press Enter.** It comes only when that fold
+misses too. It says before anything else you could act on that Enter now takes torque off where
+the arm stands and that it will drop. Enter releases it through
+[the second door](#when-a-person-asks-for-torque-off), into your hands, with its gripper as it
+was. The same capture with both folds scripted to miss, and Enter at both questions:
 
 ```
 the arm did not reach its rest pose the second time either (shoulder_pan stopped 30 deg short), so
@@ -2643,27 +2820,30 @@ the arm will drop: hold it first, or it can be damaged. Leave it, and after 60 s
 it): put it down before you let go of it, because nothing is holding it up
 ```
 
-Each question waits 60 seconds (`roboglot.release.CLEAR_THE_WAY_S` and `ENTER_DROPS_S`). Anything
-but Enter, at either one, is never a drop: a wait that runs out, a Ctrl-C, a `q` or a terminal
-with nothing to read leaves torque on and the arm holding itself up where its fold stopped, and
-the command says so and exits 1, the close's line after it naming the way out:
+**Anything but Enter, at either one, is never a drop.** Each question waits 60 seconds
+(`roboglot.release.CLEAR_THE_WAY_S` and `ENTER_DROPS_S`). A wait that runs out, a Ctrl-C, a `q`
+or a terminal with nothing to read leaves torque on and the arm holding itself up where its fold
+stopped. The command says so and exits 1, and the close's line after it names the way out:
 
 ```
 ✗ error: torque stays on and nothing was released: no key could be read
   clear its way and run roboglot robot release arm-01 again, or hold it and cut its power
 ```
 
-`--yes` does not answer either question, because each is the person at the arm deciding with
-their own hands. With no terminal, a fold that arrives lets go at the pose, as every run's close
-does, and one that misses tries nothing more and keeps torque on:
-`the arm did not reach its rest pose (...), so torque stays on, and with no terminal to ask on
-nothing more is tried`. Over an arm that stopped answering during a fold, which is what cutting
-its supply looks like, nothing is asked at all: Roboglot cannot tell whether it is holding itself
-up, and says to hold it and cut its power.
+- **`--yes` does not answer either question,** because each is the person at the arm deciding
+  with their own hands.
+- **With no terminal,** a fold that arrives lets go at the pose, as every run's close does. One
+  that misses tries nothing more and keeps torque on: `the arm did not reach its rest pose
+  (...), so torque stays on, and with no terminal to ask on nothing more is tried`.
+- **Over an arm that stopped answering during a fold,** which is what cutting its supply looks
+  like, nothing is asked at all. Roboglot cannot tell whether it is holding itself up, and says
+  to hold it and cut its power.
 
-**An arm with no rest pose** has nothing to fold to, so letting go of it where it stands is
-all the command can do, and connecting is where it first goes limp, for the moment LeRobot
-takes to configure its motors. Its one question is therefore put before anything connects, and
+#### Releasing an arm with no rest pose
+
+There is nothing to fold it to, so letting go of it where it stands is all the command can do.
+**Hold the arm before you press Enter.** Connecting is where it first goes limp, for the moment
+LeRobot takes to configure its motors. So its one question is put before anything connects, and
 anything but Enter leaves the arm exactly as it was. Captured on `lerobot:mock` registered as
 `arm-02` with no rest pose, at a terminal:
 
@@ -2676,37 +2856,50 @@ and takes torque off where it stands, and the arm will drop: hold it first, or i
 Leave it, and after 60 s nothing is connected
 ```
 
-Enter connects and releases it into your hands; anything else ends on
+Enter connects and releases it into your hands. Anything else ends on
 `nothing was connected, and the arm is as it was`. With no terminal it refuses, `--yes` or not:
-`arm-02 has no rest pose recorded, so there is nothing to fold it to, and taking torque off where
-it stands drops it, which only Enter at a terminal may do`.
+`arm-02 has no rest pose recorded, so there is nothing to fold it to, and taking torque off
+where it stands drops it, which only Enter at a terminal may do`.
 
-There is no flag that skips the fold. It would be the 0.14.0 command behind a flag a shell's
-history hands back to the next person, and every case it would serve has a way out already: the
-second question, a Ctrl-C that keeps torque on, `roboglot robot rest-pose NAME --clear` for a
-recorded pose that is itself wrong (the command then asks before it connects), or the power
-switch with a hand under the arm.
+#### No flag skips the fold
+
+On 2026-09-23 the rest pose could not be reached, so every run that got to its end kept torque
+on and finished at the power switch. `let_go()` refused anywhere but the rest pose, and nothing
+else in Roboglot would take torque off. 0.14.0 added a command for that arm which took torque
+off wherever it stood, where it drops. A flag that skips the fold would be that command, handed
+back to the next person by a shell's history. Every case it would serve has a way out already:
+
+- the second question
+- a Ctrl-C that keeps torque on
+- `roboglot robot rest-pose NAME --clear` for a recorded pose that is itself wrong (the command
+  then asks before it connects)
+- the power switch with a hand under the arm
+
+#### What the last lines mean
 
 `torque reads off on every joint` is printed only when the register was read and every motor
 said 0, and the command exits 0 only then. Everything else exits 1 and says which it was:
 
 | What you see | What it means |
 |---|---|
-| `torque still reads on for <joints>: cut the power` | those motors kept their torque through the release, or every motor did and nothing was released. The ones not named are limp, and the close's line after it says which case it was: below |
-| `torque was taken off and could not be read back: ...` | the release went out and the read that would confirm it failed, or the release call itself raised or did not come back. A torque call that raised has tried every motor, and the line names each joint whose write LeRobot could not confirm, which may still hold, or says it could confirm none; one that raised anything else, or did not come back, may have stopped anywhere. Roboglot reads that silence as a release, so hold the arm as though nothing holds it, and cut its power to be sure. The close's line after it says what its own read of the arm finds, when it takes one, which it does on an arm with a rest pose, and that read answers: the arm limp in your hands, or the joints still on by name. Only when no read answers does it say that nothing read the release back |
+| `torque still reads on for <joints>: cut the power` | those motors kept their torque through the release, or every motor did and nothing was released. The ones not named are limp. The close's line after it [says which case it was](#after-torque-still-reads-on) |
+| `torque was taken off and could not be read back: ...` | Roboglot could not confirm the release and reads that silence as one. So **hold the arm as though nothing holds it, and cut its power to be sure** ([what may still hold](#after-could-not-be-read-back)) |
 | `nothing was released: ...` | the arm did not answer before the release, so nothing was sent. Whether it is holding itself up is not something Roboglot could read, so hold it |
 | `torque stays on and nothing was released: ...` | no Enter at a question about a fold that missed: the arm holds itself up where the fold stopped. Clear its way and run the command again, or hold it and cut its power |
 | `the fold was stopped where it was, and nothing was released: ...` | Ctrl-C or `q` during a fold |
-| `the fold was told to stop, twice, and did not end, so Roboglot cannot tell whether the arm is still moving: ...` | Ctrl-C or `q` during a fold that had not ended when it was cancelled a second time and waited for, 2 s each time however many presses came, as a fold whose cancel was lost on its way can do: nothing was released, and it may still be moving, so keep your hands out of its path until it is still, then hold it and cut its power |
+| `the fold was told to stop, twice, and did not end, so Roboglot cannot tell whether the arm is still moving: ...` | Ctrl-C or `q` during a fold that did not end. Roboglot cancelled it a second time and waited, 2 s each time however many presses came. A fold whose cancel was lost on its way can do that. Nothing was released, and **it may still be moving: keep your hands out of its path until it is still, then hold it and cut its power** |
 | `lerobot:real at COM5: ...` and `keep hold of the arm` | the connect failed, and a connect that fails part way can leave some motors limp ([When it will not work](#when-it-will-not-work)) |
 | `... is not a body Roboglot takes torque off: only the LeRobot arm is` | the name is a body that does not declare `supports_hand_off` |
 
-After `torque still reads on`, the close's last line says what Roboglot then did, and never sends
-you back to the command that has just failed. Some motors held and the rest let go, and the close
-keeps whatever torque there is. Let go of at its rest pose, the arm lies in its fold with those
-joints still energised, and the line says to leave it where it rests. Captured on `lerobot:mock`
-registered as `arm-01`, folded to its pose, its release made to keep `elbow_flex` on, since an
-in-memory release otherwise always takes:
+#### After `torque still reads on`
+
+The close's last line says what Roboglot then did, and never sends you back to the command that
+has just failed.
+
+**Some motors held, at the rest pose.** The rest let go, and the close keeps whatever torque
+there is. The arm lies in its fold with those joints still energised, and the line says to leave
+it where it rests. Captured on `lerobot:mock` registered as `arm-01`, folded to its pose, its
+release made to keep `elbow_flex` on, since an in-memory release otherwise always takes:
 
 ```
 ✗ error: torque still reads on for elbow_flex: cut the power
@@ -2715,8 +2908,8 @@ in-memory release otherwise always takes:
 elbow_flex still reads torque on: leave it where it rests, and cut its power to let go of it
 ```
 
-On an arm with no rest pose, released where it stands after Enter, the arm is in your hands with
-those joints energised, and the last two lines read instead:
+**Some motors held, with no rest pose.** Released where it stands after Enter, the arm is in
+your hands with those joints energised, and the last two lines read instead:
 
 ```
   torque is off where the arm stands except on elbow_flex, which still read on
@@ -2725,8 +2918,8 @@ elbow_flex still reads torque on and holds: keep hold of the arm, put it down, a
 let go of it
 ```
 
-Every motor held, away from the rest pose, after both folds missed and Enter at the second
-question, so nothing was released and torque is kept. The same arm, every motor kept on:
+**Every motor held, away from the rest pose.** That is after both folds missed and Enter at the
+second question, so nothing was released and torque is kept. The same arm, every motor kept on:
 
 ```
 ✗ error: torque still reads on for shoulder_pan, shoulder_lift, elbow_flex, wrist_flex, wrist_roll,
@@ -2737,26 +2930,37 @@ deg short) and the release did not take, so torque was left on and it is holding
 and cut its power
 ```
 
-Every motor held at the rest pose, which is where the folded arm is: the close lets go of it
-there, as every such close does, which sends the same release a second time with nothing to read
-it back. The line then begins
-`the release did not take, and the close then took torque off at the rest pose`, and ends on
-cutting the power if the arm still holds itself up. On a real arm with no pose recorded the
-close keeps its torque instead, as it keeps any such arm's, and says
-`the release did not take, and with no rest pose recorded the close kept torque on rather than
-let go of where the arm stands: hold it and cut its power`.
+**Every motor held, at the rest pose,** which is where the folded arm is. The close lets go of
+it there, as every such close does, which sends the same release a second time with nothing to
+read it back. The line then begins `the release did not take, and the close then took torque off
+at the rest pose`, and ends on cutting the power if the arm still holds itself up.
 
-After `could not be read back`, the close's line turns on a read of its own. On an arm with a
-rest pose the close reads the arm before it decides, and when that read answers it says what the
-read found: the arm limp in your hands, or the joints still on by name, with the power switch as
-what lets go of them. When no read answers, or on an arm with no rest pose, which the close does
-not read, nothing has read the release back, so the close does not say the arm is limp either:
-the call may have left the motors LeRobot named holding, or stopped anywhere if it never came
-back. Its line says that, and ends on the power switch, and over an arm let go of at its rest pose
-it says the arm lies in its fold and to leave it there. Captured on `lerobot:mock` registered as
-`arm-01`, folded to its pose, its torque register made to stop answering once the release went
-out, since an in-memory release otherwise always reads back, so the close's own read of it finds
-nothing either:
+**Every motor held, on a real arm with no pose recorded.** The close keeps its torque, as it
+keeps any such arm's, and says `the release did not take, and with no rest pose recorded the
+close kept torque on rather than let go of where the arm stands: hold it and cut its power`.
+
+#### After `could not be read back`
+
+The release went out and the read that would confirm it failed, or the release call itself
+raised or did not come back. Which joints may still hold depends on how:
+
+- **A torque call that raised** has tried every motor. The line names each joint whose write
+  LeRobot could not confirm, which may still hold, or says it could confirm none.
+- **A call that raised anything else, or did not come back,** may have stopped anywhere.
+
+The close's line after it turns on a read of its own:
+
+- **On an arm with a rest pose** the close reads the arm before it decides. When that read
+  answers, the line says what it found: the arm limp in your hands, or the joints still on by
+  name, with the power switch as what lets go of them.
+- **When no read answers, or on an arm with no rest pose,** which the close does not read,
+  nothing has read the release back. So the line does not say the arm is limp either. It says
+  that nothing did, and ends on the power switch. Over an arm let go of at its rest pose it says
+  the arm lies in its fold and to leave it there.
+
+Captured on `lerobot:mock` registered as `arm-01`, folded to its pose, its torque register made
+to stop answering once the release went out, since an in-memory release otherwise always reads
+back. So the close's own read of it finds nothing either:
 
 ```
 ✗ error: torque was taken off and could not be read back: torque is off at the rest pose, and the
@@ -2768,17 +2972,24 @@ back, so it may still hold itself up in its fold, all of it or part of it: leave
 and cut its power to be sure
 ```
 
-**The same two questions at the end of a run.** A run with you at its terminal puts them itself,
-between its last rest move and the close, when that rest move missed: never on a dry run, never
-over MCP and never in a team. And never over an arm that stopped answering: a rest move that
-failed because the arm went quiet is what cutting the servo supply looks like, nothing read says
-that arm is holding itself up, and the release would refuse at its first read anyway. The same
-goes for a rest move that left a call which never came back, a goal write or the hold a stalled
-move ends with, since the bus stays wedged behind it for as long as the call is out. A second fold
-that arrives is let go of by the close, at the pose. A Ctrl-C or `q` during it stops it, keeps
-torque on, and the teardown still closes and writes its record.
-Captured on `lerobot:mock` registered as `arm-01` with `shoulder_pan` at 30 in its pose and every
-rest move scripted to miss, with Enter at both questions:
+#### The same two questions at the end of a run
+
+A run with you at its terminal puts [both questions](#when-the-fold-misses) itself, between its
+last rest move and the close, when that rest move missed. **Hold the arm before you press Enter
+at the second.** A second fold that arrives is let go of by the close, at the pose. A Ctrl-C or
+`q` during it stops it and keeps torque on, and the teardown still closes and writes its record.
+
+The questions are never put:
+
+- **on a dry run, over MCP or in a team**
+- **over an arm that stopped answering.** A rest move that failed because the arm went quiet is
+  what cutting the servo supply looks like. Nothing read says that arm is holding itself up, and
+  the release would refuse at its first read anyway
+- **after a rest move that left a call which never came back,** a goal write or the hold a
+  stalled move ends with, since the bus stays wedged behind it for as long as the call is out
+
+Captured on `lerobot:mock` registered as `arm-01` with `shoulder_pan` at 30 in its pose and
+every rest move scripted to miss, with Enter at both questions:
 
 ```
 ·  note    moving to the rest pose
@@ -2819,22 +3030,42 @@ And left alone at the first question:
 ·  note    the arm is not at its rest pose (shoulder_pan is at 0 with a goal of 30; shoulder_pan stopped 30 deg short), so torque was left on and it is holding its pose. Holding heats the servos, and a servo that reaches its cut-off goes slack without announcing it, so do not leave it holding. To put it down, clear whatever is in its way and run roboglot robot release arm-01, which folds it to its rest pose and lets go of it there: support the arm while that connects, because connecting takes torque off every motor for a moment. Or hold it and cut its power
 ```
 
-The record says which of those ended each wait. A Ctrl-C at a question, the first of the run or a
-later one, reads `release kept: interrupted while waiting` rather than `nobody pressed Enter`,
-and a terminal with no keys to read reads `release kept: no key could be read`. A Ctrl-C that
-lands on the release itself, after Enter at the second question, is caught too, and what you are
-told turns on which side of the send it landed, which the arm's backend knows. Once the release
-has gone out, it may have reached some motors and not others, so the arm is taken to be limp in
-your hands, you are told to hold it as though nothing holds it, the record says
-`release interrupted: interrupted during the release`, and a close that nothing has read the
-release back for says so, and to cut its power to be sure. Before it went out, on the read the
-release begins with, nothing was sent, and that is all you are told, with torque as the rest
-move left it: "the arm may be limp" would be said of a release that never happened. Whether the
-arm is holding itself up is the close's line, from a read of its own, and it comes next. On the
-arm the read the Ctrl-C landed on may not have come back by then, and while it is out the
-close's read is refused and its line says Roboglot cannot tell. Captured on `lerobot:mock`
-registered as `arm-01`, with the same pose and the same scripted misses as above, Enter at both
-questions, and the interrupt landing there:
+The record says which of those ended each wait:
+
+- **A Ctrl-C at a question,** the first of the run or a later one, reads
+  `release kept: interrupted while waiting` rather than `nobody pressed Enter`.
+- **A terminal with no keys to read** reads `release kept: no key could be read`.
+
+The questions and what came of them are said to you directly whether or not the log is on. The
+record keeps them as `release` events (`refold`, `folded`, `released`, `kept`, `interrupted`)
+and a `prompt` row each ([concepts/architecture.md](../../concepts/architecture.md)).
+
+**When the release is refused,** what you are told follows what was read:
+
+- **Every motor reading torque on:** the arm is still holding itself up, and you are to keep
+  hold of it and cut its power.
+- **Refused before anything was read:** Roboglot cannot tell whether torque is on, and you are
+  to keep holding the arm and cut its power.
+
+#### A Ctrl-C on the release itself
+
+A Ctrl-C that lands after Enter at the second question is caught too. What you are told turns on
+which side of the send it landed, which the arm's backend knows.
+
+- **Once the release has gone out,** it may have reached some motors and not others. So the arm
+  is taken to be limp in your hands, and **you are told to hold it as though nothing holds it.**
+  The record says `release interrupted: interrupted during the release`. A close that nothing
+  has read the release back for says so, and to cut its power to be sure.
+- **Before it went out,** on the read the release begins with, nothing was sent. That is all you
+  are told, with torque as the rest move left it, because "the arm may be limp" would be said of
+  a release that never happened.
+
+The close's line comes next and says, from a read of its own, whether the arm is holding itself
+up. On the arm the read the Ctrl-C landed on may not have come back by then. While it is out the
+close's read is refused, and its line says Roboglot cannot tell. Either way the close, the
+summary and the rest of the teardown still happen. Captured on `lerobot:mock` registered as
+`arm-01`, with the same pose and the same scripted misses as above, Enter at both questions, and
+the interrupt landing before the send:
 
 ```
 ·  release kept: interrupted before the release was sent
@@ -2843,67 +3074,46 @@ the release was interrupted before anything was sent, so torque is as it was
 ·  note    the arm is not at its rest pose (shoulder_pan is at 0 with a goal of 30; shoulder_pan stopped 30 deg short), so torque was left on and it is holding its pose. Holding heats the servos, and a servo that reaches its cut-off goes slack without announcing it, so do not leave it holding. To put it down, clear whatever is in its way and run roboglot robot release arm-01, which folds it to its rest pose and lets go of it there: support the arm while that connects, because connecting takes torque off every motor for a moment. Or hold it and cut its power
 ```
 
-Either way the close, the summary and the rest of the teardown still happen. When the release is
-refused, what you are told follows what was read: every motor reading torque on says the arm is
-still holding itself up and to cut its power, and a release refused before anything was read
-says Roboglot cannot tell whether torque is on, to keep holding the arm, and to cut its power.
+#### Why a command and a prompt, and not a verb
 
-The questions and what came of them are said to you directly whether or not the log is on, and
-the record keeps them as `release` events (`refold`, `folded`, `released`, `kept`,
-`interrupted`) and a `prompt` row each ([concepts/architecture.md](../../concepts/architecture.md)).
+Every guard on this arm is there because an LLM is three seconds away from it and nobody's hands
+are on it. Releasing torque away from the rest pose is the one thing that drops the arm, so it
+goes through the only door an LLM cannot reach: a question put to a person at a terminal. A
+command a person types puts it, or a run's own teardown, after the folds that would have put the
+arm down first.
 
-**Why a command and a prompt, and not a verb.** Every guard on this arm is there because an LLM
-is three seconds away from it and nobody's hands are on it. Releasing torque away from the rest
-pose is the one thing that drops the arm, so it goes through the only door an LLM cannot reach:
-a question put to a person at a terminal, after the folds that would have put the arm down first,
-by a command a person types or by a run's own teardown. It is not a verb and is in no `allow`
-list, it is not an MCP tool, and `let_go` is still not on the `RobotAdapter` protocol
-([ADR-0039](../../adr/0039-an-arm-placed-by-hand.md),
+It is not a verb and is in no `allow` list, it is not an MCP tool, and `let_go` is still not on
+the `RobotAdapter` protocol ([ADR-0039](../../adr/0039-an-arm-placed-by-hand.md),
 [ADR-0045](../../adr/0045-a-rest-pose-the-calibration-cannot-reach.md),
 [ADR-0058](../../adr/0058-letting-go-of-the-arm-means-putting-it-down-first.md)). The question
-that drops it says "hold it first" before anything happens, which is the whole difference from
+that drops it says "hold it first" before anything happens. That is the whole difference from
 `--by-hand`, where the release comes first and the person's hands second.
-
-> [!WARNING]
-> Of this, the fold before the release and `roboglot robot release` itself have run on an arm: in
-> [E117](../../examples/lerobot/e117/README.md) and [E171](../../examples/lerobot/e171/README.md)
-> the release folded the arm to its rest pose and let go of it there. The questions and a Ctrl-C
-> during a fold have run on one at the end of a run, which shares them, and not in the command. In
-> [E172](../../examples/lerobot/e172/README.md) Enter at the first question folded the arm the rest
-> of the way. In [E173](../../examples/lerobot/e173/README.md) a soft roll held back both folds, the
-> second one stalled against it, and Enter at the second question took torque off. In
-> [E175](../../examples/lerobot/e175/README.md) a Ctrl-C stopped the fold partway and the arm held.
-> Whether a person supporting the arm through the connect can take their hands away before the fold
-> starts, how far it drops when the second question's Enter reaches it away from its fold, and
-> whether one hand is enough to catch it, are for the bench to say.
 
 ### What is driven, and what is not
 
-Only the **five body joints** are ever driven. The gripper is recorded, printed and stored, and
-never commanded, for the same reason `stop` omits it: LeRobot writes only the keys it is given,
-so leaving the gripper out keeps whatever squeeze is already commanded, and a rest move that
-re-sent the gripper would open a hand that is holding something.
+**Record a pose you are willing to have the arm driven toward from wherever a run ends.**
 
-The rest move goes out **clipped** into the travel, like every other goal Roboglot sends. Until
-2026-09-23 it was the one move sent unclipped, on the belief that a servo sent the angle of a
-fold outside its recorded travel would drive the arm back into that fold. The bench showed it
-does not: it clamps the goal to its limit and stops there
-([A pose past the travel](#a-pose-past-the-travel)). The out-of-range refusal that guards
-`move_joints` is still not in the rest move's way, and would have nothing to refuse: the goal is
-the recorded pose already clipped into the travel from the same calibration. Record a pose you
-are willing to have the arm driven toward from wherever a run ends.
-
-The move itself is not paced the way `move_joints` is: it re-sends the goal at 10 Hz and runs
-at the 5 degree step cap, on a budget
-computed from how far the arm has to travel and bounded so a teardown cannot hold a run open
-for minutes. It stalls the same way a `move_joints` does, five ticks of 0.1 s in which nothing
-moved, and on a stall or a spent budget it holds where it is and reports how far short it
-stopped. Either of those is an arm that keeps its torque.
+- **The rest move drives only the five body joints.** The gripper is recorded, printed and
+  stored, and the move never commands it, for the same reason `stop` omits it. LeRobot writes
+  only the keys it is given, so leaving the gripper out keeps whatever squeeze is already
+  commanded. A rest move that re-sent it would open a hand that is holding something.
+- **It goes out clipped** into the travel, like every other goal Roboglot sends. The
+  out-of-range refusal that guards `move_joints` is not in its way, and would have nothing to
+  refuse: the goal is the recorded pose already clipped into the travel from the same
+  calibration. Until 2026-09-23 it was the one move sent unclipped, on the belief that the servo
+  would drive the arm back into a fold outside its recorded travel. The bench showed it does not
+  ([A pose past the travel](#a-pose-past-the-travel)).
+- **It is not paced the way `move_joints` is.** It re-sends the goal at 10 Hz and runs at the 5
+  degree step cap. Its budget is computed from how far the arm has to travel, and bounded so a
+  teardown cannot hold a run open for minutes.
+- **It stalls the same way a `move_joints` does,** five ticks of 0.1 s in which nothing moved.
+  On a stall or a spent budget it holds where it is and reports how far short it stopped. Either
+  of those is an arm that keeps its torque.
 
 ### doctor, and `robot list --probe`
 
-`roboglot doctor` returns a probed arm to its rest pose too, and says so in a `rest pose` row.
-That matters because a `doctor` probe disconnects like anything else, and a disconnect is what
+`roboglot doctor` moves the arm: it returns a probed arm to its rest pose too, and says so in a
+`rest pose` row. A `doctor` probe disconnects like anything else, and a disconnect is what
 dropped torque and put the bench arm on the desk:
 
 ```
@@ -2914,23 +3124,26 @@ dropped torque and put the bench arm on the desk:
 |---|---|
 | `at it already` | the arm was within tolerance when `doctor` looked, and nothing moved |
 | `returned to it` | `doctor` drove it back, and torque dropped at the end |
-| `none recorded (roboglot robot rest-pose <name>)` | nothing to park to. On a real arm the probe keeps its torque on where it stands rather than let it fall, where 0.23 and before let it go limp there, and says so under the table, with the ways to put it down and to give it a pose. The mock goes limp as before |
-| `not reached: ...` | the probe **fails**, the arm kept its torque, and the torque-left-on line comes out as an advisory under the table, naming the way out: clear its way and run `roboglot robot release NAME`, which folds it and lets go at the pose, supporting the arm while that connects, or cut its power |
+| `none recorded (roboglot robot rest-pose <name>)` | nothing to park to. The probe keeps a real arm's torque on where it stands, where 0.23 and before let it go limp. It says so under the table, with the ways to put it down and to give it a pose. The mock goes limp as before |
+| `not reached: ...` | the probe **fails**, and the arm kept its torque. [The torque-left-on line](#the-line-an-arm-left-holding-itself-up-gets) comes out as an advisory under the table. Clear the arm's way and run `roboglot robot release NAME`, supporting the arm while that connects, or cut its power |
 
-A pose past the travel is parked at the edge of it, and the row says `returned to it` or
-`at it already` as it would for any pose, because the arm reached the pose it can be driven to
-and was let go of there. What the fold means comes out as advice under the table, and the
-verdict stays green.
+#### Before `doctor` folds a real arm
 
-Before it folds a real arm, doctor gives the hands that supported it through the connect time
-to come away, as `roboglot robot release` does, terminal or not, `--json` saying it on stderr: it
-says `folding NAME to its rest pose in 3 s: take your hands away from it now. Ctrl-C or q stops
-it before it moves`, waits those seconds, then folds. Ctrl-C or `q` while the arm connects, in
-the wait or during the fold stops it, with the arm held where it is and the row saying so, and
-`q` needs a terminal to be read. Over a real arm with no rest pose recorded it asks one question
-before it lets go of the bus instead, at a terminal and without `--json`. Captured over the
-real backend with a stand-in for the arm's bus, registered as `arm-01` with no pose recorded, at
-a terminal, after the warning:
+**Support the arm while it connects, then take your hands away when it says so.** It says
+`folding NAME to its rest pose in 3 s: take your hands away from it now. Ctrl-C or q stops it
+before it moves`, waits those seconds, then folds. It does that as `roboglot robot release`
+does, terminal or not, and `--json` says it on stderr.
+
+Ctrl-C or `q` while the arm connects, in the wait or during the fold stops it, with the arm held
+where it is and the row saying so. `q` needs a terminal to be read. Neither the wait nor the
+question below is put on the mock.
+
+#### Over an arm with no rest pose `doctor` asks
+
+Over a real arm with no rest pose recorded it asks one question before it lets go of the bus
+instead, at a terminal and without `--json`. **Hold the arm before you press Enter.** Captured
+over the real backend with a stand-in for the arm's bus, registered as `arm-01` with no pose
+recorded, at a terminal, after the warning:
 
 ```
 arm-01 has no rest pose recorded, so torque was kept on rather than let go of where the arm stands.
@@ -2938,13 +3151,16 @@ Pressing Enter now takes torque off where it stands, and the arm will drop: hold
 can be damaged. Leave it, and after 60 s torque stays on
 ```
 
-Hold the arm and press Enter, and it is limp in your hands, which is how to fold it by hand for
-its first `roboglot robot rest-pose`. Anything else, `--json`, or no terminal, and it stays
-powered, with the close's line under the table naming the ways to put it down. Neither is asked
-on the mock.
+Enter leaves it limp in your hands, which is how to fold it by hand for its first
+`roboglot robot rest-pose`. Anything else, `--json`, or no terminal, and it stays powered, with
+the close's line under the table naming the ways to put it down.
 
-A pose past the travel, captured on `lerobot:mock` registered with `shoulder_lift` at -118, against
-the mock's travel of -100 to 100 for that joint
+#### `doctor` and a pose past the travel
+
+The arm is let go of at the edge of its travel, which is the pose it can be driven to. So the
+row says `returned to it` or `at it already` as it would for any pose. The verdict stays green,
+and what the fold means comes out as advice under the table. Captured on `lerobot:mock`
+registered with `shoulder_lift` at -118, against the mock's travel of -100 to 100 for that joint
 (`roboglot doctor --robot arm-01 --address mock://arm`):
 
 ```
@@ -2953,10 +3169,11 @@ the mock's travel of -100 to 100 for that joint
 shoulder_lift is recorded at -118 in the rest pose and this calibration lets its servo be driven to -100 and no further, so it parks there and is let go of there, free to settle the rest of the way on its own. Calibrate again with the arm folded (lerobot-calibrate) and record the pose again (roboglot robot rest-pose arm-01) to make the fold reachable
 ```
 
-`roboglot robot list --probe` does **not** move the arm. It reads, lets go, and where the arm was
-not already at its pose it keeps torque and says so on the same line that says the arm
-answered, as it does for a real arm with no pose recorded, which ends the cell on
-`torque left on: no rest pose recorded`:
+#### What `robot list --probe` says
+
+`roboglot robot list --probe` does **not** move the arm. It reads, then lets go. Where the arm
+was not already at its pose it keeps torque instead, and says so on the same line that says the
+arm answered:
 
 ```
 ┌────────┬──────────────┬────────────────────────────────────────────┐
@@ -2966,14 +3183,15 @@ answered, as it does for a real arm with no pose recorded, which ends the cell o
 └────────┴──────────────┴────────────────────────────────────────────┘
 ```
 
-A real arm that stopped answering before the probe let go of it ends that cell on
-`torque unknown: the arm did not answer the close` instead: Roboglot cannot tell whether it is
-holding itself up, so it kept whatever torque there is. Hold it, and cut its power. One whose
-own last read found torque off on some of its joints, servos that browned out and came back
-limp, ends it on `torque reads OFF: the arm may have dropped`. And one at its rest pose whose
-release at the close raised ends it on `torque unknown: the close's release did not finish`, or
-on `torque off in part: some joints may still hold` where LeRobot named the joints it could not
-confirm.
+A real arm can end that cell on something else:
+
+| How the cell ends | What it means |
+|---|---|
+| `torque left on: no rest pose recorded` | the arm has no pose recorded, so it kept its torque too |
+| `torque unknown: the arm did not answer the close` | the arm stopped answering before the probe let go of it. Roboglot cannot tell whether it is holding itself up, so it kept whatever torque there is. **Hold it, and cut its power** |
+| `torque reads OFF: the arm may have dropped` | its own last read found torque off on some of its joints, servos that browned out and came back limp |
+| `torque unknown: the close's release did not finish` | it is at its rest pose, and its release at the close raised |
+| `torque off in part: some joints may still hold` | the same, where LeRobot named the joints it could not confirm |
 
 ### Only this arm parks
 
