@@ -38,7 +38,7 @@ e-stop, and nothing reports a battery, so no run will ever abort on a flat one. 
 
 ## Talking to it, still on blocks
 
-There is no command that runs one verb. Two ways reach one:
+There is no command that runs one verb. Either:
 
 * **Drive the daemon from an MCP client.** Run
   `roboglot serve-mcp --robot xlerobot:zmq --address tcp://<host>:5555`, then
@@ -70,10 +70,10 @@ There is no command that runs one verb. Two ways reach one:
     `observe`, `go_to`, `search_scan` and `approach_and` are not declared and
     `xlerobot-lookout` refuses before a verb runs. To change that you must edit the config,
     and the shipped one points `right_wrist` and `head` at the same `/dev/video2`.
-12. Enabling a camera makes the whole robot depend on it. See
-    [adapters/xlerobot/README.md](README.md#enabling-a-camera-makes-the-whole-robot-depend-on-it),
-    which is the failure that looks exactly like a dead host. If red and blue come out
-    swapped, add `?swap_colour=0` to the address.
+12. Enabling a camera makes the whole robot depend on it, the failure that looks exactly like
+    a dead host. See
+    [adapters/xlerobot/README.md](README.md#enabling-a-camera-makes-the-whole-robot-depend-on-it).
+    If red and blue come out swapped, add `?swap_colour=0` to the address.
 
 ## What to report
 
@@ -85,10 +85,10 @@ Attach `runs/<timestamp>-<name>/terminal.txt` from whichever `roboglot run` you 
 whole session as plain text, opening with the command that started it and the version that ran
 it, so it is usually the one file that answers what happened.
 
-* **Beside it,** send `transcript.jsonl` when the question is about one record rather than the
+* **Send `transcript.jsonl` beside it** when the question is about one record rather than the
   session.
-* **From an MCP client** the steps have neither, because a session writes nothing run shaped,
-  and there the record is the chat itself.
+* **The steps you drove from an MCP client** have neither, because a session writes nothing
+  run shaped, and there the record is the chat itself.
 
 **Read that first line before you paste it.** The values of `--api-key` and `--token` are
 replaced there, and so is a password or a credential-named query parameter in `--base-url`,

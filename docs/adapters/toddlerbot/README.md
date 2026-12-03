@@ -1,6 +1,6 @@
 # ToddlerBot
 
-A small open source humanoid, about 56 cm and 3 kg, with two arms, two legs, a two joint neck
+A small open source humanoid, about 56 cm and 3.4 kg, with two arms, two legs, a two joint neck
 and thirty Dynamixel servos. It is Roboglot's first full humanoid, and the third body whose
 robot side Roboglot ships, because upstream has no network API of any kind.
 
@@ -16,8 +16,6 @@ robot side Roboglot ships, because upstream has no network API of any kind.
 **What you need.** The extra below, on your laptop. For a real robot, also Roboglot's daemon
 running on it.
 
-**The shortest way to try it** needs no robot:
-
 ```bash
 uv pip install 'roboglot[toddlerbot]'
 
@@ -29,14 +27,12 @@ roboglot run toddlerbot-lookout --robot toddlerbot:bridge \
   --address tcp://toddlerbot.local:9873
 ```
 
-The extra dates from 0.10.0. It installs one package, `roboglot-toddlerbot`, Roboglot's own
-Apache-2.0 adapter, whose only dependency is Roboglot itself. Its client is stdlib, and nothing
-of upstream's is in it, the non-commercial `descriptions/` included. Before 0.10.0 the adapter
-was part of the core wheel, so there was no extra to name.
+The extra dates from 0.10.0. It installs exactly one package, `roboglot-toddlerbot`, Roboglot's
+own Apache-2.0 adapter, whose only dependency is Roboglot itself. Its client is stdlib, and
+nothing of upstream's is in it, the non-commercial `descriptions/` included. Before 0.10.0 the
+adapter was part of the core wheel, so there was no extra to name.
 
 ## Backends
-
-The mock runs offline, and the bridge reaches the real robot.
 
 | `--robot` | What it is | Status |
 |---|---|---|
@@ -45,7 +41,7 @@ The mock runs offline, and the bridge reaches the real robot.
 
 ## Why Roboglot ships a daemon
 
-There are two reasons, and the second is the one that matters.
+Two reasons, and the second is the one that matters:
 
 * **There is nothing to talk to.** No socket, no daemon, no IPC. Upstream is a Python library
   whose control loop opens serial ports in-process. That is the Open Duck Mini situation rather
@@ -133,15 +129,14 @@ grippers included, as its stop always has ([a stop](#a-stop)).
 Nine motions ship as keyframes, and they are the only motion that works with no downloads.
 Roboglot offers five: **hold, kneel, cuddle, push_up, crawl**.
 
-The other four are excluded on judgement rather than capability, and the distinction matters:
-the robot can do all of them.
+The other four are excluded on judgement, which is no claim about what the body can do. Two of
+them, `walk_zmp` and `cartwheel`, could not be replayed from their files in any case.
 
 * **`pull_up_grasp` and `pull_up_pull`** assume the robot is hanging from a bar, so asking for
   one on a robot standing on a table is a fall.
 * **`walk_zmp`** is a gait reference rather than a performance, and locomotion belongs to `move`
-  where the deadman covers it. It cannot be replayed either, for a different reason from
-  `cartwheel`'s. Despite sitting in the same directory with the same extension, it is not a
-  keyframe file at all. It is a gait lookup table used at training time.
+  where the deadman covers it. Despite sitting in the same directory with the same extension, it
+  is not a keyframe file at all. It is a gait lookup table used at training time.
 * **`cartwheel`** is excluded twice over. This body has no fall recovery, and a cartwheel is not
   something to discover an LLM can trigger. It also *cannot* be replayed: its file carries
   `action=None` because it is qpos-interpolated and meant to run as its own RL policy.
@@ -191,7 +186,7 @@ owner. A part nobody owns it never moves. On a fallen robot, rest is holding whe
   own client holds by a look or a grip. That stays held through it (a hand closed on something
   stays closed, and the answer lists it as kept). A look or a grip its client makes during the
   motion stays that client's when the motion ends, as one made outside a motion does.
-* **A motion is refused,** with the reason, while another connection drives one of those parts
+* **A motion is refused,** with the reason, while another connection drives the head or a hand
   or one is still coming to rest. A stop ends that rest at once.
 
 ### A stop
@@ -210,8 +205,8 @@ A stop is honoured from anyone. It stops every part and leaves every part owned 
   second and brings what this session was driving to rest, and the heartbeat fails saying why.
   The next command the daemon accepts, or the stop's own late answer, starts the keepalive
   again.
-* **In every state.** The daemon accepts a stop while it shuts down or after its loop has given
-  up. The robot is already being brought to rest, and the stop's note says so.
+* **The daemon accepts a stop in every state.** While it shuts down or after its loop has given
+  up, the robot is already being brought to rest, and the stop's note says so.
 
 ### Motions that go to the floor
 
@@ -223,8 +218,8 @@ play to their end, and the robot lying face down after one is not read as fallen
 * **A stand from the floor** is done only once the trunk reads upright. One that cannot lift the
   robot by its deadline stops pushing. It holds the robot where it lies, as after a fall, health
   says it did not get up, and another `stand` may try again.
-* **Any other lean is a fall.** A lean any other way, on its side or its back, during the
-  motion, after it or standing back up, is a fall.
+* **A lean any other way,** on its side or its back, during the motion, after it or standing
+  back up, is a fall.
 * **Which motions those are** is a table in the daemon (`FLOOR_MOTIONS`), by what each is named
   for, because the keyframes carry no orientation of the trunk to read it from.
 * **Which way is face down** in the orientation it reads (`FACE_DOWN`, below) is an assumption
@@ -241,9 +236,6 @@ reason as its note. The heartbeat fails on the daemon's health, which says the s
 fault.
 
 ## What this robot cannot do
-
-It cannot `say` anything, usually cannot walk, and cannot get up, read its own IMU, report a
-battery or report a position.
 
 - **`say`.** `Speaker` imports `re`, `subprocess` and `sounddevice`: it plays audio, it does not
   synthesise it. There is no text to speech at this pin, so the `sound` intent is not declared.
@@ -286,8 +278,6 @@ And what it cannot do whatever the task says, which is the half a refusal usuall
 A figure nobody published is listed as not published, and the pilot is told to answer `uncertain` and name it, rather than guess, where a task turns on it. A `.glot` file can correct any of it for the build in front of you ([reference/glot-spec.md](../../reference/glot-spec.md)).
 
 ## VERIFIED (read from upstream source on 2026-09-05, at `84e02d1`)
-
-One row for each thing read in upstream's source.
 
 | Thing | Value | Used for |
 |---|---|---|
@@ -349,8 +339,6 @@ One row for each thing read in upstream's source.
 | Never clipped upstream | `walk_x` | out-of-envelope goes straight to the network, so Roboglot clamps to the envelope before sending, and the daemon holds any client to it again |
 
 ## UNVERIFIED, and what Roboglot does about it
-
-Each row is an assumption nothing read at the pin settled.
 
 | Name | The assumption | What Roboglot does |
 |---|---|---|

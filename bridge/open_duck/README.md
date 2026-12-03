@@ -1,11 +1,12 @@
 # The Roboglot daemons for an Open Duck Mini v2
 
 This directory was the first part of Roboglot written to run on a robot, and `bridge/` holds
-four of them now:
+four more now:
 
 * `bridge/alohamini/` wraps that robot's own host.
 * `bridge/toddlerbot/` runs a humanoid's whole control loop.
 * `bridge/moss/` runs beside a MOSS rover's cockpit.
+* `bridge/jetson/` serves an NVIDIA Jetson's camera and GPU.
 
 This one is not a Python package, it is never imported by Roboglot, and it needs nothing but
 the standard library and numpy, which your duck's Pi already has.
@@ -39,6 +40,35 @@ upstream imports to read a gamepad, then runs upstream's own script. Three thing
 - **Going limp is unreachable.** The only channel from the network to the body is seven
   floats and a few buttons. There is no method to refuse, because there is no method.
 
+## Safety, in the order it matters
+
+- **The deadman is evaluated by the control loop, not by a timer.** If no command arrives
+  for 300 ms the three velocities go to zero, and that check runs inside the call upstream
+  makes every tick. A server thread that is starved, wedged or dead still stops the duck.
+- **The head holds instead of zeroing.** A velocity dropping to zero is what releasing a
+  stick does, and the policy has seen it. A neck snapping to centre is not.
+- **Head control is off unless you ask for it**, and then it is clamped to 80 percent of
+  upstream's own range and rate limited, because upstream warns that head control can break
+  the head. Roboglot never presses upstream's head-control mode button.
+- **`stop` is a zero twist with torque still on.** Stop is not limp.
+- **A fall is terminal, and nothing here detects one.** This robot has no get-up policy, and
+  the bridge reports posture as unknown rather than guessing standing. Watch it yourself.
+- **The only e-stop is the power switch.** Keep a hand near it.
+- **Both daemons bind loopback by default.** The bridge walks a robot and the camera shows
+  your home.
+  * Prefer `ssh -L 9871:127.0.0.1:9871 -L 9872:127.0.0.1:9872 your-pi` over binding either
+    one wide.
+  * Bound wider with no token, each refuses to start unless `--allow-no-token` says that is
+    on purpose (the camera has no token at all).
+  * Neither has TLS, so the bridge's token, every command and every frame cross the network
+    in the clear unless a tunnel carries them.
+- **A shutdown refuses every command until the process ends.** On SIGTERM or Ctrl-C the
+  bridge zeroes the command and holds the loop at zero for `--settle-s`, and nothing a client
+  sends in that time moves the duck. A refused command is answered with `duck.refused`, and
+  `duck.state` (`shutting_down`) and `duck.health` say the bridge is shutting down, so the
+  client's moves fail saying so.
+- **A number in a command that is not finite** refuses the whole command.
+
 ## Getting the files onto the Pi
 
 `bridge/` ships in the sdist and in the repository, never in the wheel, so `uvx roboglot` and
@@ -51,13 +81,13 @@ cd roboglot/bridge/open_duck
 bash install.sh          # read it first: it checks rather than fixes
 ```
 
-`install.sh` does four things:
+`install.sh`:
 
-* **It verifies** the runtime and its virtualenv, that nothing else holds the serial bus, I2C
-  and the BNO055, Wi-Fi power save, and who owns the camera.
-* **It installs both daemons** to `/opt/roboglot`.
-* **It writes a token** to `/etc/roboglot/duck-bridge.token`.
-* **It installs both systemd units** without starting them.
+* **verifies** the runtime and its virtualenv, that nothing else holds the serial bus, I2C
+  and the BNO055, Wi-Fi power save, and who owns the camera
+* **installs both daemons** to `/opt/roboglot`
+* **writes a token** to `/etc/roboglot/duck-bridge.token`
+* **installs both systemd units** without starting them
 
 ## Try the whole thing with no robot
 
@@ -72,8 +102,8 @@ Then from a laptop, against that fake:
 * **`--camera-url` goes on both sides** when you are tunnelling. The bridge advertises a URL
   from its own point of view, and passing one to Roboglot cannot rescue a bridge that was
   started without one, because the manifest is narrowed from what the bridge reports.
-* **Which URLs Roboglot takes.** A camera URL over http or https only, and one the bridge
-  advertises only to the host it connected to.
+* **Roboglot takes a camera URL** over http or https only, and one the bridge advertises only
+  to the host it connected to.
 
 ```bash
 roboglot doctor --robot open_duck:bridge --address tcp://127.0.0.1:9871
@@ -142,36 +172,6 @@ in the file at all, so the camera port cannot move the robot even if you expose 
 **Two processes cannot own one camera**, but upstream's walk loop, the script the bridge
 runs, opens none, so with `expression_features.camera` true in `duck_config.json` this server
 warns and starts anyway. Setting that flag false is still tidier.
-
-## Safety, in the order it matters
-
-- **The deadman is evaluated by the control loop, not by a timer.** If no command arrives
-  for 300 ms the three velocities go to zero, and that check runs inside the call upstream
-  makes every tick. A server thread that is starved, wedged or dead still stops the duck.
-- **The head holds instead of zeroing.** A velocity dropping to zero is what releasing a
-  stick does, and the policy has seen it. A neck snapping to centre is not.
-- **Head control is off unless you ask for it**, and then it is clamped to 80 percent of
-  upstream's own range and rate limited, because upstream warns that head control can break
-  the head. Roboglot never presses upstream's head-control mode button.
-- **`stop` is a zero twist with torque still on.** Stop is not limp.
-- **A fall is terminal, and nothing here detects one.** This robot has no get-up policy, and
-  the bridge has no fall detection either, so it reports posture as unknown rather than
-  guessing standing. Watch it yourself.
-- **The only e-stop is the power switch.** Keep a hand near it.
-- **Both daemons bind loopback by default.** The bridge walks a robot and the camera shows
-  your home.
-  * Prefer `ssh -L 9871:127.0.0.1:9871 -L 9872:127.0.0.1:9872 your-pi` over binding either
-    one wide.
-  * Bound wider with no token, each refuses to start unless `--allow-no-token` says that is
-    on purpose (the camera has no token at all).
-  * Neither has TLS, so the bridge's token, every command and every frame cross the network
-    in the clear unless a tunnel carries them.
-- **A shutdown refuses every command until the process ends.** On SIGTERM or Ctrl-C the
-  bridge zeroes the command and holds the loop at zero for `--settle-s`, and nothing a client
-  sends in that time moves the duck.
-  * A refused command is answered with `duck.refused`, and `duck.state` (`shutting_down`) and
-    `duck.health` say the bridge is shutting down, so the client's moves fail saying so.
-  * A number in a command that is not finite refuses the whole command.
 
 ## What is honestly degraded
 

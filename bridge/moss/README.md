@@ -41,16 +41,15 @@ sed -e "s|MOSS_USER|$USER|g" -e "s|MOSS_DIR|$HOME/moss|g" roboglot-moss-bridge.s
 sudo systemctl daemon-reload && sudo systemctl enable roboglot-moss-bridge && sudo systemctl restart roboglot-moss-bridge
 ```
 
-* **Its interpreter.** The unit runs the bridge with the checkout's own `.venv/bin/python`, the
-  interpreter MOSS's cockpit runs on, because that is where `moss_dimos`, `dimos` and `lcm` are
-  installed. The bridge imports them only where it uses them, so a rover missing one still
-  answers `/hello` and says which.
-* **How it finds the stack.** It reads the stack the way the cockpit does, from dimOS's run
-  registry and the stack's own environment, and it reads the stack's numbers again whenever a
-  new run starts, so it may start at boot before any stack does.
-* **A stack it cannot reach.** A stack whose bus is not LCM, or whose `LCM_DEFAULT_URL` is not
-  the bridge's, refuses the twist and the arm until one it can reach starts, and `/hello` says
-  why.
+* **The unit runs the bridge** with the checkout's own `.venv/bin/python`, the interpreter
+  MOSS's cockpit runs on, because that is where `moss_dimos`, `dimos` and `lcm` are installed.
+  The bridge imports them only where it uses them, so a rover missing one still answers `/hello`
+  and says which.
+* **It reads the stack** the way the cockpit does, from dimOS's run registry and the stack's own
+  environment, and it reads the stack's numbers again whenever a new run starts, so it may start
+  at boot before any stack does.
+* **A stack whose bus is not LCM,** or whose `LCM_DEFAULT_URL` is not the bridge's, refuses the
+  twist and the arm until one it can reach starts, and `/hello` says why.
 
 ### Its flags
 
@@ -130,28 +129,26 @@ ssh -L 8904:127.0.0.1:8904 -L 9876:127.0.0.1:9876 <rover>
 
 ### The twist
 
-* **Which channel.** On `moss-explore` it goes out on `/tele_cmd_vel`, and on `moss-nav` on
-  `/cmd_vel`, which is the cockpit's own rule. It is sent again at the mission's own 10 Hz while
-  it is fresh.
-* **After 0.3 s.** After the firmware's 0.3 s with no new request it sends one zero and then
-  nothing at all, because every message on that channel cancels MOSS's navigation, a zero as
-  much as any.
+* **On `moss-explore`** it goes out on `/tele_cmd_vel`, and on `moss-nav` on `/cmd_vel`, which
+  is the cockpit's own rule. It is sent again at the mission's own 10 Hz while it is fresh.
+* **After the firmware's 0.3 s** with no new request it sends one zero and then nothing at all,
+  because every message on that channel cancels MOSS's navigation, a zero as much as any.
 * **An arc** is kept tight enough that the inner track never reverses, using the stack's own
   track width, because a reversed track is a full power pivot on this base.
 * **A turn on the spot** is sent as the maker's own pulses, 0.1 s on and a rest of zeros. They
   are timed here on the rover by one scheduler that wakes on each pulse's own edges, so a pulse
   is on for exactly its 0.1 s whatever the resend rate.
-* **Refused.** The twist is refused on `moss-litter`, where the mission owns the base, and while
-  an arm cycle runs.
+* **The twist is refused** on `moss-litter`, where the mission owns the base, and while an arm
+  cycle runs.
 
 ### The arm
 
-* **What it runs.** `/arm/cycle` runs `tools/moss_arm_play.py` from the MOSS checkout as a
-  subprocess, exactly as MOSS's own mission does, and reads its progress from the script's own
-  lines and its exit code.
-* **Its environment.** It runs in the moss-arm run's own environment, read from its `/proc`
-  entry, so the script and the drive pose use that run's calibration (`MOSS_ARM_CALIB`). A cycle
-  is refused while that environment cannot be read.
+* **`/arm/cycle`** runs `tools/moss_arm_play.py` from the MOSS checkout as a subprocess, exactly
+  as MOSS's own mission does, and reads its progress from the script's own lines and its exit
+  code.
+* **It runs in the moss-arm run's own environment,** read from its `/proc` entry, so the script
+  and the drive pose use that run's calibration (`MOSS_ARM_CALIB`). A cycle is refused while
+  that environment cannot be read.
 * **The cancel** is three steps in this order: stop the script, call `cancel_trajectory` on the
   arm's coordinator, then read the joints twice to see that they hold. Killing the script alone
   cancels nothing: the whole cycle is one trajectory that the coordinator plays to its end.
@@ -164,23 +161,23 @@ ssh -L 8904:127.0.0.1:8904 -L 9876:127.0.0.1:9876 <rover>
 * **A script that ends any other way** than done or refused, by an exception, an exit of its own
   or a signal, has the trajectory it sent cancelled and the arm read before its job ends.
   Nothing else would watch that trajectory for lag.
-* **Its own session.** The script runs in a session of its own, so a Ctrl-C on the bridge's
-  terminal never reaches it, and the bridge's own shutdown cancels a cycle still running.
+* **The script runs in a session of its own,** so a Ctrl-C on the bridge's terminal never
+  reaches it, and the bridge's own shutdown cancels a cycle still running.
 
 ### The stop
 
-* **On `moss-litter`, the order.** The mission's own `stop` goes first, then at once a zero
-  twist, so the base stops whatever the rest takes. Then the end of the mission's own pick and
-  the arm's cancel, and only then the wait that confirms the mission's stop.
+* **On `moss-litter`** the mission's own `stop` goes first, then at once a zero twist, so the
+  base stops whatever the rest takes. Then the end of the mission's own pick and the arm's
+  cancel, and only then the wait that confirms the mission's stop.
 * **Why that order.** A cycle cancelled under a mission not yet told to stop makes the maker's
   script exit on its lag watch, the mission marks the pick failed, and its next tick sets the
   rover exploring again. A cancel that waited for the confirmation would leave the arm moving
   meanwhile.
 * **Off `moss-litter`** the zero goes first and the arm's cancel after it, so a coordinator that
   hangs never holds back the zero.
-* **Ending the pick.** The mission's stop leaves its own pick running, and a pick still starting
-  sends its one trajectory after any cancel. So the bridge sends the maker's script SIGTERM,
-  then SIGKILL if it outlives its grace, before it cancels.
+* **The mission's stop leaves its own pick running,** and a pick still starting sends its one
+  trajectory after any cancel. So the bridge sends the maker's script SIGTERM, then SIGKILL if
+  it outlives its grace, before it cancels.
   * The script is found among the stack's own descendants in `/proc`, by
     `tools/moss_arm_play.py` or the stack's `MOSS_PICK_CMD`, and is ended with every process
     under it, a shell's child among them. No other process is ever signalled.
@@ -194,11 +191,11 @@ ssh -L 8904:127.0.0.1:8904 -L 9876:127.0.0.1:9876 <rover>
     reading.
   * Two still reads are not a hold on their own, since a trajectory in one of its pauses reads
     still: a last cancel must find nothing executing.
-* **A second cancel.** A cycle cancelled while it was still starting is cancelled once more half
-  a second later, for a trajectory its script sent just before it was ended. On `moss-litter`,
-  once the mission's stop has had its time, the stack's picks are looked for again and ended,
-  for one the mission's last tick started after the first look. The arm is cancelled and read
-  once more, no sooner than half a second after the first cancel.
+* **A cycle cancelled while it was still starting** is cancelled once more half a second later,
+  for a trajectory its script sent just before it was ended. On `moss-litter`, once the
+  mission's stop has had its time, the stack's picks are looked for again and ended, for one the
+  mission's last tick started after the first look. The arm is cancelled and read once more, no
+  sooner than half a second after the first cancel.
 * **Confirming the mission's stop.** It is sent without an answer, as dimOS sends every stop, so
   the bridge confirms it by the mission's RPC falling silent, and only for a mission it heard
   answer before.
@@ -207,26 +204,26 @@ ssh -L 8904:127.0.0.1:8904 -L 9876:127.0.0.1:9876 <rover>
     one a probe.
   * The silence counts only when the arm's coordinator answers in the same breath, since with
     both silent the bus itself may be down.
-* **When it cannot confirm.** A stop it cannot confirm within 4 s of sending it is reported as a
-  failure, and the arm's cancel and the zero have gone out either way.
-* **How long it takes.** With every RPC on the rover answering at its timeout a stop answers
-  within `STOP_WORST_S`. Roboglot waits that long for it and two seconds more, and its stop
-  verb's own timeout covers that wait.
-* **The watch after.** After a stop whose cancel found a trajectory executing, or that ended a
-  cycle of Roboglot's or a pick of the mission's, the bridge watches the joints for
-  `ARM_GUARD_S`, 12 s from the stop's last cancel, the maker's script's startup bound and one
-  RPC's timeout. A pick its looks did not find, or a trajectory sent before the stop, can still
-  land. Joints that move inside the watch are cancelled again, the arm is called held only once
-  it has passed, and meanwhile `/arm` says it watches and `/arm/cycle` is refused.
+* **A stop it cannot confirm within 4 s** of sending it is reported as a failure, and the arm's
+  cancel and the zero have gone out either way.
+* **With every RPC on the rover answering at its timeout** a stop answers within `STOP_WORST_S`.
+  Roboglot waits that long for it and two seconds more, and its stop verb's own timeout covers
+  that wait.
+* **After a stop whose cancel found a trajectory executing,** or that ended a cycle of
+  Roboglot's or a pick of the mission's, the bridge watches the joints for `ARM_GUARD_S`, 12 s
+  from the stop's last cancel, the maker's script's startup bound and one RPC's timeout, since a
+  pick its looks did not find, or a trajectory sent before the stop, can still land. Joints that
+  move inside the watch are cancelled again, the arm is called held only once it has passed, and
+  meanwhile `/arm` says it watches and `/arm/cycle` is refused.
 * **No watch** for a routine stop whose cancel finds nothing executing, a verb's own at its end
   among them.
 
 ### The run
 
-* **Which run.** Roboglot's stop names the base run it connected to, and so does every
-  keepalive. The bridge goes by whether that run is still alive among dimOS's runs, not by which
-  is newest: a second run started beside it by hand changes nothing, and every keepalive answer
-  says `run_alive`.
+* **Roboglot's stop names the base run it connected to,** and so does every keepalive. The
+  bridge goes by whether that run is still alive among dimOS's runs, not by which is newest: a
+  second run started beside it by hand changes nothing, and every keepalive answer says
+  `run_alive`.
 * **When that run has ended,** the owner having restarted the stack, the stop sends the new run
   nothing, no mission stop and no zero, cancels only an arm cycle the stopping session started,
   and says why. A session kept on a run that has gone halts nothing of the new one.
@@ -234,25 +231,24 @@ ssh -L 8904:127.0.0.1:8904 -L 9876:127.0.0.1:9876 <rover>
 
 ### The sessions
 
-* **Keepalives.** Every Roboglot transport draws a session id of its own and posts a keepalive
-  every half second from its loop's own heartbeat, so a dead process, a dead link and a wedged
-  loop all stop them. Each keepalive declares the bridge's own 1 s cap as its period, so the
-  window is 3 s.
-* **Each session's own word.** Each session keeps its own word of what it started and its own
-  end, so a doctor or a second Roboglot never touches a run's session.
-* **When one expires.** Three missed periods after a session's last keepalive the bridge halts
-  what that session started and nothing else, each expired session in a thread of its own so one
-  long halt never delays another. A goal or an exploration it started through the cockpit is
-  ended with `stop_explore_cmd`, `stop_movement` and a zero, and an arm cycle it started is
-  cancelled.
+* **Every Roboglot transport** draws a session id of its own and posts a keepalive every half
+  second from its loop's own heartbeat, so a dead process, a dead link and a wedged loop all
+  stop them. Each keepalive declares the bridge's own 1 s cap as its period, so the window is 3
+  s.
+* **Each session keeps its own word** of what it started and its own end, so a doctor or a
+  second Roboglot never touches a run's session.
+* **Three missed periods** after a session's last keepalive the bridge halts what that session
+  started and nothing else, each expired session in a thread of its own so one long halt never
+  delays another. A goal or an exploration it started through the cockpit is ended with
+  `stop_explore_cmd`, `stop_movement` and a zero, and an arm cycle it started is cancelled.
 * **A session that started nothing** halts nothing, so a goal the owner clicked on the cockpit's
   page is left alone. On `moss-litter` the whole stop above runs only for a session that started
   the mission, and a session that only watched the owner's mission leaves it running.
-* **What a halted session reads.** Every keepalive answer of a session that was halted says what
-  its halt halted, an empty list for none, from the moment the halt starts. `done` is false
-  until it has ended, so a session back while a long halt runs reads it at once. Only a halt
-  that halted something is counted in `/hello`.
-* **Shutdown.** The bridge's own shutdown halts what every live session started.
+* **Every keepalive answer of a session that was halted** says what its halt halted, an empty
+  list for none, from the moment the halt starts, with `done` false until it has ended. So a
+  session back while a long halt runs reads it at once. Only a halt that halted something is
+  counted in `/hello`.
+* **The bridge's own shutdown** halts what every live session started.
 
 ## The cockpit's idle stop
 
@@ -266,8 +262,8 @@ turns its torque off as its run ends.
   idle stop fires. Roboglot's close note says so at the end of every run that moved the arm and
   leaves it out.
 * **`MOSS_IDLE_STOP_S=0`** on the cockpit turns the idle stop off.
-* **When it counts.** The cockpit counts idle time only while the newest dimOS run is `moss-nav`
-  or `moss-explore`, so with moss-arm started after the base stack, as the launcher's first gate
+* **The cockpit counts idle time** only while the newest dimOS run is `moss-nav` or
+  `moss-explore`, so with moss-arm started after the base stack, as the launcher's first gate
   makes it, it counts none at all.
 
 ## Rules this file lives by

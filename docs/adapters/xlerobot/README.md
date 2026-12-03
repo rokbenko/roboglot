@@ -12,13 +12,8 @@ over loopback sockets and against nothing else.
   [`3d14695`](https://github.com/Vector-Wangel/XLeRobot/tree/3d14695e40c9c68229c0aacffca6053c75cd3eb6)
   (`main`, 2026-07-22). The repository has **zero git tags and zero releases**, so a commit
   hash is the only honest pin there is.
-* **Where the names live.** Every name Roboglot spells lives in
+* **Every name Roboglot spells** lives in
   [`adapters/xlerobot/src/roboglot_xlerobot/upstream_api.py`](../../../adapters/xlerobot/src/roboglot_xlerobot/upstream_api.py).
-
-**What you need.** The extra below, on your laptop. For a real cart, also upstream's host
-running on it (see [Before it will answer](#before-it-will-answer)).
-
-**The shortest way to try it** needs no cart:
 
 ```bash
 uv pip install 'roboglot[xlerobot]'     # Roboglot's own adapter package, plus pyzmq
@@ -31,8 +26,6 @@ roboglot run xlerobot-lookout --robot xlerobot:zmq --address tcp://192.168.1.42:
 ```
 
 ## Backends
-
-The mock runs offline, and the zmq backend reaches the real cart.
 
 | `--robot` | What it is | Status |
 |---|---|---|
@@ -59,10 +52,8 @@ Two other routes were considered and rejected:
 
 ## Before it will answer
 
-Three things to know about the host first.
-
-* **It is commented out** of upstream's own package `__init__` and must be uncommented, then
-  started on the machine wired to the two Feetech buses.
+* **The host is commented out** of upstream's own package `__init__` and must be uncommented,
+  then started on the machine wired to the two Feetech buses.
 * **It exits by itself after 3600 seconds.** There is no systemd unit, autostart or supervisor
   anywhere in the repository, so a session longer than an hour needs it restarted. When it
   stops answering, Roboglot's heartbeat says so.
@@ -73,8 +64,6 @@ Three things to know about the host first.
 
 ## The manifest
 
-What Roboglot declares for this robot.
-
 | Field | Value |
 |---|---|
 | `embodiment` / `mobility` | `wheeled` / `wheeled` |
@@ -84,14 +73,14 @@ What Roboglot declares for this robot.
 | `limits` | `max_vx` 0.3, `max_vy` 0.2, `max_wz` 1.5, `joint_norm` 100 |
 | `safety_authority` | `native: none`, `deadman: true`, `heartbeat_hz: 2` |
 
-* **The schema binds.** The robot's own fast tier is 0.3 m/s and 90 deg/s, but Roboglot's
-  schema caps `vy` at 0.2 and `wz` at 1.5 rad/s and `limits` may only narrow. So on two of the
-  three axes the schema binds rather than the robot.
-* **A first run is slower.** `move`'s own default `vx` is Roboglot's shared 0.15 m/s, which
-  sits between upstream's slow tier (0.1 m/s, 30 deg/s) and its medium one. Upstream's teleop
-  opens at slow with `speed_index` at zero. Roboglot does not vary a core verb's defaults per
-  robot, so the verb's description tells the LLM to ask for 0.1 explicitly on a first run. On a
-  12 kg cart that difference is worth knowing about before you find out.
+* **The robot's own fast tier** is 0.3 m/s and 90 deg/s, but Roboglot's schema caps `vy` at 0.2
+  and `wz` at 1.5 rad/s and `limits` may only narrow. So on two of the three axes the schema
+  binds rather than the robot.
+* **`move`'s own default `vx`** is Roboglot's shared 0.15 m/s, which sits between upstream's
+  slow tier (0.1 m/s, 30 deg/s) and its medium one. Upstream's teleop opens at slow with
+  `speed_index` at zero. Roboglot does not vary a core verb's defaults per robot, so the verb's
+  description tells the LLM to ask for 0.1 explicitly on a first run. On a 12 kg cart that
+  difference is worth knowing about before you find out.
 
 ### What stops it, and what does not
 
@@ -155,21 +144,21 @@ is a config default its owner lifts, not a missing capability, and not something
 fix. The commented config has `right_wrist` and `head(RGDB)` both pointing at `/dev/video2`, so
 an owner enabling cameras has to edit it regardless.
 
-* **What the manifest does.** It is built from what the first observation actually carried.
-  With no camera, `observe`, `go_to`, `search_scan` and `approach_and` are not declared, by
+* **So the manifest is built** from what the first observation actually carried. With no
+  camera, `observe`, `go_to`, `search_scan` and `approach_and` are not declared, by
   `REQUIREMENTS` rather than by any branching of Roboglot's own.
-* **Several cameras.** A head camera wins over a wrist one, whose bearing means nothing for
+* **With several cameras** a head camera wins over a wrist one, whose bearing means nothing for
   navigation, and the choice is recorded in `extras.camera_key`.
-* **How much it reads.** Roboglot reads an observation of at most 25,931,776 bytes: the
-  reference build's three cameras, each a 1080p frame at its raw size as base64 writes it,
-  which a JPEG at the host's quality stays under.
+* **Roboglot reads an observation** of at most 25,931,776 bytes: the reference build's three
+  cameras, each a 1080p frame at its raw size as base64 writes it, which a JPEG at the host's
+  quality stays under.
 * **A larger one** is refused before any of it is read, and nothing more is read from the
   observation port after it. The heartbeat says so rather than that the host has stopped
   answering: `The host's observations are refused: it sent one larger than the 25,931,776 bytes
   Roboglot reads, and nothing more is read from its observation port. Make its cameras fewer or
   smaller on the robot, then connect again.`
-* **Parsing.** An observation is parsed in the thread that received it, never on the loop that
-  runs the verbs and the heartbeat.
+* **An observation is parsed** in the thread that received it, never on the loop that runs the
+  verbs and the heartbeat.
 
 ### Enabling a camera makes the whole robot depend on it
 
@@ -208,14 +197,11 @@ swapped frame does not fail loudly. It quietly stops finding the thing you asked
 
 ## What this robot cannot do
 
-It has no `say`, no `gaze`, no battery reading, no pose and no Cartesian reach.
-
 - **`say`.** There is no speaker and no microphone in the bill of materials, and no audio code
   anywhere in the repository. The `sound` intent is not declared, so `say` does not exist here.
-- **`gaze`.** The head is on the wire but its axes are not documented. `head_motor_1` and
-  `head_motor_2` are ids 7 and 8, and which is yaw and which is pitch is stated nowhere.
-  Roboglot therefore never commands the head at all, and `search_scan` turns the whole cart
-  instead.
+- **`gaze`.** The head is on the wire, as `head_motor_1` and `head_motor_2`, ids 7 and 8, but
+  which is yaw and which is pitch is stated nowhere. Roboglot therefore never commands the head
+  at all, and `search_scan` turns the whole cart instead.
 - **A battery reading.** The power station in the bill of materials has no data link, so
   `battery_percent` is permanently `None` and `battery` is not in `sensors`. A
   "battery below N%" abort can never fire on this robot.
@@ -249,8 +235,6 @@ And what it cannot do whatever the task says, which is the half a refusal usuall
 A figure nobody published is listed as not published, and the pilot is told to answer `uncertain` and name it, rather than guess, where a task turns on it. A `.glot` file can correct any of it for the build in front of you ([reference/glot-spec.md](../../reference/glot-spec.md)).
 
 ## VERIFIED (read from upstream source on 2026-09-04, at `3d14695`)
-
-One row for each thing read in upstream's source.
 
 | Thing | Value | Used for |
 |---|---|---|
@@ -287,8 +271,6 @@ One row for each thing read in upstream's source.
 
 ## UNVERIFIED, and what Roboglot does about it
 
-Each row is an assumption nothing read at the pin settled.
-
 | Name | The assumption | What Roboglot does |
 |---|---|---|
 | `CAMERA_KEY_SHAPE` | a camera is any observation key whose value is a string | the seventeen state keys are floats, so a string is the marker; the chosen key is in `extras.camera_key` |
@@ -307,9 +289,9 @@ If you have built an XLeRobot, the useful thing is a first run. Work through
 on blocks until step 9, and the first thing it asks for is `roboglot doctor --address`, which
 connects, rather than `list-verbs`, which does not.
 
-Note that `xlerobot-lookout` needs a camera. It requires `observe`, and a stock cart is blind,
-so on an unmodified cart it refuses before a verb runs. Report `doctor` and a `report_state`
-instead, or enable a camera first.
+`xlerobot-lookout` needs a camera. It requires `observe`, and a stock cart is blind, so on an
+unmodified cart it refuses before a verb runs. Report `doctor` and a `report_state` instead, or
+enable a camera first.
 
 What most needs a real cart: the camera colour order, the base sign convention (`+x` really
 forward?), and whether the head motors are what RoboCrew implies. Open an issue with the

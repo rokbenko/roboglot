@@ -3,8 +3,8 @@
 Nothing in Roboglot has run on a ToddlerBot. This is the order to find out in, written so that
 each step can only fail in a way you can recover from. **Feet off the ground until step 14.**
 
-This robot is not a duck. It weighs about 3 kg, it cannot get up if it falls, and upstream's
-own shutdown path disables torque with no lowering and no ramp. Read
+This robot is not a duck. It weighs 3.4 kg, it cannot get up if it falls, and upstream's own
+shutdown path disables torque with no lowering and no ramp. Read
 [adapters/toddlerbot/README.md](README.md) before you start.
 
 ## What runs where
@@ -30,18 +30,17 @@ own shutdown path disables torque with no lowering and no ramp. Read
 
 ## The daemon, with no robot attached
 
-4. Run `python roboglot_toddlerbot_bridge.py --robot toddlerbot_2xc --fake --once`. It
-   confirms the daemon imports and reports its capabilities. Nothing is energised.
+4. `python roboglot_toddlerbot_bridge.py --robot toddlerbot_2xc --fake --once` confirms the
+   daemon imports and reports its capabilities. Nothing is energised.
 5. Run `python roboglot_toddlerbot_bridge.py --robot toddlerbot_2xc --fake` and, from your
    laptop, `uv run roboglot doctor --robot toddlerbot:bridge --address tcp://<host>:9873`. It
    confirms the socket, the handshake, the token and the version check, still with no robot.
-   * **What `<host>` is.** The daemon binds loopback by default, so `<host>` here and below is
-     `127.0.0.1` through the ssh tunnel SECURITY.md recommends, unless you started it with
-     `--host`.
-   * **Which `--host`.** That is the daemon's own flag, the address it binds, and not
-     Roboglot's `--host`, which names a board's host daemon.
-   * **A token.** A `--host` that is not loopback needs a token (`--token-file`), and the
-     daemon refuses to start on one without, unless you pass `--allow-no-token`.
+   * **The daemon binds loopback by default,** so `<host>` here and below is `127.0.0.1`
+     through the ssh tunnel SECURITY.md recommends, unless you started it with `--host`. That
+     is the daemon's own flag, the address it binds, and not Roboglot's `--host`, which names
+     a board's host daemon.
+   * **A `--host` that is not loopback** needs a token (`--token-file`), and the daemon
+     refuses to start on one without, unless you pass `--allow-no-token`.
 
 ## The daemon, on the robot, not moving
 
@@ -50,10 +49,10 @@ own shutdown path disables torque with no lowering and no ramp. Read
    stands: the deadman watches only what a client is driving, so nothing moves before one. If
    it hangs here, its constructor is busy-waiting on a silent IMU with the motors already
    live. Kill it and check the IMU before anything else.
-7. Run `uv run roboglot doctor --robot toddlerbot:bridge --address tcp://<host>:9873`. It
-   reads the verbs back, this time from the daemon: the ones it lists beyond the static
-   description are what this build has. If `move` is absent, you have no walk checkpoint
-   staged, which is the normal state of a fresh install. Everything else should be there.
+7. Run `uv run roboglot doctor --robot toddlerbot:bridge --address tcp://<host>:9873`. Read
+   the verbs back, this time from the daemon: the ones it lists beyond the static description
+   are what this build has. If `move` is absent, you have no walk checkpoint staged, which is
+   the normal state of a fresh install. Everything else should be there.
 8. Run `uv run roboglot run toddlerbot-lookout --robot toddlerbot:bridge --address
    tcp://<host>:9873`. Nothing in this task's allowlist moves a leg, an arm or the waist. It
    looks around with the head and reports. **This is the first thing to point at a real
@@ -61,7 +60,7 @@ own shutdown path disables torque with no lowering and no ramp. Read
 
 ## Moving, still on the stand
 
-There is no command that runs one verb. Two ways reach one:
+There is no command that runs one verb. Either:
 
 * **Drive the daemon from an MCP client.** Run `roboglot serve-mcp --robot toddlerbot:bridge
   --address tcp://<host>:9873`, then `robot_run_verb`. These steps assume this.
@@ -79,23 +78,21 @@ There is no command that runs one verb. Two ways reach one:
 12. **Send the daemon `SIGTERM`.** It should settle to the safe pose first and only then
     release, refusing every command that moves it while it settles. Upstream's own exit path
     does not do this, which is why the daemon exists.
-    * **If it cannot settle.** If it cannot reach the safe pose within two minutes, or its
-      waist stops short of straight, it does not release. Its last log line ends `the robot is
-      left torqued and holding where it is, and the daemon exits with 3: support it before you
-      power it off`, and the exit code is 3. Do exactly that, and say in an issue what the
-      line before it reported.
+    * **If it cannot reach the safe pose within two minutes,** or its waist stops short of
+      straight, it does not release. Its last log line ends `the robot is left torqued and
+      holding where it is, and the daemon exits with 3: support it before you power it off`.
+      Do exactly that, and say in an issue what the line before it reported.
 13. **Read which way face down is, before `crawl` or `push_up` is ever tried.**
-    * **Tip it.** Start the daemon again, tip the robot nose down on its stand by hand, about
-      30 degrees, short of the 50 that reads as a fall, and hold it there.
-    * **Read it.** From the MCP client, run `robot_run_verb` with `report_state`. Its one-line
-      summary does not show the reading (step 5's fake daemon gives
-      `posture=standing policy=hold`), and `report_state` in `roboglot drive` prints only that
-      line. Open the JSON the tool returns instead, and find `up_in_body` under `data`,
-      `state`, `extras`: the world's up read in the body's frame, x first.
-    * **What it should say.** Step 5's fake daemon has no orientation, so there it reads
-      `"up_in_body": null`. On the robot it is three numbers, about `[-0.5, 0.0, 0.866]` at 30
-      degrees nose down. x must read below zero: that is the sign the daemon's `FACE_DOWN`
-      assumes.
+    * **Start the daemon again,** tip the robot nose down on its stand by hand, about 30
+      degrees, short of the 50 that reads as a fall, and hold it there.
+    * **From the MCP client,** run `robot_run_verb` with `report_state`. Its one-line summary
+      does not show the reading (step 5's fake daemon gives `posture=standing policy=hold`),
+      and `report_state` in `roboglot drive` prints only that line. Open the JSON the tool
+      returns instead, and find `up_in_body` under `data`, `state`, `extras`: the world's up
+      read in the body's frame, x first.
+    * **Step 5's fake daemon has no orientation,** so there it reads `"up_in_body": null`. On
+      the robot it is three numbers, about `[-0.5, 0.0, 0.866]` at 30 degrees nose down. x
+      must read below zero: that is the sign the daemon's `FACE_DOWN` assumes.
     * **If x reads above zero,** the sign is the other way round on your robot. `crawl` and
       `push_up` would be cut halfway and read as a fall, and a fall onto its back during them
       would go unseen. Nothing outside those two motions is affected. Do not perform either,
@@ -114,10 +111,10 @@ Open an issue with `runs/<timestamp>-<name>/terminal.txt` from whichever `robogl
 did. It is the whole session as plain text, opening with the command that started it and the
 version that ran it, so it is usually the one file that answers what happened.
 
-* **Beside it,** send `transcript.jsonl` when the question is about one record rather than the
+* **Send `transcript.jsonl` beside it** when the question is about one record rather than the
   session.
-* **From an MCP client** the steps have neither, because a session writes nothing run shaped,
-  and there the record is the chat itself.
+* **The steps you drove from an MCP client** have neither, because a session writes nothing
+  run shaped, and there the record is the chat itself.
 
 **Read that first line before you paste it.** The values of `--api-key` and `--token` are
 replaced there, and so is a password or a credential-named query parameter in `--base-url`,

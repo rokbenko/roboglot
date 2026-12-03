@@ -14,11 +14,6 @@ against a physical duck by us**.
   [apirrone/Open_Duck_Mini_Runtime](https://github.com/apirrone/Open_Duck_Mini_Runtime) (the
   on-robot code). Read on 2026-09-03 at `3203734` and `b23317a`.
 
-**What you need.** The extra below, on your laptop. For a real duck, also the two daemons on
-its Pi.
-
-**The shortest way to try it** needs no duck:
-
 ```bash
 uv pip install 'roboglot[open_duck]'
 
@@ -28,17 +23,15 @@ roboglot validate tasks/find-and-kick.glot --robot open_duck:mock
 # exit 1: requires kick, but open-duck-01 (open-duck-mini-v2) does not provide it
 ```
 
-The extra dates from 0.10.0. It installs one package, `roboglot-open-duck`, Roboglot's own
-Apache-2.0 adapter, whose only dependency is Roboglot itself. It still pulls nothing from
-upstream, and that is deliberate. The Open Duck Mini Runtime has no licence file, so Roboglot
-never vendors it and never depends on it. The daemon below is copied onto the duck's own Pi
-and lives beside upstream's code there, not in any wheel
+The extra dates from 0.10.0. It installs exactly one package, `roboglot-open-duck`,
+Roboglot's own Apache-2.0 adapter, whose only dependency is Roboglot itself. It still pulls
+nothing from upstream, and that is deliberate. The Open Duck Mini Runtime has no licence
+file, so Roboglot never vendors it and never depends on it. The daemon below is copied onto
+the duck's own Pi and lives beside upstream's code there, not in any wheel
 ([reference/licenses.md](../../reference/licenses.md)). Before 0.10.0 the adapter was part of
 the core wheel, which is why there was no extra to name.
 
 ## Backends
-
-Roboglot runs this duck two ways.
 
 | `--robot` | What it is | Status |
 |---|---|---|
@@ -60,7 +53,8 @@ robot's own `duck_config.json`, and whether the daemon was started with head con
 | `express` | extension | the duck has antennas |
 
 * **Velocities** are clamped to the runtime's own numbers: 0.15 m/s forward, 0.2 m/s
-  sideways, 1.0 rad/s turning. Ask for more and it is silently clamped, and the verb says so.
+  sideways, 1.0 rad/s turning. Ask `move` for more and it is clamped rather than refused, and
+  its answer says so.
 * **`search_scan` turns the whole body** on this robot, because `scan_mode()` picks turning
   for any robot with legs and a twist. That is right for a neck that moves about 23 degrees,
   but it is slower and noisier than a head sweep, and it is the most surprising thing about
@@ -120,27 +114,26 @@ duck up in: [adapters/open_duck/hardware-checklist.md](hardware-checklist.md).
 
 ### The camera is a second process
 
-Frames do not travel over the bridge's socket.
+Frames do not travel over the bridge's socket. Encoding a 512 by 512 JPEG inside a 20 ms
+control tick is not affordable on a Pi Zero 2 W, and picamzero in the walk process would cost
+tens of megabytes on a 512 MB board.
 
-* **Why not.** Encoding a 512 by 512 JPEG inside a 20 ms control tick is not affordable on a
-  Pi Zero 2 W, and picamzero in the walk process would cost tens of megabytes on a 512 MB
-  board.
-* **What it is.** The camera lives in `roboglot_duck_camd.py`, its own process with its own
-  memory limit and an OOM score that makes the kernel take it before it takes the walk loop.
-  It captures on a timer rather than on request, so a slow client cannot stall the capture,
-  and serves the newest frame at `/snapshot.jpg` with a `/healthz` beside it.
-* **How Roboglot fetches it.** Directly, the way `--camera-url` already works for
-  `microduck:jsonrpc`, and it takes a JPEG or a PNG from whatever that URL names. Each frame
-  is fetched whole within one second or not at all, at most 8 MB of it, with no proxy, and a
+* **So the camera lives in `roboglot_duck_camd.py`,** its own process with its own memory
+  limit and an OOM score that makes the kernel take it before it takes the walk loop. It
+  captures on a timer rather than on request, so a slow client cannot stall the capture, and
+  serves the newest frame at `/snapshot.jpg` with a `/healthz` beside it.
+* **Roboglot fetches it directly,** the way `--camera-url` already works for
+  `microduck:jsonrpc`, and takes a JPEG or a PNG from whatever that URL names. Each frame is
+  fetched whole within one second or not at all, at most 8 MB of it, with no proxy, and a
   redirect is followed only to the same scheme, host and port.
-* **What it refuses.** A camera URL is http or https: a `--camera-url` with any other scheme
-  is refused before anything connects, by a sentence that names the two. A URL the bridge
-  names is followed only over HTTP or HTTPS to the host Roboglot connected to (loopback
-  counts when it reached the bridge on loopback, as the tunnel does). Any other is refused at
-  connect, with the reason in the camera's error, and the duck then has no camera unless you
-  name one with `--camera-url`.
-* **It cannot move the robot.** It reads a camera and answers GET. There is no control path
-  in that file at all, so the camera port cannot move the robot even if you expose it.
+* **A camera URL is http or https:** a `--camera-url` with any other scheme is refused before
+  anything connects, by a sentence that names the two. A URL the bridge names is followed
+  only over HTTP or HTTPS to the host Roboglot connected to (loopback counts when it reached
+  the bridge on loopback, as the tunnel does). Any other is refused at connect, with the
+  reason in the camera's error, and the duck then has no camera unless you name one with
+  `--camera-url`.
+* **`camd` reads a camera and answers GET.** There is no control path in that file at all, so
+  the camera port cannot move the robot even if you expose it.
 
 Start it first and point the bridge at it with `--camera-url`.
 
@@ -149,16 +142,16 @@ Start it first and point the bridge at it with `--camera-url`.
   owns the *device*. Without a URL the bridge advertises no camera, and `observe`, `go_to`,
   `search_scan` and `approach_and` do not exist for that duck rather than existing and
   failing.
-* **Who owns the device.** Upstream's walk loop, the script the bridge runs, opens no camera
-  at all, so `camd` and the bridge cannot be fighting over the device, and `camd` only warns
-  when `expression_features.camera` is true. Setting the flag false is still tidier. If you
-  run one of upstream's *own* camera scripts alongside, the two really will contend, which
-  shows up as failing captures and expiring snapshots.
+* **Upstream's walk loop,** the script the bridge runs, opens no camera at all, so `camd` and
+  the bridge cannot be fighting over the device, and `camd` only warns when
+  `expression_features.camera` is true. Setting the flag false is still tidier. If you run
+  one of upstream's *own* camera scripts alongside, the two really will contend, which shows
+  up as failing captures and expiring snapshots.
 
 ### What is honestly degraded on hardware
 
-The manifest is honest about what exists. These are the places where a verb exists and does
-less than its name suggests, and they are worth knowing before you write a task.
+The manifest is honest about what exists. Before you write a task, know where a verb exists
+and does less than its name suggests:
 
 | Thing | What actually happens |
 |---|---|
@@ -207,8 +200,6 @@ A figure nobody published is listed as not published, and the pilot is told to a
 
 ## VERIFIED (read from upstream source on 2026-09-03)
 
-One row for each thing read in upstream's source.
-
 | Thing | Used for |
 |---|---|
 | `apirrone/Open_Duck_Mini_Runtime` | the on-robot code, branch `v2` |
@@ -245,8 +236,6 @@ One row for each thing read in upstream's source.
 | `BEST_WALK_ONNX_2.onnx` | the walk policy, linked and never vendored |
 
 ## UNVERIFIED (an assumption of ours) and what Roboglot does
-
-Each row is an assumption nothing read at the pin settled.
 
 | Thing | What Roboglot does |
 |---|---|

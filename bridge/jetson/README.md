@@ -12,8 +12,8 @@ It gives the Roboglot on your laptop three things from the board:
   line.
 
 The fourth thing, the LLM on the board's GPU, is your own LLM server (Ollama or another), and
-Roboglot reaches it through the same `--host`. The one that does run on a robot's own Jetson,
-`roboglot onboard`, Robot Passport's service, has nothing to do with this daemon
+Roboglot reaches it through the same `--host`. The one command that does run on a robot's own
+Jetson, `roboglot onboard`, Robot Passport's service, has nothing to do with this daemon
 ([docs/guides/jetson.md](../../docs/guides/jetson.md#robot-passport-on-the-board)).
 
 For the whole arrangement, which JetPack you have and which LLM fits which board, see
@@ -93,7 +93,7 @@ curl -s http://127.0.0.1:9874/hello
 curl -s -o frame.jpg http://127.0.0.1:9874/snapshot.jpg
 ```
 
-* **`/hello`** says `"tegra": false` there, honestly.
+* **`/hello`** says `"tegra": false` there.
 * **`/board`** ships whatever the laptop has (a Linux one has `/proc/meminfo` and
   `/proc/swaps`) and null with a reason for the rest.
 * **`--camera fake`** paints an orange ball on a pale floor, which Roboglot's own colour
@@ -190,7 +190,7 @@ Jetson at 127.0.0.1:61332 (the board the daemon runs on) ───────�
               VDD_CPU_GPU_CV 480mW/480mW VDD_SOC 1400mW/1400mW
 ```
 
-* **What that is.** The board's section of `roboglot doctor --host 127.0.0.1:61332`, whole, run
+* **That is the board's section** of `roboglot doctor --host 127.0.0.1:61332`, whole, run
   against Roboglot's test fake of this daemon, `tests/fake_jetson_hostd.py`.
 * **The fake** serves the board files the daemon's own tests build, and an `nvpmodel` answer
   and a `tegrastats` line written to the shape of published ones rather than captured from a
@@ -202,8 +202,8 @@ Jetson at 127.0.0.1:61332 (the board the daemon runs on) ───────�
   * no detector because ultralytics is not installed, and health not ok for that reason
   * the power mode and GPU load unknown because `nvpmodel` and `tegrastats` are not on its PATH
 * **`--json`** carries all of it under `host`, the board's facts under `host.jetson`.
-* **The verdict.** A daemon that does not answer fails the report, and nothing the board
-  reports changes the verdict.
+* **A daemon that does not answer** fails the report, and nothing the board reports changes the
+  verdict.
 
 **`roboglot run --host <board>`** asks `/hello` before anything connects, and refuses the run
 when the daemon does not answer.
@@ -289,13 +289,12 @@ installs three packages along with it that are the wrong builds for a Jetson:
 **`/hello`'s `detect.device` says which torch you got**: `cuda` or `cpu`, from
 `torch.cuda.is_available()` on the board, not from what anyone intended.
 
-* **The model.** The first start with the default `yolov8n.pt` downloads it into the working
-  directory, which the unit sets to `/var/lib/roboglot-jetson-hostd`. On a board with no
-  internet, put the file there first, or pass `--yolo-model` a full path.
-* **When it does not load.** A model that does not load, or whose first prediction fails, is
-  reported in `detect_error`, and the daemon serves everything else. The same goes for a board
-  with no ultralytics at all. Either way `/healthz` is not ok until the detector starts or the
-  daemon runs with `--no-detect`.
+* **The first start** with the default `yolov8n.pt` downloads it into the working directory,
+  which the unit sets to `/var/lib/roboglot-jetson-hostd`. On a board with no internet, put the
+  file there first, or pass `--yolo-model` a full path.
+* **A model that does not load,** one whose first prediction fails, and no ultralytics at all
+  are each reported in `detect_error`, and the daemon serves everything else. `/healthz` is not
+  ok until the detector starts or the daemon runs with `--no-detect`.
 * **ultralytics is AGPL-3.0.** It runs on the board as your own install. This file imports it
   only when it is there, and Roboglot itself imports none of it and ships none of it. Read its
   licence before you build a service on it.
@@ -308,9 +307,9 @@ robot's cameras.
 
 * **Run this one with `--camera none` beside it,** which means changing the unit's
   `--camera csi` before you install it.
-* **Frames.** Roboglot, on the laptop, still gets frames from the robot's daemon and sends them
-  here to be detected, by itself, because a ToddlerBot is a real body. `--detector color` keeps
-  the colour detector on the laptop instead. The board's health still comes from here.
+* **Roboglot, on the laptop,** still gets frames from the robot's daemon and sends them here to
+  be detected, by itself, because a ToddlerBot is a real body, unless you pass
+  `--detector color`. The board's health still comes from here.
 * **What to watch is contention.** An LLM server or a detector saturating this board can starve
   the control loop, and nobody has measured by how much. That is why the unit runs this daemon
   at a lower priority, under a memory ceiling, and first in line for the OOM killer: losing it

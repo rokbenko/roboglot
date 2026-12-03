@@ -9,8 +9,7 @@ ToddlerBot has no network API of any kind. No socket, no daemon, no IPC: it is a
 library whose control loop opens serial ports in-process. Something has to be on the robot,
 so Roboglot ships this, the way it ships one for the Open Duck Mini.
 
-There are three reasons it is a daemon rather than a thin shim, and the second is the important
-one.
+Three reasons it is a daemon rather than a thin shim, and the second is the important one:
 
 * **A verb is episodic and this robot is not.** `RealWorld.step()` is a no-op, so nothing times
   out and nothing re-arms: the last commanded pose is held forever. A humanoid frozen
@@ -25,7 +24,7 @@ one.
   * a C level `atexit` handler that disconnects every client on any normal interpreter exit,
     which disables torque and drops a standing robot
   * no Python signal handler anywhere, so `SIGTERM` does not even reach that handler
-* **It runs in upstream's own environment.** Why is under [Running it](#running-it).
+* **It runs in upstream's own environment,** as [Running it](#running-it) tells.
 
 ## Safety
 
@@ -42,11 +41,11 @@ order. It keeps the feet off the ground until step 14.
 
 ## Running it
 
-It runs **in upstream's own environment**, which is the third of those reasons. Upstream
-hard-pins `numpy==1.26.4`, `jax==0.4.28`, `jaxlib==0.4.28`, `setuptools==75.6.0`,
-`moviepy==1.0.3` and `opencv-python==4.9.0.80`. Those cannot share a process with Roboglot's
-own dependencies, and Roboglot is not going to ask anyone to downgrade numpy to drive a robot.
-This runs over there and speaks a socket, so neither side has to win.
+It runs **in upstream's own environment**, because upstream hard-pins `numpy==1.26.4`,
+`jax==0.4.28`, `jaxlib==0.4.28`, `setuptools==75.6.0`, `moviepy==1.0.3` and
+`opencv-python==4.9.0.80`. Those cannot share a process with Roboglot's own dependencies, and
+Roboglot is not going to ask anyone to downgrade numpy to drive a robot. This runs over there
+and speaks a socket, so neither side has to win.
 
 ```bash
 git clone https://github.com/hshi74/toddlerbot ~/toddlerbot
@@ -79,9 +78,9 @@ it yourself.
 gitignored upstream so a fresh clone has none). Without it every commanded angle is offset by
 however that particular robot was assembled. Run upstream's `calibrate_zero` first.
 
-**A token.** Give the daemon a token and it refuses clients that do not send it. Put it in a
-file and pass `--token-file FILE`, or set `ROBOGLOT_TODDLERBOT_TOKEN`. `--token` works too, and
-warns, because every account on the robot can read a command line:
+**Give the daemon a token** and it refuses clients that do not send it. Put it in a file and
+pass `--token-file FILE`, or set `ROBOGLOT_TODDLERBOT_TOKEN`. `--token` works too, and warns,
+because every account on the robot can read a command line:
 
 ```
 WARNING a token given with --token can be read by every account on this machine (ps, /proc/<pid>/cmdline); prefer --token-file or ROBOGLOT_TODDLERBOT_TOKEN
@@ -94,9 +93,8 @@ WARNING a token given with --token can be read by every account on this machine 
 * It crosses the network in the clear, because there is no TLS: reach the daemon through an ssh
   tunnel rather than over a network you do not trust.
 
-**Where it listens.** The daemon binds `127.0.0.1` unless `--host` says otherwise, and on
-loopback it starts with no token, as it always has. On any other address it will not start
-without one:
+**The daemon binds `127.0.0.1`** unless `--host` says otherwise, and on loopback it starts with
+no token, as it always has. On any other address it will not start without one:
 
 ```
 refusing to listen on 0.0.0.0 with no token: anything that can reach that address could drive this robot. Give it a token with --token-file (or ROBOGLOT_TODDLERBOT_TOKEN), or pass --allow-no-token to serve anyone who can reach it, on purpose.
@@ -108,24 +106,24 @@ loopback checks none (`roboglot doctor` shows the warning).
 
 ### Roboglot's host daemon beside it
 
-Roboglot's host daemon can run beside this one, and `roboglot run` stays on the laptop. Every
-Roboglot command but `roboglot onboard`, Robot Passport's service, stays off this board.
+The two can run side by side, and `roboglot run` stays on the laptop. Every Roboglot command
+but `roboglot onboard`, Robot Passport's service, stays off this board.
 
-* **What it gives the laptop.** `bridge/jetson/roboglot_jetson_hostd.py` runs here, and it
-  gives the laptop the board's health and YOLO on its GPU. `roboglot run --host` reaches it on
-  port 9874 while this daemon keeps 9873 ([`bridge/jetson/`](../jetson/README.md)).
+* **`bridge/jetson/roboglot_jetson_hostd.py` runs here,** and gives the laptop the board's
+  health and YOLO on its GPU. `roboglot run --host` reaches it on port 9874 while this daemon
+  keeps 9873 ([`bridge/jetson/`](../jetson/README.md)).
 * **Start it with `--camera none`,** because this daemon owns the robot's cameras and two
   processes cannot own one camera.
-* **Where it runs.** On the board's system `python3`, outside upstream's conda environment. It
-  needs Python 3.10 or newer (JetPack 6 ships 3.10), and imports nothing from Roboglot.
+* **It runs on the board's system `python3`,** outside upstream's conda environment, needs
+  Python 3.10 or newer (JetPack 6 ships 3.10), and imports nothing from Roboglot.
 * **An LLM server** can sit beside both ([docs/guides/jetson.md](../../docs/guides/jetson.md)).
 * **What to watch is contention.** An LLM server or a detector saturating the board is what can
   starve the loop this file exists to protect, and nobody has measured it.
 
 ## What it does
 
-Ten things upstream has not got, enumerated in this file's own docstring in
-`roboglot_toddlerbot_bridge.py` rather than a second time here. They fall into three groups:
+Ten things upstream has not got, enumerated in the docstring of
+`roboglot_toddlerbot_bridge.py`. They fall into three groups:
 
 * **Nothing exits without settling first.** Signal handlers, excepthooks, and a hard exit that
   needs no GIL around the settle and around a `close()` that holds it.
@@ -143,17 +141,16 @@ humanoid that stops walking mid-stride falls. So on silence this slews to the sa
 **holds**, and it never torque-offs.
 
 `stop` means hold the last verified-good pose, because there is no velocity at this hardware
-boundary at all. It holds the whole body, the head and the grippers included, and its answer
-lists what it stopped.
+boundary at all. It holds the whole body, the head and the grippers included.
 
 ### Who owns what
 
 The robot is three kinds of part: the body (a walk, a stand or a motion), the neck, and each
 gripper.
 
-* **An owner.** A part is owned by the connection whose command it is executing. It is owned by
-  nobody while it holds: after a stop, after its stand or motion has played to its end, or when
-  it has never been commanded. A connection's keepalive keeps alive only the parts it owns.
+* **A part is owned** by the connection whose command it is executing, and by nobody while it
+  holds: after a stop, after its stand or motion has played to its end, or when it has never
+  been commanded. A connection's keepalive keeps alive only the parts it owns.
 * **When an owner goes quiet** for half a second, or disconnects, the parts it owns, and only
   those, are brought to rest by the deadman. The body slews to the safe pose, waist first, and
   the neck and each gripper to their place in it, all at upstream's own 0.3 rad/s. A head or a
@@ -162,10 +159,10 @@ gripper.
   the deadman's rest, a stand and the shutdown alike. Held at the pose measured each tick, a
   joint that sags a little under load had its target moved after it, away from home, and was
   walked off its pose.
-* **No takeover.** A command for one part never takes another over, so a second client's look
-  or grip leaves a first client's walk to that client, and the walk ends when its client does.
-  A command that takes a part another connection was driving tells that connection, as a stop
-  does ([below](#a-stop)).
+* **A command for one part never takes another over,** so a second client's look or grip leaves
+  a first client's walk to that client, and the walk ends when its client does. A command that
+  takes a part another connection was driving tells that connection, as a stop does
+  ([below](#a-stop)).
 * **A daemon nobody has commanded** holds the robot where it stands, and so does one a stop or
   a finished motion left holding. Nobody owns the body then, so the deadman moves nothing.
 
@@ -174,17 +171,16 @@ grippers with the body, except what its own client holds by a look or a grip. Th
 through the motion, which plays on the rest without waiting for it, and the answer lists it as
 `kept`. So a hand closed on something stays closed.
 
-* **Refused.** A motion is refused, with the reason, while another connection is driving one of
-  the parts or the deadman is still bringing one to rest, rather than played round a head it
-  cannot reach.
-* **A rest that cannot close.** A head's or a gripper's rest can stop closing on its place in
-  the safe pose (a place outside the joint's limits). It ends after as many ticks as a keyframe
-  that cannot be reached is given, and says so in the log. Until then a stop ends it.
-* **When a motion ends.** Whatever ends it (its last keyframe, a fall, another command for the
-  body) lets go of every part the motion took, except a head or a hand its client has aimed or
-  gripped since the motion began. That stays the client's, as a look or a grip made outside a
-  motion does, so the client's going brings it to rest. A stop lets go of every part, as
-  always.
+* **It is refused,** with the reason, while another connection is driving the neck or a gripper
+  or the deadman is still bringing one to rest, rather than played round a head it cannot
+  reach.
+* **A head's or a gripper's rest that stops closing** on its place in the safe pose (a place
+  outside the joint's limits) ends after as many ticks as a keyframe that cannot be reached is
+  given, and says so in the log. Until then a stop ends it.
+* **Whatever ends a motion** (its last keyframe, a fall, another command for the body) lets go
+  of every part the motion took, except a head or a hand its client has aimed or gripped since
+  the motion began. That stays the client's, as a look or a grip made outside a motion does, so
+  the client's going brings it to rest. A stop lets go of every part, as always.
 
 ### A stop
 
@@ -212,9 +208,9 @@ they play to their end, and the robot lying face down after one is not read as f
 
 * **After one,** its posture reads `unknown` (it is not standing). A walk or an upright motion
   is refused until it is up, and `stand` brings it back up.
-* **How the daemon knows.** It cannot tell this from the keyframes, which carry motor targets
-  and no orientation of the trunk, so `FLOOR_MOTIONS` is a table of those two, by what each is
-  named for.
+* **The daemon cannot tell this from the keyframes,** which carry motor targets and no
+  orientation of the trunk, so `FLOOR_MOTIONS` is a table of those two, by what each is named
+  for.
 * **Down on purpose is one way only.** A lean past the threshold any other way, more than
   `FLOOR_HEADING_DEG` (45 degrees, half the way to a robot on its side) from face down, is a
   fall. That holds during the motion, while lying after it, and during the stand back up. It
@@ -230,31 +226,32 @@ they play to their end, and the robot lying face down after one is not read as f
 along -x in the body's frame) follows from upstream's orientation being the body's in the world
 and the IMU's axes being the torso's. It has not met a robot.
 
-* **The reading that settles it.** The state reports `up_in_body`, the world's up in the body's
-  frame. Step 13 of the hardware checklist reads it with the robot tipped nose down on its
-  stand: x must be below zero.
+* **The state reports the reading that settles it** as `up_in_body`, the world's up in the
+  body's frame. Step 13 of the hardware checklist reads it with the robot tipped nose down on
+  its stand: x must be below zero.
 * **If the sign is the other way round,** `crawl` and `push_up` are cut halfway and read as a
   fall, a fall onto its back during them goes unseen, and nothing outside the two floor motions
   is affected.
 
 ### Shutdown
 
-Once a shutdown begins, every command that moves the robot is refused with the reason. So a
-connected client cannot keep the settle from the safe pose, and `bot.health` says the daemon is
+Once a shutdown begins, every command that moves the robot is refused with the reason, so a
+connected client cannot keep the settle from the safe pose. `bot.health` says the daemon is
 shutting down.
 
 * **A stop** is accepted, changes nothing, and its answer carries the note
   `the daemon is shutting down and settling the robot to its safe pose`.
-* **Entered once.** From whatever began it, and a second signal does not cut the settle short.
-* **How long the settle goes on.** For as long as it keeps closing on the safe pose, however
-  slowly the loop runs, since its slew is handed out a tick at a time. A tick that fails on the
-  bus moves nothing and is simply waited through. The target is what the last write that landed
-  carried, so a bus that comes back is handed one step, not a jump. A robot already at its safe
-  pose is there whether its writes land or not.
-* **When it ends.** The settle ends once nothing has come nearer for a hundred ticks that
-  landed. While the waist untwists, that is its target or the waist as the daemon reads it.
-  After that, it is the whole pose.
-* **When `close()` follows.** `close()` follows that only where the robot can be put down:
+* **Shutdown is entered once,** from whatever began it, and a second signal does not cut the
+  settle short.
+* **The settle goes on** for as long as it keeps closing on the safe pose, however slowly the
+  loop runs, since its slew is handed out a tick at a time. A tick that fails on the bus moves
+  nothing and is simply waited through. The target is what the last write that landed carried,
+  so a bus that comes back is handed one step, not a jump. A robot already at its safe pose is
+  there whether its writes land or not.
+* **The settle ends** once nothing has come nearer for a hundred ticks that landed. While the
+  waist untwists, that is its target or the waist as the daemon reads it. After that, it is the
+  whole pose.
+* **`close()` follows that** only where the robot can be put down:
   * a joint held off its place by its limits, if every joint is within 0.01 rad of its place or
     of the nearest its limits allow and the waist reads straight
   * or a robot lying on the floor, which rest holds where it lies
@@ -262,7 +259,7 @@ shutting down.
 Two paths do not close, and both leave the robot torqued and holding where it is, since closing
 takes torque off and would drop it:
 
-* **The stall.** A waist that has stopped short of straight, or any joint further than that
+* **The stall.** A waist that has stopped short of straight, or any joint further than 0.01 rad
   from where it can be put down, is not closed.
 * **The cap.** A settle still short of the safe pose after `SETTLE_MAX_S` (120 s, which only a
   loop making under about four ticks a second, or a bus that never answers again, reaches).
@@ -275,9 +272,10 @@ with 3.
   and how many of its ticks failed.
 * **The stall's line** gives how far short, for how many ticks nothing came nearer, and the
   waist's reading if it is still twisted.
-* **A bus that hangs** cannot keep the process alive either. A settle tick that does not come
-  back ends it within thirteen seconds, and so does `close()` five seconds in, with or without
-  a standard error to write its stacks to.
+
+A bus that hangs cannot keep the process alive either. A settle tick that does not come back
+ends it within thirteen seconds, and so does `close()` five seconds in, with or without a
+standard error to write its stacks to.
 
 ### When the loop gives up
 
@@ -306,13 +304,12 @@ SECURITY.md tells people to tunnel that pair, so this robot starts after both.
 The client also sends `bot.keepalive` on its own timer, several times a second, for as long as
 it is connected.
 
-* **What it does.** For the parts that connection owns, it is the only thing that stops the
-  deadman firing part way through a verb. `stand` takes three seconds and the deadman fires
-  after half of one, so without it every long verb would be cancelled underneath itself by the
-  safe-pose slew.
-* **What does not count.** Another connection's keepalive does not, and neither does reading
-  state or a frame, or a method this daemon has never heard of. So a client built against a
-  newer protocol cannot hold the deadman off with calls this one is refusing.
+* **For the parts that connection owns,** that is the only thing that stops the deadman firing
+  part way through a verb. `stand` takes three seconds and the deadman fires after half of one,
+  so without it every long verb would be cancelled underneath itself by the safe-pose slew.
+* **Another connection's keepalive does not count,** and neither does reading state or a frame,
+  or a method this daemon has never heard of. So a client built against a newer protocol cannot
+  hold the deadman off with calls this one is refusing.
 * **After a stop that got no answer, or was refused,** Roboglot's client stops sending it. This
   daemon's deadman then trips within half a second and brings what that client was driving to
   rest, and the client's heartbeat fails saying why. The next command the daemon accepts starts

@@ -7,9 +7,9 @@ duck's feet do not touch the ground until step 10.
 **Before anything else.** This robot has no get-up-after-fall policy, **and nothing detects a
 fall.**
 
-* **Why it is blind.** The bridge does not read the IMU, because that bus has one owner, and
-  it is upstream's own loop. So `posture` reads `unknown` whether the duck is upright or on
-  its side, and no verb refuses because it has gone over.
+* **The bridge does not read the IMU,** because that bus has one owner, and it is upstream's
+  own loop. So `posture` reads `unknown` whether the duck is upright or on its side, and no
+  verb refuses because it has gone over.
 * **You are the fall detector.** Work with the duck on a stand, keep a hand near the power
   switch, and do not skip the stand.
 * **Roboglot says this about itself** rather than leaving you to find out. Every observation
@@ -219,15 +219,15 @@ Open an issue with the Open Duck hardware report template, and attach:
 
 1. `roboglot doctor --robot open_duck:bridge --address ...`, in full. It carries what your
    duck reported at connect, which is how we know what was actually tested.
-2. `python /opt/roboglot/roboglot_duck_bridge.py check`, in full. It carries your capabilities
-   and limits, which is how we know what was actually tested.
+2. `python /opt/roboglot/roboglot_duck_bridge.py check`, in full. It carries your
+   capabilities and limits, for the same reason.
 3. `git rev-parse HEAD` inside your `Open_Duck_Mini_Runtime` checkout, and which walk policy
    you used.
 4. `journalctl -u roboglot-duck-bridge` for the run.
 5. `runs/<timestamp>-<name>/terminal.txt` from the run. It is the whole session as plain text
-   and opens with the command that started it and the version that ran it, so it is usually
-   the one file that answers what happened. Send `transcript.jsonl` beside it when the
-   question is about the records rather than the session, such as every `loop_hz` the run's
+   and opens with the command that started it and the version that ran it. It is usually the
+   one file that answers what happened. Send `transcript.jsonl` beside it when the question
+   is about the records rather than the session, such as every `loop_hz` the run's
    `report_state` reported.
 6. Which step you reached, what the duck physically did, and **whether you tested the
    deadman in step 9**.
