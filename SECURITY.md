@@ -174,6 +174,15 @@ way round.
 named there is sent `OPENAI_API_KEY` in the clear. Reach an LLM server you run with a local preset,
 which sends it no hosted key.
 
+### What Claude's and Gemini's clients send
+
+Each is handed its one credential and its address, and follows no redirect either. Gemini's key,
+and on a 307 or a 308 the task and the camera's frames, went with one to any host.
+
+The lines of `ANTHROPIC_CUSTOM_HEADERS` go as Anthropic's SDK sends them, an `Authorization` line
+in place of the key, to Anthropic's own API and to `ANTHROPIC_BASE_URL`. A run that has them beside
+any other `--base-url` is refused.
+
 ### What a project's `.env` may choose
 
 Where a project's `.env` chose the address a key goes to and the key came from your shell, Roboglot

@@ -95,7 +95,7 @@ Windows, macOS and Linux are all first-class. Tests must never touch the network
 | `bridge/<name>/` | the daemons that run across the network from Roboglot and never import it: on the robot itself (`open_duck`, `alohamini`, `toddlerbot`, `moss`), and on an NVIDIA Jetson that `--host` names (`jetson`), which serves that board's camera, a detector on its GPU and its health |
 | `roboglot/onboard/`, `roboglot/boards/`, `roboglot/radio/` | Robot Passport on a robot's own computer, the one part of Roboglot that runs there: `roboglot onboard`, its robot file, keys, service and wizard, the boards it runs on (a Jetson, and `sim` for a laptop and the tests), and Bluetooth LE with the simulated air two robots on one computer share. The protocol itself is `roboglot/passport/`, which imports nothing else from Roboglot |
 | `roboglot/host.py` | the laptop half of the Jetson daemon's protocol: what `--host` accepts, which board a run uses, and the one client every request to it goes through. The board's camera joins a body in `roboglot/adapters/host_camera.py`, and its detector is `roboglot/perception/host.py` |
-| `tasks/`, `docs/`, `tests/`, `scripts/` | the starter task files, the documentation, the whole suite, `set_version.py`, and `models_docs.py`, which renders the tables in `docs/models/` from the catalogues |
+| `tasks/`, `docs/`, `tests/`, `scripts/` | the starter task files, the documentation, the whole suite, `set_version.py`, and the `*_docs.py` scripts, which render from the code every table and paragraph a page holds between two `generated` markers, the README's among them. Each marker names its script and what to change, `--check` says what a script would write, and a test runs them all. `docs_blocks.py` is the module they share |
 
 A robot's code is imported as `roboglot_<name>`, never as `roboglot.adapters.<name>`. The mock
 transport and the colours a mock paints with live in the core on purpose: the Microduck's mock is
@@ -113,7 +113,9 @@ bracket is a bad anchor, which fails the job as a broken ref, and a line that re
 in its file is a weak one, which the job lists because it cannot follow it once it leaves its
 line. A module names the branch its pin sits on in a `BRANCH` constant, as the Open Duck's and
 `microduck_rl`'s do, and must when that is not the default, or in `BRANCHES`, by `owner/repo`,
-for a second repository; one pinned at a release names it in `TAG`, `RELEASE` or `VERSION`; and
+for a second repository; one pinned at a release names it in `TAG`, `RELEASE` or `VERSION`; one
+whose own repository installs the second at a commit, as MOSS's Software.md installs dimOS, names
+that page in `INSTALLED_BY`, and the job compares the second at the commit the page names; and
 a module `roboglot doctor` does not list in its adapter's `UPSTREAMS` is one the job never reads,
 which `tests/test_upstream_drift.py` holds against the suite's own list. To check one upstream
 by hand, `uv run --no-sync python scripts/upstream_drift.py --only lerobot` reaches the network:
@@ -270,9 +272,9 @@ factory and against the vendor's own public list in the provider, rather than re
 that is a lab, which is every other one, gets no such mark.
 
 Then the models pages, which render every row: run `uv run --no-sync python
-scripts/models_docs.py` and commit what it rewrites under `docs/models/`, or the drift test in
-`tests/test_docs.py` fails. A vendor the script has no name for in `MAKERS` and `COMPANIES` is
-refused there rather than printed unnamed.
+scripts/models_docs.py` and commit what it rewrites under `docs/models/` and in the README, or the
+drift test in `tests/test_docs.py` fails. A vendor the script has no name for in `MAKERS`,
+`COMPANIES` and `PILOTS` is refused there rather than printed unnamed.
 
 Four things the log depends on, none of them optional:
 

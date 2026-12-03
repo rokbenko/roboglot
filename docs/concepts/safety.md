@@ -394,6 +394,12 @@ stopped where it was, and nothing was released: torque is as the fold left it`).
 Only a press does that. A team stopping its members, or a heartbeat that fails, ends a run with
 the fold still to come, and the fold goes ahead.
 
+**A fold told to stop ends at its next call to the arm, and is waited for until it has.** The
+wait is 2 s. If the fold is still going it is told again and has 2 s more. Presses made
+meanwhile, a Ctrl-C held down among them, never shorten that wait, so a fold that takes a moment
+to end is said to have stopped. One still going when the wait is over gets the line that begins
+`the fold was told to stop, twice, and did not end`.
+
 ### The two questions after a missed fold
 
 Where the rest move misses, the arm is left holding itself up where it stopped. A run with you
@@ -464,8 +470,9 @@ at once, [as above](#a-second-press).
 ### A press after the close
 
 Once a run has closed, a press changes nothing to the end of the process, so the verdict prints
-however many come. It is still somebody saying stop. So a success comes out as exit 130, and
-`roboglot run a && roboglot run b` does not go on to move an arm.
+however many come, and whether or not it was a press that stopped the run. It is still somebody
+saying stop. So a success comes out as exit 130, and `roboglot run a && roboglot run b` does not
+go on to move an arm.
 
 What it can still end is a process still there 5 s after its close, which is stuck on something:
 that press ends it, and says so.
@@ -578,7 +585,8 @@ answers `false` is not.
 <summary>The SDKs retry nothing of their own, and what they did until 0.24</summary>
 
 Roboglot builds every anthropic and openai client with `max_retries=0`, and google-genai retries
-nothing by default.
+nothing by default. A call has timed out after ten minutes without a word from the API,
+whichever vendor it went to.
 
 Until 0.24 the first two made two tries of their own inside the call, about half a second and a
 second apart unless the API asked for longer. Both honoured that, openai up to 120 seconds and
@@ -884,7 +892,8 @@ The transport such a verb is handed lets through two things:
   (`DRY_RUN_READS` in `roboglot/safety.py`)
 * **plain data,** a camera's error or its names: a number, a string, a boolean, bytes, None, an
   enum member, and a tuple, a list, a set, a dict or a dataclass of nothing else. One that can
-  change is handed over as a copy.
+  change is handed over as a copy. The class of an enum member or a dataclass counts with it,
+  and may hold functions and plain data and nothing more.
 
 Anything else is refused on its way there:
 

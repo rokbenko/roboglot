@@ -71,6 +71,7 @@ WHOLE_FILES: dict[str, str] = {
     r"tests/test_(decisions_api.*|doctor|decision_llms|catalogue)\.py": "a vendor's",
     r"tests/test_(cli|command|docs|live_decision|pypi_readme)\.py": "a vendor's, or pinned words",
     r"tests/fake_(openai_.*|openrouter|decisions_api|systemone|laya)\.py": "stands in for one",
+    r"tests/fake_(anthropic|gemini)_api\.py": "stands in for one",
 }
 
 ANYWHERE: dict[str, str] = {

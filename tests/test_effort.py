@@ -38,8 +38,10 @@ def _claude(monkeypatch: pytest.MonkeyPatch) -> None:
 
     module = types.ModuleType("anthropic")
     module.AsyncAnthropic = FakeAnthropic  # type: ignore[attr-defined]
+    module.DefaultAsyncHttpxClient = FakeAnthropic  # type: ignore[attr-defined]
     monkeypatch.setitem(sys.modules, "anthropic", module)
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-not-a-real-key")
+    monkeypatch.setenv("ANTHROPIC_AUTH_TOKEN", "")  # beside a key, a developer's own is refused
 
 
 def test_the_flag_reaches_claude_beats_the_variable_and_says_whose_word_it_was(
