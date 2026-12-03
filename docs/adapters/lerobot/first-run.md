@@ -403,8 +403,9 @@ It asks up to three things, in this order:
    file came from another arm, that is the other arm's travel, and Roboglot then reads this arm
    as calibrated.
 2. **To move the arm to the middle of its range of motion** and press Enter.
-3. **To `Move all joints except 'wrist_roll' sequentially through their entire ranges of
-   motion`.** This is where each joint goes all the way into the fold.
+3. **To move the joints it lists, one after the other,
+   `sequentially through their entire ranges of motion`.** The list is every joint but
+   `wrist_roll`. This is where each one goes all the way into the fold.
 
 The travel it records is written into each servo as its limits, and the servo is never driven
 past them afterwards. A shoulder that never went all the way back during calibration leaves its
@@ -673,8 +674,11 @@ its power
 
 **Neither question is put** on a dry run, in an MCP session or in a team, nor over an arm that
 stopped answering or one still in your hands from a
-[hand-placed start](#or-start-from-a-pose-you-set-by-hand). If you missed them, or the arm was
-left up by any of those, clear its way and [release it](#put-the-arm-down-with-robot-release).
+[hand-placed start](#or-start-from-a-pose-you-set-by-hand). Nor over one whose torque reads off
+on some joints after the fold: those may already have dropped, so the run names them and says
+to hold the arm, put it down and cut its power before it is powered again. If you missed them,
+or the arm was left up by any of those, clear its way and
+[release it](#put-the-arm-down-with-robot-release).
 
 Here are both questions, with Enter at each:
 
@@ -1420,6 +1424,9 @@ rather than dropping.
 while the arm is on its way to the pose, the close is skipped and the arm holds where it
 stopped. That is the safe direction and it is still a surprise, so do not press twice out of
 habit ([concepts/safety.md](../../concepts/safety.md)).
+
+**A run that ended by itself folds too,** and nobody has pressed anything yet. Your first
+Ctrl-C or `q` during that fold stops it and holds the arm where it is, with nothing released.
 
 LeRobot may still disconnect the arm as the process lets go of it. That disconnect keeps
 torque, because Roboglot builds the arm asking it to. In 0.14 and before it was built asking

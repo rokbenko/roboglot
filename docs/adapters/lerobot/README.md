@@ -425,10 +425,10 @@ The six commands of step 9, with a hand on the switch. Each one is the proof the
    [E166](../../examples/lerobot/run-sheet.md#e166-the-power-switch-first). Everything after
    this leans on it. Before you press Enter, put foam under the forearm and one hand under it in
    the air, never between two links. The raise is small on purpose, and you cut the supply as
-   soon as the shoulder starts to lift.
+   soon as the forearm starts to lift.
 
-   The arm should go limp and fall into your hand, and the run should end in an error within
-   about a second, its close saying the arm did not answer.
+   The arm should go limp and fall into your hand. The run should end within about two seconds,
+   aborted or in an error, its close saying the arm did not answer.
 
    ```bash
    roboglot run docs/examples/lerobot/e166/raise-for-the-switch.glot --robot arm-01 --camera-url "opencv://1?name=front" --llm openai:gpt-6-sol --max-steps 6 --no-memory --run-name cut
@@ -2111,9 +2111,9 @@ not answer a question Roboglot has to ask. The reasoning is in
   (`up.POSITION_LIMITS_CLAMP_GOALS`), so the arm would quietly stop short of a goal let through.
   Roboglot computes each joint's travel from the calibration file and refuses instead.
 - **`wrist_roll` is the exception, and it is upstream's.** Its calibration deliberately does not
-  sweep that joint, printing *move all joints except 'wrist_roll'* and recording a full encoder
-  turn for it instead (`up.WRIST_ROLL_IS_A_FULL_TURN`). So its travel comes out as -180..180,
-  and a refusal that cannot be narrower than the whole turn cannot catch anything.
+  sweep that joint: it leaves it out of the joints it tells you to move, and records a full
+  encoder turn for it instead (`up.WRIST_ROLL_IS_A_FULL_TURN`). So its travel comes out as
+  -180..180, and a refusal that cannot be narrower than the whole turn cannot catch anything.
 - **One action moves a joint at most one step.** `max_relative_target` is unset upstream.
   Roboglot sets it to 5 degrees, re-sent at 10 Hz, so 50 degrees a second at most. That is a
   ceiling and not a pace: `move_joints` walks its goal across the `duration_s` it is given, and
@@ -2348,6 +2348,7 @@ Or hold the arm and cut its power.
 |---|---|
 | A question says the arm did not reach its rest pose, and Enter tries the fold once more | clear its way, keep your hands out of its path, then press Enter |
 | A question says **the arm will drop** | **hold it before you press Enter.** Enter takes torque off where the arm stands. Anything but Enter drops nothing |
+| The fold missed, and torque reads off on some joints | hold the arm, put it down, and cut its power before it is powered again. Part of it may already have dropped |
 | The arm has no rest pose recorded | run `roboglot robot release NAME`, which asks whether to drop it before it connects. Hold the arm, then press Enter |
 | The recorded pose is itself wrong | run `roboglot robot rest-pose NAME --clear`, then do as for an arm with no rest pose |
 | Roboglot cannot tell whether the arm is holding itself up, or could not confirm its torque | hold it as though it may move or drop, and cut its power |
@@ -3000,7 +3001,13 @@ exists:
 ### The torque rule
 
 Torque is released **only** where the arm is known to be at the pose you recorded, or as near it
-as its calibration lets the servos go.
+as its calibration lets the servos go. Two things are outside the rule:
+
+- **A person asks for torque off** ([below](#when-a-person-asks-for-torque-off)).
+- **Roboglot refuses an arm it has just connected to,** one that is not calibrated for example,
+  and lets go of it where it stands ([When torque comes off](#when-torque-comes-off)).
+
+How the rule is judged:
 
 - **A joint is at its recorded angle** when it reads within **5 degrees** of it, the same
   tolerance a `move_joints` goal is judged by. Every joint of the pose has to be reported and
@@ -3068,11 +3075,11 @@ moved it:
 
 #### When a person asks for torque off
 
-Everything above is Roboglot's own initiative, and beyond that close at the rest pose it
-de-energises nothing. No verb disables torque, no LLM can reach it, and `stop` is a hold rather
-than a release. **The exceptions are a person asking for it, out loud.** `let_go()` is the
-single call in the project that takes torque off a robot. It has two doors, both opened by a
-person at a terminal and neither by anything else:
+Everything above is Roboglot's own initiative, and beyond that close at the rest pose and a
+connect it refuses it de-energises nothing. No verb disables torque, no LLM can reach it, and
+`stop` is a hold rather than a release. **The exceptions are a person asking for it, out loud.**
+`let_go()` is the single call in the project that takes torque off a robot it stays connected
+to. It has two doors, both opened by a person at a terminal and neither by anything else:
 
 1. **At the recorded rest pose and nowhere else.** [`--by-hand`](#placing-it-by-hand) opens it
    to hand you the arm to place. [`roboglot robot release`](#releasing-it) opens it once it has
@@ -3291,6 +3298,7 @@ said 0, and the command exits 0 only then. Everything else exits 1 and says whic
 | `torque was taken off and could not be read back: ...` | Roboglot could not confirm the release and reads that silence as one. So **hold the arm as though nothing holds it, and cut its power to be sure** ([what may still hold](#after-could-not-be-read-back)) |
 | `nothing was released: ...` | the arm did not answer before the release, so nothing was sent. Whether it is holding itself up is not something Roboglot could read, so hold it |
 | `torque stays on and nothing was released: ...` | no Enter at a question about a fold that missed: the arm holds itself up where the fold stopped. Clear its way and run the command again, or hold it and cut its power |
+| `the arm did not reach its rest pose (...), and its last read finds torque off on <joints>: ...` | a brown-out, or a supply cut and back, left those servos answering with their torque off. They may already have dropped, and a fold cannot move them, so nothing is asked. Hold the arm, put it down, and cut its power before it is powered again |
 | `the fold was stopped where it was, and nothing was released: ...` | Ctrl-C or `q` during a fold |
 | `the fold was told to stop, twice, and did not end, so Roboglot cannot tell whether the arm is still moving: ...` | Ctrl-C or `q` during a fold that did not end. Roboglot cancelled it a second time and waited, 2 s each time however many presses came. A fold whose cancel was lost on its way can do that. Nothing was released, and **it may still be moving: keep your hands out of its path until it is still, then hold it and cut its power** |
 | `lerobot:real at COM5: ...` and `keep hold of the arm` | the connect failed, and a connect that fails part way can leave some motors limp ([When it will not work](#when-it-will-not-work)) |
@@ -3390,6 +3398,9 @@ The questions are never put:
 - **over an arm that stopped answering.** A rest move that failed because the arm went quiet is
   what cutting the servo supply looks like. Nothing read says that arm is holding itself up, and
   the release would refuse at its first read anyway
+- **over an arm whose torque reads off** on some joints after the fold that missed. A fold
+  cannot move them, and they may already have dropped. The run names them instead, and says to
+  hold the arm, put it down and cut its power before it is powered again
 - **after a rest move that left a call which never came back,** a goal write or the hold a
   stalled move ends with, since the bus stays wedged behind it for as long as the call is out
 
@@ -3648,7 +3659,7 @@ before you look for the cause.** The message says which of these it is:
 | `lerobot real: the arm is not calibrated; run LeRobot's calibration first` | LeRobot read the motors back and they do not match a calibration. Roboglot has taken torque off every motor where the arm stood, so nothing holds it up | **hold the arm, and put it down.** Where the message says some joints may still hold, or that it cannot tell, cut its power too. Then run `lerobot-calibrate` under the id Roboglot will use, and see [the id section](#the-name-you-give-the-arm-is-its-calibration-id) |
 | `lerobot real: the arm reports no calibration file, so nothing knows how far each joint travels` | there is no file for this id. Roboglot has let go of the arm here too | **hold the arm, and put it down,** as in the row above. Then the same fix, and check the path `doctor` prints |
 | `lerobot real: connect failed once the arm was energised: ... Nothing has read where the arm is, so Roboglot kept whatever torque connecting switched on rather than let it go where it stands: hold the arm, and cut its power.` | LeRobot's connect switched torque on, and then something that is not one of the refusals above failed. No read has said where the arm stands, so the port is closed with every motor still holding | **hold the arm, and cut its power.** `roboglot robot release` connects the same way, so it fails in the same place |
-| `lerobot real: only so101_follower is wired` / `this robot has no motors bus` | the config is not an SO-101 follower. The first comes before anything is opened. The second comes after the connect, and lets go of the arm as the two calibration rows do | at the second, **hold the arm, and put it down.** Roboglot drives this one body; an SO-100 shares the calibration directory but is not wired here |
+| `lerobot real: only so101_follower and so100_follower are wired` / `this robot has no motors bus` | the arm is registered as a type Roboglot does not build. The first comes before anything is opened. The second comes after the connect, and lets go of the arm as the two calibration rows do | at the second, **hold the arm, and put it down.** Roboglot builds these two ([Which arms](#which-arms)) |
 | `lerobot real: --camera-url 'opencv://7' did not open: ...` | the index is wrong, or the camera will not open under this backend | try the index `lerobot-find-cameras opencv` printed, add `?backend=msmf` on Windows, or drop a `width`/`height`/`fps` you pinned. The arm was not touched |
 | `lerobot real: --camera-url '...': fps='abc' is not a whole number` | a query key or value Roboglot does not accept | the message lists every key; this is refused before LeRobot is imported |
 | `lerobot real: --camera-url 'opencv://2': it has no ?name= and 2 cameras were given` | several cameras, and one of them is unnamed | add `?name=` to every url. The message shows the shape, `opencv://1?name=top --camera-url opencv://2?name=side`, and says what the name is for |
@@ -4312,5 +4323,5 @@ step 10.
 you brought a webcam.
 
 What most needs a real arm is that checklist's *What to report*, and the four unmeasured things
-above are the top of it. One afternoon on one arm is a sample of one, so what differs on yours
-is the part worth writing down. Open an issue with the transcript.
+above are the top of it. One arm is a sample of one, so what differs on yours is the part worth
+writing down. Open an issue with the transcript.
