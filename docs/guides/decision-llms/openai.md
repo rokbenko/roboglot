@@ -2,17 +2,41 @@
 
 OpenAI's Decisions API, hosted: gpt-6-luna over POST /v1/decisions. It is made by OpenAI
 ([platform.openai.com](https://platform.openai.com/)), in public beta since 2026-10-06, and the
-only interface is an API, so what Roboglot installs is not the LLM but its client: the `openai`
-SDK the pilots already use, `roboglot[openai]`, which the lock carries at **3.22.1** over a floor of
-1.66. OpenAI's Decisions guide, its API reference and openai-python were read on 2026-10-08,
-against the LLM id `gpt-6-luna`, and openai-python's 1.66.0 and 3.22.1 on 2026-10-09. It is the
-one row on the table whose wire format is not System One's, so it is the one with a client that
-translates, [`decisions_api.py`](../../../roboglot/agent/decision/decisions_api.py), which turns
-Roboglot's questions into OpenAI's shape on the way out and the answers back into Roboglot's. Every
-name Roboglot spells for it otherwise lives in its row in
-[`catalogue.py`](../../../roboglot/agent/decision/catalogue.py).
+only interface is an API. So what Roboglot installs is not the LLM but its client, the `openai` SDK
+the pilots already use. It is the one row on the table whose wire format is not System One's, so
+its client, [`decisions_api.py`](../../../roboglot/agent/decision/decisions_api.py), translates:
+Roboglot's questions into OpenAI's shape on the way out, and the answers back into Roboglot's.
 
 **Nothing here has ever answered a real robot.**
+
+## What it is
+
+An LLM OpenAI host that answers typed questions about a piece of text with probabilities rather
+than prose: the same kind of thing as every other row on the table, in a different shape on the
+wire.
+
+* **The request** carries the state and every question at once. A yes or no question is a
+  `predicate`, and a choice lists its options as values.
+* **The answers** come back as a list in which each one names the question it answers. So the four
+  questions Roboglot asks every decision LLM go out translated, and the answers come back
+  translated into the shape the stepper reads, by name and never by position.
+* **Images.** It takes images as well as text. Roboglot sends it the same JSON state every other
+  row is sent, and a picture only on a run that asks for one with `--decision-frames`
+  ([Showing it the camera](#showing-it-the-camera---decision-frames)).
+
+## What you need
+
+* **A key.** `OPENAI_API_KEY`, the same key the `openai` pilot reads. It goes to OpenAI's own API
+  alone ([below](#what-to-know-before-you-point-a-robot-at-it)).
+* **The extra.** `roboglot[openai]`, the pilot's own, which the lock carries at **3.22.1** over a
+  floor of 1.66.
+* **What was read.** OpenAI's Decisions guide, its API reference and openai-python on 2026-10-08,
+  against the LLM id `gpt-6-luna`, and openai-python's 1.66.0 and 3.22.1 on 2026-10-09.
+
+## The shortest way to try it
+
+Install the extra, set the key, and run the grip check on the mock arm in shadow mode, with a fake
+as the pilot.
 
 ```bash
 uv pip install "roboglot[openai]"    # not run here: the pilot's own extra, in roboglot[all] too
@@ -21,6 +45,9 @@ roboglot run arm-grip-check --robot lerobot:mock --llm fake --decision-llm opena
 ```
 
 ## The row
+
+Every name Roboglot spells for it lives in its row in
+[`catalogue.py`](../../../roboglot/agent/decision/catalogue.py).
 
 | Field | Value |
 |---|---|
@@ -42,32 +69,24 @@ variable, the install line, the extra and the rate back off this page and compar
 row, so a cell that drifts fails the suite. `--decision-llm openai:<id>` names another LLM id for
 one run, and `--decision-url` another address, under the rules below.
 
-## What it is
-
-An LLM OpenAI host that answers typed questions about a piece of text with probabilities rather
-than prose: the same kind of thing as every other row on the table, in a different shape on the
-wire. A request carries the state and every question at once; a yes or no question is a
-`predicate`, a choice lists its options as values, and the answers come back as a list in which
-each one names the question it answers. So the four questions Roboglot asks every decision LLM go out
-translated, and the answers come back translated into the shape the stepper reads, by name and
-never by position. It takes images as well as text, and Roboglot sends it the same JSON state every
-other row is sent, and a picture only on a run that asks for one with `--decision-frames`
-([Showing it the camera](#showing-it-the-camera---decision-frames)).
+## What it costs
 
 OpenAI charge **$0.10 per million input tokens, and nothing for output, cache reads or cache
 writes**, which is the only figure of theirs used here. For speed they publish a ratio and no
 latency: *"about 10x faster than the Responses API"*, which nothing here repeats as a Roboglot
-measurement.
+measurement. A run at a `--decision-url` that is not OpenAI's own is costed at the self-hosted $0
+instead (see the warning below).
 
 ## What to know before you point a robot at it
 
-- **Shadow first, here more than anywhere.** OpenAI do not define `confidence`. Their guide says
-  a choice comes back with *"a probability distribution and a separate `confidence` field"* and
-  stops there, their own examples put it below the top probability (0.93 against 0.95), and they
-  claim no calibration: the advice is to set thresholds from labelled examples of your own. Roboglot
-  carries their `confidence` as the confidence, field to field, the way it carries Jev's, and the
-  four floors it is compared against were shaped around Jev. This row inherits all four
-  unmeasured.
+- **Shadow first, here more than anywhere.** OpenAI do not define `confidence`.
+  * Their guide says a choice comes back with *"a probability distribution and a separate
+    `confidence` field"* and stops there.
+  * Their own examples put it below the top probability (0.93 against 0.95), and they claim no
+    calibration: the advice is to set thresholds from labelled examples of your own.
+  * Roboglot carries their `confidence` as the confidence, field to field, the way it carries
+    Jev's, and the four floors it is compared against were shaped around Jev. This row inherits all
+    four unmeasured.
 - **The address is the host alone.** Roboglot adds `/v1/decisions` itself, so a `--decision-url`
   with a path, a query or a fragment stops the run before anything connects, on any machine, with
   or without the extra and the key:
@@ -82,42 +101,46 @@ measurement.
   hosts OpenAI's [data controls page](https://developers.openai.com/api/docs/guides/your-data)
   lists for this endpoint, `us.api.openai.com`, `eu.api.openai.com`, `au.api.openai.com`,
   `ca.api.openai.com`, `jp.api.openai.com`, `in.api.openai.com`, `sg.api.openai.com`,
-  `kr.api.openai.com`, `gb.api.openai.com` and `ae.api.openai.com`, over https. The address's
-  authority has to be one of those hosts and nothing more, or the host and `:443`, so a user, a
-  port of somebody's own or a host that only looks like one of them is somebody else's. Every
-  other `--decision-url` is a server of your own that answers the same format, and is sent the
-  word `local`, as every server you run is. `ROBOGLOT_DECISION_URL` is never read for this row,
-  because it is a row that sends a key.
-- **What the SDK reads for itself goes where it goes for the pilot.** Handed no address it would
-  follow `OPENAI_BASE_URL`, which Roboglot's own local presets read as the address of an LLM server
-  on your own machine, so it is always handed one. It adds the lines of `OPENAI_CUSTOM_HEADERS` to
-  every request, which is where somebody who reaches OpenAI through a gateway keeps that gateway's
-  headers, and it sends `OPENAI_ORG_ID` and `OPENAI_PROJECT_ID` as `OpenAI-Organization` and
-  `OpenAI-Project`. Those three follow one rule for every client Roboglot builds on the SDK, the
-  pilot's among them ([SECURITY.md](../../../SECURITY.md)). At OpenAI's own API the client is built
-  as the SDK builds one by itself, so all three go exactly as the SDK sends them, a gateway's
-  `Authorization` line among them, which the locked release sends in place of the key. At any other
-  `--decision-url` none of them goes, and an authorization line of the variable, in whatever
-  spelling, carries the word instead. That rests on the eleven releases of the SDK read from the
-  extra's floor, 1.66.0, to the locked 3.22.1, and the built client is read back for the rest: one
-  that would still send a line of the variable, or an account header, to a server of your own stops
-  the run and is named.
+  `kr.api.openai.com`, `gb.api.openai.com` and `ae.api.openai.com`, over https.
+  * The address's authority has to be one of those hosts and nothing more, or the host and `:443`,
+    so a user, a port of somebody's own or a host that only looks like one of them is somebody
+    else's.
+  * Every other `--decision-url` is a server of your own that answers the same format, and is sent
+    the word `local`, as every server you run is.
+  * `ROBOGLOT_DECISION_URL` is never read for this row, because it is a row that sends a key.
+- **What the SDK reads for itself goes where it goes for the pilot.**
+  * Handed no address it would follow `OPENAI_BASE_URL`, which Roboglot's own local presets read as
+    the address of an LLM server on your own machine, so it is always handed one.
+  * It adds the lines of `OPENAI_CUSTOM_HEADERS` to every request, which is where somebody who
+    reaches OpenAI through a gateway keeps that gateway's headers, and it sends `OPENAI_ORG_ID` and
+    `OPENAI_PROJECT_ID` as `OpenAI-Organization` and `OpenAI-Project`. Those three follow one rule
+    for every client Roboglot builds on the SDK, the pilot's among them
+    ([SECURITY.md](../../../SECURITY.md)).
+  * At OpenAI's own API the client is built as the SDK builds one by itself, so all three go
+    exactly as the SDK sends them, a gateway's `Authorization` line among them, which the locked
+    release sends in place of the key.
+  * At any other `--decision-url` none of them goes, and an authorization line of the variable, in
+    whatever spelling, carries the word instead.
+  * That rests on the eleven releases of the SDK read from the extra's floor, 1.66.0, to the locked
+    3.22.1, and the built client is read back for the rest: one that would still send a line of the
+    variable, or an account header, to a server of your own stops the run and is named.
 - **It follows no redirect.** Followed, one would carry the account headers, and on a 307 or a 308
   the whole request with the robot's state in it, to wherever it pointed. A redirect is a turn the
   record calls an error.
-- **One second and no retries.** The SDK's own defaults are ten minutes and two retries, and its
-  first retry sleeps three eighths to a half of a second before it starts. The client is built with
-  no retries and a clock of its own at twice the stepper's, so the stepper's one-second bound is the
-  clock that ends a turn, a turn that runs out of it is recorded as the stepper's
-  `TimeoutError: no answer within 1.0 s` rather than, as it once was at random, as the SDK's own
-  timeout, and a 429 or a 5xx is a turn the record calls an error. Before a client's first request
-  the SDK also asks which platform it is on, which on a cold Windows machine is a WMI query or a
-  subprocess, so Roboglot has that asked while the client is built, before the robot connects, and no
-  turn waits for it.
+- **One second and no retries.**
+  * The SDK's own defaults are ten minutes and two retries, and its first retry sleeps three
+    eighths to a half of a second before it starts.
+  * The client is built with no retries and a clock of its own at twice the stepper's, so the
+    stepper's one-second bound is the clock that ends a turn. A turn that runs out of it is
+    recorded as the stepper's `TimeoutError: no answer within 1.0 s` rather than, as it once was at
+    random, as the SDK's own timeout, and a 429 or a 5xx is a turn the record calls an error.
+  * Before a client's first request the SDK also asks which platform it is on, which on a cold
+    Windows machine is a WMI query or a subprocess. So Roboglot has that asked while the client is
+    built, before the robot connects, and no turn waits for it.
 - **A question it declines ends the turn on a gate of its own.** The API may refuse any one
-  question rather than answer it, and the stepper reads that before any answer: the turn goes to
-  the pilot LLM on the gate `refused`, whichever of the four was declined, `feasible` included, with
-  the names on the turn's record and the run's summary counting such turns as `refusals`. A
+  question rather than answer it, and the stepper reads that before any answer. The turn goes to
+  the pilot LLM on the gate `refused`, whichever of the four was declined, `feasible` included,
+  with the names on the turn's record and the run's summary counting such turns as `refusals`. A
   refusal is never read as an answer that went missing or as a low probability.
 
 > [!WARNING]
@@ -135,11 +158,12 @@ describe, with each turn the stepper asks about. It is off unless a run says so.
 
 - **What goes.** The picture that turn's observation read, as one JPEG: a copy in RGB, shrunk until
   its longest side is at most 512 pixels and never enlarged, at quality 85, to be looked at in
-  detail `low`. It goes beside the state and never inside it, as an `input_image` part after the
-  state's `input_text`, and the state is the same text it is on any other turn with one more field,
-  `picture`, a sentence saying an image went beside it. A JPEG over 256 kB is not sent, and at that
-  size and quality none comes near it: random noise filling a 512 by 512 frame came to under
-  200 kB.
+  detail `low`.
+  * It goes beside the state and never inside it, as an `input_image` part after the state's
+    `input_text`. The state is the same text it is on any other turn with one more field,
+    `picture`, a sentence saying an image went beside it.
+  * A JPEG over 256 kB is not sent, and at that size and quality none comes near it: random noise
+    filling a 512 by 512 frame came to under 200 kB.
 - **Where it may go.** To OpenAI's own hosts alone, the same eleven the key goes to, decided by the
   same rule. A run that asks for frames with no decision LLM named, with any row but this one, or
   with a `--decision-url` that is not one of those hosts, a server of your own on this machine
@@ -151,18 +175,21 @@ describe, with each turn the stepper asks about. It is off unless a run says so.
   not one of its hosts: drop --decision-frames to send openai the state there without it
   ```
 
-- **What the record keeps.** Before each request that carries a frame is sent, the JPEG is written
-  beside the step's own PNG as `frames/NNNN-decision.jpg`, under the same number, and the turn's
-  `decision` record names it in a `frame` block: `camera`, `media_type`, `width`, `height`,
-  `bytes`, `detail`, `sha256` and `path`, and `kept`, which is false where the disk refused the
-  copy and the frame went all the same. Never its bytes. The record names a frame whatever became of
-  the request, a 429, a timeout and an interrupt included, and a `decision_frame` line written and
-  flushed before the request is handed over names it even when the process dies while the request is
-  out. A frame handed over is counted as sent, though a connection refused or timed out first never
-  carried it. A turn asked without one says why, as `frame_skipped`, and is asked on its text alone.
-  `run_start.decision_llm.frames` says whether the run was set to show frames, the summary's
-  `decision` block counts them as `frames_sent`, and `roboglot log` says `1 frame` on each turn that
-  sent one.
+- **What the record keeps.**
+  * Before each request that carries a frame is sent, the JPEG is written beside the step's own PNG
+    as `frames/NNNN-decision.jpg`, under the same number. The turn's `decision` record names it in
+    a `frame` block: `camera`, `media_type`, `width`, `height`, `bytes`, `detail`, `sha256` and
+    `path`, and `kept`, which is false where the disk refused the copy and the frame went all the
+    same. Never its bytes.
+  * The record names a frame whatever became of the request, a 429, a timeout and an interrupt
+    included. A `decision_frame` line written and flushed before the request is handed over names
+    it even when the process dies while the request is out.
+  * A frame handed over is counted as sent, though a connection refused or timed out first never
+    carried it. A turn asked without one says why, as `frame_skipped`, and is asked on its text
+    alone.
+  * `run_start.decision_llm.frames` says whether the run was set to show frames, the summary's
+    `decision` block counts them as `frames_sent`, and `roboglot log` says `1 frame` on each turn
+    that sent one.
 - **It is not `--vision`.** That flag says what the pilot is shown, and neither flag changes what
   the other does.
 - **It is not a mode.** Whether a frame may go is decided apart from what the stepper's answer may
@@ -189,6 +216,10 @@ describe, with each turn the stepper asks about. It is off unless a run says so.
   to this endpoint are scanned for child sexual abuse material when they are sent, and that one the
   classifier flags is kept for manual review even under zero data retention. A camera in a home
   sees people, so that is worth knowing before a run in one asks for frames.
+
+## How it was checked
+
+What was read, what is assumed, and where the page stands.
 
 ## VERIFIED (read from OpenAI's Decisions guide, its API reference and openai-python on 2026-10-08, from openai-python 1.66.0 and 3.22.1 on 2026-10-09, and from OpenAI's data controls page and the openai-python releases between 1.66.0 and 3.22.1 that uv had cached on 2026-10-10)
 
@@ -232,24 +263,28 @@ describe, with each turn the stepper asks about. It is off unless a run says so.
 
 ## Status
 
-It has never answered a real robot, and this page says so until somebody reports that it has. In
-the suite the client is exercised against a fake of the SDK
-([`tests/fake_decisions_api.py`](../../../tests/fake_decisions_api.py)) rather than against OpenAI,
-and wherever the SDK is installed the real one drives a real `roboglot run` against a stand-in for the
-API on 127.0.0.1 ([`tests/fake_openai_decisions.py`](../../../tests/fake_openai_decisions.py),
-[`tests/test_decisions_api_wire.py`](../../../tests/test_decisions_api_wire.py)), which shows the
-headers the SDK actually sends where the key is meant to go and where it is not. Both prove Roboglot's
-half of the conversation and not OpenAI's. The stand-in's tests have run against three releases of
-the SDK, 3.22.1, which the lock carries, 3.1.0 and 1.66.0, the extra's floor, and against no other,
-but for the ones that send a camera frame, which the stand-in checks against the reference's shape
-for an image and keeps, and which have run against 3.22.1 alone.
-No request from Roboglot has reached OpenAI: the tests that would,
-[`tests/test_live_decision.py`](../../../tests/test_live_decision.py), wait for a key, and any test
-without the `live_decision` or `live_llm` marker that sends a request through the SDK to a host
-under openai.com is stopped before it is sent, and fails. Without the extra, `roboglot doctor` prints
-this row as `missing (roboglot[openai])`, `OPENAI_API_KEY unset`, `gpt-6-luna` and
-`https://api.openai.com`, and a run that names it says so once before it connects and carries on
-without the stepper:
+It has never answered a real robot, and this page says so until somebody reports that it has.
+
+* **A fake of the SDK.** In the suite the client is exercised against a fake of the SDK
+  ([`tests/fake_decisions_api.py`](../../../tests/fake_decisions_api.py)) rather than against
+  OpenAI.
+* **A stand-in for the API.** Wherever the SDK is installed, the real one drives a real
+  `roboglot run` against a stand-in for the API on 127.0.0.1
+  ([`tests/fake_openai_decisions.py`](../../../tests/fake_openai_decisions.py),
+  [`tests/test_decisions_api_wire.py`](../../../tests/test_decisions_api_wire.py)). It shows the
+  headers the SDK actually sends where the key is meant to go and where it is not. Both prove
+  Roboglot's half of the conversation and not OpenAI's.
+* **Which releases.** The stand-in's tests have run against three releases of the SDK, 3.22.1,
+  which the lock carries, 3.1.0 and 1.66.0, the extra's floor, and against no other. The ones that
+  send a camera frame are the exception: the stand-in checks them against the reference's shape for
+  an image and keeps them, and they have run against 3.22.1 alone.
+* **No request has reached OpenAI.** The tests that would,
+  [`tests/test_live_decision.py`](../../../tests/test_live_decision.py), wait for a key. Any test
+  without the `live_decision` or `live_llm` marker that sends a request through the SDK to a host
+  under openai.com is stopped before it is sent, and fails.
+* **Without the extra,** `roboglot doctor` prints this row as `missing (roboglot[openai])`,
+  `OPENAI_API_KEY unset`, `gpt-6-luna` and `https://api.openai.com`, and a run that names it says
+  so once before it connects and carries on without the stepper:
 
 ```
 $ roboglot run arm-grip-check --robot lerobot:mock --llm fake --decision-llm openai --decision-mode shadow --no-memory
@@ -260,11 +295,15 @@ $ roboglot run arm-grip-check --robot lerobot:mock --llm fake --decision-llm ope
 
 ## How to help
 
-Run it in shadow mode on your own bench and report what came back. The commands and the rows to
-read are in [Measuring it yourself](README.md#measuring-it-yourself), and what is worth an issue
-is the agreement rate, the real latency against a robot's state, a refusal and the state that drew
-it, whether `confidence` sits below the top probability the way OpenAI's examples have it, and,
-with `--decision-frames`, what a frame adds to a turn's latency and to the tokens it bills. Say
-which host you reached, `api` or a regional one, because the rate and the latency can both differ
-between them. A floor moves on calibration rather than opinion, confidence bucketed against
-agreement per verb class, as [How a turn is decided](README.md#how-a-turn-is-decided) sets out.
+Run it in shadow mode on your own bench and report what came back.
+
+* **The commands and the rows to read** are in
+  [Measuring it yourself](README.md#measuring-it-yourself).
+* **What is worth an issue** is the agreement rate, the real latency against a robot's state, a
+  refusal and the state that drew it, whether `confidence` sits below the top probability the way
+  OpenAI's examples have it, and, with `--decision-frames`, what a frame adds to a turn's latency
+  and to the tokens it bills.
+* **Say which host you reached,** `api` or a regional one, because the rate and the latency can
+  both differ between them.
+* **A floor moves on calibration rather than opinion**, confidence bucketed against agreement per
+  verb class, as [How a turn is decided](README.md#how-a-turn-is-decided) sets out.

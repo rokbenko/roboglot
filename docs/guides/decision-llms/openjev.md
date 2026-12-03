@@ -3,14 +3,36 @@
 OpenJev, self-hosted: DiffusionGemma behind vLLM, or MLX on Apple silicon. It is
 [razorback16/openjev](https://github.com/razorback16/openjev), Apache-2.0, read on 2026-11-14 at
 its `Release 0.7.0` commit (`b4b284ac`, 2026-10-12: its README, `docker/Dockerfile`,
-`openjev/{config,api,engine,chat,__main__}.py`, `tests/test_api.py`) and pinned to the docker
-image `razorback16/openjev:0.7.0`, the newest tag of that image, pushed minutes after that commit.
-GitHub carries no tag for it, and the 0.7.1 and 0.7.2 that `main` has released since are images of
-other backends. Never `:latest`, which Docker Hub still points at 0.2.0. A decision LLM has no
-`upstream_api.py`, so every name Roboglot spells lives in
-[`catalogue.py`](../../../roboglot/agent/decision/catalogue.py).
+`openjev/{config,api,engine,chat,__main__}.py`, `tests/test_api.py`).
 
 **Nothing here has ever answered a real robot.**
+
+## What it is
+
+DiffusionGemma 26B-A4B, a discrete-diffusion LLM rather than an autoregressive one.
+
+* **Size.** 26 billion parameters with about 4 billion active, read as a diffusion canvas. Each
+  read is a single forward pass, which is where the speed comes from.
+* **Two backends.** vLLM serves `nvidia/diffusiongemma-26B-A4B-it-NVFP4` on NVIDIA. MLX serves
+  `mlx-community/diffusiongemma-26B-A4B-it-4bit` on Apple silicon.
+* **Licence.** Apache-2.0, and so are the weights (NVIDIA / Google).
+
+## What you need
+
+* **On NVIDIA,** a GPU with 24 GB or more (its README's own runs are on an RTX PRO 6000
+  Blackwell) plus about 18 GB of weights into `~/.cache/huggingface` on first start.
+* **On Apple silicon,** about 16 GB free. MLX reads one request at a time, "for local use, not
+  for serving".
+* **Python 3.10 or later,** and on Roboglot's side `roboglot[decision]`.
+* **The pin.** The row is pinned to the docker image `razorback16/openjev:0.7.0`, the newest tag
+  of that image, pushed minutes after that commit. GitHub carries no tag for it, and the 0.7.1
+  and 0.7.2 that `main` has released since are images of other backends. Never `:latest`, which
+  Docker Hub still points at 0.2.0.
+
+## The shortest way to try it
+
+Start the server with docker, or from a checkout on Apple silicon, then run the grip check on the
+mock arm in shadow mode.
 
 ```bash
 docker run -d --gpus all --ipc=host -p 127.0.0.1:8080:8080 -v ~/.cache/huggingface:/root/.cache/huggingface razorback16/openjev:0.7.0   # not run here: the vLLM path, 24 GB of VRAM and an 18 GB download
@@ -21,6 +43,9 @@ roboglot run arm-grip-check --robot lerobot:mock --decision-llm openjev --decisi
 
 ## The row
 
+A decision LLM has no `upstream_api.py`, so every name Roboglot spells lives in
+[`catalogue.py`](../../../roboglot/agent/decision/catalogue.py).
+
 | Field | Value |
 |---|---|
 | `name` | `openjev` |
@@ -30,40 +55,35 @@ roboglot run arm-grip-check --robot lerobot:mock --decision-llm openjev --decisi
 | `url` | `http://127.0.0.1:8080` |
 | `key_env` | `none`, a server that wants no key: the client sends the literal `local` instead, the word `NO_KEY` holds in `base.py`, so a hosted key sitting in the same `.env` is never posted to a port on your own machine |
 | `llm_id` | `openjev-latest` |
-| `price` | `none`, which is not free and not unknown: it is a server you run, and `factory.resolve_decision_price` turns it into the self-hosted rate Roboglot already prices a local LLM at |
+| `price` | `none`, which is not free and not unknown (see [What it costs](#what-it-costs)) |
 | `extra` | `decision`, installed as `roboglot[decision]` |
 | `sdk` | `typesafe_sdk`, the import that says whether that extra is here |
 
-That is `PRESETS["openjev"]` in [`catalogue.py`](../../../roboglot/agent/decision/catalogue.py); a
-test checks that this page carries the row's url, LLM id, install line and extra, so a row that
-changes without its page fails the suite; `--decision-url` overrides the address and
+That is `PRESETS["openjev"]` in [`catalogue.py`](../../../roboglot/agent/decision/catalogue.py).
+A test checks that this page carries the row's url, LLM id, install line and extra, so a row that
+changes without its page fails the suite. `--decision-url` overrides the address and
 `--decision-llm openjev:openjev-0.1` the LLM id.
 
-## What it is
+## What it costs
 
-DiffusionGemma 26B-A4B, 26 billion parameters with about 4 billion active, read as a diffusion
-canvas: a discrete-diffusion LLM rather than an autoregressive one, each read a single forward
-pass, which is where the speed comes from. vLLM serves `nvidia/diffusiongemma-26B-A4B-it-NVFP4`
-on NVIDIA; MLX serves `mlx-community/diffusiongemma-26B-A4B-it-4bit` on Apple silicon. The NVIDIA
-path wants a GPU with 24 GB or more (its README's own runs are on an RTX PRO 6000 Blackwell) plus
-about 18 GB of weights into `~/.cache/huggingface` on first start; MLX wants about 16 GB free and
-reads one request at a time, "for local use, not for serving". Its own benchmark, run on 0.6.0
-with three questions a request and no prefill reused, puts a 49-token state at a p50 of 30 ms one
-at a time and a 2,047-token one at 83 ms, and 64 at a time at a p95 of 669 ms and 5.4 s, the second
-far past Roboglot's one-second budget. Apache-2.0, and so are the weights (NVIDIA / Google); it wants
-Python 3.10 or later.
+* **Money.** The row has no price, which is not free and not unknown: it is a server you run, and
+  `factory.resolve_decision_price` turns it into the self-hosted rate Roboglot already prices a
+  local LLM at.
+* **Time.** Its own benchmark, run on 0.6.0 with three questions a request and no prefill reused,
+  puts a 49-token state at a p50 of 30 ms one at a time and a 2,047-token one at 83 ms. At 64 at
+  a time the p95 is 669 ms and 5.4 s, the second far past Roboglot's one-second budget.
 
 ## What to know before you point a robot at it
 
-- **Its accepted LLM ids are a closed set** -- `openjev-latest`, `openjev-0.1`, `jev-latest`,
+- **Its accepted LLM ids are a closed set**: `openjev-latest`, `openjev-0.1`, `jev-latest` and
   `jev-preview`. Anything else, a pinned `jev-1.14.0` included, is an HTTP 400 `Unknown model`,
   as its own README warns of `jev-1.13.0`, unless `OPENJEV_MODEL_ROUTES` sends that name to
   another container. That is why every row carries its own LLM id: a shared default would have
   been wrong here on every single request, and invisible until a server was listening to say so.
-- **This server computes confidence by its own formula**, `1 - H(p)/ln K`, while Roboglot's floors
-  -- brake 0.50, read 0.60, motion 0.85, confirm 0.90 -- are two numbers TypeSafe publish with
-  two of Roboglot's own between them, all four shaped around Jev and never measured against this
-  one. See [How a turn is decided](README.md#how-a-turn-is-decided).
+- **This server computes confidence by its own formula**, `1 - H(p)/ln K`. Roboglot's floors are
+  brake 0.50, read 0.60, motion 0.85 and confirm 0.90: two numbers TypeSafe publish with two of
+  Roboglot's own between them, all four shaped around Jev and never measured against this one.
+  See [How a turn is decided](README.md#how-a-turn-is-decided).
 - **An uncertain answer is read again, unbilled.** Its README: "If a slot is uncertain (entropy >
   0.1), OpenJev reads three more times with fresh noise and averages the four results", and
   "These extra reads add no tokens to `usage`", so `usage` counts one read whatever the server
@@ -78,6 +98,10 @@ Python 3.10 or later.
 > `127.0.0.1:8080:8080`. Move either off it and you have put an unauthenticated inference server on
 > a network: there is no key unless `OPENJEV_API_KEY` is set, and Roboglot sends this row the literal
 > `local`, so an OpenJev started with `OPENJEV_API_KEY` refuses Roboglot.
+
+## How it was checked
+
+What was read, what is assumed, and where the page stands.
 
 ## VERIFIED (read from its README and source on 2026-11-14, at its `Release 0.7.0` commit, `b4b284ac`)
 
@@ -97,7 +121,7 @@ Python 3.10 or later.
 | Name | The assumption | What Roboglot does |
 |---|---|---|
 | `WIRE_COMPATIBLE` | that its `/v1/systemone` response keeps the shape `typesafe_sdk` parses | the SDK requires the `model` and `usage` keys present, `model` a string and the usage counts allowed to be null; Roboglot's own reader takes an answer as an object or as a plain mapping, and one it cannot read costs the turn as `gate: unreadable` or `gate: error` and hands it to the pilot LLM rather than raising |
-| `CONFIDENCE_MEANS_THE_SAME` | that its confidence is comparable to the one Roboglot's floors were set against. It is not: the floors (brake 0.50, read 0.60, motion 0.85, confirm 0.90) are two numbers TypeSafe publish with two of Roboglot's own set between them, all four Jev-shaped and none of them measured here, and this server computes confidence as `1 - H(p)/ln K` | nothing automatic. `--decision-mode shadow` records what it would have chosen without letting it act, which is how the floors get re-tuned |
+| `CONFIDENCE_MEANS_THE_SAME` | that its confidence is comparable to the one Roboglot's floors were set against. It is not: this server computes confidence as `1 - H(p)/ln K`, and the floors (brake 0.50, read 0.60, motion 0.85, confirm 0.90) are Jev-shaped and unmeasured here | nothing automatic. `--decision-mode shadow` records what it would have chosen without letting it act, which is how the floors get re-tuned |
 | `LATENCY_UNDER_ONE_SECOND` | that it answers inside the turn budget. Its own table says yes for a 49-token state at every concurrency it measured and for a 2,047-token one only one at a time, and nobody has measured it against a robot | `TIMEOUT_S` is 1.0 s, enforced with `asyncio.timeout` around `decide()` in `stepper.py` so it holds whatever the backend is; a turn that runs out escalates to the pilot LLM and the record says how long it waited |
 | `USAGE_REPORTED` | whether its token counts mean anything, given that it bills one read where it may have run four | where a count is missing or not a measurement, Roboglot estimates the request at four characters to the token and marks the turn `usage_estimated`, and a self-hosted row is costed at $0 either way |
 | `PYTHON_FLOOR` | its own interpreter floor is its own | nothing. `roboglot[decision]` is a small HTTP client that runs on Roboglot's own Python, and the server runs in whatever environment you start it in |
@@ -107,18 +131,21 @@ Python 3.10 or later.
 
 ## Status
 
-It has never answered a real robot. The client that would reach it is exercised against a stand-in
-rather than against OpenJev: `tests/fake_systemone.py` takes the place of the `typesafe_sdk` it
-speaks through, so no request crosses a wire, and `tests/test_decision_llms.py` covers the flags,
-the row, the unsent key and the timeout. Without the extra, `roboglot doctor` prints this row as
-`missing (roboglot[decision])`, `none needed`, `openjev-latest` and `http://127.0.0.1:8080`;
-`--decision-mode shadow` is how that changes.
+* It has never answered a real robot. `--decision-mode shadow` is how that changes.
+* The client that would reach it is exercised against a stand-in rather than against OpenJev:
+  `tests/fake_systemone.py` takes the place of the `typesafe_sdk` it speaks through, so no
+  request crosses a wire, and `tests/test_decision_llms.py` covers the flags, the row, the unsent
+  key and the timeout.
+* Without the extra, `roboglot doctor` prints this row as `missing (roboglot[decision])`,
+  `none needed`, `openjev-latest` and `http://127.0.0.1:8080`.
 
 ## How to help
 
-Run it in shadow mode on your own bench ([Measuring it
-yourself](README.md#measuring-it-yourself)) and report the agreement rate, the latency
-mean and max, the answers that surprised you, and which interface and port you served on, vLLM or
-MLX. A confidence floor moves on a calibration curve of your own and nothing else: [How a turn is
-decided](README.md#how-a-turn-is-decided) says what to plot, and
-[CONTRIBUTING.md](../../../CONTRIBUTING.md) says where to send it.
+Run it in shadow mode on your own bench
+([Measuring it yourself](README.md#measuring-it-yourself)).
+
+* **Report** the agreement rate, the latency mean and max, the answers that surprised you, and
+  which interface and port you served on, vLLM or MLX.
+* **A confidence floor moves on a calibration curve of your own and nothing else.**
+  [How a turn is decided](README.md#how-a-turn-is-decided) says what to plot, and
+  [CONTRIBUTING.md](../../../CONTRIBUTING.md) says where to send it.

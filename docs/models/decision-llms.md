@@ -1,11 +1,12 @@
 # Decision LLMs
 
 A decision LLM is the optional second model of a run. It sits in front of the pilot as a
-discrete stepper and answers the turns that are a choice among calls the body already has, a
+discrete stepper. It answers the turns that are a choice among calls the body already has, a
 read, the brake, the gripper or a gaze, with a typed value and a probability for each option.
-It writes nothing: no joint angle, no sentence and no verdict, all of which stay the pilot's. A
-turn it is not sure enough about goes to the pilot as before. Why it exists, how a turn is
-decided and what it is never allowed to do are in
+It writes no joint angle, no sentence and no verdict, all of which stay the pilot's, and a turn
+it is not sure enough about goes to the pilot as before.
+
+Why it exists, how a turn is decided and what it is never allowed to do are in
 [the decision LLMs guide](../guides/decision-llms/README.md).
 
 > [!IMPORTANT]
@@ -15,6 +16,8 @@ decided and what it is never allowed to do are in
 > run's record says what it would have answered beside what the pilot did.
 
 ## The ones Roboglot names
+
+Seven are named, one row each.
 
 <!-- generated: decision-rows, by scripts/models_docs.py from roboglot/agent/decision/catalogue.py. Change a row there and run the script, not this table. -->
 
@@ -30,18 +33,27 @@ decided and what it is never allowed to do are in
 
 <!-- end generated: decision-rows -->
 
-`--decision-llm NAME[:LLM]` names one, `--decision-url` moves its address, `--decision-mode
-off|shadow|on` says what its answers may do and `--decision-frames` lets the one row that may see
-be shown the camera, at OpenAI's own hosts and only on a run that asks. Each has a variable of
-its own (`ROBOGLOT_DECISION_LLM`, `ROBOGLOT_DECISION_URL`, `ROBOGLOT_DECISION_MODE`,
-`ROBOGLOT_DECISION_FRAMES`), and the flags win. How to get each server running is on its own page,
-the last column, and in the guide's table, which quotes each row's install line. A server that
-speaks System One and is not in the table is `--decision-llm local --decision-url
-http://host:port`, and a decision LLM with an API of its own can add itself through the
-`roboglot.decision_llms` entry point group
+Four flags set one up:
+
+* `--decision-llm NAME[:LLM]` names one.
+* `--decision-url` moves its address.
+* `--decision-mode off|shadow|on` says what its answers may do.
+* `--decision-frames` lets the one row that may see be shown the camera, at OpenAI's own hosts
+  and only on a run that asks.
+
+Each has a variable of its own (`ROBOGLOT_DECISION_LLM`, `ROBOGLOT_DECISION_URL`,
+`ROBOGLOT_DECISION_MODE`, `ROBOGLOT_DECISION_FRAMES`), and the flags win. How to get each
+server running is on its own page, the last column, and in the guide's table, which quotes each
+row's install line.
+
+A server that speaks System One and is not in the table is
+`--decision-llm local --decision-url http://host:port`. A decision LLM with an API of its own
+can add itself through the `roboglot.decision_llms` entry point group
 ([writing a plugin](../guides/decision-llms/README.md#writing-a-plugin)).
 
 ## Choosing one
+
+Pick by where you want it to run.
 
 - **Hosted, nothing to run:** `jev`, with `TYPESAFE_API_KEY`, or `openai`, which uses the
   `OPENAI_API_KEY` and the `openai` SDK the pilot may already use.

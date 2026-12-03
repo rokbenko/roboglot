@@ -3,11 +3,27 @@
 OpenDecision, self-hosted: a zero-shot encoder that runs without a GPU. It is
 [deepanwadhwa/OpenDecision](https://github.com/deepanwadhwa/OpenDecision), Apache-2.0, read at
 `main` on 2026-09-22 against the `0.1.1` release uploaded to PyPI on 2026-09-20, which its own
-README calls a developer preview. Every name Roboglot spells for it lives in its row in
-[`catalogue.py`](../../../roboglot/agent/decision/catalogue.py): a decision LLM has no
-`upstream_api.py`, because there is nothing here to import, only a port to post to.
+README calls a developer preview.
 
 **Nothing here has ever answered a real robot.**
+
+## What it is
+
+A zero-shot natural language inference engine, not a decision-trained LLM. It scores your labels
+against the state with an off-the-shelf NLI checkpoint,
+`MoritzLaurer/ModernBERT-large-zeroshot-v2.0` by default, about 400M parameters, downloaded
+during startup rather than lazily.
+
+## What you need
+
+* **No GPU.** That is why this Apache-2.0 row is in the catalogue.
+* **Python >= 3.13,** the biggest thing standing between it and a reader. Roboglot's own venv is
+  3.11 and its CI runs 3.11 and 3.12, so it needs a 3.13 environment of its own.
+* **The extra,** `roboglot[decision]`, the client Roboglot posts with.
+
+## The shortest way to try it
+
+Install the server, serve it, then run the grip check on the mock arm in shadow mode.
 
 ```bash
 pip install OpenDecision && opendecision serve   # not run here: wants Python >= 3.13, and the first serve downloads the LLM before it listens
@@ -16,6 +32,10 @@ roboglot run arm-grip-check --robot lerobot:mock --decision-llm opendecision --d
 ```
 
 ## The row
+
+Every name Roboglot spells for it lives in its row in
+[`catalogue.py`](../../../roboglot/agent/decision/catalogue.py): a decision LLM has no
+`upstream_api.py`, because there is nothing here to import, only a port to post to.
 
 | Field | Value |
 |---|---|
@@ -26,31 +46,28 @@ roboglot run arm-grip-check --robot lerobot:mock --decision-llm opendecision --d
 | `url` | `http://127.0.0.1:8000`, its own default host and port |
 | `key_env` | `none`, a server that wants no key: the client sends the literal `local` instead, so a hosted `TYPESAFE_API_KEY` sitting in the same `.env` is never posted to a port on your own machine |
 | `llm_id` | `opendecision`, accepted and ignored by the server, sent anyway so the record says what Roboglot asked for |
-| `price` | `none`, which is not free and not unknown: it is a server you run, and `factory.resolve_decision_price` costs it at the self-hosted rate Roboglot already uses for an LLM on your own machine |
+| `price` | `none`, which is not free and not unknown (see [What it costs](#what-it-costs)) |
 | `extra` | `decision`, installed as `roboglot[decision]` |
 | `sdk` | `typesafe_sdk`, the import whose presence says whether that extra is here |
 
-That is `PRESETS["opendecision"]` in [`catalogue.py`](../../../roboglot/agent/decision/catalogue.py),
-and a test reads the address, the LLM id, the key, the install line and the extra back off
-this page. `--decision-url` overrides the address;
-`--decision-llm opendecision:<id>` the LLM id.
+That is `PRESETS["opendecision"]` in
+[`catalogue.py`](../../../roboglot/agent/decision/catalogue.py), and a test reads the address,
+the LLM id, the key, the install line and the extra back off this page. `--decision-url`
+overrides the address, and `--decision-llm opendecision:<id>` the LLM id.
 
-## What it is
+## What it costs
 
-A zero-shot natural language inference engine, not a decision-trained LLM: it scores your labels
-against the state with an off-the-shelf NLI checkpoint,
-`MoritzLaurer/ModernBERT-large-zeroshot-v2.0` by default, about 400M parameters, downloaded during
-startup rather than lazily. No GPU is needed, which is why this Apache-2.0 row is in the
-catalogue, and it wants **Python >= 3.13**, the biggest thing standing between it and a reader:
-Roboglot's own venv is 3.11 and its CI runs 3.11 and 3.12, so it needs a 3.13 environment of its
-own. Nobody publishes a latency for it, its README included.
+* **Money.** The row has no price, which is not free and not unknown: it is a server you run, and
+  `factory.resolve_decision_price` costs it at the self-hosted rate Roboglot already uses for an
+  LLM on your own machine.
+* **Time.** Nobody publishes a latency for it, its README included.
 
 ## What to know before you point a robot at it
 
-- **Its confidence is its own function.** `_distribution_confidence()` is `1 - (entropy /
-  max_entropy)` over the distribution it returns, and its source says the definition is
-  OpenDecision's rather than TypeSafe's, while Roboglot's floors are two of TypeSafe's numbers
-  for Jev ([How a turn is decided](README.md#how-a-turn-is-decided)).
+- **Its confidence is its own function.** `_distribution_confidence()` is
+  `1 - (entropy / max_entropy)` over the distribution it returns, and its source says the
+  definition is OpenDecision's rather than TypeSafe's. Roboglot's floors are two of TypeSafe's
+  numbers for Jev ([How a turn is decided](README.md#how-a-turn-is-decided)).
 - **A choice is not one forward pass**: two compiler passes plus an adjudicator when they
   disagree, and questions answered serially, so Roboglot's four-question turn is 6 to 8 passes
   against a 1.0 s timeout.
@@ -62,6 +79,10 @@ own. Nobody publishes a latency for it, its README included.
 > request id. The default `--host 127.0.0.1` is the only thing between a network and an
 > unauthenticated torch pipeline, so `--host 0.0.0.0` on a shared network hands the robot's
 > decisions to everyone on it. Keep it on loopback.
+
+## How it was checked
+
+What was read, what is assumed, and where the page stands.
 
 ## VERIFIED (read from its README and source on 2026-09-22, at `0.1.1` and `main`)
 
@@ -91,18 +112,21 @@ own. Nobody publishes a latency for it, its README included.
 
 ## Status
 
-It has never answered a real robot: the client is exercised against a stand-in for the SDK it speaks
-through, `tests/fake_systemone.py`, installed in place of `typesafe_sdk`
-(`tests/test_decision_llms.py`), which proves Roboglot's half of the conversation and not
-OpenDecision's. Without the extra, `roboglot doctor` prints this row as `missing (roboglot[decision])`,
-`none needed` for the key, `opendecision` for the LLM and `http://127.0.0.1:8000` for the url.
-`--decision-mode shadow` changes that.
+* It has never answered a real robot. `--decision-mode shadow` changes that.
+* The client is exercised against a stand-in for the SDK it speaks through,
+  `tests/fake_systemone.py`, installed in place of `typesafe_sdk`
+  (`tests/test_decision_llms.py`), which proves Roboglot's half of the conversation and not
+  OpenDecision's.
+* Without the extra, `roboglot doctor` prints this row as `missing (roboglot[decision])`,
+  `none needed` for the key, `opendecision` for the LLM and `http://127.0.0.1:8000` for the url.
 
 ## How to help
 
-Run it in shadow mode on your own bench ([Measuring it
-yourself](README.md#measuring-it-yourself)) and report the agreement rate, the latency
-and the answers that surprised you, and say which interface and port you served it on: loopback
-and `0.0.0.0` are two different claims. A floor moves on a calibration curve ([How a turn is
-decided](README.md#how-a-turn-is-decided)), and [CONTRIBUTING.md](../../../CONTRIBUTING.md)
-says where.
+Run it in shadow mode on your own bench
+([Measuring it yourself](README.md#measuring-it-yourself)).
+
+* **Report** the agreement rate, the latency and the answers that surprised you, and say which
+  interface and port you served it on: loopback and `0.0.0.0` are two different claims.
+* **A floor moves on a calibration curve**
+  ([How a turn is decided](README.md#how-a-turn-is-decided)), and
+  [CONTRIBUTING.md](../../../CONTRIBUTING.md) says where.
