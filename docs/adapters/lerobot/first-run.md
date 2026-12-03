@@ -1451,12 +1451,13 @@ window, is what kills it.
 | At the question about what is in the gripper, whether it is your first press or a later one | Roboglot skips the gripper. The jaws stay where they are and **the arm still folds to its rest pose**, as below. `q` does the same |
 | While the gripper opens, in the 3 seconds before the last fold, or during it | The arm is held where it is, with nothing released. `q` does the same |
 
-**During the placement wait, keep hold of the arm until it has stopped, and keep your fingers
-out of the jaws.** The teardown begins with a `stop`, which on a released arm means taking hold
-of it again. Torque comes back on where you are holding it, the arm then travels to its rest
-pose, and only there does torque drop. From the arm's side that is an ordinary teardown, and
-nothing about it is slower for being one. A second press stops that travel and holds the arm
-where it is.
+**During the placement wait, keep hold of the arm until Roboglot says to take your hands away,
+and keep your fingers out of the jaws.** The teardown begins with a `stop`, which on a released
+arm means taking hold of it again. Torque comes back on where you are holding it.
+
+Roboglot then says `folding the arm to its rest pose in 3 s: take your hands away from it now`,
+and 3 seconds later the arm travels there, and only there does torque drop. A second press in
+those seconds or during that travel holds the arm where it is.
 
 **With a joint outside its travel, none of that happens.** Torque stays off, nothing is written
 to the arm and nothing folds it, even if you then move the joint back inside. You are told once

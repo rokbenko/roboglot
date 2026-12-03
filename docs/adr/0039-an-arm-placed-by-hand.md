@@ -92,6 +92,12 @@ one question asked before connecting to an arm with no rest pose. Anything but E
 on. `AgentLoop.RELEASE_OFFER` and `RELEASE_OFFER_S` are gone; the waits are
 `roboglot.release.CLEAR_THE_WAY_S` and `ENTER_DROPS_S`, 60 s each.
 
+**Amended 2026-12-03:** a run that ends in the placement wait counts `HANDS_AWAY_S` between the
+stop that takes the arm back and the rest move that folds it, as the hand-back,
+`roboglot robot release` and `doctor` do. The fold used to begin in the same breath, under the hand
+that had the arm. A fresh press in those seconds holds the arm where it is, and nothing is counted
+over an arm whose take-hold was refused, because nothing folds it.
+
 ## Context
 
 Every run of an SO-101 has started the same way since the arm had an adapter: Roboglot drives it

@@ -2657,8 +2657,8 @@ still has their hands nowhere near it. So `let_go()` re-reads the joints, and re
   rather than one to walk away from
 
 LeRobot tries each torque write once unless told otherwise. One lost packet there would release
-the motors before it and not the ones after. So the release asks for the five retries LeRobot's
-own `disconnect()` gives the same writes, and so does the take-hold.
+every motor but the one it was meant for. So the release asks for the five retries LeRobot's own
+`disconnect()` gives the same writes, and so does the take-hold.
 
 #### Which Enter counts
 
@@ -2666,9 +2666,9 @@ The first Enter takes hold of the arm where it is and the second opens the gripp
 comes too soon is passed by.
 
 - **At both questions** that is an Enter typed before the question was put, however late it is
-  read, and that one goes without a word. It is also one within half a second after the
-  question, within 2 seconds of the last one, or from a key held down, and the first of those
-  says so.
+  read. It is also one within half a second after the question, within 2 seconds of the last
+  one, or from a key held down. The first of these that is read once the question stands says
+  so, and one read before it goes without a word.
 - **At the start** a line typed before the question was put, or within the half second, is
   passed by in the same way. A line typed after it starts the run, whatever is typed on it.
 - **At the end** only a bare Enter is a yes, and a line with anything typed on it is a no. An
@@ -2731,9 +2731,12 @@ than from any remembered geometry. The section also says what `holding nothing` 
 
 Ctrl-C in the first wait ends the run with the arm limp in your hands. Every teardown starts
 with a `stop`, and a `stop` on an arm somebody is holding **takes hold of it first**: the arm is
-re-energised where your hand has it, and only then does the rest move fold it. A `stop` that
-sent a goal to a limp servo would stop nothing, and the fold after it would be a fold of an arm
-that is not listening.
+re-energised where your hand has it. You are then told to take your hands away, and 3 seconds
+later the rest move folds it. A fresh Ctrl-C or `q` in those seconds, or during the fold, holds
+it where it is.
+
+A `stop` that sent a goal to a limp servo would stop nothing, and the fold after it would be a
+fold of an arm that is not listening.
 
 **While a joint reads outside its travel the take-hold
 [refuses](#when-roboglot-refuses-to-take-hold).** You are told so once, naming the joint, and
@@ -3087,7 +3090,8 @@ to. It has two doors, both opened by a person at a terminal and neither by anyth
 2. **Wherever the arm stands, which drops it.** It opens only on Enter at a question that says
    so. That question is put after two folds to the rest pose missed, or before connecting to an
    arm with no rest pose to fold to. [`roboglot robot release`](#releasing-it) puts it, and so
-   does a run at a terminal when its rest move missed.
+   does a run at a terminal when its rest move missed. `doctor` puts it at a terminal too, once
+   it has probed a real arm with no rest pose ([doctor](#doctor-and-robot-list---probe)).
 
 The first door is the torque rule read from the other side. Where the arm is not at its recorded
 rest pose the close keeps torque on, and the release refuses. Both ask *is this arm somewhere it
@@ -3290,7 +3294,9 @@ back to the next person by a shell's history. Every case it would serve has a wa
 #### What the last lines mean
 
 `torque reads off on every joint` is printed only when the register was read and every motor
-said 0, and the command exits 0 only then. Everything else exits 1 and says which it was:
+said 0. The command exits 0 then, and when you told it not to go on before it connected: `n` at
+its question, or no Enter at the one for an arm with no rest pose. Everything else exits 1 and
+says which it was:
 
 | What you see | What it means |
 |---|---|
