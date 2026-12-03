@@ -1,7 +1,7 @@
 # Who makes what
 
 Every company and project whose models Roboglot can use, which of the three roles each one fills,
-and the key and the extra it needs. These are the other pages' lists turned around, so a company
+and the key and the extra it needs. These are the other pages' lists turned around. A company
 that fills two roles, as OpenAI does, is one row.
 
 <!-- generated: vendor-roles, by scripts/models_docs.py from the three catalogues. Change a row there and run the script, not this table. -->
@@ -107,10 +107,12 @@ is [guides/openrouter.md](../guides/openrouter.md).
 
 ### Black Forest Labs
 
-FLUX 3 Action has an official SO-101 checkpoint, and Roboglot does not serve it yet. It is a
-LeRobot type since 0.7.0 that Roboglot has not read, and it wants a large NVIDIA GPU. Its licence
-grants non-commercial use, with commercial use a question for its makers
-([guides/policies.md](../guides/policies.md#flux-3-action)).
+FLUX 3 Action has an official SO-101 checkpoint, and Roboglot does not serve it yet:
+
+* it is a LeRobot type since 0.7.0 that Roboglot has not read,
+* it wants a large NVIDIA GPU,
+* its licence grants non-commercial use, with commercial use a question for its makers
+  ([guides/policies.md](../guides/policies.md#flux-3-action)).
 
 ### Local servers and your own decision LLMs
 

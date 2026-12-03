@@ -116,8 +116,9 @@ under `trust.pins`, edited as text so your comments survive, and `roboglot onboa
 one ([roboglot.md](roboglot.md#pinning)). A change to the pins reaches every open session at its
 next word.
 
-A robot's pin names the owner key that signed it then. Whoever holds a robot key could otherwise
-sign its passport with a key of their own and stay known past the day its owner's signature ran out.
+A robot's pin names the owner key that signed it at pinning. Whoever holds a robot key could
+otherwise sign its passport with a key of their own and stay known past the day its owner's
+signature ran out.
 
 ## The tiers
 

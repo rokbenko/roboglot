@@ -24,11 +24,11 @@ A robot sends a legacy advertisement, which holds 31 bytes, and fills it exactly
 | 18 | the head of a Service Data structure: its length, its type `0x21`, and the passport's own 128-bit UUID |
 | 10 | the beacon: a version byte, `0x01`, then a byte of flags, then the 8-byte beacon id |
 
-The flags say how to reach the robot. `LAN` is by looking it up on the local network, `LINK` over a
-Bluetooth link, which it accepts now, and `BUSY` means it is at a limit on links or sessions. There
-is no name in the advert, no transmit power, no owner and no part of any key. The UUID is not one
-the Bluetooth SIG assigned: it is a version 5 UUID that the specification fixes, which sits outside
-the range the SIG reserves ([naming.md](naming.md)).
+The flags say how to reach the robot. `LAN` means look it up on the local network, `LINK` that it
+accepts a Bluetooth link now, and `BUSY` that it is at a limit on links or sessions. There is no
+name in the advert, no transmit power, no owner and no part of any key. The UUID is not one the
+Bluetooth SIG assigned: it is a version 5 UUID that the specification fixes, which sits outside the
+range the SIG reserves ([naming.md](naming.md)).
 
 ### The beacon id changes every 15 minutes
 

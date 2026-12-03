@@ -149,7 +149,7 @@ $ roboglot onboard --help
 ╰──────────────────────────────────────────────────────────────────────────────╯
 ```
 
-These are for `roboglot onboard` with nothing after it. Each subcommand's go after its name, and a
+These are the wizard's, for `roboglot onboard` alone. A subcommand's flags go after its name, and a
 flag before a subcommand stops and says what to do with it.
 
 - **`--board`** takes `jetson`, `sim` or `generic`. `generic` is kept in the robot's folder once
@@ -247,8 +247,8 @@ Only the passport section, what other robots read, is signed.
 - **An `arm` embodiment is refused** ([compatibility.md](compatibility.md)).
 - **When `robot.adapter` names a body,** its manifest supplies the passport's body, skills and
   courtesies.
-- **`robot.env` beside it holds the brain's key,** `LOCAL_API_KEY=...` or whatever its provider
-  reads, and systemd reads it into the service's environment.
+- **`robot.env` beside `robot.yaml` holds the brain's key,** `LOCAL_API_KEY=...` or whatever its
+  provider reads, and systemd reads it into the service's environment.
 
 ## Signing, and signing again
 
@@ -319,8 +319,8 @@ had not finished by then.
 
 If that time is spent with something still going, the journal and stderr get one line that says
 what it is. Of a run that has not ended, the line also says what was done and what was not, the
-stop the body was sent since the service's stop included. The service then ends one of three ways,
-in a terminal as under systemd:
+stop the body was sent since the service's stop included. The service ends one of three ways, in a
+terminal as under systemd:
 
 - **A call is still running two fifths of a second after that time: exit code 70.** It is one the
   run, or one before it, handed to a thread of its own, one on the radio's own threads, a radio's
@@ -359,10 +359,10 @@ to it as it stands.
   journal say `the radio did not answer within 20 s`, and the radio is tried again as one that came
   up down is. Nothing else waits on a radio's start: the service's looks, its stop and the answers
   to `sign`, `pin` and `forget` go on while it starts, and a stop cuts it short.
-- **A Bluetooth radio came up in part.** It is `degraded`, and `status` names the part: the GATT
-  service, the advert or scanning. Its watchdog tries each failed part again on the waits it tries
-  a radio that is down with, 15 seconds at first and a minute after a while, and leaves the parts
-  that run alone. The journal says when one comes back, as in
+- **A Bluetooth radio came up in part.** It is `degraded`, and `status` names the failed part: the
+  GATT service, the advert or scanning. Its watchdog tries each failed part again on the waits it
+  tries a radio that is down with, 15 seconds at first and a minute after a while, and leaves the
+  parts that run alone. The journal says when one comes back, as in
   `radio bluez: scanning came back, tried again after:` and what had failed. Once every part is
   back the radio is `ready`.
 - **BlueZ held its bring-up for longer than 60 seconds,** as a bluetoothd that is running and has
@@ -762,12 +762,15 @@ robots.
 
 ## What has run
 
-Every output on this page but one is from the sim board in a Linux container, Debian with Python
-3.12, on one Windows 11 laptop, and the refusal under [Boards](#boards) is from the laptop itself,
-captured on 2026-10-28. `roboglot passport check` needs no board. The suite runs the same code on
-Windows, macOS and Linux, two processes that hear each other over the simulated air and pass a
-request over a simulated link included. Nothing has run on a Jetson, over a real Bluetooth radio,
-or between two machines, and the run that would change that is in [roadmap.md](roadmap.md#status).
+Every output on this page but three is from the sim board in a Linux container, Debian with Python
+3.12, on one Windows 11 laptop. The three are the laptop's refusal under [Boards](#boards),
+captured on 2026-10-28, the Ubuntu 24.04 container's, and `roboglot passport check`, which needs no
+board.
+
+The suite runs the same code on Windows, macOS and Linux, two processes that hear each other over
+the simulated air and pass a request over a simulated link included. Nothing has run on a Jetson,
+over a real Bluetooth radio, or between two machines, and the run that would change that is in
+[roadmap.md](roadmap.md#status).
 
 ## Where Roboglot keeps what
 
