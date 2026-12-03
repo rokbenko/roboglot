@@ -1232,6 +1232,27 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   person was asked `Go ahead anyway?` without the pilot's doubt, and `Are you watching the robot
   right now?` without the warning that nothing on it detects a fall, while the record said they
   had read both. The doubt or the warning is printed above the question.
+- **A press after a run you stopped no longer cuts its verdict short.** Once a run has closed, a
+  Ctrl-C changes nothing to the end of the process. That held only for a run nobody had stopped with
+  Ctrl-C: after one somebody had, the next press ended the process in the middle of what it was
+  saying, so the panel with the outcome, the cost and the run folder could be missing, and the exit
+  code was 130 whatever the run had come to. It holds for every run now, a team's included, while
+  the verdict prints and while the end waits for the terminal to take it. `roboglot robot release`
+  and `roboglot doctor` hold to the same after a press that stopped them before they moved the arm.
+  A press still ends a process that is there 5 seconds after its close.
+- **A fold that stopped is no longer said to have gone on because you pressed fast.** Each press of
+  Ctrl-C after the one that stopped an arm's fold cut short the wait for that fold to end, so four
+  quick ones, or the key held down, ended the whole of it. A fold that took a moment to end was then
+  reported as `the fold was told to stop, twice, and did not end`, with the advice to keep clear and
+  cut the arm's power, when it had stopped. No press shortens the wait now: a fold is told twice and
+  has 2 seconds each time, and one still going after that is said to be, as before. A fold that
+  missed the first telling is still told again as soon as you press twice more.
+- **A dry run looks at the class of a value as well as at what is in it.** `--dry-run` hands a verb
+  plain data off its transport and refuses everything else, and a dataclass or an enum of nothing
+  but numbers and names passed as plain even where its class held the robot's own backend, as a
+  `ClassVar` or an `enum.nonmember`. A third party's verb flagged `read_only` could reach the robot
+  through it and move it. Such a value is refused now, with the dry run's usual words. No adapter
+  Roboglot ships has one, and each of their dry runs reads what it did.
 - **The line under the run panel names `q` only where `q` is read.** It said `Ctrl-C or q stops the
   robot` whatever stdin was, and a team run made the same promise for every robot, while keys are
   read only at a terminal. With stdin a pipe or a file it says `Ctrl-C stops the robot. Ctrl-C
