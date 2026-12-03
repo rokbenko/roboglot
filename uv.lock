@@ -2180,7 +2180,7 @@ wheels = [
 
 [[package]]
 name = "laya"
-version = "0.4.35"
+version = "0.5.4"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "cryptography" },
@@ -2191,9 +2191,9 @@ dependencies = [
     { name = "transformers" },
     { name = "vegaml" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/e4/e3/83e5bc5a35079b002bc55fbede2aacc40611a9eee6ddf4572115b2e60262/laya-0.4.35.tar.gz", hash = "sha256:4402c1888158d838822a834fa43c2625346ac8c9faf9f47cbb5b894936675453", size = 1482949, upload-time = "2026-11-16T12:50:12.416Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/79/ee/6578d5a375e76eeeccef3e31a79e387c1e5d2b07a831a2e360882fe3eae2/laya-0.5.4.tar.gz", hash = "sha256:81b3f7b40085d9226197b80bf45ebfee49844d1ac6bbd990c0ced17a4c54c0eb", size = 1496411, upload-time = "2026-11-25T09:57:16.08Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/76/b9/909c9be2d6c3866f649c9f8d1b3046f40ef5fbbb5c88c6368e8c73883bd1/laya-0.4.35-py3-none-any.whl", hash = "sha256:2bb201032a83aee0aee07fa0dd76904753de1f35fec26c7e78640229dd5eb791", size = 505341, upload-time = "2026-11-16T12:50:10.301Z" },
+    { url = "https://files.pythonhosted.org/packages/02/ee/d0cec267b149994a46e51140a4f61ad7756c9d40027767d99bffba70b16b/laya-0.5.4-py3-none-any.whl", hash = "sha256:06006922e867e8862cd2edecf072f01f488e2555f79f8b1ed9c54d2eaf3e0345", size = 511321, upload-time = "2026-11-25T09:57:14.325Z" },
 ]
 
 [[package]]
@@ -3093,7 +3093,7 @@ wheels = [
 
 [[package]]
 name = "openai"
-version = "3.51.0"
+version = "3.59.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "anyio" },
@@ -3103,9 +3103,9 @@ dependencies = [
     { name = "sniffio" },
     { name = "typing-extensions" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/db/fa/30f098b042a354f685def1d0fe4c817fc4a534233f497fcf5fc29467c58d/openai-3.51.0.tar.gz", hash = "sha256:1cc9b80eb0f1dc15fa45fbc122ba2c99b7e5302548060c01db5719fa6181a6a9", size = 2415149, upload-time = "2026-11-13T21:13:39.771Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/7d/ca/d9d1549c71723eb8fd2af7173b1c22ed065d10107b1b6438453a1b3f2ae2/openai-3.59.0.tar.gz", hash = "sha256:e4e57d5c28bed6efe6483c9f61ba59be13fa16edde4b771cdaf5c7ca70bc9ff1", size = 2429198, upload-time = "2026-11-24T19:19:44.198Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/52/f9/d3d9ef409ee4e90de64c9b12f15879f56fc845c2eb9cfe6f314b402de7f1/openai-3.51.0-py3-none-any.whl", hash = "sha256:802b7e8c6ff8cf4d59a2a163126c10ce472adf0409ac41fdaadd47c9b4ed091a", size = 2446085, upload-time = "2026-11-13T21:13:37.969Z" },
+    { url = "https://files.pythonhosted.org/packages/76/05/a7afe3729b624e2a19215463c73778208a916e57eb7d33e0fb885bba8160/openai-3.59.0-py3-none-any.whl", hash = "sha256:e613537ac5f082c58f652a536ed4215b19a29d360c4348cca86f0e563f7a0b1f", size = 2454193, upload-time = "2026-11-24T19:19:42.189Z" },
 ]
 
 [[package]]
@@ -5370,7 +5370,7 @@ wheels = [
 
 [[package]]
 name = "typesafe-sdk"
-version = "0.7.5"
+version = "0.7.6"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "anyio" },
@@ -5382,9 +5382,9 @@ dependencies = [
     { name = "truststore", marker = "sys_platform != 'emscripten'" },
     { name = "typing-extensions" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/26/4d/383aa14f4cfe5fb41023ea1cab52d7f79cc31ab200ee7314317cf89db744/typesafe_sdk-0.7.5.tar.gz", hash = "sha256:1eeeb0dc80a7161d84896db42a5016dc0a7c8872fa16540b70163e5357b6d398", size = 34152, upload-time = "2026-10-14T21:21:42.837Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/c0/79/a97acbe27941c8d07c69d3e86bc23621bc48f417d40d78d32efc0d61394e/typesafe_sdk-0.7.6.tar.gz", hash = "sha256:f2d9757bee46f7435c405ecb5763344b14daecd5043f176eac291a8b5ca33609", size = 34224, upload-time = "2026-11-25T10:50:27.02Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/1c/f6/bee4c3b49570c2d312057c9e37c1446cf37eb1b86bf5872f7a797e803326/typesafe_sdk-0.7.5-py3-none-any.whl", hash = "sha256:967a8b61494d536abb55ee3f3a2b10e81685cb6baad6ccdcab588bdc6c9b86d2", size = 49948, upload-time = "2026-10-14T21:21:41.337Z" },
+    { url = "https://files.pythonhosted.org/packages/7b/db/0aacea030d67eaa83fc7bf2ade814377794f7901c831677b651587d56014/typesafe_sdk-0.7.6-py3-none-any.whl", hash = "sha256:a558ed92367a1ff6bac9c69e072e845f730515cbd604e383da879b5b4a16371b", size = 50000, upload-time = "2026-11-25T10:50:25.853Z" },
 ]
 
 [[package]]
@@ -5689,7 +5689,7 @@ wheels = [
 
 [[package]]
 name = "vegaml"
-version = "0.16.3"
+version = "0.20.8"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "cryptography" },
@@ -5699,9 +5699,9 @@ dependencies = [
     { name = "torch" },
     { name = "transformers" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/2e/0c/f17c54943b8544c09417f6842fcd2867db1dd58948d7f285fb5df6b04411/vegaml-0.16.3.tar.gz", hash = "sha256:369066b699bce438d6420f322f8e8406925add283d4de1753421c2fda691c3d7", size = 234236, upload-time = "2026-11-15T18:02:43.817Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/18/e3/d4f7ee6d571f05975a2b7c58072e4c8271edc3b9ad2d520dfbd9dfa24662/vegaml-0.20.8.tar.gz", hash = "sha256:896989685d295548c0b93242311ecf66a689ed0ea94529495f37cfd5789a6ba8", size = 243009, upload-time = "2026-12-02T19:49:32.759Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/8d/6f/c80a524643523280a24c9fe8e14c4188c8bb086cd867ec1fda032b46352b/vegaml-0.16.3-py3-none-any.whl", hash = "sha256:0c7f8743fbe96ef56178664a425c8b239e8acb72226874a8b7a3cc594b909836", size = 150931, upload-time = "2026-11-15T18:02:42.107Z" },
+    { url = "https://files.pythonhosted.org/packages/23/75/3098877115caebe0ac8ab3bc765c8161b85f0f2a3a4e7813361d0d92b995/vegaml-0.20.8-py3-none-any.whl", hash = "sha256:05a7a04886a4aaf98955091fe0e005cfa506ba74f37596a5704045f2f2ab3c30", size = 153992, upload-time = "2026-12-02T19:49:31.447Z" },
 ]
 
 [[package]]
