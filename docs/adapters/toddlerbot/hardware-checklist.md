@@ -7,13 +7,16 @@ This robot is not a duck. It weighs about 3 kg, it cannot get up if it falls, an
 own shutdown path disables torque with no lowering and no ramp. Read
 [adapters/toddlerbot/README.md](README.md) before you start.
 
-Roboglot runs on your laptop and never on the robot. The Jetson on the robot's back holds
-Roboglot's ToddlerBot daemon, and it can also hold an LLM server and Roboglot's host daemon, which
-`--host` reaches from the laptop ([guides/jetson.md](../../guides/jetson.md)). The host daemon runs
-there with `--camera none`, because the ToddlerBot daemon owns the robot's cameras. An LLM server
-or a detector saturating that board is exactly the load that can starve the fifty hertz loop, so
-bring the robot up with nothing else running on it, and add the others once these steps have
-passed.
+## What runs where
+
+* **Roboglot runs on your laptop** and never on the robot.
+* **The Jetson on the robot's back** holds Roboglot's ToddlerBot daemon. It can also hold an
+  LLM server and Roboglot's host daemon, which `--host` reaches from the laptop
+  ([guides/jetson.md](../../guides/jetson.md)). The host daemon runs there with
+  `--camera none`, because the ToddlerBot daemon owns the robot's cameras.
+* **Bring the robot up with nothing else running on it.** An LLM server or a detector
+  saturating that board is exactly the load that can starve the fifty hertz loop. Add the
+  others once these steps have passed.
 
 ## Before you power anything
 
@@ -27,40 +30,44 @@ passed.
 
 ## The daemon, with no robot attached
 
-4. `python roboglot_toddlerbot_bridge.py --robot toddlerbot_2xc --fake --once`
-   Confirms the daemon imports and reports its capabilities. Nothing is energised.
-5. `python roboglot_toddlerbot_bridge.py --robot toddlerbot_2xc --fake` and, from your laptop,
-   `uv run roboglot doctor --robot toddlerbot:bridge --address tcp://<host>:9873`. The daemon
-   binds loopback by default, so `<host>` here and below is `127.0.0.1` through the ssh
-   tunnel SECURITY.md recommends, unless you started it with `--host`. That is the daemon's
-   own flag, the address it binds, and not Roboglot's `--host`, which names a board's host
-   daemon. A `--host` that is not loopback needs a token (`--token-file`), and the daemon
-   refuses to start on one without, unless you pass `--allow-no-token`.
-   Confirms the socket, the handshake, the token and the version check, still with no robot.
+4. Run `python roboglot_toddlerbot_bridge.py --robot toddlerbot_2xc --fake --once`. It
+   confirms the daemon imports and reports its capabilities. Nothing is energised.
+5. Run `python roboglot_toddlerbot_bridge.py --robot toddlerbot_2xc --fake` and, from your
+   laptop, `uv run roboglot doctor --robot toddlerbot:bridge --address tcp://<host>:9873`. It
+   confirms the socket, the handshake, the token and the version check, still with no robot.
+   * **What `<host>` is.** The daemon binds loopback by default, so `<host>` here and below is
+     `127.0.0.1` through the ssh tunnel SECURITY.md recommends, unless you started it with
+     `--host`.
+   * **Which `--host`.** That is the daemon's own flag, the address it binds, and not
+     Roboglot's `--host`, which names a board's host daemon.
+   * **A token.** A `--host` that is not loopback needs a token (`--token-file`), and the
+     daemon refuses to start on one without, unless you pass `--allow-no-token`.
 
 ## The daemon, on the robot, not moving
 
-6. Start the daemon for real. It will construct upstream's `RealWorld`, **which energises
+6. **Start the daemon for real. It will construct upstream's `RealWorld`, which energises
    every motor the moment it returns.** Expect the robot to stiffen, and then to hold where it
-   stands: the deadman watches only what a client is driving, so nothing moves before one. If it
-   hangs here, its constructor is busy-waiting on a silent IMU with the motors already live:
-   kill it and check the IMU before anything else.
-7. `uv run roboglot doctor --robot toddlerbot:bridge --address tcp://<host>:9873`
-   Read the verbs back, this time from the daemon: the ones it lists beyond the static
+   stands: the deadman watches only what a client is driving, so nothing moves before one. If
+   it hangs here, its constructor is busy-waiting on a silent IMU with the motors already
+   live. Kill it and check the IMU before anything else.
+7. Run `uv run roboglot doctor --robot toddlerbot:bridge --address tcp://<host>:9873`. It
+   reads the verbs back, this time from the daemon: the ones it lists beyond the static
    description are what this build has. If `move` is absent, you have no walk checkpoint
    staged, which is the normal state of a fresh install. Everything else should be there.
-8. `uv run roboglot run toddlerbot-lookout --robot toddlerbot:bridge --address tcp://<host>:9873`
-   Nothing in this task's allowlist moves a leg, an arm or the waist. It looks around with the
-   head and reports. **This is the first thing to point at a real robot.**
+8. Run `uv run roboglot run toddlerbot-lookout --robot toddlerbot:bridge --address
+   tcp://<host>:9873`. Nothing in this task's allowlist moves a leg, an arm or the waist. It
+   looks around with the head and reports. **This is the first thing to point at a real
+   robot.**
 
 ## Moving, still on the stand
 
-There is no command that runs one verb. Either drive the daemon from an MCP client
-(`roboglot serve-mcp --robot toddlerbot:bridge --address tcp://<host>:9873`, then `robot_run_verb`, which is
-what these steps assume) or give an LLM a goal narrow enough to reach one verb
-(`roboglot run --goal "..." --robot toddlerbot:bridge --address tcp://<host>:9873 --llm anthropic
---max-steps 3`). `--llm fake` will not do: it answers a free-form goal with a fixed
-script that ignores it.
+There is no command that runs one verb. Two ways reach one:
+
+* **Drive the daemon from an MCP client.** Run `roboglot serve-mcp --robot toddlerbot:bridge
+  --address tcp://<host>:9873`, then `robot_run_verb`. These steps assume this.
+* **Give an LLM a goal narrow enough to reach one verb.** Run `roboglot run --goal "..."
+  --robot toddlerbot:bridge --address tcp://<host>:9873 --llm anthropic --max-steps 3`.
+  `--llm fake` will not do: it answers a free-form goal with a fixed script that ignores it.
 
 9. `stand`. Watch the whole slew. It should take seconds, not snap. If it snaps, stop and say
    so in an issue: the rate limit is not doing its job.
@@ -71,24 +78,28 @@ script that ignores it.
     forever and Roboglot's daemon is the only thing that makes it mean anything else.
 12. **Send the daemon `SIGTERM`.** It should settle to the safe pose first and only then
     release, refusing every command that moves it while it settles. Upstream's own exit path
-    does not do this, which is why the daemon exists. If it cannot reach the safe pose within
-    two minutes, or its waist stops short of straight, it does not release: its last log line
-    ends `the robot is left torqued and holding where it is, and the daemon exits with 3:
-    support it before you power it off`, and the exit code is 3. Do exactly that, and say in an
-    issue what the line before it reported.
-13. **Read which way face down is, before `crawl` or `push_up` is ever tried.** Start the
-    daemon again, tip the robot nose down on its stand by hand, about 30 degrees, short of the
-    50 that reads as a fall, and hold it there. From the MCP client, run `robot_run_verb` with
-    `report_state`. Its one-line summary does not show the reading (step 5's fake daemon gives
-    `posture=standing policy=hold`), and `report_state` in `roboglot drive` prints only that
-    line. Open the JSON the tool returns instead, and find `up_in_body` under `data`, `state`,
-    `extras`: the world's up read in the body's frame, x first. Step 5's fake daemon has no
-    orientation, so there it reads `"up_in_body": null`. On the robot it is three numbers, about
-    `[-0.5, 0.0, 0.866]` at 30 degrees nose down. x must read below zero: that is the sign the
-    daemon's `FACE_DOWN` assumes. If x reads above zero, the sign is the other way round on
-    your robot: `crawl` and `push_up` would be cut halfway and read as a fall, and a fall onto
-    its back during them would go unseen. Nothing outside those two motions is affected. Do
-    not perform either, and say so in an issue with the reading.
+    does not do this, which is why the daemon exists.
+    * **If it cannot settle.** If it cannot reach the safe pose within two minutes, or its
+      waist stops short of straight, it does not release. Its last log line ends `the robot is
+      left torqued and holding where it is, and the daemon exits with 3: support it before you
+      power it off`, and the exit code is 3. Do exactly that, and say in an issue what the
+      line before it reported.
+13. **Read which way face down is, before `crawl` or `push_up` is ever tried.**
+    * **Tip it.** Start the daemon again, tip the robot nose down on its stand by hand, about
+      30 degrees, short of the 50 that reads as a fall, and hold it there.
+    * **Read it.** From the MCP client, run `robot_run_verb` with `report_state`. Its one-line
+      summary does not show the reading (step 5's fake daemon gives
+      `posture=standing policy=hold`), and `report_state` in `roboglot drive` prints only that
+      line. Open the JSON the tool returns instead, and find `up_in_body` under `data`,
+      `state`, `extras`: the world's up read in the body's frame, x first.
+    * **What it should say.** Step 5's fake daemon has no orientation, so there it reads
+      `"up_in_body": null`. On the robot it is three numbers, about `[-0.5, 0.0, 0.866]` at 30
+      degrees nose down. x must read below zero: that is the sign the daemon's `FACE_DOWN`
+      assumes.
+    * **If x reads above zero,** the sign is the other way round on your robot. `crawl` and
+      `push_up` would be cut halfway and read as a fall, and a fall onto its back during them
+      would go unseen. Nothing outside those two motions is affected. Do not perform either,
+      and say so in an issue with the reading.
 
 ## Off the stand
 
@@ -99,16 +110,19 @@ script that ignores it.
 
 ## What to report
 
-Open an issue with `runs/<timestamp>-<name>/terminal.txt` from whichever `roboglot run` you did.
-It is the whole session as plain text, opening with the command that started it and the
-version that ran it, so it is usually the one file that answers what happened. Send
-`transcript.jsonl` beside it when the question is about one record rather than the session. The
-steps you drove from an MCP client have neither, because a session writes nothing run shaped,
-and there the record is the chat itself.
+Open an issue with `runs/<timestamp>-<name>/terminal.txt` from whichever `roboglot run` you
+did. It is the whole session as plain text, opening with the command that started it and the
+version that ran it, so it is usually the one file that answers what happened.
 
-Read that first line before you paste it. The values of `--api-key` and `--token` are replaced
-there, and so is a password or a credential-named query parameter in `--base-url`, `--address`
-and `--camera-url`. Nothing else on the screen is ([SECURITY.md](../../../SECURITY.md)).
+* **Beside it,** send `transcript.jsonl` when the question is about one record rather than the
+  session.
+* **From an MCP client** the steps have neither, because a session writes nothing run shaped,
+  and there the record is the chat itself.
+
+**Read that first line before you paste it.** The values of `--api-key` and `--token` are
+replaced there, and so is a password or a credential-named query parameter in `--base-url`,
+`--address` and `--camera-url`. Nothing else on the screen is
+([SECURITY.md](../../../SECURITY.md)).
 
 The five things that most need a real robot:
 

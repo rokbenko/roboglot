@@ -1,10 +1,14 @@
 # The Roboglot daemons for an Open Duck Mini v2
 
-This directory was the first part of Roboglot written to run on a robot, and `bridge/` holds four of
-them now: `bridge/alohamini/` wraps that robot's own host, `bridge/toddlerbot/` runs a humanoid's
-whole control loop, and `bridge/moss/` runs beside a MOSS rover's cockpit. This one is not a Python
-package, it is never imported by Roboglot, and it needs nothing but the standard library and numpy,
-which your duck's Pi already has.
+This directory was the first part of Roboglot written to run on a robot, and `bridge/` holds
+four of them now:
+
+* `bridge/alohamini/` wraps that robot's own host.
+* `bridge/toddlerbot/` runs a humanoid's whole control loop.
+* `bridge/moss/` runs beside a MOSS rover's cockpit.
+
+This one is not a Python package, it is never imported by Roboglot, and it needs nothing but
+the standard library and numpy, which your duck's Pi already has.
 
 Two processes, because they have very different jobs and very different budgets:
 
@@ -35,34 +39,6 @@ upstream imports to read a gamepad, then runs upstream's own script. Three thing
 - **Going limp is unreachable.** The only channel from the network to the body is seven
   floats and a few buttons. There is no method to refuse, because there is no method.
 
-## Safety, in the order it matters
-
-- **The deadman is evaluated by the control loop, not by a timer.** If no command arrives
-  for 300 ms the three velocities go to zero, and that check runs inside the call upstream
-  makes every tick. A server thread that is starved, wedged or dead still stops the duck.
-- **The head holds instead of zeroing.** A velocity dropping to zero is what releasing a
-  stick does, and the policy has seen it. A neck snapping to centre is not.
-- **Head control is off unless you ask for it**, and then it is clamped to 80 percent of
-  upstream's own range and rate limited, because upstream warns that head control can break
-  the head. Roboglot never presses upstream's head-control mode button.
-- **`stop` is a zero twist with torque still on.** Stop is not limp.
-- **A fall is terminal, and nothing here detects one.** This robot has no get-up policy, and
-  the bridge has no fall detection either, so it reports posture as unknown rather than
-  guessing standing. Watch it yourself.
-- **The only e-stop is the power switch.** Keep a hand near it.
-- **Both daemons bind loopback by default.** The bridge walks a robot and the camera shows
-  your home. Prefer `ssh -L 9871:127.0.0.1:9871 -L 9872:127.0.0.1:9872 your-pi` over binding
-  either one wide. Bound wider with no token, each refuses to start unless `--allow-no-token`
-  says that is on purpose (the camera has no token at all). Neither has TLS, so the bridge's
-  token, every command and every frame cross the network in the clear unless a tunnel
-  carries them.
-- **A shutdown refuses every command until the process ends.** On SIGTERM or Ctrl-C the bridge
-  zeroes the command and holds the loop at zero for `--settle-s`, and nothing a client sends
-  in that time moves the duck. A refused command is answered with `duck.refused`, and
-  `duck.state` (`shutting_down`) and `duck.health` say the bridge is shutting down, so the
-  client's moves fail saying so. A number in a command that is not finite refuses the whole
-  command.
-
 ## Getting the files onto the Pi
 
 `bridge/` ships in the sdist and in the repository, never in the wheel, so `uvx roboglot` and
@@ -75,10 +51,40 @@ cd roboglot/bridge/open_duck
 bash install.sh          # read it first: it checks rather than fixes
 ```
 
-`install.sh` verifies the runtime and its virtualenv, that nothing else holds the serial
-bus, I2C and the BNO055, Wi-Fi power save, and who owns the camera. It installs both daemons
-to `/opt/roboglot`, writes a token to `/etc/roboglot/duck-bridge.token`, and installs both
-systemd units without starting them.
+`install.sh` does four things:
+
+* **It verifies** the runtime and its virtualenv, that nothing else holds the serial bus, I2C
+  and the BNO055, Wi-Fi power save, and who owns the camera.
+* **It installs both daemons** to `/opt/roboglot`.
+* **It writes a token** to `/etc/roboglot/duck-bridge.token`.
+* **It installs both systemd units** without starting them.
+
+## Try the whole thing with no robot
+
+```bash
+python roboglot_duck_camd.py --fake --size 256 --seconds 300
+python roboglot_duck_bridge.py serve --fake --enable-head --seconds 300 \
+    --camera-url http://127.0.0.1:9872/snapshot.jpg
+```
+
+Then from a laptop, against that fake:
+
+* **`--camera-url` goes on both sides** when you are tunnelling. The bridge advertises a URL
+  from its own point of view, and passing one to Roboglot cannot rescue a bridge that was
+  started without one, because the manifest is narrowed from what the bridge reports.
+* **Which URLs Roboglot takes.** A camera URL over http or https only, and one the bridge
+  advertises only to the host it connected to.
+
+```bash
+roboglot doctor --robot open_duck:bridge --address tcp://127.0.0.1:9871
+roboglot run open-duck-lookout --robot open_duck:bridge --address tcp://127.0.0.1:9871
+roboglot run open-duck-scout --robot open_duck:bridge --address tcp://127.0.0.1:9871 \
+    --camera-url http://127.0.0.1:9872/snapshot.jpg
+```
+
+If the bridge has a token, add `--token <it>` or set `ROBOGLOT_DUCK_TOKEN`. `roboglot doctor`
+with an address connects and prints what the robot actually reported, which is the only way
+to see the difference between the description and your duck.
 
 ## The bridge, flag by flag
 
@@ -133,34 +139,39 @@ python roboglot_duck_camd.py [flags]
 It serves `/snapshot.jpg` and `/healthz`, and answers nothing else. There is no control path
 in the file at all, so the camera port cannot move the robot even if you expose it.
 
-**Two processes cannot own one camera**, but upstream's walk loop — the script the bridge
-runs — opens none, so with `expression_features.camera` true in `duck_config.json` this
-server warns and starts anyway. Setting that flag false is still tidier.
+**Two processes cannot own one camera**, but upstream's walk loop, the script the bridge
+runs, opens none, so with `expression_features.camera` true in `duck_config.json` this server
+warns and starts anyway. Setting that flag false is still tidier.
 
-## Try the whole thing with no robot
+## Safety, in the order it matters
 
-```bash
-python roboglot_duck_camd.py --fake --size 256 --seconds 300
-python roboglot_duck_bridge.py serve --fake --enable-head --seconds 300 \
-    --camera-url http://127.0.0.1:9872/snapshot.jpg
-```
-
-Then from a laptop, against that fake. Note `--camera-url` on **both** sides when you are
-tunnelling: the bridge advertises a URL from its own point of view, and passing one to Roboglot
-cannot rescue a bridge that was started without one, because the manifest is narrowed from
-what the bridge reports. Roboglot takes a camera URL over http or https only, and one the
-bridge advertises only to the host it connected to.
-
-```bash
-roboglot doctor --robot open_duck:bridge --address tcp://127.0.0.1:9871
-roboglot run open-duck-lookout --robot open_duck:bridge --address tcp://127.0.0.1:9871
-roboglot run open-duck-scout --robot open_duck:bridge --address tcp://127.0.0.1:9871 \
-    --camera-url http://127.0.0.1:9872/snapshot.jpg
-```
-
-If the bridge has a token, add `--token <it>` or set `ROBOGLOT_DUCK_TOKEN`. `roboglot doctor`
-with an address connects and prints what the robot actually reported, which is the only way
-to see the difference between the description and your duck.
+- **The deadman is evaluated by the control loop, not by a timer.** If no command arrives
+  for 300 ms the three velocities go to zero, and that check runs inside the call upstream
+  makes every tick. A server thread that is starved, wedged or dead still stops the duck.
+- **The head holds instead of zeroing.** A velocity dropping to zero is what releasing a
+  stick does, and the policy has seen it. A neck snapping to centre is not.
+- **Head control is off unless you ask for it**, and then it is clamped to 80 percent of
+  upstream's own range and rate limited, because upstream warns that head control can break
+  the head. Roboglot never presses upstream's head-control mode button.
+- **`stop` is a zero twist with torque still on.** Stop is not limp.
+- **A fall is terminal, and nothing here detects one.** This robot has no get-up policy, and
+  the bridge has no fall detection either, so it reports posture as unknown rather than
+  guessing standing. Watch it yourself.
+- **The only e-stop is the power switch.** Keep a hand near it.
+- **Both daemons bind loopback by default.** The bridge walks a robot and the camera shows
+  your home.
+  * Prefer `ssh -L 9871:127.0.0.1:9871 -L 9872:127.0.0.1:9872 your-pi` over binding either
+    one wide.
+  * Bound wider with no token, each refuses to start unless `--allow-no-token` says that is
+    on purpose (the camera has no token at all).
+  * Neither has TLS, so the bridge's token, every command and every frame cross the network
+    in the clear unless a tunnel carries them.
+- **A shutdown refuses every command until the process ends.** On SIGTERM or Ctrl-C the
+  bridge zeroes the command and holds the loop at zero for `--settle-s`, and nothing a client
+  sends in that time moves the duck.
+  * A refused command is answered with `duck.refused`, and `duck.state` (`shutting_down`) and
+    `duck.health` say the bridge is shutting down, so the client's moves fail saying so.
+  * A number in a command that is not finite refuses the whole command.
 
 ## What is honestly degraded
 
@@ -174,10 +185,13 @@ to see the difference between the description and your duck.
 
 Never run on a physical duck by us. The protocol is exercised end to end in Roboglot's test
 suite, against this daemon, over loopback. That makes "the protocol works" a fact and keeps
-"the duck walked" a claim nobody has earned yet. UNVERIFIED as well: what upstream's walk loop
-does with the KeyboardInterrupt that ends the shutdown settle has not been read, so whether it
-de-energises the servos or catches it and loops on is unknown. The hard exit stays behind it: a
-second SIGTERM or Ctrl-C exits at once, and systemd kills the unit at its `TimeoutStopSec`. If
-you run it on yours, please open an issue:
+"the duck walked" a claim nobody has earned yet.
+
+**UNVERIFIED as well:** what upstream's walk loop does with the KeyboardInterrupt that ends
+the shutdown settle has not been read, so whether it de-energises the servos or catches it
+and loops on is unknown. The hard exit stays behind it: a second SIGTERM or Ctrl-C exits at
+once, and systemd kills the unit at its `TimeoutStopSec`.
+
+If you run it on yours, please open an issue:
 [`docs/adapters/open_duck/hardware-checklist.md`](../../docs/adapters/open_duck/hardware-checklist.md)
 says what to send.
