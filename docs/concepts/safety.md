@@ -73,7 +73,7 @@ row you are on. A link in a row leads to the rest of that gate's rules.
 | `peer` | a verb a robot met over Robot Passport started, through the courtesy handler. A courtesy runs `stop`, which a granted pause begins with, and `say`, which an identify is. A peer reaches nothing else, whatever its tier | nothing: a robot met asks, and fixed code decides ([passport/talk.md](../passport/talk.md#what-roboglot-does-with-an-ask)) |
 | `paused` | a pause this robot granted a robot it met still holds. Only `stop` and the verbs that move nothing run, whoever asks, the pilot included ([what waits](#what-a-pause-holds-back)) | wait it out: a granted pause is 10 s at most, and one a minute |
 | `verdict` | the pilot has judged the task feasible against the datasheet. `stop` and the verbs a pilot looks and speaks with run before it ([which ones](#what-runs-before-the-verdict)) | nothing: the LLM calls `assess_task` |
-| `params` | the arguments fit the verb's schema. A call refused here is a failed call of its verb, which `abort_when`'s failures in a row count, and it uses no step. `stop` as Roboglot ships it is never refused here: it takes none, and whatever came with it is ignored and the record says so | the call. This is feedback to the LLM, not a crash |
+| `params` | the arguments fit the verb's schema. A call refused here is a failed call of its verb, which `abort_when`'s failures in a row count unless a person or a pipe typed it in `roboglot drive`, and it uses no step. `stop` as Roboglot ships it is never refused here: it takes none, and whatever came with it is ignored and the record says so | the call. This is feedback to the LLM, not a crash |
 | `stopped` | a `stop` overtook a call that would move the body, so the call never starts ([when that is](#what-a-stop-overtakes)) | nothing: the brake did its job |
 | `segment` | one segment of a body's learned policy at a time. A `pick` or a `manipulate` sent while another one's segment runs is refused rather than queued. Over MCP every call is a task of its own, and without this two calls could each be checked against seconds not yet charged | wait for the segment to end, or send `stop` |
 | `budget` | `max_steps` and `max_minutes`, and for a `pick` or a `manipulate` the seconds of policy segments the task allows ([what is charged](#how-the-budget-is-charged)) | the `.glot`'s `budgets` and `policy` section, or `--max-steps` |
@@ -101,12 +101,12 @@ A verb is `safe`, `confirm` or `dangerous`, and the manifest says which.
   ([ADR-0078](../adr/0078-an-industrial-arm-is-moved-one-confirmed-goal-at-a-time.md)). Such a
   verb is refused before its question is put under `--yes`, a team's standing answer or the MCP
   server. A pipe on stdin still answers it.
-* **`dangerous`** asks too, and only a person can answer it. Wherever nobody is asked, under all
-  four of those, it is refused before its question is put, with a `confirm` gate whose reason
-  says to run it from a terminal. A person who answers n stops it as before, and with no task
-  file loaded it is not allowed at all. The first such verb Roboglot ships is `collect_litter`,
-  which hands a MOSS rover to its own litter mission
-  ([ADR-0056](../adr/0056-moss-through-its-cockpit-and-a-bridge.md)).
+* **`dangerous`** asks too, and only a person can answer it. Wherever nobody is asked, under
+  `--yes`, a team's standing answer, the MCP server or a pipe on stdin, it is refused before its
+  question is put, with a `confirm` gate whose reason says to run it from a terminal. A person
+  who answers n stops it as before, and with no task file loaded it is not allowed at all. The
+  first such verb Roboglot ships is `collect_litter`, which hands a MOSS rover to its own litter
+  mission ([ADR-0056](../adr/0056-moss-through-its-cockpit-and-a-bridge.md)).
 
 ### When the confirm question is put
 
@@ -179,7 +179,7 @@ starting.
 
 ## Who the record says was asked
 
-A run records every question it really put to a person, and the answer. The `confirm` row above
+A run records the questions it really put to a person, and the answers. The `confirm` row above
 records what the gate decided. The exchange itself is a `prompt` event: the question in the
 words it was put in, the answer, and a `what`, which is `confirm`, `decide`, `acknowledge`,
 `hand_off`, `release` or `judge`. Those six are:
@@ -310,7 +310,7 @@ deliberately rather than picked up off the screen.
 
 ## Heartbeat
 
-While a task runs, Roboglot checks every 500 ms that the robot still answers. The task pings
+Roboglot checks every 500 ms that the robot still answers. A task of its own pings
 `transport.heartbeat()`, which is `robot.health` on a Microduck, each backend's own health call
 elsewhere, and a scripted one on a mock.
 
@@ -467,8 +467,8 @@ Once a run has closed, a press changes nothing to the end of the process, so the
 however many come. It is still somebody saying stop. So a success comes out as exit 130, and
 `roboglot run a && roboglot run b` does not go on to move an arm.
 
-What it can still end is a process still there 5 s after its close, which is stuck on something,
-and it says so.
+What it can still end is a process still there 5 s after its close, which is stuck on something:
+that press ends it, and says so.
 
 ### SIGTERM is not a kill switch
 
@@ -529,9 +529,10 @@ drive, nested or not.
 
 ### Watching a body that cannot see a fall
 
-Before the first thing that moves such a body, drive asks whether the person is watching, as
-`roboglot run` asks. A team asks the same about each such member before any of its bodies moves
-([guides/team.md](../guides/team.md)). `--yes` says they are, and a pipe without it is refused.
+Such a body is driven only with somebody watching it. Before the first thing that moves it,
+drive asks whether the person is watching, as `roboglot run` asks. A team asks the same about
+each such member before any of its bodies moves ([guides/team.md](../guides/team.md)). `--yes`
+says they are, and a pipe without it is refused.
 
 ### A session is held to a contract
 
@@ -562,8 +563,8 @@ Up to a quarter of each scheduled wait is taken off at random, so the members of
 key do not all ask again at once.
 
 **A connection that failed before the API had answered at all** is tried twice more, half a
-second and then a second later, and then ends the run. That is as often a wrong address or a
-server that is not running as a dropped connection.
+second and then a second later, and then ends the run, because that is as often a wrong address
+or a server that is not running as a dropped connection.
 
 **Everything else ends the run as it always did:** a key that does not work, a request the API
 refused, an LLM that does not exist, a request Roboglot built wrong, and an answer Roboglot
@@ -679,9 +680,11 @@ answer and the person is the way past it.
 
 **Until a verdict is recorded, a `roboglot run` pilot is told this at the moment it decides.**
 When a detector looks at the frame and finds nothing, the observation ends with a line that says
-it, and that `uncertain` is for such a limit or for a figure the datasheet does not publish. The
-description says it once, at the top of a run. On the one LLM measured that was not enough: most
-of its doubts were still about where the ball was
+nothing detected yet is not by itself a reason for `uncertain`, which is for a limit that turns
+on that unseen thing's mass or size, or on a figure the datasheet does not publish.
+
+The description says it once, at the top of a run. On the one LLM measured that was not enough:
+most of its doubts were still about where the ball was
 ([guides/local-llms.md](../guides/local-llms.md#honest-notes)).
 
 ### The question a person answers
@@ -966,7 +969,7 @@ either.**
 This releases a LeRobot arm at the start of a run, so you can lift it, put whatever the task
 needs into the gripper, and set the pose the run begins from. Its limits:
 
-* **Only that arm.** The flag is refused on the other six bodies by name.
+* **Only that arm.** The flag is refused on the other nine bodies by name.
 * **Only at the pose recorded with `roboglot robot rest-pose`.** An arm held up by torque alone
   falls the instant torque goes. So the arm refuses to be let go of anywhere else, and a run on
   an arm with no pose recorded is refused before it starts.
@@ -1279,9 +1282,10 @@ switch is the only stop for that stretch.
 
 #### The rest pose
 
-**A run needs a recorded rest pose, or the arm would fall when it ends.** LeRobot's own
-`disconnect()` disables torque by its default, and Roboglot asks for that at the end of every
-clean session over an arm with no rest pose recorded.
+**A run needs a recorded rest pose, because nowhere else may the arm be let go of when it
+ends.** LeRobot's own `disconnect()` disables torque by its default. Up to 0.23 Roboglot asked
+for that at the end of every clean session over an arm with no rest pose recorded, and the arm
+dropped where it stood. Since 0.24 such an arm keeps its torque.
 
 Fold the arm by hand while nothing is connected, and record where it sits with
 `roboglot robot rest-pose <name>`. Roboglot then drives the arm there twice:
@@ -1291,13 +1295,16 @@ Fold the arm by hand while nothing is connected, and record where it sits with
 * **At the start,** before the pilot gets control. A run that cannot reach it aborts before the
   first LLM call.
 
-Only the five body joints are ever driven. The gripper is recorded and never commanded, for the
-same reason `stop` leaves it alone.
+The fold drives the five body joints only. The gripper is recorded and the fold leaves it alone,
+as `stop` does and for the same reason. `roboglot robot release` and the end of a `--by-hand`
+run close it once the fold has arrived.
 
 **With no pose recorded,** which is also where `roboglot robot rest-pose <name> --clear` leaves
 an arm, a run, a dry run, an MCP session and a team refuse a real arm before anything connects.
-A probe, `doctor` or `robot list --probe`, lets it sag where it stands, as every session once
-did ([ADR-0058](../adr/0058-letting-go-of-the-arm-means-putting-it-down-first.md)).
+A probe, `doctor` or `robot list --probe`, keeps its torque on where it stands and says so, so
+the arm is powered and holding itself up after the command has ended. Up to 0.23 a probe let go
+of it there. At a terminal `doctor` asks first whether to drop it into your hands
+([ADR-0058](../adr/0058-letting-go-of-the-arm-means-putting-it-down-first.md)).
 
 **An MCP session parks the arm at both ends too.** It refuses to open at all if it cannot get
 there, because a client is about to drive a body nobody has established the pose of
@@ -1350,8 +1357,9 @@ on its own. Nothing reads its servos either, so do not leave it holding.
 
 1. **Clear the way first,** because a fold that runs into whatever stopped the last one stops
    again.
-2. **Run `roboglot robot release`,** and support the arm while it connects. It folds the arm to
-   its rest pose from wherever it now is and lets go of it there.
+2. **Run `roboglot robot release`,** and support the arm while it connects, because connecting
+   takes torque off every motor for a moment. It then folds the arm to its rest pose from
+   wherever it now is and lets go of it there.
 3. **Or hold the arm and cut its power,** which works when the command cannot reach the arm.
 
 The line says the arm is holding its pose, which is true of it as it stands and of nothing that
@@ -1419,8 +1427,9 @@ one of the ways the arm fell.
 - **The bridge binds loopback and wants a token,** because a port that walks a robot on a shared
   network is a hazard. Prefer `ssh -L 9871:127.0.0.1:9871 your-pi`.
 - **The camera has no authentication at all.** It is a second process (`roboglot_duck_camd.py`)
-  serving one JPEG over HTTP. It binds loopback and warns if you bind it wider, because it shows
-  whatever the robot can see. Tunnel it rather than exposing it.
+  serving one JPEG over HTTP. It binds loopback and refuses to start on any other address unless
+  told that is on purpose, because it shows whatever the robot can see. Tunnel it rather than
+  exposing it.
 - **A good first contract** is the shipped `open-duck-lookout`: it looks and speaks, and moves
   no leg.
 - **The order to bring one up in,** feet off the ground until step 10, with an abort condition
@@ -1437,7 +1446,7 @@ quiet" differs per body. Each manifest says so (`safety_authority: {native, dead
 |---|---|---|---|
 | Microduck (`microduck:*`) | `robotd_deadman`: velocity zeroes when intents stop | `robot.stop` | `robot.relax`, `robot.init` |
 | Huebot (`huebot:*`) | `none` claimed on `huebot:jsonrpc`, with no deadman, until a Huebot has passed step 3 of [its checklist](../adapters/huebot/hardware-checklist.md), which tests it on a stand before anything walks. Roboglot relies all the same on the deadman the shim its maker is writing is asked to keep, robotd's: velocity zeroes when intents stop. Nobody has seen it | `robot.stop` | `robot.relax`, `robot.init`, and `robot.look` and `robot.head`, which the shim does not answer yet |
-| LeRobot arm (`lerobot:*`) | `torque_limit`: the gripper's torque and current caps and nothing on the five body joints (`extras.torque_limit_scope` is `gripper_only`), plus a capped step per action that Roboglot sets. No deadman: a position-controlled arm holds its goal | holds: it re-sends the present position as the goal for each of the five body joints that reads inside its travel, writes none for one that reads past it, and leaves the gripper's goal alone. The rest move that follows a run's last `stop` is the only thing that puts the arm down | `disable_torque`, of Roboglot's own accord: only [a person asks for it](#where-roboglot-takes-torque-off-a-robot). LeRobot's `disconnect()` still does it at [the end of a session](#letting-go-of-the-arm) |
+| LeRobot arm (`lerobot:*`) | `torque_limit`: the gripper's torque and current caps and nothing on the five body joints (`extras.torque_limit_scope` is `gripper_only`), plus a capped step per action that Roboglot sets. No deadman: a position-controlled arm holds its goal | holds: it re-sends the present position as the goal for each of the five body joints that reads inside its travel, writes none for one that reads past it, and leaves the gripper's goal alone. The rest move that follows a run's last `stop` is the only thing that puts the arm down | `disable_torque`, of Roboglot's own accord: only [a person asks for it](#where-roboglot-takes-torque-off-a-robot). LeRobot's `disconnect()` still does it at [the end of a session](#letting-go-of-the-arm), but only where Roboglot's close asks it to |
 | rosbridge base (`rosbridge:*`) | `none`: neither rosbridge nor the driver has a deadman we verified | publishes a zero Twist | silence: the Twist is re-sent at 10 Hz while a verb runs |
 | Open Duck Mini v2 (`open_duck:*`) | `none` in the robot, but Roboglot's own bridge daemon runs on it and zeroes the velocity after 300 ms of silence, inside the 50 Hz loop | zero velocity, head held, torque still on | anything that reaches torque, the head-control mode button, any direct servo or IMU read |
 | XLeRobot (`xlerobot:*`) | `none`: the host's own 500 ms watchdog is real, zeroes the three wheels and does [**nothing else**](#an-xlerobot-a-12-kg-dual-arm-cart) | zeroes the three velocity keys and leaves every arm goal exactly where it was, deliberately not rebuilding a hold from an unstamped reading that may be cycles old | `disconnect()`, which is upstream's torque-off, and any `enable(on=False)` |

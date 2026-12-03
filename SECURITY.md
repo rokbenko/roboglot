@@ -48,7 +48,8 @@ heartbeat and `stop` are most or all of what stops them from this side.
   the arm ends a goal because its client went quiet, so the arm finishes the move it was given. Its
   real backend refuses to start until somebody names a date for a first run.
 
-That makes the client-side layer security-relevant, not just a convenience.
+That makes the client-side layer (verb allowlists, confirm gates, budgets, the heartbeat, the kill
+switch) security-relevant, not just a convenience.
 
 Roboglot also ships code that runs **on a robot**, or on the board beside one, which is a different
 kind of surface. All of it is in scope in its own right:
@@ -248,7 +249,7 @@ a `run_start` of their own besides.
 **A key handed to the provider through its own environment variable,** which is the normal way and
 the right one, is in no part of the record. `ROBOGLOT_EXTRA_BODY` is the one environment variable
 that reaches it at all. Like `--extra-body`, it is a JSON object a vendor asked for and Roboglot
-never reads, which makes it exactly where an `authorization` header ends up. It reaches the
+never reads, which makes it exactly where an `authorization` header ends up. Either reaches the
 transcript's `run_start` as `extra_body`, walked to the bottom on the way in with every
 credential-named key replaced.
 
@@ -513,8 +514,8 @@ All six listen on loopback by default, and all but the camera daemon compare a t
 | MOSS bridge | 9876 | with no token, warns |
 
 * **A named token file that is missing, unreadable or empty** stops a daemon that takes one from
-  starting, rather than run with authentication off. The MOSS bridge refuses a missing or an empty
-  one, and the Open Duck's bridge any token file that is unreadable or empty.
+  starting, rather than run with authentication off. The MOSS bridge refuses each of the three too,
+  and the Open Duck's bridge any token file that is unreadable or empty.
 * **The Open Duck's bridge, the ToddlerBot's and the Jetson daemon require a token only if one is
   configured.** Nothing of theirs is encrypted. The token crosses the network in the clear unless a
   tunnel carries it, and so does every command to the Open Duck's bridge and every frame of the
@@ -531,9 +532,9 @@ All six listen on loopback by default, and all but the camera daemon compare a t
 and a page can POST there.
 
 * **The two line daemons** close a connection that opens with an HTTP request or an oversized line.
-* **The three HTTP daemons** refuse a request carrying `Origin`, which no client of theirs sends,
-  and which a browser sends on every POST and on any fetch across origins whose answer a script
-  means to read.
+* **The three HTTP daemons under `bridge/`** refuse a request carrying `Origin`, which no client of
+  theirs sends, and which a browser sends on every POST and on any fetch across origins whose
+  answer a script means to read.
 * **A page can still ask** an HTTP daemon with no token for a frame it cannot read. One on a name
   it rebinds to `127.0.0.1` is same-origin, so it sends no `Origin` on a GET and can read whatever
   that daemon answers to one.
@@ -596,8 +597,8 @@ loads a checkpoint in the arm's own process, the one that owns its serial bus.
 * a number that is not finite getting through, or a server's words reaching a terminal with an
   escape in them
 * a client without the token making the server keep what it sent or a thread past its bounds
-* a checkpoint getting code imported by a path it chose or a repository's own code trusted, a model a checkpoint
-  names loading at a revision nobody pinned.
+* a checkpoint getting a repository's own code trusted, a model a checkpoint names loading at a
+  revision nobody pinned, or a checkpoint getting code imported by a path it chose.
 
 **The token is always required.**
 
@@ -646,8 +647,8 @@ for the name given, and refuses `main` all the same.
 <details>
 <summary>What it refuses in a pinned repository, a SmolVLA, a GR00T and a step, and beside the `kernels` package</summary>
 
-* **A pinned repository** is refused if its directory in the Hub's cache holds anything but
-  configs, tokenizer files and safetensors all the same.
+* **A pinned repository** is refused all the same if its directory in the Hub's cache holds
+  anything but configs, tokenizer files and safetensors.
 * **So is one that** maps a class to code (`auto_map`), names a repository or a flash attention as
   its attention (`attn_implementation`), names experts or carries a `quantization_config`. Each is
   a way to a kernel on the Hub that transformers would run once the `kernels` package is installed.
