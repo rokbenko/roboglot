@@ -67,9 +67,55 @@ def test_the_safety_page_and_the_readme_put_the_question_after_the_gates_that_re
     ]
     assert order[: len(before)] == before, order
     assert (
-        "parameter validation, budgets, `abort_when`, preconditions, and only then the confirm "
-        "gate, so nobody is asked about a call a gate before it would refuse" in README
+        f"{_the_gates_before_the_question()}, and only then the confirm gate, so nobody is asked "
+        "about a call a gate before it would refuse" in README
     )
+
+
+def _the_gates_before_the_question() -> str:
+    """The README's words for the gates a call meets before anybody is asked about it, in the
+    order the executor's own source has them. The README kept an order of its own, and left out
+    the verb nobody knows, the robot Roboglot met, the pause, the `stop` that overtook the call,
+    the policy segment and the newer command, as each of them joined the code."""
+    import inspect
+
+    from roboglot.safety import Executor
+
+    steps = (
+        (
+            Executor._before_the_question,
+            {
+                'gate="abort"': "abort flag",
+                'gate="allowlist"': "allowlist",
+                'gate="unknown"': "a verb Roboglot does not know",
+                'gate="peer"': "what a robot it met may run",
+                "self._hold_still_for(": "a pause it granted one",
+                "self._no_verdict(": "the pilot's feasibility verdict",
+                "self._parsed(": "parameter validation",
+                "self._overtaken(": "a `stop` that overtook the call",
+                "self._segment_and_budget(": None,  # its two gates are the next row's
+            },
+        ),
+        (
+            Executor._segment_and_budget,
+            {'gate="segment"': "one policy segment at a time", 'gate="budget"': "budgets"},
+        ),
+        (
+            Executor._on_the_reading,
+            {
+                'gate="preempted"': "a newer command in `roboglot drive`",
+                "self._read_abort_rules(": "`abort_when`",
+                'gate="precondition"': "preconditions",
+            },
+        ),
+    )
+    said: list[str] = []
+    for method, words in steps:
+        source = inspect.getsource(method)
+        missing = [mark for mark in words if mark not in source]
+        assert not missing, f"{method.__name__} no longer has {missing}"
+        said += [word for mark in sorted(words, key=source.index) if (word := words[mark])]
+    return ", ".join(said)
 
 
 def test_the_safety_and_drive_pages_say_everything_yes_answers() -> None:
@@ -2036,6 +2082,11 @@ _RETIRED_TAGLINES = (
     "Give a Microduck a brain",
     "a brain for any small robot",
     "brain daemon Microduck was missing",
+    "brain daemon the Microduck was missing",
+    "Roboglot began as its brain",
+    "to one CLI",
+    "behind one command line",
+    "taking a toy duck seriously",
     "One CLI for all your robots",
     "one CLI for all your robots",
     "a command line for the robots you own",
