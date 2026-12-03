@@ -166,16 +166,18 @@ _CREDENTIAL_HEADER_WORDS = ("auth", "token", "key", "cookie", "secret")
 `X-Api-Secret`."""
 
 _TYPED_KEYS = {
+    "ANTHROPIC_BASE_URL": ("--api-key",),
     "OPENAI_BASE_URL": ("--api-key",),
     "GOOGLE_GEMINI_BASE_URL": ("--api-key",),
     "ROBOGLOT_BASE_URL": ("--api-key",),
     "ROBOGLOT_HOST": ("--host-token", "--api-key"),
 }
 """The flags whose key goes to the address a variable names when no `--base-url` is given: the
-key `--api-key` replaces for `--llm openai`, Gemini and the local presets, whose ladder is
+key `--api-key` replaces for Claude, `--llm openai`, Gemini and the local presets, whose ladder is
 `ROBOGLOT_HOST`, `ROBOGLOT_BASE_URL` and `OPENAI_BASE_URL`, and `--host-token`, the board's."""
 
 _TYPED_ADDRESSES = {
+    "ANTHROPIC_BASE_URL": "--base-url",
     "OPENAI_BASE_URL": "--base-url",
     "GOOGLE_GEMINI_BASE_URL": "--base-url",
     "ROBOGLOT_BASE_URL": "--base-url",

@@ -83,13 +83,13 @@ def refusal(explanation: str | None) -> Answer:
     return message(stop_reason="refusal", stop_details=details)
 
 
-def error(status: int, words: str, **headers: str) -> Answer:
-    """An error in Anthropic's envelope. `retry_after="7"` is the `retry-after` header."""
-    body = {
-        "type": "error",
-        "error": {"type": ERROR_TYPES[status], "message": words},
-        "request_id": REQUEST_ID,
-    }
+def error(status: int, words: str, *, code: str | None = None, **headers: str) -> Answer:
+    """An error in Anthropic's envelope. `retry_after="7"` is the `retry-after` header, and `code`
+    the cause some errors name, which the library from 2.5.0 raises a class of its own for."""
+    said: dict[str, Any] = {"type": ERROR_TYPES[status], "message": words}
+    if code is not None:
+        said["details"] = {"error_code": code}
+    body = {"type": "error", "error": said, "request_id": REQUEST_ID}
     sent = {name.replace("_", "-"): value for name, value in headers.items()}
     return Answer(status, body, {"request-id": REQUEST_ID, **sent})
 

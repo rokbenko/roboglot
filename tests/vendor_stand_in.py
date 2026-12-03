@@ -20,12 +20,19 @@ from typing import Any, Self
 @dataclass(frozen=True)
 class Answer:
     """One answer: a status, a JSON body and the headers beside it, or the connection closed with
-    no status line at all (`dropped`), as a server that went away mid-request leaves it."""
+    no status line at all (`dropped`), as a server that went away mid-request leaves it, or held
+    open with nothing said until the stand-in stops (`silent`)."""
 
     status: int = 200
     body: Any = None
     headers: dict[str, str] = field(default_factory=dict)
     dropped: bool = False
+    silent: bool = False
+
+
+def redirect(status: int, url: str) -> Answer:
+    """A redirect to `url`, which is where a client that followed it would send the request."""
+    return Answer(status, None, {"Location": url})
 
 
 @dataclass(frozen=True)
@@ -52,6 +59,7 @@ class StandIn:
         self.answers = list(answers)
         self.requests: list[Received] = []
         self._lock = threading.Lock()
+        self._stopped = threading.Event()
         self._server: ThreadingHTTPServer | None = None
 
     @property
@@ -88,7 +96,9 @@ class StandIn:
                 headers = {name.lower(): value for name, value in self.headers.items()}
                 request = Received(self.command, path, query, headers, raw)
                 answer = stand_in._answer(request)
-                if answer.dropped:
+                if answer.silent:
+                    stand_in._stopped.wait()
+                if answer.dropped or answer.silent:
                     self.close_connection = True
                     return
                 body = stand_in.finished(request, answer.body)
@@ -117,6 +127,7 @@ class StandIn:
         error: BaseException | None,
         trace: TracebackType | None,
     ) -> None:
+        self._stopped.set()
         if self._server is not None:
             self._server.shutdown()
             self._server.server_close()

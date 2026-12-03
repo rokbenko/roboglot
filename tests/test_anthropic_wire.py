@@ -26,6 +26,7 @@ from typer.testing import CliRunner
 
 from roboglot.agent.providers.anthropic import BINDING_BETA, FALLBACK_BETA
 from roboglot.agent.providers.base import (
+    CALL_TIMEOUT_S,
     Exchange,
     ProviderError,
     ProviderTurn,
@@ -63,18 +64,22 @@ from tests.golden.vendor_requests import (
     golden,
     sent,
 )
-from tests.vendor_stand_in import Answer, Received
+from tests.vendor_stand_in import Answer, Received, redirect
 
 GOLDEN = golden("anthropic")
 
 STOP = message(tool_use("stop", {}))
 
-PATH, QUERY = "/v1/messages", "beta=true"
-"""Where a beta call goes. A plain one has the same path and no query."""
+PATH = "/v1/messages"
+
+QUERY = "beta=true" if tuple(map(int, version("anthropic").split(".")[:2])) < (2, 3) else ""
+"""What a beta call has beside the path. 1.x sent it, as 2.0 to 2.2 do, and 2.3.0 stopped."""
 
 HEAD = {
-    "x-api-key": KEY,
-    "anthropic-version": "2023-06-01",
+    # 1.x sent the key as `x-api-key: <key>`, and 2.x sends it as a bearer token
+    "authorization": f"Bearer {KEY}",
+    # 1.x sent 2023-06-01, and 2.0.0 moved to the version of 2026-10-21
+    "anthropic-version": "2026-10-21",
     "accept": "application/json",
     "content-type": "application/json",
     "connection": "keep-alive",
@@ -83,10 +88,12 @@ HEAD = {
     "x-stainless-lang": "python",
     "x-stainless-async": "async:asyncio",
     "x-stainless-retry-count": "0",
-    "x-stainless-timeout": "600",
-    "x-stainless-read-timeout": "600",
+    "x-stainless-timeout": f"{CALL_TIMEOUT_S:g}",
+    "x-stainless-read-timeout": f"{CALL_TIMEOUT_S:g}",
 }
-"""Every header of a plain call but those of `OF_THE_MACHINE`, with its value."""
+"""Every header of a plain call but those of `OF_THE_MACHINE`, with its value. Beside the two
+noted and the library's own release, nothing here changed from 1.17.0 to 2.14.0, and neither did a
+byte of any body."""
 
 OF_THE_MACHINE = {
     "host",
@@ -125,6 +132,8 @@ async def test_the_body_of_a_request_is_the_recorded_one_byte_for_byte(name: str
     assert body == as_sent("anthropic", GOLDEN["bodies"][name])
 
 
+# The library says so of each LLM Anthropic has given an end date, which is still served until then.
+@pytest.mark.filterwarnings("ignore:.* is deprecated and will reach end-of-life:DeprecationWarning")
 async def test_every_llm_the_catalogue_lists_is_asked_as_it_was_recorded() -> None:
     """A row's switches (`forced_tools`, `effort`, `binds_thinking`) decide its request, so each
     row is held to the recorded shape with its own id in it."""
@@ -152,6 +161,45 @@ async def test_the_head_of_a_request_is_the_recorded_one_to_the_last_header(
     (request,) = api.requests
     assert (request.method, request.path, request.query) == ("POST", PATH, query)
     assert _head(request) == HEAD | ({"anthropic-beta": betas} if betas else {})
+
+
+# ── where it goes, and as whom ──────────────────────────────────────────────────────────────
+
+
+async def test_a_token_alone_is_the_one_credential_a_request_carries() -> None:
+    with FakeAnthropicAPI([STOP]) as api:
+        await _step(api, ANTHROPIC_API_KEY="", ANTHROPIC_AUTH_TOKEN="a-token")
+    (request,) = api.requests
+    assert request.headers["authorization"] == "Bearer a-token"
+    assert "x-api-key" not in request.headers
+
+
+async def test_the_headers_set_for_the_sdk_go_as_it_sends_them_to_its_own_address() -> None:
+    """`ANTHROPIC_CUSTOM_HEADERS` is how a gateway at `ANTHROPIC_BASE_URL` is given its own
+    credential. From 2.x its `Authorization` line takes the key's place, where it went beside it."""
+    lines = "Authorization: Bearer a-gateway\nX-Gateway-Key: theirs"
+    with FakeAnthropicAPI([STOP]) as api:
+        await _step(api, ANTHROPIC_CUSTOM_HEADERS=lines)
+    (request,) = api.requests
+    assert request.headers["authorization"] == "Bearer a-gateway"
+    assert request.headers["x-gateway-key"] == "theirs"
+    assert KEY not in str(request.headers)
+
+
+@pytest.mark.parametrize("status", [302, 307, 308])
+async def test_a_redirect_is_not_followed_and_says_where_it_pointed(status: int) -> None:
+    """Followed, a 307 or a 308 sent the whole body on, the task and the camera's frames in it, to
+    whatever host the address named."""
+    with FakeAnthropicAPI([STOP]) as elsewhere:
+        answer = redirect(status, f"{elsewhere.url}{PATH}")
+        with FakeAnthropicAPI([answer]) as api, pytest.raises(ProviderError) as failed:
+            await _step(api)
+    assert elsewhere.requests == [] and len(api.requests) == 1
+    assert str(failed.value) == (
+        f"anthropic: {api.url} answered with a redirect ({status}) to {elsewhere.url}{PATH}, so it "
+        f"was not followed: if the server is there now, set ANTHROPIC_BASE_URL={elsewhere.url}"
+    )
+    assert transient_failure(failed.value) is None
 
 
 # ── what is made of an answer ───────────────────────────────────────────────────────────────
@@ -252,11 +300,16 @@ async def test_what_an_llm_refuses_is_asked_again_once_without_it_and_then_never
             "rate limited (retry-after 7s)",
             Transient("rate limited (429)", 429, 7.0),
         ),
+        (
+            error(429, "spent", code="enforced_spend_limit_reached", retry_after="7"),
+            "rate limited (retry-after 7s)",
+            Transient("rate limited (429)", 429, 7.0),
+        ),
         (error(500, "oops"), "API error 500", Transient("a server error (500)", 500, None)),
         (error(529, "Overloaded"), "API error 529", Transient("overloaded (529)", 529, None)),
         (DROPPED, "network error — Connection error.", Transient("no connection", None, None)),
     ],
-    ids=["400", "401", "403", "404", "429", "500", "529", "dropped"],
+    ids=["400", "401", "403", "404", "429", "429 with a cause", "500", "529", "dropped"],
 )
 async def test_a_failure_is_said_in_words_and_marked_as_worth_asking_again_or_not(
     answer: Answer, says: str, asked_again: Transient | None
@@ -300,6 +353,16 @@ def test_a_run_ends_in_success_and_replays_each_turns_thinking_unchanged(tmp_pat
     last = [m["content"] for m in api.requests[-1].body["messages"] if m["role"] == "assistant"]
     assert [blocks[0] for blocks in last] == [thinking(f"turn {n}", f"sig{n}") for n in range(1, 5)]
     assert [blocks[-1]["id"] for blocks in last] == [f"toolu_{n}" for n in range(1, 5)]
+
+
+def test_a_key_and_an_address_typed_are_the_ones_a_run_uses(tmp_path: Path) -> None:
+    """Both flags were taken and dropped for Claude: the run went where the environment pointed,
+    with the environment's key."""
+    with FakeAnthropicAPI() as elsewhere, FakeAnthropicAPI(_hello_world()) as api:
+        result = _run(elsewhere, tmp_path, "--api-key", "a-typed-key", "--base-url", api.url)
+    assert result.exit_code == 0, result.output
+    assert elsewhere.requests == []
+    assert {r.headers["authorization"] for r in api.requests} == {"Bearer a-typed-key"}
 
 
 def test_a_run_told_not_to_look_sends_no_picture(tmp_path: Path) -> None:
