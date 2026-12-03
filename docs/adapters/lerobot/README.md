@@ -1167,7 +1167,7 @@ something is printed and skipped:
 [dry-run] move_joints not sent
 ```
 
-Do this on a real arm before the first real run.
+This is worth doing on a real arm before the first real run.
 
 - **What it exercises:** the port, the calibration, the temperature read, the LLM, the allowlist
   and the budgets. It proves which verbs the LLM is going to reach for, with the arm standing
@@ -1268,18 +1268,19 @@ holds `manipulate` to the file's own words and its own time:
 #### How a segment ends
 
 When the task file says nothing else, `manipulate` runs for 10 s unless it ends sooner. Three
-things end it sooner and still count as a segment that ran:
+endings count as a segment that ran, and the verb is ok on them and on nothing else:
 
-1. Its chunks are played.
-2. The policy says it is done.
+1. Its time is up.
+2. Its chunks are played, or the policy says it is done.
 3. **It stalls.** The arm is no longer moving under it: every joint within 0.5 degrees of where
    it was for 1 s of goals. The arm is held where it stopped, because what stopped it may be in
    its way, and the policy's last goal would leave the servo pushing on.
 
-The verb is ok on those and on nothing else.
+What the verb does then, and what it says:
 
-- **The hold is sent again,** as it is after every ending that held, since a bus can lose a
-  hold's packet. A stall whose last hold did not reach the arm is a failure that says so.
+- **After a stall the hold is sent again,** as it is after every ending that held, since a bus
+  can lose a hold's packet. A stall whose last hold did not reach the arm is a failure that says
+  so.
 - **The summary** says why it ended, how long it ran, the chunks, the goals clipped to the
   travel and the ticks a second it achieved. It never says that the task is done: nothing on
   this arm can tell, and the pilot judges it from a fresh look at the arm.
@@ -1298,8 +1299,8 @@ For 1 s of goals over at least 2 of its policy's ticks, every joint stays within
 where it was, while a body joint's goal stays more than 5 degrees from where it reads. The goal
 is taken as it is sent, clipped into its travel.
 
-- **A sagging hold is not a press.** Five is the arm's own tolerance for a loaded joint settling
-  short of its goal.
+- **A hold that sags no more than that is not a press.** Five is the arm's own tolerance for a
+  loaded joint settling short of its goal.
 - **A joint at the edge of its travel** sent a goal past it pushes on nothing. The clip guard
   ends that pick.
 - **A policy that holds the arm where it reads,** for as long as it likes, is no stall.
@@ -1931,16 +1932,17 @@ first row alone, and the worked example on the page linked above.
 
 ## Safety
 
-This arm falls when its torque goes, and nothing in it stops a move if Roboglot goes quiet. So
-Roboglot reads the arm, limits what it sends, and is careful about when torque comes off.
+This arm falls when its torque goes, and nothing in LeRobot stops a move if Roboglot goes quiet.
+So Roboglot reads the arm, limits what it sends, and is careful about when torque comes off.
 
 > [!WARNING]
 > **Know these before anything moves.**
 >
 > * **Support the arm when a session starts.** Connecting takes torque off every motor for a
 >   moment ([below](#what-connecting-does)).
-> * **An SO-101 has no brake.** Let go of where it stands, it drops. Roboglot lets go of it only
->   at its [rest pose](#the-rest-pose), unless a person holding it asks
+> * **An SO-101 has no brake.** Let go of where it stands, it drops. Roboglot lets go of it at
+>   its [rest pose](#the-rest-pose), when a person holding it asks, and **where it stands when
+>   it refuses an arm it has just connected to,** one that is not calibrated for example
 >   ([below](#when-torque-comes-off)).
 > * **Do not leave it holding itself up.** Holding heats the servos, and one that reaches its
 >   cut-off goes slack without announcing it.
@@ -2016,8 +2018,10 @@ run on threads an exit does not join, so the verdict prints and the process ends
 
 #### When torque comes off
 
-**Torque is released only where the arm is known to be at its recorded rest pose, unless a
-person holding it asks.** The whole rule is [the torque rule](#the-torque-rule).
+**Torque is released only where the arm is known to be at its recorded rest pose, with two
+exceptions:** a person holding it asks, or Roboglot refuses an arm it has just connected to.
+Apart from that, every connect takes it off [for a moment](#what-connecting-does). How the pose
+is judged, and who may ask, is in [the torque rule](#the-torque-rule).
 
 - **At the close** Roboglot reads the joints one last time. Over an arm at rest it asks
   LeRobot's `disconnect()` to disable torque, which is LeRobot's default, because an arm at rest
@@ -2048,10 +2052,17 @@ person holding it asks.** The whole rule is [the torque rule](#the-torque-rule).
   drop it into your hands ([doctor](#doctor-and-robot-list---probe)).
 - **An exit that never reaches that last read leaves the arm holding too,** as a second Ctrl-C
   during the rest move or a crash does. Clear its way and run `roboglot robot release NAME`,
-  supporting it while that connects, or cut its power.
-- **A connect that Roboglot refuses lets go of the arm** when it is not calibrated, has no
-  calibration file or has no motors bus. A connect that fails any other way once the arm is
-  energised keeps its torque, and says so ([When it will not work](#when-it-will-not-work)).
+  supporting it while that connects, or hold it and cut its power.
+- **A connect that Roboglot refuses lets go of the arm where it stands,** when it is not
+  calibrated, has no calibration file or has no motors bus. LeRobot's connect has switched
+  torque on by then, and nothing has read where the arm is. So an arm that was holding itself up
+  **drops, before you can read the message:** support it whenever you connect.
+- **What that refusal says.** It says torque was taken off every motor where the arm stood, to
+  hold it and to put it down. Where LeRobot could not confirm that on some joints, it names them
+  and says they may still hold. Where Roboglot cannot tell which, it says so. After either, hold
+  the arm and cut its power.
+- **A connect that fails any other way** once the arm is energised keeps its torque, and says so
+  ([When it will not work](#when-it-will-not-work)).
 
 <details>
 <summary>What LeRobot does with an arm nobody closed</summary>
@@ -3255,9 +3266,15 @@ under its table, by the message's name.
 
 #### Before or during connect
 
-The arm is not touched by anything in the first block: these all happen before or during
-connect. Where a row says to keep a hand under the arm, some motors may be holding and others
-limp.
+These all happen before or during connect, and most of them before anything is written to a
+motor. A connect that got further before it failed may have switched torque, so **see to the arm
+before you look for the cause.** The message says which of these it is:
+
+- **Some motors may be holding and others limp.** Keep a hand under the arm.
+- **The arm was let go of where it stood,** because Roboglot refused it
+  ([When torque comes off](#when-torque-comes-off)). Nothing holds it up: hold it, and put it
+  down.
+- **The arm kept its torque.** Hold it, and cut its power.
 
 | What you see | What it means | What to do |
 |---|---|---|
@@ -3273,10 +3290,10 @@ limp.
 | `lerobot real: connect failed 3 times, the last on <joint> (id <N>), the first that did not answer: Failed to sync read 'Min_Position_Limit' from motor IDs [1, 2, 3, 4, 5, 6] after 1 tries. motor <N>: ...` (or `Max_Position_Limit`, `Homing_Offset`) | every attempt lost a reply in the calibration check LeRobot's connect makes after the handshake and before `configure()`. The joint named is the first whose reply did not come | check that joint's cable and connectors, that the servo supply is on, and that nothing else has the port open, then connect again |
 | `lerobot real: connect stopped after attempt <k> of 3, because a stop was asked for. ...` | a Ctrl-C, or `q`, while the connect was failing, and that connect was not tried again. The attempt's own failure follows | nothing to fix for the stop. Read the failure as the rows above, and where the message says some motors may be left with torque on and others off, keep a hand under the arm |
 | `lerobot real: connect failed: a LeRobot call (connect) has not come back within 30 s; ...` with `keep a hand under the arm` | the connect ran past its 30 second deadline, or LeRobot timed out itself. It may have stopped anywhere in the torque writes, and whatever torque it switched on stays on once Roboglot has exited | **keep a hand under the arm, and cut its power to let go of it.** Then check the USB cable and that nothing else has the port open, and connect again |
-| `lerobot real: the arm is not calibrated; run LeRobot's calibration first` | LeRobot read the motors back and they do not match a calibration | run `lerobot-calibrate` under the id Roboglot will use, and see [the id section](#the-name-you-give-the-arm-is-its-calibration-id) |
-| `lerobot real: the arm reports no calibration file, so nothing knows how far each joint travels` | there is no file for this id | the same fix, and check the path `doctor` prints |
+| `lerobot real: the arm is not calibrated; run LeRobot's calibration first` | LeRobot read the motors back and they do not match a calibration. Roboglot has taken torque off every motor where the arm stood, so nothing holds it up | **hold the arm, and put it down.** Where the message says some joints may still hold, or that it cannot tell, cut its power too. Then run `lerobot-calibrate` under the id Roboglot will use, and see [the id section](#the-name-you-give-the-arm-is-its-calibration-id) |
+| `lerobot real: the arm reports no calibration file, so nothing knows how far each joint travels` | there is no file for this id. Roboglot has let go of the arm here too | **hold the arm, and put it down,** as in the row above. Then the same fix, and check the path `doctor` prints |
 | `lerobot real: connect failed once the arm was energised: ... Nothing has read where the arm is, so Roboglot kept whatever torque connecting switched on rather than let it go where it stands: hold the arm, and cut its power.` | LeRobot's connect switched torque on, and then something that is not one of the refusals above failed. No read has said where the arm stands, so the port is closed with every motor still holding | **hold the arm, and cut its power.** `roboglot robot release` connects the same way, so it fails in the same place |
-| `lerobot real: only so101_follower is wired` / `this robot has no motors bus` | the config is not an SO-101 follower | Roboglot drives this one body; an SO-100 shares the calibration directory but is not wired here |
+| `lerobot real: only so101_follower is wired` / `this robot has no motors bus` | the config is not an SO-101 follower. The first comes before anything is opened. The second comes after the connect, and lets go of the arm as the two calibration rows do | at the second, **hold the arm, and put it down.** Roboglot drives this one body; an SO-100 shares the calibration directory but is not wired here |
 | `lerobot real: --camera-url 'opencv://7' did not open: ...` | the index is wrong, or the camera will not open under this backend | try the index `lerobot-find-cameras opencv` printed, add `?backend=msmf` on Windows, or drop a `width`/`height`/`fps` you pinned. The arm was not touched |
 | `lerobot real: --camera-url '...': fps='abc' is not a whole number` | a query key or value Roboglot does not accept | the message lists every key; this is refused before LeRobot is imported |
 | `lerobot real: --camera-url 'opencv://2': it has no ?name= and 2 cameras were given` | several cameras, and one of them is unnamed | add `?name=` to every url. The message shows the shape, `opencv://1?name=top --camera-url opencv://2?name=side`, and says what the name is for |
