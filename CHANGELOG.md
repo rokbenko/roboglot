@@ -1136,6 +1136,11 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   terminal how. The line speaks only of the stops sent since the service's stop came, the last
   one winning, in the run's record's own words. Where the run had not ended, the robot is as it
   left it: an arm keeps its torque on and holds where it stood.
+- **The onboard service's close looks at a worker thread that got an ended one's id.** The close
+  names a call still running on a thread pool of a library's, and ends the process in its place.
+  It told the workers there were before the service started from the later ones by their thread
+  ids, and the system gives an ended thread's id to a new one. A call still running on such a
+  worker was not named, and the process waited on it.
 - **`roboglot onboard stop` says the run stopped only once it has.** It printed `stopped the
   run in hand` as soon as the service had passed the stop on, so a run whose stop had not
   landed, or whose teardown was still sending, read as stopped. The service waits now, 5 s at
