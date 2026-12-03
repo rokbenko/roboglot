@@ -886,15 +886,19 @@ counted: a window only, the heartbeat period these tests serve at. Nothing is as
 
 
 async def _a_client_dies_while_the_arm_folds(*, press: bool) -> tuple[list[str], int, Any]:
-    """The shape of `test_a_client_dying_mid_session_...`, run in asyncio's own pure Python task
-    with `cancel` counted, which is how anyio delivers each of its cancels to the server's task.
-    The arm's closing fold is held for `FOLD_HELD_S`, and the cancels sent while it is held are
-    counted. With `press`, the task is cancelled once as the fold starts, as asyncio's runner
-    cancels the task a server runs in at a Ctrl-C. Returns what the robots were sent, the count,
-    and what the task group raised."""
+    """The shape of `test_a_client_dying_mid_session_...`, run in an asyncio task with `cancel`
+    counted, which is how anyio delivers each of its cancels to the server's task. The arm's
+    closing fold is held for `FOLD_HELD_S`, and the cancels sent while it is held are counted.
+    With `press`, the task is cancelled once as the fold starts, as asyncio's runner cancels the
+    task a server runs in at a Ctrl-C. Returns what the robots were sent, the count, and what the
+    task group raised.
+
+    The task is of the class a server really runs in, `asyncio.Task`, and not asyncio's pure
+    Python one: from Python 3.14 on `asyncio.current_task()` is None inside that one, so anyio
+    could not open a scope in it and the server never started."""
     import anyio
 
-    class Counted(asyncio.tasks._PyTask):  # type: ignore[name-defined,misc]
+    class Counted(asyncio.Task[None]):
         cancels = 0
 
         def cancel(self, msg: Any = None) -> bool:
@@ -934,6 +938,7 @@ async def _a_client_dies_while_the_arm_folds(*, press: bool) -> tuple[list[str],
 
     await asyncio.wait_for(arm.fold_started.wait(), HANG_GUARD_S)
     counted["before"] = host.cancels
+    assert host.cancels, "the dead client's own cancel was not counted, so no count below is one"
     if press:
         host.cancel()
     asyncio.get_running_loop().call_later(FOLD_HELD_S, let_go)

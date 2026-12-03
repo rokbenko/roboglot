@@ -232,6 +232,35 @@ def test_the_arms_serial_library_row_asks_for_rustypot_by_its_metadata(
     assert doctor._installed("rustypot") is None
 
 
+def test_doctor_names_the_python_the_arm_needs_where_its_extra_brings_no_lerobot(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """On 3.11, and on 3.14 and newer, `uv pip install roboglot[lerobot]` succeeds and brings the
+    adapter alone, and doctor went on saying `not installed (roboglot[lerobot])`, which sent a
+    person back to the install that had just worked. The rows of both extras say why now, and
+    which Python brings it. Where LeRobot can be installed, they name the extra as they did."""
+    from roboglot.adapters import base
+
+    rows = ("lerobot", "lerobot (feetech bus)", "lerobot-vla (transformers)")
+    here = sys.version_info[:2]
+
+    def said() -> dict[str, str]:
+        return {c.name: c.detail for c in doctor.collect().extras}
+
+    monkeypatch.setattr(doctor, "_installed", lambda _module: None)
+    monkeypatch.setattr(base, "LEROBOT_PYTHONS", ((9, 8), (9, 9)))
+    why = f"LeRobot has no build for Python {here[0]}.{here[1]}: the real arm and its learned "
+    elsewhere = said()
+    assert {elsewhere[row] for row in rows} == {
+        f"not installed: {why}policies need Python 9.8 or 9.9"
+    }
+    monkeypatch.setattr(base, "LEROBOT_PYTHONS", (here,))
+    takes = said()
+    assert [takes[row] for row in rows] == [f"not installed ({doctor.EXTRAS[r][1]})" for r in rows]
+    others = set(takes) - set(rows)
+    assert {name: takes[name] for name in others} == {name: elsewhere[name] for name in others}
+
+
 def test_an_unknown_robot_fails_the_report_rather_than_raising() -> None:
     report = doctor.collect("nope:x")
     assert report.robot is not None and report.robot.error is not None

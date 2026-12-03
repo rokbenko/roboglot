@@ -10,6 +10,7 @@ the drift and the nightly's report jobs do is held beside their scripts' tests.
 from __future__ import annotations
 
 import re
+import tomllib
 from pathlib import Path
 from typing import Any
 
@@ -82,6 +83,26 @@ def test_the_workflows_and_their_jobs_are_the_ones_this_file_names() -> None:
     assert not list(WORKFLOWS.glob("*.yaml"))
     for name, jobs in JOBS.items():
         assert set(_workflow(name)["jobs"]) == jobs, name
+
+
+def test_the_suite_runs_on_every_python_the_packages_declare() -> None:
+    """The classifiers named 3.11 and 3.12 while anybody on a newer Python could install Roboglot,
+    and on 3.14 a bound on what a downloaded file may nest had moved and nothing ran to say so.
+    Every Python a classifier names is one ci.yml's test job runs the whole suite on: all of them
+    on Linux, and the oldest and the newest on macOS and Windows."""
+    project = tomllib.loads((REPO / "pyproject.toml").read_text(encoding="utf-8"))["project"]
+    named = "Programming Language :: Python :: "
+    declared = [c.removeprefix(named) for c in project["classifiers"] if c.startswith(f"{named}3.")]
+    assert project["requires-python"] == f">={declared[0]}"
+    matrix = _workflow("ci.yml")["jobs"]["test"]["strategy"]["matrix"]
+    assert matrix["python"] == declared
+    left_out = [(cell["os"], cell["python"]) for cell in matrix["exclude"]]
+    cells = {
+        image: [python for python in declared if (image, python) not in left_out]
+        for image in matrix["os"]
+    }
+    ends = [declared[0], declared[-1]]
+    assert cells == {"ubuntu-latest": declared, "macos-latest": ends, "windows-latest": ends}
 
 
 def test_every_action_is_pinned_by_the_commit_of_a_release_named_beside_it() -> None:

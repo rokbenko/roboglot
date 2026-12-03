@@ -365,7 +365,8 @@ OFFICIAL: tuple[AdapterInfo, ...] = (
                 "verified",
                 owner="rok",
                 date=ARM_BENCH[0].day,
-                note=f"{arm_history()}; an SO-100 runs the same code and none has; Python 3.12+",
+                note=f"{arm_history()}; an SO-100 runs the same code and none has; Python 3.12 "
+                "or 3.13",
             ),
         },
         family=("arm",),

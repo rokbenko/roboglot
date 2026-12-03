@@ -5377,6 +5377,74 @@ async def test_a_press_in_those_seconds_holds_the_arm_somebody_was_placing(tmp_p
     assert mock.close_note is not None and "torque was left on" in mock.close_note
 
 
+@pytest.mark.parametrize("gone", ["the stop is still on its way", "the arm went silent"])
+async def test_nobody_is_told_to_let_go_of_an_arm_that_may_be_limp(
+    tmp_path: Path, gone: str
+) -> None:
+    """The count says to take the hands away, and somebody who does that to a limp arm drops it. An
+    arm still in their hands with no refusal known is one whose take-hold has not landed: the stop
+    outlasted the time it has and goes on by itself, so the rest move a moment later could find it
+    taken, and folded it under the hand with no word said. One that stopped answering once it was
+    taken may have lost its supply. Both are told to keep hold of it, and neither is folded."""
+    mock = LeRobotMock(rest_pose=REST)
+    person = ClockedPerson(mock, answers=[False])
+    loop = _ends_while_it_is_placed(mock, person, tmp_path)
+    stop = mock.stop
+
+    async def not_landed() -> None:
+        mock.sequence.append("stop")
+
+    async def then_silent() -> None:
+        await stop()
+
+        async def no_answer() -> Any:
+            raise TransportError("the arm did not answer")
+
+        mock.get_state = no_answer  # type: ignore[method-assign]
+
+    def once_they_press(_person: ScriptedPerson) -> None:
+        mock.joints.update(PLACED)
+        mock.stop = not_landed if gone.startswith("the stop") else then_silent  # type: ignore[method-assign]
+        loop.executor.abort.set()
+
+    person.on_wait = once_they_press
+    result = await loop.run()
+    assert result.reason == "kill switch"
+
+    assert COUNT not in person.said, "told to let go of an arm nothing is known to hold"
+    assert person.said == [AgentLoop.STILL_UNCONFIRMED], person.said
+    assert mock.sequence.count("rest") == 1, "the fold the run began with, and no other"
+    events = Transcript.read(result.run_dir / "transcript.jsonl")
+    assert _stages(events) == ["released", "skipped"], "and the record says why"
+    assert AgentLoop.STILL_UNCONFIRMED in [e["text"] for e in events if e["kind"] == "note"]
+
+
+async def test_an_enter_the_record_cannot_hold_still_gets_the_gripper_question(
+    tmp_path: Path,
+) -> None:
+    """The invitation said to put what the task needs in the gripper, so from the moment it is
+    answered the jaws may be holding something. Writing the answer down came first, and where the
+    disk was full the run ended as one nobody had answered and folded on it."""
+    mock = LeRobotMock(rest_pose=REST)
+    person = ScriptedPerson(mock, places=PLACED, answers=[True, False])
+    person.asks_a_person = True  # type: ignore[misc]
+    loop = AgentLoop(_by_hand(mock, person, tmp_path))
+
+    def full(*_args: Any, **_kwargs: Any) -> Any:
+        raise OSError(28, "No space left on device")
+
+    def fills_up(_person: ScriptedPerson) -> None:
+        loop.event_log.record = full  # type: ignore[method-assign]
+
+    person.on_wait = fills_up
+    with pytest.raises(OSError):
+        await loop.run()
+    assert [text for text, _until, _abort in person.asked] == [
+        AgentLoop.PLACE_IT,
+        AgentLoop.HAND_IT_BACK,
+    ]
+
+
 async def test_declaring_with_arguments_that_are_no_object_declares_nothing(
     tmp_path: Path,
 ) -> None:

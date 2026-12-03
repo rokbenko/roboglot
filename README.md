@@ -1363,7 +1363,7 @@ uv run pytest -m serial
 uv run roboglot validate tasks/*.glot
 ```
 
-CI runs them on Python 3.11 and 3.12, on Linux, macOS and Windows, and one Python on your own machine is enough before a push. A bare `uv sync` builds the environment on 3.12, the Python `.python-version` names, and [CONTRIBUTING.md](CONTRIBUTING.md) says how to keep a 3.11 one beside it.
+CI runs them on Python 3.11, 3.12, 3.13, 3.14 and 3.15 on Linux, and on 3.11 and 3.15 on macOS and Windows, and one Python on your own machine is enough before a push. A bare `uv sync` builds the environment on 3.12, the Python `.python-version` names, and [CONTRIBUTING.md](CONTRIBUTING.md) says how to keep a 3.11 one beside it.
 
 **Thank you to everyone who has sent Roboglot code.** 0.6 was the first release built on other people's pull requests, and both of them changed the project: one gave every robot a memory between runs, the other closed a budget a slow LLM could walk straight through. A bug report or a `.glot` that mostly fails counts too, because that is data.
 

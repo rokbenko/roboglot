@@ -74,6 +74,7 @@ from roboglot.adapters.base import (
     GripperResult,
     HandResult,
     RestResult,
+    no_lerobot_here,
 )
 from roboglot.adapters.catalogue import arm_history
 from roboglot.adapters.threads import DaemonThreads
@@ -1699,7 +1700,7 @@ class LeRobotReal:
                 module, _, name = arm.config.rpartition(".")
                 built = getattr(importlib.import_module(module), name)
         except ImportError as e:
-            raise AdapterNotInstalled("lerobot", "roboglot[lerobot]") from e
+            raise AdapterNotInstalled("lerobot", "roboglot[lerobot]", also=no_lerobot_here()) from e
         self.lerobot_version = getattr(lerobot, "__version__", None)
         check_port(self.port, label=self.label)
         if built is None:
@@ -1713,7 +1714,7 @@ class LeRobotReal:
             from lerobot.cameras import ColorMode, Cv2Backends, Cv2Rotation
             from lerobot.cameras.opencv import OpenCVCamera, OpenCVCameraConfig
         except ImportError as e:  # up.CAMERA_EXPORTS: the config is not in lerobot.cameras
-            raise AdapterNotInstalled("lerobot", "roboglot[lerobot]") from e
+            raise AdapterNotInstalled("lerobot", "roboglot[lerobot]", also=no_lerobot_here()) from e
         return OpenCVCamera(
             OpenCVCameraConfig(
                 index_or_path=spec.index_or_path,

@@ -42,7 +42,7 @@ process that owns the arm's serial bus. So there are two:
 |---|---|---|
 | Command | `roboglot run`, `roboglot drive` or `roboglot serve-mcp`, with `--policy-url` | `roboglot policy serve --policy OWNER/NAME@REVISION` |
 | Install | `roboglot[lerobot]` | `roboglot[lerobot-vla]`: LeRobot, torch and transformers |
-| Python | 3.12 | 3.12 |
+| Python | 3.12 or 3.13 | 3.12 or 3.13 |
 | Owns | the serial bus, the pacing, the step cap, every guard and every stop | the checkpoint, its processors and the inference |
 | Reaches the other | an HTTP client with no torch in it | nothing: it answers on port 9875 |
 
@@ -61,7 +61,7 @@ Only the arm reaches a server: `lerobot:mock` runs a scripted policy of its own 
 
 ### 1. Install the server's extra
 
-It needs Python 3.12, and the arm's own 3.12 environment can hold it too:
+It needs Python 3.12 or 3.13, and the arm's own environment can hold it too:
 
 ```bash
 uv pip install "roboglot[lerobot-vla]"
@@ -311,7 +311,7 @@ Pi0.5, Pi0, X-VLA, GR00T N1.7 and SmolVLA want a GPU. The server runs there, bou
 machine's own loopback, and the laptop reaches it through an ssh tunnel. The arm's process stays
 on the laptop, with the arm.
 
-**1. On the GPU machine**, a Linux box with an NVIDIA GPU and Python 3.12:
+**1. On the GPU machine**, a Linux box with an NVIDIA GPU and Python 3.12 or 3.13:
 
 ```bash
 uv pip install "roboglot[lerobot-vla]"
