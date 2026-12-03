@@ -2,8 +2,7 @@
 
 A decision LLM is a classifier that sits in front of the pilot LLM and answers the turns that are
 a choice among calls the robot already has. It writes no text, so it cannot write a joint angle or
-a sentence. It stays off unless you name one with `--decision-llm`. This page says what one does
-in a run, how to try one without letting it decide anything, and how to pick one.
+a sentence. It stays off unless you name one with `--decision-llm`.
 
 * **Why it exists.** Roboglot asks one question a turn, *which single tool call now*, and pays a
   frontier LLM's full latency for it whether the answer is `report_state` or a six-joint pose. On
@@ -26,8 +25,7 @@ in a run, how to try one without letting it decide anything, and how to pick one
   one, in a wire format of its own, `POST /v1/decisions`.
 * **How to pick one.** Roboglot treats them all as one seam with a row of data in front of it, so
   most of this page is about the half that does not change with the vendor.
-  [The ones Roboglot names](#the-ones-roboglot-names) compares the rows, and each has a page of
-  its own.
+  [The ones Roboglot names](#the-ones-roboglot-names) compares the rows.
 * **Nothing is switched on for you.** Roboglot installs no decision LLM, needs no key for one, and
   never switches this on because it found a key in your `.env`.
 
@@ -121,7 +119,7 @@ A run that names no decision LLM is Roboglot exactly as it has always been.
 
 ## The ones Roboglot names
 
-Roboglot names seven decision LLMs, and every row is data in
+Every row is data in
 [`roboglot/agent/decision/catalogue.py`](../../../roboglot/agent/decision/catalogue.py) and
 nothing else: a name, a summary, an install line, an address, an LLM id, a key variable and a
 rate. Adding a wire-compatible server is one row, one page and no code. That is why the escape
@@ -136,8 +134,6 @@ hatch near the bottom of the table exists for the ones Roboglot has never heard 
 | `opendecision` | `OpenDecision` on PyPI | your own machine, no GPU needed | `pip install OpenDecision && opendecision serve` | none needed | `http://127.0.0.1:8000` | `opendecision` | [opendecision](opendecision.md) |
 | `local` | whoever wrote your server | wherever you put it | `--decision-url http://host:port (or ROBOGLOT_DECISION_URL)` | none needed | you have to say | the server names its own | [local](local.md) |
 | `laya` | an encoder off Hugging Face | **in this process**, no server at all | `uv pip install "roboglot[laya]"`, which pulls torch. Its weights download on first use | none needed | none at all | `typed-decisions` | [laya](laya.md) |
-
-Three things about the columns:
 
 * **How you get it running** is a command you can paste on four of the seven rows. The catalogue
   row holds exactly that command with nothing else inside it. Where a cell here adds a clause, as
@@ -270,8 +266,6 @@ measure it first, which is what `--decision-mode shadow` is for.
 
 ## Install and switch on
 
-Install the extra for the row you want, then name it with `--decision-llm`.
-
 ```bash
 uv pip install "roboglot[decision]"                  # the System One client, for every System One row
 uv pip install "roboglot[openai]"                    # the openai row, on the pilot's own SDK
@@ -350,7 +344,7 @@ ROBOGLOT_DECISION_LLM)
 **Frames where no frame may go** stop it too. That is asking for frames with no decision LLM
 named, with a row that cannot see (every row but `openai`), or with `openai` at an address that is
 not one of OpenAI's hosts, a server of your own on this machine included. A frame is a picture of
-wherever the robot is. A typo here stops the run rather than being read either way:
+wherever the robot is, so a typo here stops the run rather than being read either way:
 
 ```
 $ roboglot run arm-grip-check --robot lerobot:mock --llm fake --decision-llm kev --decision-frames --no-memory
@@ -367,9 +361,6 @@ to be explained and where it has to be right.
 > pilot LLM's.**
 
 ### 1. What the arm can and cannot hand over
-
-On the arm, what a decision LLM can take depends on whether a verb is a choice, a number or a
-sentence.
 
 | | Tools | Concrete calls | Who answers |
 |---|---|---|---|
@@ -420,7 +411,7 @@ The wave at the top of the README, exactly as it happened on 2026-09-15:
 
 **Two of the ten.** Six of that run's calls author joint angles and can never be the stepper's,
 and two more are prose. That is the honest arithmetic on the one run this project has on real
-hardware, stated plainly rather than as a friendlier example.
+hardware.
 
 The stepper is asked on every turn, so this run pays for ten questions to save two pilot LLM
 calls. That still comes out ahead, and by a good margin, but it is the least favourable task in
@@ -492,7 +483,7 @@ Five things in that are worth reading twice.
 
 ### 4. The other nine bodies
 
-The other nine bodies run the same loop and the same rule, with no per-body code anywhere.
+They run the same loop and the same rule, with no per-body code anywhere.
 
 [`microduck-lookout`](../../../tasks/microduck-lookout.glot) is the most discrete task Roboglot
 ships. `gaze` in five directions, `observe`, `report_state`, `quack` and `stop` are all choices,
@@ -504,8 +495,6 @@ escalates every turn. The stepper costs it one question a step and nothing else.
 not broken, and the log says `not_offered` for it without a request being made at all.
 
 ## How much faster, and how much cheaper
-
-This section estimates what a decision LLM saves in time and in money, from figures named below.
 
 > [!IMPORTANT]
 > **Everything in this section is an estimate, and nobody has run any decision LLM against a
@@ -636,8 +625,6 @@ second run. On `arm-grip-check`, where two turns in three were a choice in the r
 arithmetic gives close to three times less waiting.
 
 ### What would make this wrong
-
-Four things could make these figures wrong.
 
 - **The real latency against a robot's state.** 0.114 s is TypeSafe's figure on TypeSafe's task,
   and it is the only published one on this page. Roboglot sends a different shape of request from a
@@ -1072,13 +1059,11 @@ fake answering in its place. If you run any of it, the numbers are worth an issu
 
 ## Writing a plugin
 
-A plugin is how you add a decision LLM that is not a System One server.
-
-Such a decision LLM might have its own API, its own transport, or be a wrapper round something
-that was never meant for this. It announces itself through the entry point group
-`roboglot.decision_llms`, exactly the way a third party's robot adapter does. Roboglot never has
-to know about you, and nothing here has to change to let you in. A server that answers OpenAI's
-`POST /v1/decisions` is the one case that needs no plugin: it is the `openai` row, with
+A plugin adds a decision LLM that is not a System One server: its own API, its own transport, or a
+wrapper round something that was never meant for this. It announces itself through the entry point
+group `roboglot.decision_llms`, exactly the way a third party's robot adapter does. Roboglot never
+has to know about you, and nothing here has to change to let you in. A server that answers
+OpenAI's `POST /v1/decisions` is the one case that needs no plugin: it is the `openai` row, with
 `--decision-url` at its own address ([openai](openai.md)).
 
 One module, one function, and five or six module-level strings that describe the row `doctor` will
@@ -1187,12 +1172,9 @@ Four flags and five variables. The flag always beats the variable.
 
 `ROBOGLOT_DECISION_PRICE` takes the same form `--price` does for the pilot LLM. It is Roboglot's
 own variable rather than any SDK's, which is why it is not spelled `TYPESAFE_*`: everything with
-that prefix is read by `typesafe_sdk` itself, while this one Roboglot reads and applies. Either
-way the rate a run was actually costed at is written into `run_start` and into the `decision`
-block, so reading a bench directory back next month does not depend on the rate card not having
-moved.
-
-And the rest:
+that prefix is read by `typesafe_sdk` itself. Either way the rate a run was actually costed at is
+written into `run_start` and into the `decision` block, so reading a bench directory back next
+month does not depend on the rate card not having moved.
 
 | What | How |
 |---|---|
@@ -1215,8 +1197,6 @@ The four flags are on `roboglot run` and `roboglot drive`, and nowhere else. The
 sit in front of.
 
 ## Limitations
-
-These are the limits of a decision LLM today.
 
 - **Text only, but for one row on a run that asks.** Roboglot sends no image, audio or video to any
   row here, though Jev's own page now lists images among what it takes

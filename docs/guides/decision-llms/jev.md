@@ -12,8 +12,8 @@ what Roboglot installs is not the LLM but its client,
 A hosted System One LLM, and the one every other row is imitating.
 
 * **Where it runs.** On TypeSafe's machines. TypeSafe publish no parameter count, no architecture
-  and no weights: it is an API and nothing else, so the hardware it needs is a network connection
-  and a key, and the only thing running on your machine is an HTTP client.
+  and no weights, so the hardware it needs is a network connection and a key, and the only thing
+  running on your machine is an HTTP client.
 * **What it takes.** TypeSafe's page now lists text and images as its input, for 1.14 and 1.13
   alike. Roboglot sends it text alone, because `sees` is false on every row but `openai`.
 * **How much.** It has **32k tokens for the state plus the longest question, under a 64k request
@@ -27,15 +27,13 @@ A hosted System One LLM, and the one every other row is imitating.
   and whitespace-containing keys, and accepts the literal `local`, which is what every self-hosted
   row sends instead. Wanting a key is why `ROBOGLOT_DECISION_URL` is not read for it, as it is not
   for `openai`, the one other row that wants one.
-* **The extra.** `roboglot[decision]`, which is the client and nothing else.
-* **Python 3.10 or newer.** The interpreter floor is the client's: `typesafe-sdk` 0.7.1 needs it.
+* **The extra.** `roboglot[decision]`, the client and nothing else.
+* **Python 3.10 or newer,** the client's floor: `typesafe-sdk` 0.7.1 needs it.
 * **The client.** `typesafe-sdk` is MIT-licensed, read here at **0.7.1** (published to PyPI
   2026-09-21, read 2026-09-22), against the LLM id `jev-1.13.0` the row then pinned. The row pins
   `jev-1.14.0`, TypeSafe's newest, since 2026-11-14.
 
 ## The shortest way to try it
-
-Install the extra, set the key, and run the grip check on the mock arm in shadow mode.
 
 ```bash
 uv pip install "roboglot[decision]"    # not run here
@@ -46,7 +44,8 @@ roboglot run arm-grip-check --robot lerobot:mock --decision-llm jev --decision-m
 ## The row
 
 A decision LLM has no `upstream_api.py` the way a robot adapter does: every name Roboglot spells
-for it lives in its row in [`catalogue.py`](../../../roboglot/agent/decision/catalogue.py).
+for it lives in its row in [`catalogue.py`](../../../roboglot/agent/decision/catalogue.py),
+`PRESETS["jev"]`.
 
 | Field | Value |
 |---|---|
@@ -62,17 +61,16 @@ for it lives in its row in [`catalogue.py`](../../../roboglot/agent/decision/cat
 | `extra` | `decision`, so `roboglot[decision]` |
 | `sdk` | `typesafe_sdk` |
 
-That is `PRESETS["jev"]` in `catalogue.py`. A test reads the LLM id, the key variable, the install
-line and the extra back off this page and compares them with the row, so a cell that drifts fails
-the suite. `--decision-url` overrides the address for one run, and
-`--decision-llm jev:jev-1.13.0`, the version the pin moved from, overrides the id.
+A test reads the LLM id, the key variable, the install line and the extra back off this page and
+compares them with the row, so a cell that drifts fails the suite. `--decision-url` overrides the
+address for one run, and `--decision-llm jev:jev-1.13.0`, the version the pin moved from,
+overrides the id.
 
 ## What it costs
 
 TypeSafe publish **$0.042 per million input tokens, output not charged**, the same for 1.14 and
 1.13 ([their models page](https://docs.typesafe.ai/models), read 2026-09-21 and again 2026-11-14).
-It is one of the two rows with a published rate, `openai` the other. A run at a `--decision-url`
-is costed at the self-hosted $0 instead (see the warning below).
+It is one of the two rows with a published rate, `openai` the other.
 
 The latency figure is TypeSafe's too: **TypeSafe's own worked example puts one call at 0.114 s and
 $0.000081** against 8.566 s and $0.013880 for an LLM. Their front page turns that into a headline
@@ -134,19 +132,19 @@ What was read, what is assumed, and where the page stands.
 | Constructor | `AsyncTypeSafeClient(*, api_key, model, retry, timeout, headers, transport, http_client, base_url)`, all keyword-only, on `httpx2>=2.0.0` (not `httpx`), `pydantic>=2.12` and `tenacity>=9`; both clients are context managers, and never closing one emits no warning | `systemone.py` builds it while the CLI is still parsing, so a bad install is a sentence before the robot connects, and `roboglot[decision]` is this client and nothing else |
 | Key handling | `TypeSafeError` at construction with no key and no `TYPESAFE_API_KEY`; the validator rejects empty, non-ASCII, non-printable and whitespace-containing keys and accepts `local` | `doctor` reports the variable unset, and a run that names this row without a key says so once before it connects to the robot and carries on without the stepper: `DecisionMissingKey` is what `decision_llm_is_available` puts in that sentence, and is never raised. `NO_KEY = "local"` in `base.py` is what every keyless row sends |
 | Address | argument, else `TYPESAFE_BASE_URL`, else `https://api.typesafe.ai`, `rstrip("/")`, with `SYSTEM_ONE_PATH = "/v1/systemone"` from `typesafe_sdk/_core/constants.py` appended by string concatenation | the row's `url` is `none` and Roboglot passes `base_url` only when a flag gave one, path and all, so the constant follows whatever path `--decision-url` carries, and an address that already ends in `/v1` reaches `/v1/v1/systemone` |
-| Two timeouts | `RetryPolicy` frozen: `max_retries=2, backoff_initial=0.5, backoff_max=5.0, backoff_jitter=0.25, http_statuses={408, 429, 500..599}, respect_retry_after=True, timeout=30.0`, and the client's own `timeout=`, default `10.0` s (what each clock covers is under [What to know](#what-to-know-before-you-point-a-robot-at-it)) | overridden with `max_retries=1, backoff_max=0.2, timeout=1.0` because one retry fits a one-second turn and two do not, plus twice `TIMEOUT_S` on the client itself, above the stepper's own `asyncio.timeout` around `decide()`, so that bound is the one clock that ends a turn |
+| Two timeouts | `RetryPolicy` frozen: `max_retries=2, backoff_initial=0.5, backoff_max=5.0, backoff_jitter=0.25, http_statuses={408, 429, 500..599}, respect_retry_after=True, timeout=30.0`, and the client's own `timeout=`, default `10.0` s (what each clock covers is under [What to know](#what-to-know-before-you-point-a-robot-at-it)) | overridden with `max_retries=1, backoff_max=0.2, timeout=1.0` because one retry fits a one-second turn and two do not, plus twice `TIMEOUT_S` on the client itself, so the stepper's bound is the one clock that ends a turn |
 | The call | `system_one(state, questions, *, model, retry, timeout, extra_headers, extra_body, response_model)`, async; the SDK always sends `model`, substituting its own default when the call names none, and its own headers (`Authorization: Bearer <key>`, `User-Agent: typesafe-sdk/0.7.1`, `X-TypeSafe-SDK`, `X-TypeSafe-Runtime`, `X-TypeSafe-Retry-Count` on retries) overwrite anything passed in `headers=` | one request a turn carrying all four questions, with the row's id named explicitly so the record says what Roboglot asked for; Roboglot passes no headers, because one passed here would be silently discarded |
 | Plain dicts are questions | `Noul`, `Choice` and `Score` plus the three TypedDicts; a noul dict needs only `{"type": "noul"}`, while choice and score require criteria | the four questions are built once as dicts and reach every backend unrebuilt |
 | Response | `SystemOneResponse` has exactly `model`, `usage` and `answers`, plus `nouls`, `choices` and `scores` views; missing `model` or `usage` raises `TypeSafeAPIResponseValidationError`, though contents are lenient and `usage: {}` parses. There is no `latency` attribute, contrary to the docs site, which is wrong there. Answers parse `strict=True`: a noul spelled `"0.9"` is rejected, an int `1` widens to `1.0`, and unknown answer types are dropped with a warning rather than failing the response | `stepper._answer` reads it as an object or as a plain mapping and Roboglot times the call itself into `latency_s`; a partly answered turn costs the turn as `gate: unreadable` rather than moving the body on two questions nobody answered |
 | Error taxonomy | `TypeSafeError`, `TypeSafeAPIError(status, body, headers, endpoint, .request_id)` with per-status subclasses (400, 401, 403, 404, 422, 429, 5xx), plus connection, timeout and response-validation errors | `Stepper.advise` catches everything and records `gate: error`; a decision LLM may never end a run |
-| Price | $0.042 per million input tokens, output not charged, the same for 1.14 and 1.13 (see [What it costs](#what-it-costs)) | one of the two rows with a published rate, `openai` the other; carried as `Price` and stamped on `run_start` beside the name, LLM and url |
+| Price | $0.042 per million input tokens, output not charged, the same for 1.14 and 1.13 (see [What it costs](#what-it-costs)) | carried as `Price` and stamped on `run_start` beside the name, LLM and url |
 
 ## UNVERIFIED, and what Roboglot does about each
 
 | Name | The assumption | What Roboglot does |
 |---|---|---|
 | `WIRE_COMPATIBLE` | that the answer keeps the shape `typesafe-sdk` parses | the SDK requires the `model` and `usage` keys present, contents allowed to be null; Roboglot's own reader takes an object or a plain mapping, and an answer it cannot read costs the turn as `gate: unreadable` or `gate: error` and hands it to the pilot LLM rather than raising |
-| `CONFIDENCE_MEANS_THE_SAME` | that its confidence is comparable to the one Roboglot's floors were set against. Here it is the same LLM those numbers came from, which is as close as this gets, and TypeSafe still publish no formula behind the probability | nothing automatic; `--decision-mode shadow` records what it would have chosen without letting it act, which is how the floors get re-tuned |
+| `CONFIDENCE_MEANS_THE_SAME` | that its confidence is comparable to the one Roboglot's floors were set against. Here it is the same LLM those numbers came from, which is as close as this gets | nothing automatic; `--decision-mode shadow` records what it would have chosen without letting it act, which is how the floors get re-tuned |
 | `LATENCY_UNDER_ONE_SECOND` | that 0.114 s on TypeSafe's own task holds on a robot's state over your own network. Nobody has measured it against a robot | `TIMEOUT_S` is 1.0 s, enforced with `asyncio.timeout` around `decide()` in `stepper.py` so it holds whatever the backend is; a turn that runs out escalates to the pilot LLM and the record says how long it waited |
 | `USAGE_REPORTED` | whether the token counts come back on a real call. Both are typed optional and documented as absent where the API did not report one | where a count is missing or is not a measurement, Roboglot estimates the request at four characters to the token and marks the turn `usage_estimated`; at $0.042 per million the money either way is a rounding error, and the flag is there so nobody reads the estimate as an invoice |
 | `PYTHON_FLOOR` | that the SDK's own 3.10 floor is the SDK's problem | nothing; `roboglot[decision]` is a small HTTP client that runs on Roboglot's own Python, and the LLM runs on TypeSafe's machines |
@@ -176,6 +174,6 @@ Run it in shadow mode on your own bench and report what came back.
   `TYPESAFE_BASE_URL`, `--decision-url` and `TYPESAFE_DEFAULT_MODEL` all move those and a number
   without them is not reproducible.
 * **A floor moves on calibration rather than opinion**, confidence bucketed against agreement per
-  verb class, as [How a turn is decided](README.md#how-a-turn-is-decided) sets out. Two of the
-  four are numbers TypeSafe publish and the brake and the confirm gate sit exactly on them, so
-  evidence that they are wrong *here* is the most load-bearing thing anybody can send.
+  verb class, as [How a turn is decided](README.md#how-a-turn-is-decided) sets out. The brake and
+  the confirm gate sit exactly on the two numbers TypeSafe publish, so evidence that they are
+  wrong *here* is the most load-bearing thing anybody can send.

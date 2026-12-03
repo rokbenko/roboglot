@@ -15,7 +15,7 @@ DiffusionGemma 26B-A4B, a discrete-diffusion LLM rather than an autoregressive o
   read is a single forward pass, which is where the speed comes from.
 * **Two backends.** vLLM serves `nvidia/diffusiongemma-26B-A4B-it-NVFP4` on NVIDIA. MLX serves
   `mlx-community/diffusiongemma-26B-A4B-it-4bit` on Apple silicon.
-* **Licence.** Apache-2.0, and so are the weights (NVIDIA / Google).
+* **Licence.** The weights are Apache-2.0 too (NVIDIA / Google).
 
 ## What you need
 
@@ -31,9 +31,6 @@ DiffusionGemma 26B-A4B, a discrete-diffusion LLM rather than an autoregressive o
 
 ## The shortest way to try it
 
-Start the server with docker, or from a checkout on Apple silicon, then run the grip check on the
-mock arm in shadow mode.
-
 ```bash
 docker run -d --gpus all --ipc=host -p 127.0.0.1:8080:8080 -v ~/.cache/huggingface:/root/.cache/huggingface razorback16/openjev:0.7.0   # not run here: the vLLM path, 24 GB of VRAM and an 18 GB download
 pip install -e ".[mlx]" && OPENJEV_BACKEND=mlx python -m openjev   # not run here: the MLX path, from a checkout
@@ -44,7 +41,7 @@ roboglot run arm-grip-check --robot lerobot:mock --decision-llm openjev --decisi
 ## The row
 
 A decision LLM has no `upstream_api.py`, so every name Roboglot spells lives in
-[`catalogue.py`](../../../roboglot/agent/decision/catalogue.py).
+[`catalogue.py`](../../../roboglot/agent/decision/catalogue.py), `PRESETS["openjev"]`.
 
 | Field | Value |
 |---|---|
@@ -55,11 +52,10 @@ A decision LLM has no `upstream_api.py`, so every name Roboglot spells lives in
 | `url` | `http://127.0.0.1:8080` |
 | `key_env` | `none`, a server that wants no key: the client sends the literal `local` instead, the word `NO_KEY` holds in `base.py`, so a hosted key sitting in the same `.env` is never posted to a port on your own machine |
 | `llm_id` | `openjev-latest` |
-| `price` | `none`, which is not free and not unknown (see [What it costs](#what-it-costs)) |
+| `price` | `none`, see [What it costs](#what-it-costs) |
 | `extra` | `decision`, installed as `roboglot[decision]` |
 | `sdk` | `typesafe_sdk`, the import that says whether that extra is here |
 
-That is `PRESETS["openjev"]` in [`catalogue.py`](../../../roboglot/agent/decision/catalogue.py).
 A test checks that this page carries the row's url, LLM id, install line and extra, so a row that
 changes without its page fails the suite. `--decision-url` overrides the address and
 `--decision-llm openjev:openjev-0.1` the LLM id.
@@ -90,7 +86,7 @@ changes without its page fails the suite. `--decision-url` overrides the address
   did. The noise is seeded from the request, so the same turn gets the same answer.
 - **It speaks a second wire format.** Since 0.7.0 it also answers OpenAI's Decisions API at
   `POST /v1/decisions`, "so the OpenAI SDKs' `client.decisions.create` works too". This row
-  speaks `/v1/systemone`, as every server row here does.
+  speaks `/v1/systemone`.
 
 > [!WARNING]
 > Both defaults are loopback: `OPENJEV_HOST` is `127.0.0.1`, and the image sets
@@ -112,7 +108,7 @@ What was read, what is assumed, and where the page stands.
 | Caps | a choice takes as many options as the tokenizer has one-token labels, at most `MAX_CHOICES` 255, "Jev's limit on one choice's options", and more is 400 `Too many choices. Must have at most <n> choices.`; a score takes at most 10 levels; one read takes at most `MAX_LABEL_IDS` 512 label tokens, "the image raises it from 128"; a request takes at most 256 questions (`OPENJEV_MAX_QUESTIONS`), 8 images and a 64 MiB body; and a single-option choice or single-level score is answered locally at probability 1.0 and bills no tokens (`engine.build_schema` puts them in `forced`) | theoretical here: Roboglot's largest Choice on any shipped body is 28 options, every core and body verb that can be one plus `escalate`, far under every one of these; and every Choice Roboglot sends has at least two options, `next_verb` with `escalate` and `feasible` with its three answers, so none is `forced` |
 | Confidence, noise and the seed | confidence is `1 - H(p)/ln K`, clamped to 0..1; a request with a slot whose entropy exceeds `OPENJEV_AUTO_THRESHOLD` (0.1) is read again with fresh noise, up to `OPENJEV_AUTO_MAX` (4) reads in all, and averaged, and "re-reads are the server's own policy and are not billed", while `samples`, a field Roboglot never sends, bills every read it asks for; the seed is sha256 over the state, the questions and any image URLs, "Same request, same noise draws: answers are reproducible." | the confidence is compared against `FLOORS` in `stepper.py`, two of them numbers TypeSafe publish and two of them Roboglot's own and not this server's; identical turns get identical answers, which is what makes a shadow-mode bench replayable |
 | `usage` | both fields present, `output_tokens` 0 unless the OpenJev-only `think` field was set, "as in Jev's contract unless a thought was generated" | `Stepper._bill` uses a measured count where there is one and marks the turn `usage_estimated` where there is not; a self-hosted row costs $0 either way |
-| Concurrency, and what it publishes | the vLLM backend takes 64 reads in flight (`OPENJEV_MAX_INFLIGHT`) behind a queue of 512 (`OPENJEV_MAX_QUEUE`), then 529 `overloaded_error` with `retry-after: 1`; the MLX backend reads one at a time; a 503 `api_error`, "inference backend unavailable" and the exception's type, with `retry-after: 2`, says it cannot reach vLLM, and its README says a read that waits more than 120 s for vLLM gets one too, which Jev's documented set (422/400/401/403/429/529) has no room for. Its README's table, on 0.6.0 and an RTX PRO 6000 Blackwell with three questions a request and no prefill reused: a 49-token state at p50 30 ms one at a time and 331 / 669 ms p50 / p95 at 64, a 2,047-token one at 83 ms and 2.9 / 5.4 s; MLX is about 0.2-0.4 s for a 3-question request on an M3 Ultra | Roboglot sends one request a turn and allows the SDK one retry (`MAX_RETRIES = 1`) inside `TIMEOUT_S`, which the SDK skips when the server's `retry-after` would outlast that budget, as both of these do; whatever the SDK raises is caught in `Stepper.advise`, recorded as `gate: error` and handed to the pilot LLM, because a decision LLM may never end a run. The seam allows 1.0 s, which its table meets for a 49-token state at every concurrency it measured and for a 2,047-token one only one at a time |
+| Concurrency, and what it publishes | the vLLM backend takes 64 reads in flight (`OPENJEV_MAX_INFLIGHT`) behind a queue of 512 (`OPENJEV_MAX_QUEUE`), then 529 `overloaded_error` with `retry-after: 1`; the MLX backend reads one at a time; a 503 `api_error`, "inference backend unavailable" and the exception's type, with `retry-after: 2`, says it cannot reach vLLM, and its README says a read that waits more than 120 s for vLLM gets one too, which Jev's documented set (422/400/401/403/429/529) has no room for. Its README's table, on 0.6.0 and an RTX PRO 6000 Blackwell with three questions a request and no prefill reused: a 49-token state at p50 30 ms one at a time and 331 / 669 ms p50 / p95 at 64, a 2,047-token one at 83 ms and 2.9 / 5.4 s; MLX is about 0.2-0.4 s for a 3-question request on an M3 Ultra | Roboglot sends one request a turn and allows the SDK one retry (`MAX_RETRIES = 1`) inside `TIMEOUT_S`, which the SDK skips when the server's `retry-after` would outlast that budget, as both of these do; whatever the SDK raises is caught in `Stepper.advise`, recorded as `gate: error` and handed to the pilot LLM, because a decision LLM may never end a run |
 | Install, and the vLLM it rides | not on PyPI, and `pip install openjev` installs an unrelated package (PyPI `openjev` 0.0.1 points at github.com/balys/openjev); the docker command is its README's, verbatim, where `--ipc=host` is vLLM's shared memory and the mount is the 18 GB of weights. The vLLM part, vllm-project/vllm#57250, was "merged on 2026-09-22", and the image "pins upstream vLLM main at `a3e0243b`" | the line a reader copies off this page is the one that cannot land on somebody else's project, and a restarted container does not download the weights again; nothing Roboglot sends touches `vllm_xargs` |
 | Other routes | `POST /v1/decisions`, OpenAI's Decisions API over the same read, new in 0.7.0; `POST /v1/chat/completions`, which drops `temperature`, `seed`, penalties, reasoning switches and `response_format` before vLLM sees them; `GET /v1/models` and `GET /health`; every response carries `x-typesafe-request-id` and `x-request-id`. Its README also advertises a hosted endpoint, api.codiv.ai, the homepage its `pyproject.toml` names, with 100M input tokens free on sign-up and `sk-codiv-...` keys | Roboglot posts `/v1/systemone` and nothing else, and this row points at a server you started, never at that hosted endpoint |
 
@@ -123,7 +119,7 @@ What was read, what is assumed, and where the page stands.
 | `WIRE_COMPATIBLE` | that its `/v1/systemone` response keeps the shape `typesafe_sdk` parses | the SDK requires the `model` and `usage` keys present, `model` a string and the usage counts allowed to be null; Roboglot's own reader takes an answer as an object or as a plain mapping, and one it cannot read costs the turn as `gate: unreadable` or `gate: error` and hands it to the pilot LLM rather than raising |
 | `CONFIDENCE_MEANS_THE_SAME` | that its confidence is comparable to the one Roboglot's floors were set against. It is not: this server computes confidence as `1 - H(p)/ln K`, and the floors (brake 0.50, read 0.60, motion 0.85, confirm 0.90) are Jev-shaped and unmeasured here | nothing automatic. `--decision-mode shadow` records what it would have chosen without letting it act, which is how the floors get re-tuned |
 | `LATENCY_UNDER_ONE_SECOND` | that it answers inside the turn budget. Its own table says yes for a 49-token state at every concurrency it measured and for a 2,047-token one only one at a time, and nobody has measured it against a robot | `TIMEOUT_S` is 1.0 s, enforced with `asyncio.timeout` around `decide()` in `stepper.py` so it holds whatever the backend is; a turn that runs out escalates to the pilot LLM and the record says how long it waited |
-| `USAGE_REPORTED` | whether its token counts mean anything, given that it bills one read where it may have run four | where a count is missing or not a measurement, Roboglot estimates the request at four characters to the token and marks the turn `usage_estimated`, and a self-hosted row is costed at $0 either way |
+| `USAGE_REPORTED` | whether its token counts mean anything, given that it bills one read where it may have run four | where a count is missing or not a measurement, Roboglot estimates the request at four characters to the token and marks the turn `usage_estimated` |
 | `PYTHON_FLOOR` | its own interpreter floor is its own | nothing. `roboglot[decision]` is a small HTTP client that runs on Roboglot's own Python, and the server runs in whatever environment you start it in |
 | `MODEL_IDS_ARE_A_CLOSED_SET` | that the id in the row stays accepted: it is `openjev-latest` today, and a pinned Jev version is a 400 | the id lives in the row rather than in shared code, so correcting it is one line, and `--decision-llm openjev:<id>` is the override in the meantime |
 | `CHOICES_CAPPED_AT_255` | that Roboglot's fan-out fits under its caps | it does, by a wide margin: the largest Choice on any shipped body is 28 options, counted from the per-verb table `tests/test_decision.py` freezes |

@@ -19,21 +19,16 @@ Three checkpoints, all pulled from Hugging Face the first time one is asked for:
   tokens), which is the one Roboglot asks for
 
 The bundle repo holds all three, `english` at the root and the other two in subfolders, and
-`snapshot_download` fetches only the one asked for. It is Apache-2.0, and wants Python 3.10 and
-up.
+`snapshot_download` fetches only the one asked for. It wants Python 3.10 and up.
 
 ## What you need
 
-* **The extra.** `roboglot[laya]`, which pulls torch. The weights download on first use. There is
-  no port and no key.
+* **The extra.** `roboglot[laya]`, which pulls torch.
 * **No GPU.** It needs none, which is the point of it: the order is `cuda -> mps -> cpu`, an
   unavailable device warns and falls back, an out-of-memory falls back at runtime too, and
   float32 is forced on `cpu` and `mps`.
 
 ## The shortest way to try it
-
-Install the extra, then run the grip check on the mock arm in shadow mode. Nothing starts after
-the install.
 
 ```bash
 uv pip install "roboglot[laya]"   # not run here; nothing to start after it, and no port and no key
@@ -43,8 +38,8 @@ roboglot run arm-grip-check --robot lerobot:mock --decision-llm laya --decision-
 ## The row
 
 Every name Roboglot spells for it lives in its row in
-[`catalogue.py`](../../../roboglot/agent/decision/catalogue.py), a decision LLM having no
-`upstream_api.py`.
+[`catalogue.py`](../../../roboglot/agent/decision/catalogue.py), `PRESETS["laya"]`, a decision
+LLM having no `upstream_api.py`.
 
 | Field | Value |
 |---|---|
@@ -55,12 +50,11 @@ Every name Roboglot spells for it lives in its row in
 | `url` | `none`, because it has no address at all and nothing leaves the machine |
 | `key_env` | `none`; the field names a server that wants no key, and this is not a server, so not even the literal `local` the HTTP client would send goes anywhere |
 | `llm_id` | `typed-decisions` |
-| `price` | `none`, which is neither free nor unknown (see [What it costs](#what-it-costs)) |
+| `price` | `none`, see [What it costs](#what-it-costs) |
 | `extra` | `laya`, so `roboglot[laya]` |
 | `sdk` | `laya`, the import name that says whether the extra is here |
 
-That is `PRESETS["laya"]` in [`catalogue.py`](../../../roboglot/agent/decision/catalogue.py), and a
-test reads the url, the LLM, the key, the install line and the extra back off this page.
+A test reads the url, the LLM, the key, the install line and the extra back off this page.
 `--decision-url` overrides the address, which here overrides nothing because there is none to
 move, while `--decision-llm laya:multilingual` overrides the LLM id.
 
@@ -76,11 +70,10 @@ move, while `--decision-llm laya:multilingual` overrides the LLM id.
 
 ## What to know before you point a robot at it
 
-- **The LLM name Roboglot sends is `typed-decisions`, not `laya`**, and it is the fact most worth
-  being exact about. `predict(model=...)` goes through `normalise_name()`, which lowercases,
-  strips and then looks up a closed alias table, raising `ValueError` on anything else, so a
-  Hugging Face repo id is rejected and the bare name `laya` is an alias for the plain **English**
-  checkpoint rather than the decision-tuned one.
+- **The LLM name Roboglot sends is `typed-decisions`, not `laya`.** `predict(model=...)` goes
+  through `normalise_name()`, which lowercases, strips and then looks up a closed alias table,
+  raising `ValueError` on anything else, so a Hugging Face repo id is rejected and the bare name
+  `laya` is an alias for the plain **English** checkpoint rather than the decision-tuned one.
 - **The Router's defaults are built for a notebook, not for a run.** `max_loaded=1` with
   `preload=False` evicts on every LLM switch, a reload its own README measures at 7.4 s against
   a one-second budget. Roboglot builds `Router(preload=True, default=<the LLM>)` so what is
@@ -97,10 +90,10 @@ move, while `--decision-llm laya:multilingual` overrides the LLM id.
     work. A load the second overtook goes on to its end and is kept, so the first turn after it
     is answered. A forward pass goes on to its end and its answer is dropped.
   * While either is still running and no turn is waiting for it, a turn starts nothing behind it
-  and goes to the pilot LLM as `gate: error`. Its record says
-  `Busy: the load of the decision LLM's weights was still running` or
-  `Busy: a forward pass an earlier turn started was still running`. At most one load and one pass
-  exist at a time.
+    and goes to the pilot LLM as `gate: error`. Its record says
+    `Busy: the load of the decision LLM's weights was still running` or
+    `Busy: a forward pass an earlier turn started was still running`. At most one load and one
+    pass exist at a time.
   * `roboglot drive` loads before its prompt opens. `roboglot run` loads on its first turn, so
     the turns of a run's first seconds can read that way.
 - **Its confidence is two scales under one key, and neither is Jev's.**
@@ -150,7 +143,7 @@ What was read, what is assumed, and where the page stands.
 | `WIRE_COMPATIBLE` | that its result keeps the shape Roboglot's reader parses, though nothing here goes near `typesafe_sdk` | the SDK wants the `model` and `usage` keys present and lets their contents be null; Roboglot's own reader takes an answer as an object or as a plain mapping, and one it cannot read costs the turn as `gate: unreadable` or `gate: error` and goes to the pilot LLM rather than raising |
 | `CONFIDENCE_MEANS_THE_SAME` | that its confidence is comparable to the one Roboglot's floors were set against. It is not: this one computes confidence by its own formula, and the floors (brake 0.50, read 0.60, motion 0.85, confirm 0.90) are Jev-shaped and unmeasured here | nothing automatic. `--decision-mode shadow` records what it would have chosen without letting it act, which is how the floors get re-tuned |
 | `LATENCY_UNDER_ONE_SECOND` | that a forward pass answers inside the turn budget on whatever CPU you have. Nobody has measured it against a robot | `TIMEOUT_S` is 1.0 s, enforced with `asyncio.timeout` around `decide()` in `stepper.py` so it holds whatever the backend is; a turn that runs out escalates to the pilot LLM and the record says how long it waited |
-| `USAGE_REPORTED` | that `int(attention_mask.sum())` is the number you would want billed. It is what the LLM actually read, which is the honest answer for a forward pass and not the same thing as a hosted API's notion of an input token, and the zero output is a constant rather than a count | Roboglot takes it as a measurement, so these turns are recorded without `usage_estimated` while a row that counts nothing is recorded with it. It costs nothing either way: a checkpoint in this process is charged at the self-hosted $0 |
+| `USAGE_REPORTED` | that `int(attention_mask.sum())` is the number you would want billed. It is what the LLM actually read, which is the honest answer for a forward pass and not the same thing as a hosted API's notion of an input token, and the zero output is a constant rather than a count | Roboglot takes it as a measurement, so these turns are recorded without `usage_estimated` while a row that counts nothing is recorded with it. It costs nothing either way |
 | `PYTHON_FLOOR` | that its own interpreter floor is its own | nothing. `roboglot[laya]` is an import into Roboglot's own process, on Roboglot's own Python |
 | `ALIAS_TABLE_IS_CLOSED` | that `typed-decisions` keeps resolving | an unknown name raises `ValueError` rather than falling back to `english`, which is the right direction: a rename would refuse the run rather than quietly answer with the wrong checkpoint |
 | `OPTIONS_OVER_HEAD_MAX_LEN_RAISE` | that Roboglot's labels fit in 192 tokens | a wide allowlist is where they would not, and that turn becomes `gate: error` and goes to the pilot LLM; `MAX_CALLS_PER_VERB` of 12 bounds one verb's share of it |
@@ -178,7 +171,6 @@ Run it in shadow mode on your own bench and report what came back:
   turn came back as `gate: error` with `ValueError` as its `error`, which is what options that
   overflow `head_max_len` raise.
 * **Send that turn's `labels` with it.** The record keeps an error's type and never its message,
-  and how many calls your body put on offer, and how long they are, is what decides whether they
-  fit.
+  and how many calls your body put on offer, and how long they are, decide whether they fit.
 * **If a floor looks wrong,** [how a turn is decided](README.md#how-a-turn-is-decided) has them,
   and a shadow record moves one.

@@ -4,39 +4,33 @@ OpenAI's Decisions API, hosted: gpt-6-luna over POST /v1/decisions. It is made b
 ([platform.openai.com](https://platform.openai.com/)), in public beta since 2026-10-06, and the
 only interface is an API. So what Roboglot installs is not the LLM but its client, the `openai` SDK
 the pilots already use. It is the one row on the table whose wire format is not System One's, so
-its client, [`decisions_api.py`](../../../roboglot/agent/decision/decisions_api.py), translates:
-Roboglot's questions into OpenAI's shape on the way out, and the answers back into Roboglot's.
+its client, [`decisions_api.py`](../../../roboglot/agent/decision/decisions_api.py), translates.
 
 **Nothing here has ever answered a real robot.**
 
 ## What it is
 
 An LLM OpenAI host that answers typed questions about a piece of text with probabilities rather
-than prose: the same kind of thing as every other row on the table, in a different shape on the
-wire.
+than prose: the same kind of thing as every other row on the table.
 
 * **The request** carries the state and every question at once. A yes or no question is a
   `predicate`, and a choice lists its options as values.
 * **The answers** come back as a list in which each one names the question it answers. So the four
-  questions Roboglot asks every decision LLM go out translated, and the answers come back
-  translated into the shape the stepper reads, by name and never by position.
-* **Images.** It takes images as well as text. Roboglot sends it the same JSON state every other
-  row is sent, and a picture only on a run that asks for one with `--decision-frames`
+  questions Roboglot asks every decision LLM go out translated, and the answers come back in the
+  shape the stepper reads, by name and never by position.
+* **Images.** It takes images as well as text. Roboglot sends it the same JSON state as every other
+  row, and a picture only on a run that asks for one with `--decision-frames`
   ([Showing it the camera](#showing-it-the-camera---decision-frames)).
 
 ## What you need
 
-* **A key.** `OPENAI_API_KEY`, the same key the `openai` pilot reads. It goes to OpenAI's own API
-  alone ([below](#what-to-know-before-you-point-a-robot-at-it)).
-* **The extra.** `roboglot[openai]`, the pilot's own, which the lock carries at **3.22.1** over a
-  floor of 1.66.
+* **A key.** `OPENAI_API_KEY`, the one the `openai` pilot reads. It goes to OpenAI's own API alone
+  ([below](#what-to-know-before-you-point-a-robot-at-it)).
+* **The extra.** `roboglot[openai]`, which the lock carries at **3.22.1** over a floor of 1.66.
 * **What was read.** OpenAI's Decisions guide, its API reference and openai-python on 2026-10-08,
   against the LLM id `gpt-6-luna`, and openai-python's 1.66.0 and 3.22.1 on 2026-10-09.
 
 ## The shortest way to try it
-
-Install the extra, set the key, and run the grip check on the mock arm in shadow mode, with a fake
-as the pilot.
 
 ```bash
 uv pip install "roboglot[openai]"    # not run here: the pilot's own extra, in roboglot[all] too
@@ -47,7 +41,7 @@ roboglot run arm-grip-check --robot lerobot:mock --llm fake --decision-llm opena
 ## The row
 
 Every name Roboglot spells for it lives in its row in
-[`catalogue.py`](../../../roboglot/agent/decision/catalogue.py).
+[`catalogue.py`](../../../roboglot/agent/decision/catalogue.py), `PRESETS["openai"]`.
 
 | Field | Value |
 |---|---|
@@ -64,18 +58,17 @@ Every name Roboglot spells for it lives in its row in
 | `sdk` | `openai` |
 | `sees` | `True`, the one row that may be shown the camera, and only on a run that asks with `--decision-frames`, at OpenAI's own hosts. Every other row is sent text and nothing else |
 
-That is `PRESETS["openai"]` in `catalogue.py`. A test reads the address, the LLM id, the key
-variable, the install line, the extra and the rate back off this page and compares them with the
-row, so a cell that drifts fails the suite. `--decision-llm openai:<id>` names another LLM id for
-one run, and `--decision-url` another address, under the rules below.
+A test reads the address, the LLM id, the key variable, the install line, the extra and the rate
+back off this page and compares them with the row, so a cell that drifts fails the suite.
+`--decision-llm openai:<id>` names another LLM id for one run, and `--decision-url` another
+address, under the rules below.
 
 ## What it costs
 
 OpenAI charge **$0.10 per million input tokens, and nothing for output, cache reads or cache
 writes**, which is the only figure of theirs used here. For speed they publish a ratio and no
 latency: *"about 10x faster than the Responses API"*, which nothing here repeats as a Roboglot
-measurement. A run at a `--decision-url` that is not OpenAI's own is costed at the self-hosted $0
-instead (see the warning below).
+measurement.
 
 ## What to know before you point a robot at it
 
@@ -134,9 +127,9 @@ instead (see the warning below).
     stepper's one-second bound is the clock that ends a turn. A turn that runs out of it is
     recorded as the stepper's `TimeoutError: no answer within 1.0 s` rather than, as it once was at
     random, as the SDK's own timeout, and a 429 or a 5xx is a turn the record calls an error.
-  * Before a client's first request the SDK also asks which platform it is on, which on a cold
-    Windows machine is a WMI query or a subprocess. So Roboglot has that asked while the client is
-    built, before the robot connects, and no turn waits for it.
+  * Before a client's first request the SDK asks which platform it is on, which on a cold Windows
+    machine is a WMI query or a subprocess. So Roboglot has that asked while the client is built,
+    before the robot connects, and no turn waits for it.
 - **A question it declines ends the turn on a gate of its own.** The API may refuse any one
   question rather than answer it, and the stepper reads that before any answer. The turn goes to
   the pilot LLM on the gate `refused`, whichever of the four was declined, `feasible` included,
@@ -152,9 +145,9 @@ instead (see the warning below).
 
 ## Showing it the camera (`--decision-frames`)
 
-This is the one row Roboglot may show a picture, and only on a run that asks. `--decision-frames`, or
-`ROBOGLOT_DECISION_FRAMES=1`, shows it the robot's primary camera, the picture the detections
-describe, with each turn the stepper asks about. It is off unless a run says so.
+This is the one row Roboglot may show a picture, and only on a run that asks. `--decision-frames`,
+or `ROBOGLOT_DECISION_FRAMES=1`, shows it the robot's primary camera, the picture the detections
+describe, with each turn the stepper asks about.
 
 - **What goes.** The picture that turn's observation read, as one JPEG: a copy in RGB, shrunk until
   its longest side is at most 512 pixels and never enlarged, at quality 85, to be looked at in
@@ -164,10 +157,10 @@ describe, with each turn the stepper asks about. It is off unless a run says so.
     `picture`, a sentence saying an image went beside it.
   * A JPEG over 256 kB is not sent, and at that size and quality none comes near it: random noise
     filling a 512 by 512 frame came to under 200 kB.
-- **Where it may go.** To OpenAI's own hosts alone, the same eleven the key goes to, decided by the
-  same rule. A run that asks for frames with no decision LLM named, with any row but this one, or
-  with a `--decision-url` that is not one of those hosts, a server of your own on this machine
-  included, stops before the robot connects:
+- **Where it may go.** To OpenAI's own hosts alone, the eleven the key goes to, decided by the same
+  rule. A run that asks for frames with no decision LLM named, with any row but this one, or with a
+  `--decision-url` that is not one of those hosts, a server of your own on this machine included,
+  stops before the robot connects:
 
   ```
   $ roboglot run arm-grip-check --robot lerobot:mock --llm fake --decision-llm openai --decision-url http://127.0.0.1:8765 --decision-frames --no-memory
@@ -265,11 +258,11 @@ What was read, what is assumed, and where the page stands.
 
 It has never answered a real robot, and this page says so until somebody reports that it has.
 
-* **A fake of the SDK.** In the suite the client is exercised against a fake of the SDK
+* **A fake of the SDK.** In the suite the client is exercised against one
   ([`tests/fake_decisions_api.py`](../../../tests/fake_decisions_api.py)) rather than against
   OpenAI.
 * **A stand-in for the API.** Wherever the SDK is installed, the real one drives a real
-  `roboglot run` against a stand-in for the API on 127.0.0.1
+  `roboglot run` against one on 127.0.0.1
   ([`tests/fake_openai_decisions.py`](../../../tests/fake_openai_decisions.py),
   [`tests/test_decisions_api_wire.py`](../../../tests/test_decisions_api_wire.py)). It shows the
   headers the SDK actually sends where the key is meant to go and where it is not. Both prove
@@ -304,6 +297,6 @@ Run it in shadow mode on your own bench and report what came back.
   OpenAI's examples have it, and, with `--decision-frames`, what a frame adds to a turn's latency
   and to the tokens it bills.
 * **Say which host you reached,** `api` or a regional one, because the rate and the latency can
-  both differ between them.
+  both differ.
 * **A floor moves on calibration rather than opinion**, confidence bucketed against agreement per
   verb class, as [How a turn is decided](README.md#how-a-turn-is-decided) sets out.

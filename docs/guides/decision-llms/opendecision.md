@@ -23,8 +23,6 @@ during startup rather than lazily.
 
 ## The shortest way to try it
 
-Install the server, serve it, then run the grip check on the mock arm in shadow mode.
-
 ```bash
 pip install OpenDecision && opendecision serve   # not run here: wants Python >= 3.13, and the first serve downloads the LLM before it listens
 uv pip install "roboglot[decision]"   # not run here: the client Roboglot posts with
@@ -34,8 +32,9 @@ roboglot run arm-grip-check --robot lerobot:mock --decision-llm opendecision --d
 ## The row
 
 Every name Roboglot spells for it lives in its row in
-[`catalogue.py`](../../../roboglot/agent/decision/catalogue.py): a decision LLM has no
-`upstream_api.py`, because there is nothing here to import, only a port to post to.
+[`catalogue.py`](../../../roboglot/agent/decision/catalogue.py), `PRESETS["opendecision"]`: a
+decision LLM has no `upstream_api.py`, because there is nothing here to import, only a port to
+post to.
 
 | Field | Value |
 |---|---|
@@ -46,14 +45,12 @@ Every name Roboglot spells for it lives in its row in
 | `url` | `http://127.0.0.1:8000`, its own default host and port |
 | `key_env` | `none`, a server that wants no key: the client sends the literal `local` instead, so a hosted `TYPESAFE_API_KEY` sitting in the same `.env` is never posted to a port on your own machine |
 | `llm_id` | `opendecision`, accepted and ignored by the server, sent anyway so the record says what Roboglot asked for |
-| `price` | `none`, which is not free and not unknown (see [What it costs](#what-it-costs)) |
+| `price` | `none`, see [What it costs](#what-it-costs) |
 | `extra` | `decision`, installed as `roboglot[decision]` |
 | `sdk` | `typesafe_sdk`, the import whose presence says whether that extra is here |
 
-That is `PRESETS["opendecision"]` in
-[`catalogue.py`](../../../roboglot/agent/decision/catalogue.py), and a test reads the address,
-the LLM id, the key, the install line and the extra back off this page. `--decision-url`
-overrides the address, and `--decision-llm opendecision:<id>` the LLM id.
+A test reads the address, the LLM id, the key, the install line and the extra back off this page.
+`--decision-url` overrides the address, and `--decision-llm opendecision:<id>` the LLM id.
 
 ## What it costs
 
@@ -88,7 +85,7 @@ What was read, what is assumed, and where the page stands.
 
 | Thing | Value | What Roboglot does with it |
 |---|---|---|
-| Release and interpreter | `0.1.1` on PyPI, uploaded 2026-09-20, Apache-2.0, a developer preview in its own README; `requires-python >= 3.13`, with `torch>=2.14`, `transformers>=5.17` and `fastapi>=0.141` under it | the pin this page was read at. Roboglot's venv is 3.11 and its CI is 3.11 and 3.12, so this row needs a 3.13 environment of its own, every time. The display name is `OpenDecision`, PEP 503 makes `pip install opendecision` resolve identically, and the import name is lowercase |
+| Release and interpreter | `0.1.1` on PyPI, uploaded 2026-09-20, Apache-2.0; `requires-python >= 3.13`, with `torch>=2.14`, `transformers>=5.17` and `fastapi>=0.141` under it | the pin this page was read at. This row needs a 3.13 environment of its own, every time. The display name is `OpenDecision`, PEP 503 makes `pip install opendecision` resolve identically, and the import name is lowercase |
 | Weights and device | `MoritzLaurer/ModernBERT-large-zeroshot-v2.0`, about 400M parameters, chosen at startup by `--model` or `OPENDECISION_MODEL` and downloaded then rather than lazily; the device auto-picks `cuda`, then `mps`, then `cpu` | the first serve blocks on the download, so start it once before a robot is waiting on it; the CPU path is why the catalogue's summary says without a GPU |
 | Bind and surface | `--host` defaults to `127.0.0.1` and `--port` to `8000` (`src/opendecision/cli.py`), and bare `opendecision` prints help and exits 0; `GET /health`, `POST /v1/systemone`, `POST /v1/documents/decide`, `GET /docs`, `GET /openapi.json`, plus an extra `relation` question type | the row's `url` is `http://127.0.0.1:8000` and the install line ends in `serve` because nothing listens without it (`python -m opendecision serve` works too). The SDK posts `/v1/systemone` and nothing else; the documents endpoint and the extra type are additive, and ignoring them leaves TypeSafe's own surface |
 | Auth | none anywhere: `api_key`, `authorization`, `bearer`, `Depends`, `middleware`, `security` and `cors` return zero hits across its app, schemas, cli, engine, documents, rules and evidence modules; its own example constructs `TypeSafeClient(api_key="local", base_url="http://127.0.0.1:8000")` | the row has no `key_env`, so `systemone.py` sends the literal `local` in the key field, which is what its own example expects, and never a hosted key |
@@ -106,9 +103,9 @@ What was read, what is assumed, and where the page stands.
 | `CONFIDENCE_MEANS_THE_SAME` | that its confidence is comparable to the one Roboglot's floors were set against. It is not: the floors (brake 0.50, read 0.60, motion 0.85, confirm 0.90) are two numbers TypeSafe publish with two of Roboglot's own set between them, all four Jev-shaped and none of them measured here, and this server computes confidence by entropy over its own distribution | nothing automatic. `--decision-mode shadow` records what it would have chosen without letting it act, which is how the floors get re-tuned |
 | `LATENCY_UNDER_ONE_SECOND` | that a four-question turn, two of them multi-pass choices on a CPU, answers inside the turn budget. Nobody has measured it against a robot | `TIMEOUT_S` is 1.0 s, enforced with `asyncio.timeout` around `decide()` in `stepper.py` so it holds whatever the backend is; a turn that runs out escalates to the pilot LLM and the record says how long it waited |
 | `MODEL_FIELD_IGNORED` | that the LLM Roboglot names is the LLM that answers | it is not: the server's is chosen at startup, so the record says what Roboglot asked for rather than what ran, and `--model` on the server is the only place the two can be made to agree |
-| `USAGE_REPORTED` | whether a tokenised request length means anything as a token count | where a count is missing or is not a measurement, Roboglot estimates the request at four characters to the token and marks the turn `usage_estimated`, and a self-hosted row is costed at $0 either way |
+| `USAGE_REPORTED` | whether a tokenised request length means anything as a token count | where a count is missing or is not a measurement, Roboglot estimates the request at four characters to the token and marks the turn `usage_estimated` |
 | `NO_LOCK_ON_THE_PIPELINE` | that one robot at a time is enough | Roboglot sends one request a turn, so a single robot is fine and a team pointed at one instance is not |
-| `PYTHON_FLOOR` | that a 3.13-only server is one you can actually start; its interpreter floor is its own | nothing. `roboglot[decision]` is a small HTTP client that runs on Roboglot's own Python, and the server runs in whatever environment you start it in, which here has to be a separate one |
+| `PYTHON_FLOOR` | that a 3.13-only server is one you can actually start; its interpreter floor is its own | nothing. `roboglot[decision]` is a small HTTP client that runs on Roboglot's own Python, and the server runs in whatever environment you start it in |
 
 ## Status
 

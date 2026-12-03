@@ -19,9 +19,7 @@ Kev 1.0 is four checkpoints.
   revision such as `jaredpalmer/kev-4b@qwen3`. The weights download from Hugging Face when the
   server starts, before it listens, so the first start is slow and needs network.
 * **Speed.** It times Kev-4B at 18.1 ms for six questions on an H100 and 721 ms for five on an Apple
-  M5, 136 ms when the text repeats, all inside Roboglot's one-second budget before any HTTP is
-  added.
-* **Licence.** Apache-2.0.
+  M5, 136 ms when the text repeats.
 
 ## What you need
 
@@ -44,8 +42,6 @@ Kev 1.0 is four checkpoints.
 
 ## The shortest way to try it
 
-Clone the tag, serve a checkpoint, then run the grip check on the mock arm in shadow mode.
-
 ```bash
 git clone --branch kev-1.0 https://github.com/jaredpalmer/kev   # not run here
 cd kev                                                          # not run here
@@ -58,7 +54,8 @@ roboglot run arm-grip-check --robot lerobot:mock --decision-llm kev --decision-m
 ## The row
 
 A decision LLM has no `upstream_api.py` the way an adapter does, so every name Roboglot spells for
-it lives in its row in [`catalogue.py`](../../../roboglot/agent/decision/catalogue.py).
+it lives in its row in [`catalogue.py`](../../../roboglot/agent/decision/catalogue.py),
+`PRESETS["kev"]`.
 
 | Field | Value |
 |---|---|
@@ -69,14 +66,13 @@ it lives in its row in [`catalogue.py`](../../../roboglot/agent/decision/catalog
 | `url` | `http://127.0.0.1:8009` |
 | `key_env` | `none`, a server that wants no key: `systemone.py` sends the literal `local` instead, so a `TYPESAFE_API_KEY` sitting in the same `.env` is never posted to a port on your own machine |
 | `llm_id` | `kev-latest` |
-| `price` | `none`, which is neither free nor unknown (see [What it costs](#what-it-costs)) |
+| `price` | `none`, see [What it costs](#what-it-costs) |
 | `extra` | `decision`, installed with `roboglot[decision]` |
 | `sdk` | `typesafe_sdk`, the import that says whether that extra is here |
 
-That is `PRESETS["kev"]` in `catalogue.py`. A test checks that this page carries the row's address,
-LLM id, install line and extra, so a row that changes without its page fails the suite.
-`--decision-url http://127.0.0.1:8008` overrides the address, `--decision-llm kev:<id>` the LLM id,
-which Kev only echoes back.
+A test checks that this page carries the row's address, LLM id, install line and extra, so a row
+that changes without its page fails the suite. `--decision-url http://127.0.0.1:8008` overrides the
+address, `--decision-llm kev:<id>` the LLM id, which Kev only echoes back.
 
 ## What it costs
 
@@ -103,8 +99,6 @@ LLM at, $0.
   * One thread runs every forward pass and takes up to 64 queued requests at once (`MAX_BATCH`), and
     runs them "with CUDA graphs, shared state and row passes; otherwise one request at a time". The
     graphs are on for any GPU torch reports as `cuda`, AMD's ROCm included at this tag.
-  * Its README has a container serving Kev-4B at about 101 requests a second on an H100 for 64
-    clients, network time extra.
   * `latency_ms` times the batch a request ran in, "not its wait in the queue", so a busy instance
     adds wait that the field does not show.
 - **A long state is refused, not cut.** A state over 65,536 tokens is a 422 unless the server was
@@ -139,7 +133,7 @@ What was read, what is assumed, and where the page stands.
 | Thing | Value | What Roboglot does with it |
 |---|---|---|
 | Weights and checkpoint | Kev 1.0: Qwen3.5 0.8B, 4B or 9B frozen, plus a rank-16 LoRA adapter and a small pointer head, and Kev-27B with every weight of Qwen3.8-27B trained; which one is fixed at startup by `--run`, a Hub revision after an `@`, and "Each Hub repo has a `v1.0` tag, so `--run jaredpalmer/kev-4b@v1.0` always loads the same weights", which for `kev-4b` is the commit `6cfce5c2` of 2026-10-01; they download from Hugging Face on first use | nothing is imported or vendored: Roboglot holds an address and an LLM id, and the row's install line serves `jaredpalmer/kev-4b@v1.0` |
-| Install and the name | clone only: its README installs it from a clone, `pip install kev` installs the unrelated K.E.V. ORM at 0.10.0, and it ships no console script, hence `python -m kev.serve`. Python `>=3.12,<3.14`, `transformers>=5.17,<6`, `torch>=2.6,<2.9`, and `mlx-lm` in its `serve` extra on Apple silicon | the row's install line clones the `kev-1.0` tag and pins the weights to `v1.0`, where Kev 1.0's release notes clone `main`, and the hub's table quotes it verbatim; the pins are the server's own business, `roboglot[decision]` being an HTTP client on Roboglot's Python |
+| Install and the name | clone only: its README installs it from a clone, `pip install kev` installs the unrelated K.E.V. ORM at 0.10.0, and it ships no console script, hence `python -m kev.serve`. Python `>=3.12,<3.14`, `transformers>=5.17,<6`, `torch>=2.6,<2.9`, and `mlx-lm` in its `serve` extra on Apple silicon | the row's install line clones the `kev-1.0` tag and pins the weights to `v1.0`, and the hub's table quotes it verbatim; the pins are the server's own business, `roboglot[decision]` being an HTTP client on Roboglot's Python |
 | Bind and port | `--host` defaults to `127.0.0.1` and `--port` to `8008` in `serve.py`'s `main()`, `0.0.0.0` being how it serves "beyond this machine", while every README command passes `--port 8009` | the row's `url` is `http://127.0.0.1:8009`, spelled `127.0.0.1` rather than `localhost` because a `localhost` resolving to `::1` first is refused with nothing useful said; `--decision-url http://127.0.0.1:8008` is how a reader who ran it bare says otherwise |
 | Auth and CORS | open while `KEV_API_KEY` is unset; once it is set, every path under `/v1` wants `Authorization: Bearer <key>` and anything else is a 401, "missing or invalid API key"; `allow_origins=["*"]`, all methods, all headers, either way | `systemone.py` sends `NO_KEY`, the literal `local`, which is what its own README and release notes do (`api_key="local"`), and has no way to send another, so a keyed Kev refuses Roboglot |
 | Routes | `POST /v1/systemone`, `/v1/systemone/permute`, `/v1/systemone/separate`, `GET /v1/models`; no `/health`, and the listing is `{"models": [...]}` rather than OpenAI's | Roboglot sends the first and reads neither of the others; `roboglot doctor` reports the row, never the server |

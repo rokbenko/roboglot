@@ -17,8 +17,6 @@ Why it exists, how a turn is decided and what it is never allowed to do are in
 
 ## The ones Roboglot names
 
-Seven are named, one row each.
-
 <!-- generated: decision-rows, by scripts/models_docs.py from roboglot/agent/decision/catalogue.py. Change a row there and run the script, not this table. -->
 
 | `--decision-llm` | What it is | Wire | Runs | Key | Extra | Address | Default LLM | Frames | USD per Mtok in / out | Guide |
@@ -33,7 +31,7 @@ Seven are named, one row each.
 
 <!-- end generated: decision-rows -->
 
-Four flags set one up:
+The four flags:
 
 * `--decision-llm NAME[:LLM]` names one.
 * `--decision-url` moves its address.
@@ -53,13 +51,11 @@ can add itself through the `roboglot.decision_llms` entry point group
 
 ## Choosing one
 
-Pick by where you want it to run.
-
 - **Hosted, nothing to run:** `jev`, with `TYPESAFE_API_KEY`, or `openai`, which uses the
   `OPENAI_API_KEY` and the `openai` SDK the pilot may already use.
 - **A server of your own:** `kev` and `openjev` want a GPU, `opendecision` runs on a CPU too,
   and `local` is any other server that speaks the same wire format.
-- **No server at all:** `laya` loads an encoder into this process and pulls torch to do it.
+- **No server at all:** `laya` loads an encoder into this process and pulls torch.
 
 Which turns a decision LLM may answer depends on the body, and on the SO-101 arm it is few of
 them: the guide's [SO-101 section](../guides/decision-llms/README.md#the-so-101-arm-in-four-parts)
