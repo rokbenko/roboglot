@@ -1405,18 +1405,18 @@ uvx --from "roboglot[microduck,lerobot,anthropic]" roboglot run <task> --team pa
 
 ## Robot Passport
 
-Two robots that meet today cannot work together. Neither knows what the other is, whose it is, what it cannot do or how a person stops it. **Robot Passport is a small open protocol for the moment they meet**, whoever made them and whoever owns them.
+Two robots that meet today cannot work together. Neither knows what the other is, whose it is, what it can and cannot do or how a person stops it. **Robot Passport is a small open protocol for the moment they meet**, whoever made them and whoever owns them.
 
 - **What happens.** Each robot carries a passport its owner stands behind. When two come close, each checks the other's, and only then may they talk.
 - **What it lets them do.** They learn what the other is and how a person stops it. Either may ask the other to pause or to identify itself.
 - **What it never does.** It lets no robot drive another. Nothing a peer says ever moves a robot except through a short, bounded rule its owner chose.
 
-**None of it has run on a Jetson or over a real Bluetooth radio yet**, only on a `sim` board that stands in for a robot's computer. The end of this section says how far it has got.
+**None of it has run on a Jetson or over a real Bluetooth radio yet**, only on a `sim` board that stands in for a robot's computer ([how far it has got](#why-a-new-protocol-and-why-this-name)).
 
 **See it happen on one machine**, with no robot and no key:
 
 1. `uv tool install "roboglot[onboard]"` installs it.
-2. `roboglot onboard demo`, with `--offline` after it, lets two simulated robots meet on this computer ([what they do](#putting-a-passport-on-a-robot)).
+2. `roboglot onboard demo`, with `--offline` after it, lets two simulated robots meet ([what they do](#putting-a-passport-on-a-robot)).
 
 **It has three layers**, each resting on the one below:
 
@@ -1431,7 +1431,7 @@ TALK      hello · say · bye · ask · answer · share         small signed mes
                                                            Bluetooth link, never obeyed blindly
 ```
 
-The rule underneath all of it fits in one line: **near first, checked second, trusted by a person**.
+The rule underneath all of it: **near first, checked second, trusted by a person**.
 
 - **Near.** A robot says hello only to one it heard close by over Bluetooth.
 - **Checked.** Neither says a word before each has checked two things: that the other's passport was signed by its owner, and that the robot holds the key that passport names.
@@ -1443,15 +1443,15 @@ The rule underneath all of it fits in one line: **near first, checked second, tr
 
 ### Why it exists
 
-Robots from different makers share more spaces every year, and they have no way to introduce themselves.
+Robots from different makers share more spaces every year.
 
 Roboglot's [teams](#team-mode) already let them work together. But a team is a roster a person writes, every member registered by hand, so a robot outside it is invisible. Two robots that were never told about each other cannot say who they are, or prove it, even when both run Roboglot, and more so when one runs anything else.
 
 **The meetings it is for:**
 
 - **Two makers' humanoids in a warehouse aisle.** Each learns what the other is, whose it is and how a person stops it, before either has to guess whether the other will give way.
-- **A courier's robot at a front door.** The household's robot reads that it belongs to the courier company it was told to expect, and their brains agree where the parcel goes.
-- **A robot nobody here has seen before, in the same hallway.** The household's robot reads what it is and whose it is, and every word it says goes to a log for a person.
+- **A courier's robot at a front door.** The household's robot reads that it belongs to the courier company it was told to expect, and their brains, an LLM each, agree where the parcel goes.
+- **A robot nobody here has seen before, in the same hallway.** The household's robot reads what it is and whose it is, and every word it says goes to a log for a person, not to an LLM.
 
 **What it deliberately is not.** It is not remote control: a pause and identifying itself are all a peer can ask of a body. It is not a coordinator: dividing work stays the team's job, among robots a person put in it. It carries no maps and no coordinates, and it replaces nothing a robot already speaks.
 
@@ -1521,27 +1521,27 @@ The first installs [`uv`](https://docs.astral.sh/uv/). The second installs Robog
 
 **On JetPack 6 the second line is** `uv tool install --python 3.12 "roboglot[onboard]"`. Roboglot needs Python 3.11 or newer and JetPack 6 ships 3.10, so uv fetches a Python of its own for the tool.
 
-**Nobody has run any of the three on a Jetson yet.** The wizard asks what only the owner knows, writes it into one file, makes the keys and signs the passport. **On a Jetson it also offers to switch on BlueZ's address privacy. That restarts bluetoothd and so drops every Bluetooth connection the robot has for a moment, a remote or an e-stop among them.**
+**Nobody has run any of the three on a Jetson yet.** The wizard asks what only the owner knows, writes it into one file, `robot.yaml`, makes the keys and signs the passport. **On a Jetson it also offers to switch on BlueZ's address privacy. That restarts bluetoothd and so drops every Bluetooth connection the robot has for a moment, a remote or an e-stop among them.**
 
 <details>
-<summary>What the wizard does, step by step, and what it asks</summary>
+<summary>What the wizard does and asks, step by step</summary>
 
 1. It checks the board and what it can reach.
-2. It asks what only the owner knows:
+2. It asks for:
     * the robot's name, what it is and who made it
     * who owns it and how to reach them
     * how a person standing next to it stops it
     * its brain, an LLM as `--llm` spells it, and the address of a server of your own if it runs one
     * how close another robot comes before they meet
 3. It writes the answers into `robot.yaml`, the one file a robot is set up from, with a comment beside each. The brain's key goes into `robot.env`.
-4. It makes two keys. One is the robot's own, which the service uses. The other is the owner's, sealed with a passphrase you type twice.
+4. It makes two keys: the robot's own, which the service uses, and the owner's, sealed with a passphrase you type twice.
 5. It signs the passport with the owner's key.
 6. It offers the address privacy, on a Jetson.
 7. It prints the sudo lines that install and start `roboglot-onboard.service`, and runs them once you say yes.
 
 </details>
 
-**After you edit the file.** Only its `passport:` section is signed, and signing needs the owner's passphrase, so the service never asks for one. `roboglot onboard sign` signs it again, before it expires as well. Until then the service serves the passport last signed, and `roboglot onboard status` names what is not.
+**After you edit the file, or before the passport expires,** `roboglot onboard sign` signs it again. Only the file's `passport:` section is signed, and signing needs the owner's passphrase, so the service never asks for one. Until you sign an edit, the service serves the passport last signed, and `roboglot onboard status` names what is not.
 
 <details>
 <summary>What the wizard signed on the sim board, as another robot reads it</summary>
@@ -1601,7 +1601,7 @@ The systemd unit, `roboglot-onboard.service`, runs `roboglot onboard serve` as y
 
 </details>
 
-**On a laptop, watch `roboglot onboard demo`.** Two simulated robots start on this computer, each a service of its own on the `sim` board: a mock Unitree G1 EDU carrying a courier company's passport and a mock Agile ONE SN carrying a household's. Both are described from their makers' published figures. `--offline` flies both with the scripted pilot and needs no key.
+**On a laptop, watch `roboglot onboard demo`.** Two simulated robots start, each a service of its own on the `sim` board: a mock Unitree G1 EDU carrying a courier company's passport and a mock Agile ONE SN carrying a household's, both described from their makers' published figures. `--offline` flies both with the scripted pilot and needs no key.
 
 <details>
 <summary>The demo's five acts, and the table it ends on</summary>
@@ -1656,7 +1656,7 @@ Take `courier-01`, a humanoid delivering a parcel, and `home-01`, a household's 
 
 1. **Hear.** Each advertises a beacon over Bluetooth LE, a random id and three flags.
 2. **Near.** The other is near when its signal is strong enough for long enough ([how near is judged](#how-robots-find-each-other)).
-3. **Dial.** The robot with the lower beacon id dials, over the LAN when the two share one and otherwise over a Bluetooth link.
+3. **Dial.** The robot with the lower beacon id dials, over the LAN when the other's record there carries the beacon id just heard, and otherwise over a Bluetooth link.
 4. **Check both.** In three `hello` messages each sends its passport, checks the other's, and proves that it holds its key right now. Only then does any word reach either brain.
 5. **Place.** Each places the other in a tier: a stranger, known or the same owner ([what each tier can do](#who-vouches-for-whom)).
 6. **Meet.** An idle robot starts a meeting, a short run of the standing task in its file. It needs a brain and meetings left this hour, and must not have met this robot in the last ten minutes. It meets a stranger only if its file lets strangers meet it. A robot busy with a goal does not stop: the newcomer joins that run's Robots nearby.
@@ -1667,7 +1667,7 @@ Take `courier-01`, a humanoid delivering a parcel, and `home-01`, a household's 
 <details>
 <summary>What the first hello carries, what is checked, and what each step proves</summary>
 
-**The first message**, over the LAN or a link, carries the sender's passport, signed by its owner, and a runtime block its own key signs: its software, the beacon id it advertises and the port it answers on.
+**The first message** carries the sender's passport, signed by its owner, and a runtime block its own key signs: its software, the beacon id it advertises and the port it answers on.
 
 **The other checks it before anything else:**
 
@@ -1731,7 +1731,7 @@ A passport says who the robot is, who vouches for it and until when. It is one J
 
 **Nothing in it changes without the owner's passphrase**, because the owner signs the whole document: not a figure, not a line of `cannot`, not how a person stops the robot.
 
-**What it leaves out, on purpose:** live state, coordinates, personal data, secrets and free form descriptions. What changes while a robot runs travels in [the hello](#how-a-meeting-works), and text a stranger wrote is text another robot's LLM might read.
+**What it leaves out, on purpose:** live state, coordinates, personal data, secrets and free form descriptions, because text a stranger wrote is text another robot's LLM might read. What changes while a robot runs travels in [the hello](#how-a-meeting-works).
 
 Read more: [docs/passport/passport.md](docs/passport/passport.md).
 
@@ -1768,7 +1768,7 @@ A robot keeps the median of what it heard of every other over three seconds.
 
 **On a network**, each announces itself over DNS-SD as `_robot-passport._tcp`, with a TXT record at version 2. In it, `id` is the static short id of the robot's key, which is the first 8 bytes of its SHA-256, and `bt` is the beacon id it advertises now. A robot heard by radio whose beacon id turns up in a `bt` is reached at that record's address.
 
-**Without a shared network**, the robot with the lower beacon id opens a Bluetooth link to the other. It is a GATT service with one characteristic each way. A robot holds at most four links at once, closes one when no hello arrives in 30 seconds, and refuses any message past 16,384 bytes.
+**Without a shared network** it is a Bluetooth link, a GATT service with one characteristic each way. A robot holds at most four links at once, closes one when no hello arrives in 30 seconds, and refuses any message past 16,384 bytes.
 
 </details>
 
@@ -1819,7 +1819,7 @@ Talk is six small messages, each signed by the robot that sends it:
 
 - **`hello`** opens a session.
 - **`say`** carries up to 400 characters for people and LLMs.
-- **`ask`** asks for a courtesy, and **`answer`** replies.
+- **`ask`** asks for a courtesy, `pause` or `identify`, and **`answer`** replies.
 - **`share`** tells another robot something it saw. It names places and never coordinates.
 - **`bye`** ends the session.
 
@@ -1894,7 +1894,7 @@ A robot's brain is an LLM, and everything a stranger writes is text it might rea
 <details>
 <summary>The robot as a target, and every attack considered</summary>
 
-A robot is a target as well, since it talks to robots it has never met. A Bluetooth link takes no more than 20 requests every ten seconds from any of its peers, beside [the limits above](#how-robots-find-each-other). Whatever a passport says reaches a terminal as text, so an escape sequence in a robot's name cannot redraw the panel around it.
+A robot talks to robots it has never met, so it is a target. A Bluetooth link takes no more than 20 requests every ten seconds from any of its peers, beside [the limits above](#how-robots-find-each-other). Whatever a passport says reaches a terminal as text, so an escape sequence in a robot's name cannot redraw the panel around it.
 
 The threat model goes through every attack considered: forged and tampered passports, a passport its own robot signed, spoofed beacons, relayed signals, floods of links, replays, downgrades, keys that cost nothing, a stolen robot with its sealed owner key, and a robot's file edited and not signed again.
 
@@ -1968,7 +1968,7 @@ $ roboglot onboard status --dir ~/sim/one
 
 </details>
 
-**On any computer**, `roboglot passport check SOURCE` reads a passport the way a robot would. `SOURCE` is a passport file, `-` for stdin, an http(s) URL, or a robot's address as `HOST:PORT` or an IP address. It shows what the passport proves and what it only claims, and a refusal names the rule of the specification it broke and exits 1.
+**On any computer**, `roboglot passport check SOURCE` reads a passport the way a robot would. `SOURCE` is a file, `-` for stdin, an http(s) URL, or a robot's address as `HOST:PORT` or an IP address. It shows what the passport proves and what it only claims, and a refusal names the rule of the specification it broke and exits 1.
 
 <details>
 <summary>The one directory a robot keeps everything in</summary>
@@ -1999,7 +1999,7 @@ Read more: [docs/passport/roboglot.md](docs/passport/roboglot.md).
 
 ### The specification and its tests
 
-Anybody can write a robot's side in another language, and check it against the same files Roboglot is checked against.
+Anybody can write a robot's side in another language, and check it against the same files as Roboglot.
 
 - **The specification** is normative and short, at version 1.0: the document, the rules a reader applies, identity and the owner's signature, the beacon and the link, talk, versions and conformance.
 - **Two JSON Schemas** sit beside it, a passport's and a talk message's.
@@ -2022,7 +2022,7 @@ The vectors are written by a script that signs with the `cryptography` library d
 
 It refuses a document that breaks any of these:
 
-- a valid signature by the key `owner.id` names, checked before a word of the document is read
+- a valid signature, checked before a word of the document is read, by the key `owner.id` then names
 - at most 8 KB
 - a JSON object with no duplicate members
 - the required members well formed
@@ -2072,7 +2072,7 @@ Its identifiers were all free when they were chosen: `/.well-known/robot-passpor
 **The honest part, for all of Robot Passport.** It is a specification, version 1.0, with its schemas, its vectors and these pages, and Roboglot 0.29.0 implements it on a robot's own computer.
 
 - **What has met** is the two simulated robots of [the demo](#putting-a-passport-on-a-robot), on one laptop, on the `sim` board.
-- **The radio's code** has met fakes and a simulated air, and its BlueZ half has never met bluetoothd.
+- **The radio's code** has met fakes and a simulated air, and its BlueZ half has never met bluetoothd. The distance two robots meet at is unmeasured, and the [beacon id's change](#how-robots-find-each-other) and BlueZ's [address privacy](#privacy) are untested on a radio.
 - **Nothing of it has run on a Jetson or over a real Bluetooth radio**, between two machines or on a robot. Its status table says so part by part until somebody has: [docs/passport/roadmap.md](docs/passport/roadmap.md).
 
 <br>
@@ -2085,16 +2085,16 @@ Settings are flags on a command, variables in your environment, and what a regis
 - **Where a `.env` is read.** In the folder you run the command in, and then beside Roboglot's own install, which is why a file left in a `uv` venv root works.
 - **What wins.** A flag, then what the registered robot keeps, then a variable. A flag wins over the `.glot` too. Neither `.env` overrides a variable already in your environment, and the first file to define a name wins.
 
-The table has every setting in short. The folds under it have the rest, under the same names. `roboglot doctor` shows what Roboglot found.
+The table has the settings in short, and the folds under it the rest by the same names. `roboglot doctor` shows what Roboglot found.
 
 <details>
-<summary>Every setting, with its flag, its variable and its default</summary>
+<summary>The settings, with their flags, variables and defaults</summary>
 
 | What | How |
 |---|---|
 | API keys | `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY` (or `GOOGLE_API_KEY`), `XAI_API_KEY`, `MISTRAL_API_KEY`, `DEEPSEEK_API_KEY`, `COHERE_API_KEY` (or `CO_API_KEY`), `DASHSCOPE_API_KEY`, `MOONSHOT_API_KEY`, `ZAI_API_KEY`, `META_API_KEY` (or `MODEL_API_KEY`), `OPENROUTER_API_KEY`. The name is case sensitive on macOS and Linux, where `OPENAI_API_Key` is not `OPENAI_API_KEY`, although Windows takes either |
 | LLM | `--llm VENDOR[:LLM]` (`-l`) or `ROBOGLOT_LLM`. With no flag it is the registered robot's own `llm`, then `ROBOGLOT_LLM`, then `fake`. The per vendor defaults are `claude-opus-5-5`, `gpt-6.1-sol`, `gemini-4-hydrogen`, `grok-4.7`, `mistral-large-4-0`, `deepseek-flash`, `command-a-plus-05-2026`, `qwen3.8-max`, `kimi-k3.1-pro`, `glm-5.3`, `muse-spark-1.3` and `openai/gpt-6-sol` |
-| Reasoning effort | `--effort low\|medium\|high` on `run` and `drive`: how hard the pilot's LLM reasons before each answer, and lower answers sooner. It beats the two variables below |
+| Reasoning effort | `--effort low\|medium\|high` on `run` and `drive`: how hard the pilot's LLM reasons before each answer, and lower answers sooner. It beats `ROBOGLOT_EFFORT` and `ROBOGLOT_OPENAI_REASONING_EFFORT`, which stand where it is not given |
 | Claude reasoning effort and cache | `ROBOGLOT_EFFORT` (`low` to `max`, default `medium`). `ROBOGLOT_ANTHROPIC_CACHE=0` sends requests unmarked for Anthropic's [prompt cache](#performance). `ROBOGLOT_ANTHROPIC_FALLBACKS=0` disables server side refusal fallbacks. `ROBOGLOT_THINKING_DISPLAY=omitted` stops Claude returning a summary of its reasoning, and `ROBOGLOT_GEMINI_THOUGHTS=0` does the same for Gemini |
 | Claude's and Gemini's key and address | Claude takes `ANTHROPIC_API_KEY`, or `ANTHROPIC_AUTH_TOKEN` in place of it, and with both set a run is refused. `--api-key` beats either variable, and Gemini's. `--llm anthropic` goes where `ANTHROPIC_BASE_URL` points and `--llm gemini` where `GOOGLE_GEMINI_BASE_URL` does, and `--base-url` beats both. The lines of `ANTHROPIC_CUSTOM_HEADERS` go to Anthropic's own API and to `ANTHROPIC_BASE_URL`, and beside any other `--base-url` a run is refused |
 | OpenAI API and effort | `ROBOGLOT_OPENAI_API=responses` opens on the Responses API instead of Chat Completions, and `ROBOGLOT_OPENAI_REASONING_EFFORT` sets the effort on either. Neither is usually needed: Roboglot already knows which LLMs want Responses, and moves a run there by itself when one says so ([FAQ](docs/faq.md)) |
@@ -2104,7 +2104,7 @@ The table has every setting in short. The folds under it have the rest, under th
 | Host | `--host HOST[:PORT]` and `--host-token`, or `ROBOGLOT_HOST` and `ROBOGLOT_HOST_TOKEN`, on `run`, `serve-mcp` and `doctor`, for a machine the command uses and does not run on, such as an NVIDIA Jetson. `roboglot robot add` and `edit` keep them with a robot. See [docs/guides/jetson.md](docs/guides/jetson.md) |
 | Policy | `--policy-url`, `--policy-token` (or `ROBOGLOT_POLICY_TOKEN`), `--accept-other-frame` and `--no-async-chunks` on `run`, `drive` and `serve-mcp`. They name the server a LeRobot arm hands its `pick` and `manipulate` segments to: `roboglot policy serve`, or `hf:NAME` for one `roboglot policy endpoint up NAME` started. `--controller vla` puts no LLM in charge at all |
 | Detector | `--detector color\|host\|yolo` on `run` and `serve-mcp`. With no flag, a real body run with `--host` gets the board's YOLO, `yolo@host`, when the board's daemon can detect, and everything else gets the colour detector on this machine, a mock included |
-| Discrete stepper | `--decision-llm NAME[:LLM]`, `--decision-url URL`, `--decision-mode off\|shadow\|on` and `--decision-frames`, or `ROBOGLOT_DECISION_LLM`, `ROBOGLOT_DECISION_URL`, `ROBOGLOT_DECISION_MODE` and `ROBOGLOT_DECISION_FRAMES`. Naming a [decision LLM](#decision-llms) makes the mode `on` |
+| Discrete stepper | `--decision-llm NAME[:LLM]`, `--decision-url URL`, `--decision-mode off\|shadow\|on` and `--decision-frames`, or `ROBOGLOT_DECISION_LLM`, `ROBOGLOT_DECISION_URL`, `ROBOGLOT_DECISION_MODE` and `ROBOGLOT_DECISION_FRAMES`. Off unless you name a [decision LLM](#decision-llms), and naming one makes the mode `on` |
 | Budgets | in the `.glot`. `--max-steps` overrides for one run |
 | Play | `play: true` in a `glot: 4` task file, or `--play` on `run` and `drive`, lets the pilot act out a part the task gives it, such as an animal, a person, a character or a feeling, with the body it has. It adds one section to the system prompt and changes no gate: the verdict gate, the allowlist, the budgets and every limit hold as on any other run. The flag wins over the file, `--no-play` turns a file's `play` off for one run, and no variable sets either. See [docs/guides/play.md](docs/guides/play.md) |
 | Human in the loop | `verbs.confirm` in the `.glot` prompts y/N, and so does a pilot that answers `uncertain` when it judges the task, where a no ends the run. `--yes` auto accepts both. MCP refuses gated verbs unless started with `--yes`. A `dangerous` verb is the exception: only a person at a terminal clears it, so `--yes`, MCP, a team and a pipe on stdin refuse it |
@@ -2181,15 +2181,16 @@ The table has every setting in short. The folds under it have the rest, under th
 
 </details>
 
+**Before a learned policy moves the arm.** A `--goal` run given `--policy-url` allows `manipulate` behind a confirm, so a person at a terminal is asked before each segment. **Under `--yes`, or with a pipe or file on stdin, a segment starts without anybody being asked.**
+
 <details>
-<summary>Policy in full: the server, its token, and who is asked</summary>
+<summary>Policy in full: the server, its token, and who refuses one</summary>
 
 - **The address.** A server is `http://127.0.0.1:9875` on this machine or through `ssh -L`, or `https://` behind TLS, because plain HTTP goes to loopback and nowhere else. `hf:NAME` is one on a Hugging Face GPU, whose address and token are in the record `roboglot policy endpoint up NAME` kept and whose bearer is your `HF_TOKEN`. Nothing but the flag names the address, so a policy drives the arm only on a command that says so.
 - **The token.** Without `--policy-token` it is `ROBOGLOT_POLICY_TOKEN`, then, for a server on this machine, the file `roboglot policy serve` wrote to `~/.roboglot/policy.token` the first time it ran.
 - **What is checked first.** The server is asked what it serves before anything connects, and the connect checks that the policy fits the arm before any motor is energised.
 - **`--accept-other-frame`** lets a policy learned on an arm calibrated another way connect. Every goal is still clipped to this arm's travel, so the flag changes what drives the arm and never where the arm may go.
 - **`--no-async-chunks`.** The arm asks for each chunk while it still plays the last. With this flag it plays each chunk out and holds still while the next is on its way, which is slower.
-- **Who is asked before a segment.** A `--goal` run given a server allows `manipulate` behind a confirm, so a person at a terminal is asked before each segment. **Under `--yes`, or with a pipe or file on stdin, a segment starts without anybody being asked.**
 - **A pilot with `manipulate`** is told to hand the policy one short subtask at a time and judge each from a fresh look.
 - **`--controller vla`.** A scripted pilot tells the policy each of the task file's `policy.instructions`, or the `--goal`, one segment each. Then it asks you whether the arm did it, and only your yes is a success. It needs a terminal to ask on and refuses `--yes`, `--dry-run` and a decision LLM.
 - **Who refuses a policy server.** A team, the mock and every body but `lerobot:real`. Over MCP it serves one arm, and both verbs need `serve-mcp --yes`.
@@ -2280,7 +2281,7 @@ The LLM names a skill, Roboglot checks the call, and the robot's own controllers
 - **The steering loop decides how to get there**, at 10 Hz, and never waits for the LLM.
 - **The robot's own controllers do the moving**, at their own rate: balance on a biped, a pick policy on an arm, a gait policy on a humanoid, the driver on a wheeled base.
 
-The table with the rates and the owners is in [docs/concepts/architecture.md](docs/concepts/architecture.md).
+The rates and the owners in a table: [docs/concepts/architecture.md](docs/concepts/architecture.md).
 
 ```mermaid
 flowchart LR
@@ -2312,7 +2313,7 @@ The LLM never generates motor commands. Every verb is an *intent* the robot alre
 
 - **May it run at all?** The run has not been aborted, the contract allows the verb, and this robot has it.
 - **Is another robot involved?** One it met may run only a fixed few things, and a pause granted to one holds back every verb that moves the body.
-- **Does the call make sense?** The pilot has judged the task feasible, the parameters fit, and no `stop` has overtaken it.
+- **Does the call make sense?** The pilot's verdict on the task allows it, the parameters fit, and no `stop` has overtaken it.
 - **Is there room for it?** No other policy segment is running, and the budget is not spent.
 - **Is now the time?** No newer command has replaced it, no `abort_when` rule has fired, and the preconditions hold. The manifest names those and the adapter supplies them, so a body's own rules are its own: not fallen on a duck, torque on and a cool servo for an arm, calibrated and not fallen on the humanoid.
 - **Does a person say yes?** Only a verb behind a confirm asks.
@@ -2429,7 +2430,7 @@ steps 3 · LLM calls 5 · tokens 5185+80 · time 0.4 s (LLM 0.0 s) · LLM calls 
 **What a [decision LLM](#decision-llms) could save. The figures are estimates, not measurements.** On Jev's published ones, the run at the top of this page would be roughly 1.2 times faster, with two of its ten calls a choice. `arm-grip-check` would be roughly 2.9 times faster, where a measured run put four turns of six on the stepper.
 
 <details>
-<summary>How those estimates come about, for one turn and a whole run</summary>
+<summary>How those estimates come about</summary>
 
 - **One turn on `jev`.** TypeSafe publish 0.114 seconds and $0.042 per million input tokens for Jev. Against the 6.21 second mean pilot LLM call above, that turn is roughly 54 times faster and costs roughly a two-thousandth as much, because the stepper is both cheaper per token and asked a far smaller question. Those two figures are Jev's alone, and TypeSafe's published ones rather than anything Roboglot has timed.
 - **One turn on `openai`.** OpenAI publish $0.10 per million input tokens, which makes that turn roughly a thousandth of the cost of the call it replaces. They publish no latency at all, only that their Decisions API is about ten times faster than their own Responses API, so nobody can say yet how fast it answers a robot's state.
@@ -2467,7 +2468,7 @@ What nobody has checked yet, and what Roboglot does not do, so you can decide ho
 <summary>A failed API that is asked again, the catalogue of LLMs, and local ones</summary>
 
 - **Asking a failed API again has met stand-ins only:** the SDKs' exceptions faked, and the real openai SDK talking to a stand-in server. No real 429 or 529 has been asked again yet ([docs/concepts/safety.md](docs/concepts/safety.md#when-the-llms-api-fails)). A turn the pilot LLM's API could not answer for now, a rate limit, an overloaded server or a dropped connection, is asked again up to four times. The waits grow from 5 seconds to a minute, or last as long as the API asks up to two minutes, with the robot holding still and Ctrl-C ending the wait.
-- **The LLM catalogue is a snapshot, not a live list.** It is hand curated, most recently on 2026-11-14, each vendor off its own documentation and OpenRouter's seven rows off OpenRouter's own LLM list. An id a vendor has added or renamed since is refused although it is real, and one it has retired is still offered.
+- **The LLM catalogue is a snapshot, not a live list.** It is hand curated, most recently on 2026-11-14, each vendor off its own documentation and OpenRouter's seven rows off OpenRouter's own LLM list. An id a vendor has added or renamed since is refused although it is real, [except on OpenRouter](#configuration), and one it has retired is still offered.
 - **Local LLM quality is unmeasured.** The JSON text fallback and the one retry exist because small LLMs often miss native tool calls. What one contributor measured at the feasibility gate is in [docs/guides/local-llms.md](docs/guides/local-llms.md#honest-notes).
 
 </details>
@@ -2540,7 +2541,7 @@ Some of what is next waits for hardware, and the rest is code.
 
 [CONTRIBUTING.md](CONTRIBUTING.md) describes the first two, and design decisions live in [docs/adr/](docs/adr/).
 
-**To run the tests**, use `uv sync && uv run pytest`. They need no network and no keys. It installs the core and all ten adapters as editable workspace members, and not one robot SDK.
+**The tests need no network and no keys:** `uv sync && uv run pytest`. `uv sync` installs the core and all ten adapters as editable workspace members, and not one robot SDK.
 
 <details>
 <summary>Before a push: what CI's test job runs, in its order</summary>
