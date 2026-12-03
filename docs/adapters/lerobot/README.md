@@ -70,7 +70,7 @@ a decision LLM instead; every angle is still the pilot LLM's, and it is off unle
   * [VERIFIED (read from source at the v0.7.0 tag)](#verified-read-from-source-at-the-v070-tag)
   * [UNVERIFIED (our assumptions about policies, and what Roboglot does about each)](#unverified-our-assumptions-about-policies-and-what-roboglot-does-about-each)
 - [The endpoint's upstream: Hugging Face Inference Endpoints](#the-endpoints-upstream-hugging-face-inference-endpoints)
-  * [VERIFIED (read on the days above from the API, Hugging Face's pages and huggingface_hub 2.4.0 and 1.33.0)](#verified-read-on-the-days-above-from-the-api-hugging-faces-pages-and-huggingface_hub-240-and-1330)
+  * [VERIFIED (read on the days above from the API, Hugging Face's pages and huggingface_hub 2.5.0 and 1.33.0)](#verified-read-on-the-days-above-from-the-api-hugging-faces-pages-and-huggingface_hub-250-and-1330)
   * [UNVERIFIED (our assumptions about Hugging Face, and what Roboglot does about each)](#unverified-our-assumptions-about-hugging-face-and-what-roboglot-does-about-each)
 - [Status](#status)
   * [What one afternoon proved, and what it did not](#what-one-afternoon-proved-and-what-it-did-not)
@@ -2697,7 +2697,7 @@ said 0, and the command exits 0 only then. Everything else exits 1 and says whic
 | `nothing was released: ...` | the arm did not answer before the release, so nothing was sent. Whether it is holding itself up is not something Roboglot could read, so hold it |
 | `torque stays on and nothing was released: ...` | no Enter at a question about a fold that missed: the arm holds itself up where the fold stopped. Clear its way and run the command again, or hold it and cut its power |
 | `the fold was stopped where it was, and nothing was released: ...` | Ctrl-C or `q` during a fold |
-| `the fold was told to stop, twice, and did not end, so Roboglot cannot tell whether the arm is still moving: ...` | Ctrl-C or `q` during a fold that had not ended when it was cancelled a second time, as a fold whose cancel was lost on its way can do: nothing was released, and it may still be moving, so keep your hands out of its path until it is still, then hold it and cut its power |
+| `the fold was told to stop, twice, and did not end, so Roboglot cannot tell whether the arm is still moving: ...` | Ctrl-C or `q` during a fold that had not ended when it was cancelled a second time and waited for, 2 s each time however many presses came, as a fold whose cancel was lost on its way can do: nothing was released, and it may still be moving, so keep your hands out of its path until it is still, then hold it and cut its power |
 | `lerobot:real at COM5: ...` and `keep hold of the arm` | the connect failed, and a connect that fails part way can leave some motors limp ([When it will not work](#when-it-will-not-work)) |
 | `... is not a body Roboglot takes torque off: only the LeRobot arm is` | the name is a body that does not declare `supports_hand_off` |
 
@@ -3082,13 +3082,16 @@ Upstream pinned at
 the commit LeRobot's `v0.7.0` tag names, read on 2026-11-08. 0.7.0 replaced the servo SDK the
 arm's bus spoke through with rustypot, so the rows about the bus below its Python are read from
 rustypot at
-[`7aa85e1`](https://github.com/pollen-robotics/rustypot/tree/7aa85e13143594ea4fd4ed9f29e3e29d39b5de85)
-(`v1.13.1`, the only release so far in the range LeRobot 0.7.0 allows, from 1.13.1 and below 2),
-and what two rows say of the port's exclusive open and of the words for a reply that never came
-from serialport-rs at
+[`662968d`](https://github.com/pollen-robotics/rustypot/tree/662968dbb920857047275619cd8c916724c28982)
+(`v1.16.0`, on 2026-12-03 the newest release in the range LeRobot 0.7.0 allows, from 1.13.1 and
+below 2). Roboglot installs rustypot below 1.14, so the one under an arm is 1.13.1, at
+[`7aa85e1`](https://github.com/pollen-robotics/rustypot/tree/7aa85e13143594ea4fd4ed9f29e3e29d39b5de85):
+every line the rows cite reads the same in both, most at other line numbers, and what the releases
+between them add changes none of that code. What two rows say of the port's exclusive open and of
+the words for a reply that never came is from serialport-rs at
 [`2a62b22`](https://github.com/serialport/serialport-rs/tree/2a62b225b2dd043fa982f91d0fb54c7e26fb221e)
-(`v4.9.0`, the version rustypot's lock file pins). The rows were first read on 2026-09-02 and
-2026-09-13 at `main` of 2026-09-01, and every one was read again at the tag. An SO-101 ran
+(`v4.9.0`, the version both rustypots' lock files pin). LeRobot's rows were first read on 2026-09-02
+and 2026-09-13 at `main` of 2026-09-01, and every one was read again at the tag. An SO-101 ran
 the rows read at that old pin, on LeRobot 0.6.1, and has run on LeRobot 0.7.0 since 2026-11-10
 ([Status](#status)). Every name Roboglot
 spells for the arm lives in
@@ -3340,17 +3343,17 @@ on were read on 2026-10-25 from the API's own
 [OpenAPI document](https://api.endpoints.huggingface.cloud/openapi.json), version 2.0.0 that day,
 from Hugging Face's pages about the service and from uv's and PyPI's documentation for what a
 container installs, on 2026-11-08 from what the Hub answered for a public and a gated repository
-at its `api/models` route, and on 2026-11-09 from huggingface_hub 2.4.0, its newest release and
-the one CI's policy job runs, at the commit its tag names,
-[`3739729`](https://github.com/huggingface/huggingface_hub/tree/3739729b86489e4ae28b5a62e622be320b141493)
-(`v2.4.0`), and from 1.33.0 at
+at its `api/models` route, on 2026-11-09 from huggingface_hub 1.33.0 at
 [`9eeace5`](https://github.com/huggingface/huggingface_hub/tree/9eeace5e467939b8f6af6ff280a134bc7c22802f)
-(`v1.33.0`), the version `uv.lock` holds, where diffusers 0.39.0 keeps the hub below 2. Of the
-17 lines the rows cited at 1.33.0, 16 read the same at 2.4.0, most at other line numbers, and
-the other named a fourth endpoint type, `protected`, which 2.4.0 has dropped and refuses. The
-rows cite 19 lines now, that one among them, and Roboglot's endpoint code imports neither
-release. Every file of huggingface_hub's these rows cite was compared with each release's wheel
-that day and was the same. Every name lives in
+(`v1.33.0`), the version `uv.lock` holds, where diffusers 0.39.0 keeps the hub below 2, and on
+2026-12-03 from huggingface_hub 2.5.0, its newest release, at the commit its tag names,
+[`58c96d0`](https://github.com/huggingface/huggingface_hub/tree/58c96d05d1e7e5f2b0c9580954a73a896425d47d)
+(`v2.5.0`). CI's policy job, where nothing holds the hub below 2, installs the newest LeRobot
+allows. Of the 17 lines the rows cited at 1.33.0, 16 read the same at 2.4.0 and at 2.5.0, most at
+other line numbers, and the other named a fourth endpoint type, `protected`, which 2.4.0 dropped
+and both refuse. The rows cite 19 lines now, that one among them, and Roboglot's endpoint code
+imports neither release. Every file of huggingface_hub's these rows cite was compared with each
+release's wheel the day it was read and was the same. Every name lives in
 [`adapters/lerobot/src/roboglot_lerobot/policy/endpoint_upstream_api.py`](../../../adapters/lerobot/src/roboglot_lerobot/policy/endpoint_upstream_api.py).
 
 **Roboglot has never created a Hugging Face Endpoint.** `roboglot policy endpoint` and
@@ -3361,8 +3364,9 @@ The UNVERIFIED rows are what a first real endpoint settles, and each is designed
 worst: Roboglot's own token on the server is the lock, whatever the proxy in front does.
 
 <a id="verified-read-on-the-day-from-the-api-hugging-faces-pages-and-huggingface_hub-1290"></a>
+<a id="verified-read-on-the-days-above-from-the-api-hugging-faces-pages-and-huggingface_hub-240-and-1330"></a>
 
-### VERIFIED (read on the days above from the API, Hugging Face's pages and huggingface_hub 2.4.0 and 1.33.0)
+### VERIFIED (read on the days above from the API, Hugging Face's pages and huggingface_hub 2.5.0 and 1.33.0)
 
 | Name | Why Roboglot relies on it |
 |---|---|
