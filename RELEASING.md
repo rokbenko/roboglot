@@ -201,9 +201,9 @@ its adapter's the same way.
 
 - **An adapter's fix may need what the core gained in the same patch.** An installer that
   upgrades the adapter upgrades the core with it, so the raised floor asks nothing of anybody.
-- **A core's fix may not break an adapter from earlier in its minor.** `roboglot` 0.16.1
-  upgraded on its own beside `roboglot-lerobot` 0.16.0 is inside that adapter's window, so it
-  still installs. A fix that would break one is a minor.
+- **A core's fix may not break an adapter from earlier in its minor.** The other way round still
+  installs: `roboglot` 0.16.1 upgraded on its own beside `roboglot-lerobot` 0.16.0 is inside
+  that adapter's window. A fix that would break one is a minor.
 
 ### Where a release is cut, and what it cannot take back
 
@@ -288,8 +288,8 @@ v=0.16.1 last=0.16.0 out="$(mktemp -d)"
    It writes the section's hash into `tests/golden/changelog_released.json`, and it takes only
    the newest released section, once.
 
-   **What proves it:** from the dated heading until then `tests/test_changelog_lock.py` fails
-   and names this command, which is the step.
+   **What proves it:** from the dated heading until the lock is added
+   `tests/test_changelog_lock.py` fails and names this command, which is the step.
 
    A sentence corrected in step 5 changes the bytes again. Run `update` as step 5 says, or put
    the correction in before the `add`.
@@ -344,8 +344,8 @@ v=0.16.1 last=0.16.0 out="$(mktemp -d)"
    runs them on Python 3.11 and 3.12, on Linux, macOS and Windows. Step 8 waits for all of them.
 
    - **mypy runs under 3.11 and 3.12** because CI's 3.12 jobs see stricter numpy stubs.
-   - **The line before the first mypy** fails when `.venv` is not the 3.11 environment. It is in
-     the main checkout, and nothing makes it so anywhere else. In a worktree whose `.venv` is
+   - **The line before the first mypy** fails when `.venv` is not the 3.11 environment. In the
+     main checkout it is, and nothing makes it so anywhere else. In a worktree whose `.venv` is
      3.12, run that mypy with `UV_PROJECT_ENVIRONMENT` naming a 3.11 environment.
    - **`.python-version` names 3.12,** so each `uv run --no-sync` here warns that a 3.11 `.venv`
      does not satisfy it and runs there all the same. A `uv run` without `--no-sync` would
@@ -367,7 +367,10 @@ v=0.16.1 last=0.16.0 out="$(mktemp -d)"
    - every job of `main`'s run: the six test jobs, `packaging`, `ui`, the two `onboard` jobs,
      `policy` and `workflows`
    - the `rosarm contract` workflow's run, which a push to `main` starts when it moves anything
-     under `adapters/rosarm/`, as a release's versions do.
+     under `adapters/rosarm/`, `adapters/rosbridge/` or `tests/rosarm_contract/`, or touches
+     `tests/test_rosarm_contract.py`, `uv.lock` or the workflow's own file. A release's versions
+     move the first two. A pull request over the same paths starts it too, and so does a run by
+     hand.
 
    A red one stops the release here, with nothing tagged.
 
@@ -474,14 +477,16 @@ v=0.16.1 last=0.16.0 out="$(mktemp -d)"
 
     **What proves it:** every line says 2.
 
-    **`uvx` may still refuse for some minutes.** This asks the origin, where a client with an
-    empty cache takes what the CDN holds, for as long as the index's `max-age` of ten minutes.
-    Nothing is wrong with a release that says that. Wait a minute and run the next step again
-    from a new empty cache, and stop only if it outlasts the ten minutes.
+    **`uvx` may still refuse for some minutes.** The check above asks the origin, where a client
+    with an empty cache takes what the CDN holds, for as long as the index's `max-age` of ten
+    minutes.
     - A minute after the 0.15.0 and 0.16.0 uploads the first `uvx` found no solution, while
       PyPI's JSON already listed every file.
     - After the 0.30.1 upload every line said 2 and `uvx` went on refusing for about five
       minutes, with `only roboglot-microduck<=0.30.0 is available`.
+
+    Nothing is wrong with a release that says that. Wait a minute and run the next step again
+    from a new empty cache, and stop only if it outlasts the ten minutes.
 15. **Smoke the published release from an empty cache.**
 
     ```bash

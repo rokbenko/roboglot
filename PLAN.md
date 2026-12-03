@@ -4,7 +4,7 @@ What is still open, for anybody looking for something to build or to try on a ro
 that has shipped is in [CHANGELOG.md](CHANGELOG.md), the [ADRs](docs/adr/) and the git history,
 which record it better than a task list can.
 
-Legend: 🔨 in progress · ⬜ todo · ⏸ blocked (with reason)
+Legend: ✅ done · 🔨 in progress · ⬜ todo · ⏸ blocked (with reason)
 
 Where to look, by what you have:
 
@@ -72,9 +72,9 @@ The other eight:
   - **Places.** 0.28.0 reads the duck's contact odometry as where it is, so `mark_place` and
     `go_to_place` are offered on it. Bring back how close `go_to_place` brings the duck back to
     a place marked by odometry.
-  - **`mapd`,** in `robotd`'s releases from daemon-v0.21.0, is reached at `--map-address`
-    (UNVERIFIED, since it was read on a branch). The checklist says how to read it off the robot
-    and whether a head turn alone is a keyframe.
+  - **`mapd`,** in `robotd`'s releases from daemon-v0.21.0, is reached by 0.28.0 at
+    `--map-address` (UNVERIFIED, since it was read on a branch). The checklist says how to read
+    it off the robot and whether a head turn alone is a keyframe.
 - ⏸ **A ToddlerBot** on its safety stand, running `bridge/toddlerbot/roboglot_toddlerbot_bridge.py`
   through [docs/adapters/toddlerbot/hardware-checklist.md](docs/adapters/toddlerbot/hardware-checklist.md).
   What most needs a real robot: whether the safe-pose slew is safe from a crawl, what tilt really
@@ -255,8 +255,7 @@ Four bring-ups that are not about one robot.
   - **Bring back** both services' journals, the transcripts, `roboglot onboard status --json`
     from each, a `tegrastats` line while they talk, and the signal strength at 1, 3 and 10 m.
 - ⬜ **`--board generic` on a computer that is not a Jetson.** It is written from the kernel's
-  documentation and has run on nothing. A board that has run may then find itself, one at a
-  time, through the `roboglot.boards` plugin interface.
+  documentation and has run on nothing.
   - **On a Qualcomm, Rockchip or x86 computer a robot carries:** the three commands with
     `--board generic`, the unit, and a reboot that brings the service back.
   - **Bring back** what the computer calls itself, `/proc/device-tree/model`, `compatible` and
@@ -264,6 +263,9 @@ Four bring-ups that are not about one robot.
     `bluetoothctl --version` and `roboglot onboard preflight --json`.
   - **On an NVIDIA IGX,** also whether `/etc/nv_tegra_release` is there. With it an IGX reads as
     a Jetson today, and without it, it is refused as a Thor.
+
+  A board that has run may then find itself, one at a time, through the `roboglot.boards` plugin
+  interface.
 - ⬜ **The page `roboglot ui` on a phone.** Its phone path has been seen only in a headless
   browser at a phone's width, against the page on loopback. The phone steps in
   [docs/guides/web-ui.md](docs/guides/web-ui.md) were written from the code, and change with

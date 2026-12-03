@@ -25,8 +25,8 @@ A bare `uv sync` is the whole setup. It builds `.venv` on the Python `.python-ve
   offered `roboglot[dev]`.
 - **`pre-commit` is not in that group.** It brings `virtualenv`, and the lock cannot take a
   `virtualenv` with its security fixes while LeRobot caps `packaging`.
-- **If every commit stops with `No module named pre_commit`,** the hook was installed by the
-  older `uv run pre-commit install`. Run `pre-commit install` again.
+- **A hook installed by the older `uv run pre-commit install`** stops every commit with
+  `No module named pre_commit`. Run `pre-commit install` again.
 
 ### What to run before a push
 
@@ -45,10 +45,10 @@ uv run roboglot validate tasks/*.glot
 CI runs them on Python 3.11 and 3.12, on Linux, macOS and Windows. One Python on your own
 machine is enough before a push.
 
-- **`uv lock --check`** runs before anything else. Eleven packages share one lock file, and
-  `uv sync` re-locks in silence when a `pyproject.toml` has drifted, which is how an unlocked
-  extra once reached a release. Change a dependency anywhere, run `uv lock`, and commit
-  `uv.lock` with the change that caused it.
+- **`uv lock --check`** runs before anything else in CI. Eleven packages share one lock file,
+  and `uv sync` re-locks in silence when a `pyproject.toml` has drifted, which is how an
+  unlocked extra once reached a release. Change a dependency anywhere, run `uv lock`, and
+  commit `uv.lock` with the change that caused it.
 - **The two pytest lines** are the whole suite, about ten minutes on every core, with no
   network and no keys. The second runs the tests that hold a margin on a wall clock, on their
   own, after the rest.
@@ -90,8 +90,6 @@ is needed: the suite drives every adapter against a mock or a fake.
 > them installed.
 
 ## Working agreements
-
-These hold for every change:
 
 - **Conventional Commits** (`feat:`, `fix:`, `docs:`, `chore:`, `test:`).
 - **Tests must never touch the network.**
@@ -206,9 +204,11 @@ the run's summary and in one issue per upstream labelled `upstream-drift`.
 
 | Constant | What it names |
 |---|---|
-| `BRANCH` | the branch the pin sits on, as the Open Duck's and `microduck_rl`'s do. A module must name one that is not the default |
+| `BRANCH` | the branch the pin sits on, as the Open Duck's and `microduck_rl`'s do. A module must name it when it is not the default |
 | `BRANCHES` | the same for a second repository, by `owner/repo` |
 | `TAG`, `RELEASE` or `VERSION` | the release the module is pinned at |
+| `HUB_VERSION` | the release of `huggingface_hub` the module is pinned at |
+| `RELEASES` | the release a second repository was read at, by `owner/repo` |
 | `INSTALLED_BY` | the page that names the commit, where the module's own repository installs the second at one, as MOSS's Software.md installs dimOS. The job compares the second at the commit the page names |
 
 **List the module in its adapter's `UPSTREAMS`,** which is what `roboglot doctor` lists. The
@@ -658,9 +658,10 @@ aside, and no hyphen bullets. A hyphen belongs only inside something that genuin
 `google-genai`, `gemini-3.8-flash`, `--decision-llm`, a branch name, an identifier. Everything
 else is a real sentence, or a colon, or a full stop.
 
-Prose here leans on em dashes heavily and a reply must not, so the weight goes onto the colon
-and onto the short flat sentence after a long one instead. This is the fastest way for a reply
-to look machine written, and it is the last thing to check before posting.
+Prose here, in the changelog, the ADRs and the example pages, leans on em dashes heavily and a
+reply must not, so the weight goes onto the colon and onto the short flat sentence after a
+long one instead. This is the fastest way for a reply to look machine written, and it is the
+last thing to check before posting.
 
 **None of the assistant tells.** Not "Great work!", not "Let's dive in", not "Overall," or
 "In summary," or "It's worth noting that". No three tidy parallel bullets where two uneven
@@ -682,7 +683,7 @@ together, it is too long.
 
 ## Reporting bugs and proposing verbs
 
-Use the issue templates, and attach what the run wrote:
+Use the issue templates, and attach:
 
 - **`terminal.txt`,** from the run directory, is what turns a vague bug into a fixable one. It
   is the whole session as plain text, and it opens with the command that started the run and
