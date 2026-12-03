@@ -3,7 +3,7 @@
 <p align="center"><strong>Talk to your robots. Let them talk to each other.</strong><br>
 <sub>Roboglot is the communication layer between people and robots, and between robots themselves.</sub></p>
 
-<p align="center">Say what you want in your own words, from a terminal, a page or Claude, and an LLM flies the robot, one skill at a time, inside rules you set. Robots that have never met check each other's passports, then divide the work.</p>
+<p align="center">Say what you want in your own words, from a terminal, a page or Claude, and an LLM flies the robot, one skill at a time, inside rules you set. Give a team one goal and its robots divide the work. Robots that have never met check each other's passports before they talk.</p>
 
 <p align="center">
   <a href="https://github.com/rokbenko/roboglot/actions/workflows/ci.yml"><img src="https://github.com/rokbenko/roboglot/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
