@@ -31,6 +31,7 @@ import socket
 import sys
 import threading
 import time
+import weakref
 from collections import deque
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
@@ -496,8 +497,9 @@ class Service:
         #: the pools of radio sides talk turned off before, while a call is still running on
         #: one: the close looks at them as at the radio's own (`_stop_talk`)
         self._earlier_pools: list[CallPool] = []
-        #: the thread-pool workers there were before the service started, none of them its own
-        self._workers_before: set[int] = set()
+        #: the thread-pool workers there were before the service started, none of them its own:
+        #: the threads themselves, since the system gives an ended thread's id to a new one
+        self._workers_before: weakref.WeakSet[threading.Thread] = weakref.WeakSet()
         #: the stop's and the close's lines to the journal and to stderr, each bounded
         self._journal = _Lines("onboard-journal")
         self._stderr = _Lines("onboard-stderr")
@@ -521,7 +523,7 @@ class Service:
     # ── up and down ─────────────────────────────────────────────────────────────────────
 
     def start(self) -> Service:
-        self._workers_before = {worker.ident or 0 for worker in _pool_workers() or []}
+        self._workers_before = weakref.WeakSet(_pool_workers() or [])
         self.home.ensure()
         self.log(f"onboard {self.file.passport.name}: {self.check.why}")
         self.slot = RunSlot(
@@ -1651,7 +1653,7 @@ def _pool_workers() -> list[threading.Thread] | None:
     return None
 
 
-def _stray_calls(before: set[int]) -> list[str]:
+def _stray_calls(before: weakref.WeakSet[threading.Thread]) -> list[str]:
     """The names of the thread-pool workers running a call now that the service does not count
     (`CallPool`) and that were made since it started: zeroconf's own executor, an SDK's. Read off
     each worker's innermost frame: an idle worker waits in the pool's own `_worker`. Where the
@@ -1667,7 +1669,7 @@ def _stray_calls(before: set[int]) -> list[str]:
         return ["the table of thread-pool workers, which could not be read"]
     strays = []
     for worker in workers:
-        if worker.ident in before or worker in counted or not worker.is_alive():
+        if worker in before or worker in counted or not worker.is_alive():
             continue
         frame = frames.get(worker.ident or 0)
         if frame is not None and frame.f_code is not idle:
