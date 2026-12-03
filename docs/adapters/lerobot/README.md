@@ -2415,7 +2415,7 @@ A rest pose belongs to a **registered** robot, and there is no `--rest-pose` fla
 
 | When | What happens |
 |---|---|
-| the start of every run | the arm is driven to the pose before the pilot gets control, so what the LLM improvises from is the same arm every time. A run that cannot get there aborts **before the first LLM call** |
+| the start of every run | the arm is driven to the pose as soon as it has connected, [with no count for your hands](#what-connecting-does), before the pilot gets control. So what the LLM improvises from is the same arm every time. A run that cannot get there aborts **before the first LLM call** |
 | the end of every run | the arm is driven to the pose between the `stop` and the disconnect, the only window in which putting it down changes whether it falls. It happens on every exit path there is: success, failure, infeasible, a spent budget, an abort, an error and Ctrl-C. Where that move misses, a run at a terminal asks you [two questions](#the-same-two-questions-at-the-end-of-a-run), and Enter at the second drops the arm into your hands |
 | a `--by-hand` run | the rest move still happens first, which is what makes the release [at that pose](#placing-it-by-hand) safe. **Lift every joint inside its travel before you press Enter**, or Roboglot [refuses to take hold](#when-roboglot-refuses-to-take-hold) and the arm is not folded at the end. Otherwise the run ends back at the pose |
 | a dry run | [nothing](#the-rehearsal---dry-run) |
@@ -3577,7 +3577,8 @@ message says which of these it is:
 - **The arm was let go of where it stood,** because
   [Roboglot refused it](#when-a-connect-is-refused). Nothing holds it up: hold it, and put it
   down.
-- **The arm kept its torque.** Hold it, and cut its power.
+- **The arm kept its torque,** also where Roboglot refused it and the release it asked for did
+  not take. Hold it, and cut its power.
 
 | What you see | What it means | What to do |
 |---|---|---|
@@ -3875,7 +3876,7 @@ A policy's names, and the assumptions about running one, are in
 
 | Name | What Roboglot does |
 |---|---|
-| `TORQUE_ENABLE_HOLDS_PRESENT` | what a servo does with the goal it was last told when torque comes back on. `enable_torque()` writes no goal, so whether the motor then holds where it is or drives to that stale goal is the firmware's business and is documented nowhere Roboglot can read. After a hand-off that goal is the rest pose the arm has since been lifted out of, and a snap back to it would happen with somebody's fingers in the way. So `take_hold()` writes the present position as the goal **before** enabling torque, writes it again after, and reads the arm back to check it stayed, so the assumption is never relied on in either direction. [A joint placed past its travel](#a-joint-placed-past-its-travel) is where that cannot work (`POSITION_LIMITS_CLAMP_GOALS`), so `take_hold()` refuses there |
+| `TORQUE_ENABLE_HOLDS_PRESENT` | what a servo does with the goal it was last told when torque comes back on. `enable_torque()` writes `Torque_Enable` and `Lock` and no goal, so whether the motor then holds where it is or drives to that stale goal is the firmware's business and is documented nowhere Roboglot can read. After a hand-off that goal is the rest pose the arm has since been lifted out of, and a snap back to it would happen with somebody's fingers in the way. So `take_hold()` writes the present position as the goal **before** enabling torque, writes it again after, and reads the arm back to check it stayed, so the assumption is never relied on in either direction. [A joint placed past its travel](#a-joint-placed-past-its-travel) is where that cannot work (`POSITION_LIMITS_CLAMP_GOALS`), so `take_hold()` refuses there |
 | `GRIPPER_OPEN_VALUE` | 100 is assumed open; which end is open is how the arm was calibrated, and the checklist asks for it by hand |
 | `HOLDING_INFERRED` | holding is the gripper told to close, settled, and short of shut; listed in `extras.assumptions`. A gripper a person closed by hand [is not a grip](#what-you-are-told-and-what-the-record-says) |
 | `TEMPERATURE_C` | the register is read raw and treated as Celsius; the 60 °C refusal and the 70 °C cut-off are Feetech's numbers, not measured |
