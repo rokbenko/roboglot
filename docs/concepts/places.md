@@ -1,14 +1,15 @@
 # Places
 
-A place is a name for a spot a robot stood on, which its pilot can find in a list again and walk
-back to. Roboglot makes no map. It reads where a robot is from what the robot offers, keeps the
-names a pilot or a person gave, and says how far each one is and which way. How much a position
-can be trusted differs from one body to the next, and every reading says which kind it is.
+A place is a name for a spot a robot stood on, and only a robot that says where it is can have
+one. Its pilot can find it in a list again and walk to it. Roboglot makes no map. It reads where
+a robot is from what the robot offers, keeps the names a pilot or a person gave, and says how far
+each one is and which way. How much a position can be trusted differs from one body to the next,
+and every reading says which kind it is.
 
 ## Where a robot says where it is
 
 A body's transport carries a reading, its `spatial` source, for the life of one connection
-(`roboglot.space.source`). Its frame is what the position is measured in. Today that is:
+(`roboglot.space.source`). Today that is:
 
 | Body | Reading | Its frame |
 |---|---|---|
@@ -29,10 +30,10 @@ Odometry is the robot's own sense of how far it has gone, with nothing to correc
 little with every metre walked. That is why its frame is kept short, and why a pilot is told how
 far the duck has walked in it.
 
-Pollen measured the Microduck's at about 2.4 % of the distance walked and about 2 degrees of
-heading, over 47.5 m of walks on their own floor ([Pollen's odometry
+Pollen measured the Microduck's odometry at about 2.4 % of the distance walked and about 2
+degrees of heading, over 47.5 m of walks on their own floor ([Pollen's odometry
 post](https://pollen-robotics.com/microduck/blog/microduck-odometry/), 23 October 2026). Roboglot
-has not measured those figures.
+has not measured them.
 
 Within one connection, a Microduck's odometry begins again when:
 
@@ -89,7 +90,7 @@ heading to convert by, and a guess would send a robot somewhere nobody chose.
 ## Where places are kept
 
 In `<memory dir>/<robot slug>.places.jsonl`, beside the robot's memory file and keyed as it is
-([guides/memory.md](../guides/memory.md)). It is one JSON record a line: the places, and the
+([guides/memory.md](../guides/memory.md)). One JSON record a line holds the places, and the
 frames they were marked in.
 
 | What | Rule |

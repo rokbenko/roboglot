@@ -94,9 +94,9 @@ not.
   Roboglot paces it on the arm's clock at the policy's own rate, caps it at the verbs' speed
   and judges it tick by tick before each goal is sent.
 * **The inference.** The policy itself runs in `roboglot policy serve`, a process the user
-  starts, on the laptop or on a rented GPU. A checkpoint's processors are code, and no Roboglot
-  command loads one beside the serial bus. The arm's process reaches the server over HTTP and
-  needs no torch.
+  starts, on the laptop or on a rented GPU, because a checkpoint's processors are code and no
+  Roboglot command loads one beside the serial bus. The arm's process reaches the server over
+  HTTP with a client that needs no torch.
 * **The pilot.** The LLM plans, one subtask per `manipulate`, and judges each from a fresh
   look.
 
@@ -220,12 +220,12 @@ Whatever a binding reads from upstream is named in its package's `upstream_api.p
 commit ([ADR-0022](../adr/0022-per-adapter-upstream-refs.md)).
 
 **The transport** moves bytes and knows nothing about the body: USB serial, a Unix socket, TCP,
-HTTP or a WebSocket. What each real backend's address looks like is its `Connect` block in the
-catalogue, which [guides/web-ui.md](../guides/web-ui.md) renders.
+HTTP or a WebSocket. That is the word as these four layers use it. The modules under
+`roboglot/transport/` are older than them and hold a binding and its transport together. That
+is why the sequence above has the transport send a twist.
 
-That is the word as these four layers use it. The modules under `roboglot/transport/` are older
-than them and hold a binding and its transport together. That is why the sequence above has the
-transport send a twist.
+What each real backend's address looks like is its `Connect` block in the catalogue, which
+[guides/web-ui.md](../guides/web-ui.md) renders.
 
 ## Modules
 
@@ -241,11 +241,11 @@ For people who read the code. The larger parts are opened up
 | `adapters/` | One distribution per robot, [ten of them](#adapters), each a member of the uv workspace and imported as `roboglot_<name>`. Each declares its own `roboglot.adapters` entry point and depends on the core, never the other way round. Every SDK-touching package owns an `upstream_api.py` and a containment test. |
 | `adapters/microduck/` | The duck's own package, `roboglot_microduck`, holding what only a Microduck has. `transports/` holds `jsonrpc` over `robotd`'s unix socket (experimental), the client for `mapd`, the duck's onboard map (UNVERIFIED), and the factory that picks a backend, the core's `mock` or `jsonrpc`. `upstream_api.py` is the only file allowed to spell a Microduck upstream method, `mapd_upstream_api.py` the only one allowed to spell a `mapd` name, and `rl_upstream_api.py` the only one allowed to spell a `microduck_rl` name. `webrtc.py` is the camera peer behind `roboglot[microduck-camera]`. |
 | `adapters/lerobot/` | The arm's own package, `roboglot_lerobot`: its driver, mock, verbs and learned policy ([files](#adapterslerobot)). |
-| `roboglot/upstream.py` | `UpstreamRef`: one upstream name and whether it is VERIFIED or UNVERIFIED, with its source. Every adapter's `upstream_api.py` is a list of these. It lived in the Microduck's own file until the packages split, which made an arm import a duck to cite LeRobot ([adapters/status.md](../adapters/status.md), [ADR-0022](../adr/0022-per-adapter-upstream-refs.md)). |
+| `roboglot/upstream.py` | `UpstreamRef`: one upstream name and whether it is VERIFIED or UNVERIFIED, with its source. Every adapter's `upstream_api.py` is a list of these, so the type belongs to no robot. It lived in the Microduck's own file until the packages split, which made an arm import a duck to cite LeRobot ([adapters/status.md](../adapters/status.md), [ADR-0022](../adr/0022-per-adapter-upstream-refs.md)). |
 | `roboglot/verbs/` | The verbs. `core.py`: those any robot can carry and what each requires. `aliases.py`: the one alias table. `registry.py`: built from a manifest at connect time. `learned.py`: the v2 interface. [`watch.py`](#watchpy): the engine of a head reflex. |
 | `roboglot/safety.py` | The layer that does not trust the LLM: `Executor`, `Budget`, `Heartbeat`, `KillSwitch`. Preconditions arrive from the adapter; the executor spells none. |
 | `roboglot/verdict.py` | Whether this body can do this task at all: the words a pilot says it in, which verbs wait for the answer, and the matcher that says which other body could. Read by the prompt, the executor, the loop and the MCP server, so a refusal is worded the same in each ([ADR-0032](../adr/0032-datasheets-and-the-verdict.md)). |
-| `roboglot/transport/` | The backend layer every body is built on: the `RobotTransport` protocol (frames in, state in, intents out, plus a heartbeat, a stop and time) and the `mock`, a scripted transport with grey frames. The mock stayed in the core when the duck's transports left, because the Microduck and Huebot run on it as it is, and the Open Duck's mock builds on it. What the other mocks with a camera draw, a floor, a sky and an orange ball in the colours the colour detector is tuned to, comes from `roboglot/perception/palette.py`. |
+| `roboglot/transport/` | The backend layer every body is built on: the `RobotTransport` protocol (frames in, state in, intents out, plus a heartbeat, a stop and time) and the `mock`, a scripted transport with grey frames. The mock stayed in the core when the duck's transports left, because it was never the duck's: the Microduck and Huebot run on it as it is, and the Open Duck's mock builds on it. What the other mocks with a camera draw, a floor, a sky and an orange ball in the colours the colour detector is tuned to, comes from `roboglot/perception/palette.py`. |
 | `roboglot/perception/` | Pictures into detections: `Detection` + `Detector`, the HSV colour-blob default and the lazy YOLO extra. In `__init__.py`, `--detector` and the rule for when it is absent: the board's detector on a real body whose `--host` daemon can detect, the colour detector on this machine otherwise, a mock included. |
 | `roboglot/perception/host.py` | `HostDetector`, named `yolo@host`: the primary frame sent to the board's daemon as one JPEG, and the boxes that come back ([rules](#roboglotperceptionhostpy)). |
 | `roboglot/agent/` | The loop, the prompts, the transcript, and one provider per vendor behind `LLMProvider` ([files](#roboglotagent)). |
@@ -387,8 +387,8 @@ own head's numbers, the Microduck alone so far
 * **Every call** runs in a worker thread, so `go_to` keeps re-sending its twist while the board
   answers, for 0.3 s, and then zeroes it.
 * **A late answer** says nothing about the next frame, such as a look left over from a
-  cancelled verb. Each frame's outcome comes back with its detections, and only the call that
-  waited for the frame takes it as the detector's last known state.
+  cancelled verb, because each frame's outcome comes back with its detections, and only the
+  call that waited for the frame takes it as the detector's last known state.
 * **A long reply** is read for its 300 most confident boxes at most (`host.MAX_BOXES`), and the
   camera line says how many it left out.
 
@@ -972,8 +972,9 @@ handed over. So a process killed with that request out has recorded the frame.
 #### `prompt`
 
 `--yes`, a team member and any other standing answer decide without asking, and write no row
-here. This is the exchange itself. What the answer *caused* is recorded by whoever acted on it
-(`gate.answer`, `assess.human`, the `hand_off` and `release` stages).
+here. This is the exchange itself, which nothing used to hold. What the answer *caused* is
+recorded by whoever acted on it (`gate.answer`, `assess.human`, the `hand_off` and `release`
+stages).
 
 #### `verb_end`
 
@@ -990,8 +991,8 @@ All four times are null when every frame failed, and the last two when no answer
 `ms`.
 
 A `go_to` carries the frames of its steering loop here, whatever its outcome, which is where a
-board that answers too slowly shows. A composite carries only the frames it sent itself, not
-those of the verbs it called. A verb that sent no frame has no `detect`.
+board that answers too slowly shows. A composite carries only the frames it sent itself, since
+the verbs it called have their own. A verb that sent no frame has no `detect`.
 
 #### The records of a drive session
 
@@ -1258,9 +1259,9 @@ questions, and no two are interchangeable:
   restarts after a `--by-hand` handover. It reads the transport's own time, which on a mock is
   the mock's.
 - **`connect_s` and `llm_latency_s`** lift out the two waits worth naming on their own: getting
-  to the robot at all, and sitting waiting on the LLM. On the one hardware run this project
-  has, 62.1 of 78.8 seconds were the LLM. That ratio is the most useful single number a run
-  produces, and used to be added up by hand from the transcript.
+  to the robot at all, and sitting waiting on the LLM. On the SO-101 run of 2026-09-15 that the
+  README describes, 62.1 of 78.8 seconds were the LLM. That ratio is the most useful single
+  number a run produces, and used to be added up by hand from the transcript.
 
 > [!WARNING]
 > `elapsed_s` and `wall_s` do not measure the same span and neither one bounds the other.

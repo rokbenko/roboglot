@@ -8,8 +8,9 @@ trusted to self-police.**
 `.glot` is the format name the way `Dockerfile` is: a task for a LeRobot arm is a `.glot` too.
 What each version adds is under [Versioning](#versioning).
 
-Machine-readable schema: [`../roboglot/glotfile/schema.json`](../../roboglot/glotfile/schema.json)
-(generated from `roboglot/glotfile/schema.py`; a test keeps them in sync).
+Machine-readable schema:
+[`../../roboglot/glotfile/schema.json`](../../roboglot/glotfile/schema.json) (generated from
+`roboglot/glotfile/schema.py`; a test keeps them in sync).
 
 ## File shape
 
@@ -253,8 +254,8 @@ Which robots that last check is against:
 | `glot: 3` (0.16) | what a task lets the body's learned policy be told, and for how long: `policy` | |
 | `glot: 4` (0.19) | one thing about the pilot rather than the body, that it may be given a part to play: `play` | [ADR-0055](../adr/0055-a-pilot-can-play-a-part.md) |
 
-Older files keep parsing and run unchanged, because the version is explicit and the parser is
-strict, with two exceptions:
+Older files keep parsing, and `glot: 0` files run unchanged, because the version is explicit
+and the parser is strict, with two exceptions:
 
 - **A v0 file** can hit two contradictions no shipped file contains, a verb listed next to its
   alias and `stop` in `confirm`.
@@ -289,8 +290,8 @@ datasheet:
   verb.
 
 **What the pilot sees.** A figure is rendered as coming from the task file, so the pilot can
-see which numbers are the maker's and which are yours. Each word and sentence is said with
-`(from the task file)`, in the prompt and in the summary an MCP client reads:
+see which numbers are the maker's and which are yours. Each word and sentence the file gives is
+said with `(from the task file)`, in the prompt and in the summary an MCP client reads:
 `- Manipulator: one arm with a gripper (from the task file).`. The robot's own words it
 replaced are not said at all.
 
@@ -420,7 +421,7 @@ These are words the pilot reads, and no gate reads them
 ([concepts/safety.md](../concepts/safety.md#what-roboglot-does-not-protect-against)).
 
 **Which variant.** Four facts about the run choose it: whether the body can take itself
-anywhere, whether its verbs include `say`, or a duck's `quack`, whether they include
+anywhere, whether the run's verbs include `say`, or a duck's `quack`, whether they include
 `move_joints`, and whether the run keeps notes.
 
 **Who reads it.**

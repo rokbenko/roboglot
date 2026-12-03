@@ -33,7 +33,7 @@ exactly the same terms ([concepts/architecture.md](../concepts/architecture.md),
 | `limits` | name → number | what the core verbs clamp to: `max_vx`, `max_vy`, `max_wz`, `gaze_yaw_deg`, `gaze_pitch_deg`, `joint_deg`, ... `camera_fov_deg` is [the exception](#the-cameras-lens) |
 | `backend` | string | informational: which backend produced this |
 | `blurb` | string | the prompt's one-line intro: "a small biped duck robot (25 cm, 800 g)" |
-| `datasheet` | `Datasheet` or absent | the body as numbers, and what it cannot do whatever the task says ([below](#the-datasheet)) |
+| `datasheet` | `Datasheet` or absent | the body as numbers, each with how sure Roboglot is and who says so, plus what it cannot do whatever the task says ([below](#the-datasheet)) |
 | `extras` | object | adapter-specific facts (`speech: tones`, `camera_calibrated: false`, `policy: true`). The core reads one key, [`camera_fov_assumed`](#the-cameras-lens) |
 
 ### A `VerbSpec`
@@ -104,7 +104,7 @@ The body as numbers, so a pilot can refuse a task before anything moves
 |---|---|
 | `mass_kg`, `height_m`, `dof` | what it weighs, how tall it stands, how many joints it actuates |
 | `payload_kg` | what one hand, the beak or the whole body can hold; the `note` says which |
-| `carries_kg` | what rides on its back or deck as it moves, with no hand holding it, so it needs no manipulator ([which figure it holds](#a-load-on-the-back)) |
+| `carries_kg` | what rides on its back or deck as it moves, with no hand holding it, so it needs no manipulator ([which figure](#a-load-on-the-back)) |
 | `reach_m` | arm base to fingertips |
 | `workspace_height_m` | a `Span`: the band of heights the hands can work at, as `low` and `high` with a `confidence` and a `source` of their own |
 | `endurance_min` | minutes on a charge |
@@ -146,8 +146,8 @@ those numbers as coming from the task file ([reference/glot-spec.md](glot-spec.m
 - **Which figure.** Where a maker gives a walking and a standing figure, `carries_kg` holds
   the walking one. Where a nominal and a maximum, the nominal. The `note` says the other
   ([ADR-0079](../adr/0079-what-rides-on-a-bodys-back-is-a-figure-and-an-unset-one-is-not-on-the-wire.md)).
-- **An extra, as a working height is.** It is shown where a body says it and never listed as
-  missing. It is still refused by default when a task names it on a sheet that says nothing.
+- **An extra, as a working height is.** It is shown where a body says it, never listed as
+  missing, and still refused by default when a task names it on a sheet that says nothing.
 - **A key only where a body says it.** A sheet without it serialises, and digests, as it did
   before the field existed.
 
@@ -171,7 +171,7 @@ four arms carries its own body file's figures, which the
 [described bodies](../adapters/status.md#described-bodies) table lists.
 
 One body carries the eighth figure: the XLeRobot publishes a working height of 0.5 to 1.25
-m, official. Its torso does not lift, so its hands work in that band and nowhere else.
+m, official, because its torso does not lift. Its hands work in that band and nowhere else.
 
 ## Intents on the wire
 
@@ -211,4 +211,4 @@ with `adapter 'lerobot' needs an extra: uv pip install 'roboglot[lerobot]'`.
 
 What each body lacks is as important as what it has. The arm cannot `move`, and neither the
 base nor the cart can `say`. A `.glot` that `requires` one of those fails validation against
-that robot with a field-level message.
+that robot with a field-level message ([reference/glot-spec.md](glot-spec.md)).

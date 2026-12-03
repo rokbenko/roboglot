@@ -32,8 +32,8 @@ with a scripted policy. What it cannot tell you is how the arm moves.
   refusals past it, the rest move, the hold, the release and the close.
 * **What differs.** With no rest pose recorded, the mock's close lets go of the arm. The real
   arm's keeps torque and says so.
-* **Why it shows no motion.** There are no dynamics under it, and a goal within the step cap
-  is where the joint reads next.
+* **Why it cannot tell you how the arm moves.** There are no dynamics under it, and a goal
+  within the step cap is where the joint reads next.
 
 `lerobot-lookout` succeeds on it with `--llm fake`.
 
@@ -105,9 +105,10 @@ A notes column marks three things:
 none.
 
 **OpenRouter** sits between the two. Its rows are a selection rather than all it takes, so
-`--llm openrouter:AUTHOR/LLM` can also name an id Roboglot does not carry. An id with a suffix
-(`google/gemma-4-31b-it:free`) needs `openrouter:` in front of it, because `--llm` splits at
-the first colon. It is [checked](#why-is-my-llm-rejected) when the run starts.
+`--llm openrouter:AUTHOR/LLM` can also name an id Roboglot does not carry. Unless Roboglot
+refuses its spelling first, that id is [checked](#why-is-my-llm-rejected) when the run starts.
+An id with a suffix (`google/gemma-4-31b-it:free`) needs `openrouter:` in front of it, because
+`--llm` splits at the first colon.
 
 No OpenRouter LLM has answered a real Roboglot request: everything after its LLM list has only
 met a stand-in. See [guides/openrouter.md](guides/openrouter.md).
@@ -134,9 +135,9 @@ gpt-5.6-terra, gpt-5.6-luna, gpt-5.5, gpt-5.4, gpt-5.4-mini, gpt-5.2, gpt-5.5-pr
 gpt-5.2-pro, chat-latest. See `roboglot list-models --llm openai`.
 ```
 
-* **An id that belongs to somebody else** is named as such rather than just refused. Ids are
-  unique across the catalogue, which is also why `--llm gpt-6-astra` can work out its own
-  vendor.
+* **An id that belongs to somebody else** is named as such rather than just refused, which is
+  the mistake worth catching early. Ids are unique across the catalogue, which is also why
+  `--llm gpt-6-astra` can work out its own vendor.
 * **`ROBOGLOT_LLM`** goes through the same check and gets the same refusal, with
   `ROBOGLOT_LLM` in place of `--llm` in the message. So a stale line in your `.env` cannot
   quietly start a run either.
@@ -279,8 +280,9 @@ one. A team keeps a single file at the run root, because a team is still one ter
 
 **Check it for secrets before you paste it into an issue** ([SECURITY.md](../SECURITY.md)). In
 the command it opens with, the value of `--api-key` and `--token` is replaced by `***`, and
-`--base-url`, `--address` and `--camera-url` keep their host and lose a password in the URL. A
-secret typed as the value of some other flag is in the file in full.
+`--base-url`, `--address` and `--camera-url` keep their host and lose a password in the URL.
+That is redaction by name, so a secret typed as the value of some other flag is in the file in
+full.
 
 ### How do I find one run again a week later?
 
@@ -459,8 +461,8 @@ steps 3 · LLM calls 5 · tokens 5660+80 · time 0.4 s (LLM 0.0 s) · LLM calls 
 * **A turn on OpenRouter** is costed at what OpenRouter says it billed, its `usage.cost`. That
   already knows which endpoint served the call and at what tier, and the call's `llm` record
   says `billed: true`. The fee OpenRouter charges when you buy credits is outside every run.
-* **The `fake` pilot and every local preset** are priced at zero, so a `--llm fake` run with
-  no `--price` honestly reads `cost $0`.
+* **The `fake` pilot and every local preset** are priced at zero rather than left unpriced, so
+  a `--llm fake` run with no `--price` honestly reads `cost $0`.
 
 **Your own rate** goes in with `--price in=3,out=15[,cache_read=0.3,cache_write=3.75]` for one
 run, or `ROBOGLOT_PRICE` for a shell full of them. Use it for a negotiated rate, a paid
@@ -678,9 +680,9 @@ robot.
 `roboglot validate your.glot --robot lerobot:mock` tells you, field by field, whether your
 task fits that body.
 
-An adapter somebody else publishes is found exactly the same way, through the
-`roboglot.adapters` entry point group, with no pull request to this repository. Writing one:
-[adapters/writing-an-adapter.md](adapters/writing-an-adapter.md).
+Those ten are each their own package, and an adapter somebody else publishes is found exactly
+the same way, through the `roboglot.adapters` entry point group, with no pull request to this
+repository. Writing one: [adapters/writing-an-adapter.md](adapters/writing-an-adapter.md).
 
 ### Is a Jetson one of the ten?
 
