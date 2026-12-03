@@ -77,6 +77,9 @@ The honest label for today is *LLM driven, goal directed control of one real arm
 
 ## Table of Contents
 
+<details>
+<summary>Every section of this page</summary>
+
 - [No robot yet? Try it in 60 seconds](#no-robot-yet-try-it-in-60-seconds)
 - [Quickstart: a LeRobot SO-101 arm](#quickstart-a-lerobot-so-101-arm)
   * [From the terminal](#from-the-terminal)
@@ -125,6 +128,8 @@ The honest label for today is *LLM driven, goal directed control of one real arm
 - [Acknowledgements](#acknowledgements)
 - [Star history](#star-history)
 - [License](#license)
+
+</details>
 
 The rest of the documentation is in [docs/](docs/), and [docs/README.md](docs/README.md) is its map.
 
