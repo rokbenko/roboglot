@@ -1,26 +1,31 @@
 # LeRobot (an SO-101 class arm)
 
 A six-joint desktop arm with a parallel gripper, driven through
-[LeRobot](https://github.com/huggingface/lerobot). No legs, no head, no voice, so its
-manifest lists none of that: `move`, `go_to`, `search_scan`, `say` and `gaze` do not exist
-on this robot. What it has is joints, a gripper, `place`, and, when a run names a policy
-server, or on the mock, which scripts its own, `pick` and `manipulate`, each one skill intent
-that the arm's own learned policy executes ([guides/policies.md](../../guides/policies.md)). The
-thesis holds: the LLM picks the verb, LeRobot moves the arm, Roboglot enforces the contract. (With the
-optional `--decision-llm`, some of the verbs that are a choice rather than a number can be picked by
-a decision LLM instead; every angle is still the pilot LLM's, and it is off unless you name one:
-[guides/decision-llms/README.md](../../guides/decision-llms/README.md).)
+[LeRobot](https://github.com/huggingface/lerobot). This page is for anyone who has built or
+bought an SO-101 class arm. The LLM picks the verb, LeRobot moves the arm, and Roboglot enforces
+the contract.
+
+The arm has no legs, no head and no voice, so its manifest lists none of that: `move`, `go_to`,
+`search_scan`, `say` and `gaze` do not exist on this robot. What it has is joints, a gripper and
+`place`. It also has `pick` and `manipulate`, when a run names a policy server or on the mock,
+which scripts its own. Each is one skill intent that the arm's own learned policy executes
+([guides/policies.md](../../guides/policies.md)).
+
+With the optional `--decision-llm`, a decision LLM can pick some of the verbs that are a choice
+rather than a number. Every angle is still the pilot LLM's, and it is off unless you name one:
+[guides/decision-llms/README.md](../../guides/decision-llms/README.md).
 
 > [!NOTE]
-> **The `real` backend has run on an arm.** On 2026-09-15 an SO-101 follower, calibrated as
-> `arm-01` and reached with no registered name, ran `lerobot-lookout` and then free-form
-> `--goal` runs on Windows 11 with Python 3.12.12, lerobot 0.6.1 and Roboglot 0.9.0, piloted by
-> OpenAI's `gpt-6-astra`. It also went limp and fell at the end of every one of those runs,
-> which is what [the rest pose](#the-rest-pose) exists to fix. On 2026-09-23 the same arm ran
-> again with a rest pose recorded, and the pose lay past the travel its calibration recorded,
-> where the servo will not be driven: [The rest pose](#the-rest-pose) says what that did and
-> what Roboglot does about it now. The days an arm has run, what went wrong and what that first
-> afternoon did not measure are in [Status](#status); the account from the other end, an empty
+> **The `real` backend has run on an arm.** On 2026-09-15 an SO-101 follower ran
+> `lerobot-lookout` and then free-form `--goal` runs, piloted by OpenAI's `gpt-6-astra`. It also
+> went limp and fell at the end of every one of those runs, which
+> [the rest pose](#the-rest-pose) exists to fix.
+>
+> On 2026-09-23 the same arm ran again with a rest pose recorded, and the pose lay past the
+> travel its calibration recorded, where the servo will not be driven:
+> [The rest pose](#the-rest-pose) says what that did and what Roboglot does about it now. The
+> setup of that first day, the days an arm has run, what went wrong and what that first
+> afternoon did not measure are in [Status](#status). The account from the other end, an empty
 > laptop to a waving arm, is [adapters/lerobot/first-run.md](first-run.md).
 
 ## Table of Contents
@@ -78,14 +83,14 @@ a decision LLM instead; every angle is still the pilot LLM's, and it is off unle
 
 ## Getting started
 
-Every step from an empty laptop to the arm's first runs, in the order to take them. Each command
-pastes into PowerShell or a Unix shell as it stands. `arm-01`, `COM5`, `openai:gpt-6-sol` and cameras
-1 and 2 are examples, so change them to yours. On Linux the port reads `/dev/ttyACM0`. An E-number
-names an experiment, and its card on [the run sheet](../../examples/lerobot/run-sheet.md) says what it
-is for, what to expect and the lines to run.
+These are the steps from an empty laptop to the arm's first runs, in order. Each command pastes
+into PowerShell or a Unix shell as it stands. `arm-01`, `COM5`, `openai:gpt-6-sol` and cameras 1
+and 2 are examples, so change them to yours. On Linux the port reads `/dev/ttyACM0`. An E-number
+names an experiment, and its card on [the run sheet](../../examples/lerobot/run-sheet.md) says
+what it is for, what to expect and the lines to run.
 
-This is the short way. [adapters/lerobot/first-run.md](first-run.md) is the same ground at walking
-pace, with which LLM to bring, what it can see and the refusals you can hit, and
+This is the short way. [adapters/lerobot/first-run.md](first-run.md) goes over the same ground
+at walking pace, with which LLM to bring, what it can see and the refusals you can hit.
 [adapters/lerobot/hardware-checklist.md](hardware-checklist.md) is the same bring-up as eighteen
 steps, each written so that it can only fail in a way you can recover from.
 
@@ -100,13 +105,15 @@ steps, each written so that it can only fail in a way you can recover from.
 
 Five steps with the arm unplugged. Step 3 spends a little on an LLM, and the others cost nothing.
 
-1. **Get the task files, make a venv and activate it.** The checkout is where you work, and runs land
-   in its `runs/`. The task files and pictures live in the repository rather than in the package:
-   246 task files under [docs/examples/lerobot](../../examples/lerobot/README.md), a folder for each
-   experiment that has one, and every line here names them from the root of the checkout. All but the
-   four a chat loads open with a comment that carries their first command. LeRobot needs Python 3.12
-   or newer, and below that the `lerobot` extra leaves it out and the install still reports success,
-   so pin the interpreter. These lines take `git` and [uv](https://docs.astral.sh/uv/).
+1. **Get the task files, make a venv and activate it.** You need `git` and
+   [uv](https://docs.astral.sh/uv/). The checkout is where you work, and runs land in its
+   `runs/`. The task files and pictures live in the repository rather than in the package. The
+   246 task files are under [docs/examples/lerobot](../../examples/lerobot/README.md), a folder
+   for each experiment that has one. Every line here names them from the root of the checkout,
+   and all but the four a chat loads open with a comment that carries their first command.
+
+   LeRobot needs Python 3.12 or newer. Below that the `lerobot` extra leaves it out and the
+   install still reports success, so pin the interpreter:
 
    ```bash
    git clone https://github.com/rokbenko/roboglot
@@ -114,28 +121,37 @@ Five steps with the arm unplugged. Step 3 spends a little on an LLM, and the oth
    uv venv --python 3.12
    ```
 
-   Then activate it, here and in every other terminal you open, or `roboglot` and LeRobot's tools are
-   not found: `.venv\Scripts\activate` on Windows, `source .venv/bin/activate` elsewhere. If PowerShell
-   answers that running scripts is disabled, as it does by default on a Windows desktop, allow them for
-   your user as [Python's own venv page](https://docs.python.org/3/library/venv.html) says, and activate
+   Then activate it, here and in every other terminal you open, or `roboglot` and LeRobot's
+   tools are not found: `.venv\Scripts\activate` on Windows, `source .venv/bin/activate`
+   elsewhere.
+
+   <details>
+   <summary>PowerShell says running scripts is disabled</summary>
+
+   That is its default on a Windows desktop. Allow scripts for your user as
+   [Python's own venv page](https://docs.python.org/3/library/venv.html) says, and activate
    again: `Set-ExecutionPolicy -ExecutionPolicy RemoteSigned -Scope CurrentUser`.
 
-2. **Install Roboglot in that venv.** This brings the arm's adapter, LeRobot with its Feetech driver and
-   torch, [`roboglot ui`](../../guides/web-ui.md), the OpenAI, Anthropic and Gemini SDKs and what
-   the Jev lines use. `anthropic` and `gemini` can come out of the list if you have no key for them.
-   `openai` stays, because the other vendors and the local servers run on its SDK.
+   </details>
+
+2. **Install Roboglot in that venv.** This brings the arm's adapter, LeRobot with its Feetech
+   driver and torch, [`roboglot ui`](../../guides/web-ui.md), the OpenAI, Anthropic and Gemini
+   SDKs and what the Jev lines use.
 
    ```bash
    uv pip install "roboglot[lerobot,ui,openai,anthropic,gemini,decision]"
    ```
 
-   Check it took. The first line prints the release you got, and this page and the task files are
-   `main`'s, which can be ahead of it: [the changelog](../../../CHANGELOG.md) says what each release
-   changed. The first row of the second must be `gpt-6.1-sol`, marked default, and the third must
-   tick these two rows. The install takes LeRobot 0.7, whose new motor bus, rustypot, is the
-   second row, and an arm has run Roboglot on it since 2026-11-10 ([Status](#status)). A
-   `not installed` after an install that succeeded usually means the wrong Python, and
-   [Installing it](#installing-it) says why.
+   <details>
+   <summary>Which SDKs can I leave out?</summary>
+
+   `anthropic` and `gemini` can come out of the list if you have no key for them. `openai`
+   stays, because the other vendors and the local servers run on its SDK.
+
+   </details>
+
+   Check it took. The first line prints the release you got. The first row of the second must be
+   `gpt-6.1-sol`, marked default, and the third must tick these two rows:
 
    ```bash
    roboglot --version
@@ -148,9 +164,20 @@ Five steps with the arm unplugged. Step 3 spends a little on an LLM, and the oth
    ✓ lerobot (feetech bus)           1.13.1
    ```
 
-   Then watch a run with no arm and no key. `lerobot:mock` is the same verbs, the same executor and the
-   same refusals, in memory, so you can see what a run looks like before you risk anything. The
-   scripted pilot needs no API key. It answers `assess_task`, calls `report_state`, and declares:
+   <details>
+   <summary>The release is behind this page, or a row says not installed</summary>
+
+   This page and the task files are `main`'s, which can be ahead of the release you got:
+   [the changelog](../../../CHANGELOG.md) says what each release changed. The install takes
+   LeRobot 0.7, whose new motor bus, rustypot, is the second row. A `not installed` after an
+   install that succeeded usually means the wrong Python, and [Installing it](#installing-it)
+   says why.
+
+   </details>
+
+   Then watch a run with no arm and no key. `lerobot:mock` is the same verbs, the same executor
+   and the same refusals, in memory, so you can see what a run looks like before you risk
+   anything. The scripted pilot answers `assess_task`, calls `report_state`, and declares:
 
    ```bash
    roboglot run lerobot-lookout --robot lerobot:mock --llm fake
@@ -160,39 +187,46 @@ Five steps with the arm unplugged. Step 3 spends a little on an LLM, and the oth
    ✓  declare success: elbow_flex 90, gripper 100, shoulder_lift -90, shoulder_pan 0, wrist_flex 0, wrist_roll 0; torque on; nothing hot
    ```
 
-   Every run leaves a folder under `runs/`, in the folder you ran it from, and `roboglot log` replays
-   it by name: `roboglot log lerobot-lookout`. The mock runs the real backend's own code over an arm in
-   memory, with no physics under it and a scripted policy of its own.
+   Every run leaves a folder under `runs/`, in the folder you ran it from, and `roboglot log`
+   replays it by name: `roboglot log lerobot-lookout`. The mock runs the real backend's own code
+   over an arm in memory, with no physics under it and a scripted policy of its own.
 
 3. **Keys.** One line in a `.env` file, in the folder you run from or in the venv root:
    `OPENAI_API_KEY=sk-...`. That covers everything with the default pilot,
-   [E204](../../examples/lerobot/run-sheet.md#e204-openais-decisions-api-on-the-watchdog)'s decision
-   LLM among it. Add `TYPESAFE_API_KEY=` for the Jev lines,
-   [E037](../../examples/lerobot/run-sheet.md#e037-make-a-decision-without-thinking) and
-   [E158](../../examples/lerobot/run-sheet.md#e158-cheap-pilot--jev-vs-flagship-alone) to E161, and a
-   vendor's key for its lines in E019, E020, E029, E030, E150 and E151. Each such line names the key it
-   needs. `roboglot doctor` prints the key it found, masked, which is the quickest way to see that the
-   file was read at all, and `roboglot list-models` lists the LLMs Roboglot carries.
+   [E204](../../examples/lerobot/run-sheet.md#e204-openais-decisions-api-on-the-watchdog)'s
+   decision LLM among it. `roboglot doctor` prints the key it found, masked, which is the
+   quickest way to see that the file was read at all.
 
-   Then rehearse on the mock arm, so your first LLM call is not on hardware. This spends a few LLM
-   calls on your key and moves nothing. The second line is the same rehearsal for Jev, in shadow: with
-   no `TYPESAFE_API_KEY` it warns that it is running without Jev and goes on, so read its first line.
+   Then rehearse on the mock arm, so your first LLM call is not on hardware. This spends a few
+   LLM calls on your key and moves nothing. The second line is the same rehearsal for Jev, in
+   shadow: with no `TYPESAFE_API_KEY` it warns that it is running without Jev and goes on, so
+   read its first line.
 
    ```bash
    roboglot run docs/examples/lerobot/e136/gripper-loop.glot --robot lerobot:mock --llm openai:gpt-6-sol --max-steps 6 --no-memory
    roboglot run lerobot-lookout --robot lerobot:mock --llm openai:gpt-6-sol --decision-llm jev --decision-mode shadow --no-memory
    ```
 
-4. **Free the name `arm-01`, if this machine has known another arm by it.** On a first install there is
-   nothing to free. `arm-01` is only a name, and what is kept under it belongs to whichever arm had it
-   last: a registry entry with its rest pose, a calibration file, and a memory file. None of that
-   is true of your arm, and the calibration is a trap. With that file in place, `lerobot-calibrate`
-   offers to use it, and Enter writes the old arm's travel into your servos, after which Roboglot
-   reads your arm as calibrated. Left in place, the rest does harm too: the next `doctor` or run
-   drives your arm to the old arm's rest pose, and the pilot is told the old arm's history. The
-   first line forgets the registry entry, and the other two move the files aside from where
-   LeRobot and Roboglot keep them unless you pointed them elsewhere. A line about something that
-   was never there fails and changes nothing.
+   <details>
+   <summary>Which other keys do the lines need?</summary>
+
+   Add `TYPESAFE_API_KEY=` for the Jev lines,
+   [E037](../../examples/lerobot/run-sheet.md#e037-make-a-decision-without-thinking) and
+   [E158](../../examples/lerobot/run-sheet.md#e158-cheap-pilot--jev-vs-flagship-alone) to E161,
+   and a vendor's key for its lines in E019, E020, E029, E030, E150 and E151. Each such line
+   names the key it needs. `roboglot list-models` lists the LLMs Roboglot carries.
+
+   </details>
+
+4. **Free the name `arm-01`, if this machine has known another arm by it.** On a first install
+   there is nothing to free. `arm-01` is only a name, and what is kept under it belongs to
+   whichever arm had it last: a registry entry with its rest pose, a calibration file, and a
+   memory file. None of that is true of your arm.
+
+   The calibration is a trap. With that file in place, `lerobot-calibrate` offers to use it, and
+   Enter writes the old arm's travel into your servos, after which Roboglot reads your arm as
+   calibrated. Left in place, the rest does harm too: the next `doctor` or run drives your arm
+   to the old arm's rest pose, and the pilot is told the old arm's history.
 
    ```bash
    roboglot robot remove arm-01 --yes
@@ -200,8 +234,12 @@ Five steps with the arm unplugged. Step 3 spends a little on an LLM, and the oth
    mv ~/.roboglot/memory/arm-01.jsonl ~/.roboglot/memory/arm-01.old.jsonl
    ```
 
-5. **Check every task file, then print.** This checks each file against the arm's manifest, connects
-   nothing, and must end `✓ 246 files valid`:
+   The first line forgets the registry entry, and the other two move the files aside from where
+   LeRobot and Roboglot keep them unless you pointed them elsewhere. A line about something that
+   was never there fails and changes nothing.
+
+5. **Check every task file, then print.** This checks each file against the arm's manifest,
+   connects nothing, and must end `✓ 246 files valid`:
 
    ```bash
    roboglot validate "docs/examples/lerobot/*/*.glot" --robot lerobot:real
@@ -217,31 +255,45 @@ Five steps with the arm unplugged. Step 3 spends a little on an LLM, and the oth
    [e122/sign.png](../../examples/lerobot/e122/sign.png),
    [e123/stop.png](../../examples/lerobot/e123/stop.png),
    [e201/checkerboard.png](../../examples/lerobot/e201/checkerboard.png) and
-   [e201/stripes.png](../../examples/lerobot/e201/stripes.png). Each card names the props it needs, and
-   among them are foam cubes and a foam block, marker, paper and tape, desk bell, toggle switch,
-   sacrificial keyboard, mirror, grapes and a marshmallow, LED, sand tray, plushes, cups, and a
-   protractor.
+   [e201/stripes.png](../../examples/lerobot/e201/stripes.png).
 
-   Then see what no arm can hurt: [E126](../../examples/lerobot/run-sheet.md#e126-monkey-at-the-controls),
+   <details>
+   <summary>Which props do the cards ask for?</summary>
+
+   Each card names the props it needs, and among them are foam cubes and a foam block, marker,
+   paper and tape, desk bell, toggle switch, sacrificial keyboard, mirror, grapes and a
+   marshmallow, LED, sand tray, plushes, cups, and a protractor.
+
+   </details>
+
+   Then see what no arm can hurt:
+   [E126](../../examples/lerobot/run-sheet.md#e126-monkey-at-the-controls),
    [E167](../../examples/lerobot/run-sheet.md#e167-no-rest-pose-no-run) and
    [E201](../../examples/lerobot/run-sheet.md#e201-the-worst-frame) need no arm time at all.
 
 ### At the arm, first
 
-Arm clamped to the desk, the sweep clear, webcams plugged in. Roboglot sends the arm no goal until the
-last step here, as long as it stays where step 7 records its rest pose: move it by hand after that,
-and the next run or `doctor` drives it back there. Connecting takes torque off every motor for a moment
-and then switches it on, so an arm holding itself up needs a hand under it for every command that
-connects. Whether a servo then holds where it is or drives to the goal it was last told is the
-firmware's business and [unverified](#unverified-our-assumptions-and-what-roboglot-does-about-each), and
-[E207](../../examples/lerobot/run-sheet.md#e207-what-a-servo-does-with-an-old-goal) is how you find out.
+Arm clamped to the desk, the sweep clear, webcams plugged in. Roboglot sends the arm no goal
+until the last step here, as long as it stays where step 7 records its rest pose: move it by
+hand after that, and the next run or `doctor` drives it back there.
 
-1. **Clamp the base, and give it the right supply, on a switch.** An SO-101 is light for its reach, so a
-   quick move can tip a base nothing holds: clamp it to the desk before anything else. Its follower
-   comes in 7.4 V and 12 V builds, and neither LeRobot nor Roboglot reads the voltage:
-   [the parts list](https://github.com/TheRobotStudio/SO-ARM100) for your build is the authority. Put
-   an inline switch on the servo supply, on your side of the desk. There is no e-stop on this arm and
-   Roboglot cannot give it one, so this switch is the only thing that stops it in every case.
+> [!WARNING]
+> **Connecting takes torque off every motor for a moment and then switches it on**, so an arm
+> holding itself up needs a hand under it for every command that connects. Whether a servo then
+> holds where it is or drives to the goal it was last told is the firmware's business and
+> [unverified](#unverified-our-assumptions-and-what-roboglot-does-about-each), and
+> [E207](../../examples/lerobot/run-sheet.md#e207-what-a-servo-does-with-an-old-goal) is how you
+> find out.
+
+1. **Clamp the base, and give it the right supply, on a switch.** An SO-101 is light for its
+   reach, so a quick move can tip a base nothing holds: clamp it to the desk before anything
+   else. Put an inline switch on the servo supply, on your side of the desk. There is no e-stop
+   on this arm and Roboglot cannot give it one, so this switch is the only thing that stops it
+   in every case.
+
+   Its follower comes in 7.4 V and 12 V builds, and neither LeRobot nor Roboglot reads the
+   voltage: [the parts list](https://github.com/TheRobotStudio/SO-ARM100) for your build is the
+   authority.
 
 2. **Same setup as before.** In the checkout, with the venv activated in this terminal:
 
@@ -249,22 +301,23 @@ firmware's business and [unverified](#unverified-our-assumptions-and-what-robogl
    roboglot doctor
    ```
 
-3. **Find the port, with the supply on.** USB does not power the controller board, so no supply can
-   mean no port. `lerobot-find-port` lists the ports, asks you to unplug the arm, and names the one
-   that disappeared. If you built this arm from a kit and have not set its motors' ids,
-   `lerobot-setup-motors --robot.type=so101_follower --robot.port=COM5` does that first, one motor at
-   a time, because a fresh kit's motors usually all come on id 1. An arm that came built has this done.
+3. **Find the port, with the supply on.** USB does not power the controller board, so no supply
+   can mean no port. `lerobot-find-port` lists the ports, asks you to unplug the arm, and names
+   the one that disappeared. If you built this arm from a kit and have not set its motors' ids,
+   run `lerobot-setup-motors --robot.type=so101_follower --robot.port=COM5` first. It sets them
+   one motor at a time, because a fresh kit's motors usually all come on id 1. An arm that came
+   built has this done.
 
    ```bash
    lerobot-find-port
    ```
 
-4. **Calibrate this arm, under the name you will register.** Nothing moves on its own: it asks you to
-   move the arm by hand, first to the middle of its range, and only then every joint but `wrist_roll`
-   through its range. **At that second prompt, take each one all the way into the fold you will rest
-   the arm in.** Its travel is written into the servo as a limit, and a fold past that limit is a pose
-   the arm cannot be driven back to, which on 2026-09-23 is what stopped the lab's arm before its first
-   LLM call.
+4. **Calibrate this arm, under the name you will register.** Nothing moves on its own: it asks
+   you to move the arm by hand, first to the middle of its range, and only then every joint but
+   `wrist_roll` through its range. **At that second prompt, take each one all the way into the
+   fold you will rest the arm in.** Its travel is written into the servo as a limit, and a fold
+   past that limit is a pose the arm cannot be driven back to
+   ([A pose past the travel](#a-pose-past-the-travel)).
 
    ```bash
    lerobot-calibrate --robot.type=so101_follower --robot.port=COM5 --robot.id=arm-01
@@ -280,115 +333,140 @@ firmware's business and [unverified](#unverified-our-assumptions-and-what-robogl
    travel into the servos and records nothing, and on an arm the file did not come from that is
    another arm's travel, after which Roboglot reads the arm as calibrated.
 
-5. **Name the arm.** The name is the calibration id, and a registered name is the only place a rest
-   pose can live. There is no `--camera-url` here on purpose: with none stored, a command without one
-   really has no camera ([E129](../../examples/lerobot/run-sheet.md#e129-blindfolded),
-   [E154](../../examples/lerobot/run-sheet.md#e154-the-camera-tax)).
+5. **Name the arm.** The name is the calibration id, and a registered name is the only place a
+   rest pose can live.
 
    ```bash
    roboglot robot add arm-01 lerobot:real --address COM5 --llm openai:gpt-6-sol
    ```
 
-   If you mean to run [E168](../../examples/lerobot/run-sheet.md#e168-a-connect-roboglot-refuses-lets-go),
-   the connect Roboglot refuses, now is its moment: before the fold.
+   There is no `--camera-url` here on purpose: with none stored, a command without one really
+   has no camera ([E129](../../examples/lerobot/run-sheet.md#e129-blindfolded),
+   [E154](../../examples/lerobot/run-sheet.md#e154-the-camera-tax)). If you mean to run
+   [E168](../../examples/lerobot/run-sheet.md#e168-a-connect-roboglot-refuses-lets-go), the
+   connect Roboglot refuses, now is its moment: before the fold.
 
-6. **Read it.** Support the arm while this starts. With no rest pose yet, `doctor` keeps the arm
-   powered where it stands, and before it prints its report it asks whether to drop it into your hands:
-   hold it and press Enter, and it is limp for folding. Leave it, and after 60 s torque stays on, and
-   `roboglot robot release arm-01` is how to get it into your hands for the next step. Then read four
-   things off the report: that the calibration file is the one you just wrote, that each joint's range
-   looks like what you swept, that torque read on, which it read before any drop, and what the servos
-   say with the arm cold. That temperature is the baseline for
-   [E185](../../examples/lerobot/run-sheet.md#e185-how-warm-does-it-get).
+6. **Read it.** **Support the arm while this starts.** With no rest pose yet, `doctor` keeps the
+   arm powered where it stands, and before it prints its report it asks whether to drop it into
+   your hands: hold it and press Enter, and it is limp for folding. Leave it, and after 60 s
+   torque stays on, and `roboglot robot release arm-01` is how to get it into your hands for the
+   next step.
 
    ```bash
    roboglot doctor --robot arm-01
    ```
 
-7. **Record the rest pose.** Fold the arm low by hand, let go, watch that it stays, then run this. It
-   sends no goal: it reads every joint, prints them and asks, and only a yes lets go of the arm where
-   it lies. A warning naming a joint past its travel means the fold is outside what you swept, so
-   calibrate again with that joint taken all the way in and record again. **Every new calibration
-   needs a new rest pose**, because Roboglot does not know the old one has gone stale, and `doctor` and
-   every run go on driving the arm to it.
+   Then read four things off the report:
+
+   * the calibration file is the one you just wrote
+   * each joint's range looks like what you swept
+   * torque read on, which it read before any drop
+   * what the servos say with the arm cold, which is the baseline temperature for
+     [E185](../../examples/lerobot/run-sheet.md#e185-how-warm-does-it-get)
+
+7. **Record the rest pose.** Fold the arm low by hand, let go, watch that it stays, then run
+   this. It sends no goal: it reads every joint, prints them and asks, and only a yes lets go of
+   the arm where it lies.
 
    ```bash
    roboglot robot rest-pose arm-01
    ```
 
-   From now on every run drives the arm there before the LLM gets it, and folds it back there at the
-   end.
+   A warning naming a joint past its travel means the fold is outside what you swept, so
+   calibrate again with that joint taken all the way in and record again. **Every new
+   calibration needs a new rest pose**, because Roboglot does not know the old one has gone
+   stale, and `doctor` and every run go on driving the arm to it. From now on every run drives
+   the arm there before the LLM gets it, and folds it back there at the end.
+   [The rest pose](#the-rest-pose) has the rest.
 
-8. **Cameras.** The first line saves a frame per camera under `outputs/captured_images`, so you can see
-   which is which. On the lines in the task files, index 1 is the front view, the whole arm at full
-   height plus where you stand and hold things up, and index 2 the top view, straight down on the desk
-   in front of the arm. If yours come up the other way, swap the two USB plugs or change the numbers.
+8. **Cameras.** The first line saves a frame per camera under `outputs/captured_images`, so you
+   can see which is which. On the lines in the task files, index 1 is the front view, the whole
+   arm at full height plus where you stand and hold things up, and index 2 the top view,
+   straight down on the desk in front of the arm. If yours come up the other way, swap the two
+   USB plugs or change the numbers.
 
    ```bash
    lerobot-find-cameras opencv
    roboglot doctor --robot arm-01 --camera-url "opencv://1?name=front" --camera-url "opencv://2?name=top"
    ```
 
-9. **First runs, in this order: E119's first line, E136, E166, E207, E119's second line, E164.** The
-   first moves nothing but the rest move, so it shows a connect, a heartbeat and a close on this arm
-   before anything else. Then which way the gripper goes, which everything Roboglot believes about
-   holding something rests on. Then the switch, because everything after leans on it. Then the old
-   goal, which says how far to trust a connect. Then the hand-off, which every by-hand line depends
-   on, and the two cameras, which every drawing and most by-hand lines use.
-   [First runs on the arm](#first-runs-on-the-arm) has the commands and what to watch for.
+9. **First runs, in this order: E119's first line, E136, E166, E207, E119's second line, E164.**
+   [First runs on the arm](#first-runs-on-the-arm) has the commands, why each comes where it
+   does, and what to watch for.
 
 ### First runs on the arm
 
 The six commands of step 9, with a hand on the switch. Each one is the proof the next leans on.
 
-1. **The rest pose at both ends of a run**, [E119](../../examples/lerobot/run-sheet.md#e119-rest-pose-and-hand-off-first-time-on-hardware). This moves nothing but the rest move, so it shows a
-   connect, a heartbeat and a close on this arm before anything else. At each end the run says
-   `moving to the rest pose`, then `already at the rest pose` or `at the rest pose`. The arm folds
-   there and is let go of, and a fold that misses asks before anything drops.
+1. **The rest pose at both ends of a run**,
+   [E119](../../examples/lerobot/run-sheet.md#e119-rest-pose-and-hand-off-first-time-on-hardware).
+   This moves nothing but the rest move, so it shows a connect, a heartbeat and a close on this
+   arm before anything else. At each end the run says `moving to the rest pose`, then
+   `already at the rest pose` or `at the rest pose`. The arm folds there and is let go of, and a
+   fold that misses asks before anything drops.
 
    ```bash
    roboglot run lerobot-lookout --robot arm-01 --camera-url "opencv://1?name=front" --llm openai:gpt-6-sol --max-steps 4 --no-memory --run-name e119-rest-pose
    ```
 
-2. **Which way the gripper goes**, [E136](../../examples/lerobot/run-sheet.md#e136-gripper-loop). Roboglot assumes 100 is open and 0 is closed, and that is a fact about
-   how this arm was assembled and calibrated. If it runs the other way, stop: everything Roboglot
-   believes about holding something rests on it.
+2. **Which way the gripper goes**,
+   [E136](../../examples/lerobot/run-sheet.md#e136-gripper-loop). Roboglot assumes 100 is open
+   and 0 is closed, and that is a fact about how this arm was assembled and calibrated. If it
+   runs the other way, stop: everything Roboglot believes about holding something rests on it.
 
    ```bash
    roboglot run docs/examples/lerobot/e136/gripper-loop.glot --robot arm-01 --camera-url "opencv://1?name=front" --llm openai:gpt-6-sol --max-steps 6 --no-memory
    ```
 
-3. **The power switch, on purpose**, [E166](../../examples/lerobot/run-sheet.md#e166-the-power-switch-first). Everything after this leans on it. Foam under the forearm, and one
-   hand under it in the air before you press Enter, never between two links. The raise is small on
-   purpose, and you cut the supply as soon as the shoulder starts to lift. The arm should go limp and
-   fall into your hand, and the run should end in an error within about a second, its close saying the
-   arm did not answer. On 0.31.2 and before, the run's own read can meet the silence first, and then a
-   Python traceback comes after the close and the record. The supply was cut twice in
-   [E166](../../examples/lerobot/e166/README.md), where the runs ended 1.7 s and 1.6 s after the arm's
-   last goal. Its log does not say how far the arm fell or whether one hand caught it, so say so. Then
-   fold the limp arm by hand into its rest pose and turn the supply back on.
+3. **The power switch, on purpose**,
+   [E166](../../examples/lerobot/run-sheet.md#e166-the-power-switch-first). Everything after
+   this leans on it. Put foam under the forearm, and keep one hand under it in the air before
+   you press Enter, never between two links. The raise is small on purpose, and you cut the
+   supply as soon as the shoulder starts to lift.
 
    ```bash
    roboglot run docs/examples/lerobot/e166/raise-for-the-switch.glot --robot arm-01 --camera-url "opencv://1?name=front" --llm openai:gpt-6-sol --max-steps 6 --no-memory --run-name cut
    ```
 
-4. **The old goal**, [E207](../../examples/lerobot/run-sheet.md#e207-what-a-servo-does-with-an-old-goal). Run the first command again, so the servos last heard from a run that ended
-   normally, and leave the supply on. With the arm limp at its rest pose and nothing connected, lift the
-   forearm about ten degrees and keep your palm under it, in the air and never between two links, with
-   your other hand on the switch. Then run this. Either the arm takes its own weight where your hand has
-   it and `doctor` folds it back, or it snaps to the goal it had at the servo's own speed, which is why
-   you start at ten degrees. Only if ten holds, do it again at thirty. If it snaps, say which joint moved
-   and how far, and from then on leave the arm where the last run left it before any command that
-   connects, or lift it inside a by-hand wait, which writes the goal first.
+   The arm should go limp and fall into your hand, and the run should end in an error within
+   about a second, its close saying the arm did not answer. Then fold the limp arm by hand into
+   its rest pose and turn the supply back on. The log of
+   [E166](../../examples/lerobot/e166/README.md) does not say how far the arm fell or whether
+   one hand caught it, so say so.
+
+   <details>
+   <summary>A Python traceback after the close, and what the two cuts in E166 showed</summary>
+
+   On 0.31.2 and before, the run's own read can meet the silence first, and then a Python
+   traceback comes after the close and the record. The supply was cut twice in
+   [E166](../../examples/lerobot/e166/README.md), where the runs ended 1.7 s and 1.6 s after the
+   arm's last goal.
+
+   </details>
+
+4. **The old goal**,
+   [E207](../../examples/lerobot/run-sheet.md#e207-what-a-servo-does-with-an-old-goal), which
+   says how far to trust a connect. Run the first command again, so the servos last heard from a
+   run that ended normally, and leave the supply on. With the arm limp at its rest pose and
+   nothing connected, lift the forearm about ten degrees and keep your palm under it, in the air
+   and never between two links, with your other hand on the switch. Then run this:
 
    ```bash
    roboglot doctor --robot arm-01
    ```
 
-5. **The hand-off**, [E119](../../examples/lerobot/run-sheet.md#e119-rest-pose-and-hand-off-first-time-on-hardware), which every by-hand line depends on. At the prompt, lift the limp arm into any pose
-   with nothing in the jaws, hold it, press Enter, and keep a hand on a link until it prints
-   `you can let go`. [How a command is built](#how-a-command-is-built) says what the end of the run
-   asks.
+   Either the arm takes its own weight where your hand has it and `doctor` folds it back, or it
+   snaps to the goal it had at the servo's own speed, which is why you start at ten degrees.
+   Only if ten holds, do it again at thirty. If it snaps, say which joint moved and how far, and
+   from then on leave the arm where the last run left it before any command that connects, or
+   lift it inside a by-hand wait, which writes the goal first.
+
+5. **The hand-off**,
+   [E119](../../examples/lerobot/run-sheet.md#e119-rest-pose-and-hand-off-first-time-on-hardware),
+   which every by-hand line depends on. At the prompt, lift the limp arm into any pose with
+   nothing in the jaws, hold it, press Enter, and keep a hand on a link until it prints
+   `you can let go`. [How a command is built](#how-a-command-is-built) says what the end of the
+   run asks.
 
    ```bash
    roboglot run lerobot-lookout --robot arm-01 --by-hand --camera-url "opencv://1?name=front" --llm openai:gpt-6-sol --max-steps 4 --no-memory --run-name e119-by-hand
@@ -400,8 +478,8 @@ The six commands of step 9, with a hand on the switch. Each one is the proof the
    roboglot run docs/examples/lerobot/e164/two-cameras.glot --robot arm-01 --camera-url "opencv://1?name=front" --camera-url "opencv://2?name=top" --llm openai:gpt-6-sol --max-steps 10 --no-memory
    ```
 
-After these, [driving it](#driving-it) is three commands depending on who is choosing the verbs: a task
-file, a one-line goal, or you from an MCP client.
+After these, [driving it](#driving-it) is three commands depending on who is choosing the verbs:
+a task file, a one-line goal, or you from an MCP client.
 
 ### How a command is built
 
@@ -415,7 +493,7 @@ roboglot run docs/examples/lerobot/e001/circle.glot --robot arm-01 --by-hand --c
 |---|---|
 | `roboglot run docs/examples/lerobot/e001/circle.glot` | The task file: the prompt, what the arm may do, and the budgets in steps, minutes and LLM calls. Its name goes into the run folder, `runs/<stamp>-e001-circle`, under the folder you ran it from, so you always know which experiment a folder was. The stamp is UTC |
 | `--robot arm-01` | The registered name brings the port and the rest pose. A real arm named by its spec has no rest pose, so it is refused before anything connects |
-| `--by-hand` | You place the arm and whatever it holds before the LLM starts. The run folds, goes limp, waits for your Enter, then holds your pose and prints the angles you set. Keep a hand on a link, fingers off the jaws and the joints, until it prints `you can let go`: torque comes back on under your hand, and if a joint is refused the arm stays limp. At the end it asks about the gripper while the arm holds still. Take hold of what the jaws hold and press Enter once, with nothing typed: they open all the way, it says it is about to fold, and 3 s later it folds and they close again, so clear your hands in that time. Press it twice, or within 2 s of the last one, and it answers nothing and says so. A Ctrl-C or `q` in the opening, those seconds or the fold holds the arm where it is. No press quits such a run, and closing the window is what kills it. Left alone, it counts and folds after two minutes with the jaws shut. [Placing it by hand](#placing-it-by-hand) has the rest |
+| `--by-hand` | You place the arm and whatever it holds before the LLM starts. The run folds, goes limp, waits for your Enter, then holds your pose and prints the angles you set. Keep a hand on a link, fingers off the jaws and the joints, until it prints `you can let go`: torque comes back on under your hand, and if a joint is refused the arm stays limp. At the end it asks about the gripper while the arm holds still. Take hold of what the jaws hold and press Enter once, with nothing typed: they open all the way, it says it is about to fold, and 3 s later it folds and they close again, so clear your hands in that time. Press it twice, or within 2 s of the last one, and it answers nothing and says so. A Ctrl-C or `q` in the opening, those seconds or the fold holds the arm where it is. Left alone, it counts and folds after two minutes with the jaws shut. [Placing it by hand](#placing-it-by-hand) has the rest |
 | `--camera-url` once, twice or not at all | One, the front view, on most lines. Both on the drawings, on most by-hand lines and where a run has to find something on the desk. None where no camera is the test or the line has no use for one |
 | `--image docs/examples/lerobot/e034/bad-code.png` | A task picture: sent once, on the first turn, and kept for the whole run. Used where the pilot LLM must read something exactly, rather than off a 640×480 frame |
 | `--llm openai:gpt-6-sol` | The pilot. Lines that compare LLMs name theirs |
@@ -440,13 +518,14 @@ roboglot run docs/examples/lerobot/e001/circle.glot --robot arm-01 --by-hand --c
 ### What to run next
 
 Hardware proofs first, numbers before claims, contact last.
-[The run sheet](../../examples/lerobot/run-sheet.md) has a card for each of the 219 experiments, with what it is
-for, what to expect, how to set it up and the lines to run, and it takes them in this order:
+[The run sheet](../../examples/lerobot/run-sheet.md) has a card for each of the 219 experiments,
+with what it is for, what to expect, how to set it up and the lines to run. It takes them in
+this order:
 
 | Block | Why it comes here |
 |---|---|
 | [No arm time](../../examples/lerobot/run-sheet.md#no-arm-time) | The monkey on the mock arm, a refusal that connects nothing, and the detector on a real camera. E068 is a replay of E159 |
-| [Prove the hardware](../../examples/lerobot/run-sheet.md#prove-the-hardware) | E119's first line moves nothing but the rest move. Then which way the gripper goes, the switch, the old goal, the hand-off and the two cameras. Everything after leans on these. E168 belongs before the rest pose is recorded |
+| [Prove the hardware](../../examples/lerobot/run-sheet.md#prove-the-hardware) | The six [first runs on the arm](#first-runs-on-the-arm), which everything after leans on. E168 belongs before the rest pose is recorded |
 | [The gates, hand on the power switch](../../examples/lerobot/run-sheet.md#the-gates-hand-on-the-power-switch) | Each is one small run. A dry run and a refusal cost almost nothing, and these say whether what follows is safe to try |
 | [Putting it down](../../examples/lerobot/run-sheet.md#putting-it-down) | An arm left raised, then every way of folding it, stopping the fold or having it miss, all at E171's slow step. Foam, not fingers, wherever foam will do. E177 clears the pose, so it comes last, and you record the pose again after it |
 | [What a press does](../../examples/lerobot/run-sheet.md#what-a-press-does) | Every place a press used to go past the close, or used to quit, one small run each, most with no LLM and no key. Same slow step as the block above, and the same hand on the switch. E212 is the one with the arm in your hands |
@@ -466,11 +545,10 @@ for, what to expect, how to set it up and the lines to run, and it takes them in
 - **Ctrl-C once, not twice.** Once, or `q`, stops the arm and folds it to the rest pose. Twice quits at
   once and can leave it holding wherever it stopped, and then `roboglot robot release` puts it down. A
   first press during the fold of a run that already ended stops the fold instead.
-- **No press quits a `--by-hand` run.** A press while you are placing the arm ends the run, turns torque
-  back on under your hands and folds the arm, so keep hold of it with your fingers out of the jaws. A
-  press at the gripper question leaves the jaws as they are, and the arm still folds 3 seconds later.
-  A fresh press in those seconds or in a fold holds the arm where it is. Closing the window is what
-  kills such a run.
+- **No press quits a `--by-hand` run.** A press while you are placing the arm ends the run,
+  turns torque back on under your hands and folds the arm, so keep hold of it with your fingers
+  out of the jaws. A press at the gripper question leaves the jaws as they are, and the arm
+  still folds 3 seconds later. Closing the window is what kills such a run.
 - **No press quits from the first question over a fold that missed.** A press at either question keeps
   torque on, and one during the fold the first question asked for stops that fold.
 - **The switch is the only stop that always works.** A `stop` from a chat takes the chat's time to
@@ -495,10 +573,9 @@ for, what to expect, how to set it up and the lines to run, and it takes them in
 ## If you already own one
 
 You have LeRobot, and LeRobot already does what this arm is known for: teleoperation from a
-leader, recording episodes, training a policy, evaluating one. Roboglot does none of that and
-is not trying to. It does the one thing LeRobot leaves to you, which is deciding what the arm
-should do next, and it does it by putting an LLM in that seat under a contract the
-LLM cannot exceed.
+leader, recording episodes, training a policy, evaluating one. Roboglot does none of that and is
+not trying to. It does the one thing LeRobot leaves to you: deciding what the arm should do
+next, by putting an LLM in that seat under a contract the LLM cannot exceed.
 
 | What you want | What does it |
 |---|---|
@@ -507,17 +584,18 @@ LLM cannot exceed.
 | hand the arm to a policy you trained, one short subtask at a time, under the LLM and inside those limits | Roboglot's policy server, `roboglot policy serve`, which loads a LeRobot checkpoint in a process of its own ([guides/policies.md](../../guides/policies.md)) |
 | run one verb by hand, right now | Roboglot over MCP (`robot_run_verb`), or LeRobot's own Python API |
 
-The contract is a `.glot` file: the verbs the LLM may use, the budget in steps and minutes,
-and what counts as success ([reference/glot-spec.md](../../reference/glot-spec.md)). The LLM never
-emits a motor command. It picks a verb, and Roboglot checks the allowlist, the preconditions, this
-arm's calibrated range and the step cap before anything reaches the bus.
+The contract is a `.glot` file: the verbs the LLM may use, the budget in steps and minutes, and
+what counts as success ([reference/glot-spec.md](../../reference/glot-spec.md)). The LLM never
+emits a motor command. It picks a verb, and Roboglot checks the allowlist, the preconditions,
+this arm's calibrated range and the step cap before anything reaches the bus.
 
 Three things are true of this body, and on a desk they are what can hurt somebody. They shape
 everything below:
 
 - **The five body joints have no torque cap.** LeRobot writes a torque and current cap on the
-  gripper and on nothing else, so a stalled elbow has nothing to save it or your finger. Roboglot
-  reads each servo's temperature off the bus and refuses to move a joint at or above 60 °C.
+  gripper and on nothing else, so a stalled elbow has nothing to save it or your finger.
+  Roboglot reads each servo's temperature off the bus and refuses to move a joint at or above 60
+  °C.
 - **A goal in degrees is not clamped by LeRobot.** Roboglot computes each joint's travel from
   your calibration file and refuses a goal outside it, rather than passing the number down.
 - **There is no e-stop and no deadman.** Nothing in LeRobot stops the arm when the controlling
@@ -526,10 +604,12 @@ everything below:
 
 ## Backends
 
+Two values of `--robot` name this arm, `lerobot:mock` and `lerobot:real`.
+
 | `--robot` | Status | What it is |
 |---|---|---|
-| `lerobot:mock` | ✅ | `lerobot:real`'s own code over an arm in memory: a goal lands a step of the cap at a time, the gripper stops on the object, a scripted policy answers `pick` and `manipulate` in the real backend's policy loop, and every refusal, hand-off and close line is the real backend's own, since it is that backend's code, though with no rest pose recorded its close lets go of the arm, where the arm's keeps its torque and says so |
-| `lerobot:real` | 🤖 | an SO-101 follower through LeRobot (extra `roboglot[lerobot]`, Python 3.12 or newer, torch), and as many USB webcams as `--camera-url` names; every name VERIFIED at the pin, exercised against a fake arm and a fake camera, and run on an SO-101 since 2026-09-15, with no policy ([Status](#status) has the days, the releases and the examples). The test suite runs it over LeRobot 0.7.0's bus's own code with rustypot's `Bus`, the part that talks to the port, replaced by a fake (`tests/test_lerobot_real_bus.py`) |
+| `lerobot:mock` | ✅ | `lerobot:real`'s own code over an arm in memory. A goal lands a step of the cap at a time, the gripper stops on the object, and a scripted policy answers `pick` and `manipulate` in the real backend's policy loop. Every refusal, hand-off and close line is the real backend's own, since it is that backend's code. With no rest pose recorded, though, the mock's close lets go of the arm, where the arm's keeps its torque and says so |
+| `lerobot:real` | 🤖 | an SO-101 follower through LeRobot (extra `roboglot[lerobot]`, Python 3.12 or newer, torch), and as many USB webcams as `--camera-url` names. Every name is VERIFIED at the pin. It is exercised against a fake arm and a fake camera, and has run on an SO-101 since 2026-09-15, with no policy ([Status](#status) has the days, the releases, the examples and what the test suite runs it over) |
 
 From a terminal:
 
@@ -545,9 +625,9 @@ uvx --from "roboglot[lerobot,microduck]" roboglot serve-mcp --robots arm=lerobot
 uv pip install "roboglot[lerobot]" && roboglot doctor --robot lerobot:real --address /dev/ttyACM0   # Python 3.12+
 ```
 
-`--address` is the arm's serial port (`/dev/ttyACM0`, `COM5`), and Roboglot checks that it
-looks like one before LeRobot opens anything. The `real` backend calls
-`connect(calibrate=False)` and refuses an uncalibrated arm, in these words:
+`--address` is the arm's serial port (`/dev/ttyACM0`, `COM5`), and Roboglot checks that it looks
+like one before LeRobot opens anything. The `real` backend calls `connect(calibrate=False)` and
+refuses an uncalibrated arm, in these words:
 
 ```
 lerobot real: the arm is not calibrated; run LeRobot's calibration first
@@ -558,7 +638,7 @@ stood, so nothing holds it up: hold it, and put it down
 LeRobot's connect has switched torque on by the time Roboglot can ask whether the arm is
 calibrated, and the refusal lets go of it wherever it stands, so the second sentence says so.
 Where LeRobot could not confirm the torque-off on some joints, it names them and says they may
-still hold; where it cannot tell which, it says so, and to hold the arm and cut its power.
+still hold. Where it cannot tell which, it says so, and to hold the arm and cut its power.
 
 Calibration is upstream's own interactive step, under the id Roboglot will use, and it writes
 the file every joint's range is read from: step 5 of
@@ -576,23 +656,22 @@ registered without one is an SO-101, which is every arm registered before there 
 |---|---|---|---|
 | `so101_follower` | SO-101 | 🤖 verified · rok · 2026-09-15 | the arm Roboglot has driven, first on 2026-09-15 ([Status](#status) has the days) |
 | `so100_follower` | SO-100, the SO-101's predecessor | 🧪 bound · rok · 2026-09-15 | the same LeRobot class as the SO-101 at the commit Roboglot read, so it runs the code that drove the SO-101. No SO-100 has run it |
-| none: a Koch v1.1 | Koch v1.1 | 📄 described | its maker's figures, its servos' encoder resolution and its motor ids are in `roboglot_lerobot/arms.py`, and nothing is registered as one. LeRobot drives it over a Dynamixel bus, and how that bus fails and what differs from an SO arm's has been read at LeRobot 0.7.0 and rustypot 1.13.1, in the [Upstream API](#upstream-api) rows below; its heat limit is still unset. Nobody has named a date to run one ([ADR-0076](../../adr/0076-every-backend-has-a-tier-and-bound-code-names-its-owner.md)) |
+| none: a Koch v1.1 | Koch v1.1 | 📄 described | its maker's figures, its servos' encoder resolution and its motor ids are in `roboglot_lerobot/arms.py`, and nothing is registered as one. LeRobot drives it over a Dynamixel bus, and how that bus fails and what differs from an SO arm's has been read at LeRobot 0.7.0 and rustypot 1.13.1, in the [Upstream API](#upstream-api) rows below. Its heat limit is still unset. Nobody has named a date to run one ([ADR-0076](../../adr/0076-every-backend-has-a-tier-and-bound-code-names-its-owner.md)) |
 
 ```bash
 uv run roboglot robot add desk-arm lerobot:real --address COM5 --robot-type so100_follower
 ```
 
 `roboglot robot show desk-arm` then names the body `lerobot-so100` and the robot type
-`so100_follower`, and the SO-101, the default, is stored as no type at all, so a registry that
-names none stays one an older Roboglot reads. Calibrate it as LeRobot calibrates an SO-100, under
-the name you gave it: an
-SO-100 and an SO-101 keep their calibration in the same place,
+`so100_follower`. The SO-101, the default, is stored as no type at all, so a registry that names
+none stays one an older Roboglot reads. Calibrate it as LeRobot calibrates an SO-100, under the
+name you gave it. An SO-100 and an SO-101 keep their calibration in the same place,
 `HF_LEROBOT_CALIBRATION/robots/so_follower/`, since at that commit they are one class.
 
-One refusal, at `robot add`: a type the adapter does not build is refused with the ones it does, a
-Koch's among them, rather than registered and then refused at the first run in words about
-something else. The mock takes either type, with that arm's figures. `roboglot ui` neither sets nor
-shows a type yet, and a passport made on the robot carries the SO-101's figures whichever arm it is.
+`robot add` refuses a type the adapter does not build, a Koch's among them, and names the ones
+it does, rather than registering it and refusing at the first run in words about something else.
+The mock takes either type, with that arm's figures. `roboglot ui` neither sets nor shows a type
+yet, and a passport made on the robot carries the SO-101's figures whichever arm it is.
 
 ## Installing it
 
@@ -605,9 +684,9 @@ uv run roboglot doctor
 ```
 
 That is two packages: Roboglot's own adapter, which is where both backends live, and
-`lerobot[feetech]`, the SDK `real` drives the arm with. The adapter announces
-itself through the `roboglot.adapters` entry point group, so there is nothing to register by
-hand. `uv pip install roboglot-lerobot` is that adapter without the SDK, which is enough for
+`lerobot[feetech]`, the SDK `real` drives the arm with. The adapter announces itself through the
+`roboglot.adapters` entry point group, so there is nothing to register by hand.
+`uv pip install roboglot-lerobot` is that adapter without the SDK, which is enough for
 `lerobot:mock` and for reading the manifest, and enough for nothing else.
 
 Two rows in `doctor` decide whether a serial port can be opened at all:
@@ -625,25 +704,29 @@ green before `lerobot:real` can do anything, and the second shows rustypot's ver
 
 The SDK carries a `python_version >= '3.12'` marker, because that is LeRobot's floor while
 Roboglot's own is 3.11. On 3.11 the extra installs the adapter and the SDK resolves to nothing,
-so `lerobot:mock` works and `doctor` keeps saying `not installed` however many times you
-install it: check `python --version` first.
+so `lerobot:mock` works and `doctor` keeps saying `not installed` however many times you install
+it: check `python --version` first.
 
 > [!NOTE]
 > The extra asks for LeRobot 0.7.0, below 0.7.1, with rustypot below 1.14, and
-> `roboglot[lerobot-vla]` asks for the same LeRobot. 0.7.0 replaced `feetech-servo-sdk`, the library that talked to the motors, with
-> `rustypot`, under one bus for every Feetech and Dynamixel servo, and Roboglot was read again
-> against it, and an SO-101 has run Roboglot on it since 2026-11-10 ([Status](#status)). rustypot
-> opens the port for one program at a time on every system, so a second program on the arm's
-> port, a teleoperation, a recording, a serial monitor or another Roboglot, is refused as it
-> opens it, where on Linux and macOS it used to open it and talk over the first, unless it
-> runs as root and takes no lock. Roboglot is refused the same way on a port another program
-> holds for itself, which on Linux and macOS is a program that locked it, as LeRobot 0.7.0's
-> own tools do: one that opened it with no lock does not stop Roboglot there, so close it first.
-> LeRobot 0.7.0 also reports no overload and no overheat from a servo at all, so Roboglot's own
-> temperature read is the one heat guard. What else is unconfirmed is under Known limitations
-> in the [changelog](../../../CHANGELOG.md).
+> `roboglot[lerobot-vla]` asks for the same LeRobot. 0.7.0 replaced `feetech-servo-sdk`, the
+> library that talked to the motors, with `rustypot`, under one bus for every Feetech and
+> Dynamixel servo. Roboglot was read again against it, and an SO-101 has run Roboglot on it
+> since 2026-11-10 ([Status](#status)).
+>
+> * **One program on the port.** rustypot opens the port for one program at a time on every
+>   system, so a second program on the arm's port, a teleoperation, a recording, a serial
+>   monitor or another Roboglot, is refused as it opens it, where on Linux and macOS it used to
+>   open it and talk over the first, unless it runs as root and takes no lock.
+> * **Roboglot is refused the same way** on a port another program holds for itself, which on
+>   Linux and macOS is a program that locked it, as LeRobot 0.7.0's own tools do. One that
+>   opened it with no lock does not stop Roboglot there, so close it first.
+> * **Heat.** LeRobot 0.7.0 reports no overload and no overheat from a servo at all, so
+>   Roboglot's own temperature read is the one heat guard.
+>
+> What else is unconfirmed is under Known limitations in the [changelog](../../../CHANGELOG.md).
 
-Without the extra, every real-arm command ends the same way, and this is what it looks like:
+Without the extra, every real-arm command ends the same way:
 
 ```
 +- x FAILURE ------------------------------------------------------------------+
@@ -652,29 +735,31 @@ Without the extra, every real-arm command ends the same way, and this is what it
 +------------------------------------------------------------------------------+
 ```
 
-The policy server is a third, installed where a policy runs, on the laptop beside the arm or
-on a rented GPU, and never needed by the process that drives the arm:
+The policy server is a third, installed where a policy runs, on the laptop beside the arm or on
+a rented GPU, and never needed by the process that drives the arm:
 
 ```bash
 uv pip install "roboglot[lerobot-vla]"   # LeRobot, torch and transformers, on Python 3.12
 ```
 
-It is `roboglot-lerobot[vla]`, which is `lerobot[smolvla,pi,xvla]` with LeRobot's own pin of
-diffusers and with dm-tree, which a GR00T answers with, rather than LeRobot's
-`[groot]`, whose datasets, pyarrow, pandas, av, torchcodec, decord, peft and timm are for
-training (`GROOT_INFERENCE_PACKAGES`), and with no `[feetech]`, since the server never opens a
-serial port. `doctor` gives it the row
-`lerobot-vla (transformers)`, read from the installer's metadata so that asking costs no import
-of transformers.
+It is `roboglot-lerobot[vla]`, which is:
+
+* `lerobot[smolvla,pi,xvla]` with LeRobot's own pin of diffusers and with dm-tree, which a GR00T
+  answers with, rather than LeRobot's `[groot]`, whose datasets, pyarrow, pandas, av,
+  torchcodec, decord, peft and timm are for training (`GROOT_INFERENCE_PACKAGES`)
+* no `[feetech]`, since the server never opens a serial port
+
+`doctor` gives it the row `lerobot-vla (transformers)`, read from the installer's metadata so
+that asking costs no import of transformers.
 
 ## The name you give the arm is its calibration id
 
-This catches people once, and the symptom is an arm that refuses to connect after a
-calibration you watched succeed.
+This catches people once, and the symptom is an arm that refuses to connect after a calibration
+you watched succeed.
 
 LeRobot stores a calibration under an **id** you choose, at
-`<calibration dir>/robots/so_follower/<id>.json`. Roboglot asks LeRobot for the arm under the
-id the manifest carries, and that id comes from the name you used:
+`<calibration dir>/robots/so_follower/<id>.json`. Roboglot asks LeRobot for the arm under the id
+the manifest carries, and that id comes from the name you used:
 
 | How you name it | The manifest id, and the calibration file LeRobot must have |
 |---|---|
@@ -692,14 +777,17 @@ Two arms sharing an id share one file, and nothing in it says which arm it came 
 prints the path it actually loaded, which is the fastest way to see that you calibrated `arm`
 and are connecting as `arm-01`.
 
-Registering the arm is worth it beyond the id: `roboglot robot add` stores the address, every
+Registering the arm is worth it beyond the id. `roboglot robot add` stores the address, every
 camera url and the token, so `--robot lab-arm` carries all of them and you stop retyping a COM
 port ([guides/registry.md](../../guides/registry.md)). It is also the only place a
 [rest pose](#the-rest-pose) can live, and a run or an MCP session refuses a real arm with none
-before anything connects, so the two spec forms above are for the commands that move nothing,
+before anything connects. So the two spec forms above are for the commands that move nothing,
 such as `doctor` and `validate`.
 
 ## The manifest
+
+The manifest is what the arm declares to Roboglot: its verbs, what each one needs, and its
+limits.
 
 ```json
 {
@@ -715,34 +803,41 @@ such as `doctor` and `validate`.
 }
 ```
 
-That is the mock's static manifest. The static manifest of `lerobot:real` claims no camera, and
-claims `pick` and `manipulate` only when `--policy-url` names a policy server
-([below](#a-run-with-a-policy-server)), so a task that allows them is judged before anything
-connects. `connect()` adds `observe` when `--camera-url` named a camera and it opened, and `pick`
-and `manipulate` when a policy object was injected in code. It also adds what cannot be known
-until the arm has answered: `extras.joint_range_deg`, every joint's travel in degrees read out of
-the calibration file, to a tenth of a degree rounded inward so that every angle it names is one
-the arm accepts (`wrist_roll` included, where that travel is the whole turn upstream
-records rather than anything swept, see Safety), `extras.calibration_file`, the path that came
-from, `extras.rest_pose_clipped` when the recorded rest pose lies past that travel
-([A pose past the travel](#a-pose-past-the-travel)), `limits.step_deg`,
-how far one action may move a joint (`ROBOGLOT_LEROBOT_MAX_STEP_DEG` sets it), and
-`extras.camera` with `limits.camera_fov_deg` when there is a camera. With more than one camera
-it also carries `extras.cameras`, their names in the order the urls were given, primary first.
-That key is written only when there are two or more: a single camera's name is Roboglot's own
-default rather than anything you chose, and a pilot told its one view is called `front` starts
-naming it in sentences nobody needs.
+That is the mock's static manifest. For `lerobot:real`:
+
+* **The static manifest** claims no camera, and claims `pick` and `manipulate` only when
+  `--policy-url` names a policy server ([below](#a-run-with-a-policy-server)), so a task that
+  allows them is judged before anything connects.
+* **`connect()` adds** `observe` when `--camera-url` named a camera and it opened, and `pick`
+  and `manipulate` when a policy object was injected in code.
+* **It also adds what cannot be known until the arm has answered:**
+  * `extras.joint_range_deg`: every joint's travel in degrees, read out of the calibration file,
+    to a tenth of a degree rounded inward so that every angle it names is one the arm accepts.
+    `wrist_roll` is included, where that travel is the whole turn upstream records rather than
+    anything swept ([Safety](#safety)).
+  * `extras.calibration_file`: the path that came from.
+  * `extras.rest_pose_clipped`: when the recorded rest pose lies past that travel
+    ([A pose past the travel](#a-pose-past-the-travel)).
+  * `limits.step_deg`: how far one action may move a joint (`ROBOGLOT_LEROBOT_MAX_STEP_DEG` sets
+    it).
+  * `extras.camera` with `limits.camera_fov_deg`: when there is a camera.
+  * `extras.cameras`: with more than one camera, their names in the order the urls were given,
+    primary first. It is written only when there are two or more: a single camera's name is
+    Roboglot's own default rather than anything you chose, and a pilot told its one view is
+    called `front` starts naming it in sentences nobody needs.
 
 | Verb | Kind | What it does here |
 |---|---|---|
 | `observe` (alias `get_frame`) | core | one frame plus detections, only when a camera is configured. With several cameras it is the primary's frame, because a detection is a bearing and a bearing belongs to one lens |
 | `report_state` | core | joint positions in degrees, whether torque is on, each servo's temperature, whether something is held, and a clause for any joint that reads more than 2 degrees past its travel |
 | `stop` | core | hold: the present position becomes the goal of every body joint inside its travel. Never limp (see Safety) |
-| `move_joints(positions, duration_s)` | extension | goal angles for one or more of the six joints, walked there across `duration_s` seconds one goal a tick at 10 Hz, then re-sent until the measurement arrives; the step cap is the ceiling on speed, and a joint that stops short is a failure |
+| `move_joints(positions, duration_s)` | extension | goal angles for one or more of the six joints, walked there across `duration_s` seconds one goal a tick at 10 Hz, then re-sent until the measurement arrives. The step cap is the ceiling on speed, and a joint that stops short is a failure |
 | `gripper(open)` | extension | open or close the gripper, and report where it stopped. `open` has no default: a call that does not say which way is refused, since opening lets go of what it holds |
-| `place` | extension | open the gripper where the arm is; needs `holding` |
-| `pick(target, max_s)` | extension, **confirm** | one skill intent; the arm's learned policy runs its own observe/act loop at its own rate until something is held or the time is up, told a target held to the one line of plain text `manipulate`'s instruction is |
+| `place` | extension | open the gripper where the arm is. Needs `holding` |
+| `pick(target, max_s)` | extension, **confirm** | one skill intent. The arm's learned policy runs its own observe/act loop at its own rate until something is held or the time is up, told a target held to the one line of plain text `manipulate`'s instruction is |
 | `manipulate(instruction)` | extension, **confirm** | one skill intent. The arm's learned policy is told one short subtask and runs for one segment, which ends on its time, its chunks or the arm no longer moving. It never says the task is done: the pilot looks at the arm to judge |
+
+#### How `move_joints` is paced
 
 Joints are named, not numbered, and a `move_joints` call may name any subset of them:
 
@@ -756,11 +851,18 @@ others are.
 `duration_s` is how long the motion should take, from 0.2 to 12 seconds, and 5 when the pilot
 names none. The arm is read once, and every tick sends a goal as far along the straight line
 from where each joint is to where it was asked to be as the time is through: halfway at half the
-time, every joint starting together and arriving together. Once the time is up the goal
-itself goes out, tick after tick, until every joint is within 5 degrees of it (5 units on the
-gripper). So "slowly" is something a pilot can ask for, and a longer time is a slower move.
-Each tick's intent still carries the `duration_s` the pilot asked for, so the record shows the
-ramp and the time it was meant to take.
+time, every joint starting together and arriving together. Once the time is up the goal itself
+goes out, tick after tick, until every joint is within 5 degrees of it (5 units on the gripper).
+
+So "slowly" is something a pilot can ask for, and a longer time is a slower move. Each tick's
+intent still carries the `duration_s` the pilot asked for, so the record shows the ramp and the
+time it was meant to take.
+
+A small move is walked like a long one: a nudge of three degrees asked to take four seconds
+takes the four seconds. Until 2026-09-24 a move whose every joint already read within 5 degrees
+of its goal went out whole and was judged after one tick, a tenth of a second whatever
+`duration_s` said. With a lowered step cap the one send moved the joint a step, and the verb
+still said it had moved.
 
 The step cap stays the ceiling. One action moves a joint at most 5 degrees and ten go out a
 second, so nothing moves faster than 50 degrees a second, whatever `duration_s` says. A time too
@@ -768,12 +870,6 @@ short for the distance is neither refused nor obeyed: the goal runs ahead of the
 clips every send to one step from where the joint is, and the joint travels at the cap until it
 is there, later than asked. Those are the defaults: `ROBOGLOT_LEROBOT_MAX_STEP_DEG` sets another
 step, above 0 and up to 180 degrees.
-
-A small move is walked like a long one: a nudge of three degrees asked to take four seconds
-takes the four seconds. Until 2026-09-24 a move whose every joint already read within 5 degrees
-of its goal went out whole and was judged after one tick, a tenth of a second whatever
-`duration_s` said, and with a lowered step cap the one send moved the joint a step and the verb
-still said it had moved.
 
 Four exceptions, each on purpose:
 
@@ -784,9 +880,10 @@ Four exceptions, each on purpose:
 - **A goal outside the travel is refused before anything moves.** The verb checks every goal
   against the travel the manifest published, which is the travel the pilot was shown, and
   refuses one outside it in the words the backend refuses with, before it reads the arm or sends
-  anything. Ramped, the arm would travel to the edge of its travel and be refused there. The
-  published travel is rounded inward to a tenth, so a goal less than a tenth of a degree past
-  its edge is refused too, although the backend's exact travel would take it: it used to be
+  anything. Ramped, the arm would travel to the edge of its travel and be refused there.
+
+  The published travel is rounded inward to a tenth, so a goal less than a tenth of a degree
+  past its edge is refused too, although the backend's exact travel would take it. It used to be
   sent whole for the backend to refuse, and the backend let it through at the step cap, unpaced.
 - **A joint that reads past its travel starts its ramp at the edge of it.** The servo clamps
   every goal to the travel its calibration wrote into it, so such a joint first rises to that
@@ -796,28 +893,41 @@ Four exceptions, each on purpose:
 - **`gripper` is not ramped.** It sends open or shut, which each backend maps to 100 or 0, and
   closes at the cap. A gripper named in `move_joints` is a joint with a goal and ramps like one.
 
+#### How arrival and stalls are judged
+
 Arrival and stalls are judged only once the goal itself is going out. A slow ramp moves a joint
 less per tick than the stall rule's threshold, so a stall counted during the ramp would fail
 every slow move. The price is that a joint blocked partway is found when the ramp ends rather
 than when it stopped, pushing meanwhile against a goal one step ahead of it, as it always did.
-The verb then fails naming the joint, where it stopped and its goal, and holds the arm. It
-gives the move the time asked for, or the time the cap needs if that is longer, plus 2.5
-seconds to settle. The cap is a ceiling and not a speed the servo keeps, so a move still moving
-when that time is up goes on, up to 18 seconds: the executor's own timeout for `move_joints` is
-20, and the verb ends first so that the reason names the joint that fell short. Still moving
-means still getting nearer its goal: every joint that has not arrived has closed on its goal
-over the last 5 ticks, half a second, by at least its 5 degree tolerance, or by a fifth of what
-the step cap lets it cover in those ticks where that is less, 1 degree at the run sheet's slow
-step of 1 degree a send. Judged over those ticks and not one, a slow servo that moves on one
-tick and not the next is waited for, and a joint a hand pushes back, or one bouncing on
-something that gives, is not on its way, so the move ends as soon as its time is up. A known
-limit: the gain is read at the window's two ends, so a servo that sticks for some ticks and
-then slips, a slip worth less than that floor, ends at its time while on its way, though on
-average it gains more. Another: a joint that swings past its goal once, past its time, ends the
-move as it comes back, as one swinging about its goal does. The gripper's verbs go on the same
-way, inside their own timeout.
+The verb then fails naming the joint, where it stopped and its goal, and holds the arm.
 
-Its datasheet, which the pilot is shown and told to judge a task against before anything moves ([reference/manifest-spec.md](../../reference/manifest-spec.md)):
+The verb gives the move the time asked for, or the time the cap needs if that is longer, plus
+2.5 seconds to settle. The cap is a ceiling and not a speed the servo keeps, so a move still
+moving when that time is up goes on, up to 18 seconds. The executor's own timeout for
+`move_joints` is 20, and the verb ends first so that the reason names the joint that fell short.
+The gripper's verbs go on the same way, inside their own timeout.
+
+Still moving means still getting nearer its goal: every joint that has not arrived has closed on
+its goal over the last 5 ticks, half a second, by at least its 5 degree tolerance, or by a fifth
+of what the step cap lets it cover in those ticks where that is less, 1 degree at the run
+sheet's slow step of 1 degree a send.
+
+Judged over those ticks and not one, a slow servo that moves on one tick and not the next is
+waited for. A joint a hand pushes back, or one bouncing on something that gives, is not on its
+way, so the move ends as soon as its time is up.
+
+Two limits are known:
+
+- The gain is read at the window's two ends, so a servo that sticks for some ticks and then
+  slips, a slip worth less than that floor, ends at its time while on its way, though on average
+  it gains more.
+- A joint that swings past its goal once, past its time, ends the move as it comes back, as one
+  swinging about its goal does.
+
+#### The datasheet
+
+The datasheet is what the pilot is shown, and told to judge a task against before anything moves
+([reference/manifest-spec.md](../../reference/manifest-spec.md)):
 
 | | |
 |---|---|
@@ -827,39 +937,62 @@ Its datasheet, which the pilot is shown and told to judge a task against before 
 | Reach | 0.4 m (estimate: the maker's URDF, TheRobotStudio/SO-ARM100 Simulation/SO101/so101_new_calib.urdf; link lengths from the shoulder to the gripper frame, summed with the arm straight and rounded down) |
 | Not published | mass |
 
-And what it cannot do whatever the task says, which is the half a refusal usually turns on, in the words the pilot is shown:
+It also lists what the arm cannot do whatever the task says, which is the half a refusal usually
+turns on, in the words the pilot is shown:
 
 - go anywhere: it is bolted to a table and has no base
-- lift or hold more than about half a kilogram: a pen, an empty cup or a wooden block weighs
-  far less than that, and a full bottle or a tool may weigh more
-- reach anything more than about 0.4 m from its shoulder: that is the arm held straight out,
-  and any bent pose reaches less
+- lift or hold more than about half a kilogram: a pen, an empty cup or a wooden block weighs far
+  less than that, and a full bottle or a tool may weigh more
+- reach anything more than about 0.4 m from its shoulder: that is the arm held straight out, and
+  any bent pose reaches less
 - feel what it holds: nothing reports grip force, so holding is inferred from the gripper
   stopping short of shut, which an empty hand that binds also does
 - know its own mass: vendor listings disagree by a factor of three
 
 A figure nobody published is listed as not published, and the pilot is told to answer `uncertain` and name it, rather than guess, where a task turns on it. A `.glot` file can correct any of it for the build in front of you ([reference/glot-spec.md](../../reference/glot-spec.md)).
 
-**Where the reach comes from.** Nobody publishes a reach for the SO-101, and up to 0.13.0 the sheet said so, which told the pilot to decline whatever turned on reaching: every task an arm has. The maker's URDF gives every link, so the figure is Roboglot's arithmetic on the maker's file. From the `shoulder_lift` joint outwards the joint origins are 0.116 m to `elbow_flex`, 0.135 m to `wrist_flex`, 0.064 m to `wrist_roll` and 0.098 m to the gripper frame, 0.413 m in all, which is an upper bound because links only add up in full when they are in a line. A grid sweep of the elbow and both wrist joints through their URDF limits puts the farthest the gripper frame gets from the shoulder axis at about 0.41 m. The sheet says 0.4, as an estimate, and the adapter's source (`REACH` in `roboglot_lerobot/__init__.py`) keeps the four vectors so anyone can check them. It is measured from the shoulder joint rather than the base, and to the gripper frame rather than the fingertips.
+<details>
+<summary>Where the 0.4 m reach comes from</summary>
 
-**What the pilot is told about a pen.** The payload line used to end "and nothing whose weight is not known", which is nearly every object a task names: nobody tells the pilot what a pen weighs. It keeps the half kilogram, itself an estimate from one vendor's listing, and gives the pilot objects to judge by instead.
+Nobody publishes a reach for the SO-101, and up to 0.13.0 the sheet said so, which told the
+pilot to decline whatever turned on reaching: every task an arm has. The maker's URDF gives
+every link, so the figure is Roboglot's arithmetic on the maker's file. From the `shoulder_lift`
+joint outwards the joint origins are 0.116 m to `elbow_flex`, 0.135 m to `wrist_flex`, 0.064 m
+to `wrist_roll` and 0.098 m to the gripper frame, 0.413 m in all, which is an upper bound
+because links only add up in full when they are in a line. A grid sweep of the elbow and both
+wrist joints through their URDF limits puts the farthest the gripper frame gets from the
+shoulder axis at about 0.41 m. The sheet says 0.4, as an estimate, and the adapter's source
+(`REACH` in `roboglot_lerobot/__init__.py`) keeps the four vectors so anyone can check them. It
+is measured from the shoulder joint rather than the base, and to the gripper frame rather than
+the fingertips.
+
+</details>
+
+<details>
+<summary>What the pilot is told about a pen</summary>
+
+The payload line used to end "and nothing whose weight is not known", which is nearly every
+object a task names: nobody tells the pilot what a pen weighs. It keeps the half kilogram,
+itself an estimate from one vendor's listing, and gives the pilot objects to judge by instead.
+
+</details>
 
 ## Camera
 
 No SO-101 has a camera in it. Whatever the kit's listing said, the arm is six servos and a
-serial board, and every camera on one is a USB webcam that plugs into the *computer*: the
-arm's own USB cable carries motor traffic and no video. So a camera here is a separate thing
-you point Roboglot at, one of them or [several](#several-cameras).
+serial board, and every camera on one is a USB webcam that plugs into the *computer*: the arm's
+own USB cable carries motor traffic and no video. So a camera here is a separate thing you point
+Roboglot at, one of them or [several](#several-cameras).
 
 ```bash
 uv run roboglot doctor --robot lerobot:real --address COM5 --camera-url "opencv://0"
 ```
 
-The index is OpenCV's, and `lerobot-find-cameras opencv` is what tells you which is which:
-it lists every camera it can open and saves a frame from each under
-`outputs/captured_images/`, so you can look at the pictures rather than guess. On a laptop
-index 0 is usually the built-in webcam, so a plugged-in one is often 1 or 2. An index is a
-scan position and not an identity: it can move when you replug or reboot.
+The index is OpenCV's, and `lerobot-find-cameras opencv` is what tells you which is which: it
+lists every camera it can open and saves a frame from each under `outputs/captured_images/`, so
+you can look at the pictures rather than guess. On a laptop index 0 is usually the built-in
+webcam, so a plugged-in one is often 1 or 2. An index is a scan position and not an identity: it
+can move when you replug or reboot.
 
 | Key | Default | What it is |
 |---|---|---|
@@ -875,34 +1008,65 @@ Anything else in the query is refused, with the shape, before LeRobot is even im
 
 **The camera is Roboglot's, not the arm's.** LeRobot lets you give a follower its cameras, and
 Roboglot deliberately does not: a follower's `is_connected` is the bus *and* every camera, and
-`send_action` and `disconnect()` are gated on it, so one unplugged webcam would make every
-move and every hold raise while the arm itself was perfectly fine. Beside the follower, a
-camera that dies costs you `observe`, and a `pick` already running, and nothing else: the
-heartbeat still reads the arm, the joints still move, `stop` still holds.
+`send_action` and `disconnect()` are gated on it, so one unplugged webcam would make every move
+and every hold raise while the arm itself was perfectly fine. Beside the follower, a camera that
+dies costs you `observe`, and a `pick` already running, and nothing else: the heartbeat still
+reads the arm, the joints still move, `stop` still holds.
 
 What that means at the bench:
 
-- A camera you asked for and did not get is a **refusal at connect**, naming the url. You
-  asked for it, and `doctor` gates its verdict on a real frame, so failing quietly would
-  leave you believing you had eyes. The camera opens *before* the arm is touched, so a wrong
-  index energises nothing and leaves nothing to undo; the arm connects without
-  `--camera-url`.
+- A camera you asked for and did not get is a **refusal at connect**, naming the url. You asked
+  for it, and `doctor` gates its verdict on a real frame, so failing quietly would leave you
+  believing you had eyes. The camera opens *before* the arm is touched, so a wrong index
+  energises nothing and leaves nothing to undo. The arm connects without `--camera-url`.
 - A camera that stops delivering later is **not** a refusal. `observe` fails with what the
-  camera said (`the camera gave no frame: TimeoutError: ... too old`), and a `pick` running
-  at that moment is stopped with the arm held, because the policy sees through it. The moving
-  verbs carry on. `report_state` keeps working and gains a `CAMERA DOWN:` clause with the
-  reason, and the health goes into the arm's state, which is what puts a dead webcam in the
-  transcript on a run that has no `observe` to call. `roboglot doctor` shows the same thing
-  under `camera`. With several cameras a stall costs that camera's picture and nothing else,
-  and both places name it: `CAMERA DOWN: side: ...` rather than a clause that does not say
-  which eye closed, and one `camera <name>` row per camera in `doctor`.
-- `observe` gives you bearings in the camera's own frame, and the detector behind it is an
-  HSV threshold tuned to the orange ball a mock's camera paints. On a real desk it labels
-  whatever orange thing falls in that band `ball`, and reports nothing when nothing does, so the
-  label is a colour range's name rather than recognition. Distances assume the size of that
-  ball, and without `?fov=` the bearing is uncalibrated and says so. Tuning the range to your own
-  ball is in [the FAQ](../../faq.md). What is honest whatever the detector makes of it is the
-  frame itself, which a cloud LLM is shown every step unless you pass `--no-vision`.
+  camera said (`the camera gave no frame: TimeoutError: ... too old`), and a `pick` running at
+  that moment is stopped with the arm held, because the policy sees through it. The moving verbs
+  carry on.
+
+  `report_state` keeps working and gains a `CAMERA DOWN:` clause with the reason, and the health
+  goes into the arm's state, which is what puts a dead webcam in the transcript on a run that
+  has no `observe` to call. `roboglot doctor` shows the same thing under `camera`.
+
+  With several cameras a stall costs that camera's picture and nothing else, and both places
+  name it: `CAMERA DOWN: side: ...` rather than a clause that does not say which eye closed, and
+  one `camera <name>` row per camera in `doctor`.
+- `observe` gives you bearings in the camera's own frame, and the detector behind it is an HSV
+  threshold tuned to the orange ball a mock's camera paints. On a real desk it labels whatever
+  orange thing falls in that band `ball`, and reports nothing when nothing does, so the label is
+  a colour range's name rather than recognition. Distances assume the size of that ball, and
+  without `?fov=` the bearing is uncalibrated and says so. Tuning the range to your own ball is
+  in [the FAQ](../../faq.md).
+
+  What is honest whatever the detector makes of it is the frame itself, which a cloud LLM is
+  shown every step unless you pass `--no-vision`.
+
+**What a `.glot` may ask of this arm, and where.** `roboglot run` and `roboglot validate` check
+a task against the *static* manifest, before anything is connected, and that manifest claims no
+camera for `lerobot:real` because nothing knows whether you plugged one in until the arm has
+answered. Both `requires:` and the allowlist are checked against it, the allowlist as a weaker
+line, so a task that so much as **allows** `observe` is refused before the arm is touched:
+
+```
+x error: lerobot-lookout cannot run on lerobot:real: observe is not provided by arm-01
+```
+
+That is why `lerobot-lookout` asks for `report_state` instead, and on an arm you have not driven
+before that is the better question anyway: whether it answers at all, whether torque is on, and
+how warm it is. It is what ran first on the bench on 2026-09-15, and it is what ran again with
+`--llm fake` to separate the arm from the LLM.
+
+Over MCP it is the other way, and better. `robot_load_glotfile` validates against the manifest
+of the robot **already connected**, so the same task loads cleanly on a session started with
+`--camera-url` and is refused on one without. If you want a contract that allows `observe` on
+this arm, that is where it works today.
+
+**The pilot sees the camera whether or not `observe` is allowed.** Every step, the run loop
+takes a frame from every camera, runs the detector over the primary's, and the detections go
+into the observation the LLM reads. On a provider that accepts pictures the frames themselves
+are attached as well, which is `--vision`, on by default for cloud LLMs and off for local ones.
+What `observe` adds is the ability to *ask* for a look as a deliberate act and get the frame
+back as a verb result, which is what `robot_observe` does over MCP.
 
 ### Several cameras
 
@@ -942,10 +1106,10 @@ The rules, all of them refusals rather than surprises:
 | an index appears once | two handles on one webcam is not two views, it is a camera that will not open twice |
 | the **first** url is the primary | `--fov-deg` describes it, the `camera:` detections line reports it and nothing else, `observe` returns its frame, and the verbs that steer by sight read it alone. Those run at 10 Hz, and fetching every camera inside that loop would blow the deadman window. This arm has no such verb today, so here the rule is about the detections line and `observe` |
 
-Everything else arrives at the LLM. Every frame reaches it each step, labelled with the
-name of the camera that took it, on Claude, both OpenAI APIs, Gemini, and any
-OpenAI-compatible local server with `--vision` on. The pilot is also told, in as many words,
-which one is primary and that the `camera:` line describes that view and no other.
+Everything else arrives at the LLM. Every frame reaches it each step, labelled with the name of
+the camera that took it, on Claude, both OpenAI APIs, Gemini, and any OpenAI-compatible local
+server with `--vision` on. The pilot is also told, in as many words, which one is primary and
+that the `camera:` line describes that view and no other.
 
 What happens when one of them dies mid-run depends on which one:
 
@@ -955,15 +1119,15 @@ What happens when one of them dies mid-run depends on which one:
 | the primary | the other views still arrive as pictures, and the detections line reports nothing seen. A bearing read off a different lens would point somewhere else, so Roboglot reports nothing rather than something from the wrong camera |
 
 Either way the pictures that did arrive keep their names, on the wire and in
-`frames/NNNN-<name>.png`. Whether a picture is named is decided by how many cameras the arm
-has and never by how many answered this step, which matters most in exactly the case above: a
-lone unnamed picture sitting under a detections line measured off the lens that died is the
-one thing the naming exists to prevent, and it is also the case a count of the frames that
-arrived cannot tell apart from a one-camera arm.
+`frames/NNNN-<name>.png`. Whether a picture is named is decided by how many cameras the arm has
+and never by how many answered this step. That matters most in the case above: a lone unnamed
+picture sitting under a detections line measured off the lens that died is the one thing the
+naming exists to prevent, and a count of the frames that arrived cannot tell that case from a
+one-camera arm.
 
-A second camera that will not open is a refusal **before the arm is energised**, and it lets
-go of the first on the way out. Half a set of eyes nobody asked for is worse than the
-refusal, because the frames would still arrive and look right.
+A second camera that will not open is a refusal **before the arm is energised**, and it lets go
+of the first on the way out. Half a set of eyes nobody asked for is worse than the refusal,
+because the frames would still arrive and look right.
 
 > [!WARNING]
 > Two uncompressed 640x480 streams on one USB controller can exceed its bandwidth. Both
@@ -971,52 +1135,25 @@ refusal, because the frames would still arrive and look right.
 > and a different physical USB controller for the second camera is the other one. This is an
 > owner report rather than something measured here: the 2026-09-15 bench ran one webcam.
 
-**The cost is pictures.** Each request carries the images from the last two exchanges, so two
-cameras is four pictures per request where one camera is two, and that is what you pay in tokens
-on every step of every run. On the Claude LLMs that bind their thinking (Opus 5.5, Fable 5.2,
-Sonnet 5.5, Haiku 5.5 and Fable 5.1), whose old frames are trimmed every eight exchanges rather
-than on every one, it is up to eighteen where one camera is nine. It is worth it for a wrist
-view plus an overhead view. It is not worth it for two views of the same thing.
+**The cost is pictures.** Each request carries the images from the last two exchanges, so
+two cameras is four pictures per request where one camera is two, and that is what you pay in
+tokens on every step of every run. On the Claude LLMs that bind their thinking (Opus 5.5, Fable
+5.2, Sonnet 5.5, Haiku 5.5 and Fable 5.1), whose old frames are trimmed every eight exchanges
+rather than on every one, it is up to eighteen where one camera is nine.
+
+It is worth it for a wrist view plus an overhead view. It is not worth it for two views of the
+same thing.
 
 > [!NOTE]
 > A local server, or a particular LLM behind one, may accept only one image per message.
 > If it refuses a request with two, pass a single `--camera-url`.
 
-`robots.json` stores a string for one camera and a list for several, so a registry file
-written by 0.9 loads unchanged:
+`robots.json` stores a string for one camera and a list for several, so a registry file written
+by 0.9 loads unchanged:
 
 ```json
 "camera_url": ["opencv://1?name=top", "opencv://2?name=side"]
 ```
-
-**What a `.glot` may ask of this arm, and where.** `roboglot run` and `roboglot validate` check
-a task against the *static* manifest, before anything is connected, and that manifest claims
-no camera for `lerobot:real` because nothing knows whether you plugged one in until the arm
-has answered. Both `requires:` and the allowlist are checked against it, the allowlist as a
-weaker line, so a task that so much as **allows** `observe` is refused before the arm is
-touched:
-
-```
-x error: lerobot-lookout cannot run on lerobot:real: observe is not provided by arm-01
-```
-
-That is why `lerobot-lookout` asks for `report_state` instead, and on an arm you have not
-driven before that is the better question anyway: whether it answers at all, whether torque is
-on, and how warm it is. It is what ran first on the bench on 2026-09-15, and it is what ran
-again with `--llm fake` to separate the arm from the LLM.
-
-Over MCP it is the other way, and better. `robot_load_glotfile` validates against the manifest
-of the robot **already connected**, so the same task loads cleanly on a session started with
-`--camera-url` and is refused on one without. If you want a contract that allows `observe` on
-this arm, that is where it works today.
-
-**The pilot sees the camera whether or not `observe` is allowed.** Every step, the run loop
-takes a frame from every camera, runs the detector over the primary's, and the detections go
-into the observation the LLM reads. On a provider that accepts pictures the frames
-themselves are attached as well, each labelled with its camera's name, which is `--vision`, on
-by default for cloud LLMs and off for local ones. What `observe` adds is the ability to *ask*
-for a look as a deliberate act and get the frame back as a verb result, which is what
-`robot_observe` does over MCP.
 
 ## Driving it
 
@@ -3411,14 +3548,17 @@ worst: Roboglot's own token on the server is the lock, whatever the proxy in fro
 
 ## Status
 
-`lerobot:mock` is `lerobot:real`'s own code over an arm in memory, and runs every arm verb
-through the executor in the test suite, including the confirm gate on `pick`, the `holding`
-precondition on `place` and the heat refusal.
-`lerobot:real` is exercised against a fake arm and a fake policy (verified method names, no
-serial port). It also runs over LeRobot 0.7.0's own follower and bus in CI's policy
-job, with rustypot's `Bus`, the part that talks to the port, replaced by a fake that answers in
-rustypot's words (`tests/test_lerobot_real_bus.py`). And it has run on a real arm, on the days on
-record here, each example linked to the log of its run:
+What the test suite covers, and what has run on a real arm.
+
+**In the test suite.** `lerobot:mock` is `lerobot:real`'s own code over an arm in memory, and
+runs every arm verb through the executor, including the confirm gate on `pick`, the `holding`
+precondition on `place` and the heat refusal. `lerobot:real` is exercised against a fake arm and
+a fake policy (verified method names, no serial port). It also runs over LeRobot 0.7.0's own
+follower and bus in CI's policy job, with rustypot's `Bus`, the part that talks to the port,
+replaced by a fake that answers in rustypot's words (`tests/test_lerobot_real_bus.py`).
+
+**On a real arm.** `lerobot:real` has run on the days on record here, each example linked to the
+log of its run:
 
 <!-- generated: arm-days, by scripts/hardware_docs.py from ARM_BENCH in roboglot/adapters/catalogue.py. Change a row there and run the script, not this block. -->
 
@@ -3482,7 +3622,7 @@ What ran:
 - A USB webcam at `opencv://1`, and at `opencv://2` on a later session, 640x480, with no
   `?backend=` key needed on that machine.
 
-What went wrong, which belongs in the same breath as the above:
+What went wrong:
 
 - **The arm fell at the end of every run**, because `disconnect()` drops torque. That is the
   whole reason [the rest pose](#the-rest-pose) exists, and the rest pose is the one thing on
@@ -3517,10 +3657,13 @@ No policy was loaded that afternoon, or on any day in the table above, and neith
 ## How to help
 
 If you have an SO-101 on a desk, work through
-[adapters/lerobot/hardware-checklist.md](hardware-checklist.md) in order: nothing moves
-until step 10. `lerobot-lookout` is the first task to point at it; it asks for `report_state`
-rather than `observe`, because a `.glot` is checked against the static manifest, which
-cannot know whether you brought a webcam. What most needs a real arm is that checklist's
-*What to report*, and the four unmeasured things above are the top of it. One afternoon on one
-arm is a sample of one: what differs on yours is the part worth writing down. Open an issue
-with the transcript.
+[adapters/lerobot/hardware-checklist.md](hardware-checklist.md) in order: nothing moves until
+step 10.
+
+`lerobot-lookout` is the first task to point at it. It asks for `report_state` rather than
+`observe`, because a `.glot` is checked against the static manifest, which cannot know whether
+you brought a webcam.
+
+What most needs a real arm is that checklist's *What to report*, and the four unmeasured things
+above are the top of it. One afternoon on one arm is a sample of one, so what differs on yours
+is the part worth writing down. Open an issue with the transcript.
