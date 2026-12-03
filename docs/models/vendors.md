@@ -1,7 +1,7 @@
 # Who makes what
 
-The same lists as the other pages, turned around: every company and project whose models Roboglot
-can use, which of the three roles each one fills, and the key and the extra it needs. A company
+Every company and project whose models Roboglot can use, which of the three roles each one fills,
+and the key and the extra it needs. These are the other pages' lists turned around. A company
 that fills two roles, as OpenAI does, is one row.
 
 <!-- generated: vendor-roles, by scripts/models_docs.py from the three catalogues. Change a row there and run the script, not this table. -->
@@ -52,14 +52,17 @@ carries only one of them, so with both set a run is refused: unset one, or give 
 
 ### Google
 
-`GEMINI_API_KEY`, and Roboglot reads `GOOGLE_API_KEY` when that is empty. The key is asked of the
-Gemini API and never of Vertex, whatever Google's own variables say, on `v1beta`, the version of it
-that serves the previews in the catalogue. The extra installs version 3 of Google's SDK. A call
-the API has said nothing to for ten minutes has failed, as with the other vendors.
-The catalogue carries Gemini Robotics-ER 2 as a pilot row, `gemini:gemini-robotics-er-2-preview`,
-which is Google's embodied-reasoning LLM and a planner rather than a VLA. pi0 and pi05 use
-Google's PaliGemma tokenizer, `google/paligemma-3b-pt-224`, which is gated on the Hub: accept its
-licence there, and give the machine that serves them a Hub token that has been granted it.
+* `GEMINI_API_KEY`, and Roboglot reads `GOOGLE_API_KEY` when that is empty. The key is asked of
+  the Gemini API and never of Vertex, whatever Google's own variables say, on `v1beta`, the
+  version of it that serves the previews in the catalogue.
+* The extra installs version 3 of Google's SDK. A call the API has said nothing to for ten
+  minutes has failed, as with the other vendors.
+* The catalogue carries Gemini Robotics-ER 2 as a pilot row,
+  `gemini:gemini-robotics-er-2-preview`. It is Google's embodied-reasoning LLM and a planner
+  rather than a VLA.
+* pi0 and pi05 use Google's PaliGemma tokenizer, `google/paligemma-3b-pt-224`, which is gated on
+  the Hub. Accept its licence there, and give the machine that serves them a Hub token that has
+  been granted it.
 
 ### OpenAI
 
@@ -70,11 +73,13 @@ may show the camera, with `--decision-frames`.
 ### Hugging Face
 
 Hugging Face does not fill one role so much as carry the third. Every policy Roboglot serves is
-fetched from the Hub at a revision you name, through LeRobot, Hugging Face's robotics library,
-and SmolVLA is Hugging Face's own. A Hugging Face Inference Endpoint can run Roboglot's policy
-server on a GPU Hugging Face rents by the hour, through `roboglot policy endpoint`, which has met
-only the test suite's stand-ins. A Hub token, from `hf auth login` or `HF_TOKEN`, is what reaches
-a gated repository and what starts and reaches an endpoint ([vlas.md](vlas.md)).
+fetched from the Hub at a revision you name, through LeRobot, Hugging Face's robotics library.
+SmolVLA is Hugging Face's own.
+
+A Hugging Face Inference Endpoint can run Roboglot's policy server on a GPU Hugging Face rents by
+the hour, through `roboglot policy endpoint`, which has met only the test suite's stand-ins. A
+Hub token, from `hf auth login` or `HF_TOKEN`, is what reaches a gated repository and what starts
+and reaches an endpoint ([vlas.md](vlas.md)).
 
 ### NVIDIA
 
@@ -85,9 +90,9 @@ server, camera and detector ([guides/jetson.md](../guides/jetson.md)).
 
 ### Physical Intelligence
 
-pi0 and pi05 are served as LeRobot's ports of them. pi0-FAST is not, because its policy runs the
-FAST tokenizer's own code from the Hub, and the Pi API, a hosted beta behind a waitlist since
-2026-10-13, has no public protocol to speak ([vlas.md](vlas.md#not-served-and-why)).
+pi0 and pi05 are served as LeRobot's ports of them. Two are not: pi0-FAST, because its policy
+runs the FAST tokenizer's own code from the Hub, and the Pi API, a hosted beta behind a waitlist
+since 2026-10-13, which has no public protocol to speak ([vlas.md](vlas.md#not-served-and-why)).
 
 ### TypeSafe
 
@@ -102,15 +107,17 @@ is [guides/openrouter.md](../guides/openrouter.md).
 
 ### Black Forest Labs
 
-FLUX 3 Action has an official SO-101 checkpoint, and Roboglot does not serve it yet: it is a
-LeRobot type since 0.7.0 that Roboglot has not read, it wants a large NVIDIA GPU, and its licence
-grants non-commercial use, with commercial use a question for its makers
-([guides/policies.md](../guides/policies.md#flux-3-action)).
+FLUX 3 Action has an official SO-101 checkpoint, and Roboglot does not serve it yet:
+
+* it is a LeRobot type since 0.7.0 that Roboglot has not read,
+* it wants a large NVIDIA GPU,
+* its licence grants non-commercial use, with commercial use a question for its makers
+  ([guides/policies.md](../guides/policies.md#flux-3-action)).
 
 ### Local servers and your own decision LLMs
 
-Ollama, vLLM, llama.cpp, LM Studio and any other server that speaks OpenAI's API serve the pilot on
-your own machine with no key ([guides/local-llms.md](../guides/local-llms.md)). Kev, OpenJev and
-OpenDecision are decision LLMs you run yourself, `local` is any other server that speaks System One,
-and Laya runs inside Roboglot's own process
-([guides/decision-llms/README.md](../guides/decision-llms/README.md)).
+* Ollama, vLLM, llama.cpp, LM Studio and any other server that speaks OpenAI's API serve the
+  pilot on your own machine with no key ([guides/local-llms.md](../guides/local-llms.md)).
+* Kev, OpenJev and OpenDecision are decision LLMs you run yourself, `local` is any other server
+  that speaks System One, and Laya runs inside Roboglot's own process
+  ([guides/decision-llms/README.md](../guides/decision-llms/README.md)).

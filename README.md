@@ -198,11 +198,11 @@ This is for somebody with an SO-101, the desktop arm in the recording, which Rob
 - **[From the terminal](#from-the-terminal)**, in ten steps. The arm is calibrated, named and parked before anything you type can move it. This path brings an LLM of its own, so it needs a key for one cloud vendor, or a local LLM server.
 - **[From Claude, over MCP](#from-claude-over-mcp)**, in a chat. The LLM you are already talking to is the pilot, so there is no key.
 
-Either way you need the arm and its serial port, a USB webcam, and Python 3.12 or newer.
+Either way you need the arm and its serial port, a USB webcam, and Python 3.12 or 3.13.
 
 ### From the terminal
 
-1. **Install the arm and a pilot into one environment.** Pin the interpreter: below Python 3.12 the `lerobot` extra resolves to nothing, while the install still reports success.
+1. **Install the arm and a pilot into one environment.** Pin the interpreter: on 3.11, and on 3.14 and newer, the `lerobot` extra brings no LeRobot, while the install still reports success.
 
     ```bash
     uv venv --python 3.12
@@ -364,7 +364,7 @@ claude mcp add arm -- D:\Development\lerobot-test\.venv\Scripts\roboglot.exe ser
 
 - **The path above is a Windows one.** Elsewhere it is the same venv's `bin/roboglot`.
 - **Claude Desktop** takes the same command and arguments in `claude_desktop_config.json`, under Settings, then Developer, then Edit Config. It wants a full restart of the app afterwards.
-- **Use the venv rather than `uvx`,** which builds a second environment on whichever interpreter it picks. Where that is Python 3.11 the LeRobot half of the extra resolves to nothing, silently, and you get a server with no arm backend in it.
+- **Use the venv rather than `uvx`,** which builds a second environment on whichever interpreter it picks. Where that is not Python 3.12 or 3.13 the extra brings no LeRobot, silently, and you get a server with no arm backend in it.
 
 </details>
 
@@ -649,7 +649,7 @@ Each has two rows, its mock and the real one. Its name links to its page, and [I
 | **[Open Duck Mini v2](docs/adapters/open_duck/README.md)** | `open_duck:mock` | a 42 cm [biped](https://github.com/apirrone/Open_Duck_Mini) you can 3D print and build yourself | ✅ mock |
 | | `open_duck:bridge` | the real one, through a daemon Roboglot ships for its Raspberry Pi | 🧪 daemon. **The nearest of the nine to a first run of its own**, because the hardware is buildable today ([checklist](docs/adapters/open_duck/hardware-checklist.md)) |
 | **[LeRobot arm](docs/adapters/lerobot/README.md)** | `lerobot:mock` | an SO-101 class desktop arm | ✅ mock |
-| | `lerobot:real` | the real one, through LeRobot | 🤖 hardware, first on 2026-09-15 ([every day, and what went wrong](#what-has-run-on-a-real-robot-and-what-has-not)), on Python 3.12 or newer ([Quickstart](#quickstart-a-lerobot-so-101-arm), [first run](docs/adapters/lerobot/first-run.md), [checklist](docs/adapters/lerobot/hardware-checklist.md)) |
+| | `lerobot:real` | the real one, through LeRobot | 🤖 hardware, first on 2026-09-15 ([every day, and what went wrong](#what-has-run-on-a-real-robot-and-what-has-not)), on Python 3.12 or 3.13 ([Quickstart](#quickstart-a-lerobot-so-101-arm), [first run](docs/adapters/lerobot/first-run.md), [checklist](docs/adapters/lerobot/hardware-checklist.md)) |
 | **[Any ROS base](docs/adapters/rosbridge/README.md)** | `rosbridge:mock` | any wheeled base that takes a Twist | ✅ mock |
 | | `rosbridge:ws` | the real one, over `rosbridge_server` | 🧪 names |
 | **[XLeRobot](docs/adapters/xlerobot/README.md)** | `xlerobot:mock` | a dual-arm mobile manipulator on an IKEA cart, about $660 to build | ✅ mock |
@@ -702,7 +702,7 @@ An SO-101 has run Roboglot on 8 days on record: 2026-09-15 on 0.9.0, 2026-09-23 
 
 </details>
 
-**The other nine bodies have not met hardware.** Their real backends speak names read from upstream source at a pinned commit, and have only ever talked to fakes:
+**The other nine bodies have not met hardware.** Their real backends speak names read from upstream source at a pinned commit, and have only ever talked to fakes, MOSS's to its maker's cockpit in demo mode as well:
 
 - **Open Duck Mini and ToddlerBot.** Those fakes are the daemons Roboglot itself ships for the robot, exercised over loopback, so there only the body is untested.
 - **MOSS.** The bridge is Roboglot's own too, exercised over loopback in its fake mode, beside a fake of MOSS's cockpit. Roboglot's client has also run against MOSS's own cockpit in its demo mode, on Windows and on Linux.
@@ -819,7 +819,7 @@ Each has a page of its own ([docs/guides/decision-llms/README.md](docs/guides/de
 On the SO-101 arm a learned policy from Hugging Face's Hub can drive one short segment at a time. A VLA is a policy that is told the subtask in words. Roboglot's own policy server, `roboglot policy serve`, runs it in a process of its own and never in the one that owns the arm's serial bus. That is on the laptop, on a GPU you rent and tunnel to, or on a Hugging Face Inference Endpoint, a GPU that Roboglot starts for you and Hugging Face bills by the hour.
 
 ```bash
-uv pip install "roboglot[lerobot-vla]"                                      # where the policy runs, Python 3.12
+uv pip install "roboglot[lerobot-vla]"                                      # where the policy runs, Python 3.12 or 3.13
 roboglot policy serve --policy OWNER/NAME@REVISION                          # on this machine, or on a GPU you rent
 roboglot policy endpoint up arm --policy OWNER/NAME@REVISION                # or on a Hugging Face GPU, by the hour
 roboglot run task.glot --robot arm-01 --llm openai --policy-url hf:arm      # the arm, its segments from the endpoint
@@ -852,7 +852,7 @@ Version 0.34, one real arm and mocks for the rest. No team, no learned policy an
 | Driving by hand (`roboglot drive`) | ✅ tested offline against the mock Microduck, the scripted pilot and stand-ins for a decision LLM. 🧪 one session has driven a real robot from a keyboard, the SO-101 in [E186](docs/examples/lerobot/e186/README.md), and no real decision LLM has answered its question ([docs/guides/drive.md](docs/guides/drive.md)) |
 | The page (`roboglot ui`, `roboglot[ui]`) | ✅ its screens driven by Streamlit's own test harness in CI's `ui` job, which also starts `roboglot ui` and waits for its health check to answer, and the guide's screenshots are real runs with the scripted pilot. 🧪 never tried from a phone: at a phone's width it has been seen only in a headless browser ([docs/guides/web-ui.md](docs/guides/web-ui.md)) |
 | Memory between runs (`roboglot memory`, `remember`) | ✅ tested end to end offline. 🧪 the `remember` tool exercised by one cloud LLM on a real robot, `gpt-6-astra` on 2026-09-15 ([What happened in that run](#what-happened-in-that-run), [docs/guides/memory.md](docs/guides/memory.md)) |
-| Places (`mark_place`, `map`, `forget_place`, `go_to_place`, `roboglot map`, `roboglot places`) | ✅ against the Microduck mock's scripted pose, against stand-ins for MOSS's cockpit and a rosbridge base, and from the command line on `rosbridge:mock`. 🧪 Roboglot's `mapd` client has met only a stand-in, never `mapd`, the real duck's own mapper, since no robotd release carries it (UNVERIFIED), and no real robot has walked back to a place ([docs/concepts/places.md](docs/concepts/places.md)) |
+| Places (`mark_place`, `map`, `forget_place`, `go_to_place`, `roboglot map`, `roboglot places`) | ✅ against the Microduck mock's scripted pose, against stand-ins for MOSS's cockpit and a rosbridge base, and from the command line on `rosbridge:mock`. 🧪 Roboglot's `mapd` client has met only a stand-in, never `mapd`, the real duck's own mapper, which Roboglot read on a branch before robotd's releases had it (UNVERIFIED), and no real robot has walked back to a place ([docs/concepts/places.md](docs/concepts/places.md)) |
 | Providers: twelve cloud vendors, fake | ✅ tested offline against stubbed SDK clients, with one hand curated catalogue of 122 LLM ids (`roboglot list-models`). 🧪 two of those LLMs have driven a real robot, the SO-101 arm: OpenAI's `gpt-6-astra` and `gpt-6-sol`. No OpenRouter LLM has answered a real Roboglot request: its chat requests have only reached a stand-in on 127.0.0.1, through the real `openai` SDK |
 | Local LLMs (Ollama, vLLM, llama.cpp, LM Studio, any OpenAI compatible server) | ✅ tested against the OpenAI wire format, 🧪 never run on this machine. What one contributor measured with Qwen3-32B-AWQ on vLLM is their report ([docs/guides/local-llms.md](docs/guides/local-llms.md#honest-notes)) |
 | Registered robots and teams (`roboglot robot`, `roboglot team`) | ✅ both command groups tested offline, with `robot list --probe` answered by the mocks. Pointed at hardware on 2026-09-23, when the SO-101 was registered as `arm-01` with a rest pose and every run of the day named it ([docs/guides/registry.md](docs/guides/registry.md)) |
@@ -922,14 +922,14 @@ uvx roboglot --version                                   # the core on its own: 
 uv pip install "roboglot[microduck]"                     # then a body: or lerobot, rosbridge, open_duck, xlerobot, alohamini, toddlerbot, huebot, moss, rosarm
 uv pip install "roboglot[robots]"                        # or all ten at once, each with the SDK its real backend needs
 uv pip install "roboglot[microduck-camera]"              # the duck plus its WebRTC camera
-uv pip install "roboglot[lerobot-vla]"                   # the arm's policy server: LeRobot, torch and transformers, Python 3.12
+uv pip install "roboglot[lerobot-vla]"                   # the arm's policy server: LeRobot, torch and transformers, Python 3.12 or 3.13
 uv pip install "roboglot[ui]"                            # the page in a browser or on a phone, roboglot ui: Streamlit
 uv tool install "roboglot[onboard]"                      # on a robot's own computer: roboglot onboard, Robot Passport, with --python 3.12 on JetPack 6
 uv pip install "roboglot[anthropic]"                     # the brain: or openai, gemini, grok, mistral, deepseek, cohere, qwen, kimi, glm, meta, openrouter, all
 git clone https://github.com/rokbenko/roboglot && cd roboglot && uv sync   # contributors: the core and all ten adapters, editable
 ```
 
-**The arm needs Python 3.12 or newer.** `roboglot[lerobot]` installs anywhere and reaches a real arm only there, because LeRobot itself does. Below that the extra brings no SDK and you are left with `lerobot:mock`, so check with `roboglot doctor` rather than the install output.
+**The arm needs Python 3.12 or 3.13,** because those are what LeRobot has a build for. `roboglot[lerobot]` installs on every Python Roboglot runs on, 3.11 to 3.15, and on the others it leaves you with `lerobot:mock`. The install output does not say so and `roboglot doctor` does. What works on which Python: [docs/faq.md](docs/faq.md#which-python-do-i-need).
 
 <details>
 <summary>The other extras: the policy server, YOLO, LAN, decision LLMs, onboard</summary>
@@ -1036,7 +1036,7 @@ Cloud or local, same command. [Pilot LLMs](#pilot-llms), in the section on model
 **`roboglot run`**
 
 - **The cost.** `--price` says what the pilot LLM costs in USD per million tokens (`in=3,out=15[,cache_read=0.3,cache_write=3.75]`), when Roboglot has no published rate for it or yours is negotiated.
-- **The map.** `--map-address` says where a real Microduck's own map, `mapd`, answers beside its robotd (UNVERIFIED: mapd is in no release yet).
+- **The map.** `--map-address` says where a real Microduck's own map, `mapd`, answers beside its robotd, in robotd's releases from `daemon-v0.21.0` (UNVERIFIED: it was read on a branch before that).
 - **The exit code.** 1 when a run does not succeed, 3 when the pilot judged the task beyond this body and nothing moved, and 4 when it succeeded and its record refused a write, which it says on stderr.
 
 **`roboglot serve-mcp`**
@@ -1047,7 +1047,7 @@ Cloud or local, same command. [Pilot LLMs](#pilot-llms), in the section on model
 **`roboglot policy serve`** and the two beside it
 
 - **`list`** prints the policy types `serve` serves and the ones it refuses with why, on a machine with no LeRobot. `--json` for a script.
-- **`serve --policy OWNER/NAME@REVISION`** serves a LeRobot checkpoint of [the families it has read](#learned-policies-and-vlas), with `roboglot[lerobot-vla]` on Python 3.12. It runs at `--fps` or the rate of the dataset the checkpoint was trained on. It refuses any processor step it has not read, any code the checkpoint names and any model it names inside itself that `--pin REPO@REVISION` does not fix.
+- **`serve --policy OWNER/NAME@REVISION`** serves a LeRobot checkpoint of [the families it has read](#learned-policies-and-vlas), with `roboglot[lerobot-vla]` on Python 3.12 or 3.13. It runs at `--fps` or the rate of the dataset the checkpoint was trained on. It refuses any processor step it has not read, any code the checkpoint names and any model it names inside itself that `--pin REPO@REVISION` does not fix.
 - **`serve --policy scripted:NAME`** serves a scripted one that needs no torch. `scripted:hold` holds the arm where it is, and `scripted:sweep` swings its wrist.
 - **Either runs** on `127.0.0.1:9875` until Ctrl+C.
 - **`check`** asks a running server what it serves (`--policy-url`, with `--policy-token` or `ROBOGLOT_POLICY_TOKEN`), or serves `--policy` itself for the length of the check. A tiny random ACT and a tiny random X-VLA run through it in CI, and a trained ACT has on a laptop's CPU.
@@ -1778,7 +1778,7 @@ A robot keeps the median of what it heard of every other over three seconds.
 
 </details>
 
-**You can look for passports yourself.** `roboglot discover` lists the ones on a network beside the Roboglot robots it always listed. [`roboglot passport check`](#robot-passport-in-roboglot) reads one on purpose. It follows no redirects, reads no more than 12 KB in five seconds, and never contacts another URL a passport names, so a reader is never a way to probe the network it sits on. Read more: [docs/passport/discovery.md](docs/passport/discovery.md).
+**You can look for passports yourself.** `roboglot discover` lists the ones on a network beside the Roboglot robots it always listed. [`roboglot passport check`](#robot-passport-in-roboglot) reads one on purpose. By its fetch rules it follows no redirects, reads no more than 12 KB in five seconds, and never contacts another URL a passport names, so a reader is never a way to probe the network it sits on. Read more: [docs/passport/discovery.md](docs/passport/discovery.md).
 
 ### Who vouches for whom
 
@@ -2088,7 +2088,7 @@ Its identifiers were all free when they were chosen: `/.well-known/robot-passpor
 Settings are flags on a command, variables in your environment, and what a registered robot or a `.glot` file keeps.
 
 - **Where a key goes.** In a variable such as `ANTHROPIC_API_KEY`, set in your environment or in a `.env` file. Copy [`.env.example`](.env.example), which has a line for each.
-- **Where a `.env` is read.** In the folder you run the command in, and then beside Roboglot's own install, which is why a file left in a `uv` venv root works.
+- **Where a `.env` is read.** In the folder you run the command in, and then beside Roboglot's own install, which is why a file left in a `uv` venv root works. Where Roboglot keeps your robots and its onboard identity (`ROBOGLOT_REGISTRY_DIR`, `ROBOGLOT_ONBOARD_DIR`) is never taken from one.
 - **What wins.** A flag, then what the registered robot keeps, then a variable. A flag wins over the `.glot` too. Neither `.env` overrides a variable already in your environment, and the first file to define a name wins.
 
 The table has the settings in short, and the folds under it the rest by the same names. `roboglot doctor` shows what Roboglot found.
@@ -2245,7 +2245,7 @@ What the arm does with one is in [docs/adapters/lerobot/README.md](docs/adapters
 | Body | `--robot` | `--address` | Camera | Before the first connect | Extra |
 |---|---|---|---|---|---|
 | [Microduck](docs/adapters/microduck/README.md) | `microduck:jsonrpc` | robotd's socket: `unix:///PATH` with Roboglot on the duck itself, or `tcp://HOST:PORT` for the socket forwarded over ssh. For example `tcp://127.0.0.1:9870`. With none given, `unix:///run/robotd.sock` | One camera URL: mediad's `http://HOST:8080/frame`, `webrtc://HOST:8443` with `roboglot[microduck-camera]`, or any HTTP snapshot, a JPEG or a PNG. Without one the duck runs blind | **On the robot:** Pollen's robotd, at API 23 or later, and mediad for the camera. Roboglot installs nothing on the duck. **First:** Forward the socket with `ssh -L 9870:/run/robotd.sock microduck@DUCK` and use `tcp://127.0.0.1:9870`, always on Windows, which refuses a unix socket. The ssh account must be in the group `robot`. For mediad's picture, `ssh -L 8080:127.0.0.1:8080 microduck@DUCK` and `http://127.0.0.1:8080/frame` | `roboglot[microduck]` |
-| [LeRobot](docs/adapters/lerobot/README.md) | `lerobot:real` | the arm's USB serial port on this computer: `COM5` or the like on Windows, `/dev/ttyACM0` elsewhere. For example `COM5`. There is no default | Any number of cameras, as `opencv://N?name=front`, each with a name of its own. `lerobot-find-cameras opencv` saves a picture from each index, so you can tell which is which. No other body reads a second camera | **On the robot:** Nothing: the SO-101 is on USB, and LeRobot runs inside Roboglot. **First:** Python 3.12 and `roboglot[lerobot]`. LeRobot's calibration, `lerobot-calibrate --robot.type=so101_follower --robot.port=COM5 --robot.id=arm-01`, with the id the robot's registered name. Then `roboglot robot add arm-01 lerobot:real --address COM5` and `roboglot robot rest-pose arm-01`: with no rest pose recorded a run is refused, because the arm would fall where it ended. **Careful:** Connecting takes torque off every motor for a moment, as any connect does, a check included: hold an arm that is holding itself up before you connect it | `roboglot[lerobot]` |
+| [LeRobot](docs/adapters/lerobot/README.md) | `lerobot:real` | the arm's USB serial port on this computer: `COM5` or the like on Windows, `/dev/ttyACM0` elsewhere. For example `COM5`. There is no default | Any number of cameras, as `opencv://N?name=front`, each with a name of its own. `lerobot-find-cameras opencv` saves a picture from each index, so you can tell which is which. No other body reads a second camera | **On the robot:** Nothing: the SO-101 is on USB, and LeRobot runs inside Roboglot. **First:** Python 3.12 or 3.13 and `roboglot[lerobot]`. LeRobot's calibration, `lerobot-calibrate --robot.type=so101_follower --robot.port=COM5 --robot.id=arm-01`, with the id the robot's registered name. Then `roboglot robot add arm-01 lerobot:real --address COM5` and `roboglot robot rest-pose arm-01`: with no rest pose recorded a run is refused, because the arm would fall where it ended. **Careful:** Connecting takes torque off every motor for a moment, as any connect does, a check included: hold an arm that is holding itself up before you connect it | `roboglot[lerobot]` |
 | [rosbridge](docs/adapters/rosbridge/README.md) | `rosbridge:ws` | rosbridge_server's WebSocket, which carries the topics too: `ws://HOST:9090?cmd_vel=/cmd_vel&odom=/odom&image=/camera/image/compressed`. For example `"ws://robot.local:9090?cmd_vel=/cmd_vel&odom=/odom&image=/camera/image/compressed"`. With none given, `ws://localhost:9090` | An image topic in the address, as `?image=`. A camera URL is not read | **On the robot:** ROS 2 with rosbridge_server and rosapi, on a base that takes `geometry_msgs/msg/Twist` and publishes odometry | `roboglot[rosbridge]` |
 | [Open Duck Mini v2](docs/adapters/open_duck/README.md) | `open_duck:bridge` | Roboglot's bridge daemon on the duck's Pi, `tcp://HOST:PORT`. For example `tcp://127.0.0.1:9871`. With none given, `tcp://open-duck.local:9871`. Its token is `--token` or `ROBOGLOT_DUCK_TOKEN` | The snapshot the bridge names, `http://HOST:9872/snapshot.jpg`, unless a camera URL is given, which serves a JPEG or a PNG | **On the robot:** Roboglot's bridge and camera daemons, installed by `bridge/open_duck/install.sh` and started from their systemd units. **First:** `ssh -L 9871:127.0.0.1:9871 -L 9872:127.0.0.1:9872 PI`, and the token from `/etc/roboglot/duck-bridge.token` on the Pi | `roboglot[open_duck]` |
 | [XLeRobot](docs/adapters/xlerobot/README.md) | `xlerobot:zmq` | the robot's ZeroMQ host, `tcp://HOST:5555`, with `?variant=omni3`, `diff2` or `mecanum`. For example `tcp://192.168.1.42:5555`. With none given, `tcp://127.0.0.1:5555` | From the host's observations. A camera URL is not read. If red and blue come out the wrong way round, put `?swap_colour=0` on the address | **On the robot:** Upstream's XLerobotHost, uncommented from its package, on the machine wired to both buses. It exits after an hour. **First:** Start the host, restart it each hour, and reach it through an ssh tunnel. An address that names no variant means the base with three omniwheels, `omni3` | `roboglot[xlerobot]` |
@@ -2562,7 +2562,7 @@ uv run pytest -m serial
 uv run roboglot validate tasks/*.glot
 ```
 
-One Python on your own machine is enough before a push. CI runs them on Python 3.11 and 3.12, on Linux, macOS and Windows. A bare `uv sync` builds the environment on 3.12, the Python `.python-version` names, and [CONTRIBUTING.md](CONTRIBUTING.md) says how to keep a 3.11 one beside it.
+One Python on your own machine is enough before a push. CI runs them on Python 3.11, 3.12, 3.13, 3.14 and 3.15 on Linux, and on 3.11 and 3.15 on macOS and Windows. A bare `uv sync` builds the environment on 3.12, the Python `.python-version` names, and [CONTRIBUTING.md](CONTRIBUTING.md) says how to keep a 3.11 one beside it.
 
 </details>
 

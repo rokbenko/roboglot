@@ -105,9 +105,10 @@ The passport layer, Roboglot's courtesy handler, can only say no, or pass a requ
 then applies every gate it always has, and two that read the source `peer` on the request: `peer`,
 which admits only the `stop` a pause begins with and the `say` an identify is, and `paused`, which
 admits nothing that moves any part of the body while a granted pause holds, whoever asks
-([concepts/safety.md](../concepts/safety.md)). Below both, a robot whose `safety` says it stops on
-silence stops when its controller goes quiet. A peer can sit above all of that and never beneath
-any of it.
+([concepts/safety.md](../concepts/safety.md)).
+
+Below both, a robot whose `safety` says it stops on silence stops when its controller goes quiet. A
+peer can sit above all of that and never beneath any of it.
 
 ## What nothing here stops
 

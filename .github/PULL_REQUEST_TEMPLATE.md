@@ -4,15 +4,20 @@
 
 ## Kind of change
 
-- [ ] New or changed **verb** (core in `roboglot/verbs/core.py`, or an extension in `adapters/<name>/src/roboglot_<name>/verbs.py`) — it has a `VerbSpec` in the owning manifest (without one it does not exist), I updated `docs/concepts/architecture.md` and the README's verb table, and `roboglot list-verbs --robot <adapter>:<backend>` shows it
-- [ ] New or changed **`.glot` file** (`tasks/`) — `roboglot validate` passes and I ran it with `--llm fake`
-- [ ] Adapter / upstream API — every upstream name is in that adapter's `upstream_api.py` (each adapter's lives in its own package, `adapters/<name>/src/roboglot_<name>/upstream_api.py`) marked `VERIFIED` (with a pinned link) or `UNVERIFIED`, and the adapter's page, `docs/adapters/<name>/README.md`, is updated
+- [ ] New or changed **verb** (core in `roboglot/verbs/core.py`, or an extension in `adapters/<name>/src/roboglot_<name>/verbs.py`)
+  - it has a `VerbSpec` in the owning manifest (without one it does not exist)
+  - I updated `docs/concepts/architecture.md` and the README's verb table
+  - `roboglot list-verbs --robot <adapter>:<backend>` shows it
+- [ ] New or changed **`.glot` file** (`tasks/`): `roboglot validate` passes and I ran it with `--llm fake`
+- [ ] **Adapter or upstream API**
+  - every upstream name is in that adapter's own `upstream_api.py` (`adapters/<name>/src/roboglot_<name>/upstream_api.py`), marked `VERIFIED` (with a pinned link) or `UNVERIFIED`
+  - the adapter's page, `docs/adapters/<name>/README.md`, is updated
 - [ ] Docs only
 - [ ] Other
 
 ## Checklist
 
-- [ ] What CI's test job runs passes locally, in its order, on one Python (CI runs it on Python 3.11 and 3.12, on Linux, macOS and Windows):
+- [ ] What CI's test job runs passes locally, in its order, on one Python (CI runs it on Python 3.11, 3.12, 3.13, 3.14 and 3.15 on Linux, and on 3.11 and 3.15 on macOS and Windows):
 
   ```bash
   uv lock --check
