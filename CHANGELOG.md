@@ -787,7 +787,10 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   breath, under your hand. It is announced and counted now, as `roboglot robot release`, `doctor`
   and the end of such a run count before they fold, and a fresh Ctrl-C or `q` in those seconds holds
   the arm where it is. An arm Roboglot does not take hold of, with a joint outside its travel, stays
-  in your hands and is not folded, as before.
+  in your hands and is not folded, as before. Nor is one whose stop had not been answered in time, or
+  that went silent once it was taken: it could be folded, or come on, under your hand with nothing
+  said, and you are told to keep hold of it now. And an Enter in that wait whose record could not be
+  written still leads to the question about the gripper, where the arm folded on what was in it.
 - **An arm left holding is told what holding does, and no longer that it will not fall.** A close
   away from the rest pose keeps torque on, and said the arm `will not fall as it stands`, with no
   word of time, while from the close on nothing reads its servos: holding a pose heats them, and
