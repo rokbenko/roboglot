@@ -344,14 +344,20 @@ openai SDKs retry a failed call twice by default, inside the call, and sit out a
 there, openai's up to two minutes and anthropic's of any length, where a first Ctrl-C does not
 reach and nothing is recorded. The loop asks a turn again itself instead, on a clock it bounds
 and a stop ends, with every try on the record (ADR-0059). google-genai retries nothing by
-default and is built as it is."""
+default."""
+
+CALL_TIMEOUT_S = 600.0
+"""How long a call may go without a byte from the API before it has failed: the ten minutes the
+anthropic and openai SDKs give one by themselves (`DEFAULT_TIMEOUT` in each one's `_constants.py`,
+anthropic 2.14.0 and openai 3.59.0). google-genai gives none, and its client is handed this."""
 
 ASK_AGAIN_STATUSES = frozenset({408, 429})
 """The HTTP statuses below 500 that say "not now" rather than "no": a request that timed out at
 the server (408) and a rate limit (429). Every 5xx is one too, Anthropic's 529 "overloaded"
 among them. 409 is left out on purpose, though both SDKs retry it themselves: it is a conflict
 over the request, and asking the same request again a minute later is not what resolves one.
-Read off anthropic 1.9.0 and openai 3.22.1 on 2026-10-23, whose own retries use the same set."""
+Read off anthropic 1.9.0 and openai 3.22.1 on 2026-10-23, and the same in anthropic 2.14.0,
+whose own retries use the same set."""
 
 TIMED_OUT_ERRORS = frozenset({"APITimeoutError", "TimeoutException", "TimeoutError"})
 """Class names, anywhere in a failure's MRO, of a request that got no answer in time: the
@@ -433,7 +439,7 @@ def transient_failure(error: BaseException) -> Transient | None:
         link: BaseException | None = error
         while link is not None and id(link) not in seen:
             seen.add(id(link))
-            status = _status_of(link)
+            status = status_of(link)
             if status is not None:
                 return _by_status(link, status)
             names = {cls.__name__ for cls in type(link).__mro__}
@@ -462,7 +468,7 @@ def _built_wrong(link: BaseException) -> bool:
     return False
 
 
-def _status_of(link: BaseException) -> int | None:
+def status_of(link: BaseException) -> int | None:
     """The HTTP status a failure carries: `status_code` (anthropic, openai, httpx) or `code`
     (google-genai), on the failure or on its `response`. Only an int in 100..599 counts, and
     never a bool, which is an int to Python and a status to nobody."""

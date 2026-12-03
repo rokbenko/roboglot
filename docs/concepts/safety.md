@@ -333,7 +333,8 @@ wrong address or a server that is not running as a dropped connection. A server 
 `x-should-retry: true` is asked again whatever its status, and one that answers `false` is not.
 
 The SDKs retry nothing of their own: Roboglot builds every anthropic and openai client with
-`max_retries=0`, and google-genai retries nothing by default. Until 0.24 the first two made two
+`max_retries=0`, and google-genai retries nothing by default. A call has timed out after
+ten minutes without a word from the API, whichever vendor it went to. Until 0.24 the first two made two
 tries of their own inside the call, about half a second and a second apart unless the API asked
 for longer, which both honoured, openai up to 120 seconds and anthropic at any length, and a
 first Ctrl-C did not reach into those waits, so a call an API asked to be left for minutes could

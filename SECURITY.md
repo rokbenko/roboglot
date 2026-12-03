@@ -106,7 +106,13 @@ Also in scope:
   The host is the one the client reaches, read from the address itself as the parser reads it and
   never from what a line shows of it, and no line is said for a host that is `localhost`,
   `127.0.0.1` or `::1`.
-  The same holds for `ANTHROPIC_AUTH_TOKEN` and `ANTHROPIC_CUSTOM_HEADERS` beside
+  Claude's and Gemini's clients are handed their one credential and their address, and follow
+  no redirect either: Gemini's key, and on a 307 or a 308 the task and the camera's frames,
+  went with one to any host. The lines of `ANTHROPIC_CUSTOM_HEADERS` go as Anthropic's SDK
+  sends them, an `Authorization` line in place of the key, to Anthropic's own API and to
+  `ANTHROPIC_BASE_URL`, and a run that has them beside any other `--base-url` is refused.
+  The line about a `.env` is said as well for `ANTHROPIC_AUTH_TOKEN` and
+  `ANTHROPIC_CUSTOM_HEADERS` beside
   `ANTHROPIC_BASE_URL`, a line of `OPENAI_CUSTOM_HEADERS` whose name holds `auth`, `token`, `key`,
   `cookie` or `secret` beside `OPENAI_BASE_URL`, and a key typed as `--api-key` or `--host-token`,
   which the line names as from your command line. Neither line is said where the address the key

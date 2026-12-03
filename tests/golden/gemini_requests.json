@@ -1,0 +1,443 @@
+{
+ "bodies": {
+  "thoughts": {
+   "contents": [
+    {
+     "parts": [
+      {
+       "text": "Step 1. A ball, 0.4 m ahead."
+      },
+      {
+       "inlineData": {
+        "data": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk-M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+        "mime_type": "image/png"
+       }
+      }
+     ],
+     "role": "user"
+    }
+   ],
+   "systemInstruction": {
+    "parts": [
+     {
+      "text": "You pilot one robot.\nCall one tool a turn. The café is 2 m away."
+     }
+    ],
+    "role": "user"
+   },
+   "tools": [
+    {
+     "functionDeclarations": [
+      {
+       "description": "Walk at a speed for a time.",
+       "name": "walk",
+       "parameters": {
+        "properties": {
+         "vx": {
+          "maximum": 0.3,
+          "type": "NUMBER"
+         },
+         "duration_s": {
+          "description": "seconds",
+          "type": "NUMBER"
+         },
+         "gait": {
+          "enum": [
+           "slow",
+           "fast"
+          ],
+          "type": "STRING"
+         },
+         "note": {
+          "any_of": [
+           {
+            "type": "STRING"
+           },
+           {
+            "type": "NULL"
+           }
+          ]
+         }
+        },
+        "required": [
+         "duration_s"
+        ],
+        "type": "OBJECT"
+       }
+      },
+      {
+       "description": "Stop.",
+       "name": "stop",
+       "parameters": {
+        "properties": {},
+        "type": "OBJECT"
+       }
+      }
+     ]
+    }
+   ],
+   "toolConfig": {
+    "functionCallingConfig": {
+     "mode": "ANY"
+    }
+   },
+   "generationConfig": {
+    "thinkingConfig": {
+     "include_thoughts": true
+    }
+   }
+  },
+  "no thoughts": {
+   "contents": [
+    {
+     "parts": [
+      {
+       "text": "Step 1. A ball, 0.4 m ahead."
+      },
+      {
+       "inlineData": {
+        "data": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk-M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+        "mime_type": "image/png"
+       }
+      }
+     ],
+     "role": "user"
+    }
+   ],
+   "systemInstruction": {
+    "parts": [
+     {
+      "text": "You pilot one robot.\nCall one tool a turn. The café is 2 m away."
+     }
+    ],
+    "role": "user"
+   },
+   "tools": [
+    {
+     "functionDeclarations": [
+      {
+       "description": "Walk at a speed for a time.",
+       "name": "walk",
+       "parameters": {
+        "properties": {
+         "vx": {
+          "maximum": 0.3,
+          "type": "NUMBER"
+         },
+         "duration_s": {
+          "description": "seconds",
+          "type": "NUMBER"
+         },
+         "gait": {
+          "enum": [
+           "slow",
+           "fast"
+          ],
+          "type": "STRING"
+         },
+         "note": {
+          "any_of": [
+           {
+            "type": "STRING"
+           },
+           {
+            "type": "NULL"
+           }
+          ]
+         }
+        },
+        "required": [
+         "duration_s"
+        ],
+        "type": "OBJECT"
+       }
+      },
+      {
+       "description": "Stop.",
+       "name": "stop",
+       "parameters": {
+        "properties": {},
+        "type": "OBJECT"
+       }
+      }
+     ]
+    }
+   ],
+   "toolConfig": {
+    "functionCallingConfig": {
+     "mode": "ANY"
+    }
+   },
+   "generationConfig": {}
+  },
+  "a history": {
+   "contents": [
+    {
+     "parts": [
+      {
+       "text": "Step 1. Two cameras."
+      },
+      {
+       "text": "task picture sketch.png:"
+      },
+      {
+       "inlineData": {
+        "data": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk-M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+        "mime_type": "image/png"
+       }
+      },
+      {
+       "text": "camera front:"
+      },
+      {
+       "inlineData": {
+        "data": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk-M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+        "mime_type": "image/png"
+       }
+      },
+      {
+       "text": "camera top:"
+      },
+      {
+       "inlineData": {
+        "data": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk-M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+        "mime_type": "image/png"
+       }
+      }
+     ],
+     "role": "user"
+    },
+    {
+     "parts": [
+      {
+       "text": "Walking up to it."
+      },
+      {
+       "functionCall": {
+        "args": {
+         "duration_s": 1.0
+        },
+        "name": "walk"
+       },
+       "thoughtSignature": "c2ln"
+      }
+     ],
+     "role": "model"
+    },
+    {
+     "parts": [
+      {
+       "functionResponse": {
+        "name": "walk",
+        "response": {
+         "result": "Walked 0.1 m."
+        }
+       }
+      },
+      {
+       "text": "camera front:"
+      },
+      {
+       "inlineData": {
+        "data": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk-M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+        "mime_type": "image/png"
+       }
+      }
+     ],
+     "role": "user"
+    },
+    {
+     "parts": [
+      {
+       "text": "Near enough."
+      },
+      {
+       "functionCall": {
+        "args": {},
+        "name": "stop"
+       }
+      }
+     ],
+     "role": "model"
+    },
+    {
+     "parts": [
+      {
+       "functionResponse": {
+        "name": "stop",
+        "response": {
+         "result": "Stopped."
+        }
+       }
+      }
+     ],
+     "role": "user"
+    }
+   ],
+   "systemInstruction": {
+    "parts": [
+     {
+      "text": "You pilot one robot.\nCall one tool a turn. The café is 2 m away."
+     }
+    ],
+    "role": "user"
+   },
+   "tools": [
+    {
+     "functionDeclarations": [
+      {
+       "description": "Walk at a speed for a time.",
+       "name": "walk",
+       "parameters": {
+        "properties": {
+         "vx": {
+          "maximum": 0.3,
+          "type": "NUMBER"
+         },
+         "duration_s": {
+          "description": "seconds",
+          "type": "NUMBER"
+         },
+         "gait": {
+          "enum": [
+           "slow",
+           "fast"
+          ],
+          "type": "STRING"
+         },
+         "note": {
+          "any_of": [
+           {
+            "type": "STRING"
+           },
+           {
+            "type": "NULL"
+           }
+          ]
+         }
+        },
+        "required": [
+         "duration_s"
+        ],
+        "type": "OBJECT"
+       }
+      },
+      {
+       "description": "Stop.",
+       "name": "stop",
+       "parameters": {
+        "properties": {},
+        "type": "OBJECT"
+       }
+      }
+     ]
+    }
+   ],
+   "toolConfig": {
+    "functionCallingConfig": {
+     "mode": "ANY"
+    }
+   },
+   "generationConfig": {
+    "thinkingConfig": {
+     "include_thoughts": true
+    }
+   }
+  },
+  "asked again without thoughts": {
+   "contents": [
+    {
+     "parts": [
+      {
+       "text": "Step 1. A ball, 0.4 m ahead."
+      },
+      {
+       "inlineData": {
+        "data": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk-M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+        "mime_type": "image/png"
+       }
+      }
+     ],
+     "role": "user"
+    }
+   ],
+   "systemInstruction": {
+    "parts": [
+     {
+      "text": "You pilot one robot.\nCall one tool a turn. The café is 2 m away."
+     }
+    ],
+    "role": "user"
+   },
+   "tools": [
+    {
+     "functionDeclarations": [
+      {
+       "description": "Walk at a speed for a time.",
+       "name": "walk",
+       "parameters": {
+        "properties": {
+         "vx": {
+          "maximum": 0.3,
+          "type": "NUMBER"
+         },
+         "duration_s": {
+          "description": "seconds",
+          "type": "NUMBER"
+         },
+         "gait": {
+          "enum": [
+           "slow",
+           "fast"
+          ],
+          "type": "STRING"
+         },
+         "note": {
+          "any_of": [
+           {
+            "type": "STRING"
+           },
+           {
+            "type": "NULL"
+           }
+          ]
+         }
+        },
+        "required": [
+         "duration_s"
+        ],
+        "type": "OBJECT"
+       }
+      },
+      {
+       "description": "Stop.",
+       "name": "stop",
+       "parameters": {
+        "properties": {},
+        "type": "OBJECT"
+       }
+      }
+     ]
+    }
+   ],
+   "toolConfig": {
+    "functionCallingConfig": {
+     "mode": "ANY"
+    }
+   },
+   "generationConfig": {}
+  }
+ },
+ "rows": {
+  "gemini-4-hydrogen": "thoughts",
+  "gemini-4-carbon": "thoughts",
+  "gemini-4-argon": "thoughts",
+  "gemini-3.5-flash-lite": "thoughts",
+  "gemini-3.1-pro-preview": "thoughts",
+  "gemini-3.1-pro-preview-customtools": "thoughts",
+  "gemini-3-flash-preview": "thoughts",
+  "gemini-robotics-er-2-preview": "thoughts",
+  "gemini-3.8-flash": "thoughts",
+  "gemini-3.6-flash": "thoughts"
+ }
+}
