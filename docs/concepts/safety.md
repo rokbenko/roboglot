@@ -1023,8 +1023,9 @@ The limits are otherwise those of `--by-hand`:
 * **With no terminal** a fold that misses keeps torque on and nothing more is tried. An arm with
   no rest pose is refused, `--yes` or not, and without `--yes` the command refuses before it
   connects.
-* **The questions are never put** on a dry run, over MCP, in a team or over an arm that stopped
-  answering.
+* **The questions are never put** on a dry run, over MCP, in a team, over an arm that stopped
+  answering, or over one whose torque reads off on some joints after the fold. Those may already
+  have dropped, so the run names them and says to hold the arm and cut its power.
 * **Never a verb or a tool.**
 
 On an arm, the release has folded it and let go in [E171](../examples/lerobot/e171/README.md).
