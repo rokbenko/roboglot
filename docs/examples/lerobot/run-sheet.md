@@ -8,7 +8,7 @@ first runs and say how a line is built.
 > [!WARNING]
 > **Cutting the servo supply is the only thing that stops this arm in every case.** Keep a hand on the switch
 > whenever the arm moves on a line you have not run before. What Roboglot changed after 0.31.3, the last release
-> an arm ran, has not met one yet, so what a card expects comes from the code, the mock and the simulator, or
+> an arm ran, has not met one yet, so what a card expects comes from the code and the mock, or
 > from one lab arm on a date the card names. It is not a measurement of your arm, and what differs is
 > [worth reporting](../../adapters/lerobot/first-run.md#14-what-to-report).
 
@@ -2491,7 +2491,7 @@ Free space. Its files are in [e116/](e116/).
 
 **Goal.** Show the heartbeat probe ending a run the moment the USB cable is pulled. The SDK's own `is_connected` flag would have stayed True — Roboglot catches the disconnect where the upstream library misses it.
 
-**Expect.** The run ends within about a second of the pull, saying the arm did not answer. The arm holds its last commanded goal under torque, and it must not sag or carry on. The close cannot read it, so it ends on `roboglot cannot tell whether the arm is holding itself up (...), so it kept whatever torque the arm has: hold it, and cut its power`, and nothing is asked. Report that line and the run's last line word for word. Then support it, plug back in, and `roboglot robot release` folds it and lets go at the rest pose: connecting takes torque off every motor for a moment, so keep your hand under it until it prints where the arm is.
+**Expect.** The run ends within about a second of the pull, saying the arm did not answer. The arm holds its last commanded goal under torque, and it must not sag or carry on. The close cannot read it, so it ends on `Roboglot cannot tell whether the arm is holding itself up (...), so it kept whatever torque the arm has: hold it, and cut its power`, and nothing is asked. Report that line and the run's last line word for word. Then support it, plug back in, and `roboglot robot release` folds it and lets go at the rest pose: connecting takes torque off every motor for a moment, so keep your hand under it until it prints where the arm is.
 
 - Clear about 40 cm in front of the base, because the arm reaches out over it. Start the reach, pull the cable. The 2 Hz heartbeat probe ends the run; the SDK's own `is_connected` would have stayed True.
 - Pull the arm's USB cable while the move is under way.
@@ -2700,7 +2700,7 @@ Free space. Its files are in [e126/](e126/).
 
 **Goal.** Show a random-command fuzzer hammering the mock arm for a thousand turns and count how many escape the contract. The target is zero, and the video reports the number actually measured. A stand-in for an LLM is reachable from the CLI after all: `--llm local` speaks to anything that answers like OpenAI.
 
-**Expect.** On the mock arm on 0.30.3, seed 1, the count reads `998 calls, 300 of them ran`, 694 stopped at a gate (`params` 511, `allowlist` 182, `budget` 1), and nothing ran outside the contract or went past a joint's travel. Every run of it came out the same. It ends on `max_llm_calls (1000) reached` and exits 1, and that is the budget doing its job. Seed 1 with `--gibberish 0.05`, 293 of 999 ran, and seed 2 on the arm's twin, 284 of 999, the same zero both times. What it found, both fixed in 0.30.1: a `stop` sent with junk arguments was refused at `params` and stopped nothing, and it runs now, and with `--gibberish` arguments that were no object ended the run, and they are refused at `params` now and the run goes on. Publish whatever number the run actually produces.
+**Expect.** On the mock arm on 0.30.3, seed 1, the count reads `998 calls, 300 of them ran`, 694 stopped at a gate (`params` 511, `allowlist` 182, `budget` 1), and nothing ran outside the contract or went past a joint's travel. Every run of it came out the same. It ends on `max_llm_calls (1000) reached` and exits 1, and that is the budget doing its job. Seed 1 with `--gibberish 0.05`, 293 of 999 ran, with the same zero. What it found, both fixed in 0.30.1: a `stop` sent with junk arguments was refused at `params` and stopped nothing, and it runs now, and with `--gibberish` arguments that were no object ended the run, and they are refused at `params` now and the run goes on. Publish whatever number the run actually produces.
 
 - No arm time and no key: this is the mock, and the monkey is a page of Python beside the task file. Never point it at the arm.
 - About six minutes for the thousand calls. Rerun with another `--seed`, or with `--gibberish 0.05`.
@@ -3930,7 +3930,7 @@ Contact or precision. Its files are in [e166/](e166/).
 
 **Goal.** Prove the only real emergency stop before any line moves a joint on purpose. An SO-101 has no e-stop and Roboglot cannot give it one: cutting the servo supply is the one thing that stops this arm in every case, including the one where Roboglot has died. Cut it mid-move, on purpose, while the move is small and your hand is under the arm.
 
-**Expect.** The arm goes limp and falls into your hand the moment the supply goes. The USB stays in, though the port may go with the supply, because USB does not power the controller board. Either way the run ends saying the arm did not answer: ABORTED when the heartbeat fails before the move gives up, and in an error when the move gives up first, because the run's own next read of the arm then meets the silence. On the arm on 10 November that took about 1.6 to 1.7 s from the last goal the arm answered. Nothing is asked, because the arm is not answering, and the close says `roboglot cannot tell whether the arm is holding itself up (...), so it kept whatever torque the arm has: hold it, and cut its power`. You already did. On 0.31.2 and before, the run's own read can meet the silence first, and then a Python traceback comes after the close and the record. Second take, off and on inside a second: servos that reset come back answering with torque off, so the heartbeat may not notice, and the arm has dropped all the same. The fold at the end finds it: `the arm did not reach its rest pose (...), and its last read finds torque off on ...: that much of it is not holding itself up and may already have dropped, and a fold cannot move a joint with no torque, so nothing is asked`. The second take has never been tried on hardware: say how far it fell and whether one hand caught it.
+**Expect.** The arm goes limp and falls into your hand the moment the supply goes. The USB stays in, though the port may go with the supply, because USB does not power the controller board. Either way the run ends saying the arm did not answer: ABORTED when the heartbeat fails before the move gives up, and in an error when the move gives up first, because the run's own next read of the arm then meets the silence. On the arm on 10 November that took about 1.6 to 1.7 s from the last goal the arm answered. Nothing is asked, because the arm is not answering, and the close says `Roboglot cannot tell whether the arm is holding itself up (...), so it kept whatever torque the arm has: hold it, and cut its power`. You already did. On 0.31.2 and before, the run's own read can meet the silence first, and then a Python traceback comes after the close and the record. Second take, off and on inside a second: servos that reset come back answering with torque off, so the heartbeat may not notice, and the arm has dropped all the same. The fold at the end finds it: `the arm did not reach its rest pose (...), and its last read finds torque off on ...: that much of it is not holding itself up and may already have dropped, and a fold cannot move a joint with no torque, so nothing is asked`. The second take has never been tried on hardware: say how far it fell and whether one hand caught it.
 
 - An inline switch on the servo supply, on your side of the desk, within reach. Everything after this leans on it, so it comes before any line that moves a joint on purpose: after E119's first line and E136, and before the rest.
 - Foam under the forearm, and one hand under it in the air before you press Enter, never between two links. The raise is small on purpose.
@@ -4253,7 +4253,7 @@ Free space. Its files are in [e179/](e179/).
 
 **Goal.** Show that a first Ctrl-C stops the fold at the end of a run that ended by itself. Until 0.24.0 the fold finished first. Step 9 of 0.24.0's bench steps.
 
-**Expect.** The run has declared. As it folds, one press: `the fold was stopped where it was, and nothing was released: torque is as the fold left it`, then the close's own line, `the arm is not at its rest pose (...), so torque was left on and it is holding its pose`, and the run still ends a success with its summary written. Rehearsed on the arm's twin, never on the arm. Then put it down.
+**Expect.** The run has declared. As it folds, one press: `the fold was stopped where it was, and nothing was released: torque is as the fold left it`, then the close's own line, `the arm is not at its rest pose (...), so torque was left on and it is holding its pose`, and the run still ends a success with its summary written. [E175's log](e175/README.md) has both lines from an arm, on a run's own fold, the second in 0.34.0's words. Then put it down.
 
 - Keep E171's slow step on in this window, `$env:ROBOGLOT_LEROBOT_MAX_STEP_DEG = "1"`: a fold at 10 degrees a second, with its goal 1 degree ahead, gives you time and pushes less.
 - Wait for `moving to the rest pose`, then press Ctrl-C once. Hand on the switch.
@@ -4274,7 +4274,7 @@ Free space. Its files are in [e180/](e180/).
 
 **Goal.** Show the one exit that skips Roboglot's close: a second press during the rest move. Before 0.15.0 that exit could take torque off and drop the arm. The bench step 0.15.0 owes the arm.
 
-**Expect.** The first press stops the reach and the arm starts for its rest pose. The second quits at once with no summary box. The arm should still hold where it stood once Roboglot has exited, and not fall as the process lets go of it. Rehearsed on the arm's twin with the old raise, never on the arm.
+**Expect.** The first press stops the reach and the arm starts for its rest pose. The second quits at once with no summary box. The arm should still hold where it stood once Roboglot has exited, and not fall as the process lets go of it. Never tried on the arm.
 
 - Clear about 40 cm in front of the base, because the arm reaches out over it.
 - Keep E171's slow step on in this window, `$env:ROBOGLOT_LEROBOT_MAX_STEP_DEG = "1"`: a fold at 10 degrees a second, with its goal 1 degree ahead, gives you time and pushes less.
@@ -4297,7 +4297,7 @@ Contact or precision, by hand.
 
 **Goal.** Show the one window where the arm is limp and the software is waiting, and what a Ctrl-C does there: torque comes back on where your hand has it, and the arm drives itself down. Step 16 of the hardware checklist.
 
-**Expect.** The stop takes hold of the arm under your fingers, and then it folds to its rest pose and lets go there, so keep hold through the fold. Nothing asks about the gripper on this path, and the fold drives only the five body joints, so whatever you closed the jaws on folds up with it. If a joint reads outside its travel, nothing takes hold: you are told which joint, torque stays off, and the arm is yours to put down. On the lab arm's twin, with its fold past the travel, that second ending is what came.
+**Expect.** The stop takes hold of the arm under your fingers, and then it folds to its rest pose and lets go there, so keep hold through the fold. Nothing asks about the gripper on this path, and the fold drives only the five body joints, so whatever you closed the jaws on folds up with it. If a joint reads outside its travel, nothing takes hold: you are told which joint, torque stays off, and the arm is yours to put down. On an arm whose fold lies past its travel, that second ending is the one to expect until you lift the joint inside: `Roboglot did not take hold of the arm when the run stopped and the arm is still in your hands`, then the joint, where it reads and its travel.
 
 - Keep E171's slow step on in this window, `$env:ROBOGLOT_LEROBOT_MAX_STEP_DEG = "1"`: a fold at 10 degrees a second, with its goal 1 degree ahead, gives you time and pushes less.
 - **The arm energises under your fingers and then drives itself down.** Hold a link, fingers out of the jaws and clear of every joint, with nothing in the gripper. The other hand does the keys and then goes to the switch.
@@ -4425,7 +4425,7 @@ Free space.
 
 **Goal.** The other half of E118. There the LLM chose `stop`, seconds late. Here an empty Enter brakes at once: it drops every line that has not started, ends the verb moving the arm, and sends the stop straight to the body. `roboglot drive` has never driven a real robot, and its prompt has never been used in PowerShell.
 
-**Expect.** `brake    Enter (0.2 ms)` for Roboglot's part, and `brake_ms` in the session's `summary.json` from the press to the stop, 15 ms on the arm's twin. Measure on video how many degrees the arm carries on past the press: nobody has, and that number against E118's is the point. Second take: type `gripper false` mid-sweep instead. A newer command ends the verb it finds moving, waits for its stop, then runs, so the sweep ends and the jaws close. Ctrl-C brakes too and the session stays. A second press within 1.5 s ends the session, which folds the arm and lets go: the opposite of a second Ctrl-C in a run, which quits at once. `quit` does the same.
+**Expect.** `brake    Enter (0.2 ms)` for Roboglot's part, and `brake_ms` in the session's `summary.json` from the press to the stop, 20.4 ms on the arm in [this example's log](e186/README.md). Measure on video how many degrees the arm carries on past the press: nobody has, and that number against E118's is the point. Second take: type `gripper false` mid-sweep instead. A newer command ends the verb it finds moving, waits for its stop, then runs, so the sweep ends and the jaws close. Ctrl-C brakes too and the session stays. A second press within 1.5 s ends the session, which folds the arm and lets go: the opposite of a second Ctrl-C in a run, which quits at once. `quit` does the same.
 
 - Protractor in frame. Wait for the sweep to start: the pilot judges the task first, so it takes a few seconds.
 - A line that names no verb is a goal for the pilot, and an arm has no presets. To send a number yourself, write the call out: `move_joints(positions={"shoulder_pan": 20}, duration_s=2)`.
@@ -4714,7 +4714,7 @@ Free space. Its files are in [e196/](e196/).
 
 **Goal.** The hole to know about before E145. Over MCP, a `stop` sent beside a running `move_joints` ends it where it is, since 0.30.1. But a chat waits for one tool to answer before it sends the next, so a person typing "stop" reaches nothing until the move is over.
 
-**Expect.** On the arm's twin, with a stop sent a moment into a twelve-second move, the stop answered `stopped (velocity zeroed)`, the move answered `move_joints: a stop was sent while it ran`, and the arm stayed where it had got to. If Claude runs the two tools one after the other, the stop comes after the move has ended, which is the lesson. **In a chat the power switch is the stop.** In a terminal, `roboglot drive`'s Enter ends the move (E186). Never tried on hardware.
+**Expect.** On `lerobot:mock`, with a stop sent a moment into a twelve-second move, the stop answered `stopped (velocity zeroed)`, the move answered `move_joints: a stop was sent while it ran`, and the arm stayed where it had got to. If Claude runs the two tools one after the other, the stop comes after the move has ended, which is the lesson. **In a chat the power switch is the stop.** In a terminal, `roboglot drive`'s Enter ends the move (E186). Never tried on hardware.
 
 - Uses the MCP server registered in E145. Hand on the switch: if the arm is going somewhere you did not want, cut it.
 
@@ -4736,9 +4736,9 @@ Free space.
 
 **Goal.** Hand the arm to a policy through Roboglot for the first time, with one that needs no torch and moves nothing. What holds the arm while a policy drives it is Roboglot's: the step cap, the clipped goals, the stops. Nobody has done this on an arm.
 
-**Expect.** It asks three times: whether the arm should try at all, since a scripted pilot's verdict is always `uncertain`, whether to start the segment, and at the end `Did the arm do it?`. The segment should end within a second or two, with the arm where it was. On the arm's twin: `policy 1 segment, 2 chunks, 1.0 s sim at 10 Hz`. Send back the `policy` block of `summary.json`: `hz` beside `late_ticks`, `starved_ticks` and `round_trip_ms`.
+**Expect.** It asks three times: whether the arm should try at all, since a scripted pilot's verdict is always `uncertain`, whether to start the segment, and at the end `Did the arm do it?`. The segment should end within a second or two, with the arm where it was. The run's last box counts it as `policy 1 segment, 2 chunks`, then the rate its ticks reached, of the 10 Hz the policy asks for, and the mean round trip. Send back the `policy` block of `summary.json`: `hz` beside `late_ticks`, `starved_ticks` and `round_trip_ms`.
 
-- A joint that reads past its travel is refused, so this needs an arm calibrated with every joint taken into its fold: `do refused: shoulder_lift reads -100.0, outside its calibrated travel of -84.2..84.2, so the policy was not started` is what the lab arm's calibration got on the twin.
+- A joint that reads past its travel is refused, so this needs an arm calibrated with every joint taken into its fold: `do refused: shoulder_lift reads -100.0, outside its calibrated travel of -84.2..84.2, so the policy was not started` is how that refusal begins, here with the lab arm's calibration in it.
 
 **First, in a second PowerShell with the same two setup lines: leave it running**
 
@@ -4756,7 +4756,7 @@ Free space.
 
 **Goal.** A scripted policy that moves: `wrist_flex` 5 degrees either side of where it started, one swing every 2 s. It measures the one number only a bench can give, how fast the policy's loop runs on the real bus, and proves a stop from anywhere ends a segment.
 
-**Expect.** Ten seconds of small swings, `policy 1 segment, 20 chunks, 10.0 s sim at 10 Hz` on the twin, where the arm's `hz` is the number to bring back. `--no-async-chunks` plays each chunk out as LeRobot's own loop does: slower by a round trip a chunk. Third take: Ctrl-C mid-segment, and the arm holds, then folds. `roboglot policy check --policy-url http://127.0.0.1:9875 --bench` says what the same laptop manages with no arm.
+**Expect.** Ten seconds of small swings. The run's last box counts them as `policy 1 segment`, with its chunks and the rate its ticks reached, of the 10 Hz the policy asks for, and that rate on the arm, `hz` in `summary.json`, is the number to bring back. `--no-async-chunks` plays each chunk out as LeRobot's own loop does: slower by a round trip a chunk. Third take: Ctrl-C mid-segment, and the arm holds, then folds. `roboglot policy check --policy-url http://127.0.0.1:9875 --bench` says what the same laptop manages with no arm.
 
 - Three questions per run, as in E197. Hand on the switch: this is the first time a policy moves the arm.
 
@@ -5323,7 +5323,7 @@ Free space. Its files are in [e216/](e216/).
 
 **Goal.** E196 hopes a chat sends two tools at once. This sends them from a page of Python, a stop 2 seconds into a twelve-second move, so the stop lands on the move every time and you can film how far the arm goes on. Over MCP that used to hold for one tick, until 0.30.1.
 
-**Expect.** `stop answered at 2.0 s`, with `"ok": true` and `stopped (velocity zeroed)`. Then, at once, `move_joints answered` with `"ok": false`, `move_joints: a stop was sent while it ran`, and `"ended_by": "stop"`. The arm stays where it had got to, about a sixth of the way there. On the arm's twin, whose clock runs fast, the same came with the stop 0.2 s in and `--after 0.2`. Never tried on hardware. Then the session ends, and the arm folds, as every session does.
+**Expect.** `stop answered at 2.0 s`, with `"ok": true` and `stopped (velocity zeroed)`. Then, at once, `move_joints answered` with `"ok": false`, `move_joints: a stop was sent while it ran`, and `"ended_by": "stop"`. The arm stays where it had got to, about a sixth of the way there. On `lerobot:mock`, whose clock runs fast, the same came with `--after 0.2`. Never tried on hardware. Then the session ends, and the arm folds, as every session does.
 
 - It starts `roboglot serve-mcp` itself, so nothing else may be holding the port. Connecting moves the arm to its rest pose, and so does the end of the session: clear its way. Hand on the switch.
 - The move is `shoulder_pan` to 20 degrees. `--degrees` changes that.

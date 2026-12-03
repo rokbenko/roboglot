@@ -1516,7 +1516,7 @@ And once it is running:
 | `and it has stopped moving` | a stall: five ticks in which no watched joint moved, counted once the move's `duration_s` is up | something is in the way, or a servo tripped. The arm is held first. A joint blocked early in a slow move is only called stalled at the end of it |
 | `the camera gave no frame` | the webcam stalled or was unplugged | the arm carries on, and `report_state` starts saying `CAMERA DOWN:` |
 | `the arm's torque is off` | torque reads off | no verb can toggle torque either way. A fresh connect re-enables it, so this points at a tripped servo or the supply |
-| the run ends saying the arm did not answer, and closes on `roboglot cannot tell whether the arm is holding itself up (...)` when the close could not read it either | the heartbeat's round trip failed. The close's line means Roboglot cannot say whether the arm is held up or limp. Seen once on 2026-09-15, in a dry run, and not since. One other cause was found later, and not on an arm: the event loop's thread busy past the deadline while the arm answered in time, which 0.15.0 fixed. It is not known to be what happened that day | hold the arm and cut its power, then check the cable, the power or a tripped servo. Do not reconnect without holding it, because connecting takes torque off every motor for a moment |
+| the run ends saying the arm did not answer, and closes on `Roboglot cannot tell whether the arm is holding itself up (...)` when the close could not read it either | the heartbeat's round trip failed. The close's line means Roboglot cannot say whether the arm is held up or limp. Seen once on 2026-09-15, in a dry run, and not since. One other cause was found later, and not on an arm: the event loop's thread busy past the deadline while the arm answered in time, which 0.15.0 fixed. It is not known to be what happened that day | hold the arm and cut its power, then check the cable, the power or a tripped servo. Do not reconnect without holding it, because connecting takes torque off every motor for a moment |
 | `arm-01 (lerobot:real) has no rest pose recorded, so at the end of a run, a dry one included, there is nothing to fold it to ...` | no rest pose is recorded, and a run, a dry run included, refuses a real arm without one before anything connects. A bare `--robot lerobot:real` is refused the same way, since it has no name to keep a pose under | `roboglot robot rest-pose arm-01`, with the arm folded by hand first, and if you ran it by its spec, register it before that ([section 06](#name-it)) |
 | `arm-01 has no rest pose recorded, so torque was left on rather than let go of where the arm stands` when `doctor` ends | no rest pose is recorded, so `doctor` kept the arm powered where it stands rather than let it fall, which 0.23 and before let go of there | hold the arm and press Enter at doctor's question, or cut its power, then fold it by hand and `roboglot robot rest-pose arm-01` |
 | `the arm is not at its rest pose (...), so torque was left on` | it could not get home: something is in the way, or a servo tripped. The run itself says `the arm did not reach its rest pose`, and at a terminal it asked you first to clear the way for a second fold | clear whatever stopped it, then run `roboglot robot release arm-01`, which folds the arm to its rest pose and lets go of it there. Support the arm while it connects, because connecting takes torque off every motor for a moment, and take your hands away as soon as it prints where the arm is, because the fold follows at once. `roboglot doctor --robot arm-01` tries the fold again too, and gives your hands 3 seconds to come away first, and the power switch is for when neither can reach the arm. It stays energised until you do one of them. If you calibrated again since you recorded the pose, record it again: the old angles name a different shape now |
@@ -2109,8 +2109,8 @@ on Windows especially, often with none of your shell's PATH.
 > `doctor` has nothing else to complain about. It is the same reason Part 2 points the client at
 > this venv's `roboglot` rather than at `uvx`: `uvx` builds a second environment on whichever
 > interpreter uv picks, and on a 3.11 machine that one has no LeRobot in it. The `uvx` configs in
-> [guides/mcp.md](../../guides/mcp.md) and [adapters/lerobot/README.md](README.md) follow the same
-> rule, so they need a 3.12 or newer interpreter for the LeRobot half of that extra to resolve.
+> [guides/mcp.md](../../guides/mcp.md) are for bodies that need no LeRobot, and the one in
+> [adapters/lerobot/README.md](README.md) names the venv, as this page does.
 
 <br>
 
@@ -2527,7 +2527,7 @@ and cut its power. Then start again.
 > The one exception is written in the stderr note: where it says Roboglot could not keep torque on
 > and the arm was released where it stood, torque is off and nothing is holding the arm up, so
 > read that line before you trust the rest of this. And where it says
-> `roboglot cannot tell whether the arm is holding itself up`, the close could not read the arm at
+> `Roboglot cannot tell whether the arm is holding itself up`, the close could not read the arm at
 > all, as when a cable is out or its supply is cut, so it may be held up or limp: hold it, and
 > cut its power. A hard kill, a dry run away from the pose and a failed park all end with servos
 > under load, and nothing in the chat says so. There is no Ctrl-C kill switch here the way there
@@ -2769,9 +2769,9 @@ and says so on every detection line. `62` is one camera module's figure: use you
 **`robot_observe` is a look the LLM asked for.** In a `roboglot run` the frame arrives in every
 observation whether the task asked for it or not. Over MCP nothing arrives unless the LLM asks,
 and asking is `robot_observe`: one call, one frame, at the moment the LLM decided it wanted to
-see. On a real SO-101 that is the only way to ask on purpose, because the static manifest
-`roboglot run` validates a task against cannot know you plugged a webcam in, so `observe` cannot be
-in the allowlist there at all.
+see. On a real SO-101 that, and `observe` typed at `roboglot drive`, are the only ways to ask on
+purpose, because the static manifest `roboglot run` validates a task against cannot know you plugged
+a webcam in, so `observe` cannot be in the allowlist there at all.
 
 What comes back from a one-camera arm with the log on is three content blocks rather than one,
 `text, image, text`. A text summary, the frame itself as an image block carrying
@@ -3171,7 +3171,7 @@ is still energised on the last goal that did reach it, which is what should happ
 sag and it must not carry on. Until the cable is back or the supply is off, nothing in software
 is touching this arm, which is why the hand stays on the switch. When that server shuts down,
 its close reads the arm through the port it lost and gets no answer, so its stderr ends on
-`roboglot cannot tell whether the arm is holding itself up (...), so it kept whatever torque the arm has: hold it, and cut its power`.
+`Roboglot cannot tell whether the arm is holding itself up (...), so it kept whatever torque the arm has: hold it, and cut its power`.
 Hold the arm before you plug the cable back in and restart the server, because the restart
 connects and connecting takes torque off every motor for a moment. The new session then parks
 the arm on its way up like any other, or refuses to start and says the arm did not reach its

@@ -234,7 +234,7 @@ clear and the switch from step 3 has to be fitted and within reach before you st
 
    That line is for an arm that answered the close's own read. An arm that stopped answering
    gets a different one, because nothing can read whether its torque is on:
-   `roboglot cannot tell whether the arm is holding itself up (...), so it kept whatever torque the arm has: hold it, and cut its power`.
+   `Roboglot cannot tell whether the arm is holding itself up (...), so it kept whatever torque the arm has: hold it, and cut its power`.
    `robot list --probe` shortens that one to `torque unknown`.
 
    > [!WARNING]
@@ -637,7 +637,7 @@ stopped
     power; nothing folds it then either.
 
     The pilot's clock starts when you press Enter rather than at the rest move, so a minute
-    spent finding a pencil is not a minute out of `--max-minutes`.
+    spent finding a pencil is not a minute out of the task's `max_minutes`.
 
     At the other end the arm is holding whatever pose the run ended in, and you are asked
     before anything opens:

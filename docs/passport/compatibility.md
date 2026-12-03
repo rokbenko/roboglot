@@ -31,7 +31,7 @@ computer Roboglot runs on, and not a controller beside it that keeps the robot w
 
 | Board | How Roboglot knows it | Where it stands |
 |---|---|---|
-| `jetson` | by itself: the device tree says `nvidia,tegra234`, an Orin, or `nvidia,tegra264`, a Thor, and `/etc/nv_tegra_release` says L4T 36.x, JetPack 6, or 38.x or 39.x, JetPack 7 | the first board, written from NVIDIA's documentation; nothing has run on one |
+| `jetson` | by itself: the device tree says `nvidia,tegra234`, an Orin, or `nvidia,tegra264`, a Thor, and `/etc/nv_tegra_release` says a release it takes on that chip: L4T 36.x, JetPack 6, or 39.x, JetPack 7.2, on an Orin, and 38.x or 39.x, JetPack 7, on a Thor | the first board, written from NVIDIA's documentation; nothing has run on one |
 | `generic` | only when `--board generic` names it, never by itself, and kept once named: what the computer calls itself, from its device tree or DMI, and its passport says `other` | any other robot's Linux computer, written from the kernel's documentation; nothing has run on one |
 | `sim` | only when `--board sim` names it, never by itself | a laptop standing in for a robot's computer, for trying it out and for CI; its passport says `sim` |
 | another | a plugin, from the `roboglot.boards` entry-point group | none exists yet |

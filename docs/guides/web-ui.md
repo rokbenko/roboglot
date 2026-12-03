@@ -2,7 +2,8 @@
 
 `roboglot ui` serves a page in your browser for what `roboglot run` and `roboglot drive` do. You choose
 a robot and its pilot, turn any of their options on or off, then give the robot one goal or chat
-with it goal after goal, answer its questions and stop it. It works from a phone too.
+with it goal after goal, answer its questions and stop it. It is made for a phone's browser too,
+though nobody has tried it on a phone yet ([On your phone](#on-your-phone)).
 
 The page is a front for the CLI, not a second Roboglot. Every goal it starts is `roboglot run` and
 every chat is `roboglot drive`, each in a process of its own, so the flags, the refusals, the `.env`

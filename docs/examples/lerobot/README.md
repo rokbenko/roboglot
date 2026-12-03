@@ -459,7 +459,7 @@ arm then pushes less.
 past `--lock-glotfile`, the brake after the budget, a false note in a robot's memory, the sign of
 `e122` handed over as a task picture, and the one to read before `e145`. Over MCP a `stop` sent
 beside a running `move_joints` ends it where it is, and the call that asked for the move comes back
-saying so ([guides/mcp.md](../../guides/mcp.md)). That is `e196`, and it has run on the arm's twin
+saying so ([guides/mcp.md](../../guides/mcp.md)). That is `e196`, and it has run on `lerobot:mock`
 and not on the arm. A chat still takes its time to send one, so in a chat the power switch is the
 stop, and in a terminal `roboglot drive`'s Enter ends the move (`e186`).
 
@@ -482,7 +482,7 @@ here: whether playing changed anything, and whether the verdict goes through wit
 How they were checked, on 0.30.0 from PyPI. Every line of the run sheet, old and new, ran to the
 refusal it should reach against a registry whose port does not exist, so none is refused for a
 flag, an LLM or a file. What takes a person's keys ran in a real console, on `lerobot:mock` and on
-the arm's twin, with a scripted stand-in for the LLM: the by-hand wait, both questions over a
+a simulated arm Roboglot had then, with a scripted stand-in for the LLM: the by-hand wait, both questions over a
 missed fold and each left unanswered, Ctrl-C mid-move, during a fold, in a person's hands and during
 an LLM call, a second press, the dry run and the policies, and `--lock-glotfile` and the budget's
 brake over MCP. That says the commands are right and the lines they quote are real. It says nothing
@@ -509,5 +509,5 @@ terminal usable.
 How they were checked, on the commit that became 0.30.3. `e208` to `e214` and `e217` to `e219` ran on
 `lerobot:mock` or the real backend over a stand-in arm, in a real Windows console with the presses
 made as the sheet says, and what the sheet quotes is what that printed. `e215` ran on the mock with
-its stand-in serving, and `e216` on the arm's twin, whose clock runs fast, so with `--after 0.2`. `e220`
+its stand-in serving, and `e216` runs on `lerobot:mock`, whose clock runs fast, so with `--after 0.2`. `e220`
 ran in Docker under a real `bash`. Nothing any of them says about a hand on the arm has met a hand.

@@ -1059,19 +1059,23 @@ Keep `--max-steps` small. `--llm fake` will not do here: the scripted pilot answ
 free-form goal with a fixed script that ignores it.
 
 **From an MCP client**, which is you choosing each verb with the LLM doing the talking.
-This is the only way to call `observe` on a real arm today, and the only way to run exactly
-one verb and stop:
+This and a call typed at [`roboglot drive`](../../guides/drive.md) are the only ways to call
+`observe` on a real arm today, and the only ways to run exactly one verb and stop:
 
 ```json
 {
   "mcpServers": {
     "arm": {
-      "command": "uvx",
-      "args": ["--from", "roboglot[lerobot]", "roboglot", "serve-mcp", "--robot", "arm-01"]
+      "command": "D:\\Development\\lerobot-test\\.venv\\Scripts\\roboglot.exe",
+      "args": ["serve-mcp", "--robot", "arm-01"]
     }
   }
 }
 ```
+
+That path is a Windows one and an example: name the `roboglot` inside your own venv by its absolute
+path, `.venv/bin/roboglot` on macOS and Linux. Use the venv rather than `uvx`, which builds a second
+environment on whichever interpreter it picks, and below 3.12 that one has no LeRobot in it.
 
 Nine `robot_*` tools appear. `robot_list_verbs` first, then `robot_assess_task` with a
 verdict, which `robot_run_verb` requires before anything that moves the body, then
@@ -2269,7 +2273,7 @@ hold of the arm only once shoulder_lift is lifted inside its travel
 
 With the arm lifted and a joint placed past its travel, the line said to you at the stop gives
 the joint, its reading and its travel in the same words as the refusal at Enter below, after
-`roboglot did not take hold of the arm when the run stopped and the arm is still in your hands:`,
+`Roboglot did not take hold of the arm when the run stopped and the arm is still in your hands:`,
 and the close is the one for an arm limp in your hands.
 
 A wait that ends any other way lands in the same teardown and says so rather than blaming a
@@ -3024,7 +3028,7 @@ And once it is running:
 | `the arm is not at its rest pose (...), so torque was left on and it is holding its pose. Holding heats the servos, and a servo that reaches its cut-off goes slack without announcing it, so do not leave it holding. To put it down, clear whatever is in its way and run roboglot robot release NAME, which folds it to its rest pose and lets go of it there: support the arm while that connects, because connecting takes torque off every motor for a moment. Or hold it and cut its power` | the arm did not reach the pose you recorded, or the edge of its travel where the pose lies past it, so Roboglot kept torque rather than dropping it. A run at a terminal asked you to clear its way and fold it once more first, and nobody pressed Enter | clear whatever stopped the fold, then run `roboglot robot release NAME`, supporting the arm while it connects, since connecting drops torque for a moment: it folds the arm to its rest pose and lets go there, and if that fold misses too it asks again before anything drops ([Releasing it](#releasing-it)). Or cut the servo supply. The parenthesis names the joints that fell short |
 | `the close was letting go of the arm and its disconnect did not finish, so some motors may have torque and some not: hold it, and cut its power to be sure` | the disconnect that takes torque off at a close raised, naming no joint or every one, or had not come back in 15 s. The exit does not wait for it after that, so what the motors are doing is not known | hold it, and cut the servo supply |
 | `the close took torque off, at the rest pose, on every joint but <joint>, whose write LeRobot could not confirm (...), so it may still hold: hold the arm as though nothing holds it, and cut its power to be sure` | the disconnect that takes torque off at a close tried every motor, and LeRobot could not confirm the write to the joint it names, so that joint may still have torque and every other one let go. With several, the line names each of them, `whose writes` and `they may still hold` | hold the arm, and cut the servo supply |
-| `roboglot cannot tell whether the arm is holding itself up (the arm did not answer: ...), so it kept whatever torque the arm has: hold it, and cut its power` | the arm did not answer the close's last read, so nothing says where it is or whether its servos are powered. Cutting the supply looks exactly like this, and so does a cable that came out in front of live servos | hold it, and cut the servo supply. No offer is made at the end of a run over an arm that went quiet |
+| `Roboglot cannot tell whether the arm is holding itself up (the arm did not answer: ...), so it kept whatever torque the arm has: hold it, and cut its power` | the arm did not answer the close's last read, so nothing says where it is or whether its servos are powered. Cutting the supply looks exactly like this, and so does a cable that came out in front of live servos | hold it, and cut the servo supply. No offer is made at the end of a run over an arm that went quiet |
 | `torque still reads on for <joints>: cut the power` from `roboglot robot release` | those motors kept their torque through the release | cut the servo supply while you hold the arm. The motors not named are limp, and the line after it says what the close then did ([Releasing it](#releasing-it)) |
 | a run aborts with `the arm did not reach its rest pose: ...` before any LLM call | the run could not start from the recorded pose | something is in the way, or the pose no longer matches the arm, which is what a new calibration does to a pose recorded before it. Record it again, or move whatever is blocking the fold. A fold past the calibrated travel no longer ends a run here: the arm parks at the edge |
 | `<joint> is recorded at <angle> in the rest pose and this calibration lets its servo be driven to <limit> and no further, so it parks there and is let go of there ...` | the fold you recorded lies past the travel in your calibration file, so the arm parks at the edge of it and is let go of there. Not a fault: the run carries on | calibrate again with every joint taken all the way into the fold, then record the pose again ([A pose past the travel](#a-pose-past-the-travel)) |

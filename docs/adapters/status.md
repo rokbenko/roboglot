@@ -154,7 +154,7 @@ row links.
 ## How to help
 
 **Built an Open Duck Mini v2?** That is the row most likely to flip this year, because it
-is one of three bodies here you can build from scratch, and one of three whose robot side Roboglot
+is a body you can build from scratch, and one of four whose robot side Roboglot
 ships and already exercises.
 [adapters/open_duck/hardware-checklist.md](open_duck/hardware-checklist.md) is the order to try it
 in, and there is an issue template waiting for the result.
