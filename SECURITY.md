@@ -169,7 +169,10 @@ Also in scope:
   keys replaced, in both spellings, and a value that is not one JSON object as `***` whole, and
   the refusal of a value that is not JSON says what is wrong without quoting it. The page
   `roboglot ui` hands an extra body to the runs it starts as `ROBOGLOT_EXTRA_BODY`, as it hands a
-  key, and puts it on no command line, kept or shown.
+  key, and puts it on no command line, kept or shown. A password typed in an address goes to what
+  the page starts the same way, and the command line holds the address with `***` in its place.
+  Nor is the page's own token on the command line of the browser `roboglot ui` opens: a file only
+  its owner can read sends the browser on to the page.
   All of that is redaction **by name**, of flag names
   and of key names and nothing cleverer, which is worth stating plainly because it decides what
   is safe to paste into an issue. A secret typed as the value of some **other** flag is written
@@ -402,11 +405,17 @@ Also in scope:
   HTTP only to `127.0.0.1` and `::1`, so a policy on another machine is reached through
   `ssh -L 9875:127.0.0.1:9875` or over `https://` with the certificate verified. It follows no
   proxy and no redirect, keeps the token out of every error, and holds every reply to a deadline
-  however slowly it arrives, then caps and validates it before a goal in it reaches the arm. It
-  loads a LeRobot checkpoint (`policy/pipeline.py`), whose processors can name code to import,
-  so it fetches `config.json` and both processor JSONs first, at the revision named, and refuses
-  a step named by a `class` key or by any registry name outside the ones the processors of that
-  checkpoint's own policy type use, before any weights are fetched. It tells a step that could trust a
+  however slowly it arrives, then caps and validates it before a goal in it reaches the arm. The
+  token in `~/.roboglot/policy.token` is that machine's own server's, so the client reads the file
+  for a loopback address alone, and a server elsewhere gets `--policy-token` or
+  `ROBOGLOT_POLICY_TOKEN` or nothing. The server loads a LeRobot checkpoint
+  (`policy/pipeline.py`) at a whole commit or a tag, and refuses a branch, which names whatever was
+  pushed last. With `HF_HUB_OFFLINE` set it fetches nothing and cannot ask which names are tags, so
+  it takes the commit its cache holds for the name given, and refuses `main` all the same. A
+  checkpoint's processors can name code to import, so it fetches `config.json` and both processor
+  JSONs first, at the revision named, and refuses a step named by a `class` key or by any registry
+  name outside the ones the processors of that checkpoint's own policy type use, before any weights
+  are fetched. It tells a step that could trust a
   repository's own code not to, and refuses a model the checkpoint names inside itself unless
   `--pin REPO@REVISION` fixes its revision at a whole commit or a tag, fetching it with no `.py`
   and no pickle, and refusing it if its directory in the Hub's cache holds anything but configs,
@@ -438,7 +447,11 @@ Also in scope:
   [docs/guides/policies.md](docs/guides/policies.md#on-a-hugging-face-endpoint)), which rents a
   GPU that bills by the hour and runs that same server on it. Roboglot has never created one: it
   has run against the test suite's stand-ins alone. It asks before it creates, resumes or wakes
-  one, and with no terminal and no `--yes` it refuses before anything exists. The endpoint is
+  one, and with no terminal and no `--yes` it refuses before anything exists. The question says
+  what its bill rests on: the address is what keeps an endpoint to its owner, since any Hugging
+  Face account that knows it can wake the endpoint from zero and keep it billing, with no token of
+  Roboglot's, until it is paused or deleted. The records of a run on an endpoint carry the address,
+  so a record shared is an address shared. The endpoint is
   `authenticated`, which Hugging Face's own page says any Hugging Face account can reach, so the
   lock is the server's own token, made by Roboglot and sent only as the endpoint's secret
   `ROBOGLOT_POLICY_TOKEN` and kept in `~/.roboglot/endpoints.json`, readable by its owner alone where

@@ -263,6 +263,17 @@ MODEL_INFO = UpstreamRef(
     "refuses a checkpoint or a `--pin` that is gated or private unless `--hub-token-from` names "
     "a token for it",
 )
+REPO_REFS = UpstreamRef(
+    "GET https://huggingface.co/api/models/{repo}/refs",
+    "VERIFIED",
+    "https://huggingface.co/api/models/lerobot/smolvla_base/refs",
+    "a repository's `branches`, `converts` and `tags`, each with its `name`, `ref` and "
+    "`targetCommit`: read on 2026-12-03 from `HfApi.list_repo_refs`, which asks this route and "
+    f"reads those keys (line 4235 of hf_api.py in the {LOCK_HUB_VERSION} wheel, the version "
+    "`uv.lock` holds), and not from the Hub's own answer. `up` refuses a checkpoint or a `--pin` "
+    "at a name that is no tag, or that a branch has too, before anything is created, and asks "
+    "nothing for a whole commit",
+)
 RAW_FILE = UpstreamRef(
     "GET https://huggingface.co/{repo}/raw/{revision}/config.json",
     "VERIFIED",
