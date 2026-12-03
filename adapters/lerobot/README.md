@@ -8,9 +8,19 @@ uv pip install "roboglot[lerobot]"       # the mock, and the real arm through Le
 uv pip install "roboglot[lerobot-vla]"   # the policy server: LeRobot, torch and transformers, on Python 3.12
 ```
 
-One SO-101 has run this adapter, on 2026-09-15 and again on 2026-09-23, on LeRobot 0.6.1. Every
-LeRobot name it relies on is read from upstream source at a pinned commit and listed in
-`upstream_api.py`, now LeRobot 0.7.0's, whose new motor bus no arm has run it on.
+<!-- generated: arm-history, by scripts/hardware_docs.py from ARM_BENCH in roboglot/adapters/catalogue.py. Change a row there and run the script, not this block. -->
+
+An SO-101 has run Roboglot on 8 days on record: 2026-09-15 on 0.9.0, 2026-09-23 on 0.12.0,
+2026-11-04 on 0.31.1, 2026-11-06 on 0.31.3, 2026-11-10 on 0.33.0 and 0.34.0, and 2026-11-11,
+2026-11-13 and 2026-11-14 on 0.34.0. LeRobot was 0.6.1 under Roboglot 0.9.0 to 0.33.0 and 0.7.0
+under Roboglot 0.34.0. The runs of 21
+[examples](https://github.com/rokbenko/roboglot/blob/main/docs/examples/lerobot/README.md) on
+those days have a log.
+
+<!-- end generated: arm-history -->
+
+Every LeRobot name this adapter relies on is read from upstream source at a pinned commit and listed
+in `upstream_api.py`, now LeRobot 0.7.0's.
 
 `roboglot policy serve` runs a learned policy for the arm, an ACT, a SmolVLA or a pi05 checkpoint,
 in a process of its own and never beside the serial bus, and `--policy-url` hands it the arm's

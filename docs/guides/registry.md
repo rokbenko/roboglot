@@ -292,14 +292,15 @@ the angles kept here name a different shape after one: record the pose again whe
 is calibrated again.
 
 > [!WARNING]
-> One rest pose has been recorded off a real arm, and it could not be reached. The SO-101 that
+> The first rest pose recorded off a real arm could not be reached. The SO-101 that
 > fell at the end of every run on 2026-09-15, which is the reason this exists, ran again on
 > 2026-09-23 with a pose recorded, and that pose lay past the travel the arm's calibration
 > recorded, where its servos will not be driven
 > ([ADR-0045](../adr/0045-a-rest-pose-the-calibration-cannot-reach.md)). Calibrate with every
 > joint taken all the way into the fold before you record one
-> ([adapters/lerobot/first-run.md](../adapters/lerobot/first-run.md#07-record-the-rest-pose)). Every
-> joint value on this page is a mock's.
+> ([adapters/lerobot/first-run.md](../adapters/lerobot/first-run.md#07-record-the-rest-pose)). An arm
+> has reached its fold since, in [E119](../examples/lerobot/e119/README.md). Every joint value on
+> this page is a mock's.
 
 <a id="releasing-the-arm-where-it-stands"></a>
 
@@ -442,7 +443,8 @@ where it stands drops it, which only Enter at a terminal may do
 
 It uses the registered rest pose and no camera, and once it has connected it exits 1 unless
 every motor read torque off afterwards. Those joints are the mock arm's, and its connect takes
-nothing off, so on the mock the warning is only printed. None of this has run on a real arm yet.
+nothing off, so on the mock the warning is only printed. On a real arm the release has run in
+[E171](../examples/lerobot/e171/README.md).
 What each other ending means, and the same two questions a run puts at its own terminal when its
 rest move missed, is
 [adapters/lerobot/README.md](../adapters/lerobot/README.md#releasing-it-where-it-stands).

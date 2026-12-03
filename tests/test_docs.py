@@ -3704,6 +3704,33 @@ def test_no_living_page_says_a_real_arm_with_no_rest_pose_runs() -> None:
     _no_living_page_says(_NO_POSE_CLAIMS_RETIRED_BY_ADR_0058)
 
 
+_ARM_DAYS = "the days are `ARM_BENCH` in roboglot/adapters/catalogue.py"
+_ARM_CLAIMS_RETIRED_BY_THE_LOGS = (
+    ("on 2026-09-15 and again on 2026-09-23", f"it has run on more days than those: {_ARM_DAYS}"),
+    ("on two afternoons", f"it has run on more days than two: {_ARM_DAYS}"),
+    ("two afternoons on one arm", f"it has run on more days than two: {_ARM_DAYS}"),
+    ("the only two days any of this met hardware", f"there are more: {_ARM_DAYS}"),
+    ("one arm, two afternoons", f"there are more: {_ARM_DAYS}"),
+    ("the last release an arm ran", f"a page that names it goes stale: {_ARM_DAYS}"),
+    ("the last release it ran", f"a page that names it goes stale: {_ARM_DAYS}"),
+    ("no arm has run Roboglot on it yet", f"LeRobot 0.7.0 has run an arm: {_ARM_DAYS}"),
+    ("no arm has run it on 0.7.0", f"LeRobot 0.7.0 has run an arm: {_ARM_DAYS}"),
+    ("None of this has run on a real arm yet", "the release has (E171), and the questions (E173)"),
+    ("None of this has run on an arm yet", "the release has (E171), and the questions (E173)"),
+    ("Neither question has been asked over a real arm", "both have, in E173"),
+    ("has driven no real robot from a keyboard", "`roboglot drive` has, in E186"),
+    ("Nothing here has driven a real robot yet", "`roboglot drive` has, in E186"),
+    ("The hand-off is exercised against `lerobot:mock`", "it has run on an arm, in E119"),
+)
+
+
+def test_no_living_page_says_the_arm_has_not_run_what_a_log_shows_it_running() -> None:
+    """The days an arm ran are written by `scripts/hardware_docs.py`, and what stands beside a
+    feature, where no block fits, is a sentence. These are the sentences that said an arm had run on
+    two days, or never with a feature, while `docs/examples/lerobot/` held the log of it."""
+    _no_living_page_says(_ARM_CLAIMS_RETIRED_BY_THE_LOGS)
+
+
 # The commands a page still prints with a bare real arm on purpose: the run of 2026-09-15 as it
 # was typed, kept as history, and the run the LeRobot page shows being refused.
 _BARE_REAL_RUNS_ON_PURPOSE = {

@@ -9,12 +9,22 @@ Legend: 🔨 in progress · ⬜ todo · ⏸ blocked (with reason)
 
 Nine bring-ups still need hardware Roboglot has never touched, one per body that has not met
 any: the other nine of the ten. The tenth happened, an SO-101 arm running
-`lerobot:real` on 2026-09-15, which flipped its row in
-[`docs/adapter-status.md`](docs/adapters/status.md), and the same arm ran again on 2026-09-23,
-registered as `arm-01`. Each of the nine ends the same way: flip that backend's row, and not
-before. The industrial arm's starts earlier, with an owner and a date for `rosarm:ws`, which
-only Rok can name, and a CI job against a real controller in a container, which can come first:
-the job that runs now, `rosarm contract`, meets a real rosbridge and a stand-in for the driver.
+`lerobot:real`, first on 2026-09-15, which flipped its row in
+[`docs/adapter-status.md`](docs/adapters/status.md), and the days it has run are below. Each of
+the nine ends the same way: flip that backend's row, and not before. The industrial arm's starts
+earlier, with an owner and a date for `rosarm:ws`, which only Rok can name, and a CI job against a
+real controller in a container, which can come first: the job that runs now, `rosarm contract`,
+meets a real rosbridge and a stand-in for the driver.
+
+<!-- generated: arm-history, by scripts/hardware_docs.py from ARM_BENCH in roboglot/adapters/catalogue.py. Change a row there and run the script, not this block. -->
+
+An SO-101 has run Roboglot on 8 days on record: 2026-09-15 on 0.9.0, 2026-09-23 on 0.12.0,
+2026-11-04 on 0.31.1, 2026-11-06 on 0.31.3, 2026-11-10 on 0.33.0 and 0.34.0, and 2026-11-11,
+2026-11-13 and 2026-11-14 on 0.34.0. LeRobot was 0.6.1 under Roboglot 0.9.0 to 0.33.0 and 0.7.0
+under Roboglot 0.34.0. The runs of 21 [examples](docs/examples/lerobot/README.md) on those days
+have a log.
+
+<!-- end generated: arm-history -->
 
 - ⏸ **An Open Duck Mini v2**, the most reachable of the eight because you can build it. Run
   `open_duck:bridge` against a duck you built, work through
@@ -89,50 +99,41 @@ the job that runs now, `rosarm contract`, meets a real rosbridge and a stand-in 
   2026-09-23 when its rest pose was recorded; and that checklist's *What to report*, six things
   still chosen against Feetech's documentation rather than measured
   ([ADR-0036](docs/adr/0036-what-the-arm-does-not-say.md)).
-- ⬜ **The SO-101 again, for 0.14.0 to 0.16.1, 0.19.0, 0.24.0 and 0.25.0.** The arm last
-  ran a build of the code that became Roboglot 0.13.0, still numbered 0.12.0. The rest pose clipped
-  into the travel, `roboglot robot release`, the Enter offer at the end of a run whose rest move
-  missed, the `--by-hand` refusal over a joint past its travel, the paced `move_joints` and the
-  connect retries have run only against a fake arm, `lerobot:mock` and the test suite, and what
-  0.15.0 changes in `lerobot:real`, the follower that keeps torque on a disconnect Roboglot did
-  not ask for among it, has never met the arm either. What 0.16.0 changes there has not met it
-  either, and most of it is the policy segment the learned-policy item below takes to the arm.
-  Nor has what 0.16.1 changes there: the connect refusing a policy server whose
-  declared latency no chunk can carry, the tick a segment asks for its next chunk on, the tick
-  its time runs out on, and the travel row of `roboglot doctor`. The seven bench steps that would
-  settle 0.14.0's, in order, are under *Known limitations* in [CHANGELOG.md](CHANGELOG.md) for
-  0.14.0, and the one for 0.15.0's follower, a second Ctrl-C during the fold back to the rest
-  pose, is under 0.15.0's. The six other changes that release made in `lerobot:real` have bench
-  steps now, and none has run: a connect Roboglot refuses letting go of the arm (step 6 of
-  [docs/lerobot-hardware-checklist.md](docs/adapters/lerobot/hardware-checklist.md)), the deadline a call
-  spends only while the bus is busy (steps 9 and 13), a connect that fails once the arm is
+- ⬜ **The SO-101 again, for what 0.14.0 to 0.34.0 changed and no log shows.** An arm of Rok's own
+  arrived on 2026-10-30, and `e166` to `e181` and `e208` to `e219` in
+  [docs/examples/lerobot](docs/examples/lerobot/README.md) put these bench steps on the run sheet.
+  The logs there have shown a good part of it on an arm since: the `--by-hand` start and the gripper opened at its end (`e119`), the paced `move_joints`
+  (`e114`, `e118`), `roboglot robot release` and the fold it makes before it lets go (`e117`,
+  `e171`), the two questions after a fold that missed (`e172`, `e173`), a `q` with no Enter behind
+  it and a Ctrl-C during the fold (`e175`), a connect tried again after a lost packet (`e172`), a
+  press during a connect (`e210`, `e211`), a word typed at the question that opens the gripper
+  (`e214`), a run that loses the arm ending on one line and not in a traceback (`e166`), an SO-101
+  built from its robot type (`e117`, on 0.33.0), and LeRobot 0.7.0's bus, under `e166` and every log
+  from 2026-11-10 13:10 UTC on. What no log shows: the rest pose clipped into the travel, and the
+  `--by-hand` refusal over a joint past its travel. Nor the follower 0.15.0 built to keep torque on a
+  disconnect Roboglot did not ask for, whose bench step, a second Ctrl-C during the
+  fold back to the rest pose, is under that release's *Known limitations* in
+  [CHANGELOG.md](CHANGELOG.md), where 0.14.0's seven are under its own. The six other changes
+  0.15.0 made in `lerobot:real` have bench steps too: a connect Roboglot refuses letting go of the
+  arm (step 6 of
+  [docs/lerobot-hardware-checklist.md](docs/adapters/lerobot/hardware-checklist.md)), the deadline
+  a call spends only while the bus is busy (steps 9 and 13), a connect that fails once the arm is
   energised keeping its torque (step 13), the close reading its flag back and saying a stalled
   shortfall once (step 14), and the heartbeat's reads kept out of the trace a grasp is judged by
-  (step 17). That checklist is the order to take the arm through, with a hand on the switch. Nothing
-  0.19.0 asks of the arm in a played task file has run on it, and the bench steps that would settle
-  that, with what to report from each, are under 0.19.0's *Known limitations* in
-  [CHANGELOG.md](CHANGELOG.md). In 0.24.0 `roboglot robot release` folds the arm before it lets
-  go, and a fold that misses there or at the end of a run asks twice before anything drops
-  ([ADR-0058](docs/adr/0058-letting-go-of-the-arm-means-putting-it-down-first.md)), a real arm
-  with no rest pose is kept powered at its close, and `doctor` counts the hands away before its
-  fold; none of it has run on the arm, and its nine bench steps are under 0.24.0's
-  *Known limitations*. In 0.25.0 a segment asks a policy server for its next chunk while the arm
-  still plays the last, whatever latency the server declares, and `--no-async-chunks` plays each
-  chunk out first; neither has driven the arm, which the learned-policy item below would settle.
-  An arm of Rok's own arrived on 2026-10-30, and `e166` to `e181` in
-  [docs/examples/lerobot](docs/examples/lerobot/README.md) put these bench steps on the run sheet.
-  The gripper opening all the way at the end of a `--by-hand` run, the count after it, and `q` with
-  no Enter behind it are owed by the arm as well, and so, for 0.30.2, is a press again and again
-  through the end of such a run, and one during the fold it starts with, which should stop it there.
-  `e208` to `e219` put those, and what 0.30.3 changed, on the run sheet. In 0.31.3 a run that loses
-  the arm ends on one line and not in a traceback, which `e166` would show on the arm, and a gripper
-  that an arm gone silent did not open says to cut its power first. In 0.33.0 `lerobot:real` builds
-  its follower from the robot type a registered arm carries, from the class 0.32.0 used for an
-  SO-101, and refuses an arm whose bus names other joints than the six before anything is energised.
-  Both have run only against a fake arm, and the first connect on 0.33.0 shows whether the SO-101
-  still builds. In 0.34.0 it builds over LeRobot 0.7.0's bus and reads its encoder ticks, its heat
-  limit and its motor table from its type, and none of that has met the arm either: the item on
-  LeRobot 0.7.0 below says what it owes.
+  (step 17). That checklist is the order to take the arm through, with a hand on the switch. The
+  rest is owed by release. Of 0.16.0 and 0.16.1, the policy segment, which the learned-policy item
+  below takes to the arm, and the travel row of `roboglot doctor`. Of 0.19.0, a played task file,
+  whose bench steps, with what to report from each, are under its *Known limitations*. Of 0.24.0
+  ([ADR-0058](docs/adr/0058-letting-go-of-the-arm-means-putting-it-down-first.md)), a real arm with
+  no rest pose kept powered at its close, `doctor` counting the hands away before its fold, and
+  whichever of its nine bench steps `e171` to `e181` have no log of. Of 0.25.0, a segment that asks
+  a policy server for its next chunk while the arm still plays the last, and `--no-async-chunks`,
+  which the learned-policy item would settle. Of 0.30.2 and 0.30.3, a press again and again through
+  the end of a `--by-hand` run, one during the fold it starts with, and whichever of `e208` to
+  `e219` have no log. Of 0.31.3, a gripper that an arm gone silent did not open, which says to cut
+  its power first. Of 0.33.0, an arm whose bus names other joints than the six, refused before
+  anything is energised. Of 0.34.0, a gripper left open that the release or the end of a `--by-hand`
+  run then closes.
 - ⬜ **A learned policy on the real SO-101.** `manipulate`, `pick` through a policy server and
   `--controller vla` have run against stand-ins for the arm, and nowhere else
   ([ADR-0048](docs/adr/0048-policies-are-the-arms-executor.md)). Nobody has handed the arm to a
@@ -368,10 +369,10 @@ the job that runs now, `rosarm contract`, meets a real rosbridge and a stand-in 
   #4672). Shipped in 0.34.0. Both `upstream_api.py` files were read at the `v0.7.0` tag, `doctor`
   has a rustypot row, `real.py` names the joints in 0.7.0's words, Dependabot's ignore moved
   with the ceiling, `override-dependencies` is gone and the core's Pillow floor is 13, so
-  `roboglot[lerobot]` is off Pillow 12.3.0. Owed: the arm, which has only ever run 0.6.1,
-  through the steps CHANGELOG.md's Known limitations lists, with a release over silent motors
-  timed against `TORQUE_CALL_S`. The lock moved past the last five Dependabot alerts in the same
-  release, to torch 2.15.0, setuptools 84.2.1 and transformers 5.22.2, on Rok's word.
+  `roboglot[lerobot]` is off Pillow 12.3.0. An arm has run it since 2026-11-10 (`e166` first).
+  Owed: the steps CHANGELOG.md's Known limitations lists that no log shows, with a release over
+  silent motors timed against `TORQUE_CALL_S`. The lock moved past the last five Dependabot alerts
+  in the same release, to torch 2.15.0, setuptools 84.2.1 and transformers 5.22.2, on Rok's word.
 
 ## Open elsewhere
 

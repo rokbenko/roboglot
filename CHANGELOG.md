@@ -400,6 +400,12 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   on something that gives, or one that has stopped is not on its way, and the move ends as it
   did: within its time on the stall rule, and past it as the budget ended it, saying the time ran
   out. What changes for you: a slow arm arrives where it used to fail.
+- **`roboglot list-adapters` says which days an SO-101 has run, and on what.** Its note on
+  `lerobot:real` named 2026-09-15 and 2026-09-23 and said LeRobot 0.7.0's bus had not met the arm,
+  which has run on it since 2026-11-10. It now gives the number of days on record, the first and the
+  last, and the Roboglot and LeRobot releases of the last. The note is made from a table in the
+  package, `ARM_BENCH`, which a test holds equal to the logs under `docs/examples/lerobot/`, and
+  `scripts/hardware_docs.py` writes the same days into the pages that list them.
 - **`find-and-kick` tells the pilot to check a kick with a fresh frame or a person's word.** Its
   strategy said the kick's result tells you whether the ball moved and by how much, which only a
   simulator's ever did. It says now that the result says the kick was sent, not whether the ball
