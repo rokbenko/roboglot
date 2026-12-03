@@ -1,12 +1,8 @@
 # OpenRouter
 
 OpenRouter is a router rather than a lab. One key and one bill reach LLMs made by many vendors,
-under ids that name the vendor (`anthropic/claude-opus-5.5`), and OpenRouter decides which
-provider serves each call. Roboglot reaches it as `--llm openrouter`, at `https://openrouter.ai/api/v1`
-with `OPENROUTER_API_KEY`, over the same OpenAI-compatible client most of the other vendors use:
-`roboglot[openrouter]` installs the `openai` package and nothing else. Everything here about
-OpenRouter was read off its own documentation on 2026-10-06, and the code is
-[`openrouter.py`](../../roboglot/agent/providers/openrouter.py).
+and OpenRouter decides which provider serves each call. With `OPENROUTER_API_KEY` set,
+`--llm openrouter` makes one of them the pilot.
 
 **No OpenRouter LLM has answered a real Roboglot request.**
 
@@ -17,6 +13,13 @@ uv pip install "roboglot[openrouter]"                    # not run here
 export OPENROUTER_API_KEY=...                           # not run here: no OpenRouter key on this machine
 roboglot run hello-world --llm openrouter --robot microduck:mock    # not run here against OpenRouter
 ```
+
+* **An id names the vendor:** `anthropic/claude-opus-5.5`.
+* **The address** is `https://openrouter.ai/api/v1`, over the same OpenAI-compatible client most
+  of the other vendors use. `roboglot[openrouter]` installs the `openai` package and nothing else.
+* **Where this page comes from.** Everything here about OpenRouter was read off its own
+  documentation on 2026-10-06. The code is
+  [`openrouter.py`](../../roboglot/agent/providers/openrouter.py).
 
 ## The rows Roboglot carries
 
@@ -37,12 +40,14 @@ LLMs (--llm VENDOR:LLM, ROBOGLOT_LLM)
 openrouter: the rows above are a selection. An id Roboglot does not carry can be named as --llm openrouter:AUTHOR/LLM (or AUTHOR/LLM:free). A few shapes of id are refused on their spelling alone. Any other is checked against OpenRouter's public LLM list when a run starts. That list has to carry the id with tool calling, and one Roboglot takes is priced from it.
 ```
 
-A row is an LLM from a vendor Roboglot already drives on its own API, served by its own maker,
-whose entry in OpenRouter's LLM list on 2026-11-14 named `tools` and `tool_choice` among its
-supported parameters, took `image` input and carried no `expiration_date`. The first row is the
-default, so `--llm openrouter` runs `openai/gpt-6-sol`. Rates are dollars per million tokens,
-OpenRouter's own per-token figures read off its list that day, the base rates rather than the
-higher ones some entries charge past a long prompt:
+The first row is the default, so `--llm openrouter` runs `openai/gpt-6-sol`.
+
+**What gets a row.** An LLM from a vendor Roboglot already drives on its own API, served by its
+own maker. Its entry in OpenRouter's LLM list on 2026-11-14 named `tools` and `tool_choice` among
+its supported parameters, took `image` input and carried no `expiration_date`.
+
+**The rates** are dollars per million tokens, from OpenRouter's per-token figures on its list that
+day. They are the base rates rather than the higher ones some entries charge past a long prompt:
 
 | Id | Asked with | Frames | In / out / cache read / cache write |
 |---|---|---|---|
@@ -54,33 +59,39 @@ higher ones some entries charge past a long prompt:
 | `google/gemini-4-hydrogen` | `tool_choice: "required"` | yes | 1.5 / 7.5 / 0.075 / 0.0833333333333333 |
 | `x-ai/grok-4.7` | `tool_choice: "required"` | yes | 2 / 6 / 0.5 / none listed |
 
-The three Claude rows are asked rather than told because they refuse a forced call. OpenRouter's
-migration guide for Claude 5.5 says a forced `tool_choice` on Opus 5.5 or Sonnet 5.5 gets "the
-provider's 400", Anthropic's own sentence, and Anthropic lists Fable 5.2 beside them as refusing
-forced tool use. A turn answered in prose is the loop's to handle: it asks once more, then ends
-the run.
+**The three Claude rows** are asked rather than told because they refuse a forced call.
+OpenRouter's migration guide for Claude 5.5 says a forced `tool_choice` on Opus 5.5 or Sonnet 5.5
+gets "the provider's 400", Anthropic's own sentence. Anthropic lists Fable 5.2 beside them. A turn
+answered in prose is the loop's to handle: it asks once more, then ends the run.
 
 ## Ids Roboglot does not carry
 
-An id Roboglot does not carry is checked in two steps, and taken only when it passes both.
+You can name any other id too. It is checked in two steps, and taken only when it passes both.
 
 1. **Its spelling, offline and before a key is read.** An OpenRouter id is `AUTHOR/LLM`, with
-   `:free` the only suffix Roboglot takes, and a few shapes are refused on their spelling whatever
-   the list says, several of them ids OpenRouter does list, for the reasons below.
+   `:free` the only suffix Roboglot takes. A few shapes are refused whatever the list says,
+   several of them ids OpenRouter does list ([the shapes](#refused-before-a-key-is-read)).
 2. **OpenRouter's public LLM list, before the first paid call.** Roboglot reads
    `GET https://openrouter.ai/api/v1/models` once per process, with no key and with its own
-   `User-Agent`, and refuses the run if the list does not carry the id (naming the nearest ids it
-   does carry, when any come close), carries it without tool calling, or says it expired on or
-   before today. A list that cannot be read within ten seconds, or one that is not in OpenRouter's
-   shape, stops the run too, and says so, rather than reading as "no such LLM". `--base-url`
-   moves the list along with the requests.
+   `User-Agent`. `--base-url` moves the list along with the requests.
 
-An id taken that way is asked with `tool_choice: "auto"`, or sent no `tool_choice` at all where
-its entry names none, which is the bargain Roboglot strikes with local LLMs: nobody here has seen
-how each provider behind OpenRouter words a refusal of a forced call. It gets the camera frame
-when its entry names `image` among its input modalities, and the detections as text when it does
-not. It is priced at its entry's base rates, recorded with `source: openrouter` and the day of the
-run, for any turn OpenRouter does not bill (below).
+The run is refused when that list:
+
+* does not carry the id, naming the nearest ids it does carry, when any come close,
+* carries it without tool calling,
+* says it expired on or before today,
+* cannot be read within ten seconds, or is not in OpenRouter's shape. The run says so, rather than
+  reading it as "no such LLM".
+
+**How an id taken that way is used:**
+
+* **The call.** It is asked with `tool_choice: "auto"`, or sent no `tool_choice` where its entry
+  names none, as local LLMs are. Nobody here has seen how each provider behind OpenRouter words a
+  refusal of a forced call.
+* **The camera.** It gets the frame when its entry names `image` among its input modalities, and
+  the detections as text when it does not.
+* **The price** is its entry's base rates, recorded with `source: openrouter` and the day of the
+  run, for any turn OpenRouter [does not bill](#what-a-turn-costs).
 
 ```
 $ roboglot run hello-world --llm openrouter:qwen/qwen3.8-flsh --robot microduck:mock
@@ -103,8 +114,6 @@ llamacpp, lmstudio.
 ```
 
 ### Refused before a key is read
-
-Each of these is refused on its spelling alone, with the reason below:
 
 | Shape | Why |
 |---|---|
@@ -130,108 +139,126 @@ anthropic/claude-opus-5.5, anthropic/claude-fable-5.2, google/gemini-4-hydrogen,
 ### Free LLMs
 
 An id ending `:free` is its own entry on OpenRouter's list, with its own providers and its own
-limits, so it is checked like any other id Roboglot does not carry and has no row of its own.
-OpenRouter's limits page, read 2026-10-06, allows 20 requests a minute on them, and 50 a day until
-10 credits have been bought, 1,000 a day after. A run that goes past either is refused by
-OpenRouter with an HTTP 429. Roboglot waits and asks the same turn again, up to four times, after
-waits that grow from 5 seconds to a minute, so a minute's limit can be waited out inside the task's
-`max_minutes` and a day's still ends the run
+limits. It is checked like any other id Roboglot does not carry, and has no row of its own.
+
+**The limits.** OpenRouter's limits page, read 2026-10-06, allows 20 requests a minute on them,
+and 50 a day until 10 credits have been bought, 1,000 a day after.
+
+**Past a limit,** OpenRouter refuses with an HTTP 429. Roboglot waits and asks the same turn
+again, up to four times, after waits that grow from 5 seconds to a minute. So a minute's limit can
+be waited out inside the task's `max_minutes`, and a day's still ends the run
 ([concepts/safety.md](../concepts/safety.md#when-the-llms-api-fails)). An error OpenRouter sends
-inside a `200` is not asked again (below). Which providers serve a free LLM, and what they do
-with a prompt, is up to them and to your OpenRouter privacy settings (below), which can leave a
-free LLM with no provider you allow.
+inside a `200` is not asked again.
+
+**Which providers serve a free LLM,** and what they do with a prompt, is up to them and to your
+OpenRouter [privacy settings](#where-your-prompt-goes), which can leave it with no provider you
+allow.
 
 ## Where your prompt goes
 
-To OpenRouter, and on to whichever provider it picks for that LLM, under both their terms: the
-system prompt, the conversation and the camera frame wherever the LLM takes one. OpenRouter's
-FAQ, read 2026-10-06: "Prompt and completion are not logged by default. We do zero logging of your
-prompts/completions, even if an error occurs, unless you opt-in to logging them." And: "Providers
-that do log, or where we have been unable to confirm their policy, will not be routed to unless
-the model training toggle is switched on in the privacy settings tab." `--extra-body` narrows the
-providers for one run, with `{"provider": {"data_collection": "deny"}}` or
-`{"provider": {"zdr": true}}` for zero data retention.
+The system prompt, the conversation and, wherever the LLM takes one, the camera frame go to
+OpenRouter, and on to whichever provider it picks for that LLM, under both their terms.
 
-Every request, the LLM list's included, also carries two headers naming Roboglot:
-`HTTP-Referer: https://github.com/rokbenko/roboglot` and `X-OpenRouter-Title: roboglot`. OpenRouter
-credits an app on its public rankings by them. They say nothing about you, your robot or your
-key, and nothing else is added to what a request would carry without them.
+**What OpenRouter says it keeps.** Its FAQ, read 2026-10-06: "Prompt and completion are not logged
+by default. We do zero logging of your prompts/completions, even if an error occurs, unless you
+opt-in to logging them." And: "Providers that do log, or where we have been unable to confirm
+their policy, will not be routed to unless the model training toggle is switched on in the privacy
+settings tab."
 
-Nothing the `openai` package reads out of the environment for itself goes with a request either.
-A line of `OPENAI_CUSTOM_HEADERS`, which may be a gateway's credential, and `OPENAI_ORG_ID` and
-`OPENAI_PROJECT_ID`, which are OpenAI's identifiers for an account, go to OpenAI's own API and to
-the address `OPENAI_BASE_URL` gives `--llm openai`, and `--llm openrouter` sends OpenRouter none of
-them. No authorization goes with a turn but your OpenRouter key, `--api-key` or
-`OPENROUTER_API_KEY`, even where `OPENAI_CUSTOM_HEADERS` carries an `Authorization` line of its
-own ([SECURITY.md](../../SECURITY.md)).
+**Narrowing the providers for one run.** `--extra-body` takes
+`{"provider": {"data_collection": "deny"}}`, or `{"provider": {"zdr": true}}` for zero data
+retention.
+
+**Two headers name Roboglot** on every request, the LLM list's included:
+`HTTP-Referer: https://github.com/rokbenko/roboglot` and `X-OpenRouter-Title: roboglot`.
+OpenRouter credits an app on its public rankings by them. They say nothing about you, your robot
+or your key, and nothing else is added.
+
+**What does not go.** Nothing the `openai` package reads out of the environment for itself. That
+is a line of `OPENAI_CUSTOM_HEADERS`, which may be a gateway's credential, and `OPENAI_ORG_ID` and
+`OPENAI_PROJECT_ID`, OpenAI's identifiers for an account. They go to OpenAI's own API and to the
+address `OPENAI_BASE_URL` gives `--llm openai`. No authorization goes with a turn but your
+OpenRouter key, `--api-key` or `OPENROUTER_API_KEY`, even where `OPENAI_CUSTOM_HEADERS` carries an
+`Authorization` line of its own ([SECURITY.md](../../SECURITY.md)).
+
 A turn OpenRouter answers with a redirect fails, because the client follows none.
 
 ## Routing preferences
 
-Every request carries `{"provider": {"require_parameters": true}}`. OpenRouter's provider routing
-page: providers "that don't support all the LLM parameters specified in your request can still
-receive the request, but will ignore unknown parameters. When you set `require_parameters` to
-`true`, the request won't even be routed to that provider." So a `tool_choice` Roboglot sends is a
-`tool_choice` the serving provider honours. `parallel_tool_calls` is never sent: 13 of the 465
-LLMs on the list when it was first read on 2026-10-06 named it, and with `require_parameters` a request carrying it
-would have reached almost none of them. The loop takes the first call when an LLM sends several.
+Every request carries `{"provider": {"require_parameters": true}}`, so a `tool_choice` Roboglot
+sends is one the serving provider honours. OpenRouter's provider routing page: providers "that
+don't support all the LLM parameters specified in your request can still receive the request, but
+will ignore unknown parameters. When you set `require_parameters` to `true`, the request won't
+even be routed to that provider."
 
-Anything else goes through `--extra-body`, and a `provider` object there is merged beside
-`require_parameters` rather than replacing it, so `--extra-body '{"provider": {"sort": "price"}}'`
-sorts the providers by price and still insists on the parameters.
-`{"provider": {"require_parameters": false}}` turns the insisting off. Reasoning settings go the
-same way (`--extra-body '{"reasoning": {"effort": "low"}}'`): `ROBOGLOT_OPENAI_REASONING_EFFORT` is
-OpenAI's and is not read here, because with `require_parameters` a parameter nobody asked for
-can leave an LLM with no provider at all. One key is refused: `models`, OpenRouter's fallback
-list, would let it answer with an LLM `run_start` does not name, priced as that LLM.
+`parallel_tool_calls` is never sent. 13 of the 465 LLMs on the list when it was first read on
+2026-10-06 named it, so with `require_parameters` a request carrying it would have reached almost
+none of them. The loop takes the first call when an LLM sends several.
+
+Anything else goes through `--extra-body`:
+
+* **A `provider` object** is merged beside `require_parameters` rather than replacing it.
+  `--extra-body '{"provider": {"sort": "price"}}'` sorts the providers by price and still insists
+  on the parameters, and `{"provider": {"require_parameters": false}}` turns the insisting off.
+* **Reasoning settings** go the same way: `--extra-body '{"reasoning": {"effort": "low"}}'`.
+  `ROBOGLOT_OPENAI_REASONING_EFFORT` is OpenAI's and is not read here, because with
+  `require_parameters` a parameter nobody asked for can leave an LLM with no provider at all.
+* **`models` is refused.** It is OpenRouter's fallback list, and would let it answer with an LLM
+  `run_start` does not name, priced as that LLM.
 
 ## What a turn costs
 
-What OpenRouter says it billed. Its usage accounting page, read 2026-10-06: "Full usage details
-are now always included automatically in every response", including `usage.cost`, and its FAQ
-says "the base currency is US dollars". That figure already knows which provider served the call,
-at which tier and with what cache, so Roboglot records it as the turn's `cost_usd` and marks that
-`llm` record `billed: true`, and `summary.json` counts such calls in `billed_calls`.
+A turn costs what OpenRouter says it billed. Its usage accounting page, read 2026-10-06: "Full
+usage details are now always included automatically in every response", including `usage.cost`,
+and its FAQ says "the base currency is US dollars". That figure already knows which provider
+served the call, at which tier and with what cache. Roboglot records it as the turn's `cost_usd`
+and marks that `llm` record `billed: true`, and `summary.json` counts such calls in
+`billed_calls`.
 
-On a bring-your-own-key call `usage.cost` is only OpenRouter's fee, and the provider bills your
-own key for the rest, which OpenRouter reports as `cost_details.upstream_inference_cost`, so the
-two are added. A BYOK call that reports no upstream figure is not billed at the fee alone, which
-would understate it by the whole of the LLM's charge: it is costed at the rate instead, as is
-any call that comes back with no `cost`. That rate is the row's, or for an id Roboglot does not
-carry, the one the list gave it. `--price` and `ROBOGLOT_PRICE` beat the bill as they beat the
-catalogue. A call that ends in an error is costed the same way when OpenRouter reports what it
-billed or used. A call that came back with neither a bill nor a rate makes the run's total
-unknown from then on, `cost_usd_total: null` on each later `llm` record and a null `cost_usd` in
-`summary.json`, rather than a total that leaves it out. The fee OpenRouter charges when you buy
-credits, 5.5% with a $0.80 minimum by card and 5% in crypto by its FAQ, is outside every run.
+* **On a bring-your-own-key (BYOK) call** `usage.cost` is only OpenRouter's fee, and the provider
+  bills your own key for the rest. OpenRouter reports that as
+  `cost_details.upstream_inference_cost`, so the two are added. With no upstream figure, the call
+  is costed at the rate instead, since the fee alone would leave out the whole of the LLM's
+  charge.
+* **A call that comes back with no `cost`** is costed at the rate too. That is the row's, or for
+  an id Roboglot does not carry, the one the list gave it.
+* **`--price` and `ROBOGLOT_PRICE`** beat the bill as they beat the catalogue.
+* **A call that ends in an error** is costed the same way when OpenRouter reports what it billed
+  or used.
+* **A call with neither a bill nor a rate** makes the run's total unknown from then on, rather
+  than a total that leaves it out: `cost_usd_total: null` on each later `llm` record, and a null
+  `cost_usd` in `summary.json`.
+
+The fee OpenRouter charges when you buy credits is outside every run. By its FAQ it is 5.5% with a
+$0.80 minimum by card and 5% in crypto.
 
 ## What to know before you point a robot at it
 
-- **Chat Completions only.** OpenRouter has a Responses API too, but everything above is
-  chat-shaped. `ROBOGLOT_OPENAI_API` is not read, and if OpenRouter relays OpenAI's refusal of
-  function tools on Chat Completions for an LLM, the run ends and says to pick another LLM
-  rather than moving.
+- **Chat Completions only.** OpenRouter has a Responses API too, and Roboglot does not use it.
+  `ROBOGLOT_OPENAI_API` is not read. If OpenRouter relays OpenAI's refusal of function tools on
+  Chat Completions for an LLM, the run ends and says to pick another LLM rather than moving.
 - **Reasoning goes back as it came.** An LLM's `reasoning_details`, which carry Claude's signed
   thinking and Gemini's thought signatures, go back unmodified on the assistant turn that made the
-  call, which is what OpenRouter asks for. Its Opus 5.5 guide says requests through it "are not
-  subject to" Anthropic's thinking-binding enforcement, so the Claude rows have their old camera
-  frames trimmed on every call, where `--llm anthropic` trims Opus 5.5 in steps of eight.
-- **An error is an error.** OpenRouter can answer `200` with an `error` and no choices, and its
-  errors page says to "Check the body for an `error` field even on a `200`". Roboglot ends the turn
-  with OpenRouter's code and message, the provider it came from and the start of what that
-  provider said, rather than reading it as an LLM that declined to call a tool.
+  call, as OpenRouter asks.
+- **Old camera frames.** OpenRouter's Opus 5.5 guide says requests through it "are not subject to"
+  Anthropic's thinking-binding enforcement. So the Claude rows have them trimmed on every call,
+  where `--llm anthropic` trims Opus 5.5 in steps of eight.
+- **An error inside a `200` ends the turn.** OpenRouter can answer that with an `error` and no
+  choices, and its errors page says to "Check the body for an `error` field even on a `200`".
+  Roboglot gives its code and message, the provider it came from and the start of what that
+  provider said. It does not read it as an LLM that declined to call a tool.
 - **The LLM in the record is the one asked for.** Which provider served each turn is not
   recorded.
 
 ## Not the decision LLMs OpenRouter also serves
 
 OpenRouter also serves decision LLMs such as Jev, which answer typed questions about a state
-rather than pilot anything. Those are the other side of Roboglot entirely, `--decision-llm`
-([decision-llms/README.md](decision-llms/README.md)), and reaching one of them through OpenRouter
-from there has never been tried here. Why neither of OpenRouter's two decision endpoints is a row
-of its own is in [What is not covered](decision-llms/README.md#what-is-not-covered-and-why).
-`--llm openrouter` is OpenRouter's chat LLMs as the pilot, and nothing on this page touches the
-stepper.
+rather than pilot anything. `--llm openrouter` is its chat LLMs as the pilot, and nothing on this
+page touches the stepper. That is `--decision-llm`
+([decision-llms/README.md](decision-llms/README.md)), and reaching a decision LLM through
+OpenRouter from there has never been tried here. [What is not
+covered](decision-llms/README.md#what-is-not-covered-and-why) says why neither of OpenRouter's two
+decision endpoints is a row.
 
 ## VERIFIED (read from OpenRouter's documentation on 2026-10-06, and measured the same day; the LLM list and the Claude guide read again on 2026-11-14)
 

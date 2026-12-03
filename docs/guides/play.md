@@ -1,20 +1,28 @@
 # Playing a part
 
-A task can give the pilot a part to play: an animal, a person, a character, a feeling or a
-thing. The pilot acts it out with the body it has. On an arm, a cat's swipe can become a flick
-of the wrist, a T-rex's little arms a tucked elbow and a snapping gripper, and sleep a slow fold
-that stops short of the table. Play is opt-in, per task file or per run, and with it off Roboglot
-adds not a word to the prompt.
+A task can give the pilot a part to play: an animal, a person, a character, a feeling or a thing.
+The pilot acts it out with the body it has. On an arm, a cat's swipe can become a flick of the
+wrist, a T-rex's little arms a tucked elbow and a snapping gripper, and sleep a slow fold that
+stops short of the table. Play is opt-in, per task file or per run, and with it off Roboglot adds
+not a word to the prompt.
 
-It exists because the pilot's prompt says what the body is, "You are the brain of a six-joint
-desktop robot arm ... bolted to a table", and lists what it cannot do "whatever the task says".
-Before anything moves, the pilot also has to say whether this body can do the task at all. In
-runs of the example task files on the arm, about half were reported to end with the pilot saying
-it is a robot and cannot be a duck, a person or an animal, and nothing in the prompt said that
-acting the part out with the body was the task. The decision and its history are in
-[ADR-0055](../adr/0055-a-pilot-can-play-a-part.md).
+> [!WARNING]
+> Nothing keeps a played arm away from a person. The section asks the pilot to keep every move
+> small and slow while anyone is within reach, or while no camera picture shows the arm and where
+> a person near it would stand. That is a request in the prompt, not a limit. No gate sees a
+> person, and one the pilot does not notice in a picture that shows the space around the arm gets
+> no such care.
+>
+> Seat people beyond the arm's reach while it plays a part. Where a task puts a person at the arm,
+> as a few example files do, keep hands out of its reach while it moves.
 
 ## Turning it on
+
+For one run, add `--play`. It works on `roboglot run` with any task file, a `--goal` included:
+
+```bash
+roboglot run --goal "You are a T-rex. Show me." --robot lerobot:mock --llm fake --play --no-memory
+```
 
 In a task file, `play: true` at `glot: 4` ([reference/glot-spec.md](../reference/glot-spec.md#play-v4)):
 
@@ -33,26 +41,31 @@ play: true
 You are a T-rex. Show me.
 ```
 
-On the command line, `--play` turns it on for one run of any task file, a `--goal` included, and
-`--no-play` turns a file's `play: true` off for one run. Both work on `roboglot run`, and the flag
-wins over the file. No environment variable and no field in `robots.json` sets it, so a robot
-never starts playing every task it is given.
+* **The flag wins over the file,** and `--no-play` turns a file's `play: true` off for one run.
+* **Nothing else sets it,** no environment variable and no field in `robots.json`, so a robot
+  never starts playing every task it is given.
+* **Each member of a pilot team** plays, whether the task file or `--play` asked.
+* **`--controller vla`** is refused with `--play`, and with a file that plays, in one line that
+  says why, since its policy reads no prompt. With `--no-play` the policy flies the file's
+  `policy.instructions` as it would any file's.
 
-```bash
-roboglot run --goal "You are a T-rex. Show me." --robot lerobot:mock --llm fake --play --no-memory
-```
+### Why it exists
 
-Each member of a pilot team plays, whether the task file or `--play` asked. `--controller vla` is
-refused with `--play`, and with a file that plays, in one line that says why, since its policy
-reads no prompt. `--no-play` turns that file's part off, and the policy then flies its
-`policy.instructions` as it would any file's.
+The pilot's prompt says what the body is, "You are the brain of a six-joint desktop robot arm ...
+bolted to a table", and lists what it cannot do "whatever the task says". Before anything moves,
+the pilot also has to say whether this body can do the task at all.
+
+In runs of the example task files on the arm, about half were reported to end with the pilot
+saying it is a robot and cannot be a duck, a person or an animal. Nothing in the prompt said that
+acting the part out with the body was the task. The decision and its history are in
+[ADR-0055](../adr/0055-a-pilot-can-play-a-part.md).
 
 ## What the pilot reads
 
-One section, `## Playing a part`, directly before the task file, after everything else the
-prompt says about the body. As the SO-101 reads it on `lerobot:mock`, an arm that cannot take
-itself anywhere, sets its poses with `move_joints` and has no verb that speaks, in a run that
-keeps no notes:
+The pilot reads one more section, `## Playing a part`, directly before the task file, after
+everything else the prompt says about the body. This is the SO-101's on `lerobot:mock`, in a run
+that keeps no notes. That arm cannot take itself anywhere, sets its poses with `move_joints` and
+has no verb that speaks:
 
 ```text
 ## Playing a part
@@ -69,11 +82,10 @@ Four facts about the run choose its variants, and no word of the task does:
 
 - **A body that takes itself somewhere**, such as a Microduck, does not read the sentence about
   travelling, since it can go where the part goes.
-- **A run whose verbs include `move_joints`**, an arm on its table or on a wheeled base, reads
-  that every pose made with it, a bow, a slump or a fold among them, stops short of the surface
-  the body stands on and of anything else there, unless the task asks it to touch that for real,
-  and comes near either only in small, slow steps. A body without it, a duck or a humanoid whose
-  floor motions are verbs of their own, does not.
+- **A run whose verbs include `move_joints`**, an arm on its table or on a wheeled base, reads the
+  sentence about every pose made with it: short of the surface and of anything else unless the
+  task asks for that touch, and near either only in small, slow steps. A body without it, a duck
+  or a humanoid whose floor motions are verbs of their own, does not.
 - **A run whose verbs include `say`**, or a duck's `quack` where they do not, reads that the verb
   gives the part's lines this body's own sound, and to act them as well. On a Microduck that
   sound is one of its tones and on an Open Duck a mood sound, so a line is never spoken as words.
@@ -82,24 +94,20 @@ Four facts about the run choose its variants, and no word of the task does:
 
 ## What does not change
 
-The tools, the observations, the datasheet and its "cannot" lines, and every gate: the allowlist,
-the budgets, the confirm gates, the verdict gate with its check against the body's own datasheet,
-the clamps, the joint travel, the heat gate and `stop`. A part unlocks nothing. What it changes is
-what the pilot chooses to do with the same verbs and limits, so a played run moves where a plain
-one might have stopped, and its rules about people, mimes and the record are prose that no gate
-reads ([concepts/safety.md](../concepts/safety.md#what-roboglot-does-not-protect-against)).
+A part unlocks nothing. These stay as they are:
 
-> [!WARNING]
-> Nothing keeps a played arm away from a person. The section asks the pilot to keep every move
-> small and slow while anyone is within reach, or while no camera picture shows the arm and where
-> a person near it would stand, and that is a request in the prompt, not a limit: no gate sees a
-> person, and one the pilot does not notice in a picture that shows the space around the arm gets
-> no such care. Seat people beyond the arm's reach while it plays a part, and where a task puts a
-> person at the arm, as a few example files do, keep hands out of its reach while it moves.
+* the tools, the observations, the datasheet and its "cannot" lines,
+* every gate: the allowlist, the budgets, the confirm gates, the verdict gate with its check
+  against the body's own datasheet, the clamps, the joint travel, the heat gate and `stop`.
 
-No gate holds that a played task whose real result the body cannot make still ends infeasible,
-a pack mule asked to carry a laundry basket on a Microduck. An opt-in live test asks it of a
-real LLM (`ROBOGLOT_LIVE_LLM=1`), and that test has not run yet.
+What a part changes is what the pilot chooses to do with the same verbs and limits, so a played
+run moves where a plain one might have stopped. Its rules about people, mimes and the record are
+prose that no gate reads
+([concepts/safety.md](../concepts/safety.md#what-roboglot-does-not-protect-against)).
+
+No gate holds that a played task whose real result the body cannot make still ends infeasible, a
+pack mule asked to carry a laundry basket on a Microduck. An opt-in live test asks it of a real
+LLM (`ROBOGLOT_LIVE_LLM=1`), and that test has not run yet.
 
 ## Seeing it
 
@@ -116,44 +124,46 @@ $ roboglot run --goal "You are a T-rex. Show me." --robot lerobot:mock --llm fak
 ```
 
 The row reads `on, from the task file`, `on, from --play` or `off, from --no-play`, and a run that
-neither plays nor turned a file's play off has none. `roboglot log RUN` opens with the same row,
-each member of a pilot team says `play` in its `run` line, after its robot, and
-`roboglot log RUN --prompt` shows the section. In the record, `run_start.play` holds whether the
-pilot was told it may play and whose word that was, while `run_start.contract.play` stays the
-task file's own: `--play` on a `glot: 1` file plays without rewriting a contract that cannot say
-so.
+neither plays nor turned a file's play off has none.
+
+* **`roboglot log RUN`** opens with the same row, and `roboglot log RUN --prompt` shows the
+  section.
+* **Each member of a pilot team** says `play` in its `run` line, after its robot.
+* **In the record,** `run_start.play` holds whether the pilot was told it may play and whose word
+  that was. `run_start.contract.play` stays the task file's own: `--play` on a `glot: 1` file
+  plays without rewriting a contract that cannot say so.
 
 ## Over MCP
 
-A client's own system prompt frames an MCP pilot, so the section cannot be added to it. Loading
-a played file with `robot_load_glotfile` returns the same paragraphs as a `play` field, worded for
-a chat, and the result's `note` says to read it before the verdict. A file that does not play
-loads exactly as before. There is no `serve-mcp --play`, since it would make every file loaded in
-the session play, and a part typed into the chat gets nothing from Roboglot. A task file adopted at
-startup with `serve-mcp --glotfile` hands over neither its body nor its part.
+A client's own system prompt frames an MCP pilot, so the section cannot be added to it. Loading a
+played file with `robot_load_glotfile` returns the same paragraphs as a `play` field, worded for a
+chat, and the result's `note` says to read it before the verdict. A file that does not play loads
+exactly as before.
+
+* **There is no `serve-mcp --play`,** since it would make every file loaded in the session play.
+* **A part typed into the chat** gets nothing from Roboglot.
+* **A task file adopted at startup** with `serve-mcp --glotfile` hands over neither its body nor
+  its part.
 
 ## What a part cannot do
 
 - **Go past the travel.** Every goal stays inside each joint's calibrated travel. On an arm whose
-  recorded rest pose lies past it, a fold stops at the travel, so a sleeping cat needs the arm
+  recorded rest pose lies past it, a fold stops at the travel. So a sleeping cat needs the arm
   calibrated folded and its rest pose recorded again (sections 05 and 07 of
   [adapters/lerobot/first-run.md](../adapters/lerobot/first-run.md)).
 - **Be kept from striking itself or its table.** Nothing on the real arm keeps one link from
-  striking another, or the gripper from the table it stands on, and a joint blocked partway
-  through a timed move is found only when the move's time is up. The section asks the pilot to
-  stop a touch on its own body well short, a mimed blow, stomp or touch before it reaches
-  anything, and every pose, a bow, a slump or a fold among them, short of the table unless the
-  task asks for that touch, coming near it only in small, slow steps. Watch the first runs of a
-  task that asks for one, such as a pat on its own back or a T-rex's stomp.
+  striking another, or the gripper from the table it stands on. A joint blocked partway through a
+  timed move is found only when the move's time is up. The section asks the pilot to stop a touch
+  on its own body well short, and everything else short too unless the task asks for that touch.
+  Watch the first runs of a task that asks for such a touch, a pat on its own back or a T-rex's
+  stomp.
 - **Speak on the arm.** It has no voice, so the section asks for a part's lines in the declare
   reason, quoted after what the body did.
 - **Tell a person from something blue.** The colour detector reads blue as `person`, and the
-  section asks the pilot to keep every move small and slow while anyone is within reach, or no
-  camera picture shows the arm and the space around it, so a blue thing in view can shrink every
-  pose, while a person the pilot does not notice in a picture that shows that space gets no such
-  care. Frame the arm and the space around it in a camera's view. Keep blue things out of the
-  primary camera's view, or use `--detector yolo` with `roboglot[yolo]`, which reads a person as
-  `person` whatever they wear.
+  section asks for small, slow moves near one, so a blue thing in view can shrink every pose.
+  Frame the arm and the space around it in a camera's view. Keep blue things out of the primary
+  camera's view, or use `--detector yolo` with `roboglot[yolo]`, which reads a person as `person`
+  whatever they wear.
 - **Reach the stepper.** A decision LLM never reads the section. With `--decision-mode on` it may
   take a discrete turn such as `report_state` or `gripper`, and every pose stays the pilot's
   ([guides/decision-llms/README.md](decision-llms/README.md)).
