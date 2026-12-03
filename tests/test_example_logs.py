@@ -1499,7 +1499,11 @@ def test_the_how_to_names_everything_a_log_asks_for() -> None:
         assert flag in section
 
 
-def test_no_published_package_carries_a_logs_pictures() -> None:
+def test_no_published_package_carries_a_log_or_its_pictures() -> None:
+    """A log is read on GitHub. The sdist left its pictures out one suffix at a time and carried
+    the rest of it, and now names what it takes, with nothing under `docs/` in the list.
+    tests/test_pypi_readme.py asks hatchling which files that comes to."""
     pyproject = tomllib.loads((REPO / "pyproject.toml").read_text(encoding="utf-8"))
     sdist = pyproject["tool"]["hatch"]["build"]["targets"]["sdist"]
-    assert {"docs/examples/**/*.gif", "docs/examples/**/*.jpg"} <= set(sdist["exclude"])
+    assert sdist["include"], "with no list of its own an sdist takes every tracked file"
+    assert not [path for path in sdist["include"] if path.strip("/").startswith("docs")]

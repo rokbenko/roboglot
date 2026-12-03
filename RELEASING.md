@@ -335,12 +335,21 @@ v=0.16.1 last=0.16.0 out="$(mktemp -d)"
     mkdir "$out/src"
     git archive "v$v" | tar -x -C "$out/src"
     (cd "$out/src" && uv build --all-packages --out-dir "$out/dist")
-    ls "$out/dist" | wc -l
+    uv run --no-sync python "$out/src/scripts/check_dist.py" "$out/dist"
     ```
 
-    That is twenty-two, eleven wheels and eleven sdists. The core's wheel takes `roboglot/` whole,
-    and its sdist takes `roboglot/`, `tasks/`, `docs/`, `tests/` and `bridge/` whole, so a file the
-    checkout has and no commit does would ship. The archive holds exactly what the tag names.
+    The last line it prints says 22 files and nothing wrong. The script opens all of them, eleven
+    wheels and eleven sdists, and holds each to the tree it was run from, here the archive of the
+    tag: the names and the version, the licence with LICENSE and NOTICE inside, the windows
+    between the eleven, the classifiers and the addresses, `py.typed`, no test and no example's
+    log, every link from the core's PyPI page into this repository at this version's tag, and a
+    size within its bound. It prints a line for each thing wrong and exits 1, and then none of the
+    files is published. CI's `packaging` job ran the same script on this commit in step 8, so a
+    line here is first of all about the archive or the machine that built it.
+
+    The core's wheel takes `roboglot/` and `tasks/` whole, and its sdist takes those and `bridge/`,
+    so a file the checkout has and no commit does would ship. The archive holds exactly what the
+    tag names.
 11. **The GitHub Release**, with all twenty-two attached:
 
     ```bash

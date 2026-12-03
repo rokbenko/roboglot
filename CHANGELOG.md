@@ -77,6 +77,19 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   task under `glot` and `member_end` names the member under `robot`, where both said `duck`. No
   reader keeps the old key, so `roboglot log` given a team's record from an earlier release shows
   each member's end without the member's name, as `success after 0 steps`.
+- **What pip downloads is licensed, typed, small and described the same way for all eleven
+  packages.** Each of the ten adapters' wheels and sdists carries LICENSE and NOTICE, which only
+  the core's did, and the core and every adapter ship `py.typed`, so a type checker reads their
+  annotations once they are installed. All eleven have the same classifiers and the same five
+  links on PyPI, with a documentation page of its own for each, and the licence is said once, as
+  the expression `Apache-2.0`, with no `License ::` classifier beside it. The core's sdist is 1.5
+  MB, where 0.34.0's was 5.3 MB: it holds what a wheel is built from, and `bridge/`, and no longer
+  `tests/`, `docs/` or CHANGELOG.md, so whoever packages Roboglot and runs its tests or ships its
+  docs takes those from the repository's tag. Building from an sdist needs hatchling 1.27 or
+  later, the first whose metadata carries the licence. The links and the images on the core's PyPI
+  page go to the tag of that version, where they went to `main` and broke as files moved there.
+  Before anything is published, `scripts/check_dist.py` opens all 22 files and names each thing
+  wrong with them, and CI runs it on every build.
 - **A bare `uv sync` is a contributor's whole setup, and `roboglot[dev]` is no longer an extra.**
   The test, lint and type tools, all ten adapters from the workspace, `pyzmq` and the headless
   OpenCV a contributor works with were the `dev` extra, published with the wheel, so a `uv sync`

@@ -9,15 +9,25 @@ and the only symptom is dead links on a page nobody on the team opens. So this t
 the property directly, without building anything. It checks both ways this README writes a
 link, because the first cut of the hook handled only Markdown and left four raw `<a href>`
 links 404ing while a narrower version of this test passed.
+
+A link that resolves on the day can still rot: a published page never changes, and one that
+points at `main` loses each link whose file is moved or removed there. So every link into this
+repository goes to the tag of the version being built, and the images with them.
 """
 
 from __future__ import annotations
 
 import re
 import tomllib
+from pathlib import Path
 
-from hatch_build import BLOB, ReadmeHook, absolutise, pypi_readme, relative_links
+import roboglot
+from hatch_build import absolutise, blob, pypi_readme, relative_links
 from tests.conftest import REPO
+
+VERSION = roboglot.__version__
+BLOB = f"https://github.com/rokbenko/roboglot/blob/v{VERSION}/"
+"""Where a relative link has to go, spelled here rather than taken from the hook."""
 
 
 def test_the_readme_itself_keeps_its_relative_links() -> None:
@@ -27,14 +37,36 @@ def test_the_readme_itself_keeps_its_relative_links() -> None:
 
 
 def test_the_built_long_description_has_no_relative_links() -> None:
-    left = relative_links(pypi_readme(REPO))
+    left = relative_links(pypi_readme(REPO, VERSION))
     assert not left, f"these would 404 on the PyPI project page: {left}"
+
+
+def test_every_link_and_image_of_this_repository_is_at_the_tag_of_the_version_built() -> None:
+    """They went to `main`, and the pages of older releases lost them one by one: seventeen of the
+    files 0.34.0's page linked to were gone from `main` within a week. The README names `main`
+    itself for its images, which GitHub serves from another host, so both hosts are read here,
+    and so is a version no tag has been pushed for, since a build comes before its tag."""
+    readme = (REPO / "README.md").read_text(encoding="utf-8")
+    ours = re.compile(
+        r"https://(?:github\.com/rokbenko/roboglot/(?:blob|raw|tree)"
+        r"|raw\.githubusercontent\.com/rokbenko/roboglot)/([^/]+)/"
+    )
+    assert set(ours.findall(readme)) == {"main"}, "the README names its images on main"
+    for version in (VERSION, "987.65.4"):
+        built = pypi_readme(REPO, version)
+        assert set(ours.findall(built)) == {f"v{version}"}
+        images = re.findall(r'(?:src|srcset)="(https://raw\.githubusercontent\.com/[^"]+)"', built)
+        assert images, "the README shows no image of its own"
+        for image in images:
+            base = f"https://raw.githubusercontent.com/rokbenko/roboglot/v{version}/"
+            assert image.startswith(base), image
+            assert (REPO / image.removeprefix(base)).is_file(), image
 
 
 def test_the_built_long_description_keeps_the_layer_picture() -> None:
     """PyPI's renderer drops `<picture>` and keeps the `<img>` inside it, so the built description
     has to name the light file by an address PyPI can reach, inside the Architecture section."""
-    built = pypi_readme(REPO)
+    built = pypi_readme(REPO, VERSION)
     section = built[built.index("## Architecture") :]
     assert re.search(r'<img src="https://[^"]+/docs/assets/architecture-light\.svg"', section), (
         "the layer picture is not in what PyPI renders"
@@ -47,41 +79,46 @@ def test_both_link_syntaxes_are_covered() -> None:
     md = re.compile(r"\]\((?!https?://|#|mailto:)([^)]+)\)").findall(readme)
     html = re.compile(r'<a\s[^>]*href="(?!https?://|#|mailto:)([^"]+)"', re.I).findall(readme)
     assert md and html, "expected both link styles in the README"
-    built = pypi_readme(REPO)
+    built = pypi_readme(REPO, VERSION)
     for target in set(md) | set(html):
         assert f"{BLOB}{target}" in built, f"{target} was not rewritten"
 
 
 def test_only_the_link_targets_change() -> None:
     readme = (REPO / "README.md").read_text(encoding="utf-8")
-    built = pypi_readme(REPO)
+    built = pypi_readme(REPO, VERSION)
     n = len(relative_links(readme))
     assert n > 0
-    assert len(built) == len(readme) + n * len(BLOB), (
-        "the rewrite inserted or dropped something besides the URL prefixes"
-    )
-    # images are already absolute, and PyPI renders the whole file on one page, so
-    # in-page anchors must survive untouched
-    assert built.count("raw.githubusercontent.com") == readme.count("raw.githubusercontent.com")
+    # the prefix off every link and the images back on main, and what was built is the README
+    raw = "https://raw.githubusercontent.com/rokbenko/roboglot/"
+    undone = built.replace(BLOB, "").replace(f"{raw}v{VERSION}/", f"{raw}main/")
+    assert undone == readme, "the rewrite inserted or dropped something besides the addresses"
+    assert built.count(BLOB) == n
+    # PyPI renders the whole file on one page, so in-page anchors must survive untouched
     for anchor in re.findall(r"\]\((#[^)]+)\)", readme):
         assert f"]({anchor})" in built, f"in-page anchor {anchor} was rewritten"
 
 
 def test_absolutise_leaves_alone_what_pypi_can_already_resolve() -> None:
     keep = '[a](https://x.dev) [c](#anchor) [d](mailto:x@y.z) <a href="https://x.dev">e</a>'
-    assert absolutise(keep) == keep
+    assert absolutise(keep, base=blob(VERSION)) == keep
     assert absolutise("[e](docs/faq.md)", base="B/") == "[e](B/docs/faq.md)"
     assert absolutise('<a href="LICENSE">L</a>', base="B/") == '<a href="B/LICENSE">L</a>'
 
 
 def test_the_hook_hatchling_actually_calls_produces_that_description() -> None:
-    """The helpers above could be right while the hook wires them up wrongly."""
-    metadata: dict[str, object] = {}
-    ReadmeHook(str(REPO), {}).update(metadata)
-    readme = metadata["readme"]
-    assert isinstance(readme, dict)
-    assert readme["content-type"] == "text/markdown"
-    assert not relative_links(str(readme["text"]))
+    """The helpers above could be right while the hook wires them up wrongly, so this is
+    hatchling's own reading of the project, which hands the hook the version it took from
+    `roboglot/__init__.py`."""
+    from hatchling.metadata.core import ProjectMetadata
+    from hatchling.plugin.manager import PluginManager
+
+    metadata = ProjectMetadata(str(REPO), PluginManager())
+    core = metadata.core
+    assert metadata.version == VERSION
+    assert core.readme_content_type == "text/markdown"
+    assert core.readme == pypi_readme(REPO, VERSION)
+    assert not relative_links(core.readme)
 
 
 def test_pyproject_declares_the_hook_and_ships_it() -> None:
@@ -94,29 +131,59 @@ def test_pyproject_declares_the_hook_and_ships_it() -> None:
     assert "hatch_build.py" in cfg["tool"]["hatch"]["build"]["targets"]["sdist"]["include"]
 
 
-def test_no_image_under_docs_assets_ships_in_the_sdist() -> None:
-    """The one rule keeping an image out of a published package.
+def test_the_sdist_is_what_a_wheel_is_built_from_and_no_image_under_docs_ships_in_it() -> None:
+    """The one rule keeping an image out of a published package, and the tests and the docs with it.
 
     The README serves every image from raw.githubusercontent, so no artefact needs any of them,
     and one that shipped would carry whatever terms it was made under into the sdist with no word
-    said. Nothing checked this.
+    said. The sdist also carried the whole of `tests/`, which cannot run from it, and the
+    examples' logs: 5.8 MB where the wheel is 1.4. This asks hatchling which files it would take,
+    because a pattern with no slash in front matches at any depth, and `README.md` alone brought
+    every adapter's README along.
     """
-    import fnmatch
+    from hatchling.builders.sdist import SdistBuilder
 
-    cfg = tomllib.loads((REPO / "pyproject.toml").read_text(encoding="utf-8"))
-    patterns = cfg["tool"]["hatch"]["build"]["targets"]["sdist"]["exclude"]
-    images = [
-        p
-        for p in (REPO / "docs" / "assets").iterdir()
-        if p.suffix.lower() in {".gif", ".png", ".svg", ".jpg", ".jpeg", ".webp"}
-    ]
-    assert images, "docs/assets has no images, so this test is not testing anything"
-    for image in images:
-        relative = image.relative_to(REPO).as_posix()
-        assert any(fnmatch.fnmatch(relative, pattern) for pattern in patterns), (
-            f"{relative} would ship in the sdist. The README serves images from "
-            f"raw.githubusercontent, so add its suffix to the sdist exclude in pyproject.toml."
-        )
+    builder = SdistBuilder(str(REPO))
+    files = {file.distribution_path.replace("\\", "/") for file in builder.recurse_included_files()}
+    at_the_root = {path for path in files if "/" not in path}
+    assert at_the_root == {"README.md", "LICENSE", "NOTICE", "hatch_build.py"}
+    assert {path.split("/", 1)[0] for path in files - at_the_root} == {
+        "roboglot",  # the package
+        "tasks",  # the wheel's roboglot/tasks
+        "bridge",  # never in a wheel: a robot or a board copies a file from it
+    }
+
+
+def test_a_wheel_built_from_the_sdist_is_the_one_built_from_the_tree(tmp_path: Path) -> None:
+    """Whoever packages Roboglot from its sdist has to get what PyPI's wheel holds. The tree has
+    everything, so a file the sdist dropped and the build needs is missing only from a wheel
+    built from the sdist, and nobody builds that one by hand. Both are built here by hatchling
+    itself, in this process, so nothing is fetched."""
+    import tarfile
+
+    from hatchling.builders.sdist import SdistBuilder
+    from hatchling.builders.wheel import WheelBuilder
+
+    (sdist,) = SdistBuilder(str(REPO)).build(directory=str(tmp_path / "sdist"))
+    with tarfile.open(sdist) as archive:
+        archive.extractall(tmp_path, filter="data")
+    unpacked = tmp_path / f"roboglot-{VERSION}"
+    wheels = []
+    for root, folder in ((REPO, "from-the-tree"), (unpacked, "from-the-sdist")):
+        builder = WheelBuilder(str(root))
+        (wheel,) = builder.build(directory=str(tmp_path / folder), versions=["standard"])
+        wheels.append(_entries(Path(wheel)))
+    tree, unpacked_tree = wheels
+    assert tree.keys() == unpacked_tree.keys()
+    assert [path for path in tree if tree[path] != unpacked_tree[path]] == []
+    assert "roboglot/tasks/hello-world.glot" in tree and "roboglot/py.typed" in tree
+
+
+def _entries(wheel: Path) -> dict[str, bytes]:
+    import zipfile
+
+    with zipfile.ZipFile(wheel) as archive:
+        return {name: archive.read(name) for name in archive.namelist()}
 
 
 def _hook_cap() -> tuple[int, re.Pattern[str]]:
