@@ -193,6 +193,13 @@ eetq's, mxfp4's and fine-grained fp8's among them, at a revision no `--pin` fixe
 is always loaded through `from_pretrained`, which applies it, and so is SmolVLA's backbone when
 its weights are loaded, so a pinned model whose JSON carries the key anywhere, whatever its
 value, is refused."""
+JSON_LEVELS = 500
+"""How deep a downloaded JSON file may nest its lists and objects, half of Python's default
+recursion limit (1000), which is where Python 3.11's `json` stops, so every supported Python reads
+a file this deep from inside the calls a server makes. Python's own limit was the only bound, and
+it moves: 3.12 follows about three thousand levels, and from 3.14 on it is whatever the thread's
+stack holds, a hundred thousand levels on Linux, so a file one Python refused went on to the build
+on another. A model's config or tokenizer nests a handful."""
 KERNELS_MODULE = "kernels"
 """The package, and the distribution that installs it, through which transformers 5 fetches
 kernels from the Hub and runs them: for an attention a config names by a repository, for a flash
@@ -1004,10 +1011,35 @@ def check_fixed(
 
 
 def _json(path: Path, what: str) -> Any:
+    """A downloaded file's JSON, or a refusal, one nested past `JSON_LEVELS` refused in the same
+    words on every Python: by the parser's own `RecursionError` where it gives up, and by the
+    count where the parser follows it further."""
+    too_deep = f"it nests lists or objects more than {JSON_LEVELS} deep"
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, ValueError, RecursionError) as e:
+        said = json.loads(path.read_text(encoding="utf-8"))
+    except RecursionError:
+        raise PipelineRefused(f"{what} is not JSON Roboglot can read: {too_deep}") from None
+    except (OSError, UnicodeDecodeError, ValueError) as e:
         raise PipelineRefused(f"{what} is not JSON Roboglot can read: {_one_line(e)}") from None
+    if _nests_past(said, JSON_LEVELS):
+        raise PipelineRefused(f"{what} is not JSON Roboglot can read: {too_deep}")
+    return said
+
+
+def _nests_past(said: Any, levels: int) -> bool:
+    """Whether a JSON document holds a list or an object more than `levels` deep, the outermost
+    being the first, counted a level at a time and not by recursing."""
+    level = [said] if isinstance(said, dict | list) else []
+    for _ in range(levels):
+        if not level:
+            return False
+        level = [
+            inner
+            for outer in level
+            for inner in (outer.values() if isinstance(outer, dict) else outer)
+            if isinstance(inner, dict | list)
+        ]
+    return bool(level)
 
 
 def check_pinned(directory: Path, spec: str) -> None:
@@ -1727,7 +1759,7 @@ def load(
     except ImportError as e:
         raise PipelineRefused(
             f"serving {spec} needs torch and LeRobot, which roboglot[lerobot-vla] installs on "
-            f"Python 3.12 ({type(e).__name__}: {e})"
+            f"Python 3.12 or 3.13 ({type(e).__name__}: {e})"
         ) from None
     device = auto_select_torch_device().type
     checkpoint = fetch_checkpoint(spec, fps=fps, pins=pins, device=device, hub=hub or HubFetch())

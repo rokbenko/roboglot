@@ -286,7 +286,8 @@ v=0.16.1 last=0.16.0 out="$(mktemp -d)"
    `GITHUB_ACTIONS` is set. The packaging check, a core wheel installed alone that must refuse
    and say what to install, is CI's `packaging` job, and it runs in the next step. Without
    `--no-sync` and the lines this step adds, these are the lines of CI's test job, which runs
-   them on Python 3.11 and 3.12, on Linux, macOS and Windows, and step 8 waits for all of them.
+   them on Python 3.11, 3.12, 3.13, 3.14 and 3.15 on Linux, and on 3.11 and 3.15 on macOS and
+   Windows, and step 8 waits for all of them.
 8. **Merge, push and wait.**
 
    ```bash

@@ -12,7 +12,7 @@
 
 ## Checklist
 
-- [ ] What CI's test job runs passes locally, in its order, on one Python (CI runs it on Python 3.11 and 3.12, on Linux, macOS and Windows):
+- [ ] What CI's test job runs passes locally, in its order, on one Python (CI runs it on Python 3.11, 3.12, 3.13, 3.14 and 3.15 on Linux, and on 3.11 and 3.15 on macOS and Windows):
 
   ```bash
   uv lock --check

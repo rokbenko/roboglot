@@ -31,10 +31,10 @@ uv run pytest -m serial
 uv run roboglot validate tasks/*.glot
 ```
 
-CI runs them on Python 3.11 and 3.12, on Linux, macOS and Windows, and one Python on your own
-machine is enough before a push. The two pytest lines are the whole suite, about ten minutes on
-every core with no network and no keys, and the second runs the tests that hold a margin on a
-wall clock on their own, after the rest.
+CI runs them on Python 3.11, 3.12, 3.13, 3.14 and 3.15 on Linux, and on 3.11 and 3.15 on macOS and
+Windows, and one Python on your own machine is enough before a push. The two pytest lines are the
+whole suite, about ten minutes on every core with no network and no keys, and the second runs the
+tests that hold a margin on a wall clock on their own, after the rest.
 
 `pre-commit` is not in the `dev` group: it brings `virtualenv`, and the lock cannot take a
 `virtualenv` with its security fixes while LeRobot caps `packaging`. A hook installed by the older
@@ -74,14 +74,14 @@ still edits by hand. A release then builds eleven wheels and eleven sdists with
 [RELEASING.md](RELEASING.md) says when a release is a patch, a minor or a major, and the order
 it is cut in.
 
-`uv run mypy` checks with whatever interpreter your venv has. CI runs it twice,
-under 3.11 and 3.12, and `[tool.mypy]` pins no `python_version` on purpose (pinning 3.11
-made mypy reject numpy's stubs under 3.12), so a clean local run is half of that gate.
-For the other half, `UV_PROJECT_ENVIRONMENT=.venv311 uv sync --python 3.11` keeps a 3.11
-environment beside `.venv`, and `UV_PROJECT_ENVIRONMENT=.venv311 UV_PYTHON=3.11 uv run mypy`
-checks in it. Name 3.11 on every `uv run` there, with `UV_PYTHON` or `--python 3.11`: one that
-does not reads `.python-version` and rebuilds that environment on 3.12. The same two variables
-run any other gate on 3.11.
+`uv run mypy` checks with whatever interpreter your venv has. CI runs it under every Python its
+test job has, and `[tool.mypy]` pins no `python_version` on purpose (pinning 3.11 made mypy reject
+numpy's stubs under 3.12), so a clean local run is one part of that gate. The part that differs most
+is 3.11's: `UV_PROJECT_ENVIRONMENT=.venv311 uv sync --python 3.11` keeps a 3.11 environment beside
+`.venv`, and `UV_PROJECT_ENVIRONMENT=.venv311 UV_PYTHON=3.11 uv run mypy` checks in it. Name 3.11 on
+every `uv run` there, with `UV_PYTHON` or `--python 3.11`: one that does not reads `.python-version`
+and rebuilds that environment on 3.12. The same two variables run any other gate on 3.11, and with
+another number in both places, on any other Python.
 
 Windows, macOS and Linux are all first-class. Tests must never touch the network.
 

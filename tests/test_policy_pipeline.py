@@ -510,6 +510,29 @@ def test_a_json_too_deep_to_read_is_refused(tmp_path: Path) -> None:
         _fetch(hub, fps=float(FPS), pins=(f"SomeOrg/Some-VLM@{PINNED}",))
 
 
+@pytest.mark.parametrize(
+    ("opens", "closes"), [("[", "]"), ('{"a":', "}")], ids=["lists", "objects"]
+)
+def test_how_deep_a_downloaded_json_may_nest_is_roboglots_own_bound_on_every_python(
+    tmp_path: Path, opens: str, closes: str
+) -> None:
+    """Python's own limit was the only one: 3.11 refused a thousand levels, 3.12 follows three
+    thousand, and 3.14 a hundred thousand where the stack is large, so the same file was refused
+    on one Python and went on to the build on another. It is read up to `JSON_LEVELS` and refused
+    one level past it, in the same words as a file no parser follows."""
+    file = tmp_path / "config.json"
+
+    def nested(levels: int) -> Path:
+        file.write_text(opens * levels + "1" + closes * levels)
+        return file
+
+    assert P._json(nested(P.JSON_LEVELS), "it") is not None
+    said = f"more than {P.JSON_LEVELS} deep"
+    for levels in (P.JSON_LEVELS + 1, 100_000):
+        with pytest.raises(P.PipelineRefused, match=said):
+            P._json(nested(levels), "it")
+
+
 def test_a_pinned_model_whose_config_names_a_kernel_on_the_hub_as_its_attention_is_refused(
     tmp_path: Path,
 ) -> None:
