@@ -273,9 +273,12 @@ def policy_address(url: str) -> tuple[str, str, int, str]:
     return scheme, host, port if port is not None else default, parts.path.rstrip("/")
 
 
-def client_token(given: str | None) -> str:
-    """The token the client sends: `--policy-token`, else `$ROBOGLOT_POLICY_TOKEN`, else the file
-    `roboglot policy serve` writes when it is given no `--token-file` (`DEFAULT_TOKEN_FILE`). A
+def client_token(given: str | None, url: str | None = None) -> str:
+    """The token the client sends the server at `url`, or this machine's own with none:
+    `--policy-token`, else `$ROBOGLOT_POLICY_TOKEN`, else, for a loopback address alone, the file
+    `roboglot policy serve` writes when it is given no `--token-file` (`DEFAULT_TOKEN_FILE`). That
+    file is this machine's own server's token, so it is never read for a server elsewhere, which
+    could drive this one with it, while a variable goes where the person points it. A
     ValueError saying where to put one when none of them has one: the server always wants a
     token, so a client without one could only be refused. The first that has one is checked
     (`protocol.clean_token`): one a header cannot carry, or one too short, is a ValueError that
@@ -286,6 +289,12 @@ def client_token(given: str | None) -> str:
     ):
         if token is not None and token.strip():
             return wire.clean_token(token, source)
+    if url is not None and policy_address(url)[1] not in wire.LOOPBACK:
+        raise ValueError(
+            f"no token for the policy server at {redacted_url(url.strip())}: pass --policy-token "
+            f"or set {wire.TOKEN_ENV} to the one that server was started with. The token roboglot "
+            "policy serve keeps on this machine is its own server's, and goes to no other machine"
+        )
     path = Path(os.path.expanduser(wire.DEFAULT_TOKEN_FILE))
     try:
         token = path.read_text(encoding="utf-8").strip()

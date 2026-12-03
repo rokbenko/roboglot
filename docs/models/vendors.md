@@ -43,9 +43,19 @@ that fills two roles, as OpenAI does, is one row.
 
 Only where something is worth knowing before you sign up or install.
 
+### Anthropic
+
+`ANTHROPIC_API_KEY`, or `ANTHROPIC_AUTH_TOKEN` where you were given a token and no key. A request
+carries only one of them, so with both set a run is refused: unset one, or give the key with
+`--api-key`. With neither, Anthropic's SDK looks for a profile of its own, such as the one
+`ant auth login` makes. The extra installs version 2 of that SDK.
+
 ### Google
 
-`GEMINI_API_KEY`, and Roboglot reads `GOOGLE_API_KEY` when that is empty, as Google's own SDK does.
+`GEMINI_API_KEY`, and Roboglot reads `GOOGLE_API_KEY` when that is empty. The key is asked of the
+Gemini API and never of Vertex, whatever Google's own variables say, on `v1beta`, the version of it
+that serves the previews in the catalogue. The extra installs version 3 of Google's SDK. A call
+the API has said nothing to for ten minutes has failed, as with the other vendors.
 The catalogue carries Gemini Robotics-ER 2 as a pilot row, `gemini:gemini-robotics-er-2-preview`,
 which is Google's embodied-reasoning LLM and a planner rather than a VLA. pi0 and pi05 use
 Google's PaliGemma tokenizer, `google/paligemma-3b-pt-224`, which is gated on the Hub: accept its

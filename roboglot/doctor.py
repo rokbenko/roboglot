@@ -1429,8 +1429,8 @@ def probe(
             report.advisories.append(str(warning))
     if told.get("places_by") == "mapd":
         report.advisories.append(
-            "places are by mapd's map, and what Roboglot reads of mapd was read from a branch in "
-            "no release (UNVERIFIED): watch a walk to a place before you trust one"
+            "places are by mapd's map, and what Roboglot reads of mapd was read on a branch, before "
+            "a release carried it (UNVERIFIED): watch a walk to a place before you trust one"
         )
     elif told.get("places_by") == "odometry":
         report.advisories.append(
@@ -1456,7 +1456,7 @@ def probe(
     # case where the arm is left energised after a command somebody ran to be reassured, so it
     # cannot also be the case where the panel is green and the exit code is 0.
     # a map somebody named that did not answer as one fails the probe; one nobody named is
-    # only reported, since mapd is in no release yet
+    # only reported, since a robot runs mapd or does not, as its release and its settings have it
     mapd = told.get("mapd")
     mapd_ok = not isinstance(mapd, dict) or mapd.get("state") == "answered" or not mapd.get("given")
     if isinstance(mapd, dict):

@@ -19,9 +19,9 @@ a decision LLM instead; every angle is still the pilot LLM's, and it is off unle
 > which is what [the rest pose](#the-rest-pose) exists to fix. On 2026-09-23 the same arm ran
 > again with a rest pose recorded, and the pose lay past the travel its calibration recorded,
 > where the servo will not be driven: [The rest pose](#the-rest-pose) says what that did and
-> what Roboglot does about it now. What ran, what went wrong and what that first afternoon did not
-> measure is in [Status](#status); the account from the other end, an empty laptop to a waving
-> arm, is [adapters/lerobot/first-run.md](first-run.md).
+> what Roboglot does about it now. The days an arm has run, what went wrong and what that first
+> afternoon did not measure are in [Status](#status); the account from the other end, an empty
+> laptop to a waving arm, is [adapters/lerobot/first-run.md](first-run.md).
 
 ## Table of Contents
 
@@ -70,7 +70,7 @@ a decision LLM instead; every angle is still the pilot LLM's, and it is off unle
   * [VERIFIED (read from source at the v0.7.0 tag)](#verified-read-from-source-at-the-v070-tag)
   * [UNVERIFIED (our assumptions about policies, and what Roboglot does about each)](#unverified-our-assumptions-about-policies-and-what-roboglot-does-about-each)
 - [The endpoint's upstream: Hugging Face Inference Endpoints](#the-endpoints-upstream-hugging-face-inference-endpoints)
-  * [VERIFIED (read on the days above from the API, Hugging Face's pages and huggingface_hub 2.4.0 and 1.33.0)](#verified-read-on-the-days-above-from-the-api-hugging-faces-pages-and-huggingface_hub-240-and-1330)
+  * [VERIFIED (read on the days above from the API, Hugging Face's pages and huggingface_hub 2.5.0 and 1.33.0)](#verified-read-on-the-days-above-from-the-api-hugging-faces-pages-and-huggingface_hub-250-and-1330)
   * [UNVERIFIED (our assumptions about Hugging Face, and what Roboglot does about each)](#unverified-our-assumptions-about-hugging-face-and-what-roboglot-does-about-each)
 - [Status](#status)
   * [What one afternoon proved, and what it did not](#what-one-afternoon-proved-and-what-it-did-not)
@@ -93,8 +93,8 @@ steps, each written so that it can only fail in a way you can recover from.
 > **Cutting the servo supply is the only thing that stops this arm in every case.** It has no
 > e-stop and no deadman, and its five body joints have no torque cap. Keep people and anything
 > fragile out of its sweep, and keep a hand on the switch whenever it moves on a line you have not
-> run before. What Roboglot changed after 0.31.3, the last release an arm ran, has not met one yet,
-> so what differs on your bench is [worth reporting](first-run.md#14-what-to-report).
+> run before. [Status](#status) lists the days an arm has run and on which release, and what differs
+> on your bench is [worth reporting](first-run.md#14-what-to-report).
 
 ### Before the arm
 
@@ -133,9 +133,9 @@ Five steps with the arm unplugged. Step 3 spends a little on an LLM, and the oth
    `main`'s, which can be ahead of it: [the changelog](../../../CHANGELOG.md) says what each release
    changed. The first row of the second must be `gpt-6.1-sol`, marked default, and the third must
    tick these two rows. The install takes LeRobot 0.7, whose new motor bus, rustypot, is the
-   second row, and no arm has run Roboglot on it yet: 0.6.1 is the version that has, and Roboglot no
-   longer installs it. A `not installed` after an install that succeeded usually means the wrong
-   Python, and [Installing it](#installing-it) says why.
+   second row, and an arm has run Roboglot on it since 2026-11-10 ([Status](#status)). A
+   `not installed` after an install that succeeded usually means the wrong Python, and
+   [Installing it](#installing-it) says why.
 
    ```bash
    roboglot --version
@@ -363,9 +363,10 @@ The six commands of step 9, with a hand on the switch. Each one is the proof the
    purpose, and you cut the supply as soon as the shoulder starts to lift. The arm should go limp and
    fall into your hand, and the run should end in an error within about a second, its close saying the
    arm did not answer. On 0.31.2 and before, the run's own read can meet the silence first, and then a
-   Python traceback comes after the close and the record. Nobody has reported this from an arm yet, so
-   say how far it fell and whether one hand caught it. Then fold the limp arm by hand into its rest pose
-   and turn the supply back on.
+   Python traceback comes after the close and the record. The supply was cut twice in
+   [E166](../../examples/lerobot/e166/README.md), where the runs ended 1.7 s and 1.6 s after the arm's
+   last goal. Its log does not say how far the arm fell or whether one hand caught it, so say so. Then
+   fold the limp arm by hand into its rest pose and turn the supply back on.
 
    ```bash
    roboglot run docs/examples/lerobot/e166/raise-for-the-switch.glot --robot arm-01 --camera-url "opencv://1?name=front" --llm openai:gpt-6-sol --max-steps 6 --no-memory --run-name cut
@@ -528,7 +529,7 @@ everything below:
 | `--robot` | Status | What it is |
 |---|---|---|
 | `lerobot:mock` | ✅ | `lerobot:real`'s own code over an arm in memory: a goal lands a step of the cap at a time, the gripper stops on the object, a scripted policy answers `pick` and `manipulate` in the real backend's policy loop, and every refusal, hand-off and close line is the real backend's own, since it is that backend's code, though with no rest pose recorded its close lets go of the arm, where the arm's keeps its torque and says so |
-| `lerobot:real` | ✅ | an SO-101 follower through LeRobot (extra `roboglot[lerobot]`, Python 3.12 or newer, torch), and as many USB webcams as `--camera-url` names; every name VERIFIED at the pin, exercised against a fake arm and a fake camera, and run on one real arm, on 2026-09-15 on Roboglot 0.9.0, on 2026-09-23 on Roboglot 0.12.0, and on 2026-11-04 and 2026-11-06 on Roboglot 0.31.1 and 0.31.3, with lerobot 0.6.1 and no policy. What changed after 0.31.3 has not run on an arm yet, LeRobot 0.7.0's bus, which Roboglot installs now, included, and the backend has run over that bus's own code with rustypot's `Bus`, the part that talks to the port, replaced by a fake (`tests/test_lerobot_real_bus.py`) |
+| `lerobot:real` | 🤖 | an SO-101 follower through LeRobot (extra `roboglot[lerobot]`, Python 3.12 or newer, torch), and as many USB webcams as `--camera-url` names; every name VERIFIED at the pin, exercised against a fake arm and a fake camera, and run on an SO-101 since 2026-09-15, with no policy ([Status](#status) has the days, the releases and the examples). The test suite runs it over LeRobot 0.7.0's bus's own code with rustypot's `Bus`, the part that talks to the port, replaced by a fake (`tests/test_lerobot_real_bus.py`) |
 
 From a terminal:
 
@@ -573,7 +574,7 @@ registered without one is an SO-101, which is every arm registered before there 
 
 | `--robot-type` | Arm | Tier | What that means |
 |---|---|---|---|
-| `so101_follower` | SO-101 | 🤖 verified · rok · 2026-09-15 | the arm Roboglot has driven, on 2026-09-15 and again on 2026-09-23 |
+| `so101_follower` | SO-101 | 🤖 verified · rok · 2026-09-15 | the arm Roboglot has driven, first on 2026-09-15 ([Status](#status) has the days) |
 | `so100_follower` | SO-100, the SO-101's predecessor | 🧪 bound · rok · 2026-09-15 | the same LeRobot class as the SO-101 at the commit Roboglot read, so it runs the code that drove the SO-101. No SO-100 has run it |
 | none: a Koch v1.1 | Koch v1.1 | 📄 described | its maker's figures, its servos' encoder resolution and its motor ids are in `roboglot_lerobot/arms.py`, and nothing is registered as one. LeRobot drives it over a Dynamixel bus, and how that bus fails and what differs from an SO arm's has been read at LeRobot 0.7.0 and rustypot 1.13.1, in the [Upstream API](#upstream-api) rows below; its heat limit is still unset. Nobody has named a date to run one ([ADR-0076](../../adr/0076-every-backend-has-a-tier-and-bound-code-names-its-owner.md)) |
 
@@ -631,7 +632,7 @@ install it: check `python --version` first.
 > The extra asks for LeRobot 0.7.0, below 0.7.1, with rustypot below 1.14, and
 > `roboglot[lerobot-vla]` asks for the same LeRobot. 0.7.0 replaced `feetech-servo-sdk`, the library that talked to the motors, with
 > `rustypot`, under one bus for every Feetech and Dynamixel servo, and Roboglot was read again
-> against it, but no arm has run Roboglot on it yet: 0.6.1 is the release that has. rustypot
+> against it, and an SO-101 has run Roboglot on it since 2026-11-10 ([Status](#status)). rustypot
 > opens the port for one program at a time on every system, so a second program on the arm's
 > port, a teleoperation, a recording, a serial monitor or another Roboglot, is refused as it
 > opens it, where on Linux and macOS it used to open it and talk over the first, unless it
@@ -1059,19 +1060,23 @@ Keep `--max-steps` small. `--llm fake` will not do here: the scripted pilot answ
 free-form goal with a fixed script that ignores it.
 
 **From an MCP client**, which is you choosing each verb with the LLM doing the talking.
-This is the only way to call `observe` on a real arm today, and the only way to run exactly
-one verb and stop:
+This and a call typed at [`roboglot drive`](../../guides/drive.md) are the only ways to call
+`observe` on a real arm today, and the only ways to run exactly one verb and stop:
 
 ```json
 {
   "mcpServers": {
     "arm": {
-      "command": "uvx",
-      "args": ["--from", "roboglot[lerobot]", "roboglot", "serve-mcp", "--robot", "arm-01"]
+      "command": "D:\\Development\\lerobot-test\\.venv\\Scripts\\roboglot.exe",
+      "args": ["serve-mcp", "--robot", "arm-01"]
     }
   }
 }
 ```
+
+That path is a Windows one and an example: name the `roboglot` inside your own venv by its absolute
+path, `.venv/bin/roboglot` on macOS and Linux. Use the venv rather than `uvx`, which builds a second
+environment on whichever interpreter it picks, and below 3.12 that one has no LeRobot in it.
 
 Nine `robot_*` tools appear. `robot_list_verbs` first, then `robot_assess_task` with a
 verdict, which `robot_run_verb` requires before anything that moves the body, then
@@ -1377,8 +1382,8 @@ is sure to land before the queue runs out.
 
 - **A token, always.** With no `--token-file` the server writes one to `~/.roboglot/policy.token`
   the first time, readable by you alone where the OS allows, and reads it after that. The
-  client reads `--policy-token`, then `ROBOGLOT_POLICY_TOKEN`, then that file. It rides in one
-  header, never in a URL, and is compared in constant time. Both ends refuse a token shorter
+  client reads `--policy-token`, then `ROBOGLOT_POLICY_TOKEN`, then that file, which it reads for
+  a server at `127.0.0.1` or `::1` and for no other. It rides in one header, never in a URL, and is compared in constant time. Both ends refuse a token shorter
   than 16 characters, or with a space or a line break inside it, and say where it came from
   without quoting it: `openssl rand -hex 32` makes one.
 - **Loopback, unless you say otherwise.** The server binds `127.0.0.1`, or `::1` when told, and
@@ -1449,6 +1454,10 @@ a Hub token that has been granted its gated tokenizer.
 
 Loading one reads before it builds, and refuses rather than guesses:
 
+- **The revision.** The checkpoint is named at a whole commit, or at a tag the Hub says is one, and
+  a branch or a pull request is refused before anything is fetched. With `HF_HUB_OFFLINE` set
+  nothing is fetched and the Hub cannot be asked, so the name given is served from the commit the
+  Hub's cache on that machine holds for it, which the record says, and `main` is still refused.
 - **The JSON first.** `config.json` and both processor JSONs are fetched at the revision named,
   and nothing else of the repository. A policy type other than those six is refused, so is a
   feature that is neither the state, an image nor the action, and so is a processor step named
@@ -2269,7 +2278,7 @@ hold of the arm only once shoulder_lift is lifted inside its travel
 
 With the arm lifted and a joint placed past its travel, the line said to you at the stop gives
 the joint, its reading and its travel in the same words as the refusal at Enter below, after
-`roboglot did not take hold of the arm when the run stopped and the arm is still in your hands:`,
+`Roboglot did not take hold of the arm when the run stopped and the arm is still in your hands:`,
 and the close is the one for an arm limp in your hands.
 
 A wait that ends any other way lands in the same teardown and says so rather than blaming a
@@ -2438,11 +2447,13 @@ connects and before a run directory exists:
 | `--by-hand releases the arm at its recorded rest pose, and this arm has none recorded` | the release refuses anywhere but the recorded pose, so an arm without one could never be handed over at all. Said here rather than after it has connected: `roboglot robot rest-pose NAME`. A real arm never gets this far, because every run of one with no rest pose is refused first, `--by-hand` or not ([The rest pose](#the-rest-pose)), so this line is the mock's |
 
 > [!NOTE]
-> The hand-off is exercised against `lerobot:mock` and in the test suite, and not yet on a
-> real arm. The step that most wants one is the take-hold: whether a servo re-energised under
-> the weight of an outstretched arm actually stays within 5 degrees of where a hand left it is
-> `up.TORQUE_ENABLE_HOLDS_PRESENT` in the table below, and it stays an assumption until
-> somebody stands there and watches it happen. Say what it did.
+> The hand-off has run on an arm. In [E119](../../examples/lerobot/e119/README.md) Roboglot took
+> hold of it where a hand held it and kept it there for 38 s, and in
+> [E171](../../examples/lerobot/e171/README.md) an arm held that way still read within a degree of
+> the pose it was set to after the run had been killed. Whether a servo re-energised under the
+> weight of an outstretched arm always stays within 5 degrees of where a hand left it is
+> `up.TORQUE_ENABLE_HOLDS_PRESENT` in the table below, and it stays an assumption, which is why
+> every take-hold is checked. Say what yours did.
 
 ### The torque rule
 
@@ -2686,7 +2697,7 @@ said 0, and the command exits 0 only then. Everything else exits 1 and says whic
 | `nothing was released: ...` | the arm did not answer before the release, so nothing was sent. Whether it is holding itself up is not something Roboglot could read, so hold it |
 | `torque stays on and nothing was released: ...` | no Enter at a question about a fold that missed: the arm holds itself up where the fold stopped. Clear its way and run the command again, or hold it and cut its power |
 | `the fold was stopped where it was, and nothing was released: ...` | Ctrl-C or `q` during a fold |
-| `the fold was told to stop, twice, and did not end, so Roboglot cannot tell whether the arm is still moving: ...` | Ctrl-C or `q` during a fold that had not ended when it was cancelled a second time, as a fold whose cancel was lost on its way can do: nothing was released, and it may still be moving, so keep your hands out of its path until it is still, then hold it and cut its power |
+| `the fold was told to stop, twice, and did not end, so Roboglot cannot tell whether the arm is still moving: ...` | Ctrl-C or `q` during a fold that had not ended when it was cancelled a second time and waited for, 2 s each time however many presses came, as a fold whose cancel was lost on its way can do: nothing was released, and it may still be moving, so keep your hands out of its path until it is still, then hold it and cut its power |
 | `lerobot:real at COM5: ...` and `keep hold of the arm` | the connect failed, and a connect that fails part way can leave some motors limp ([When it will not work](#when-it-will-not-work)) |
 | `... is not a body Roboglot takes torque off: only the LeRobot arm is` | the name is a body that does not declare `supports_hand_off` |
 
@@ -2856,12 +2867,15 @@ that drops it says "hold it first" before anything happens, which is the whole d
 > [!WARNING]
 > Of this, the fold before the release and `roboglot robot release` itself have run on an arm: in
 > [E117](../../examples/lerobot/e117/README.md) and [E171](../../examples/lerobot/e171/README.md)
-> the release folded the arm to its rest pose and let go of it there. Both questions and a Ctrl-C
-> during a fold have not, and are exercised only against `lerobot:mock` and a fake arm in the
-> test suite. Whether a person supporting the arm through the connect can take
-> their hands away before the fold starts, what an SO-101 does when its fold is held back by
-> something soft, how far it drops when the second question's Enter reaches it away from its fold,
-> and whether one hand is enough to catch it, are for the bench to say.
+> the release folded the arm to its rest pose and let go of it there. The questions and a Ctrl-C
+> during a fold have run on one at the end of a run, which shares them, and not in the command. In
+> [E172](../../examples/lerobot/e172/README.md) Enter at the first question folded the arm the rest
+> of the way. In [E173](../../examples/lerobot/e173/README.md) a soft roll held back both folds, the
+> second one stalled against it, and Enter at the second question took torque off. In
+> [E175](../../examples/lerobot/e175/README.md) a Ctrl-C stopped the fold partway and the arm held.
+> Whether a person supporting the arm through the connect can take their hands away before the fold
+> starts, how far it drops when the second question's Enter reaches it away from its fold, and
+> whether one hand is enough to catch it, are for the bench to say.
 
 ### What is driven, and what is not
 
@@ -3024,7 +3038,7 @@ And once it is running:
 | `the arm is not at its rest pose (...), so torque was left on and it is holding its pose. Holding heats the servos, and a servo that reaches its cut-off goes slack without announcing it, so do not leave it holding. To put it down, clear whatever is in its way and run roboglot robot release NAME, which folds it to its rest pose and lets go of it there: support the arm while that connects, because connecting takes torque off every motor for a moment. Or hold it and cut its power` | the arm did not reach the pose you recorded, or the edge of its travel where the pose lies past it, so Roboglot kept torque rather than dropping it. A run at a terminal asked you to clear its way and fold it once more first, and nobody pressed Enter | clear whatever stopped the fold, then run `roboglot robot release NAME`, supporting the arm while it connects, since connecting drops torque for a moment: it folds the arm to its rest pose and lets go there, and if that fold misses too it asks again before anything drops ([Releasing it](#releasing-it)). Or cut the servo supply. The parenthesis names the joints that fell short |
 | `the close was letting go of the arm and its disconnect did not finish, so some motors may have torque and some not: hold it, and cut its power to be sure` | the disconnect that takes torque off at a close raised, naming no joint or every one, or had not come back in 15 s. The exit does not wait for it after that, so what the motors are doing is not known | hold it, and cut the servo supply |
 | `the close took torque off, at the rest pose, on every joint but <joint>, whose write LeRobot could not confirm (...), so it may still hold: hold the arm as though nothing holds it, and cut its power to be sure` | the disconnect that takes torque off at a close tried every motor, and LeRobot could not confirm the write to the joint it names, so that joint may still have torque and every other one let go. With several, the line names each of them, `whose writes` and `they may still hold` | hold the arm, and cut the servo supply |
-| `roboglot cannot tell whether the arm is holding itself up (the arm did not answer: ...), so it kept whatever torque the arm has: hold it, and cut its power` | the arm did not answer the close's last read, so nothing says where it is or whether its servos are powered. Cutting the supply looks exactly like this, and so does a cable that came out in front of live servos | hold it, and cut the servo supply. No offer is made at the end of a run over an arm that went quiet |
+| `Roboglot cannot tell whether the arm is holding itself up (the arm did not answer: ...), so it kept whatever torque the arm has: hold it, and cut its power` | the arm did not answer the close's last read, so nothing says where it is or whether its servos are powered. Cutting the supply looks exactly like this, and so does a cable that came out in front of live servos | hold it, and cut the servo supply. No offer is made at the end of a run over an arm that went quiet |
 | `torque still reads on for <joints>: cut the power` from `roboglot robot release` | those motors kept their torque through the release | cut the servo supply while you hold the arm. The motors not named are limp, and the line after it says what the close then did ([Releasing it](#releasing-it)) |
 | a run aborts with `the arm did not reach its rest pose: ...` before any LLM call | the run could not start from the recorded pose | something is in the way, or the pose no longer matches the arm, which is what a new calibration does to a pose recorded before it. Record it again, or move whatever is blocking the fold. A fold past the calibrated travel no longer ends a run here: the arm parks at the edge |
 | `<joint> is recorded at <angle> in the rest pose and this calibration lets its servo be driven to <limit> and no further, so it parks there and is let go of there ...` | the fold you recorded lies past the travel in your calibration file, so the arm parks at the edge of it and is let go of there. Not a fault: the run carries on | calibrate again with every joint taken all the way into the fold, then record the pose again ([A pose past the travel](#a-pose-past-the-travel)) |
@@ -3032,12 +3046,12 @@ And once it is running:
 
 ### Reported by owners, not by us
 
-One SO-101 has been on a desk here, on 2026-09-15 and again on 2026-09-23, and the list above
-is still what Roboglot's own code does. These are things SO-101 owners report, collected while
+An SO-101 has been on a desk here on the days in [Status](#status), and the list above is still
+what Roboglot's own code does. These are things SO-101 owners report, collected while
 writing this page and **not verified against hardware by anyone in this repo**. They are here
 because they are the failures that cost an afternoon, not because we can vouch for them.
 
-None of the first three came up on either afternoon: the arm was already assembled, calibrated
+None of the first three came up on 2026-09-15 or 2026-09-23: the arm was already assembled, calibrated
 and on a working cable, which is the state this page assumes rather than the state a kit
 arrives in. The two-camera and the Linux ones could not come up on 2026-09-15, because that
 bench ran one webcam on Windows, at 640x480 and with no `?backend=` key needed. What did come
@@ -3068,14 +3082,18 @@ Upstream pinned at
 the commit LeRobot's `v0.7.0` tag names, read on 2026-11-08. 0.7.0 replaced the servo SDK the
 arm's bus spoke through with rustypot, so the rows about the bus below its Python are read from
 rustypot at
-[`7aa85e1`](https://github.com/pollen-robotics/rustypot/tree/7aa85e13143594ea4fd4ed9f29e3e29d39b5de85)
-(`v1.13.1`, the only release so far in the range LeRobot 0.7.0 allows, from 1.13.1 and below 2),
-and what two rows say of the port's exclusive open and of the words for a reply that never came
-from serialport-rs at
+[`662968d`](https://github.com/pollen-robotics/rustypot/tree/662968dbb920857047275619cd8c916724c28982)
+(`v1.16.0`, on 2026-12-03 the newest release in the range LeRobot 0.7.0 allows, from 1.13.1 and
+below 2). Roboglot installs rustypot below 1.14, so the one under an arm is 1.13.1, at
+[`7aa85e1`](https://github.com/pollen-robotics/rustypot/tree/7aa85e13143594ea4fd4ed9f29e3e29d39b5de85):
+every line the rows cite reads the same in both, most at other line numbers, and what the releases
+between them add changes none of that code. What two rows say of the port's exclusive open and of
+the words for a reply that never came is from serialport-rs at
 [`2a62b22`](https://github.com/serialport/serialport-rs/tree/2a62b225b2dd043fa982f91d0fb54c7e26fb221e)
-(`v4.9.0`, the version rustypot's lock file pins). The rows were first read on 2026-09-02 and
-2026-09-13 at `main` of 2026-09-01, and every one was read again at the tag. An SO-101 has run
-the rows read at that old pin, on LeRobot 0.6.1, and none has run these. Every name Roboglot
+(`v4.9.0`, the version both rustypots' lock files pin). LeRobot's rows were first read on 2026-09-02
+and 2026-09-13 at `main` of 2026-09-01, and every one was read again at the tag. An SO-101 ran
+the rows read at that old pin, on LeRobot 0.6.1, and has run on LeRobot 0.7.0 since 2026-11-10
+([Status](#status)). Every name Roboglot
 spells for the arm lives in
 [`adapters/lerobot/src/roboglot_lerobot/upstream_api.py`](../../../adapters/lerobot/src/roboglot_lerobot/upstream_api.py),
 and why the adapter is shaped the way it is is
@@ -3325,17 +3343,17 @@ on were read on 2026-10-25 from the API's own
 [OpenAPI document](https://api.endpoints.huggingface.cloud/openapi.json), version 2.0.0 that day,
 from Hugging Face's pages about the service and from uv's and PyPI's documentation for what a
 container installs, on 2026-11-08 from what the Hub answered for a public and a gated repository
-at its `api/models` route, and on 2026-11-09 from huggingface_hub 2.4.0, its newest release and
-the one CI's policy job runs, at the commit its tag names,
-[`3739729`](https://github.com/huggingface/huggingface_hub/tree/3739729b86489e4ae28b5a62e622be320b141493)
-(`v2.4.0`), and from 1.33.0 at
+at its `api/models` route, on 2026-11-09 from huggingface_hub 1.33.0 at
 [`9eeace5`](https://github.com/huggingface/huggingface_hub/tree/9eeace5e467939b8f6af6ff280a134bc7c22802f)
-(`v1.33.0`), the version `uv.lock` holds, where diffusers 0.39.0 keeps the hub below 2. Of the
-17 lines the rows cited at 1.33.0, 16 read the same at 2.4.0, most at other line numbers, and
-the other named a fourth endpoint type, `protected`, which 2.4.0 has dropped and refuses. The
-rows cite 19 lines now, that one among them, and Roboglot's endpoint code imports neither
-release. Every file of huggingface_hub's these rows cite was compared with each release's wheel
-that day and was the same. Every name lives in
+(`v1.33.0`), the version `uv.lock` holds, where diffusers 0.39.0 keeps the hub below 2, and on
+2026-12-03 from huggingface_hub 2.5.0, its newest release, at the commit its tag names,
+[`58c96d0`](https://github.com/huggingface/huggingface_hub/tree/58c96d05d1e7e5f2b0c9580954a73a896425d47d)
+(`v2.5.0`). CI's policy job, where nothing holds the hub below 2, installs the newest LeRobot
+allows. Of the 17 lines the rows cited at 1.33.0, 16 read the same at 2.4.0 and at 2.5.0, most at
+other line numbers, and the other named a fourth endpoint type, `protected`, which 2.4.0 dropped
+and both refuse. The rows cite 19 lines now, that one among them, and Roboglot's endpoint code
+imports neither release. Every file of huggingface_hub's these rows cite was compared with each
+release's wheel the day it was read and was the same. Every name lives in
 [`adapters/lerobot/src/roboglot_lerobot/policy/endpoint_upstream_api.py`](../../../adapters/lerobot/src/roboglot_lerobot/policy/endpoint_upstream_api.py).
 
 **Roboglot has never created a Hugging Face Endpoint.** `roboglot policy endpoint` and
@@ -3346,8 +3364,9 @@ The UNVERIFIED rows are what a first real endpoint settles, and each is designed
 worst: Roboglot's own token on the server is the lock, whatever the proxy in front does.
 
 <a id="verified-read-on-the-day-from-the-api-hugging-faces-pages-and-huggingface_hub-1290"></a>
+<a id="verified-read-on-the-days-above-from-the-api-hugging-faces-pages-and-huggingface_hub-240-and-1330"></a>
 
-### VERIFIED (read on the days above from the API, Hugging Face's pages and huggingface_hub 2.4.0 and 1.33.0)
+### VERIFIED (read on the days above from the API, Hugging Face's pages and huggingface_hub 2.5.0 and 1.33.0)
 
 | Name | Why Roboglot relies on it |
 |---|---|
@@ -3369,6 +3388,7 @@ worst: Roboglot's own token on the server is the lock, whatever the proxy in fro
 | `HF_TOKEN, then HUGGING_FACE_HUB_TOKEN, then the file HF_TOKEN_PATH names, $HF_HOME/token by default` | where the account's token is found, as huggingface_hub finds it, and nothing more: no OIDC exchange, no Colab vault, and never `HF_ENDPOINT`, since no variable moves where Roboglot sends it |
 | `GET https://huggingface.co/api/whoami-v2` | the account a token belongs to, which is the namespace an endpoint is created in unless one is named. It is rate limited on purpose, so `up` asks it once |
 | `GET https://huggingface.co/api/models/{repo}/revision/{revision}` | whether a checkpoint or a `--pin` is gated or private, which `up` refuses without a `--hub-token-from` before anything is created |
+| `GET https://huggingface.co/api/models/{repo}/refs` | which of a repository's names are tags: a checkpoint or a `--pin` at a branch is refused before anything is created, and a whole commit asks nothing. Read on 2026-12-03 from what huggingface_hub 1.33.0 asks and reads, in its wheel, and not from the Hub's own answer |
 | `GET https://huggingface.co/{repo}/raw/{revision}/config.json` | the checkpoint's config, read and checked as the server would check it on a GPU, before an endpoint exists to fail on it |
 | `GET https://pypi.org/pypi/{project}/{version}/json: urls[].upload_time_iso_8601` | a Roboglot that is not a release on PyPI is refused, and the container's `--exclude-newer` is set an hour after the release's last file |
 | `uvx --exclude-newer: an RFC 3339 timestamp, compared with each file's upload time` | every start of an endpoint, the first and one a month later from zero, resolves the same torch and transformers |
@@ -3395,17 +3415,54 @@ worst: Roboglot's own token on the server is the lock, whatever the proxy in fro
 through the executor in the test suite, including the confirm gate on `pick`, the `holding`
 precondition on `place` and the heat refusal.
 `lerobot:real` is exercised against a fake arm and a fake policy (verified method names, no
-serial port), and it has now run on one real arm, on 2026-09-15 and again on 2026-09-23, both
-times on LeRobot 0.6.1. It also runs over LeRobot 0.7.0's own follower and bus in CI's policy
+serial port). It also runs over LeRobot 0.7.0's own follower and bus in CI's policy
 job, with rustypot's `Bus`, the part that talks to the port, replaced by a fake that answers in
-rustypot's words (`tests/test_lerobot_real_bus.py`), and no arm has run it on 0.7.0, whose motor
-bus is new from the port it opens to the words a failure raises.
+rustypot's words (`tests/test_lerobot_real_bus.py`). And it has run on a real arm, on the days on
+record here, each example linked to the log of its run:
 
-The 2026-09-23 afternoon ran Roboglot 0.12.0, so what Roboglot does about that afternoon has not run
-on an arm yet: parking a rest pose at the edge of its travel, `stop` leaving out a joint that
-reads past its travel, `roboglot robot release` and the questions at the end of a run, the connect's
-retries, a `move_joints` paced over its `duration_s`, and the take-hold refusing a joint past
-its travel. The [checklist](hardware-checklist.md) is the order to find out in.
+<!-- generated: arm-days, by scripts/hardware_docs.py from ARM_BENCH in roboglot/adapters/catalogue.py. Change a row there and run the script, not this block. -->
+
+| Day | Roboglot | LeRobot | What ran |
+|---|---|---|---|
+| 2026-09-15 | 0.9.0 | 0.6.1 | `lerobot-lookout` and twelve goals typed on the line |
+| 2026-09-23 | 0.12.0 | 0.6.1 | 26 runs, 23 of them of ten task files written for the day |
+| 2026-11-04 | 0.31.1 | 0.6.1 | E114, whose log is of its rerun on 2026-11-06 |
+| 2026-11-06 | 0.31.3 | 0.6.1 | [E114](../../examples/lerobot/e114/README.md), [E116](../../examples/lerobot/e116/README.md), [E118](../../examples/lerobot/e118/README.md), [E119](../../examples/lerobot/e119/README.md), [E120](../../examples/lerobot/e120/README.md), [E121](../../examples/lerobot/e121/README.md), [E167](../../examples/lerobot/e167/README.md), [E169](../../examples/lerobot/e169/README.md), [E170](../../examples/lerobot/e170/README.md), [E187](../../examples/lerobot/e187/README.md) |
+| 2026-11-10 | 0.33.0 | 0.6.1 | [E117](../../examples/lerobot/e117/README.md) |
+| 2026-11-10 | 0.34.0 | 0.7.0 | [E166](../../examples/lerobot/e166/README.md), [E182](../../examples/lerobot/e182/README.md), [E186](../../examples/lerobot/e186/README.md) |
+| 2026-11-11 | 0.34.0 | 0.7.0 | [E171](../../examples/lerobot/e171/README.md), [E172](../../examples/lerobot/e172/README.md), [E173](../../examples/lerobot/e173/README.md), [E175](../../examples/lerobot/e175/README.md) |
+| 2026-11-13 | 0.34.0 | 0.7.0 | [E210](../../examples/lerobot/e210/README.md), [E211](../../examples/lerobot/e211/README.md) |
+| 2026-11-14 | 0.34.0 | 0.7.0 | [E214](../../examples/lerobot/e214/README.md) |
+
+<!-- end generated: arm-days -->
+
+Three of those days have no log here. The first is told below. On 2026-09-23 the arm ran Roboglot
+0.12.0 and could not reach its rest pose, which is the box in [The rest pose](#the-rest-pose). And on
+2026-11-04 E114 ran on Roboglot 0.31.1, and the log of its rerun two days later replaced that one's.
+
+Of what Roboglot has changed between a person and the arm since the 2026-09-23 afternoon, those
+logs show:
+
+- a rest pose the arm reached, the hand placed start, and the gripper opened at the end of it, in
+  [E119](../../examples/lerobot/e119/README.md)
+- `move_joints` paced over its `duration_s`, in [E118](../../examples/lerobot/e118/README.md), six
+  moves of 12 s each, and held to the step cap where far more was asked for, in
+  [E114](../../examples/lerobot/e114/README.md)
+- `roboglot robot release` folding the arm before it lets go, in
+  [E117](../../examples/lerobot/e117/README.md) and [E171](../../examples/lerobot/e171/README.md)
+- the questions after a fold that missed, in [E172](../../examples/lerobot/e172/README.md) and
+  [E173](../../examples/lerobot/e173/README.md)
+- a Ctrl-C during the fold at the end of a run, in [E175](../../examples/lerobot/e175/README.md)
+- a connect tried again after a servo did not answer, in
+  [E172](../../examples/lerobot/e172/README.md)
+- a press during a connect, in [E210](../../examples/lerobot/e210/README.md) and
+  [E211](../../examples/lerobot/e211/README.md)
+- `roboglot drive` and its brake, in [E186](../../examples/lerobot/e186/README.md)
+
+None of them shows parking a rest pose at the edge of its travel, `stop` leaving out a joint that
+reads past its travel, or the take-hold refusing a joint past its travel. Nor does any show a
+picture given with `--image`, an MCP session, a decision LLM or a learned policy. The
+[checklist](hardware-checklist.md) is the order to find out in.
 
 ### What one afternoon proved, and what it did not
 
@@ -3454,8 +3511,8 @@ What nobody measured, and what this page therefore still cannot tell you:
 - whether 5 degrees an action felt right in the room, which is the one number on this page that
   only a person standing next to the arm can judge
 
-No policy was loaded that afternoon, or on 2026-09-23. `pick`, `manipulate` and the policy
-server postdate both, and none of them has driven an arm.
+No policy was loaded that afternoon, or on any day in the table above, and neither `pick`,
+`manipulate` nor the policy server has driven an arm.
 
 ## How to help
 

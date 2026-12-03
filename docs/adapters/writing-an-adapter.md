@@ -60,6 +60,7 @@ dynamic = ["version"]
 description = "The LeRobot SO-101 arm adapter for Roboglot. Install it as roboglot[lerobot]."
 readme = "README.md"
 license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
 requires-python = ">=3.11"
 dependencies = ["roboglot>=0.34.0,<0.35"]
 
@@ -81,6 +82,7 @@ roboglot = { workspace = true }
 
 | Line | Why it is that way |
 |---|---|
+| `license-files = ["LICENSE", "NOTICE"]` | a build reads only the project's own folder, so each adapter here keeps a copy of the root's two files, and an empty `py.typed` beside its `__init__.py`, or neither ships. `tests/test_workspace.py` holds the copies to the root's, byte for byte, and the classifiers and the links the real file also carries to the core's |
 | `dependencies = ["roboglot>=0.34.0,<0.35"]` | the core is the dependency, never the other way round. The window is narrow because the manifest model and the intent vocabulary are the interface, and they move with the core, only ever in a minor, so an adapter published from somewhere else allows the whole minor, `roboglot>=X.Y,<X.Y+1`, and takes every patch of it. Roboglot's own ten start the window at the release they ship in instead, `roboglot>=X.Y.Z,<X.Y+1`, so one from a patch never installs beside a core from before it ([RELEASING.md](../../RELEASING.md)) |
 | `[project.optional-dependencies] sdk` | the library the real backend imports, and only that backend. A machine without it still gets `lerobot:mock`, still validates a `.glot` against the arm and still prints it in `list-adapters`. `roboglot[lerobot]` in the core pins `roboglot-lerobot[sdk]`, so the extra a reader types buys both halves. An adapter whose robot side you ship yourself declares no `sdk` at all: `roboglot-open-duck` and `roboglot-toddlerbot` have none |
 | the environment marker | LeRobot needs Python 3.12 and pulls torch. The marker is what keeps the lock solvable on 3.11, where this package still installs and the mock still runs |
@@ -304,11 +306,13 @@ behind the public `transport` attribute every shipped adapter has among them, so
 with `[dry-run] <verb> tried to send <what>, and a dry run sends nothing to the body`. Plain data
 is a number, a string, a boolean, bytes, None, an enum member, and a tuple, a list, a set, a
 dict or a dataclass whose contents are all plain, a list, a set, a dict or a dataclass that is
-not frozen handed over as a copy. A verb that reaches its body any other way, an SDK handle, a
-socket, or the adapter held from before the call, sends on a dry run as well, and nothing in
-Roboglot can hold it back. Nor can it hold back a verb that digs into the private fields of the
-transport it is handed, which no wrapper can close: the dry run is a promise about what a verb
-asks its transport for, not a sandbox.
+not frozen handed over as a copy. The class of an enum member or a dataclass counts with it: one
+that holds anything but functions and plain data, a `ClassVar` or an `enum.nonmember` that is your
+backend or a method bound to it, has its values refused too. A verb that reaches its body any
+other way, an SDK handle, a socket, or the adapter held from before the call, sends on a dry run
+as well, and nothing in Roboglot can hold it back. Nor can it hold back a verb that digs into the
+private fields of the transport it is handed, which no wrapper can close: the dry run is a promise
+about what a verb asks its transport for, not a sandbox.
 
 The reads are `DRY_RUN_READS` in `roboglot/safety.py`: `get_state`, `get_frame`, `get_frames`,
 `introspect`, `now` and `sleep`, each of them a read of the body's state, its cameras, a bridge's
@@ -503,7 +507,9 @@ others in its file is a weak one, which it cannot follow once it leaves its line
 branch the pin sits on in a `BRANCH` constant when that is not the repository's default
 (`BRANCHES`, keyed `owner/repo`, for a second repository), and the release you pinned in `TAG`,
 `RELEASE` or `VERSION`, so a release-pinned module is compared with the newest release of its
-kind and a branch-pinned one with its branch. A `PYPI_VERSION_READ` beside a `PACKAGE` ref says
+kind and a branch-pinned one with its branch. When your robot's own repository installs the second
+one at a commit, name the page that does in `INSTALLED_BY`, keyed `owner/repo`: the second is then
+compared at the commit that page names, which is what a robot runs. A `PYPI_VERSION_READ` beside a `PACKAGE` ref says
 which release you read, and a newer one on PyPI is reported as drift. And list the module in your adapter's `UPSTREAMS`, which is the walk both
 `roboglot doctor` and the job make. What the job cannot do is read: a line that is the only one
 of its kind and never said what your ref claims compares as the same every night. It lists a
@@ -520,8 +526,9 @@ this repository claims a robot moved unless one did.
 
 One backend has been through that. `lerobot:real` drove an SO-101 on 2026-09-15: the lookout
 duck, free-form waves, the gripper and a USB webcam
-([adapters/lerobot/first-run.md](lerobot/first-run.md)), and the same arm ran again on 2026-09-23
-under a registered name with a rest pose recorded ([adapters/status.md](status.md)). It is the only
+([adapters/lerobot/first-run.md](lerobot/first-run.md)), the same arm ran again on 2026-09-23
+under a registered name with a rest pose recorded, and every day on record since is in
+[adapters/status.md](status.md). It is the only
 body here any of this has been tested against. Every other adapter is still 🧪 on the backend
 that reaches its robot, which is the state this page is mostly written for.
 
@@ -632,9 +639,12 @@ Then, for one Roboglot publishes:
    `doctor.py`'s `EXTRAS` if it has an SDK worth probing.
 8. `docs/adapters/<name>/README.md` (every ref name, the pin, "never"), a row in the README
    status table, in `docs/adapters/status.md` and in `docs/README.md`, a CHANGELOG entry, a
-   `docs/concepts/architecture.md` mention. For a backend that reaches hardware, a
-   `<name>-lookout` task that moves nothing and a `docs/adapters/<name>/hardware-checklist.md`:
-   the first thing an owner will point at the robot, and the order to do it in.
+   `docs/concepts/architecture.md` mention. The tables of extras and packages, and of what
+   connecting the robot takes, are written from the catalogue: add the robot's name to `ROBOTS` in
+   `scripts/docs_blocks.py` and run `scripts/adapters_docs.py` and `scripts/connect_docs.py`. For a
+   backend that reaches hardware, a `<name>-lookout` task that moves nothing and a
+   `docs/adapters/<name>/hardware-checklist.md`: the first thing an owner will point at the robot,
+   and the order to do it in.
 9. The gate: `uv lock --check && uv run ruff check . && uv run ruff format --check . && uv run mypy && uv run pytest && uv run roboglot validate tasks/*.glot`.
 
 ### Publishing one yourself

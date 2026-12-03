@@ -27,7 +27,7 @@ body:
       description: >-
         What the handshake said: the `robotd` row under `roboglot doctor`'s health names it, with
         the release and the revision. Roboglot serves any robotd from API 23 up and warns when it
-        is not the 41 it read, and a call whose shape moved fails the verb naming the call and
+        is not the 68 it read, and a call whose shape moved fails the verb naming the call and
         both versions.
     validations:
       required: true
@@ -145,9 +145,10 @@ body:
       description: >-
         The whole session as you saw it, opening with
         the command that started the run and the version that ran it. Check it before you
-        paste: Roboglot replaces the values of `--api-key` and `--token` and the credentials
-        in a `--base-url`, an `--address` or a `--camera-url`, and nothing else on that
-        screen (see SECURITY.md).
+        paste: Roboglot replaces the values of `--api-key`, `--token`, `--host-token` and
+        `--policy-token`, the credentials in a `--base-url`, `--address`, `--map-address`,
+        `--camera-url`, `--decision-url` or `--policy-url`, and the credential-named keys of an
+        `--extra-body`, and nothing else on that screen (see SECURITY.md).
       render: text
   - type: textarea
     id: transcript

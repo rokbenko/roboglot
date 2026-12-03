@@ -118,6 +118,9 @@ jobs:
           enable-cache: true # zizmor: ignore[cache-poisoning] no run here publishes what it builds
       - name: Build every package
         run: uv build --all-packages --out-dir dist
+      # what RELEASING.md runs on the files it publishes, which nobody can take back
+      - name: Every built file says and holds what it should
+        run: python scripts/check_dist.py dist
       - name: Install the core alone
         run: |
           uv venv --python 3.12 bare

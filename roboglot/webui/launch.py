@@ -6,7 +6,8 @@ alone. So it listens on 127.0.0.1 unless `--bind` says otherwise, and every sess
 token, on loopback too: another account on the same computer reaches 127.0.0.1, and so can a web
 page in your own browser that rebinds a name of its own to it. The token is made the first time,
 kept in a file only its owner may read, and the same at every start after, so a phone's home-screen
-shortcut keeps working; `--new-token` replaces it. The browser this computer opens is handed it.
+shortcut keeps working; `--new-token` replaces it. The browser this computer opens is given it by
+a file only its owner may read (`write_way_in`), never on a command line.
 
 **Streamlit is told, not left to its defaults or a project's.** Every setting that decides who
 reaches the page is passed on Streamlit's command line, which outranks a `.streamlit/config.toml`
@@ -26,6 +27,7 @@ Streamlit is imported only by `serve`, after the CLI has checked it is installed
 from __future__ import annotations
 
 import contextlib
+import html
 import io
 import os
 import secrets
@@ -44,6 +46,7 @@ LOOPBACK = ("127.0.0.1", "::1", "localhost")
 EVERY_NETWORK = ("0.0.0.0", "::", "")
 TOKEN_FILE = "ui.token"
 QR_FILE = "ui-qr.png"
+OPEN_FILE = "ui-open.html"
 DEFAULT_PORT = 8501
 
 
@@ -200,6 +203,20 @@ def write_qr_png(text: str, path: Path) -> None:
     _write_private(path, picture.getvalue())
 
 
+def write_way_in(address: str, path: Path) -> str:
+    """A file at `path`, private as the token it carries is, that sends a browser on to `address`,
+    and the file's own address, which holds no token. What `webbrowser.open` is handed goes on a
+    command line, which every account on a Linux machine can read."""
+    to = html.escape(address, quote=True)
+    page = (
+        '<!DOCTYPE html>\n<meta charset="utf-8">\n<meta name="referrer" content="no-referrer">\n'
+        f'<meta http-equiv="refresh" content="0; url={to}">\n<title>Roboglot</title>\n'
+        f'<a href="{to}">Open the page</a>\n'
+    )
+    _write_private(path, page.encode("utf-8"))
+    return path.resolve().as_uri()
+
+
 def port_taken(bind: str, port: int) -> bool:
     """Whether something already listens where the page would, or answers at the address on this
     computer the page prints and opens. Asked before Streamlit starts, because Streamlit says a
@@ -324,7 +341,12 @@ def serve(
                 say(f"QR code for your phone: {png}")
         say("Stop in the page is not an emergency stop. Ctrl-C here stops the page and its runs.")
         if browser:
-            webbrowser.open(f"{here}/?token={token_value}")
+            try:
+                way_in = write_way_in(f"{here}/?token={token_value}", token_dir / OPEN_FILE)
+            except OSError as e:
+                say(f"The browser was not opened ({e}): open the address above yourself.")
+            else:
+                webbrowser.open(way_in)
 
     _when_up(here, announce)
     from streamlit.web import cli as streamlit_cli

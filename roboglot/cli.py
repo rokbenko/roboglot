@@ -166,16 +166,18 @@ _CREDENTIAL_HEADER_WORDS = ("auth", "token", "key", "cookie", "secret")
 `X-Api-Secret`."""
 
 _TYPED_KEYS = {
+    "ANTHROPIC_BASE_URL": ("--api-key",),
     "OPENAI_BASE_URL": ("--api-key",),
     "GOOGLE_GEMINI_BASE_URL": ("--api-key",),
     "ROBOGLOT_BASE_URL": ("--api-key",),
     "ROBOGLOT_HOST": ("--host-token", "--api-key"),
 }
 """The flags whose key goes to the address a variable names when no `--base-url` is given: the
-key `--api-key` replaces for `--llm openai`, Gemini and the local presets, whose ladder is
+key `--api-key` replaces for Claude, `--llm openai`, Gemini and the local presets, whose ladder is
 `ROBOGLOT_HOST`, `ROBOGLOT_BASE_URL` and `OPENAI_BASE_URL`, and `--host-token`, the board's."""
 
 _TYPED_ADDRESSES = {
+    "ANTHROPIC_BASE_URL": "--base-url",
     "OPENAI_BASE_URL": "--base-url",
     "GOOGLE_GEMINI_BASE_URL": "--base-url",
     "ROBOGLOT_BASE_URL": "--base-url",
@@ -4310,7 +4312,7 @@ _MAP_ADDR = typer.Option(
     help="Where the Microduck's own map, mapd, answers beside its robotd: "
     "unix:///run/mapd/map.sock on the robot, or tcp://host:port through a tunnel. Without it, "
     "mapd's own socket is tried when robotd is on one. microduck:jsonrpc, one robot. "
-    "UNVERIFIED: mapd was read from a branch, in no release.",
+    "UNVERIFIED: mapd was read on a branch, before a release carried it.",
     rich_help_panel="Robot",
 )
 _TOKEN = typer.Option(
@@ -4362,8 +4364,8 @@ _POLICY_URL = typer.Option(
 _POLICY_TOKEN = typer.Option(
     None,
     "--policy-token",
-    help="The token the --policy-url server wants. Without it, ROBOGLOT_POLICY_TOKEN, then the "
-    "one roboglot policy serve wrote to ~/.roboglot/policy.token.",
+    help="The token the --policy-url server wants. Without it, ROBOGLOT_POLICY_TOKEN, then, for "
+    "a server on this machine, the one roboglot policy serve wrote to ~/.roboglot/policy.token.",
     rich_help_panel="Robot",
 )
 _ACCEPT_OTHER_FRAME = typer.Option(
@@ -5857,8 +5859,9 @@ def policy_check(
     policy_token: str | None = typer.Option(
         None,
         "--policy-token",
-        help="The token the --policy-url server wants. Without it, ROBOGLOT_POLICY_TOKEN, then "
-        "the one roboglot policy serve wrote to ~/.roboglot/policy.token.",
+        help="The token the --policy-url server wants. Without it, ROBOGLOT_POLICY_TOKEN, then, "
+        "for a server on this machine, the one roboglot policy serve wrote to "
+        "~/.roboglot/policy.token.",
     ),
     bench: bool = typer.Option(
         False,
@@ -5967,7 +5970,7 @@ def policy_check(
         else:
             url = str(policy_url)
             policy_address(url)  # a URL that will be refused is said before a missing token
-            runner = RemoteRunner(url, token=client_token(policy_token), motors=JOINTS)
+            runner = RemoteRunner(url, token=client_token(policy_token, url), motors=JOINTS)
         info = runner.policy()
         where = f"served here for the check, at {url}" if served is not None else runner.url
         if runner.endpoint is not None:
@@ -6089,8 +6092,16 @@ def _changed_flags(given: dict[str, tuple[Any, Any]]) -> list[str]:
 
 def _paused_and_quoted(ep: Any, api: Any, record: Any, why: str) -> None:
     """Pause an endpoint that cannot serve, quote the last of its log, and fail saying why and
-    how its bill stands (`endpoint.pause_and_quote`)."""
-    lines, bill = ep.pause_and_quote(api, record)
+    how its bill stands (`endpoint.pause_and_quote`). A Ctrl-C meanwhile says why it was being
+    paused, and how to make sure it is."""
+    try:
+        lines, bill = ep.pause_and_quote(api, record)
+    except KeyboardInterrupt:
+        _fail(
+            f"{why.rstrip('.')}, and Ctrl-C came while it was being paused: roboglot policy "
+            f"endpoint pause {record.name} makes sure that it is, and bills nothing",
+            code=130,
+        )
     if lines:
         _endpoint_note("its log ended:")
         for line in lines:
@@ -6100,6 +6111,22 @@ def _paused_and_quoted(ep: Any, api: Any, record: Any, why: str) -> None:
         f"{why.rstrip('.')}, {bill}.{above} roboglot policy endpoint up {record.name} tries "
         f"again, and delete {record.name} removes it"
     )
+
+
+@contextlib.contextmanager
+def _says_the_bill(record: Any, stopped: str) -> Iterator[None]:
+    """A Ctrl-C in here comes once `record`'s endpoint may be billing, whether or not the answer
+    to the request it landed in was read: `stopped` says what was, and the rest how to stop the
+    bill, as the wait's own Ctrl-C does. The endpoint is left as it is, and the record names it."""
+    try:
+        yield
+    except KeyboardInterrupt:
+        _fail(
+            f"stopped while {stopped}: it bills until it has had no request for "
+            f"{record.idle_minutes} minutes, and roboglot policy endpoint pause {record.name} "
+            "stops its bill now",
+            code=130,
+        )
 
 
 def _wait_and_say(ep: Any, api: Any, store: Any, record: Any, minutes: float) -> None:
@@ -6141,7 +6168,10 @@ def _wait_and_say(ep: Any, api: Any, store: Any, record: Any, minutes: float) ->
             endpoint=record.endpoint,
             motors=JOINTS,
         )
-        info = runner.policy()
+        with _says_the_bill(
+            record, f"{record.endpoint} was asked what it serves, and it goes on running"
+        ):
+            info = runner.policy()
     except (PolicyServerError, ValueError) as e:
         _paused_and_quoted(ep, api, record, str(e))
     finally:
@@ -6395,7 +6425,11 @@ def _endpoint_create(
         exclude_newer=check.exclude_newer,
         hub_token=hub,
     )
-    lost = ep.create_endpoint(api, store, record, payload)
+    with _says_the_bill(
+        record,
+        f"Hugging Face was asked to create {record.endpoint}, which may exist all the same",
+    ):
+        lost = ep.create_endpoint(api, store, record, payload)
     if lost is not None:
         _endpoint_note(f"Hugging Face's answer was lost ({lost}), and it has {name} all the same.")
     _endpoint_row(
@@ -6442,7 +6476,12 @@ def _endpoint_resume(ep: Any, api: Any, store: Any, record: Any, *, yes: bool) -
         _ask_or_refuse(ep.confirmation(record, compute, doing=doing), yes)
         if state == ep.PAUSED:
             try:
-                api.resume(record.namespace, record.name)
+                with _says_the_bill(
+                    record,
+                    f"Hugging Face was asked to resume {record.endpoint}, which may have resumed "
+                    "all the same",
+                ):
+                    api.resume(record.namespace, record.name)
             except ep.EndpointError as e:
                 if e.status is not None and 400 <= e.status < 500:
                     raise  # refused, so nothing was resumed
@@ -6451,7 +6490,10 @@ def _endpoint_resume(ep: Any, api: Any, store: Any, record: Any, *, yes: bool) -
                 _paused_and_quoted(ep, api, record, why)
         elif url is not None:
             record = ep.hold_address(store, record, url)
-            api.health(url)  # a request wakes it, and --no-wait sends no other
+            with _says_the_bill(
+                record, f"{record.endpoint} was being woken, and it may be starting all the same"
+            ):
+                api.health(url)  # a request wakes it, and --no-wait sends no other
         else:
             _endpoint_note(f"Hugging Face gives {record.name} no address yet, so nothing woke it.")
             return record

@@ -321,11 +321,11 @@ def test_microduck_refs_are_pinned_to_a_commit() -> None:
 
 
 def test_the_mapd_refs_are_assumptions_read_at_one_branch_commit() -> None:
-    """`mapd` is on an upstream branch and in no release, so every name Roboglot spells for it is
-    an assumption until a release carries it, and every one cites the one commit it was read at:
-    the re-read at that release starts from one place, as robotd's does."""
+    """`mapd` was read on an upstream branch, before a release carried it, so every name Roboglot
+    spells for it is an assumption until it is read at one, and every one cites the one commit it
+    was read at: the re-read at a release starts from one place, as robotd's does."""
     assert len(mapd_api.PIN) == 40 and mapd_api.PIN.isalnum() and mapd_api.BRANCH == "maploc-v2"
-    assert mapd_api.refs_by_status("VERIFIED") == [], "no release carries it to verify against"
+    assert mapd_api.refs_by_status("VERIFIED") == [], "it has not been read at a release"
     assert len(mapd_api.all_refs()) == len(mapd_api.refs_by_status("UNVERIFIED")) > 0
     for ref in mapd_api.all_refs():
         assert mapd_api.PIN in ref.source, ref
@@ -684,6 +684,27 @@ def test_the_arms_lerobot_facts_are_the_ones_its_refs_read() -> None:
     assert f"SOFollower.bus is a {follower.BUS_CLASS}" == lerobot_api.SO_BUS.name
     assert "is not connected. Run `.connect()` first." in lerobot_api.NOT_CONNECTED.note
     assert "is already connected." in lerobot_api.NOT_CONNECTED.note
+
+
+def test_the_arms_rustypot_rows_name_the_release_read_and_the_one_installed() -> None:
+    """The rows about the bus below LeRobot's Python are read at rustypot's newest release, which
+    the nightly compares them with, while roboglot-lerobot installs an earlier one, which is what
+    talks to an arm. With the first moved and the second written nowhere, the rows would read as
+    though the newest were installed, so the module names both, and a lock that moves rustypot is
+    a re-read somebody has to make on purpose, as it is for huggingface_hub."""
+    api = lerobot_api
+    pins = {api.RUSTYPOT_PIN, api.RUSTYPOT_LOCK_PIN}
+    assert all(re.fullmatch(r"[0-9a-f]{40}", pin) for pin in pins)
+    assert (len(pins) == 1) == (api.RUSTYPOT_LOCK_VERSION == api.RUSTYPOT_VERSION)
+    for ref in api.all_refs():
+        if ref.source.startswith(api.RUSTYPOT_REPO):
+            assert api.RUSTYPOT_PIN in ref.source, ref
+    lock = (PKG.parent / "uv.lock").read_text(encoding="utf-8")
+    locked = set(re.findall(r'name = "rustypot"\nversion = "([^"]+)"', lock))
+    assert locked == {api.RUSTYPOT_LOCK_VERSION}, f"uv.lock moved rustypot: re-read ({locked})"
+    page = (PKG.parent / "docs" / "adapters" / "lerobot" / "README.md").read_text(encoding="utf-8")
+    for pin in pins:
+        assert f"{api.RUSTYPOT_REPO}/tree/{pin}" in page, pin
 
 
 def test_the_policy_refs_are_read_at_the_release_a_policy_server_installs() -> None:
