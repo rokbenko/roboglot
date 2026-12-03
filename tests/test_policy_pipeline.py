@@ -1937,6 +1937,99 @@ def test_a_dataset_or_a_pin_at_a_branch_is_refused(tmp_path: Path) -> None:
     _fetch(hub, fps=float(FPS), pins=(f"{backbone}@{PINNED}",))
 
 
+def test_a_checkpoint_at_a_branch_is_refused_before_any_of_it_is_fetched(tmp_path: Path) -> None:
+    """Every `--pin` and the training run's dataset were held to a commit or a tag, and the
+    checkpoint itself was not, so `--policy REPO@main` served whatever was last pushed there,
+    under a refusal that says "a commit or a tag". It is held as they are, before its
+    `config.json` is fetched. A commit asks the Hub nothing."""
+
+    def at(hub: FakeHub, revision: str) -> P.Checkpoint:
+        hub.files[(REPO, revision)] = hub.files[(REPO, _commit(REPO))]
+        return P.fetch_checkpoint(
+            f"{REPO}@{revision}", fps=float(FPS), device="cpu", hub=hub, importable=lambda _n: True
+        )
+
+    for revision in ("main", "refs/pr/3", _commit(REPO)[:7]):
+        hub = _hub(tmp_path / revision.replace("/", "-"))
+        with pytest.raises(
+            P.PipelineRefused, match="neither a whole commit nor one of its tags"
+        ) as refused:
+            at(hub, revision)
+        assert str(refused.value).startswith(f"--policy names {REPO}@{revision}, and ")
+        assert not hub.asked and not hub.snapshots, revision
+    tagged = _hub(tmp_path / "tag")
+    assert at(tagged, TAG).revision == TAG and tagged.tags_asked == [REPO]
+    tagged.unreachable = "the Hub could not say which of its revisions are tags: no network"
+    with pytest.raises(P.PipelineRefused, match="name a whole commit you have read"):
+        at(tagged, TAG)
+    tagged.tags_asked.clear()
+    assert at(tagged, _commit(REPO)).revision == _commit(REPO) and not tagged.tags_asked
+
+
+def test_offline_a_checkpoint_at_a_tag_is_read_from_the_cache_and_at_main_is_refused(
+    tmp_path: Path,
+) -> None:
+    """With `HF_HUB_OFFLINE` set nothing is fetched and the Hub cannot be asked for its tags, so
+    a checkpoint's tag is served from the commit the cache holds for it, as it always was, and
+    the name of a branch or a pull request no tag could have is refused all the same. A pin and
+    a dataset are held to a commit there, as they were."""
+
+    class Offline(FakeHub):
+        def tags(self, repo: str, *, dataset: bool = False) -> frozenset[str]:
+            raise P.HubOffline("HF_HUB_OFFLINE is set, so the Hub cannot be asked")
+
+    hub = _hub(tmp_path)
+    offline = Offline(hub.root, hub.files)
+    for revision in (TAG, f"refs/tags/{TAG}", "main", "refs/heads/v2", "refs/pr/3"):
+        offline.files[(REPO, revision)] = hub.files[(REPO, _commit(REPO))]
+
+    def at(revision: str, fps: float | None = float(FPS)) -> P.Checkpoint:
+        return P.fetch_checkpoint(
+            f"{REPO}@{revision}", fps=fps, device="cpu", hub=offline, importable=lambda _n: True
+        )
+
+    assert at(TAG).revision == TAG
+    assert at(f"refs/tags/{TAG}").revision == f"refs/tags/{TAG}"
+    offline.asked.clear()
+    for revision in ("main", "refs/heads/v2", "refs/pr/3"):
+        with pytest.raises(P.PipelineRefused, match="not a whole commit, and HF_HUB_OFFLINE"):
+            at(revision)
+    assert not offline.asked
+    with pytest.raises(P.PipelineRefused, match=f"was trained on {DATASET}@{TAG}"):
+        at(TAG, fps=None)
+
+
+def test_the_hub_says_it_is_offline_in_a_refusal_of_its_own(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Offline by choice is told from a Hub that could not be reached, which may answer the next
+    request: only the first leaves the cache as the one place a checkpoint can come from. The
+    module is a stand-in, so this runs where huggingface_hub is not installed."""
+
+    class OfflineModeIsEnabled(ConnectionError):
+        pass
+
+    def refs(error: Exception) -> Any:
+        def list_repo_refs(self: Any, repo: str, **kw: Any) -> Any:
+            raise error
+
+        return type("HfApi", (), {"list_repo_refs": list_repo_refs})
+
+    hub_module = types.ModuleType("huggingface_hub")
+    errors = types.ModuleType("huggingface_hub.errors")
+    errors.OfflineModeIsEnabled = OfflineModeIsEnabled  # type: ignore[attr-defined]
+    hub_module.errors = errors  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "huggingface_hub", hub_module)
+    monkeypatch.setitem(sys.modules, "huggingface_hub.errors", errors)
+    monkeypatch.setattr(hub_module, "HfApi", refs(OfflineModeIsEnabled("offline")), raising=False)
+    with pytest.raises(P.HubOffline, match="HF_HUB_OFFLINE is set"):
+        P.HubFetch().tags(REPO)
+    monkeypatch.setattr(hub_module, "HfApi", refs(ConnectionError("no route")))
+    with pytest.raises(P.PipelineRefused, match="no route") as refused:
+        P.HubFetch().tags(REPO)
+    assert not isinstance(refused.value, P.HubOffline)
+
+
 def test_the_hubs_tags_leave_out_its_branches_and_a_tag_a_branch_shares(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

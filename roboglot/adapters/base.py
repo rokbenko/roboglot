@@ -407,12 +407,12 @@ class PolicyChoice:
 
     The address comes from the flag alone, never from the environment or the registry, because
     one line in a `.env` would otherwise put a policy in charge of every run. The token may come
-    from `ROBOGLOT_POLICY_TOKEN` or the file the server writes, which the arm's client reads when
-    none was typed. `url` is held redacted from the moment it is given, as the client holds it
-    (`roboglot.command.redacted_url`), so every header, record and refusal that names the server
-    says what argv redaction would have said. An address redaction cannot read is refused
-    without being quoted, since it would otherwise be held as typed. The address as typed and
-    the token go only to the adapter that builds the client (`reach`).
+    from `ROBOGLOT_POLICY_TOKEN` or, for a server on this machine, the file it writes, which the
+    arm's client reads when none was typed. `url` is held redacted from the moment it is given, as
+    the client holds it (`roboglot.command.redacted_url`), so every header, record and refusal
+    that names the server says what argv redaction would have said. An address redaction cannot
+    read is refused without being quoted, since it would otherwise be held as typed. The address
+    as typed and the token go only to the adapter that builds the client (`reach`).
 
     `hf:NAME` (`POLICY_ENDPOINT`) is a server `roboglot policy endpoint up NAME` started on a
     Hugging Face Endpoint, still named on the flag and nowhere else: the arm's adapter finds

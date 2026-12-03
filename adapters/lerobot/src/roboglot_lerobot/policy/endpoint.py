@@ -569,6 +569,26 @@ class HFEndpoints:
         said = self._call("GET", HUB, path, f"say what {repo} is", token=token, missing_ok=True)
         return said if isinstance(said, dict) or said is None else {}
 
+    def tags(self, repo: str, *, dataset: bool = False) -> frozenset[str]:
+        """The revisions that name a tag of `repo`, each by its name and by its full ref, and none
+        whose name a branch has too, as the server's own read of them has it
+        (`pipeline.HubFetch.tags`, `endpoint_upstream_api.REPO_REFS`)."""
+        kind = "datasets" if dataset else "models"
+        what = f"list {repo}'s tags"
+        said = self._call("GET", HUB, f"/api/{kind}/{_repo(repo)}/refs", what, token=self._token)
+        said = said if isinstance(said, dict) else {}
+        branches, tags = (
+            [r for r in _listed(said.get(key), f"list of {repo}'s {key}") if isinstance(r, dict)]
+            for key in ("branches", "tags")
+        )
+        taken = {str(branch.get("name")) for branch in branches}
+        return frozenset(
+            str(tag.get(key))
+            for tag in tags
+            if str(tag.get("name")) not in taken
+            for key in ("name", "ref")
+        )
+
     def raw(self, repo: str, revision: str, filename: str, *, token: str) -> bytes:
         """One file of a repository at a revision (`endpoint_upstream_api.RAW_FILE`)."""
         path = f"/{_repo(repo)}/raw/{_segment(revision)}/{_segment(filename)}"
@@ -1170,11 +1190,14 @@ def preflight(
     2. the instance is a GPU Hugging Face offers in that vendor's region, and its price;
     3. the account the token is, which is the namespace unless one is named;
     4. the account has room for one more of that GPU, where the quota listing names it;
-    5. the checkpoint and every `--pin` exist at their revisions, and any that is gated or
-       private is refused without a Hub token for it (`--hub-token-from`);
+    5. the checkpoint and every `--pin` exist at their revisions, each a whole commit or a tag
+       (`pipeline.check_fixed`), since the endpoint fetches them again each time it wakes, and
+       any that is gated or private is refused without a Hub token for it (`--hub-token-from`);
     6. the checkpoint's `config.json`, read at its revision, is one the server serves on a GPU
        (`pipeline.check_config`), which is the refusal a container would otherwise reach minutes
        and money later."""
+    from roboglot_lerobot.policy import pipeline  # the server's module, and never the arm's
+
     releases = []
     for project in ("roboglot", "roboglot-lerobot"):
         release = api.release(project, version)
@@ -1209,6 +1232,11 @@ def preflight(
                 f"the Hub has no {repo} at {rev} that this token can see: check the name and the "
                 "revision, a commit or a tag"
             )
+        try:
+            fixed = pipeline.POLICY_FIXED if spec == policy else pipeline.PIN_FIXED
+            pipeline.check_fixed(api, repo, rev, *fixed)
+        except pipeline.PipelineRefused as e:
+            raise EndpointError(str(e)) from None
         if info.get("private") is True or info.get("gated") not in (None, False):
             restricted.append(spec)
     if restricted and hub_token is None:
@@ -1224,8 +1252,6 @@ def preflight(
         config = json.loads(raw.decode("utf-8"))
     except (UnicodeDecodeError, ValueError):
         raise EndpointError(f"{policy}'s config.json is not JSON") from None
-    from roboglot_lerobot.policy import pipeline  # the server's module, and never the arm's
-
     try:
         pipeline.check_config(config, policy, gpu=True)
     except pipeline.PipelineRefused as e:
@@ -1265,8 +1291,9 @@ def confirmation(
 ) -> str:
     """The question `up` asks before it creates an endpoint, resumes a paused one or wakes one
     that scaled to zero, each of which bills from then on, with the price read from Hugging
-    Face's listing on the day (`endpoint_upstream_api.BILLING`). `doing` is `start`, `resume`
-    or `wake`."""
+    Face's listing on the day (`endpoint_upstream_api.BILLING`). It says what the address guards,
+    since any account is admitted (`endpoint_upstream_api.AUTHENTICATED_ADMITS`) and a request
+    is what wakes one and keeps it from idling to zero. `doing` is `start`, `resume` or `wake`."""
     compute = check.compute if isinstance(check, Preflight) else check
     verb, start = _ASKED[doing]
     return (
@@ -1275,7 +1302,9 @@ def confirmation(
         f"{record.vendor} {record.region}. It bills ${compute.price_per_hour:.2f} an hour while "
         "it runs (Hugging Face's price, read just now), scales to zero after "
         f"{record.idle_minutes} minutes with no request, and bills nothing then or while "
-        f"paused. {start}"
+        "paused. Its address is what keeps it to you: any Hugging Face account that knows the "
+        "address can wake it and keep it billing, and the records of a run on it carry the "
+        f"address. {start}"
     )
 
 
@@ -1423,20 +1452,22 @@ def wait_until_serving(
 def pause_and_quote(api: HFEndpoints, record: EndpointRecord) -> tuple[list[str], str]:
     """Pause `record`'s endpoint, which stops its bill, and hand back the last lines of its log,
     scrubbed of every token, for the refusal to quote, with a clause saying how its bill stands
-    now: paused, gone from Hugging Face, or not paused, and why. A pause that fails is no
-    reason to hide the log, and is said beside it."""
+    now: paused, gone from Hugging Face, or not paused, and why. The pause goes out first, since
+    the endpoint bills for as long as the log takes to come, which may be the whole of
+    `TIMEOUT_S`. A pause that fails is no reason to hide the log, and is said beside it."""
     api.also_scrub(record.token)
-    lines = api.logs(record.namespace, record.name)
+    bill = "so it was paused, and bills nothing now"
     try:
         api.pause(record.namespace, record.name)
     except EndpointError as e:
         if e.status == 404:
-            return lines, "and Hugging Face has no such endpoint any more, so it bills nothing"
-        return lines, (
-            f"and it could not be paused, so it may still bill: {str(e).rstrip('.')}. Pause it "
-            f"with roboglot policy endpoint pause {record.name}, or on huggingface.co"
-        )
-    return lines, "so it was paused, and bills nothing now"
+            bill = "and Hugging Face has no such endpoint any more, so it bills nothing"
+        else:
+            bill = (
+                f"and it could not be paused, so it may still bill: {str(e).rstrip('.')}. Pause it "
+                f"with roboglot policy endpoint pause {record.name}, or on huggingface.co"
+            )
+    return api.logs(record.namespace, record.name), bill
 
 
 # ── how a run reaches one ───────────────────────────────────────────────────────────────

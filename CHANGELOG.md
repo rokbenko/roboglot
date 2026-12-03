@@ -929,6 +929,19 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   as an answer holds. A note keeps at most 8 tags of at most 32 characters each now, cut as the
   text is, the first in sort order where there are more, and a refresh keeps the note's own tags
   before any new one. A note with a handful of short tags is stored as it was.
+- **`roboglot policy endpoint up` says what keeps an endpoint, and its bill, to you.** It asked for
+  a yes to a GPU that scales to zero and bills nothing then, and did not say that any Hugging Face
+  account that knows the endpoint's address can wake it and keep it billing, nor that the records of
+  a run on it carry the address. The question says both now, and so do the policies guide, with what
+  to do before a record is shared, and SECURITY.md.
+- **Ctrl-C while `roboglot policy endpoint up` creates, resumes or wakes an endpoint names the
+  command that stops its bill.** Only the wait for the endpoint to serve did. A Ctrl-C in the request
+  before it, or as the server was asked what it serves, ended the command without a word of an
+  endpoint that may be billing. It says which endpoint that is, how long it bills with no request
+  and `roboglot policy endpoint pause NAME`.
+- **An endpoint that fails is paused before its log is read.** The log came first, a request that may
+  take 30 s while the endpoint bills, and a Ctrl-C during it left the endpoint unpaused with nothing
+  said. The pause goes out first, and a Ctrl-C meanwhile says how to make sure of it.
 - **A local YOLO no longer holds up the run while it looks.** `--detector yolo` ran each forward
   pass on the event loop, so while a frame was in the network `go_to` could neither re-send its
   twist nor zero it once its deadman window had passed, and the body kept walking on its last
@@ -2117,6 +2130,20 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   written a byte of the token to the journal. `--token` still works, and warns. An empty token,
   from the flag or the variable, is no token: it was kept as an empty one, which a handshake that
   sent no token matched.
+- **A learned policy is served at a commit or a tag, and a branch is refused.** `--policy REPO@main`
+  was served at whatever had been pushed to `main` last, and a Hugging Face Endpoint fetched it again
+  each time it woke, so the policy that drives the arm could change between two runs, although the
+  help and the refusals said a commit or a tag, and every `--pin` was held to one. The checkpoint is
+  held as a pin is, before any of it is fetched, by `roboglot policy serve` and `policy check`, and
+  `roboglot policy endpoint up` holds it and every `--pin` before anything is created. A short commit
+  is refused too: give all 40 characters. A tag needs the Hub in reach, or `HF_HUB_OFFLINE` set, which serves it from
+  the machine's own cache as before.
+- **The token of this machine's own policy server goes to no other machine.** With no
+  `--policy-token` and no `ROBOGLOT_POLICY_TOKEN`, a run or `roboglot policy check` given an `https://`
+  server elsewhere sent it the token `roboglot policy serve` had written to
+  `~/.roboglot/policy.token` for the client beside it. The file is read for `127.0.0.1` and `::1`
+  alone now, and a server elsewhere with no token given is refused before anything connects, saying
+  where to put its own.
 - **Roboglot says when a ToddlerBot it reached over the network checks no token.** The daemon's
   handshake said nothing about it, so a client that sent a token connected to a daemon that checked
   none exactly as to one that had. The handshake says whether a token is checked (`auth`), and
