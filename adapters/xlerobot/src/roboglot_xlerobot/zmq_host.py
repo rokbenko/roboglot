@@ -46,6 +46,8 @@ from roboglot.transport.base import (
     Intent,
     RobotState,
     TransportError,
+    check_frame_pixels,
+    frame_header_guard,
 )
 from roboglot_xlerobot import upstream_api as up
 from roboglot_xlerobot.verbs import ARMS, GRIPPER_CLOSED, GRIPPER_OPEN, JOINTS
@@ -73,6 +75,23 @@ before the stop, with the servo gone on since. The second's motors were read aft
 out."""
 CONNECT_TIMEOUT_S = 5.0
 CALL_TIMEOUT_S = 2.0
+CAMERAS_AT_MOST = 3
+"""The colour cameras of the reference build (the note in the package's `DATASHEET`), each one more
+key of the one observation once its owner enables it in the host's config."""
+CAMERA_MAX_PIXELS = 1920 * 1080
+"""The largest frame one of them is taken to send: a 1080p webcam, the largest a USB webcam
+commonly gives, as the LeRobot adapter bounds a policy's camera. The host's config sets each
+camera's size in Python on the robot, and nothing on the wire says what it is."""
+OBSERVATION_MAX_BYTES = CAMERAS_AT_MOST * 4 * ((CAMERA_MAX_PIXELS * 3 + 2) // 3) + (1 << 20)
+"""The largest observation the host may send, 25,931,776 bytes: every camera's frame at its raw
+size, three bytes a pixel, as base64 writes it, and a megabyte for the seventeen floats and the
+keys, which take under one. The host's JPEG at quality 90 stays under that raw size even for a
+frame of noise, the worst picture for JPEG, so no observation of the world comes near it. A larger
+one is refused before any of it is read (`_PyZmqLink.open`), and the host is said to be refused
+rather than silent (`_refused`)."""
+_SMALLER = "Make its cameras fewer or smaller on the robot, then connect again."
+"""What can be done about a host whose observations are refused (`_refused`): its cameras are
+configured on the robot, and the link that refused one stays closed."""
 
 _VEL_KEYS = ("x.vel", "y.vel", "theta.vel")
 
@@ -96,15 +115,23 @@ class _PyZmqLink:
     def __init__(self) -> None:
         try:
             import zmq
+            from zmq.utils.monitor import recv_monitor_message
         except ImportError as e:  # pragma: no cover - exercised by tests/test_extras_absent
             raise AdapterNotInstalled("xlerobot", "roboglot[xlerobot]") from e
         self._zmq = zmq
+        self._event = recv_monitor_message
         self._ctx: Any = None
         self._cmd: Any = None
         self._obs: Any = None
+        self._watch: Any = None
+        self._up = False
+        self.refused = False
+        """Whether the observation link was closed on a message past `OBSERVATION_MAX_BYTES`, which
+        it never opens again, so that nothing more comes from a host that is still sending."""
 
     def open(self, host: str, cmd_port: int, obs_port: int) -> None:
         zmq = self._zmq
+        self._up = self.refused = False  # this link's, where the last one's outlived its close
         self._ctx = zmq.Context()
         # the host BINDS both sockets, so Roboglot connects; CONFLATE on each, as upstream sets
         # LINGER 0 at creation, not only on the close() path. A context that is garbage
@@ -118,23 +145,53 @@ class _PyZmqLink:
         self._obs = self._ctx.socket(zmq.PULL)
         self._obs.setsockopt(zmq.LINGER, 0)
         self._obs.setsockopt(zmq.CONFLATE, 1)
+        # Refused by libzmq from its header, before any of it is read. Without it the newest
+        # message was taken whole however large, since CONFLATE drops a message only once it has
+        # been received. libzmq closes the link on such a message and never opens it again, and
+        # says so only to a monitor (`_watched`).
+        self._obs.setsockopt(zmq.MAXMSGSIZE, OBSERVATION_MAX_BYTES)
+        self._watch = self._obs.get_monitor_socket(
+            zmq.EVENT_HANDSHAKE_SUCCEEDED | zmq.EVENT_DISCONNECTED | zmq.EVENT_CONNECT_RETRIED
+        )
+        self._watch.setsockopt(zmq.LINGER, 0)
         self._obs.connect(f"tcp://{host}:{obs_port}")
 
     def send(self, text: str) -> None:
         self._cmd.send_string(text, flags=self._zmq.NOBLOCK)
 
     def recv(self, timeout_ms: int) -> str | None:
-        if self._obs.poll(timeout_ms):
-            return str(self._obs.recv_string())
-        return None
+        text = str(self._obs.recv_string()) if self._obs.poll(timeout_ms) else None
+        self._watched()
+        return text
+
+    def _watched(self) -> None:
+        """Read what the observation link has done since it was last asked, in the thread that
+        receives on it. A link libzmq closed on a message past the bound is closed after its
+        handshake with nothing after it, where one the host closed is tried again at once
+        (`EVENT_CONNECT_RETRIED`), so the one is told from the other."""
+        zmq = self._zmq
+        while self._watch.poll(0):
+            event = self._event(self._watch)["event"]
+            if event == zmq.EVENT_HANDSHAKE_SUCCEEDED:
+                self._up, self.refused = True, False
+            elif event == zmq.EVENT_DISCONNECTED:
+                self.refused, self._up = self._up, False
+                if self.refused:
+                    # a link it goes on to try says so a moment later: waited for as long as it
+                    # waits before the try, or a host that has just exited reads as one refused
+                    self._watch.poll(self._obs.getsockopt(zmq.RECONNECT_IVL))
+            elif event == zmq.EVENT_CONNECT_RETRIED:
+                self.refused = False
 
     def close(self) -> None:
-        for sock in (self._cmd, self._obs):
+        if self._obs is not None and self._watch is not None:
+            self._obs.disable_monitor()
+        for sock in (self._cmd, self._obs, self._watch):
             if sock is not None:
                 sock.close(linger=0)
         if self._ctx is not None:
             self._ctx.term()
-        self._cmd = self._obs = self._ctx = None
+        self._cmd = self._obs = self._watch = self._ctx = None
 
 
 def split_address(address: str | None) -> tuple[str, int, int]:
@@ -221,9 +278,18 @@ class XLerobotZmq:
         with self._lock:
             self._require_link().send(json.dumps(payload))
 
-    def _recv_locked(self, timeout_ms: int) -> str | None:
+    def _recv_locked(self, timeout_ms: int) -> dict[str, Any] | None:
+        """The newest observation waiting, parsed, or None for none or one that does not parse.
+        Parsed here, in the worker that received it: an observation carries every camera as
+        base64, and parsed on the event loop it held every other task for as long as that took."""
         with self._lock:
-            return self._require_link().recv(timeout_ms)
+            raw = self._require_link().recv(timeout_ms)
+        if raw is None:
+            return None
+        try:
+            return dict(json.loads(raw))
+        except (ValueError, TypeError):
+            return None
 
     def _open_locked(self) -> None:
         with self._lock:
@@ -256,12 +322,8 @@ class XLerobotZmq:
         """Take the newest observation if one is waiting. Stamps on arrival: nothing on the
         wire carries a time, and a cached reading served as fresh is how a stopped robot looks
         like a moving one."""
-        raw = await self._call(self._recv_locked, timeout_ms)
-        if raw is None:
-            return False
-        try:
-            observation = dict(json.loads(raw))
-        except (ValueError, TypeError):
+        observation: dict[str, Any] | None = await self._call(self._recv_locked, timeout_ms)
+        if observation is None:
             return False
         # bool is a subclass of int, so an added flag would otherwise read back as state
         floats = {
@@ -284,6 +346,19 @@ class XLerobotZmq:
             return float("inf")
         return (time.monotonic() - self._rx_at) * 1000.0
 
+    def _refused(self) -> str | None:
+        """What to say where no observation comes because the host's are refused rather than
+        missing: it sent one past `OBSERVATION_MAX_BYTES`, which the link refused unread and closed
+        on (`_PyZmqLink.refused`). None while nothing was refused, and then a host that sends
+        nothing is said to be silent, as it always was."""
+        if getattr(self._link, "refused", False) is not True:
+            return None
+        return (
+            "The host's observations are refused: it sent one larger than the "
+            f"{OBSERVATION_MAX_BYTES:,} bytes Roboglot reads, and nothing more is read from its "
+            "observation port."
+        )
+
     # ── protocol ────────────────────────────────────────────────────────────────────
 
     async def connect(self) -> None:
@@ -299,6 +374,11 @@ class XLerobotZmq:
         while time.monotonic() < deadline:
             if await self._pump(POLL_MS):
                 return
+            if (refused := self._refused()) is not None:
+                raise TransportError(
+                    f"xlerobot: no observation from tcp://{self.host}:{self.obs_port}. {refused} "
+                    f"{_SMALLER}"
+                )
         raise TransportError(
             f"xlerobot: no observation from tcp://{self.host}:{self.obs_port} in "
             f"{self.connect_timeout_s:.0f}s. Is the host running on the robot? It is commented "
@@ -324,19 +404,15 @@ class XLerobotZmq:
         if not self._frame_b64:
             return None
         try:
-            opened = Image.open(
-                BytesIO(base64.b64decode(self._frame_b64, validate=True)), formats=["JPEG"]
-            )
-            opened.load()
-        except (
-            binascii.Error,
-            ValueError,
-            OSError,
-            UnidentifiedImageError,
-            Image.DecompressionBombError,
-        ):
+            data = base64.b64decode(self._frame_b64, validate=True)
+            with frame_header_guard(data), Image.open(BytesIO(data), formats=["JPEG"]) as opened:
+                # the header alone is read so far, and a JPEG of a few hundred bytes can claim a
+                # frame of hundreds of megabytes: one past the shared bound is no frame
+                check_frame_pixels(*opened.size)
+                img: Image.Image = opened.convert("RGB")
+        except (binascii.Error, ValueError, OSError, UnidentifiedImageError):
+            # FrameTooLarge is a ValueError, and the guard makes Pillow's own refusal one
             return None
-        img: Image.Image = opened.convert("RGB")
         if self.swap_colour:
             # the host encodes an RGB array with a call that assumes BGR, so the stored order
             # is swapped and swapping back is what recovers it (upstream_api.CAMERA_COLOR_ORDER)
@@ -348,6 +424,8 @@ class XLerobotZmq:
         await self._pump(0)
         joints = {j: self._state[f"{j}.pos"] for j in JOINTS if f"{j}.pos" in self._state}
         wz_deg = self._state.get("theta.vel", 0.0)
+        # there only while the host's observations are refused, for `link_fresh` to say so
+        refused = {"observations_refused": why} if (why := self._refused()) is not None else {}
         return RobotState(
             t=time.monotonic(),
             policy="idle",
@@ -373,6 +451,7 @@ class XLerobotZmq:
                 "stale_ms": round(self._stale_ms(), 1),
                 "stale_limit_ms": self.stale_limit_ms,
                 "host": f"tcp://{self.host}:{self.cmd_port}",
+                **refused,
             },
         )
 
@@ -503,9 +582,13 @@ class XLerobotZmq:
         await self._pump(POLL_MS)
         stale = self._stale_ms()
         if stale > self.stale_limit_ms:
-            raise HeartbeatError(
+            said = (
                 f"xlerobot: no observation for {stale:.0f} ms (limit {self.stale_limit_ms:.0f}). "
-                "The host has stopped answering; it exits by itself an hour after it was "
+            )
+            if (refused := self._refused()) is not None:
+                raise HeartbeatError(f"{said}{refused} {_SMALLER} {self._watchdog()}")
+            raise HeartbeatError(
+                f"{said}The host has stopped answering; it exits by itself an hour after it was "
                 f"started. {self._watchdog()}"
             )
 
@@ -552,10 +635,11 @@ class XLerobotZmq:
             return
         if (stale := self._stale_ms()) > self.stale_limit_ms:
             heard = "since it connected" if self._rx_at is None else f"for {stale:.0f} ms"
+            why = "" if (refused := self._refused()) is None else f"{refused} "
             self.stop_error = (
                 f"no observation has come from the host {heard}, past its "
                 f"{self.stale_limit_ms:.0f} ms watchdog window, so this stop is not known to have "
-                f"reached it. {self._watchdog()}"
+                f"reached it. {why}{self._watchdog()}"
             )
         else:
             self.stop_unconfirmed = False  # a host still publishing: nothing to say

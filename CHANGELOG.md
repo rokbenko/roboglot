@@ -1683,6 +1683,27 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   older than four of the stream's own periods, two seconds at least, the Microduck's rule for the
   same hazard, is not handed out, and the verb that wanted it says `the newest image on` the topic
   and how old it is.
+- **An XLeRobot's or an AlohaMini's observation has a size limit, and is parsed off the event
+  loop.** Neither observation socket bounded a message, so the newest observation was taken whole
+  however large and parsed on the event loop, its cameras included, which held every verb and the
+  heartbeat for as long as that took. An XLeRobot's observation larger than 25,931,776 bytes, or
+  an AlohaMini's reply larger than 32,152,576, every camera at a 1080p frame's raw size, is
+  refused before it is parsed now, nothing more is read from that port after it, and the
+  heartbeat, a stop, a connect and a verb that needs a fresh reading say `The host's observations
+  are refused` and why, rather than that the host has stopped answering. An observation is parsed
+  in the thread that received it, and one within the limit reads as before.
+- **An AlohaMini host's camera names reach the pilot only as short names.** The names in the
+  host's `_images` list, or in its name frames, went into the manifest and the system prompt as
+  they came, any count, length or character, a newline among them, so a host could write lines of
+  its own into what the pilot reads. A name is kept now only as letters, digits, `_` and `-`, 64
+  at most, and five names at most, every camera position upstream's config declares; the rest are
+  left out with one warning that says how many and why. Upstream's own names pass as before.
+- **An XLeRobot's or an AlohaMini's camera frame that claims to be enormous is refused before it
+  is decoded.** Both decoded the picture they kept with no bound but Pillow's, which only warns
+  until twice its limit, so a JPEG of a few hundred bytes whose header claimed 7681 by 4320 pixels
+  was decoded in full. A frame whose header claims more than 33,177,600 pixels, an 8K UHD frame,
+  the largest a robot's camera sends, is no frame now, as one that does not decode is, and nothing
+  of it is decoded. A frame within the bound decodes as it did.
 - **An XLeRobot's or an AlohaMini's stop to a host that has gone silent no longer reads as
   stopped.** Their command sockets take a send whether anything reads it or not, so a stop to a
   host stuck in a cycle said `stopped (velocity zeroed)` while its wheels kept turning, and the
