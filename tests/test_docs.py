@@ -54,11 +54,19 @@ def test_every_body_roboglot_ships_has_a_row_on_the_safety_pages_other_bodies() 
 
 
 def _what_stops_each_body() -> dict[str, str]:
-    """The safety page's own cell for each adapter: what stops its body when Roboglot goes quiet."""
+    """The safety page's own cell for each adapter: what stops its body when Roboglot goes quiet.
+    A cell whose detail stands in a section of the page, which it links, is read with that
+    section."""
     page = (REPO / "docs" / "concepts" / "safety.md").read_text(encoding="utf-8")
     section = page.split("## On other bodies", 1)[1].split("\n## ", 1)[0]
     rows = re.findall(r"^\| [^|]*\(`(\w+):\*`\) \| ((?:[^|\\]|\\.)*) \|", section, flags=re.M)
-    return dict(rows)
+    told = {_github_slug(part.split("\n", 1)[0]): part for part in page.split("\n### ")[1:]}
+    return {
+        name: "\n".join(
+            [cell, *(told[to] for to in re.findall(r"\]\(#([^)]+)\)", cell) if to in told)]
+        )
+        for name, cell in rows
+    }
 
 
 def test_the_safety_page_says_of_each_body_what_its_manifest_says() -> None:
@@ -85,7 +93,9 @@ def test_the_safety_page_says_of_each_body_what_its_manifest_says() -> None:
         if info.kind == "described":
             continue  # nothing of Roboglot's moves it, so there is nothing a deadman would stop
         says_none = re.search(
-            r"\b(?:no|neither|nothing|without)\b[^.;]*\b(?:deadman|watchdog)\b", cell
+            r"\b(?:no|neither|nothing|without)\b[^.;]*\b(?:deadman|watchdog)\b",
+            cell.split("\n")[0],
+            re.I,
         )
         assert bool(says_none) != authority.deadman, f"{info.name}: {authority}: {cell}"
 
@@ -132,8 +142,8 @@ def test_the_safety_page_and_the_readme_put_the_question_after_the_gates_that_re
     the table and the README's sentence are held to it, so neither can drift back to the old
     one."""
     before = [
-        *("abort", "allowlist", "unknown", "verdict", "params", "segment", "budget"),
-        *("abort_when", "precondition", "confirm"),
+        *("abort", "allowlist", "unknown", "peer", "paused", "verdict", "params", "stopped"),
+        *("segment", "budget", "preempted", "abort_when", "precondition", "confirm"),
     ]
     order = [gate for gate in _gates_on_the_safety_page() if gate in before]
     assert order == before, order
@@ -144,12 +154,6 @@ def test_the_safety_page_and_the_readme_put_the_question_after_the_gates_that_re
     )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="docs/concepts/safety.md's table of gates has `peer`, `paused`, `stopped` and "
-    "`preempted` after `confirm`, and the executor checks all four before it. The page is being "
-    "rewritten: take this mark off with the commit that puts the rows in the code's order.",
-)
 def test_the_safety_page_has_the_gates_in_the_code_s_order() -> None:
     """The page says the executor "applies these in order and stops at the first one that refuses",
     so a reader takes a row's place for when it is checked."""
