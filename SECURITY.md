@@ -751,7 +751,7 @@ tunnel. If you bind it wide, everyone on that network can watch your home.
 
 ### The ToddlerBot daemon
 
-`bridge/toddlerbot/roboglot_toddlerbot_bridge.py` is a TCP listener that drives a 3 kg humanoid
+`bridge/toddlerbot/roboglot_toddlerbot_bridge.py` is a TCP listener that drives a 3.4 kg humanoid
 which cannot get up if it falls. It is a larger surface than the Open Duck's because it owns the 50
 Hz loop rather than feeding one.
 

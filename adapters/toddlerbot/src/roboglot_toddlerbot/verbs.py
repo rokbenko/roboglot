@@ -302,7 +302,7 @@ async def search_scan(ctx: VerbContext, p: SearchScanParams) -> VerbResult:
 
     `scan_mode` turns any robot that has both mobility and the twist intent, which is the
     right answer for a duck and the wrong one here: with a walk checkpoint staged this body
-    is mobile, so the shared verb would pirouette a fall-prone 3 kg humanoid to look for a
+    is mobile, so the shared verb would pirouette a fall-prone 3.4 kg humanoid to look for a
     ball, and there is no get-up policy if it goes over. The neck is right there.
 
     And the shared sweep waits `TICK_S` between commanding a gaze angle and taking the frame,

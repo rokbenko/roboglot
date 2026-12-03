@@ -1117,7 +1117,7 @@ just before a write says nothing about what that write did.
 - **Work through**
   [adapters/alohamini/hardware-checklist.md](../adapters/alohamini/hardware-checklist.md).
 
-### A ToddlerBot (a 56 cm, 3 kg humanoid)
+### A ToddlerBot (a 56 cm, 3.4 kg humanoid)
 
 - **It cannot get up.** There is no get-up policy for this body at the pinned commit, so a fall
   ends the run and needs a human. Every moving verb refuses once it is down.
