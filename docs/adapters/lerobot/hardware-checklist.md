@@ -596,15 +596,16 @@ means, and which moments move the arm without anybody asking for it.
 
     **A third time, with one Ctrl-C and a fold that stalls.**
 
-    * **Hold the fold back.** As the arm folds to the rest pose, lay a flat hand on the forearm
-      and hold it back gently, the other hand on the switch. The rest move should stop where
-      your hand stops it and hold the arm there. In
-      [E172](../../examples/lerobot/e172/README.md) the arm did not stop for a hand, and pushed
-      on until its time ran out. The next bullet's question comes either way.
+    * **Put firm foam in the fold's way, and no hand.** Before the Ctrl-C, put a block of it
+      where the forearm comes down, and keep one hand on the switch. The body joints have no
+      torque cap: in [E172](../../examples/lerobot/e172/README.md) the arm did not stop for a
+      hand, and pushed on until its time ran out. Soft foam it squeezes, and that could not be
+      pulled out while torque was on.
+    * **Watch it miss.** The rest move should stop against the foam and hold the arm there. The
+      next bullet's question comes as well where it pushes on until its time runs out.
     * **Let the question run out.** At a terminal the run then asks you to clear the arm's way
       and press Enter for a second fold, the first of the two questions in step 6. Let its 60 s
-      run out, so torque stays on, and take your hand away: the arm should stay where it
-      stopped.
+      run out, so torque stays on: the arm should stay where it stopped.
     * **Read the close's line.** It says the arm is not at its rest pose, and names the joint
       furthest from it with where it reads and its goal. It says that joint has stopped moving,
       or that the time ran out, and goes on `so torque was left on and it is holding its pose`.
@@ -617,16 +618,16 @@ means, and which moments move the arm without anybody asking for it.
       that Roboglot `could not keep torque on, so the arm was released where it stood` means the
       disconnect let go after all, which an arm Roboglot built should never do. Report it, and
       whether the arm dropped.
-    * **Report** the line as it came, and whether the arm moved after your hand left it. Then
-      put the arm down, as the warning above step 10 says.
+    * **Report** the line as it came, and whether the arm moved after it had stopped. Then put
+      the arm down, as the warning above step 10 says.
 
     **Then twice more, for the two questions** a fold that missed asks at a terminal, each time
-    with one Ctrl-C and the fold back held off under a flat hand as above.
+    with one Ctrl-C and the foam in the fold's way as above.
 
-    * **The first time, answer the first question.** Take your hand off the arm, keep both hands
-      out of its path, and press Enter. The arm should fold the rest of the way, the run should
+    * **The first time, answer the first question.** Take the foam out, keep both hands out of
+      the arm's path, and press Enter. The arm should fold the rest of the way, the run should
       say `the arm reached its rest pose this time`, and the close should let go of it there.
-    * **The second time, press Enter and hold the second fold back as well,** gently, so that it
+    * **The second time, leave the foam where it is and press Enter,** so that the second fold
       misses too. Only then should the second question come, saying that Enter now takes torque
       off where the arm stands and that the arm will drop.
     * **Put a hand under the arm and take its weight before you press that Enter.** It should go
@@ -1014,7 +1015,8 @@ An arm has run on it since 2026-11-10, and no log answers these in full:
   - Report how long each took to be said, and the USB pull of step 13 the same way.
 - **Whether a stalled gripper or forearm still stops the move.** LeRobot 0.7.0 raises nothing
   for an overload, so Roboglot's stall check and its 60 °C refusal are what is left. Try it on
-  the forearm held back in step 14's third Ctrl-C, and on the gripper closed on foam in step 17.
+  the forearm stopped by foam in step 14's third Ctrl-C, and on the gripper closed on foam in
+  step 17.
 
 ### Two with one answer each, from one arm on one laptop
 
