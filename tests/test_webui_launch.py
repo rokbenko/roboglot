@@ -133,13 +133,69 @@ def test_the_page_asks_for_its_token_everywhere_and_is_waited_for_where_it_liste
     config = launch.CONFIG
     assert config is not None and config.token and config.home == tmp_path
     assert waited == [polled]
-    assert opened == [f"{polled}/?token={config.token}"]
+    way_in = tmp_path / launch.OPEN_FILE
+    assert opened == [way_in.resolve().as_uri()]
+    assert f'url={polled}/?token={config.token}"' in way_in.read_text(encoding="utf-8")
     assert said[0].startswith("roboglot ui: http") and said[0].endswith(f"?token={config.token}")
     warned = any("can drive your robots" in line for line in said)
     assert warned == (not launch.is_loopback(bind)), "the warning and the QR code: off loopback"
     (argv,) = started
     assert argv[argv.index("--server.address") + 1] == bind
     assert len(os.environ[launch.COOKIE_SECRET_ENV]) == 64, "a secret of this start's own"
+
+
+def test_the_browser_is_handed_no_token_and_a_private_file_sends_it_on(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The browser was handed the address with the token in it. On Linux the standard library
+    starts xdg-open or the browser with what it is handed as an argument, and every account on
+    the machine can read a command line, where the token is there to keep them off the page. It
+    is handed a file only its owner may read, and where that cannot be written, the page is
+    still announced and the person is told to open the address themselves."""
+    import subprocess
+    import webbrowser
+
+    opened: list[str] = []
+    said: list[str] = []
+    ran: list[list[str]] = []
+    _fake_streamlit(monkeypatch, [])
+    monkeypatch.setattr(launch, "_when_up", lambda _url, then, within_s=60.0: then())
+    monkeypatch.setattr(launch.webbrowser, "open", opened.append)
+
+    def serve() -> str:
+        launch.serve(
+            folder=tmp_path,
+            bind="127.0.0.1",
+            port=8611,
+            browser=True,
+            token_dir=tmp_path,
+            new_token=False,
+            say=said.append,
+        )
+        assert launch.CONFIG is not None and launch.CONFIG.token
+        return launch.CONFIG.token
+
+    def popen(command: list[str], **_kw: Any) -> Any:
+        ran.append(list(command))
+        return SimpleNamespace(poll=lambda: None)
+
+    token = serve()
+    with monkeypatch.context() as patched:
+        patched.setattr(subprocess, "Popen", popen)
+        webbrowser.BackgroundBrowser("xdg-open").open(*opened)
+    assert ran and not [arg for command in ran for arg in command if token in arg], ran
+    if sys.platform != "win32":
+        assert stat.S_IMODE(os.stat(tmp_path / launch.OPEN_FILE).st_mode) == 0o600
+
+    def refuse(_path: Path, _data: bytes) -> None:
+        raise PermissionError("read-only")
+
+    monkeypatch.setattr(launch, "_write_private", refuse)
+    opened.clear()
+    said.clear()
+    assert serve() == token
+    assert not opened and said[0] == f"roboglot ui: http://127.0.0.1:8611/?token={token}"
+    assert said[-1].startswith("The browser was not opened (read-only)"), said
 
 
 def test_the_qr_picture_is_kept_private_and_reads_back_as_the_address(tmp_path: Path) -> None:
