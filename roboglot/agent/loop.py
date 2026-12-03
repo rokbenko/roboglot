@@ -818,6 +818,10 @@ class AgentLoop:
         the arm down closes it again (`_close_what_the_hand_back_opened`)."""
         self._no_fold = False
         """The hand-back left the arm where it is: a press, or a gripper that would not open."""
+        self._let_go_to_place = False
+        """The arm was let go of for somebody to place, whether or not they then answered. It is
+        in their hands from that moment, so a fold after it has to give them time to come away
+        (`_hands_away`), and the run that ends in the wait folds it with no hand-back to."""
         self._handed_over = False
         """Somebody answered the invitation to place this arm, so the gripper may be holding
         whatever they put in it.
@@ -1758,6 +1762,7 @@ class AgentLoop:
         self._emit("hand_off", stage="released", how=released.how, reason=released.reason)
         if not released.ok:
             raise Aborted(f"the arm was not handed over: {released.reason}")
+        self._let_go_to_place = True
         # this Enter energises the arm where it is and starts the run, so an Enter typed ahead,
         # or the repeat of one held from the question before, is passed by with
         # `ENTER_TOO_SOON` rather than taken, as at every other question whose Enter moves the
@@ -2124,6 +2129,20 @@ class AgentLoop:
             return
         if shut.how != "none":
             self._emit("hand_off", stage="closed", reason=shut.reason, position=shut.position)
+
+    async def _taken_back(self) -> None:
+        """The count before the fold of a run that ended while somebody was placing the arm.
+
+        A Ctrl-C in that wait, or a keyboard that went away in it, takes the arm back by the
+        teardown's stop, where their hand has it, and the fold used to start in the same breath,
+        under that hand. `robot release`, `doctor` and the hand-back each count `HANDS_AWAY_S`
+        first, and so does this, in the same words and with the same press to hold the arm where it
+        is. Nothing is counted over an arm whose take-hold was refused: it is still in their hands
+        (`in_hand`), they have been told so, and nothing folds it."""
+        hand = self.cfg.hand_off
+        if hand is None or getattr(self.cfg.transport, "in_hand", None) is True:
+            return
+        await self._hands_away(hand)
 
     async def _hands_away(self, hand: HandOff) -> None:
         """The count between the hand-back and the fold, on every way the question can end.
@@ -3977,6 +3996,11 @@ class AgentLoop:
                 # neither fighting a verb nor happening after the arm has already folded up
                 with contextlib.suppress(Exception):
                     await self._hand_back()
+            elif self._let_go_to_place:
+                # the wait for somebody to place it ended the run, and the stop above took the arm
+                # out of their hands, which are still at it as the fold comes up
+                with contextlib.suppress(Exception):
+                    await self._taken_back()
             folded: RestResult | None = None
             with contextlib.suppress(Exception):
                 # after the stop and before the close: the stop holds the arm where it is,
