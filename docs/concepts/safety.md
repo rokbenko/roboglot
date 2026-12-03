@@ -447,7 +447,9 @@ so. A fresh press does this instead:
   pose. The transport is still closed, and the record still ends with a `run_end` and a summary.
 * **In the 3 seconds that follow that question,** however it ended, or in the fold after them,
   it holds the arm where it is with nothing released. That is so on a run a press ended too,
-  because somebody may be at the jaws.
+  because somebody may be at the jaws. A run that ended while you were placing the arm takes it
+  from your hand and gives you the same 3 seconds before it folds, with the same press to hold
+  it.
 
 **The two questions over a missed fold.**
 
@@ -1040,8 +1042,9 @@ Roboglot picks it up before it folds it.** That state takes a Ctrl-C during the 
 or a heartbeat that died there.
 
 The way out of it is the `stop` every teardown opens with. On an arm that is in somebody's hand
-that stop takes hold first, at wherever your hand has it, and the rest move then puts it down
-from there. Sending a goal to a limp servo would have been a stop that stopped nothing.
+that stop takes hold first, at wherever your hand has it. You are told to take your hands away,
+and 3 seconds later the rest move puts it down from there. Sending a goal to a limp servo would
+have been a stop that stopped nothing.
 
 **It never takes hold while a joint reads outside its calibrated travel.** A goal written where
 that joint is lies past the travel and is pulled to the end of it, and none leaves the servo the

@@ -769,6 +769,13 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   toward the last goal it was sent. A fold that stalls says the same of its hold, inside the line
   that asks you to clear the arm's way. And a hold that fails says why it failed, where it used to
   keep the reason an earlier stop had failed for, unless a call still out on the bus has given one.
+- **A Ctrl-C while you place the arm gives your hands their 3 seconds before it folds.** In the wait
+  of a `--by-hand` run, with the arm limp and in your hands, a Ctrl-C or `q` ends the run: the arm
+  is taken hold of where your hand has it and folds to its rest pose. That fold began in the same
+  breath, under your hand. It is announced and counted now, as `roboglot robot release`, `doctor`
+  and the end of such a run count before they fold, and a fresh Ctrl-C or `q` in those seconds holds
+  the arm where it is. An arm Roboglot does not take hold of, with a joint outside its travel, stays
+  in your hands and is not folded, as before.
 - **An arm left holding is told what holding does, and no longer that it will not fall.** A close
   away from the rest pose keeps torque on, and said the arm `will not fall as it stands`, with no
   word of time, while from the close on nothing reads its servos: holding a pose heats them, and
