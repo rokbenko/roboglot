@@ -112,10 +112,9 @@ def beacon_from_txt(
 # nothing either: anybody can send any beacon id, and only the passport behind it, signed by its
 # owner and checked in the hello, settles who a robot is.
 
-#: The three UUIDs of the passport's Bluetooth half, each `uuid5(NAMESPACE_URL, SPEC_URL + "#"
-#: + name)` for `ble-service`, `ble-rx` and `ble-tx`, so anybody can recompute them, and a
-#: version-5 UUID cannot fall in the Bluetooth SIG's base range, whose UUIDs are version 1.
-SPEC_URL = "https://github.com/rokbenko/quackd/blob/main/docs/passport/spec.md"
+#: The three UUIDs of the passport's Bluetooth half, `ble-service`, `ble-rx` and `ble-tx`, fixed
+#: by the specification (5.6). Each is a version-5 UUID, which cannot fall in the Bluetooth SIG's
+#: base range, whose UUIDs are version 1.
 BLE_SERVICE_UUID = "b68a53ea-46e1-50d4-81a3-039a0500a15d"
 #: written by a central that dialled this robot: link frames in
 BLE_RX_UUID = "ba6288b5-e97c-51d2-a7b4-9cd04f5ad64c"

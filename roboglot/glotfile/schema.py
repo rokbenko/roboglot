@@ -608,7 +608,7 @@ def json_schema() -> dict[str, Any]:
     schema = GlotFrontmatter.model_json_schema()
     schema = {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "$id": "https://github.com/rokbenko/quackd/blob/main/roboglot/glotfile/schema.json",
+        "$id": "https://github.com/rokbenko/roboglot/blob/main/roboglot/glotfile/schema.json",
         **schema,
     }
     return schema

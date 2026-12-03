@@ -82,7 +82,7 @@ def test_a_released_section_left_without_a_hash_says_to_run_add() -> None:
     assert problem.startswith("[9.9.9] is released and has no hash") and "add 9.9.9" in problem
     added = lock_script.add(dated, LOCK, "9.9.9")
     assert lock_script.problems(dated, added) == []
-    assert next(iter(added["sections"])) == "9.9.9" and added["accepted"] == []
+    assert next(iter(added["sections"])) == "9.9.9" and added["accepted"] == LOCK["accepted"]
 
 
 def test_add_locks_only_the_newest_released_section_and_only_once() -> None:
@@ -101,7 +101,8 @@ def test_update_takes_a_changed_hash_only_with_a_reason_and_keeps_it() -> None:
         lock_script.update(changed, LOCK, "  ", "2099-01-01")
     lock, versions = lock_script.update(changed, LOCK, "a mended typo", "2099-01-01")
     assert versions == [RELEASED[2]] and lock_script.problems(changed, lock) == []
-    (entry,) = lock["accepted"]
+    *before, entry = lock["accepted"]
+    assert before == LOCK["accepted"], "what was accepted earlier stays"
     assert entry == {
         "version": RELEASED[2],
         "old": LOCK["sections"][RELEASED[2]],
@@ -134,5 +135,5 @@ def test_the_command_line_checks_adds_and_accepts_on_the_files_it_is_given(
     changelog.write_bytes(_changed_byte(changelog.read_text(encoding="utf-8"), "9.9.9").encode())
     assert lock_script.main([*paths, "check"]) == 1
     assert lock_script.main([*paths, "update", "--accept", "a mended typo"]) == 0
-    assert json.loads(lock.read_text(encoding="utf-8"))["accepted"][0]["version"] == "9.9.9"
+    assert json.loads(lock.read_text(encoding="utf-8"))["accepted"][-1]["version"] == "9.9.9"
     assert lock.read_bytes().endswith(b"}\n") and b"\r\n" not in lock.read_bytes()

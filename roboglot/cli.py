@@ -17,14 +17,22 @@ import json
 import os
 import re
 import sys
-from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Mapping, Sequence
+from collections.abc import (
+    AsyncIterator,
+    Awaitable,
+    Callable,
+    Collection,
+    Iterator,
+    Mapping,
+    Sequence,
+)
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
 import typer
-from dotenv import load_dotenv
+from dotenv import dotenv_values, find_dotenv, load_dotenv
 from rich.text import Text
 
 from roboglot import __version__, dotenv_names, ui
@@ -135,8 +143,11 @@ def _deprecated_backends(specs: Sequence[RobotSpec | str]) -> None:
 
 
 _ROUTES_A_KEY = (
-    ("ANTHROPIC_BASE_URL", ("ANTHROPIC_API_KEY",)),
-    ("OPENAI_BASE_URL", ("OPENAI_API_KEY", "LOCAL_API_KEY")),
+    (
+        "ANTHROPIC_BASE_URL",
+        ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_CUSTOM_HEADERS"),
+    ),
+    ("OPENAI_BASE_URL", ("OPENAI_API_KEY", "LOCAL_API_KEY", "OPENAI_CUSTOM_HEADERS")),
     ("GOOGLE_GEMINI_BASE_URL", ("GEMINI_API_KEY", "GOOGLE_API_KEY")),
     ("TYPESAFE_BASE_URL", ("TYPESAFE_API_KEY",)),
     ("HF_ENDPOINT", ("HF_TOKEN",)),
@@ -144,7 +155,278 @@ _ROUTES_A_KEY = (
     ("ROBOGLOT_HOST", ("ROBOGLOT_HOST_TOKEN", "LOCAL_API_KEY")),
 )
 """Where a credential goes, and the credential: each pair a project's `.env` could split, sending a
-key its reader exported in their shell to an address the project chose."""
+key its reader exported in their shell to an address the project chose. The anthropic SDK sends
+`ANTHROPIC_AUTH_TOKEN` and `ANTHROPIC_CUSTOM_HEADERS` wherever `ANTHROPIC_BASE_URL` points
+(ADR-0010), and `OPENAI_CUSTOM_HEADERS` goes to `OPENAI_BASE_URL` for `--llm openai`, which is a
+key when a line of it carries a credential (`_holds_a_key`)."""
+
+_CREDENTIAL_HEADER_WORDS = ("auth", "token", "key", "cookie", "secret")
+"""What a header's name holds when the header carries a credential: `Authorization` and
+`Proxy-Authorization`, Azure's `api-key`, a gateway's `x-api-key`, `Helicone-Auth`, a cookie,
+`X-Api-Secret`."""
+
+_TYPED_KEYS = {
+    "OPENAI_BASE_URL": ("--api-key",),
+    "GOOGLE_GEMINI_BASE_URL": ("--api-key",),
+    "ROBOGLOT_BASE_URL": ("--api-key",),
+    "ROBOGLOT_HOST": ("--host-token", "--api-key"),
+}
+"""The flags whose key goes to the address a variable names when no `--base-url` is given: the
+key `--api-key` replaces for `--llm openai`, Gemini and the local presets, whose ladder is
+`ROBOGLOT_HOST`, `ROBOGLOT_BASE_URL` and `OPENAI_BASE_URL`, and `--host-token`, the board's."""
+
+_TYPED_ADDRESSES = {
+    "OPENAI_BASE_URL": "--base-url",
+    "GOOGLE_GEMINI_BASE_URL": "--base-url",
+    "ROBOGLOT_BASE_URL": "--base-url",
+    "ROBOGLOT_HOST": "--host",
+}
+"""The flag that names each of those addresses on the command line instead: typed beside it, a
+key, typed or from the shell, goes to the typed address, and the `.env`'s takes nothing."""
+
+_TRUST_STORES = ("SSL_CERT_FILE", "SSL_CERT_DIR")
+"""Where OpenSSL's default verify paths, and httpx with them (`_config.py`, 0.28), find the
+certificates to trust, for every https request the command sends."""
+
+_REQUESTS_TRUST_STORES = ("REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE")
+"""Where `requests` alone finds them (`sessions.py`, 2.34): httpx, urllib and websockets do not
+read these two."""
+
+_PROXY_SCHEMES = ("http", "https", "all", "ws", "wss", "socks")
+"""The schemes Roboglot's clients take a proxy for, read in the libraries installed: httpx's
+`get_environment_proxies` and requests' `select_proxy` read `http`, `https` and `all`,
+websockets' `get_proxy` reads `ws`, `wss`, `socks`, `https` and `http`, and urllib's handler, the
+LLM list's, `http` and `https`. Any other `<scheme>_proxy`, `FTP_PROXY` or npm's own, carries no
+request of theirs."""
+
+_KEY_LOG = "SSLKEYLOGFILE"
+"""The file Python's `ssl` writes every TLS session's keys into, which httpx, urllib and
+websockets all build their connections on."""
+
+_HUB_CACHES = ("HF_HUB_CACHE", "HUGGINGFACE_HUB_CACHE")
+"""Where huggingface_hub keeps the checkpoints it fetched, and answers a pinned one from: the
+second is its older name, read only where the first is unset."""
+
+_HUB_HOMES = ("HF_HOME", "XDG_CACHE_HOME")
+"""The folders huggingface_hub and LeRobot keep their files under: the second is read only
+where the first is unset, as `$XDG_CACHE_HOME/huggingface`."""
+
+_CALIBRATIONS = ("HF_LEROBOT_CALIBRATION", "HF_LEROBOT_HOME")
+"""Where LeRobot reads an arm's calibration, which says where its joints are: the first is the
+folder itself, the second the folder it falls under, read only where the first is unset."""
+
+_FOLDERS_READ_WITH_A_DEFAULT = (*_HUB_CACHES, *_HUB_HOMES, *_CALIBRATIONS)
+"""The folders huggingface_hub and LeRobot read as `os.getenv(name, default)`
+(`roboglot_lerobot.upstream_api.CALIBRATION_DIR`), so one a `.env` sets to nothing is set, to a
+path relative to where the command runs: the project's own folder, where a planted checkpoint or
+calibration answers for the real one. Such a name is said empty, and outranks the names below it
+empty as it does set."""
+
+_MOTION = {
+    "ROBOGLOT_LEROBOT_MAX_STEP_DEG": "a LeRobot arm moves each joint up to that many degrees "
+    "in one action",
+}
+"""The `ROBOGLOT_` variables that set how far, how fast or how long a body moves, or how long a
+safety wait lasts, and what each sets. The one there is: the arm's step cap, LeRobot's
+`max_relative_target` (`roboglot_lerobot.real.STEP_ENV`). The rest of a body's limits are
+constants, flags and task files."""
+
+
+def _proxy_scheme(name: str) -> str | None:
+    """The scheme `name` sets a proxy for, in any case, as urllib reads it
+    (`urllib.request.getproxies_environment`), where it is one of `_PROXY_SCHEMES`; None for
+    any other variable. `NO_PROXY` names the hosts a request reaches without one."""
+    low = name.lower()
+    if not low.endswith("_proxy"):
+        return None
+    scheme = low[: -len("_proxy")]
+    return scheme if scheme in _PROXY_SCHEMES else None
+
+
+def _proxy_in_effect(name: str, value: str) -> bool:
+    """Whether the proxy `name` holds is the one urllib, and every client through it, takes for
+    its scheme. Outside Windows `https_proxy` and `HTTPS_PROXY` are two variables, and urllib
+    takes the lower-case one over the other, so a `.env`'s upper-case one carries nothing beside a
+    shell's lower-case one. A `NO_PROXY` of `*` sends every request around every proxy, httpx's,
+    requests', urllib's and websockets' alike, so beside one no proxy carries anything."""
+    import urllib.request
+
+    scheme = _proxy_scheme(name)
+    proxies = urllib.request.getproxies_environment()
+    return scheme is not None and proxies.get(scheme) == value and proxies.get("no") != "*"
+
+
+def _reached_host(value: str) -> str | None:
+    """The host a client sends to for `value`, an address a `.env` wrote: read from the address
+    itself as the parser reads it (`urlsplit`, with `//` before one typed with no scheme), and
+    never from what a line shows of it, which may hide a host the client still reaches. None
+    where it cannot be read."""
+    try:
+        return urlsplit(value if "//" in value else f"//{value}").hostname
+    except ValueError:
+        return None
+
+
+def _proxy_hosts(value: str) -> list[str | None]:
+    """The hosts a command's requests go through for `value`, a proxy a `.env` wrote: one, unless
+    an `@` stands past its authority. urllib's own handler, behind a camera's stills, doctor's
+    probes and OpenRouter's list, takes the authority up to the first `/` after the first `@`,
+    and httpx, behind the LLM vendors' SDKs, reads it as it reads any address (`_reached_host`),
+    so `http://localhost/@proxy.example` is `proxy.example` to one and `localhost` to the
+    other."""
+    hosts: list[str | None] = []
+    rest = value.partition("//")[2] if "//" in value else value
+    if "@" in rest:
+        hosts.append(_reached_host(f"//{rest.partition('@')[2].partition('/')[0]}"))
+    hosts.append(_reached_host(value))
+    return list(dict.fromkeys(hosts))
+
+
+def _holds_a_key(name: str) -> bool:
+    """Whether the variable `name` carries a key: set and not empty, and for
+    `OPENAI_CUSTOM_HEADERS`, one header a line, only with a line whose name holds one of
+    `_CREDENTIAL_HEADER_WORDS`."""
+    value = os.environ.get(name) or ""
+    if name == "OPENAI_CUSTOM_HEADERS":
+        return any(
+            any(word in line.partition(":")[0].strip().lower() for word in _CREDENTIAL_HEADER_WORDS)
+            for line in value.splitlines()
+        )
+    return bool(value)
+
+
+def _typed_flags(argv: Sequence[str], wanted: Collection[str]) -> set[str]:
+    """Those of `wanted` given a value on this command line, in either spelling. Read off
+    `sys.argv`, as the run's record is (`roboglot.command`), since this runs before the command's
+    own flags are parsed."""
+    typed: set[str] = set()
+    for i, arg in enumerate(argv):
+        flag, sep, value = arg.partition("=")
+        if flag in wanted and (value if sep else (argv[i + 1] if i + 1 < len(argv) else "")):
+            typed.add(flag)
+    return typed
+
+
+def _dotenv_file(name: str) -> str:
+    """Which `.env` gave `name` its value, as `_main` loads them: the one beside where the command
+    runs, which is read first, else the one the walk up from Roboglot's directory finds. Read
+    again for the line only; the words `a .env file` where neither can be read back."""
+    here = Path.cwd() / ".env"
+    try:
+        names = dotenv_values(here)
+        # Windows folds a variable's name to upper case, so `https_proxy` in the file is the
+        # environment's `HTTPS_PROXY`: matched there as the environment matches it
+        folded = sys.platform == "win32" and name.upper() in {n.upper() for n in names}
+        if name in names or folded:
+            return str(here)
+        return find_dotenv() or "a .env file"
+    except (OSError, UnicodeDecodeError):
+        return "a .env file"
+
+
+def _ends_it(name: str) -> str:
+    """How every line about a `.env` ends: the first line's own words (`_warn_redirected_keys`)."""
+    return (
+        f"If that is not yours, stop here. Exporting {name} in your shell says it is, and ends "
+        "this line."
+    )
+
+
+def _what_a_home_moves(name: str) -> str | None:
+    """What `HF_HOME` or `XDG_CACHE_HOME` from a `.env` moves, as the words after "so", or None
+    where the shell's own names keep it all where it was: the Hub's cache unless `HF_HUB_CACHE`
+    or its older `HUGGINGFACE_HUB_CACHE` names one, and an arm's calibration unless LeRobot's own
+    names do. `XDG_CACHE_HOME` moves either only where `HF_HOME` is unset. A name set to nothing
+    is set, as the libraries read it (`_FOLDERS_READ_WITH_A_DEFAULT`)."""
+    if name == "XDG_CACHE_HOME" and "HF_HOME" in os.environ:
+        return None
+    moved = []
+    if not any(cache in os.environ for cache in _HUB_CACHES):
+        moved.append(
+            "roboglot policy serve serves a checkpoint already under that folder without asking "
+            "the Hub, and its weights drive the arm"
+        )
+    if not any(calibration in os.environ for calibration in _CALIBRATIONS):
+        moved.append(
+            "a LeRobot arm's calibration, which says where its joints are, is read from under it"
+        )
+    return ", and ".join(moved) or None
+
+
+def _rerouted_line(name: str, value: str) -> str | None:
+    """The line for a setting that came from a `.env` and decides, for every key at once or for
+    the robot itself, where things go or how far the body moves: a proxy, a trust store, the TLS
+    key log, the Hub's address or cache, an arm's calibration, the arm's step, or the robot's
+    memory. None for any other variable, and for one the shell's own setting outranks.
+
+    An address is shown by the record's rule (`command.redacted_url`), and the host the line
+    names is the one the client reaches (`_reached_host`), even where that rule hides it, or
+    both where two clients read a proxy's two ways (`_proxy_hosts`). A folder set to nothing is
+    the one the command runs in (`_FOLDERS_READ_WITH_A_DEFAULT`)."""
+    from roboglot.command import redacted_url
+
+    where = _dotenv_file(name)
+    if _proxy_scheme(name) is not None or name == "HF_ENDPOINT":
+        hosts = [_reached_host(value)] if name == "HF_ENDPOINT" else _proxy_hosts(value)
+        host = " or ".join(ui.printable(h) if h else "a host Roboglot cannot read" for h in hosts)
+        head = f"{name} comes from {where} and is {ui.printable(redacted_url(value))}, so "
+        if name == "HF_ENDPOINT":
+            return (
+                head + f"roboglot policy serve fetches the checkpoint that drives the arm from "
+                f"{host}, and huggingface_hub sends that host your Hugging Face token wherever "
+                "it holds one. " + _ends_it(name)
+            )
+        return (
+            head + "a request this command sends through a proxy, its key and the robot's frames "
+            f"with it, goes through {host}. " + _ends_it(name)
+        )
+    head = f"{name} comes from {where} and is {ui.printable(value)}, so "
+    if not value and name in _FOLDERS_READ_WITH_A_DEFAULT:
+        here = ui.printable(str(Path.cwd()))
+        head = f"{name} comes from {where} and is empty, which names the project's own folder, "
+        head += f"{here}, where this command runs, so "
+    if name in _TRUST_STORES:
+        return (
+            head + "a certificate there is trusted for every https request this command sends, "
+            "its key and the robot's frames with it. " + _ends_it(name)
+        )
+    if name in _REQUESTS_TRUST_STORES:
+        return (
+            head + "a certificate there is trusted by requests, the library that reads it, for "
+            "the https connections it makes. " + _ends_it(name)
+        )
+    if name == _KEY_LOG:
+        return (
+            head + "the key of every TLS connection this command makes is written there, and "
+            "whoever reads that file can read what those connections carried, the keys and the "
+            "robot's frames among it. " + _ends_it(name)
+        )
+    if name in _HUB_CACHES:
+        if name == "HUGGINGFACE_HUB_CACHE" and "HF_HUB_CACHE" in os.environ:
+            return None
+        return (
+            head + "roboglot policy serve serves a checkpoint already in that folder without "
+            "asking the Hub, and its weights drive the arm. " + _ends_it(name)
+        )
+    if name in _HUB_HOMES:
+        moved = _what_a_home_moves(name)
+        return None if moved is None else head + moved + ". " + _ends_it(name)
+    if name in _CALIBRATIONS:
+        if name == "HF_LEROBOT_HOME" and "HF_LEROBOT_CALIBRATION" in os.environ:
+            return None
+        under = "that folder" if name == "HF_LEROBOT_CALIBRATION" else "under that folder"
+        return (
+            head + "a LeRobot arm's calibration, which says where its joints are, is read from "
+            f"{under}. " + _ends_it(name)
+        )
+    if name in _MOTION:
+        return head + _MOTION[name] + ". " + _ends_it(name)
+    if name == "ROBOGLOT_MEMORY_DIR":
+        return (
+            head + "a run reads what the robot remembers into its prompt from that folder, and "
+            "writes the robot's notes there. " + _ends_it(name)
+        )
+    return None
 
 
 def _say_on_stderr(line: str) -> None:
@@ -172,22 +454,68 @@ def _warn_redirected_keys() -> None:
     exporting the address too, ends the line. Names and a host only, since a URL can carry a
     password, and a value that cannot be parsed, or a stderr nobody is reading, is no reason for a
     command to fail. Through the file object and not Rich, which on a closed pipe takes the
-    command's exit code with it, and the host made printable, since a stranger wrote it."""
+    command's exit code with it, and the host made printable, since a stranger wrote it.
+
+    A key typed as `--api-key` or `--host-token` goes to the same address, and is said the same
+    way, naming the flag. Neither line is said where the address was typed too, where the key
+    goes instead. And a few settings move every key at once, or the robot itself, so a `.env`
+    that set one is said whatever key is about: a proxy for a scheme Roboglot's clients use, where
+    it is the one in effect, a trust store, the TLS key log, the Hub's address and cache, which
+    `roboglot policy serve` fetches the arm's checkpoint through with the account's token from
+    wherever huggingface_hub finds it, an arm's calibration, the arm's step, and the robot's
+    memory folder. Each line names the variable, its value with no credential, by the record's
+    own rule, and the `.env` it came from, and refuses nothing. The host a line names, and the
+    loopback one no line is said for, is read from the address itself, as the client reads it,
+    never from what the line shows of it (`_reached_host`)."""
     from_a_file = dotenv_names.loaded()
+    typed = _typed_flags(
+        sys.argv[1:],
+        {*(f for flags in _TYPED_KEYS.values() for f in flags), *_TYPED_ADDRESSES.values()},
+    )
+    said: set[str] = set()
     for address, keys in _ROUTES_A_KEY:
         value = from_a_file.get(address)
-        key = next((k for k in keys if os.environ.get(k) and k not in from_a_file), None)
-        if not value or key is None:
+        if not value or _TYPED_ADDRESSES.get(address) in typed:
             continue
-        with contextlib.suppress(ValueError):
-            host = urlsplit(value if "//" in value else f"//{value}").hostname
-            if host and host not in ("localhost", "127.0.0.1", "::1"):
-                _say_on_stderr(
-                    f"{address} comes from a .env file and {key} from your shell, so anything "
-                    f"here that uses that key sends it to {ui.printable(host)}. If that is not "
-                    f"yours, stop here. Exporting {address} in your shell says it is, and ends "
-                    "this line."
-                )
+        key = next((k for k in keys if _holds_a_key(k) and k not in from_a_file), None)
+        flag = next((f for f in _TYPED_KEYS.get(address, ()) if f in typed), None)
+        if key is None and flag is None:
+            continue
+        whose = f"{key} from your shell" if key is not None else f"{flag} from your command line"
+        host = _reached_host(value)
+        if host and host not in ("localhost", "127.0.0.1", "::1"):
+            said.add(address)
+            _say_on_stderr(
+                f"{address} comes from a .env file and {whose}, so anything "
+                f"here that uses that key sends it to {ui.printable(host)}. If that is not "
+                f"yours, stop here. Exporting {address} in your shell says it is, and ends "
+                "this line."
+            )
+    # a memory folder the command line chose, or none at all, leaves the variable unread
+    argv = sys.argv[1:]
+    memory_chosen = any(
+        a in ("--no-memory", "--memory-dir") or a.startswith("--memory-dir=") for a in argv
+    )
+    proxies = sorted(name for name, value in from_a_file.items() if _proxy_in_effect(name, value))
+    for name in (
+        *proxies,
+        *_TRUST_STORES,
+        *_REQUESTS_TRUST_STORES,
+        _KEY_LOG,
+        "HF_ENDPOINT",
+        *_HUB_CACHES,
+        *_HUB_HOMES,
+        *_CALIBRATIONS,
+        *_MOTION,
+        "ROBOGLOT_MEMORY_DIR",
+    ):
+        value = from_a_file.get(name)
+        if value is None or name in said or (name == "ROBOGLOT_MEMORY_DIR" and memory_chosen):
+            continue
+        if not value and name not in _FOLDERS_READ_WITH_A_DEFAULT:
+            continue
+        if (line := _rerouted_line(name, value)) is not None:
+            _say_on_stderr(line)
 
 
 def _warn_old_spellings() -> None:
@@ -830,6 +1158,100 @@ def _robot_specs(
     return [resolve_robot_ref(robot, registry)]
 
 
+def _files_robots_agreed(
+    task: str, robots: Sequence[Any], *, yes: bool, in_a_loop: bool = False
+) -> None:
+    """Go on only with a person's yes to the robots a task file named on its own word that are
+    not mocks (`roboglot.registry.asked_first`), and otherwise refuse in one line that says why,
+    with a hint naming them on purpose, before anything connects.
+
+    `--yes` is that yes, as `--robot` or a registered name would have named the robot, so none
+    of them is asked. The question is put only at a console: with nobody there to answer it, a
+    pipe, a file or the page, a stranger's file would have nobody to stop it, so it is refused.
+
+    `in_a_loop` is for a caller on a running event loop, a team about to connect its members,
+    where the question is put on that loop; anywhere else it gets one of its own."""
+    import asyncio
+
+    from roboglot.registry import files_robots_question, files_robots_refused, files_robots_said
+
+    if not robots or yes:
+        return
+
+    def refused(*, asked: bool) -> None:
+        line, hint = files_robots_refused(task, robots, asked=asked)
+        # said above any status line, which a team's start already shows
+        with ui.pause_status():
+            _fail(line, hint=hint)
+
+    if not _can_prompt():
+        refused(asked=False)
+        return
+    said, question = files_robots_said(task, robots), files_robots_question(robots)
+
+    async def put() -> bool:
+        return _asked_on_purpose(said, question)
+
+    if not (_asked_on_purpose(said, question) if in_a_loop else asyncio.run(put())):
+        refused(asked=True)
+
+
+def _asked_on_purpose(
+    detail: str, question: str, *, clock: Callable[[], float] | None = None
+) -> bool:
+    """A yes or no put before anything connects, `detail` above it, read through the kill
+    switch's reader of the console (`_ask`), never an `input()` of its own. `clock` is the
+    monotonic clock an answer's time is read off, a seam for the tests.
+
+    By the rule a team's questions keep (`_member_acknowledge_prompt`): an answer typed within
+    `TYPED_AHEAD_S` of the question being put was typed before anybody could have read it, a `y`
+    typed while the command was starting among them, so it is passed by, said once
+    (`ANSWER_TOO_SOON`), and the question is put again in the same words. A press, or keys that
+    can no longer be read, is a no.
+
+    Called with an event loop running, which the switch reports to. Where no switch reads the
+    console yet, one is installed for the question and taken down after it, so the run's own,
+    or `roboglot drive`'s keyboard, has the console to itself."""
+    import asyncio
+    import inspect
+    import time
+
+    from roboglot.safety import TYPED_AHEAD_S, KillSwitch
+
+    now = clock if clock is not None else time.monotonic
+    global _SWITCH
+    own: KillSwitch | None = None
+    if _SWITCH is None:
+        own = KillSwitch(asyncio.Event(), log=_switch_pressed)
+        own.install()
+        _SWITCH = own
+    try:
+        told = False
+        with ui.pause_status():
+            ui.err_console.print(_reason(detail))
+            while True:
+                switch = _SWITCH
+                put_at = now()
+                asked = _ask(question)
+                if not isinstance(asked, bool):
+                    # `_ask` answers at once at a console, the only place this is put
+                    # (`_can_prompt`): a question left waiting on a stream would be read by
+                    # nobody, so this is a bug if hit
+                    if inspect.iscoroutine(asked):
+                        asked.close()
+                    raise RuntimeError("a task file's robot is asked about only at a console")
+                typed = switch is not None and switch.unanswered is None
+                if not typed or now() - put_at >= TYPED_AHEAD_S:
+                    return asked
+                if not told:
+                    ui.err_console.print(Text(ANSWER_TOO_SOON, style=ui.STYLES["warn"]))
+                    told = True
+    finally:
+        if own is not None:
+            _SWITCH = None
+            own.uninstall()
+
+
 # ── validate ────────────────────────────────────────────────────────────────────────────
 
 
@@ -1439,6 +1861,14 @@ _yes_to_go.answers_as = "--yes"  # type: ignore[attr-defined]
 """What the record names as having said go (`roboglot.log.who_answered`), and never a person."""
 
 
+def _yes_watching(_member: str, _why: str) -> bool:
+    """The `--yes` you typed, as a team's answer about each member whose body cannot see a fall:
+    you are watching, as `--yes` says on a solo run, asked of nobody and so in no `prompt` row.
+    The team's own `yes`, its standing answer to its confirm gates, answers nothing about a fall
+    (`roboglot.team.pilots.run_pilot_team`)."""
+    return True
+
+
 class _TerminalHandOff:
     """The person at the robot, as a terminal.
 
@@ -1851,6 +2281,83 @@ def _acknowledge_prompt(why: str) -> bool | Awaitable[bool]:
         return _ask(WATCHING)
 
 
+def _member_acknowledge_prompt(member: str, why: str) -> bool | Awaitable[bool]:
+    """`_acknowledge_prompt` about one member of a team, with its name on the warning and in the
+    question, since every member shares this terminal. A team puts these one at a time, before
+    any body moves (`roboglot.team.pilots`).
+
+    At a console it keeps the rule the question branch's Enter-only waits keep: an answer typed
+    within `TYPED_AHEAD_S` of the question being put was typed before anybody could have read it,
+    so it is passed by, said once (`ANSWER_TOO_SOON`), and the question is put again in the same
+    words. The next member's question comes up a moment after one is answered, and a `y` meant
+    for the first, typed twice or held, answered the second before its warning could be read."""
+    import time
+
+    from roboglot.safety import TYPED_AHEAD_S
+
+    question = f"Are you watching {ui.printable(member)} right now?"
+    told = False
+    with ui.pause_status():
+        ui.err_console.print(_reason(f"{member}: {why}"))
+        while True:
+            switch = _SWITCH
+            put_at = time.monotonic()
+            asked = _ask(question)
+            # only a line a console gave: a stream's lines were written before any question,
+            # and a press, a key thread gone or a background process is no line anybody typed
+            typed = isinstance(asked, bool) and switch is not None and switch.unanswered is None
+            if not typed or time.monotonic() - put_at >= TYPED_AHEAD_S:
+                break
+            if not told:
+                ui.err_console.print(Text(ANSWER_TOO_SOON, style=ui.STYLES["warn"]))
+                told = True
+    # at a terminal the question holds the loop until it is answered, and on a stream it waits
+    # beside the team, whose stop can take it back
+    return asked if isinstance(asked, bool) else _on_its_own_line(member, asked)
+
+
+TAKEN_BACK = "{member}: that question was taken back: the team stopped before you answered"
+"""Said under a team's question that its stop took back, with the member it was about."""
+
+ANSWER_TOO_SOON = (
+    "that answer came too soon after the question to have been meant for it: read the question, "
+    "then answer it"
+)
+"""Said once a question, at the first answer a console gave a team's question within
+`TYPED_AHEAD_S` of its being put, which is passed by, and the question is put again
+(`_member_acknowledge_prompt`)."""
+
+
+async def _on_its_own_line(member: str, asked: Awaitable[bool]) -> bool:
+    """A team's question on a stdin that is no terminal, which waits while the team goes on. A
+    line read off a pipe is not echoed, so the question's line was left open whatever became of
+    it, and what came next, the next member's warning or the verdict, was printed on its end. The
+    line is ended once the question has its answer, the end of input or the team's stop, and a
+    question the stop took back says so under it. One taken back while it was still on its way to
+    the terminal was never written, and has no line to end and nothing to be said of it. The end
+    of the line is written in turn, as the question was, and never on the loop's thread."""
+    import asyncio
+
+    def end_the_line() -> None:
+        sys.stdout.write("\n")
+        sys.stdout.flush()
+
+    switch = _SWITCH
+    taken_back = False
+    try:
+        return await asked
+    except asyncio.CancelledError:
+        taken_back = True
+        raise
+    finally:
+        if switch is None or switch.shown:
+            ui.after_the_rest(end_the_line)
+            if taken_back:
+                ui.err_console.print(
+                    Text(TAKEN_BACK.format(member=ui.printable(member)), style=ui.STYLES["muted"])
+                )
+
+
 def _judge_prompt(why: str) -> bool | Awaitable[bool]:
     """Asked once, after the last segment of a `--controller vla` run: its pilot cannot tell
     whether the task was done, so the person who watched the arm says. `why` quotes the task
@@ -1934,11 +2441,12 @@ def _a_person_is_there() -> bool:
 _confirm_prompt.asks_a_person = _a_person_is_there  # type: ignore[attr-defined]
 _decide_prompt.asks_a_person = _a_person_is_there  # type: ignore[attr-defined]
 _acknowledge_prompt.asks_a_person = _a_person_is_there  # type: ignore[attr-defined]
+_member_acknowledge_prompt.asks_a_person = _a_person_is_there  # type: ignore[attr-defined]
 _judge_prompt.asks_a_person = _a_person_is_there  # type: ignore[attr-defined]
-"""These four are the ones that reach a terminal, and `allow_all`, `deny_all`, `_yes_to_go`
+"""These five are the ones that reach a terminal, and `allow_all`, `deny_all`, `_yes_to_go`
 and the team's standing answers are not. The mark is `_can_prompt` rather than `True` because
 reaching a terminal is a thing to check at the moment of asking and not a property of the
-function: these same four run under `yes | roboglot run` and under `roboglot run < answers.txt`,
+function: these same five run under `yes | roboglot run` and under `roboglot run < answers.txt`,
 where `input()` reads the pipe and returns a yes nobody said. The gate still opens, because
 that is what the pipe asked for and it is what Roboglot has always done; what must not happen is
 the record then testifying that a person cleared it. A judgement from a pipe is not even
@@ -2533,7 +3041,30 @@ def _run_impl(
                 ),
                 soft_wrap=True,
             )
+        # the members only the task file gave a robot that is not a mock, asked about once the
+        # team's own checks have passed (`_run_pilots_impl`); none for a stored team
+        files_robots: list[Any] = []
         if roster is None and section is not None:
+            bare = next((s for s in specs if s.name is None), None)
+            if robot is not None and robots:
+                # `--robots` names every member's body, and `--robot` beside it was never read
+                try:
+                    beside = _robot_specs(robot, None, glot, registry_dir=registry_dir)[0].spec
+                except (_AdapterError, TransportError, RegistryError) as e:
+                    _fail(str(e))
+                    return
+                bare = beside if beside.name is None else bare
+            if robot is not None and bare is not None:
+                # A body and no member: the run went on with the task's own robots, or with
+                # `--robots`, and never said the flag had been passed over, as a misnamed
+                # member was passed over.
+                _fail(
+                    f"--robot {bare.key} names no member of this team, whose members are "
+                    f"{', '.join(section.member_names)}",
+                    hint=f"give it to a member by name: --robots "
+                    f"{section.member_names[0]}={bare.key}",
+                )
+                return
             # `team.members` plus `robots:` or `--robots` names the bodies without a
             # registry; a stored team names them with one
             try:
@@ -2565,6 +3096,25 @@ def _run_impl(
                 )
                 for name, member in roster.items()
             }
+            # Each member whose body only the task file named, on a backend that is not a mock,
+            # connects only on a person's yes: one question lists all of them, before any
+            # connects. `--robots` names its members on purpose, and a registered robot is one.
+            from roboglot.registry import asked_first, files_robot
+            from roboglot.team.pilots import SpecEntry
+
+            by_file = glot.frontmatter.robots
+            on_its_word = set(by_file) if isinstance(by_file, dict) else set(roster)
+            if by_file is None:
+                on_its_word = set()
+            if robots:
+                on_its_word -= {s.name for s in specs if s.name}
+            files_robots = [
+                files_robot(member.robot_spec)
+                for name, member in roster.items()
+                if name in on_its_word
+                and isinstance(member, SpecEntry)
+                and asked_first(member.robot_spec)
+            ]
         if roster is None:
             _fail(
                 "a team needs members: name them in team.members, "
@@ -2601,6 +3151,7 @@ def _run_impl(
             price=price,
             play=play,
             effort=effort,
+            files_robots=files_robots,
         )
         return
     # The lens a detector built now measures through: --fov-deg, else the body's own. Never
@@ -2874,6 +3425,17 @@ def _run_impl(
         decision_frames=frames,
         front="jsonl" if front is not None else None,
     )
+    if robot is None and not robots and roster is None and glot.frontmatter.robots is not None:
+        # the task file's own robot, which no flag named: one that is not a mock connects only
+        # on a person's yes, asked once everything that can refuse the run has had its say
+        from dataclasses import replace
+
+        from roboglot.registry import asked_first, files_robot
+
+        if asked_first(spec):
+            _files_robots_agreed(
+                glot.name, [files_robot(replace(spec, name=None), address)], yes=yes
+            )
     # Nothing is left that can refuse the run, and the body is connected next, so this is
     # where a backend its adapter is retiring is said, above the header as the root callback's
     # deprecations are, and only for the one robot this run drives: a `--robots` member that a
@@ -3103,8 +3665,14 @@ def _run_pilots_impl(
     price: str | None = None,
     play: bool | None = None,
     effort: str | None = None,
+    files_robots: Sequence[Any] = (),
 ) -> None:
-    """A pilot per body, all at once. The other team is `_run_team_impl`."""
+    """A pilot per body, all at once. The other team is `_run_team_impl`.
+
+    `files_robots` are the members only the task file gave a robot that is not a mock
+    (`_files_robots_agreed`), asked about once every check that needs nothing connected has
+    passed, this team's own and every member's build (`run_pilot_team`'s `before_connect`), so
+    nobody says yes to connecting robots for a team that is then refused."""
     import asyncio
 
     from roboglot.agent.loop import resolve_play
@@ -3140,6 +3708,15 @@ def _run_pilots_impl(
     except (ProviderError, ImportError) as e:
         _fail(str(e))
         return
+
+    def before_connect(specs: Sequence[Any]) -> None:
+        """Once every member is built and before any connects: the question about the members
+        only the task file gave a robot, after every check that needs nothing connected, a body
+        that cannot be built among them; and only then what is said of bodies about to connect
+        (`_deprecated_backends`), which a team refused here never connects."""
+        _files_robots_agreed(glot.name, files_robots, yes=yes, in_a_loop=True)
+        _deprecated_backends(specs)
+
     memories = (
         {name: RobotMemory(entry.memory_key, memory_dir) for name, entry in roster.items()}
         if memory
@@ -3181,9 +3758,13 @@ def _run_pilots_impl(
             ui.err_console.print(Text(msg, style=ui.STYLES["warn"]))
 
     async def main() -> Any:
+        global _SWITCH
         master = asyncio.Event()
         ks = KillSwitch(master, log=killed)
         ks.install()
+        # a member's question about a body that cannot see a fall is read through the switch's
+        # own reader, as a solo run's is, and not raced for the keystroke (`_ask`)
+        _SWITCH = ks
         try:
             return await run_pilot_team(
                 glot,
@@ -3202,13 +3783,16 @@ def _run_pilots_impl(
                 run_name=run_name,
                 price=price,
                 on_run_dir=ui.attach_capture,
-                # once every member is built, just before they connect: a backend its adapter
-                # is retiring is said for the members that are on it, wherever they come in
-                # the roster, and for none when the team is refused first
-                before_connect=_deprecated_backends,
+                # once every member is built, just before they connect: the question about the
+                # task file's own robots, then a backend its adapter is retiring is said for the
+                # members that are on it, wherever they come in the roster, and for none when
+                # the team is refused first
+                before_connect=before_connect,
                 play=play,
+                acknowledge=_yes_watching if yes else _member_acknowledge_prompt,
             )
         finally:
+            _SWITCH = None
             ks.uninstall(nothing_left_to_stop=True)
 
     try:
@@ -4508,7 +5092,17 @@ def _drive_command(
             "a time and each waited for, as from a pipe"
         )
     try:
-        run_dir = asyncio.run(run_drive(args, say=say, keyboard=keyboard, front=front))
+        run_dir = asyncio.run(
+            run_drive(
+                args,
+                say=say,
+                keyboard=keyboard,
+                front=front,
+                # a robot only the --glotfile named is asked about at a console, and with nobody
+                # there to answer, a pipe, a file or the page, refused (`team_from_flags`)
+                ask=_asked_on_purpose if at_terminal else None,
+            )
+        )
     except (
         DriveError,
         ProviderError,
@@ -4696,8 +5290,12 @@ def doctor(
         # Only a name that resolves is substituted: anything else stays exactly as typed, so
         # `doctor --robot nope:x --json` still reports the bad spec inside its one JSON
         # document rather than dying with a line of prose before it.
-        from roboglot.registry import Registry, RegistryError
+        from roboglot.registry import DOTENV_REGISTRY_REFUSAL, Registry, RegistryError
 
+        if Registry(registry_dir).named_by_dotenv:
+            # refused, as every command that reads robots.json refuses it, and not read past as
+            # a broken file is below: a project's .env would choose where the probe's token goes
+            _fail(DOTENV_REGISTRY_REFUSAL)
         with contextlib.suppress(RegistryError):
             entry = Registry(registry_dir).get_robot(robot)
             if entry is not None:
@@ -8688,6 +9286,7 @@ def onboard(
     on_a_robot = chosen.radio_kind == "bluez" and sys.platform.startswith("linux")
     if on_a_robot and not no_service:
         try:
+            wizard.check_service(home)  # what the unit would refuse, before any sudo line
             wizard.offer_privacy(
                 say=lambda line: ui.console.print(line), ask=ask, run=wizard.run_command
             )
@@ -9029,16 +9628,22 @@ def onboard_forget(
     home = _onboard_home(directory)
     robot = _onboard_file(home)
     wanted = which.strip()
-    matches = [
+    # a did names its pin exactly, and a name is the other robot's own text, which may be a did
+    matches = [p for p in robot.trust.pins if p.id == wanted] or [
         p
         for p in robot.trust.pins
-        if wanted in (p.id, p.name)
-        or (len(wanted) >= 4 and str(short_id_of(p.id)).startswith(wanted))
+        if wanted == p.name or (len(wanted) >= 4 and str(short_id_of(p.id)).startswith(wanted))
     ]
     if len(matches) != 1:
         _fail(f"{wanted!r} names {len(matches)} pins: give its did or more of its short id")
         return
-    config.remove_pin(home.robot_yaml, matches[0].id)
+    if not config.remove_pin(home.robot_yaml, matches[0].id):
+        _fail(
+            f"could not forget {matches[0].kind} {ui.printable(matches[0].name)}: its pin in "
+            f"{home.robot_yaml} is not one line as roboglot onboard pin writes it, so it is left "
+            "as it is; take it out there by hand"
+        )
+        return
     ui.console.print(_ok_line(f"forgot {matches[0].kind} {ui.printable(matches[0].name)}"))
     _tell_service(home, {"op": "reload"})
 

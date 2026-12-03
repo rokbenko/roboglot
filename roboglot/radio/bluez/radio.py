@@ -6,7 +6,11 @@ raises for want of Bluetooth: no bus, no bluetoothd, no adapter, an adapter powe
 that refuses this user each come back as a status that says so and what would change it, and a
 watchdog tries again, every 15 seconds at first and every minute after a while, and at once
 when bluetoothd comes back on the bus. Whatever part of it does come up runs: an adapter that
-will not advertise still scans, and the status says `degraded` and which part failed.
+will not advertise still scans, and the status says `degraded` and which part failed. The
+watchdog tries each failed part again on the same waits, leaving the parts that run alone, and
+a radio whose parts have all come back is `ready`. A bring-up that BlueZ holds past
+`BRING_UP_S`, or that raises anything at all, leaves the radio `off` and saying why, and the
+watchdog goes on trying.
 
 BlueZ pauses discovery to connect on many controllers, so dialling a robot stops the scanner for
 the length of the connect and starts it again after, and `on_scanning` tells the service so it
@@ -21,8 +25,9 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import logging
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Coroutine
 from typing import Any, Literal
 
 from dbus_fast import Message, MessageType
@@ -54,6 +59,20 @@ from roboglot.radio.bluez.probe import DBUS, Probe, connect_bus, probe
 RETRY_S = (15.0, 15.0, 30.0, 30.0, 60.0)
 #: How long the radio waits to be told which adapter, before it goes on with the one it has.
 ASK_S = 2.0
+#: How long one bring-up, or one try at the parts that failed, may take: the longest wait the
+#: watchdog makes between tries. No D-Bus call has a timeout of its own, so a bluetoothd that is
+#: alive and has stopped answering would hold the radio for ever, and one still going after the
+#: longest pause the watchdog itself takes is held, not slow. It is longer than the onboard
+#: service waits on a start (20 s), so what the service says of a start that does not answer in
+#: time stays its own.
+BRING_UP_S = RETRY_S[-1]
+#: What would make a bluetoothd that stopped answering answer again.
+RESTART_HINT = "sudo systemctl restart bluetooth"
+
+#: The radio's own log. The onboard service installs no handler, so Python's last resort writes
+#: these lines to stderr, which systemd keeps in the journal. That shows WARNING and above only,
+#: so a part that comes back is said at the level of the failure it ends.
+log = logging.getLogger(__name__)
 
 
 class BlueZRadio:
@@ -94,7 +113,9 @@ class BlueZRadio:
         self._on_sighting: Callable[[Sighting], None] | None = None
         self._on_link: Callable[[Pipe, str], None] | None = None
         self._pipes: set[ClientPipe] = set()
-        self._problems: list[str] = []
+        #: what would not come up, by part (`the GATT service`, `the advert`, `scanning`), in the
+        #: status's words: the parts the watchdog tries again while the radio is degraded
+        self._problems: dict[str, str] = {}
         #: dials under way: the first pauses the scanner and the last starts it again
         self._connecting = 0
         self._scan_paused = False
@@ -106,6 +127,9 @@ class BlueZRadio:
         #: whether BlueZ's signals reach this radio on its bus: true only once the handler is in,
         #: so a bring-up cut short before that listens again when it is tried again
         self._listening = False
+        #: how many times BlueZ has said the adapter or bluetoothd went: a bring-up or a mend
+        #: that was waiting on BlueZ meanwhile leaves the state that says so standing
+        self._losses = 0
         self._status = RadioStatus("off", "bluez", adapter=adapter, detail="not started")
 
     # ── Radio ────────────────────────────────────────────────────────────────────────────
@@ -125,7 +149,7 @@ class BlueZRadio:
         if self._watchdog is None or self._watchdog.done():
             self._watchdog = asyncio.get_running_loop().create_task(self._watch())
         async with self._lifecycle:
-            await self._bring_up()
+            await self._bounded(self._bring_up())
         return self.status()
 
     async def set_advert(self, advert: bytes) -> None:
@@ -150,19 +174,21 @@ class BlueZRadio:
                 try:
                     await self._peripheral.advertise(advert)
                 except BlueZError as e:
-                    self._problem(f"the new advert was refused: {e}")
+                    self._problem("the advert", f"the new advert was refused: {e}")
 
     async def connect(self, address: str, *, timeout: float) -> Pipe:  # noqa: ASYNC109
         if self._status.state not in ("ready", "degraded") or self._bus is None:
             raise RadioUnavailable(self._status.state, self._status.detail, self._status.hint)
         scanner = self._scanner
         target: Any = (scanner.devices.get(address) if scanner else None) or address
+        # the count goes up only where the `finally` that brings it down covers it: a pause that
+        # raises or is cancelled would otherwise leave it high, and the scanner off, for good
         self._connecting += 1
-        if self._connecting == 1 and scanner is not None and scanner.running:
-            self._scan_paused = True
-            await scanner.stop()
-            self._scanning(False)
         try:
+            if self._connecting == 1 and scanner is not None and scanner.running:
+                self._scan_paused = True
+                await scanner.stop()
+                self._scanning(False)
             pipe = await open_pipe(target, adapter=self.adapter, timeout=timeout)
         except asyncio.CancelledError:
             raise
@@ -173,16 +199,16 @@ class BlueZRadio:
             if self._connecting == 0 and self._scan_paused:
                 self._scan_paused = False
                 if self._scanner is not None and not self._stopped:
-                    with contextlib.suppress(Exception):
-                        await self._scanner.start()
-                    self._scanning(True)
+                    await self._scan_again(self._scanner)
         self._pipes.add(pipe)
         pipe.on_close(lambda _reason: self._pipes.discard(pipe))
         return pipe
 
     async def stop(self) -> None:
         self._stopped = True
-        for task in (self._watchdog, self._advert_task):
+        # a restart in flight too, which would hold the lock the take-down needs for as long as
+        # BlueZ holds its bring-up, past the bound the service's close gives a stop
+        for task in (self._watchdog, self._advert_task, *self._tasks):
             if task is not None:
                 task.cancel()
         async with self._lifecycle:
@@ -222,13 +248,30 @@ class BlueZRadio:
     def _set(self, state: RadioState, detail: str, hint: str | None = None) -> None:
         self._status = RadioStatus(state, "bluez", adapter=self.adapter, detail=detail, hint=hint)
 
-    def _problem(self, what: str) -> None:
-        self._problems.append(what)
+    def _problem(self, part: str, what: str) -> None:
+        self._problems[part] = what
         if self._status.state == "ready":
-            self._set("degraded", "; ".join(self._problems))
+            self._set("degraded", "; ".join(self._problems.values()))
+
+    async def _scan_again(self, scanner: Scanner) -> None:
+        """Start the scanner a dial paused. One that will not start makes the radio degraded,
+        so the watchdog tries it again, rather than a radio that reads as ready and hears
+        nothing; so does a start the dial's own cancel cuts off. A scanner already running, one
+        a bring-up during the dial made and started, is left as it is: BlueZ answers a second
+        StartDiscovery with InProgress."""
+        if not scanner.running:
+            try:
+                await scanner.start()
+            except asyncio.CancelledError:
+                self._problem("scanning", "scanning was not started again: the dial was cancelled")
+                raise
+            except Exception as e:  # bleak raises its own errors, and D-Bus's under them
+                self._problem("scanning", f"scanning would not start again after a dial: {e}")
+                return
+        self._scanning(True)
 
     async def _bring_up(self) -> None:
-        self._problems = []
+        self._problems, losses = {}, self._losses
         if self.find_adapter is not None:
             # off this loop and bounded: it is the board's question, and a plugin's may be slow
             with contextlib.suppress(TimeoutError):
@@ -258,26 +301,149 @@ class BlueZRadio:
                 await peripheral.serve()
             except BlueZError as e:
                 denied |= e.denied
-                self._problems.append(f"BlueZ would not take the GATT service: {e}")
+                self._problems["the GATT service"] = f"BlueZ would not take the GATT service: {e}"
         if self.advertise:
             try:
                 await peripheral.advertise(self._advert)
             except BlueZError as e:
                 denied |= e.denied
-                self._problems.append(f"BlueZ would not take the advert: {e}")
+                self._problems["the advert"] = f"BlueZ would not take the advert: {e}"
         if self.scan:
             try:
                 scanner = self._scanner = Scanner(adapter=self.adapter, on_sighting=self._sighted)
                 await scanner.start()
                 self._scanning(True)
             except Exception as e:  # bleak raises its own errors, and D-Bus's under them
-                self._problems.append(f"scanning would not start: {e}")
+                self._problems["scanning"] = f"scanning would not start: {e}"
+        if self._losses != losses:
+            return  # BlueZ said the adapter or bluetoothd went meanwhile: that stands
         if not self._problems:
             self._set("ready", found.detail)
         elif denied and not (peripheral.serving or peripheral.advertising):
-            self._set("denied", "; ".join(self._problems), join_bluetooth_hint())
+            self._set("denied", "; ".join(self._problems.values()), join_bluetooth_hint())
         else:
-            self._set("degraded", "; ".join(self._problems), found.hint)
+            self._set("degraded", "; ".join(self._problems.values()), found.hint)
+
+    async def _mend(self) -> None:
+        """Try again each part of a degraded radio that would not come up, and leave the parts
+        that run as they are: a scanner whose start raised once, or a GATT service or an advert
+        BlueZ refused once, would otherwise stay down for the life of the service, and with
+        scanning down the radio hears nobody. The log says each part that comes back, and a
+        radio with every part back is ready."""
+        peripheral, found, losses = self._peripheral, self._probe, self._losses
+        if peripheral is None or found is None:
+            return
+        if "the GATT service" in self._problems and not await self._part_again(
+            "the GATT service",
+            peripheral.serve(),
+            "BlueZ would not take the GATT service",
+            losses,
+            (BlueZError,),
+        ):
+            return
+        if "the advert" in self._problems and peripheral.advertising:
+            self._came_back("the advert")  # the next rotation's advert went out meanwhile
+        elif "the advert" in self._problems and not await self._part_again(
+            "the advert",
+            self._advertise_again(),
+            "BlueZ would not take the advert",
+            losses,
+            (BlueZError,),
+        ):
+            return
+        # a dial under way paused the scanner on purpose, and starts it again when it ends
+        scanner = self._scanner
+        if "scanning" in self._problems and scanner is not None and scanner.running:
+            self._came_back("scanning")  # a dial, or a bring-up during one, started it
+        elif (
+            "scanning" in self._problems
+            and self._connecting == 0
+            # bleak raises its own errors, and D-Bus's under them
+            and not await self._part_again(
+                "scanning", self._scan_from_mend(), "scanning would not start", losses, (Exception,)
+            )
+        ):
+            return
+        if self._losses != losses:
+            return
+        if not self._problems:
+            self._set("ready", found.detail)
+        else:
+            self._set("degraded", "; ".join(self._problems.values()), found.hint)
+
+    async def _part_again(
+        self,
+        part: str,
+        attempt: Coroutine[Any, Any, None],
+        refused: str,
+        losses: int,
+        errors: tuple[type[Exception], ...],
+    ) -> bool:
+        """One part of a mend: `attempt`, and the part back, or still failing, on one of
+        `errors`, in words that begin `refused`. False when BlueZ said the adapter or
+        bluetoothd went while it had the call: the state that says so stands, and the watchdog
+        brings that radio up whole on its waits, rather than a mend writing ready over an
+        adapter that is off."""
+        try:
+            await attempt
+        except errors as e:
+            if self._losses != losses:
+                return False
+            self._problems[part] = f"{refused}: {e}"
+            return True
+        if self._losses != losses:
+            return False
+        self._came_back(part)
+        return True
+
+    async def _advertise_again(self) -> None:
+        if self._peripheral is not None:
+            await self._peripheral.advertise(self._advert)
+            self._advert_at = time.monotonic()
+
+    async def _scan_from_mend(self) -> None:
+        if self._scanner is None:
+            self._scanner = Scanner(adapter=self.adapter, on_sighting=self._sighted)
+        await self._scanner.start()
+        self._scanning(True)
+
+    def _came_back(self, part: str) -> None:
+        was = self._problems.pop(part)
+        log.warning("radio bluez: %s came back, tried again after: %s", part, was)
+
+    async def _again(self, reason: str) -> None:
+        await self._take_down(reason)
+        await self._bring_up()
+
+    async def _bounded(self, work: Coroutine[Any, Any, None]) -> None:
+        """`work`, a bring-up or a try at the parts that failed, within `BRING_UP_S`, and
+        whatever it raises. One that runs past it, or raises, leaves the radio off and saying
+        why, and the log says so, so the watchdog tries again on its waits rather than ending,
+        or waiting for ever on a bluetoothd that stopped answering. A cancel still ends it. What
+        BlueZ said meanwhile, the adapter or bluetoothd gone, stands over the cut, and the log
+        says that the try was cut."""
+        deadline, losses = asyncio.timeout(BRING_UP_S), self._losses
+        try:
+            async with deadline:
+                await work
+        except Exception as e:  # anything at all: the watchdog and the restart must outlive it
+            if self._losses != losses:
+                state, detail = self._status.state, self._status.detail
+                expired = deadline.expired()
+                cut = f"was cut at {BRING_UP_S:g} s" if expired else "raised"
+                log.warning(
+                    "radio bluez: %s, %s; the try under way %s",
+                    state,
+                    detail,
+                    cut,
+                    exc_info=None if expired else e,
+                )
+            elif isinstance(e, TimeoutError) and deadline.expired():
+                self._set("off", f"BlueZ did not answer within {BRING_UP_S:g} s", RESTART_HINT)
+                log.warning("radio bluez: off, %s", self._status.detail)
+            else:
+                self._set("off", f"the radio could not come up: {type(e).__name__}: {e}")
+                log.warning("radio bluez: off, %s", self._status.detail, exc_info=e)
 
     async def _take_down(self, reason: str) -> None:
         for pipe in list(self._pipes):
@@ -297,19 +463,21 @@ class BlueZRadio:
 
     async def _watch(self) -> None:
         """Try again while the radio is not ready: bluetoothd started late, an adapter was
-        powered on, a user was added to the bluetooth group and the service restarted."""
+        powered on, a user was added to the bluetooth group and the service restarted. A
+        degraded radio has the parts that failed tried again on the same waits."""
         tries = 0
         while not self._stopped:
-            if self._status.state in ("ready", "degraded"):
+            if self._status.state == "ready":
                 tries = 0
                 await asyncio.sleep(RETRY_S[0])
                 continue
             await asyncio.sleep(RETRY_S[min(tries, len(RETRY_S) - 1)])
             tries += 1
             async with self._lifecycle:
-                if self._status.state not in ("ready", "degraded"):
-                    await self._take_down("the radio is starting again")
-                    await self._bring_up()
+                if self._status.state == "degraded":
+                    await self._bounded(self._mend())
+                elif self._status.state != "ready":
+                    await self._bounded(self._again("the radio is starting again"))
 
     # ── what BlueZ says ──────────────────────────────────────────────────────────────────
 
@@ -376,6 +544,7 @@ class BlueZRadio:
             pipe.lost()
 
     def _lost(self, state: RadioState, detail: str, hint: str | None) -> None:
+        self._losses += 1
         self._set(state, detail, hint)
         for pipe in list(self._pipes):
             pipe.lost(f"link lost: {detail}")
@@ -386,8 +555,7 @@ class BlueZRadio:
         async with self._lifecycle:
             if self._stopped:
                 return
-            await self._take_down("bluetoothd restarted")
-            await self._bring_up()
+            await self._bounded(self._again("bluetoothd restarted"))
 
     def _spawn(self, coro: Any) -> None:
         task = asyncio.get_running_loop().create_task(coro)

@@ -22,7 +22,7 @@ from typing import Any, Literal, Protocol, TypeVar, cast, runtime_checkable
 
 from pydantic import ValidationError
 
-from roboglot import __version__
+from roboglot import __version__, release
 from roboglot.adapters.base import (
     AdapterError,
     HandResult,
@@ -96,7 +96,6 @@ from roboglot.release import (
     FOLDING_IN,
     GRIPPER_STOPPED,
     GRIPPER_WENT_ON,
-    HANDS_AWAY_S,
     LIMP_AT_THE_CLOSE,
     FoldStopped,
     cancel_and_wait,
@@ -568,7 +567,15 @@ class RunConfig:
     """Where the run marks and reads the robot's places, where its caller holds the store: a
     drive session's own, which each goal shares with the commands typed between goals, so a
     place marked in one is there for the next. None is every other run, which keeps its places
-    beside its memory (`_place_store`). Last in the class, for the reason `play` gives."""
+    beside its memory (`_place_store`). After every field older than it, for the reason `play`
+    gives."""
+    wait_for_team: Callable[[asyncio.Event], Awaitable[None]] | None = None
+    """Awaited once, with this run's abort, just after the place where `acknowledge` is asked,
+    whether or not it was. A team holds each member there until every member whose body cannot
+    see a fall has been answered yes, so that no body moves while a question about one is up
+    (`roboglot.team.pilots`), and a member the team stopped meanwhile ends there, before anything
+    moved. None is every run on its own, which waits for nobody. Last in the class, for the reason
+    `play` gives."""
 
 
 @dataclass
@@ -626,6 +633,19 @@ def fall_blind_warning(registry: VerbRegistry, allow: list[str], state: RobotSta
         "not know it is down, no verb will refuse because it is, and this task can make "
         "it walk. Keep it on a stand with a hand near the power switch, and watch it."
     )
+
+
+class _BuiltWhenRead:
+    """A sentence a class keeps that names a number another module owns, built from that
+    module each time it is read, on the class or on an instance. `HAND_IT_BACK` copied
+    `release.HANDS_AWAY_S` when the loop was first imported, and kept whatever a test had set
+    the count to at that moment for the rest of the process."""
+
+    def __init__(self, build: Callable[[], str]) -> None:
+        self._build = build
+
+    def __get__(self, obj: object, owner: type | None = None) -> str:
+        return self._build()
 
 
 class AgentLoop:
@@ -1582,11 +1602,14 @@ class AgentLoop:
         "somewhere, and nothing was pressed"
     )
 
-    HAND_IT_BACK = (
-        "the run is over and the arm is holding where it ended. Take hold of whatever is in "
-        "the gripper and press Enter: the gripper opens all the way, and "
-        f"{HANDS_AWAY_S:.0f} s later the arm folds up and the gripper closes again, so take your "
-        "hands away as soon as it is open. Leave it and the arm folds up with the gripper shut"
+    HAND_IT_BACK = _BuiltWhenRead(
+        lambda: (
+            "the run is over and the arm is holding where it ended. Take hold of whatever is in "
+            "the gripper and press Enter: the gripper opens all the way, and "
+            f"{release.HANDS_AWAY_S:.0f} s later the arm folds up and the gripper closes again, "
+            "so take your hands away as soon as it is open. Leave it and the arm folds up with "
+            "the gripper shut"
+        )
     )
     """Asked before the gripper opens, not after. An arm folding to its rest pose with a
     pencil still in the jaws can drive that pencil into the bench, and the person who put it
@@ -2109,8 +2132,10 @@ class AgentLoop:
         taken the pencil still at the jaws, and at the end of a wait that ran out with nobody
         told it was about to. `roboglot robot release` has given the same hands the same seconds
         since it first folded anything, and this says it in the same words. On the transport's
-        clock, which is the wall on a real arm."""
-        said = FOLDING_IN.format(name="the arm", seconds=HANDS_AWAY_S)
+        clock, which is the wall on a real arm. The seconds are `release`'s as the count starts,
+        read once so the line and the count agree, and never a copy taken at the loop's import."""
+        seconds = release.HANDS_AWAY_S
+        said = FOLDING_IN.format(name="the arm", seconds=seconds)
         if getattr(hand, "ended", None) == "no keys":
             said = said.replace(" or q", "")  # there is no reading it, and Ctrl-C is no key
         # to them first: a record that cannot be written is no reason not to tell them
@@ -2120,7 +2145,7 @@ class AgentLoop:
             self._note(said)
         try:
             await fold_unless_stopped(
-                functools.partial(self.cfg.transport.sleep, HANDS_AWAY_S), self._fold_watch
+                functools.partial(self.cfg.transport.sleep, seconds), self._fold_watch
             )
         except (FoldStopped, asyncio.CancelledError, KeyboardInterrupt):
             await self._hold_the_arm(hand, "a press stopped the fold before it began")
@@ -3341,6 +3366,11 @@ class AgentLoop:
                         raise Aborted(
                             "nobody confirmed they were watching a robot that cannot see a fall"
                         )
+            if cfg.wait_for_team is not None:
+                # nothing has moved yet, and a member stopped while it waited ends on the stop
+                await cfg.wait_for_team(self.executor.abort)
+                if self.executor.abort.is_set():
+                    raise Aborted(self._abort_reason())
             # The task file's word on the body's learned policy, made into the verb itself: its
             # listed instructions the only ones `manipulate` takes, its segment the one the
             # verb runs and its timeout covers. Here, between the allowlist becoming final and

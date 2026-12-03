@@ -5240,6 +5240,36 @@ async def test_the_hands_get_their_seconds_before_the_fold_however_the_question_
     assert COUNT in [e["text"] for e in events if e["kind"] == "note"], "and the record says so"
 
 
+async def test_the_count_is_the_seconds_release_gives_when_it_runs_not_at_the_first_import(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The loop kept a copy of `HANDS_AWAY_S`, taken from `roboglot.release` the first time a
+    process imported the loop. A test that had set it to nothing for `robot release` while its
+    run imported the loop for the first time left every later run in that process folding with
+    no count at all, so a hand-back test failed or passed by which tests shared its worker. The
+    count, the line that says it and the sentence before the question read it as they run."""
+    monkeypatch.setattr("roboglot.release.HANDS_AWAY_S", 7.0)
+    mock = LeRobotMock(rest_pose=REST)
+    person = ClockedPerson(mock, places=PLACED, answers=[True, True])
+    real = mock.go_to_rest
+    folds_at: list[float] = []
+
+    async def clocked() -> RestResult:
+        folds_at.append(mock.now())
+        return await real()
+
+    mock.go_to_rest = clocked  # type: ignore[method-assign]
+    result = await run_glot(_by_hand(mock, person, tmp_path))
+    assert result.outcome == "success", result.reason
+    count = FOLDING_IN.format(name="the arm", seconds=7.0)
+    said = [text for text, _at in person.stamps]
+    assert count in said, said
+    said_at = next(at for text, at in person.stamps if text == count)
+    assert folds_at[-1] - said_at == pytest.approx(7.0), "the count release gives now"
+    assert "and 7 s later the arm folds up" in AgentLoop.HAND_IT_BACK, AgentLoop.HAND_IT_BACK
+    assert person.asked[1][0] == AgentLoop.HAND_IT_BACK, "the question asked says the same"
+
+
 def _presses_while_opening(mock: LeRobotMock, person: Presser) -> None:
     """A press the moment the first `gripper` goal has gone out."""
     send = mock.send_intent
@@ -6835,6 +6865,24 @@ async def test_the_fall_warning_is_the_answer_that_used_to_be_recorded_nowhere(
         await run_glot(_fall_blind(tmp_path / "no", not_watching, run_dir=run_dir))
     refused = _prompts(Transcript.read(run_dir / "transcript.jsonl"))
     assert [(what, answer) for what, _question, answer in refused] == [("acknowledge", False)]
+
+
+def test_the_field_a_team_holds_its_members_with_is_the_last_of_the_run_s_config() -> None:
+    """`RunConfig` keeps its newest fields last, because a caller may fill them by position
+    (`play`, `places`). `wait_for_team` went in between `link` and `nearby`, so a caller that
+    filled the fields by position in the order before it handed its `nearby` to `wait_for_team`,
+    which the run then awaits, and every field after it one along. Each positional value here is
+    a marker of its own, and each must land in the field of its name in that order."""
+    import dataclasses
+
+    names = [f.name for f in dataclasses.fields(RunConfig)]
+    before = [name for name in names if name != "wait_for_team"]
+    markers = [object() for _ in before]
+    cfg = RunConfig(*markers)
+    landed = zip(before, markers, strict=True)
+    moved = [name for name, marker in landed if getattr(cfg, name) is not marker]
+    assert not moved, f"filled by position, these took the value meant for another: {moved}"
+    assert names[-1] == "wait_for_team", names[-3:]
 
 
 def _later(answer: bool) -> Callable[[str], Awaitable[bool]]:

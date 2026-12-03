@@ -37,8 +37,11 @@ class AdapterNotInstalled(AdapterError):
     that command can succeed and leave the SDK missing anyway is a python_version marker,
     which is why both hardware pages answer it in their troubleshooting tables."""
 
-    def __init__(self, adapter: str, extra: str) -> None:
-        super().__init__(f"adapter {adapter!r} needs an extra: uv pip install '{extra}'")
+    def __init__(self, adapter: str, extra: str, *, also: str | None = None) -> None:
+        """`also` is a sentence said after the fix: another distribution's claim to the name,
+        which was left out (`factory.left_out_line`)."""
+        said = f"adapter {adapter!r} needs an extra: uv pip install '{extra}'"
+        super().__init__(f"{said}; {also}" if also else said)
         self.adapter = adapter
         self.extra = extra
 

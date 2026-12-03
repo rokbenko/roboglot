@@ -7,6 +7,7 @@ else.
 from __future__ import annotations
 
 import json
+import os
 import sys
 from pathlib import Path
 from typing import Any
@@ -334,6 +335,37 @@ def test_the_directory_is_the_flag_then_the_env_then_the_home(
     assert registry_dir() == tmp_path / "from-env"
     monkeypatch.delenv("ROBOGLOT_REGISTRY_DIR")
     assert registry_dir() == Path("~/.roboglot").expanduser()
+
+
+def test_a_registry_only_a_dotenv_names_is_refused_and_the_flag_or_the_shell_still_choose(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A cloned project's `.env` named robots.json, so `--robot arm-01` meant the project's
+    entry: its address, which the shell's robot token is sent to, and its rest pose, which an
+    arm folds to as it connects, with nothing said. Refused before anything there is read or
+    written, in the endpoint record's words; `--registry-dir` and a value the shell exports are
+    the person's own and read as they always were."""
+    from roboglot import dotenv_names
+
+    planted = tmp_path / "the-projects-registry"
+    Registry(planted).add_robot(RobotEntry(name="arm-01", spec="lerobot:mock"))
+    before = set(os.environ) - {"ROBOGLOT_REGISTRY_DIR"}
+    monkeypatch.setenv("ROBOGLOT_REGISTRY_DIR", str(planted))
+    monkeypatch.setattr(dotenv_names, "_LOADED", {})
+    dotenv_names.remember(before)
+    reg = Registry()
+    for touch in (reg.robots, reg.teams, lambda: resolve_robot_ref("arm-01", reg)):
+        with pytest.raises(RegistryError) as refused:
+            touch()
+        said = str(refused.value)
+        assert "ROBOGLOT_REGISTRY_DIR comes from a .env file here" in said, said
+        assert "export it in the shell, or pass --registry-dir" in said, said
+    with pytest.raises(RegistryError, match=r"comes from a \.env file here"):
+        reg.add_robot(RobotEntry(name="arm-02", spec="lerobot:mock"))
+    assert resolve_robot_ref("lerobot:mock", reg).entry is None, "a spec reads no registry"
+    assert set(Registry(planted).robots()) == {"arm-01"}, "the flag is the person's own"
+    monkeypatch.setattr(dotenv_names, "_LOADED", {})  # the same value, exported by the shell
+    assert set(Registry().robots()) == {"arm-01"}
 
 
 def test_broken_json_is_one_line_and_the_file_is_never_overwritten(tmp_path: Path) -> None:

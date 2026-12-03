@@ -61,6 +61,7 @@ from roboglot.adapters.factory import (
     parse_robot_spec,
     refusal,
 )
+from roboglot.command import redacted_url
 from roboglot.dotenv_names import from_dotenv
 from roboglot.host import clean_token, parse_host
 from roboglot.memory import robot_slug
@@ -90,9 +91,9 @@ def registry_dir(override: str | Path | None = None) -> Path:
 def named_by_dotenv(override: str | Path | None = None) -> bool:
     """Whether the registry `registry_dir(override)` gives is one a `.env` file chose: there is
     no `--registry-dir`, and the `ROBOGLOT_REGISTRY_DIR` in effect is the value a `.env` gave it
-    rather than the shell (`dotenv_names`). Robots and teams may live there; an endpoint's
-    record, which decides which policy drives an arm, is never read from one
-    (`roboglot_lerobot.policy.endpoint.reach`)."""
+    rather than the shell (`dotenv_names`). Nothing is read from one or written into it: not a
+    robot or a team (`Registry`, `RegistryNamedByDotenv`), and not an endpoint's record, which
+    decides which policy drives an arm (`roboglot_lerobot.policy.endpoint.reach`)."""
     return not override and bool(os.environ.get(ENV_DIR)) and from_dotenv(ENV_DIR)
 
 
@@ -172,7 +173,9 @@ _TEMP_HEX_BYTES = 8
 
 def _sweep_stale_temporaries(path: Path) -> None:
     """Remove the temporary files `write_json` names for `path` that are older than
-    `STALE_TEMP_S`. One that cannot be removed is said on stderr, and the write goes on."""
+    `STALE_TEMP_S`, the registry's writes and the robot memory's (`memory._write_all`), which
+    names its temporaries the same way. One that cannot be removed is said on stderr, and the
+    write goes on."""
     import time
 
     mine = re.compile(rf"{re.escape(path.name)}\.[0-9a-f]{{{2 * _TEMP_HEX_BYTES}}}\.tmp\Z")
@@ -262,6 +265,22 @@ reach, as (field, what a person typed): none of it on a described body."""
 
 class RegistryError(Exception):
     """Anything the registry refuses. The CLI prints it as one line, never a traceback."""
+
+
+class RegistryNamedByDotenv(RegistryError):
+    """A registry a project's `.env` chose (`named_by_dotenv`), refused before anything in it is
+    read or written: a name there would decide which address the shell's robot token goes to and
+    the pose an arm folds to as it connects. Its own class, so a command that reads past a broken
+    registry, as `doctor` does, still refuses this one."""
+
+
+DOTENV_REGISTRY_REFUSAL = (
+    f"{ENV_DIR} comes from a .env file here, and robots and teams are read only from a registry "
+    "this shell or --registry-dir names, since a project's .env could otherwise choose which "
+    "address a robot's name reaches, with your shell's token, and which pose an arm folds to: "
+    "export it in the shell, or pass --registry-dir"
+)
+"""In the words of the endpoint record's refusal (`roboglot_lerobot.policy.endpoint.reach`)."""
 
 
 class UnknownRobot(RegistryError):
@@ -928,10 +947,19 @@ class Registry:
         self.base = registry_dir(base_dir)
         self.robots_path = self.base / ROBOTS_FILE
         self.teams_path = self.base / TEAMS_FILE
+        self.named_by_dotenv = named_by_dotenv(base_dir)
+        """Whether a `.env` chose this directory, in which case nothing in it is read or
+        written (`RegistryNamedByDotenv`). A directory the shell or `--registry-dir` names, or
+        the default, is read as it always was."""
 
     # ── storage ─────────────────────────────────────────────────────────────────────
 
+    def _refuse_a_dotenv_registry(self) -> None:
+        if self.named_by_dotenv:
+            raise RegistryNamedByDotenv(DOTENV_REGISTRY_REFUSAL)
+
     def _read(self, path: Path, key: str) -> dict[str, Any]:
+        self._refuse_a_dotenv_registry()
         if not path.exists():
             return {}
         try:
@@ -954,6 +982,7 @@ class Registry:
         return section
 
     def _write(self, path: Path, key: str, section: Mapping[str, dict[str, Any]]) -> None:
+        self._refuse_a_dotenv_registry()
         payload = {"version": VERSION, key: {k: section[k] for k in sorted(section)}}
         # robots.json holds robot tokens, and teams.json holds none
         write_json(path, payload, private=key == "robots")
@@ -1267,6 +1296,90 @@ def resolve_robot_ref(
             f"{text!r} is neither a registered robot (roboglot robot list) nor "
             f"<adapter>[:<backend>]: {e}"
         ) from e
+
+
+# ── a task file's own robot ─────────────────────────────────────────────────────────────
+
+
+@dataclass(frozen=True)
+class FilesRobot:
+    """A robot a task file's `robots:` line chose and no flag named, on a backend a file may name
+    only with a person's yes (`asked_first`): what the person is shown before it connects."""
+
+    spec: RobotSpec
+    address: str | None
+    """Where it connects: `--address`, else its backend's own default (`Connect.default`), or
+    None where neither says."""
+
+    def __str__(self) -> str:
+        where = redacted_url(self.address) if self.address else None
+        said = f"{self.spec.key} at {where}" if where else self.spec.key
+        return f"{self.spec.name} ({said})" if self.spec.name else said
+
+
+def asked_first(spec: RobotSpec) -> bool:
+    """Whether a task file may name this robot only with a person's yes: every backend but an
+    adapter's mock, on an adapter that drives one.
+
+    A task file is a thing people share, and its `robots:` line was taken as the robot: a
+    stranger's file naming `open_duck:bridge` had a bare `roboglot run` connect the duck at its
+    default address with the token from the environment, and nobody was asked. A mock is a
+    file's to name on its own word, as it always was, and so is a body Roboglot only describes,
+    which reaches nothing (ADR-0077)."""
+    return drives(spec.adapter) and spec.backend != "mock"
+
+
+def files_robot(spec: RobotSpec, address: str | None = None) -> FilesRobot:
+    """`spec` with where it connects: `address` where a flag gave one, else its backend's own
+    default, which the catalogue holds equal to the transport's (`Connect.default`)."""
+    from roboglot.adapters.factory import info
+
+    if not address:
+        connect = info(spec.adapter).connect.get(spec.backend)
+        address = connect.default if connect is not None else None
+    return FilesRobot(spec, address)
+
+
+def _listed(robots: Sequence[FilesRobot]) -> str:
+    said = [str(robot) for robot in robots]
+    return said[0] if len(said) == 1 else f"{', '.join(said[:-1])} and {said[-1]}"
+
+
+def files_robots_said(task: str, robots: Sequence[FilesRobot]) -> str:
+    """The line put above the question: why a person is asked."""
+    one = len(robots) == 1
+    return (
+        f"the task file {task} names {'this robot' if one else 'these robots'}, and no flag named "
+        f"{'it' if one else 'them'}: a task file connects a robot that is not a mock only on a "
+        "person's yes"
+    )
+
+
+def files_robots_question(robots: Sequence[FilesRobot]) -> str:
+    """The question itself, naming every robot it is about, its backend and where it connects."""
+    return f"Connect {_listed(robots)}?"
+
+
+def files_robots_refused(
+    task: str, robots: Sequence[FilesRobot], *, asked: bool
+) -> tuple[str, str]:
+    """The line a refusal says and its hint: `asked` once a person was asked and gave no yes (a
+    no, no answer, a press), else for a command with nobody to ask (a pipe, a file, the page, an
+    MCP server). The hint names the robots on purpose, in the flags that do."""
+    one = len(robots) == 1
+    if asked:
+        line = f"nobody said yes to connecting {_listed(robots)}, which the task file {task} names"
+    else:
+        line = (
+            f"the task file {task} names {_listed(robots)}, which it may connect only on a "
+            "person's yes, and there is nobody here to ask"
+        )
+    if one and robots[0].spec.name is None:
+        named = f"--robot {robots[0].spec.key}, or the name it is registered under"
+    else:
+        members = ",".join(f"{robot.spec.name}={robot.spec.key}" for robot in robots)
+        named = f"--robots {members}, or a stored team with --team NAME"
+    return line, f"name {'it' if one else 'them'} on purpose: {named}, or pass --yes"
 
 
 # ── probing ─────────────────────────────────────────────────────────────────────────────

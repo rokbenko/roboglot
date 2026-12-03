@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import json
 import os
-import time
 from typing import Any
 
 import streamlit as st
@@ -17,7 +16,14 @@ from roboglot import dotenv_names
 from roboglot.command import command_text
 from roboglot.ui import printable_lines
 from roboglot.webui import catalog, jobs, launch, widgets
-from roboglot.webui.options import DECISION_OPTIONS, LLM_OPTIONS, SECRET_ENV, argv_for, by_panel
+from roboglot.webui.options import (
+    DECISION_OPTIONS,
+    LLM_OPTIONS,
+    SECRET_ENV,
+    argv_for,
+    by_panel,
+    environment_for,
+)
 from roboglot.webui.state import FIRST_ROBOT, setup
 
 CURATED = frozenset(
@@ -147,7 +153,12 @@ def _connect(adapter: str, backend: str, registered: bool) -> None:
             help="Connects, asks how it is, and closes, driving it nowhere.",
         ):
             request: dict[str, Any] = (
-                {"registered": shared.get("_registered")}
+                # what is set here overrides what is stored for the check as for the run
+                {
+                    "registered": shared.get("_registered"),
+                    "address": shared.get("address"),
+                    "camera_url": shared.get("camera_url") or None,
+                }
                 if registered
                 else {
                     "spec": shared.get("robot"),
@@ -180,14 +191,20 @@ def _how_to_connect(block: Any) -> None:
         st.caption(f"More in {block.docs}")
 
 
-def _probe(request: dict[str, Any], robot: str | None) -> None:
+PROBE_KEY = "probe_job"
+"""Where a tab keeps the check Setup started: each screen draws the check it started."""
+
+
+def _probe(request: dict[str, Any], robot: str | None, *, key: str = PROBE_KEY) -> None:
+    """Start a check of `robot`, held as the body at the address the check itself will open,
+    which is the request's: a run holding that body refuses the check as busy."""
     table = jobs.table()
     try:
         job = table.start(
             "probe",
             [json.dumps(request)],
             robot=robot,
-            holds=catalog.robot_identity(robot, setup().get("address")),
+            holds=catalog.robot_identity(robot, request.get("address")),
             env=catalog.session_environment(setup().keys),
             front=False,
             module="roboglot.webui.probe",
@@ -195,24 +212,23 @@ def _probe(request: dict[str, Any], robot: str | None) -> None:
     except RuntimeError as e:
         st.error(str(e))
         return
-    st.session_state["probe_job"] = job.id
+    st.session_state[key] = job.id
 
 
-PROBE_WAIT_S = 60.0
-"""How long a check may take before the page lets it go."""
+PROBE_WAIT_S = jobs.PROBE_WAIT_S
+"""How long a check may take before the page lets it go: the job table's, which ends it."""
 
 
-def _probe_answer() -> None:
+def _probe_answer(*, key: str = PROBE_KEY) -> None:
     """What the check found, watched by a fragment of its own while it runs, so the screen, and
-    the Stop over it, never wait on a robot that takes its time to answer."""
-    job = jobs.table().get(st.session_state.get("probe_job", ""))
+    the Stop over it, never wait on a robot that takes its time to answer. The table ends a check
+    that has not answered by `PROBE_WAIT_S` itself (`jobs.Jobs.end_overdue`)."""
+    job = jobs.table().get(st.session_state.get(key, ""))
     if job is None:
         return
 
     @st.fragment(run_every=0.5 if job.running else None)
     def answer() -> None:
-        if job.running and time.time() - job.started_at > PROBE_WAIT_S:
-            job.shutdown(stop_grace_s=0, end_grace_s=2)
         if job.running:
             st.caption("Checking: connecting, asking how it is, and closing")
             return
@@ -398,3 +414,9 @@ def _same_as() -> None:
     st.code(command_text(argv_for("run", goal)), language="bash", wrap_lines=True)
     st.caption("A chat")
     st.code(command_text(argv_for("drive", values)), language="bash", wrap_lines=True)
+    for env in environment_for("run", goal):
+        # what goes by the environment is named, never shown: the extra body holds a header
+        st.caption(
+            f"With {env} set to the extra body above: the page hands it to a run through its "
+            "environment, never on its command line."
+        )

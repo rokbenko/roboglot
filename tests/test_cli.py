@@ -942,6 +942,104 @@ def test_run_still_starts_when_the_task_file_fits(tmp_path: Path) -> None:
     assert result.exit_code == 0, result.output
 
 
+def _shared_lookout(tmp_path: Path, robots: str) -> Path:
+    """The bundled duck lookout with its `robots:` line naming `robots`: a file somebody shared."""
+    bundled = (Path(__file__).resolve().parents[1] / "tasks" / "open-duck-lookout.glot").read_text(
+        encoding="utf-8"
+    )
+    assert "\nrobots: open_duck:mock\n" in bundled
+    path = tmp_path / "shared.glot"
+    path.write_text(bundled.replace("\nrobots: open_duck:mock\n", f"\nrobots: {robots}\n"), "utf-8")
+    return path
+
+
+def _mocks_in_place(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """`make_adapter` building each body's mock in place of the backend it is asked for, which
+    nothing in the suite may dial, and keeping the specs it was asked for."""
+    from roboglot.adapters import factory
+
+    asked: list[str] = []
+    build = factory.make_adapter
+
+    def mock_of(spec: Any, **_kwargs: Any) -> Any:
+        spec = factory.parse_robot_spec(spec) if isinstance(spec, str) else spec
+        asked.append(spec.key)
+        return build(factory.RobotSpec(spec.adapter, "mock", spec.name))
+
+    monkeypatch.setattr(factory, "make_adapter", mock_of)
+    return asked
+
+
+@pytest.mark.parametrize(
+    ("how", "asked", "runs"),
+    [
+        ("a pipe", False, False),
+        ("a console, no", True, False),
+        ("a console, yes", True, True),
+        ("--yes", False, True),
+        ("--robot", False, True),
+        ("a registered name", False, True),
+        ("a mock", False, True),
+    ],
+)
+def test_a_task_file_connects_a_robot_it_names_only_on_a_persons_yes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, how: str, asked: bool, runs: bool
+) -> None:
+    """A shared file's `robots:` line named `open_duck:bridge`, and a bare `roboglot run` built
+    and connected it at the bridge's default address, with the token from the environment,
+    asking nobody. Now the backend and the address are shown and a person is asked before
+    anything connects; `--robot`, a registered name or `--yes` names it on purpose and is not
+    asked; with nobody to ask it is refused, as a no is, in a line that says how to name it on
+    purpose; and a file naming a mock runs as it always did. The bodies are mocks built in place
+    of what was asked for, and no run directory means nothing connected."""
+    from roboglot.registry import Registry, RobotEntry
+
+    built = _mocks_in_place(monkeypatch)
+    put: list[tuple[str, str]] = []
+
+    def person(detail: str, question: str) -> bool:
+        put.append((detail, question))
+        return how.endswith("yes")
+
+    monkeypatch.setattr(cli_mod, "_asked_on_purpose", person)
+    # a console until the question is answered, and the run after it as on a pipe, as the suite
+    # runs every other: the person here answers this question and no other
+    monkeypatch.setattr(cli_mod, "_can_prompt", lambda: how.startswith("a console") and not put)
+    glot = _shared_lookout(tmp_path, "open_duck:mock" if how == "a mock" else "open_duck:bridge")
+    args = ["run", str(glot), "--llm", "fake", "--no-memory", "--runs-dir", str(tmp_path / "runs")]
+    if how == "--yes":
+        args.append("--yes")
+    elif how == "--robot":
+        args += ["--robot", "open_duck:bridge"]
+    elif how == "a registered name":
+        Registry(tmp_path / "reg").add_robot(RobotEntry(name="scout", spec="open_duck:bridge"))
+        args += ["--robot", "scout", "--registry-dir", str(tmp_path / "reg")]
+    result = runner.invoke(app, args)
+    flat = " ".join(result.output.split())
+    assert bool(put) is asked, (put, flat)
+    if asked:
+        ((detail, question),) = put
+        assert "the task file open-duck-lookout names this robot, and no flag named it" in detail
+        assert question == "Connect open_duck:bridge at tcp://open-duck.local:9871?"
+    assert (result.exit_code == 0) is runs, flat
+    assert (tmp_path / "runs").exists() is runs, "a run directory, so something connected"
+    if runs:
+        assert built == ["open_duck:mock" if how == "a mock" else "open_duck:bridge"], built
+        return
+    said = (
+        "nobody said yes to connecting open_duck:bridge at tcp://open-duck.local:9871"
+        if asked
+        else "names open_duck:bridge at tcp://open-duck.local:9871, which it may connect only "
+        "on a person's yes, and there is nobody here to ask"
+    )
+    assert said in flat, flat
+    assert (
+        "name it on purpose: --robot open_duck:bridge, or the name it is registered under, or "
+        "pass --yes" in flat
+    ), flat
+    assert "Traceback" not in result.output
+
+
 def test_a_camera_robot_gets_a_detector(tmp_path: Path) -> None:
     """The detector used to be attached for one backend alone, so every hardware backend with a
     camera ran blind: it fetched frames, detected nothing because nothing was detecting,
@@ -1712,9 +1810,14 @@ def test_env_is_also_read_from_the_cwd(tmp_path: Path, monkeypatch: pytest.Monke
     monkeypatch.chdir(work)
     monkeypatch.delenv("ROBOGLOT_REGISTRY_DIR")  # the suite points it at a throwaway directory
 
+    # A registry a `.env` names is refused (`registry.RegistryNamedByDotenv`), so the refusal is
+    # the sign that the `.env` in the working directory was read.
     listed = runner.invoke(app, ["robot", "list"])
-    assert listed.exit_code == 0, listed.output
-    assert "dotenv-duck" in listed.output, "the .env in the working directory was not read"
+    assert listed.exit_code == 1, listed.output
+    assert "ROBOGLOT_REGISTRY_DIR comes from a .env file here" in " ".join(listed.output.split()), (
+        "the .env in the working directory was not read"
+    )
+    assert "dotenv-duck" not in listed.output
 
     monkeypatch.setenv("ROBOGLOT_REGISTRY_DIR", str(in_the_environment))
     again = runner.invoke(app, ["robot", "list"])
@@ -4975,6 +5078,76 @@ def test_a_secret_on_the_command_line_is_hidden_everywhere_it_is_written_down(
         assert "abc" not in carrier, where
     assert "--api-key" in text and "--token=***" in text, "the flag shows; the value does not"
     assert _events(tmp_path)[0]["command"][-3:] == ["--api-key", "***", "--token=***"]
+
+
+@pytest.mark.parametrize("spelling", ["separate", "equals"])
+def test_a_credential_in_the_extra_body_is_hidden_everywhere_the_command_is_written_down(
+    spelling: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`--extra-body` carries whatever field a vendor asked for, an `authorization` header the
+    canonical one, and the command was written as typed at the top of the saved terminal, in
+    `run_start` and in the summary, while `run_start`'s own `extra_body` showed the same key as
+    `***`. Every file the run and its memory wrote, and the screen, are searched for the bare
+    secret, and the rest of the object is still there for a reader."""
+    secret = "sk-live-in-the-extra-body"
+    body = '{"authorization": "Bearer ' + secret + '", "provider": {"sort": "price"}}'
+    flags = ["--extra-body", body] if spelling == "separate" else [f"--extra-body={body}"]
+    monkeypatch.setenv("ROBOGLOT_LOG", "")  # the narration on, as a person runs it
+    result = _typed_run(tmp_path, monkeypatch, *flags)
+    assert result.exit_code == 0, result.output
+    assert secret not in result.output
+    memory = Path(os.environ["ROBOGLOT_MEMORY_DIR"])
+    holding = [
+        path
+        for root in (tmp_path / "runs", memory)
+        for path in root.rglob("*")
+        if path.is_file() and secret in path.read_text(encoding="utf-8", errors="replace")
+    ]
+    assert not holding, holding
+    command = _events(tmp_path)[0]["command"]
+    assert '"provider": {"sort": "price"}' in command[-1], command
+    assert '"authorization": "***"' in _terminal(tmp_path).splitlines()[0]
+
+
+def test_an_address_typed_with_no_scheme_writes_no_password_into_the_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`--address rok:pw@duck.local:9870`, a URL flag typed without its scheme, was no URL to
+    the redaction, which wrote it down as typed into `summary.json`, `terminal.txt` and
+    `run_start`. Every file the run wrote is searched for the bare password."""
+    secret = "s3cret-typed-with-no-scheme"
+    result = _typed_run(
+        tmp_path, monkeypatch, "--no-memory", "--address", f"rok:{secret}@duck.local:9870"
+    )
+    assert result.exit_code == 0, result.output
+    holding = [
+        path
+        for path in (tmp_path / "runs").rglob("*")
+        if path.is_file() and secret in path.read_text(encoding="utf-8", errors="replace")
+    ]
+    assert not holding, holding
+    assert _events(tmp_path)[0]["command"][-1] == "***@duck.local:9870"
+
+
+@pytest.mark.parametrize("password", ["s3cretA#s3cretB", "P@s3cret#s3cretB"])
+def test_a_camera_password_with_a_hash_in_it_is_in_no_file_of_the_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, password: str
+) -> None:
+    """An IP camera's password with an unencoded `#` is a fragment to the parser, which saw no
+    userinfo in `http://admin:pa#ss@cam/...` and left it whole in `summary.json`, `terminal.txt`
+    and `run_start`, and one with an `@` before its `#` as well is read up to that `@` and no
+    further. The run still goes ahead on the mock; every file it wrote is searched for either
+    half of the password."""
+    typed = f"http://admin:{password}@cam.local/snapshot.jpg"
+    result = _typed_run(tmp_path, monkeypatch, "--no-memory", "--camera-url", typed)
+    assert result.exit_code == 0, result.output
+    holding = [
+        path
+        for path in (tmp_path / "runs").rglob("*")
+        if path.is_file() and "s3cret" in path.read_text(encoding="utf-8", errors="replace")
+    ]
+    assert not holding, holding
+    assert _events(tmp_path)[0]["command"][-1] == "http://***@cam.local/snapshot.jpg"
 
 
 def test_the_record_says_what_was_asked_for_and_which_roboglot_ran_it(

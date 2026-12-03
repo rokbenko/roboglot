@@ -9,7 +9,7 @@ body:
         is the first real evidence either way, and a report that says "it did not work" is
         worth as much as one that says it did.
 
-        Please follow [docs/adapters/microduck/hardware-checklist.md](https://github.com/rokbenko/quackd/blob/main/docs/adapters/microduck/hardware-checklist.md)
+        Please follow [docs/adapters/microduck/hardware-checklist.md](https://github.com/rokbenko/roboglot/blob/main/docs/adapters/microduck/hardware-checklist.md)
         first. It is ordered so the duck's feet stay off the ground until step 9, and nothing
         in it installs anything on the robot. The one step that can need `sudo`, putting your
         account in the robot's `robot` group, is marked as the owner's to allow.

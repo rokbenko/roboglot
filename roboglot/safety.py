@@ -3028,6 +3028,9 @@ class KillSwitch:
         self._looking: asyncio.TimerHandle | None = None
         self.unanswered: str | None = None
         """Why the last `ask` came back with no line anybody typed, or None where one did."""
+        self.shown = False
+        """Whether the last `ask_async`'s prompt was written: one taken back while it waited its
+        turn never is, and nobody has seen that question."""
 
     def _heard_enter(self, text: str, *, answers: bool = True) -> None:
         """An Enter the key thread read, recorded with what was typed on its line and when, and
@@ -3345,11 +3348,13 @@ class KillSwitch:
         from roboglot import ui
 
         self.unanswered = None
+        self.shown = False
         lines = _lines_of(sys.stdin)
 
         def put() -> None:
             sys.stdout.write(prompt)
             sys.stdout.flush()
+            self.shown = True
 
         await ui.in_turn(put)
         return await lines.line()
