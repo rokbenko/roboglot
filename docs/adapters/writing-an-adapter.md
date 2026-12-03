@@ -60,6 +60,7 @@ dynamic = ["version"]
 description = "The LeRobot SO-101 arm adapter for Roboglot. Install it as roboglot[lerobot]."
 readme = "README.md"
 license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
 requires-python = ">=3.11"
 dependencies = ["roboglot>=0.34.0,<0.35"]
 
@@ -81,6 +82,7 @@ roboglot = { workspace = true }
 
 | Line | Why it is that way |
 |---|---|
+| `license-files = ["LICENSE", "NOTICE"]` | a build reads only the project's own folder, so each adapter here keeps a copy of the root's two files, and an empty `py.typed` beside its `__init__.py`, or neither ships. `tests/test_workspace.py` holds the copies to the root's, byte for byte, and the classifiers and the links the real file also carries to the core's |
 | `dependencies = ["roboglot>=0.34.0,<0.35"]` | the core is the dependency, never the other way round. The window is narrow because the manifest model and the intent vocabulary are the interface, and they move with the core, only ever in a minor, so an adapter published from somewhere else allows the whole minor, `roboglot>=X.Y,<X.Y+1`, and takes every patch of it. Roboglot's own ten start the window at the release they ship in instead, `roboglot>=X.Y.Z,<X.Y+1`, so one from a patch never installs beside a core from before it ([RELEASING.md](../../RELEASING.md)) |
 | `[project.optional-dependencies] sdk` | the library the real backend imports, and only that backend. A machine without it still gets `lerobot:mock`, still validates a `.glot` against the arm and still prints it in `list-adapters`. `roboglot[lerobot]` in the core pins `roboglot-lerobot[sdk]`, so the extra a reader types buys both halves. An adapter whose robot side you ship yourself declares no `sdk` at all: `roboglot-open-duck` and `roboglot-toddlerbot` have none |
 | the environment marker | LeRobot needs Python 3.12 and pulls torch. The marker is what keeps the lock solvable on 3.11, where this package still installs and the mock still runs |
