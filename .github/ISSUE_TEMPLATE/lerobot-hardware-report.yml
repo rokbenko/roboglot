@@ -49,7 +49,7 @@ body:
         - "15: --by-hand, the starting pose set by hand"
         - "16: Ctrl-C with the arm in your hands"
         - "17: gripper closed on something soft"
-        - "18: a policy, wired up in your own code"
+        - "18: a learned policy, through roboglot policy serve"
     validations:
       required: true
   - type: dropdown
@@ -161,9 +161,10 @@ body:
       description: >-
         The whole session as you saw it, opening with
         the command that started the run and the version that ran it. Check it before you
-        paste: Roboglot replaces the values of `--api-key` and `--token` and the credentials
-        in a `--base-url`, an `--address` or a `--camera-url`, and nothing else on that
-        screen (see SECURITY.md).
+        paste: Roboglot replaces the values of `--api-key`, `--token`, `--host-token` and
+        `--policy-token`, the credentials in a `--base-url`, `--address`, `--map-address`,
+        `--camera-url`, `--decision-url` or `--policy-url`, and the credential-named keys of an
+        `--extra-body`, and nothing else on that screen (see SECURITY.md).
         A run driven from an MCP client writes no run directory, so there is none for those
         steps.
       render: text

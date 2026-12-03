@@ -3,9 +3,9 @@
 ## Reporting
 
 Please **do not** open a public issue for vulnerabilities. Email
-**ksjeno@gmail.com** with "Roboglot security" in the subject, or use GitHub's private
-vulnerability reporting on the repository if enabled. You will get an acknowledgement
-within 72 hours.
+**ksjeno@gmail.com** with "Roboglot security" in the subject, or use
+[GitHub's private vulnerability reporting](https://github.com/rokbenko/roboglot/security/advisories/new)
+on the repository. You will get an acknowledgement within 72 hours.
 
 ## What "security" means when an LLM commands a robot
 
@@ -22,14 +22,18 @@ loopback, never on the network, and Roboglot reaches it through an ssh forward. 
 firmware stops the tracks 300 ms after its last command, and Roboglot's own bridge on the rover sends
 a twist only while Roboglot keeps asking for one and halts what Roboglot started when the heartbeat
 stops, so that too is code we ship. On the other
-five bodies upstream has no deadman that covers the whole body. A rosbridge base declares
+six bodies upstream has no deadman that covers the whole body. A rosbridge base declares
 `native: none`, and a LeRobot arm has a torque limit on its gripper alone and holds its last goal.
 An XLeRobot's host watchdog zeroes its wheels and leaves the arms holding, and an
 AlohaMini's covers the base and the lift and never the arms, so both are partial by
 construction. A ToddlerBot has no watchdog, timeout or e-stop anywhere upstream at all, and
-cannot get up if it falls, so its only deadman is the one Roboglot's own daemon runs. On all
-five, Roboglot's own heartbeat and `stop` are most or all of what stops them. That makes the client-side
-layer (verb allowlists, confirm gates, budgets, the heartbeat, the kill switch)
+cannot get up if it falls, so its only deadman is the one Roboglot's own daemon runs. An
+industrial arm on ROS 2 declares `native: estop`, its pendant's stop and its controller's own
+safety system, which are the integrator's and not Roboglot's, and nothing between Roboglot and the
+arm ends a goal because its client went quiet, so the arm finishes the move it was given. Its real
+backend refuses to start until somebody names a date for a first run. On all
+six, Roboglot's own heartbeat and `stop` are most or all of what stops them from this side. That makes
+the client-side layer (verb allowlists, confirm gates, budgets, the heartbeat, the kill switch)
 security-relevant, not just a convenience. A bug that lets an LLM or an MCP client bypass
 it is a security issue.
 
@@ -138,9 +142,9 @@ Also in scope:
   and the root `terminal.txt` opens with the same line; a pilot team's members each keep a
   `run_start` of their own besides. The values of `--api-key`, `--token`, `--host-token` and
   `--policy-token` are replaced with `***` everywhere that line is written, so a reader sees
-  that a key was passed and never what it was. The five flags that take a URL, `--base-url`,
-  `--address`, `--camera-url`, `--decision-url` and `--policy-url`, keep the half a reader
-  needs and lose the half that has to be rotated: the scheme, the host, the port and the path
+  that a key was passed and never what it was. The six flags that take a URL, `--base-url`,
+  `--address`, `--map-address`, `--camera-url`, `--decision-url` and `--policy-url`, keep the half a
+  reader needs and lose the half that has to be rotated: the scheme, the host, the port and the path
   stay, the userinfo becomes `***` whole, user name and password, since a token is often typed as
   the user name, and so does any query parameter named like a credential (`api_key`, `token`,
   `sig` and the rest of `SECRET_QUERY_KEYS`). The userinfo is the one the parser reads
@@ -410,7 +414,8 @@ Also in scope:
   it takes the commit its cache holds for the name given, and refuses `main` all the same. A
   checkpoint's processors can name code to import, so it fetches `config.json` and both processor
   JSONs first, at the revision named, and refuses a step named by a `class` key or by any registry
-  name outside the ones ACT's, SmolVLA's and pi05's processors use, before any weights are fetched. It tells a step that could trust a
+  name outside the ones the processors of that checkpoint's own policy type use, before any weights
+  are fetched. It tells a step that could trust a
   repository's own code not to, and refuses a model the checkpoint names inside itself unless
   `--pin REPO@REVISION` fixes its revision at a whole commit or a tag, fetching it with no `.py`
   and no pickle, and refusing it if its directory in the Hub's cache holds anything but configs,
@@ -424,8 +429,10 @@ Also in scope:
   code, and a step that keeps what it loads, a tokenizer say, in a directory inside the
   checkpoint (`artifacts`), which LeRobot 0.7.0 would load in place of what the step names, from
   files Roboglot neither fetches nor checks. Every weight is loaded strictly, so a checkpoint is
-  never served as a random network. Only a tiny
-  random ACT has been loaded by it, in CI. The arm checks at connect, before any torque, that
+  never served as a random network. CI loads a tiny
+  random ACT and a tiny random X-VLA with it, and the only trained checkpoints it has loaded are an
+  ACT from the Hub and SmolVLA's base, both on a laptop's CPU.
+  The arm checks at connect, before any torque, that
   what the server says it serves fits the arm, and again as every segment starts, so a server
   started again with another policy drives nothing. What would be a security issue: a goal
   reaching the arm from anything but the server the arm was pointed at, a request served without

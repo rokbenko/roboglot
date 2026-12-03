@@ -1,4 +1,4 @@
-# roboglot-open_duck
+# roboglot-open-duck
 
 The `open_duck` robot adapter for [Roboglot](https://github.com/rokbenko/roboglot). Install it through
 Roboglot rather than directly:

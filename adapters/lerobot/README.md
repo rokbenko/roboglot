@@ -12,9 +12,9 @@ One SO-101 has run this adapter, on 2026-09-15 and again on 2026-09-23, on LeRob
 LeRobot name it relies on is read from upstream source at a pinned commit and listed in
 `upstream_api.py`, now LeRobot 0.7.0's, whose new motor bus no arm has run it on.
 
-`roboglot policy serve` runs a learned policy for the arm, an ACT, a SmolVLA or a pi05 checkpoint,
-in a process of its own and never beside the serial bus, and `--policy-url` hands it the arm's
-`pick` and `manipulate`. No policy has driven an arm through it yet:
+`roboglot policy serve` runs a learned policy for the arm, an ACT, SmolVLA, pi05, pi0, X-VLA or GR00T
+N1.7 checkpoint, in a process of its own and never beside the serial bus, and `--policy-url` hands
+it the arm's `pick` and `manipulate`. No policy has driven an arm through it yet:
 [docs/guides/policies.md](https://github.com/rokbenko/roboglot/blob/main/docs/guides/policies.md).
 
 What it does, what it refuses and why:
