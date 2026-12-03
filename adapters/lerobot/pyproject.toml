@@ -1,5 +1,5 @@
 [build-system]
-requires = ["hatchling>=1.25"]
+requires = ["hatchling>=1.27"]
 build-backend = "hatchling.build"
 
 [project]
@@ -8,8 +8,22 @@ dynamic = ["version"]
 description = "The LeRobot SO-101 arm adapter for Roboglot. Install it as roboglot[lerobot]."
 readme = "README.md"
 license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
 requires-python = ">=3.11"
 authors = [{ name = "Rok Benko" }]
+keywords = [
+  "lerobot", "so-101", "vla", "vision-language-action", "huggingface", "gr00t", "smolvla", "pi0",
+  "robotics", "embodied-ai", "physical-ai", "llm-agents",
+]
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Intended Audience :: Developers",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Topic :: Scientific/Engineering :: Artificial Intelligence",
+  "Typing :: Typed",
+]
 dependencies = ["roboglot>=0.34.0,<0.35"]
 
 # The arm's own SDK. LeRobot needs Python 3.12 and pulls torch, and the marker keeps the lock
@@ -47,7 +61,10 @@ lerobot = "roboglot_lerobot"
 
 [project.urls]
 Homepage = "https://github.com/rokbenko/roboglot"
+Repository = "https://github.com/rokbenko/roboglot"
+Issues = "https://github.com/rokbenko/roboglot/issues"
 Documentation = "https://github.com/rokbenko/roboglot/blob/main/docs/adapters/lerobot/README.md"
+Changelog = "https://github.com/rokbenko/roboglot/blob/main/CHANGELOG.md"
 
 [tool.hatch.version]
 path = "src/roboglot_lerobot/__init__.py"
@@ -56,7 +73,7 @@ path = "src/roboglot_lerobot/__init__.py"
 packages = ["src/roboglot_lerobot"]
 
 [tool.hatch.build.targets.sdist]
-include = ["src", "README.md", "pyproject.toml"]
+include = ["src", "README.md", "LICENSE", "NOTICE", "pyproject.toml"]
 
 [tool.uv.sources]
 roboglot = { workspace = true }

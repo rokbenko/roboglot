@@ -1,5 +1,6 @@
 {
   "speed": 5.0,
   "frames": 0,
-  "run_folder": "20261113-104147-lerobot-lookout"
+  "run_folder": "20261113-104147-lerobot-lookout",
+  "shows_earlier_name": true
 }

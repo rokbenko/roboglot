@@ -9,8 +9,9 @@ server imports it with none of them installed, and serves a scripted policy that
 machine where transformers would run kernels from the Hub, with the `kernels` package installed
 at a version it takes, nothing is fetched at all (`kernels_would_load`). Elsewhere:
 
-1. `config.json` and both processor JSONs are fetched at the revision named, and nothing else
-   of the repository yet (`upstream_api.CHECKPOINT_FILES`).
+1. The revision named is a commit or a tag (`check_fixed`), and `config.json` and both processor
+   JSONs are fetched at it, and nothing else of the repository yet
+   (`upstream_api.CHECKPOINT_FILES`).
 2. They are checked. The policy is one of the types whose processors were read at the pin
    (`upstream_api.POLICY_TYPES`), and its features are a state, images and an action. Every
    processor step is named by a registry name read at the pin for that type (`STEPS_BY_TYPE`),
@@ -835,7 +836,23 @@ def check_groot_base(
 # ── fetching ────────────────────────────────────────────────────────────────────────────
 
 
-class Hub(Protocol):
+class Tags(Protocol):
+    """Who says which revisions are tags: the server's `Hub`, or the API's client where an
+    endpoint is checked before it exists (`endpoint.HFEndpoints`)."""
+
+    def tags(self, repo: str, *, dataset: bool = False) -> frozenset[str]:
+        """The revisions that name a tag of `repo`, each by its name and by its full ref, and
+        none a branch shares. A `PipelineRefused` when the Hub cannot be asked, whose words go
+        on from a clause (`check_fixed`)."""
+        ...
+
+
+class HubOffline(PipelineRefused):
+    """The Hub cannot be asked because `HF_HUB_OFFLINE` says not to, so nothing is fetched
+    either and the machine's cache is all there is."""
+
+
+class Hub(Tags, Protocol):
     """Where a checkpoint's files come from: the Hugging Face Hub (`HubFetch`), or a test's."""
 
     def file(
@@ -846,12 +863,6 @@ class Hub(Protocol):
 
     def snapshot(self, repo: str, revision: str, patterns: Sequence[str]) -> Path:
         """The files of `repo` at `revision` that match `patterns`, as a directory."""
-        ...
-
-    def tags(self, repo: str, *, dataset: bool = False) -> frozenset[str]:
-        """The revisions that name a tag of `repo`, each by its name and by its full ref, and
-        none a branch shares. A `PipelineRefused` when the Hub cannot be asked, whose words go
-        on from a clause (`check_fixed`)."""
         ...
 
 
@@ -917,7 +928,7 @@ class HubFetch:
         try:
             refs = HfApi().list_repo_refs(repo, repo_type="dataset" if dataset else "model")
         except errors.OfflineModeIsEnabled:
-            raise PipelineRefused(
+            raise HubOffline(
                 "HF_HUB_OFFLINE is set, so the Hub cannot be asked which of its revisions are tags"
             ) from None
         except Exception as e:
@@ -941,20 +952,47 @@ def _landed(spec: str, directory: Path, revision: str) -> str:
     return spec
 
 
+NEVER_A_TAG = re.compile(r"^(main|refs/(?!tags/).*)$")
+"""A revision that names no tag whoever is asked: `main`, the branch every repository on the Hub
+has, whose name `Hub.tags` would leave out of the tags for that, and the full ref of a branch or
+a pull request."""
+POLICY_FIXED = (
+    "--policy names",
+    "name a whole commit you have read, or a tag with the Hub in reach",
+)
+PIN_FIXED = ("--pin names", "pin a whole commit you have read, or a tag with the Hub in reach")
+"""How `check_fixed` refuses the checkpoint and a `--pin`, on the server and before an endpoint
+is created alike."""
+
+
 def check_fixed(
-    hub: Hub, repo: str, revision: str, what: str, instead: str, *, dataset: bool = False
+    hub: Tags,
+    repo: str,
+    revision: str,
+    what: str,
+    instead: str,
+    *,
+    dataset: bool = False,
+    cached: bool = False,
 ) -> None:
     """Refuse `revision` of `repo` unless it is a commit or a tag, the revisions that name the
     same files from one day to the next. A branch names whatever was last pushed to it, and a
     pull request's ref the same, so what was read at one could change under you between two
     serves. A whole commit is known by its shape, and a tag only by asking the Hub (`Hub.tags`),
     so with the Hub out of reach only a commit is taken. `what` begins the sentence, and
-    `instead` ends it with what to do."""
+    `instead` ends it with what to do.
+
+    `cached` is the checkpoint itself, which the person named: with `HF_HUB_OFFLINE` set
+    (`HubOffline`) nothing is fetched, and it is served from the commit this machine's cache holds
+    for its name, which the record says (`_landed`), unless no tag could have that name
+    (`NEVER_A_TAG`)."""
     if COMMIT.match(revision):
         return
     try:
         tagged = revision in hub.tags(repo, dataset=dataset)
     except PipelineRefused as e:
+        if cached and isinstance(e, HubOffline) and not NEVER_A_TAG.match(revision):
+            return
         raise PipelineRefused(
             f"{what} {repo}@{revision}, which is not a whole commit, and {e}: {instead}"
         ) from None
@@ -1253,6 +1291,8 @@ def fetch_checkpoint(
             "serve again"
         )
     pinned = parse_pins(pins)
+    # what is served is the same from one serve to the next, so before any of it is fetched
+    check_fixed(hub, repo, revision, *POLICY_FIXED, cached=True)
     config_path = _required(hub, repo, revision, up.CONFIG_FILE, beside=None)
     directory = config_path.parent
     config = _json(config_path, f"{spec}'s {up.CONFIG_FILE}")
@@ -1267,13 +1307,7 @@ def fetch_checkpoint(
     nested = nested_models(config, every, spec)
     pinned_models(nested, pinned, spec)
     for m in nested:
-        check_fixed(
-            hub,
-            m,
-            pinned[m],
-            "--pin names",
-            "pin a whole commit you have read, or a tag with the Hub in reach",
-        )
+        check_fixed(hub, m, pinned[m], *PIN_FIXED)
     at = dict(pinned)  # the revision each pinned model is fetched at
     if shape.policy_type == "groot":
         at[str(config.get("base_model_path"))] = check_groot_base(hub, config, pinned, spec)
@@ -1731,6 +1765,7 @@ __all__ = [
     "Family",
     "Hub",
     "HubFetch",
+    "HubOffline",
     "LeRobotRunner",
     "PipelineRefused",
     "Shape",

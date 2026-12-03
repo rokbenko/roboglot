@@ -1,7 +1,8 @@
 # Contributing to Roboglot
 
-Thanks for taking a toy duck seriously. Two kinds of contribution matter most: **new
-`.glot` files** (the community funnel) and **new verbs** (the vocabulary). Both are small.
+Thanks for working on the communication layer between people and robots, and between robots. Two
+kinds of contribution matter most: **new `.glot` files** (the community funnel) and **new verbs**
+(the vocabulary). Both are small.
 
 ## Dev setup
 
@@ -91,7 +92,7 @@ Windows, macOS and Linux are all first-class. Tests must never touch the network
 | `roboglot/` | the core, and nothing that is one robot's: the loop, the executor, the verb registry, the `.glot` contract, the MCP server and the mock transport (`roboglot/transport/mock.py`) |
 | `roboglot/adapters/` | what every adapter shares: `base.py` (the `RobotAdapter` protocol and its helpers), `manifest.py`, `catalogue.py` (the ten Roboglot publishes, as strings), `policies.py` (the policy types the arm's policy server serves and the ones it refuses, as strings), `factory.py` (`--robot` to a body) |
 | `adapters/<name>/` | one robot, one distribution: `pyproject.toml`, `README.md`, and the code in `src/roboglot_<name>/` |
-| `bridge/<name>/` | the daemons that run across the network from Roboglot and never import it: on the robot itself (`open_duck`, `alohamini`, `toddlerbot`), and on an NVIDIA Jetson that `--host` names (`jetson`), which serves that board's camera, a detector on its GPU and its health |
+| `bridge/<name>/` | the daemons that run across the network from Roboglot and never import it: on the robot itself (`open_duck`, `alohamini`, `toddlerbot`, `moss`), and on an NVIDIA Jetson that `--host` names (`jetson`), which serves that board's camera, a detector on its GPU and its health |
 | `roboglot/onboard/`, `roboglot/boards/`, `roboglot/radio/` | Robot Passport on a robot's own computer, the one part of Roboglot that runs there: `roboglot onboard`, its robot file, keys, service and wizard, the boards it runs on (a Jetson, and `sim` for a laptop and the tests), and Bluetooth LE with the simulated air two robots on one computer share. The protocol itself is `roboglot/passport/`, which imports nothing else from Roboglot |
 | `roboglot/host.py` | the laptop half of the Jetson daemon's protocol: what `--host` accepts, which board a run uses, and the one client every request to it goes through. The board's camera joins a body in `roboglot/adapters/host_camera.py`, and its detector is `roboglot/perception/host.py` |
 | `tasks/`, `docs/`, `tests/`, `scripts/` | the starter task files, the documentation, the whole suite, `set_version.py`, and `models_docs.py`, which renders the tables in `docs/models/` from the catalogues |
@@ -127,8 +128,8 @@ ref cited a line or a function away from what it read, but any line that shares 
 ref passes: read the line you cite, at the pin.
 
 Touching anything under `bridge/`? That is the code that runs on a robot, or on the board
-`--host` names, and there are four lots of it now (`open_duck/`, `alohamini/`,
-`toddlerbot/`, `jetson/`). It plays by different rules: it must never import `roboglot` (its
+`--host` names, and there are five lots of it now (`open_duck/`, `alohamini/`, `toddlerbot/`,
+`moss/`, `jetson/`). It plays by different rules: it must never import `roboglot` (its
 dependencies do not belong on a 512 MB Raspberry Pi), it ships in the sdist and never in
 the wheel, and it stays testable with no hardware through a fake mode of its own and a pure
 core the tests drive directly. The ToddlerBot daemon carries the most of its own safety
@@ -179,12 +180,12 @@ registrar and a synchronous fake MQTT broker, no sockets. Keep it that way, and 
 
 1. Copy a starter from [`tasks/`](tasks/) and edit the frontmatter + body.
    Spec: [docs/reference/glot-spec.md](docs/reference/glot-spec.md).
-2. `uv run roboglot validate tasks/your-duck.glot` — it must pass.
-3. Run it at least once: `uv run roboglot run tasks/your-duck.glot --llm fake`
-   (the scripted pilot only knows the starters, so for a new duck use a real provider if
+2. `uv run roboglot validate tasks/your-task.glot` — it must pass.
+3. Run it at least once: `uv run roboglot run tasks/your-task.glot --llm fake`
+   (the scripted pilot only knows the starters, so for a new task use a real provider if
    you have a key, or add a strategy to `roboglot/agent/providers/fake.py`).
 4. Open a PR. In the description say what it does, which providers you tried, and what
-   failed. Ducks that mostly fail are still welcome if the file says so — that is data.
+   failed. Tasks that mostly fail are still welcome if the file says so — that is data.
 
 Checklist: `glot: 0` (or `glot: 1` if you use `requires`, `robots` or a `team:` block, or
 `glot: 2` if you correct the robot's `datasheet`, or `glot: 3` if you use `policy`, or
@@ -439,7 +440,7 @@ every row to all of this.
   from Pollen Robotics or anyone else, in a commit, a test fixture or a docs asset. Roboglot's
   whole licence position is that it redistributes none of them, and a public history does not
   forget. `.gitignore` catches `.onnx`, `.pt`, `.stl` and `.safetensors`, but do not rely on it.
-- Tone: confident, playful, honest about status.
+- Tone: plain, confident, honest about status.
 
 ## Versions and releases
 
@@ -543,7 +544,7 @@ right when they wrote it, say that in as many words. Nobody should have to work 
 silence whether they were wrong.
 
 **Thank them for the specific thing.** Not for "the contribution". For the evening, for the
-provider nobody else was running, for the bug that could only be found by pointing a duck at
+provider nobody else was running, for the bug that could only be found by pointing a robot at
 it and reading what came back.
 
 **Length.** Something a person reads in one go. If it has grown headings to hold itself
@@ -560,8 +561,9 @@ than the session, because the screen summarises an event and that file keeps eve
 it.
 
 > [!WARNING]
-> Read that first line before you paste it. The values of `--api-key` and `--token` are
-> replaced with `***` there, and so is a password or a credential-named query parameter in
-> `--base-url`, `--address` and `--camera-url`. Nothing else on that screen is redacted: a
-> secret you gave any other name, or passed as the value of any other flag, is in the file
-> as you typed it ([SECURITY.md](SECURITY.md)).
+> Read that first line before you paste it. The values of `--api-key`, `--token`, `--host-token`
+> and `--policy-token` are replaced with `***` there, and so is a password or a credential-named
+> query parameter in `--base-url`, `--address`, `--map-address`, `--camera-url`, `--decision-url`
+> and `--policy-url`, and a credential-named key in `--extra-body`. Nothing else on that screen is
+> redacted: a secret you gave any other name, or passed as the value of any other flag, is in the
+> file as you typed it ([SECURITY.md](SECURITY.md)).

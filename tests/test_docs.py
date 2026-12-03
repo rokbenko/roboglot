@@ -67,9 +67,55 @@ def test_the_safety_page_and_the_readme_put_the_question_after_the_gates_that_re
     ]
     assert order[: len(before)] == before, order
     assert (
-        "parameter validation, budgets, `abort_when`, preconditions, and only then the confirm "
-        "gate, so nobody is asked about a call a gate before it would refuse" in README
+        f"{_the_gates_before_the_question()}, and only then the confirm gate, so nobody is asked "
+        "about a call a gate before it would refuse" in README
     )
+
+
+def _the_gates_before_the_question() -> str:
+    """The README's words for the gates a call meets before anybody is asked about it, in the
+    order the executor's own source has them. The README kept an order of its own, and left out
+    the verb nobody knows, the robot Roboglot met, the pause, the `stop` that overtook the call,
+    the policy segment and the newer command, as each of them joined the code."""
+    import inspect
+
+    from roboglot.safety import Executor
+
+    steps = (
+        (
+            Executor._before_the_question,
+            {
+                'gate="abort"': "abort flag",
+                'gate="allowlist"': "allowlist",
+                'gate="unknown"': "a verb Roboglot does not know",
+                'gate="peer"': "what a robot it met may run",
+                "self._hold_still_for(": "a pause it granted one",
+                "self._no_verdict(": "the pilot's feasibility verdict",
+                "self._parsed(": "parameter validation",
+                "self._overtaken(": "a `stop` that overtook the call",
+                "self._segment_and_budget(": None,  # its two gates are the next row's
+            },
+        ),
+        (
+            Executor._segment_and_budget,
+            {'gate="segment"': "one policy segment at a time", 'gate="budget"': "budgets"},
+        ),
+        (
+            Executor._on_the_reading,
+            {
+                'gate="preempted"': "a newer command in `roboglot drive`",
+                "self._read_abort_rules(": "`abort_when`",
+                'gate="precondition"': "preconditions",
+            },
+        ),
+    )
+    said: list[str] = []
+    for method, words in steps:
+        source = inspect.getsource(method)
+        missing = [mark for mark in words if mark not in source]
+        assert not missing, f"{method.__name__} no longer has {missing}"
+        said += [word for mark in sorted(words, key=source.index) if (word := words[mark])]
+    return ", ".join(said)
 
 
 def test_the_safety_and_drive_pages_say_everything_yes_answers() -> None:
@@ -2036,6 +2082,11 @@ _RETIRED_TAGLINES = (
     "Give a Microduck a brain",
     "a brain for any small robot",
     "brain daemon Microduck was missing",
+    "brain daemon the Microduck was missing",
+    "Roboglot began as its brain",
+    "to one CLI",
+    "behind one command line",
+    "taking a toy duck seriously",
     "One CLI for all your robots",
     "one CLI for all your robots",
     "a command line for the robots you own",
@@ -3702,6 +3753,33 @@ def test_no_living_page_says_a_real_arm_with_no_rest_pose_runs() -> None:
     such a run ends with the arm limp tells a reader something that no longer happens, and
     leaves out the refusal they will meet instead."""
     _no_living_page_says(_NO_POSE_CLAIMS_RETIRED_BY_ADR_0058)
+
+
+_ARM_DAYS = "the days are `ARM_BENCH` in roboglot/adapters/catalogue.py"
+_ARM_CLAIMS_RETIRED_BY_THE_LOGS = (
+    ("on 2026-09-15 and again on 2026-09-23", f"it has run on more days than those: {_ARM_DAYS}"),
+    ("on two afternoons", f"it has run on more days than two: {_ARM_DAYS}"),
+    ("two afternoons on one arm", f"it has run on more days than two: {_ARM_DAYS}"),
+    ("the only two days any of this met hardware", f"there are more: {_ARM_DAYS}"),
+    ("one arm, two afternoons", f"there are more: {_ARM_DAYS}"),
+    ("the last release an arm ran", f"a page that names it goes stale: {_ARM_DAYS}"),
+    ("the last release it ran", f"a page that names it goes stale: {_ARM_DAYS}"),
+    ("no arm has run Roboglot on it yet", f"LeRobot 0.7.0 has run an arm: {_ARM_DAYS}"),
+    ("no arm has run it on 0.7.0", f"LeRobot 0.7.0 has run an arm: {_ARM_DAYS}"),
+    ("None of this has run on a real arm yet", "the release has (E171), and the questions (E173)"),
+    ("None of this has run on an arm yet", "the release has (E171), and the questions (E173)"),
+    ("Neither question has been asked over a real arm", "both have, in E173"),
+    ("has driven no real robot from a keyboard", "`roboglot drive` has, in E186"),
+    ("Nothing here has driven a real robot yet", "`roboglot drive` has, in E186"),
+    ("The hand-off is exercised against `lerobot:mock`", "it has run on an arm, in E119"),
+)
+
+
+def test_no_living_page_says_the_arm_has_not_run_what_a_log_shows_it_running() -> None:
+    """The days an arm ran are written by `scripts/hardware_docs.py`, and what stands beside a
+    feature, where no block fits, is a sentence. These are the sentences that said an arm had run on
+    two days, or never with a feature, while `docs/examples/lerobot/` held the log of it."""
+    _no_living_page_says(_ARM_CLAIMS_RETIRED_BY_THE_LOGS)
 
 
 # The commands a page still prints with a bare real arm on purpose: the run of 2026-09-15 as it

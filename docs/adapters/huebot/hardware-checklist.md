@@ -59,7 +59,7 @@ Read four rows of what the robot itself reported:
   `stand` and `kick` whose skills the shim did not list.
 - `pickup_detection` should say `True`.
 
-> Abort if the handshake is refused: Roboglot prints why. A shim on an API version other than 41
+> Abort if the handshake is refused: Roboglot prints why. A shim on an API version other than 50
 > is served, and `doctor`'s advice says so. One that has no `robot.subscribe` is refused as not
 > robotd.
 

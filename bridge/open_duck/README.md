@@ -1,10 +1,10 @@
 # The Roboglot daemons for an Open Duck Mini v2
 
-This directory was the first part of Roboglot written to run on a robot, and there are three of
-them now: `bridge/alohamini/` wraps that robot's own host, and `bridge/toddlerbot/` runs a
-humanoid's whole control loop. This one is not a Python package, it is never imported by
-Roboglot, and it needs nothing but the standard library and numpy, which your duck's Pi already
-has.
+This directory was the first part of Roboglot written to run on a robot, and `bridge/` holds four of
+them now: `bridge/alohamini/` wraps that robot's own host, `bridge/toddlerbot/` runs a humanoid's
+whole control loop, and `bridge/moss/` runs beside a MOSS rover's cockpit. This one is not a Python
+package, it is never imported by Roboglot, and it needs nothing but the standard library and numpy,
+which your duck's Pi already has.
 
 Two processes, because they have very different jobs and very different budgets:
 

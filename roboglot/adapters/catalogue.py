@@ -214,6 +214,95 @@ class Connect:
     page offers to check the connection, or nothing."""
 
 
+@dataclass(frozen=True)
+class BenchRuns:
+    """What one Roboglot release ran on the arm in one day, and over which LeRobot."""
+
+    roboglot: str
+    lerobot: str
+    """LeRobot's own release, which no run records: 0.6.1 until 2026-11-10 13:10 UTC, when the
+    environment the arm is driven from took 0.7.0, and 0.7.0 from then on."""
+    examples: tuple[str, ...] = ()
+    """The examples under `docs/examples/lerobot/` whose committed log is of a run that day."""
+
+
+@dataclass(frozen=True)
+class BenchDay:
+    """A day an SO-101 ran Roboglot, as its committed logs say, or as the arm's page tells it."""
+
+    day: str
+    """The UTC date the runs started on."""
+    runs: tuple[BenchRuns, ...]
+    """One entry per release that ran that day, in the order they ran."""
+    account: str = ""
+    """What ran, for a day no committed log is of, which the arm's page tells in prose."""
+
+
+ARM_BENCH: tuple[BenchDay, ...] = (
+    BenchDay(
+        "2026-09-15",
+        (BenchRuns("0.9.0", "0.6.1"),),
+        account="`lerobot-lookout` and twelve goals typed on the line",
+    ),
+    BenchDay(
+        "2026-09-23",
+        (BenchRuns("0.12.0", "0.6.1"),),
+        account="26 runs, 23 of them of ten task files written for the day",
+    ),
+    BenchDay(
+        "2026-11-04",
+        (BenchRuns("0.31.1", "0.6.1"),),
+        account="E114, whose log is of its rerun on 2026-11-06",
+    ),
+    BenchDay(
+        "2026-11-06",
+        (
+            BenchRuns(
+                "0.31.3",
+                "0.6.1",
+                (
+                    "E114",
+                    "E116",
+                    "E118",
+                    "E119",
+                    "E120",
+                    "E121",
+                    "E167",
+                    "E169",
+                    "E170",
+                    "E187",
+                ),
+            ),
+        ),
+    ),
+    BenchDay(
+        "2026-11-10",
+        (
+            BenchRuns("0.33.0", "0.6.1", ("E117",)),
+            BenchRuns("0.34.0", "0.7.0", ("E166", "E182", "E186")),
+        ),
+    ),
+    BenchDay("2026-11-11", (BenchRuns("0.34.0", "0.7.0", ("E171", "E172", "E173", "E175")),)),
+    BenchDay("2026-11-13", (BenchRuns("0.34.0", "0.7.0", ("E210", "E211")),)),
+    BenchDay("2026-11-14", (BenchRuns("0.34.0", "0.7.0", ("E214",)),)),
+)
+"""Every day on record that an SO-101 ran Roboglot, oldest first: what `lerobot:real`'s tier says,
+and what `scripts/hardware_docs.py` writes on the pages. `tests/test_arm_bench.py` holds it equal to
+the committed logs both ways, so a log of a new day fails until its row is here. More runs on 0.12.0
+followed 2026-09-23, the ones ADR-0055 answers, and nobody wrote down their day, so they are no
+row."""
+
+
+def arm_history() -> str:
+    """`ARM_BENCH` in a clause, for the note beside a tier."""
+    first, last = ARM_BENCH[0], ARM_BENCH[-1]
+    newest = last.runs[-1]
+    return (
+        f"an SO-101 driven on {len(ARM_BENCH)} recorded days from {first.day} to {last.day}, "
+        f"last on Roboglot {newest.roboglot} and LeRobot {newest.lerobot}"
+    )
+
+
 OFFICIAL: tuple[AdapterInfo, ...] = (
     AdapterInfo(
         name="microduck",
@@ -242,10 +331,8 @@ OFFICIAL: tuple[AdapterInfo, ...] = (
             "real": Tier(
                 "verified",
                 owner="rok",
-                date="2026-09-15",
-                note="one SO-101, driven on LeRobot 0.6.1 on 2026-09-15 and again on 2026-09-23, "
-                "and LeRobot 0.7.0's bus has not met it; an SO-100 runs the same code and none "
-                "has; Python 3.12+",
+                date=ARM_BENCH[0].day,
+                note=f"{arm_history()}; an SO-100 runs the same code and none has; Python 3.12+",
             ),
         },
         family=("arm",),

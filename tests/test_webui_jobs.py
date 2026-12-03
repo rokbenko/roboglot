@@ -646,6 +646,88 @@ def test_an_extra_body_reaches_the_child_by_its_environment_and_on_no_argv(tmp_p
     assert seen["env"]["ROBOGLOT_EXTRA_BODY"] == values["extra_body"]
 
 
+@pytest.mark.parametrize("by", ["job", "command"])
+def test_a_password_in_an_address_reaches_the_child_and_no_command_line(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, by: str
+) -> None:
+    """A URL option's value may carry a password, an IP camera's always does, and the page put it
+    on its child's command line, which every user of a Linux machine can read. Roboglot itself is
+    started here, both ways the page starts it, with an address and two cameras that differ in
+    the password alone: each lands in the registry as it was typed, and none was on the argv."""
+    import os
+
+    from roboglot.registry import ENV_DIR, Registry
+
+    address = "ws://rok:pw-of-the-robot@robot.local:9090"
+    cameras = [f"http://rok:pw-of-camera-{n}@cam.local/snapshot.jpg" for n in (1, 2)]
+    args = ["robot", "add", "arm-01", "lerobot:real", "--address", address]
+    args += [part for url in cameras for part in ("--camera-url", url)]
+    spawned: list[list[str]] = []
+    popen = subprocess.Popen
+
+    def recorded(argv: Any, *a: Any, **kw: Any) -> Any:
+        spawned.append(list(argv))
+        return popen(argv, *a, **kw)
+
+    monkeypatch.setattr(subprocess, "Popen", recorded)
+    if by == "job":
+        job = Jobs(cwd=tmp_path).start("command", args, front=False)
+        assert job.wait(120)
+        spawned.append(job.argv)  # the page keeps it
+        said = list(job.stderr)
+    else:
+        done = jobs_mod.run_command(args, cwd=tmp_path)
+        said = [done.stdout, done.stderr]
+    assert spawned and not any("pw-of" in arg for argv in spawned for arg in argv), spawned
+    assert "ws://***@robot.local:9090" in spawned[0], "what a process list shows of it"
+    entry = Registry(os.environ[ENV_DIR]).robots().get("arm-01")
+    assert entry is not None, said
+    assert (entry.address, entry.camera_url) == (address, cameras)
+
+
+def test_a_password_in_an_address_reaches_a_check_and_not_its_command_line(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A check's request is JSON on its command line, the address and the cameras typed on Setup
+    in it. The check is run here as its child runs it, on the argv and the environment it was
+    spawned with, opening nothing but a recorder."""
+    import os
+
+    from roboglot import registry
+    from roboglot.webui import probe
+
+    typed = {
+        "spec": "rosbridge:ws",
+        "address": "ws://rok:pw-of-the-robot@robot.local:9090",
+        "camera_url": ["http://rok:pw-of-the-camera@cam.local/snapshot.jpg"],
+    }
+    seen: dict[str, Any] = {}
+    opened: list[Any] = []
+
+    def spawn(argv: list[str], *, cwd: Path, env: dict[str, str], **_kw: Any) -> Any:
+        seen.update(argv=list(argv), env=dict(env))
+        return types.SimpleNamespace(
+            stdin=None, stdout=None, stderr=None, poll=lambda: 0, wait=lambda *_: 0
+        )
+
+    async def probe_entry(entry: Any, **_kw: Any) -> Any:
+        opened.append((entry.address, entry.camera_url))
+        return registry.ProbeResult(True, "ok", 0.0)
+
+    job = Jobs(cwd=tmp_path, spawn=spawn).start(
+        "probe", [json.dumps(typed)], front=False, module="roboglot.webui.probe"
+    )
+    assert not any("pw-of" in arg for arg in [*seen["argv"], *job.argv]), seen["argv"]
+    added = {name: value for name, value in seen["env"].items() if name not in os.environ}
+    for name, value in added.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.setattr(registry, "probe_entry", probe_entry)
+    monkeypatch.setattr(sys, "argv", seen["argv"][3:])
+    assert probe.main() == 0
+    assert opened == [(typed["address"], *typed["camera_url"])]
+    assert not any("pw-of" in value for value in os.environ.values()), "nor any child of its own"
+
+
 def test_a_real_run_through_the_table_answers_in_the_page_and_holds_its_robot(
     tmp_path: Path,
 ) -> None:

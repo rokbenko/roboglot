@@ -93,6 +93,63 @@ def test_an_adapter_carries_the_same_version_as_the_core(member: Path) -> None:
 
 
 @pytest.mark.parametrize("member", MEMBERS, ids=NAMES)
+def test_an_adapter_is_described_on_pypi_the_way_the_core_is(member: Path) -> None:
+    """The ten adapters said only their name, their licence and two addresses, so a search by
+    classifier never found one and its page linked to no issues and no changelog. They say what
+    the core says, and differ in their own documentation page and their keywords, which are words
+    the core uses too. The hatchling they are built with is the core's as well, since an older one
+    writes no licence expression into the metadata at all."""
+    root, data = _toml(REPO / "pyproject.toml"), _toml(member)
+    core, adapter = root["project"], data["project"]
+    for key in ("license", "license-files", "requires-python", "authors", "classifiers"):
+        assert adapter[key] == core[key], key
+    assert data["build-system"] == root["build-system"]
+    page = f"docs/adapters/{member.parent.name}/README.md"
+    assert (REPO / page).is_file()
+    documentation = f"{core['urls']['Repository']}/blob/main/{page}"
+    assert adapter["urls"] == {**core["urls"], "Documentation": documentation}
+    assert adapter["keywords"] and set(adapter["keywords"]) <= set(core["keywords"])
+    heading = (member.parent / "README.md").read_text(encoding="utf-8").splitlines()[0]
+    assert heading == f"# {adapter['name']}", "the heading of its PyPI page is not its name"
+
+
+def test_the_core_s_addresses_are_the_repository_s_and_its_licence_is_an_expression() -> None:
+    """What the test above holds the ten to. PEP 639 retires the `License ::` classifiers beside
+    a licence expression, and an installer reads one or the other, never both."""
+    project = _toml(REPO / "pyproject.toml")["project"]
+    repository = "https://github.com/rokbenko/roboglot"
+    assert project["urls"] == {
+        "Homepage": repository,
+        "Repository": repository,
+        "Issues": f"{repository}/issues",
+        "Documentation": f"{repository}/blob/main/docs/README.md",
+        "Changelog": f"{repository}/blob/main/CHANGELOG.md",
+    }
+    assert (REPO / "docs" / "README.md").is_file() and (REPO / "CHANGELOG.md").is_file()
+    assert project["license"] == "Apache-2.0"
+    assert not [c for c in project["classifiers"] if c.startswith("License ::")]
+    assert "Typing :: Typed" in project["classifiers"]
+
+
+@pytest.mark.parametrize("member", MEMBERS, ids=NAMES)
+def test_an_adapter_ships_the_licence_the_notice_and_its_types(member: Path) -> None:
+    """Apache-2.0 asks whoever hands the code on to hand on the licence and the NOTICE with it,
+    and an adapter's files held neither. A build reads only its own project's folder, so each has
+    a copy, and the copies are the root's byte for byte: change the root's and copy it over.
+    `py.typed` is what makes a type checker read an installed package's annotations."""
+    root = _toml(REPO / "pyproject.toml")["project"]
+    assert root["license-files"] == ["LICENSE", "NOTICE"]
+    taken = _toml(member)["tool"]["hatch"]["build"]["targets"]["sdist"]["include"]
+    for name in root["license-files"]:
+        copy = member.parent / name
+        assert copy.read_bytes() == (REPO / name).read_bytes(), f"{copy} is not the root's"
+        assert name in taken, f"the sdist leaves {name} out"
+    (package,) = (member.parent / "src").glob("roboglot_*")
+    assert (package / "py.typed").is_file()
+    assert (REPO / "roboglot" / "py.typed").is_file()
+
+
+@pytest.mark.parametrize("member", MEMBERS, ids=NAMES)
 def test_an_adapter_allows_the_core_it_is_released_with_and_none_before_it(member: Path) -> None:
     """The window an adapter allows has to admit the core it ships beside, or the release
     resolves to nothing on the day it is published. It admits no core from before it either,

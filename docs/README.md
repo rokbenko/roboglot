@@ -147,7 +147,7 @@ than rewriting it.
 - [assets/](assets/README.md): the pictures these pages show, and how each one was made.
 
 How the project itself works is outside this folder: [CONTRIBUTING.md](../CONTRIBUTING.md),
-[SECURITY.md](../SECURITY.md), [RELEASING.md](../RELEASING.md) and
+[SUPPORT.md](../SUPPORT.md), [SECURITY.md](../SECURITY.md), [RELEASING.md](../RELEASING.md) and
 [CHANGELOG.md](../CHANGELOG.md).
 
 ## Where a new page goes
