@@ -17,7 +17,7 @@ import pytest
 
 from roboglot.adapters.catalogue import ARM_BENCH, BY_NAME, arm_history
 
-from .support import load_script
+from .support import docs_script
 
 REPO = Path(__file__).resolve().parent.parent
 EXAMPLES = REPO / "docs" / "examples" / "lerobot"
@@ -27,7 +27,7 @@ LEROBOT_070_SINCE = "2026-11-10T13:10"
 """When the environment the arm is driven from took LeRobot 0.7.0, in UTC: the owner's word, and
 the one thing in the table no run records."""
 
-script = load_script(REPO / "scripts" / "hardware_docs.py", "hardware_docs")
+script = docs_script("hardware_docs").SCRIPT
 
 
 def _logged() -> Iterator[tuple[str, str, str]]:
@@ -115,17 +115,40 @@ def test_the_arms_tier_says_what_the_table_says() -> None:
         assert arm_history() in said
 
 
-@pytest.mark.parametrize("name", script.PAGES)
-def test_the_pages_hold_what_the_script_writes(name: str) -> None:
-    """A rendered block that nothing renders again is a stale block with a comment on it. Read off
-    the page as well, since a renderer that dropped a day would agree with itself."""
-    committed = (REPO / name).read_text(encoding="utf-8").replace("\r\n", "\n")
-    if script.rewrite(committed, name) != committed:
-        # not an assert: pytest takes minutes to diff two pages this long
-        pytest.fail(
-            f"{name} is not what scripts/hardware_docs.py writes from ARM_BENCH: run "
-            "uv run --no-sync python scripts/hardware_docs.py and commit what it changes"
-        )
+def test_the_table_says_which_llms_piloted_the_arm_each_day() -> None:
+    """The README says which LLMs have flown a real robot and since when, from the table, and so
+    does the page of the pilots, by hand. A logged day's pilots are the ones its logs name, the
+    scripted one left out, which is no LLM. A day with no log has its account's."""
+    logged: dict[tuple[str, str], set[str]] = {}
+    for path in sorted(EXAMPLES.glob("e*/log/**/*.json")):
+        if path.name not in ("summary.json", "record.json"):
+            continue
+        record = json.loads(path.read_text(encoding="utf-8"))
+        if record["transport"] != "real":
+            continue
+        flown = logged.setdefault((record["started_at"][:10], record["version"]), set())
+        # what refused before a pilot was picked names none, and a log of before 0.32.0 says `model`
+        if record.get("provider") not in (None, "fake"):
+            flown.add(f"{record['provider']}:{record.get('llm_id') or record['model']}")
+    first: dict[str, str] = {}
+    for day in ARM_BENCH:
+        for runs in day.runs:
+            if runs.examples:
+                assert set(runs.pilots) == logged[day.day, runs.roboglot], f"{day.day}: {runs}"
+            else:
+                assert runs.pilots, f"{day.day}: an account of a day that names no pilot"
+            for pilot in runs.pilots:
+                first.setdefault(pilot, day.day)
+    page = (REPO / "docs" / "models" / "pilot-llms.md").read_text(encoding="utf-8")
+    ran = " ".join(page.split("\n## What has run\n", 1)[1].split("\n## ", 1)[0].split())
+    assert dict(re.findall(r"`(\w+:[\w.-]+)` first on (\d{4}-\d{2}-\d{2})", ran)) == first
+
+
+@pytest.mark.parametrize("name", script.pages)
+def test_the_pages_list_every_day(name: str) -> None:
+    """`tests/test_docs.py` holds each page to what the script writes, and a renderer that dropped
+    a day would agree with itself, so the days are read off the page here."""
+    committed = (REPO / name).read_text(encoding="utf-8")
     block = committed.split("<!-- generated: arm-", 1)[1].split("<!-- end generated: arm-", 1)[0]
     for day in ARM_BENCH:
         assert day.day in block, f"{name} does not list {day.day}"

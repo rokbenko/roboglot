@@ -17,28 +17,19 @@ from __future__ import annotations
 
 import re
 import sys
-from collections.abc import Sequence
-from pathlib import Path
+
+from docs_blocks import Block, Script, anywhere, table
 
 from roboglot.adapters.catalogue import DESCRIBED, DESCRIBED_BODIES
 from roboglot.adapters.described import DRIVES_NOTHING, describe
 from roboglot.adapters.manifest import Figure, RobotManifest
 
-REPO = Path(__file__).resolve().parents[1]
-PAGE = REPO / "docs" / "adapters" / "status.md"
-BLOCK = "described-bodies"
-
-_START = re.compile(rf"^<!-- generated: {BLOCK}\b[^\n]*-->$", re.M)
-_END = re.compile(rf"^<!-- end generated: {BLOCK} -->$", re.M)
-START_MARKER = (
-    f"<!-- generated: {BLOCK}, by scripts/bodies_docs.py from roboglot/adapters/bodies/*.yaml. "
-    "Change a body file and run the script, not this table. -->"
-)
 _READ = re.compile(r"read (\d{4}-\d{2}-\d{2})")
 
 
-def _cell(text: str) -> str:
-    return " ".join(text.split()).replace("|", "\\|")
+def _line(text: str) -> str:
+    """A body file's text on one line, however the YAML wrapped it."""
+    return " ".join(text.split())
 
 
 def _figure(fig: Figure | None, unit: str, *, absent: str = "not published") -> str:
@@ -49,7 +40,7 @@ def _figure(fig: Figure | None, unit: str, *, absent: str = "not published") -> 
         return absent
     amount = f"{fig.value:g} {unit}".rstrip()
     note = f", {fig.note}" if fig.note else ""
-    return _cell(f"{amount} ({fig.confidence}{note})")
+    return _line(f"{amount} ({fig.confidence}{note})")
 
 
 def _sources(manifest: RobotManifest) -> str:
@@ -64,7 +55,7 @@ def _sources(manifest: RobotManifest) -> str:
             heads.append(head)
         dates.update(_READ.findall(fig.source))
     when = ", ".join(sorted(dates))
-    return _cell(f"{'; '.join(heads)} (read {when})" if when else "; ".join(heads))
+    return _line(f"{'; '.join(heads)} (read {when})" if when else "; ".join(heads))
 
 
 def _what(manifest: RobotManifest) -> str:
@@ -73,16 +64,12 @@ def _what(manifest: RobotManifest) -> str:
     tail = f"; {DRIVES_NOTHING}"
     if blurb.endswith(tail):
         blurb = blurb[: -len(tail)]
-    return _cell(blurb)
+    return _line(blurb)
 
 
-def rows() -> str:
+def described_bodies() -> str:
     """One row per described body, in the catalogue's order."""
-    lines = [
-        "| `--robot` | What it is | Mass | Height | Joints | Payload | Back load | Reach "
-        "| Endurance | Figures from |",
-        "|---|---|---|---|---|---|---|---|---|---|",
-    ]
+    rows = []
     for name in DESCRIBED_BODIES:
         m = describe(name)
         sheet = m.datasheet
@@ -90,47 +77,46 @@ def rows() -> str:
         tethered = "mains powered" if sheet.tethered else "not published"
         held = "none to hold with" if sheet.manipulator == "none" else "not published"
         rides = "it does not move" if m.mobility == "none" else "not published"
-        lines.append(
-            f"| `{DESCRIBED}:{name}` | {_what(m)} "
-            f"| {_figure(sheet.mass_kg, 'kg')} | {_figure(sheet.height_m, 'm')} "
-            f"| {_figure(sheet.dof, '')} | {_figure(sheet.payload_kg, 'kg', absent=held)} "
-            f"| {_figure(sheet.carries_kg, 'kg', absent=rides)} "
-            f"| {_figure(sheet.reach_m, 'm', absent=held)} "
-            f"| {_figure(sheet.endurance_min, 'min', absent=tethered)} | {_sources(m)} |"
+        rows.append(
+            [
+                f"`{DESCRIBED}:{name}`",
+                _what(m),
+                _figure(sheet.mass_kg, "kg"),
+                _figure(sheet.height_m, "m"),
+                _figure(sheet.dof, ""),
+                _figure(sheet.payload_kg, "kg", absent=held),
+                _figure(sheet.carries_kg, "kg", absent=rides),
+                _figure(sheet.reach_m, "m", absent=held),
+                _figure(sheet.endurance_min, "min", absent=tethered),
+                _sources(m),
+            ]
         )
-    return "\n".join(lines)
+    header = (
+        "`--robot`",
+        "What it is",
+        "Mass",
+        "Height",
+        "Joints",
+        "Payload",
+        "Back load",
+        "Reach",
+        "Endurance",
+        "Figures from",
+    )
+    return table(header, rows)
 
 
-def rewrite(text: str) -> str:
-    """`text` with the table rendered afresh between its markers. Refused rather than guessed: a
-    page with no block, two of them, or one with no end marker."""
-    text = text.replace("\r\n", "\n")
-    starts = list(_START.finditer(text))
-    if len(starts) != 1:
-        raise ValueError(f"docs/adapters/status.md carries {len(starts)} {BLOCK} blocks, not one")
-    start = starts[0]
-    end = _END.search(text, start.end())
-    if end is None:
-        raise ValueError(f"docs/adapters/status.md's {BLOCK} block has no end marker")
-    return text[: start.start()] + START_MARKER + "\n\n" + rows() + "\n\n" + text[end.start() :]
-
-
-def main(argv: Sequence[str]) -> int:
-    with open(PAGE, encoding="utf-8", newline="") as f:
-        old = f.read()
-    new = rewrite(old)
-    if old.replace("\r\n", "\n") == new:
-        return 0
-    if "--check" in argv:
-        print(
-            "docs/adapters/status.md is stale: run uv run --no-sync python scripts/bodies_docs.py"
+SCRIPT = Script(
+    "bodies_docs",
+    blocks={
+        "described-bodies": Block(
+            "roboglot/adapters/bodies/*.yaml",
+            anywhere(described_bodies),
+            "Change a body file and run the script, not this table.",
         )
-        return 1
-    with open(PAGE, "w", encoding="utf-8", newline="") as f:
-        f.write(new)
-    print("rewrote docs/adapters/status.md")
-    return 0
-
+    },
+    pages={"docs/adapters/status.md": ("described-bodies",)},
+)
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
+    sys.exit(SCRIPT.main(sys.argv[1:]))

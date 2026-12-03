@@ -129,6 +129,10 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   `--token-file` or `ROBOGLOT_TODDLERBOT_TOKEN`, or `--allow-no-token` to serve anyone who can
   reach it on purpose, which its log then says. On loopback it starts with no token, as before.
   What changes for you: a daemon you start on `0.0.0.0` with no token needs one of the two.
+- **The page's Setup screen says more about connecting four robots.** The tunnel for a Microduck's
+  picture, how to tell an SO-101's cameras apart and why an arm with no rest pose is refused a run,
+  what to do on an XLeRobot when red and blue are swapped, and that a Huebot's shim serves no
+  picture. The README's table of addresses is written from the same text now.
 - **`roboglot policy check --bench` says what a declared latency is for on the arm.** Its advice
   says `so the arm asks for each chunk in time`, where it said the simulator holds each chunk back
   as long.

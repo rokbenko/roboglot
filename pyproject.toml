@@ -340,6 +340,8 @@ files = [
     "adapters",
     "bridge",
     "docs/assets",
+    "scripts/docs_blocks.py",
+    "scripts/adapters_docs.py",
     "scripts/models_docs.py",
     "scripts/connect_docs.py",
     "scripts/bodies_docs.py",
