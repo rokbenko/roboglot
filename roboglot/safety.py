@@ -10,6 +10,7 @@ a `stop` intent.
 
 from __future__ import annotations
 
+import abc
 import asyncio
 import atexit
 import contextlib
@@ -25,10 +26,11 @@ import signal
 import sys
 import threading
 import time
+import types
 from collections import deque
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Iterable, Sequence
 from dataclasses import dataclass, field, replace
-from typing import TYPE_CHECKING, Any, Literal, NamedTuple, NoReturn, cast
+from typing import TYPE_CHECKING, Any, Generic, Literal, NamedTuple, NoReturn, TypeVar, cast
 
 from pydantic import ValidationError
 
@@ -368,26 +370,132 @@ _NOT_PLAIN = object()
 """`_plain`'s answer for a value that is not plain data."""
 
 
-def _plain(value: Any, seen: frozenset[int] = frozenset()) -> Any:
+_T = TypeVar("_T")
+
+
+@dataclass
+class _BareRecord(abc.ABC, Generic[_T]):
+    """A dataclass with nothing of its own, for what Python keeps on every one (`_PYTHON_S_OWN`)."""
+
+    number: int = 0
+
+
+class _BareFlag(enum.Flag):
+    """The same of an enum: a flag, which has all that any other kind has."""
+
+    MEMBER = 1
+
+
+_PYTHON_S_OWN = frozenset(
+    name
+    for holder in (_BareRecord, _BareFlag, _BareFlag.MEMBER, ~_BareFlag.MEMBER)
+    for name in vars(holder)
+    if name.startswith("_")
+)
+"""What Python keeps under names of its own on a dataclass, an enum and an enum's member,
+`__dataclass_fields__` and `_member_map_` among them. Read off this Python, as each version has its
+own, and not looked into (`_plain_type`)."""
+
+_PYTHON_S_CLASSES = frozenset(
+    {object, abc.ABC, Generic, *(c for c in vars(enum).values() if isinstance(c, type))}
+)
+"""The classes of Python's that a dataclass or an enum is built on, which hold nothing of an
+adapter's."""
+
+
+def _plain_function(held: Any) -> bool:
+    """Whether `held`, off a class, is a function written there, however it is called: a method, a
+    static or a class method, or a property. A bound method is not, which is an object and a
+    function of it at once, nor is a `functools.partial`, nor any instance that can be called."""
+    if isinstance(held, (staticmethod, classmethod)):
+        held = held.__func__
+    elif isinstance(held, functools.cached_property):
+        held = held.func
+    elif isinstance(held, (property, types.DynamicClassAttribute)):
+        parts = [part for part in (held.fget, held.fset, held.fdel) if part is not None]
+        return all(isinstance(part, types.FunctionType) for part in parts)
+    # the last three are the same of a class written in C, `int` under an `IntEnum` say
+    return isinstance(
+        held,
+        types.FunctionType
+        | types.WrapperDescriptorType
+        | types.MethodDescriptorType
+        | types.ClassMethodDescriptorType
+        | types.GetSetDescriptorType,
+    )
+
+
+def _plain_type(cls: type, classes: frozenset[type] = frozenset()) -> bool:
+    """Whether the class of a dataclass or of an enum member holds nothing but plain data and
+    functions, with its bases, and an enum with its members.
+
+    Whatever a class holds is read through every instance of it, the copy a dry run hands out
+    included. Only a value's contents were looked at, so a dataclass's `ClassVar` or an enum's
+    `nonmember` that held the backend went out with it, and the body moved on a dry run. `classes`
+    are the ones being looked at already: one that holds an instance of itself, a default of its
+    own or a member, is as plain as the rest of it."""
+    if cls in classes:
+        return True
+    classes = classes | {cls}
+    for base in cls.__mro__:
+        if base in _PYTHON_S_CLASSES or base in _PLAIN_SCALARS:
+            continue
+        for name, held in vars(base).items():
+            if name in _PYTHON_S_OWN or _plain_function(held):
+                continue
+            if isinstance(held, types.MemberDescriptorType):
+                continue  # a slot: what is in it is each instance's own (`_beside_its_fields`)
+            if isinstance(held, type) and (
+                dataclasses.is_dataclass(held) or issubclass(held, enum.Enum)
+            ):  # another of these classes, an enum a dataclass's field is one of, say
+                if not _plain_type(held, classes):
+                    return False
+            elif _plain(held, frozenset(), classes) is _NOT_PLAIN:
+                return False
+    members = cls.__members__.values() if issubclass(cls, enum.Enum) else ()
+    return all(_plain(member, frozenset(), classes) is not _NOT_PLAIN for member in members)
+
+
+def _beside_its_fields(value: Any, fields: Iterable[str]) -> set[str]:
+    """What an instance of a dataclass holds that is none of its fields, in its own dictionary or
+    in a slot of a base: a copy would carry it on unchecked."""
+    slots = {
+        name
+        for base in type(value).__mro__
+        for name, held in vars(base).items()
+        if isinstance(held, types.MemberDescriptorType) and hasattr(value, name)
+    }
+    return (slots | set(getattr(value, "__dict__", {}))) - set(fields)
+
+
+def _plain(
+    value: Any, seen: frozenset[int] = frozenset(), classes: frozenset[type] = frozenset()
+) -> Any:
     """`value` as a verb may have it off its transport on a dry run, or `_NOT_PLAIN`.
 
     Plain data acts on nothing: a number, a string, a boolean, bytes or None (`_PLAIN_SCALARS`),
     an enum member whose value is plain, and a tuple, a frozen set, a list, a set, a dict or a
-    dataclass whose contents are plain, all checked to the bottom. One that cannot change is
-    handed on as it is, a tuple or a frozen dataclass of numbers such as a body's limits; one that
-    can, a list, a set, a dict or a dataclass that is not frozen, as a copy, so a verb that reads
-    it changes nothing of the transport's. Anything else is not plain, the adapter's backend above
+    dataclass whose contents are plain, all checked to the bottom, and the class of a member or a
+    dataclass with them (`_plain_type`). One that cannot change is handed on as it is, a tuple or a
+    frozen dataclass of numbers such as a body's limits; one that can, a list, a set, a dict or a
+    dataclass that is not frozen, as a copy, so a verb that reads it changes nothing of the
+    transport's. Anything else is not plain, the adapter's backend above
     all, which every shipped adapter keeps public as `transport` and which a verb on a dry run used
     to reach and move the body through, and a container that holds itself (`seen`)."""
     if type(value) in _PLAIN_SCALARS:
         return value
     if isinstance(value, enum.Enum):
-        return value if _plain(value.value, seen) is not _NOT_PLAIN else _NOT_PLAIN
+        # its value, and what its class's own `__init__` set on it beside that
+        own = [held for name, held in vars(value).items() if name not in _PYTHON_S_OWN]
+        plain = _plain_type(type(value), classes) and all(
+            _plain(held, seen, classes) is not _NOT_PLAIN for held in (value.value, *own)
+        )
+        return value if plain else _NOT_PLAIN
     if id(value) in seen:
         return _NOT_PLAIN
     seen = seen | {id(value)}
     if type(value) in (tuple, frozenset, list, set):
-        items = [_plain(item, seen) for item in value]
+        items = [_plain(item, seen, classes) for item in value]
         if any(item is _NOT_PLAIN for item in items):
             return _NOT_PLAIN
         same = all(a is b for a, b in zip(items, value, strict=True))
@@ -395,16 +503,17 @@ def _plain(value: Any, seen: frozenset[int] = frozenset()) -> Any:
             return value
         return type(value)(items)
     if type(value) is dict:
-        pairs = [(_plain(k, seen), _plain(v, seen)) for k, v in value.items()]
+        pairs = [(_plain(k, seen, classes), _plain(v, seen, classes)) for k, v in value.items()]
         if any(k is _NOT_PLAIN or v is _NOT_PLAIN for k, v in pairs):
             return _NOT_PLAIN
         return dict(pairs)
     if dataclasses.is_dataclass(value) and not isinstance(value, type):
-        fields = {f.name: _plain(getattr(value, f.name), seen) for f in dataclasses.fields(value)}
-        # and nothing beside its fields, which a copy would carry on unchecked
-        if any(v is _NOT_PLAIN for v in fields.values()) or set(
-            getattr(value, "__dict__", {})
-        ) - set(fields):
+        if not _plain_type(type(value), classes):
+            return _NOT_PLAIN
+        fields = {
+            f.name: _plain(getattr(value, f.name), seen, classes) for f in dataclasses.fields(value)
+        }
+        if any(v is _NOT_PLAIN for v in fields.values()) or _beside_its_fields(value, fields):
             return _NOT_PLAIN
         frozen = type(value).__dataclass_params__.frozen  # type: ignore[attr-defined]
         if frozen and all(fields[n] is getattr(value, n) for n in fields):
@@ -2998,6 +3107,9 @@ class KillSwitch:
         the wrong moment leaves Roboglot waiting for ever, holding nothing."""
         self._loop: asyncio.AbstractEventLoop | None = None
         self._previous: Any = None
+        self._took_the_signal = False
+        """Ctrl-C has been this switch's since it was installed, handed back since or not: what
+        `uninstall` goes by, as `_previous` is gone once a press has handed it back."""
         self._thread: threading.Thread | None = None
         self._keys: ConsoleKeys | None = None
         """The console a key at a time, where there is one to read (`roboglot.keys`)."""
@@ -3158,6 +3270,7 @@ class KillSwitch:
         to kill it, and the power switch for the arm."""
         with contextlib.suppress(ValueError):  # not the main thread, so nothing to catch it on
             before = signal.signal(signal.SIGINT, self._press_and_stay)
+            self._took_the_signal = True
             if self._previous is None:
                 self._previous = before
 
@@ -3487,6 +3600,7 @@ class KillSwitch:
         self._loop = asyncio.get_running_loop()
         with contextlib.suppress(ValueError):  # not the main thread
             self._previous = signal.signal(signal.SIGINT, self._on_sigint)
+            self._took_the_signal = True
         self._look_for_a_signal()
         if (
             keys
@@ -3518,19 +3632,27 @@ class KillSwitch:
         as it always was."""
         return cls.keyless == 0
 
-    def _restore(self, *, nothing_left_to_stop: bool = False) -> None:
+    def _restore(self) -> None:
         if self._previous is not None:
             with contextlib.suppress(ValueError):
-                signal.signal(
-                    signal.SIGINT, AfterTheClose() if nothing_left_to_stop else self._previous
-                )
+                signal.signal(signal.SIGINT, self._previous)
             self._previous = None
 
     def uninstall(self, *, nothing_left_to_stop: bool = False) -> None:
         """`nothing_left_to_stop` is for a command with nothing after its body but saying how it
         went: `AfterTheClose` takes the signal from here, in one step, with no moment for a press
-        to land in."""
-        self._restore(nothing_left_to_stop=nothing_left_to_stop)
+        to land in.
+
+        Whether or not a press has handed the signal back already. It went in only where none had,
+        so the runs somebody had stopped, where a next press is likeliest, were the ones where that
+        press raised through the verdict: `asyncio.run` found its own handler in place as it ended,
+        and put Python's back."""
+        if nothing_left_to_stop and self._took_the_signal and not self._uninstalled:
+            with contextlib.suppress(ValueError):  # not the main thread, so it was never ours
+                signal.signal(signal.SIGINT, AfterTheClose())
+            self._previous = None
+        else:
+            self._restore()
         self._uninstalled = True
         if self._keyless:
             self._keyless = False
