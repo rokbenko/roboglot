@@ -42,8 +42,8 @@ uv run pytest -m serial
 uv run roboglot validate tasks/*.glot
 ```
 
-CI runs them on Python 3.11 and 3.12, on Linux, macOS and Windows. One Python on your own
-machine is enough before a push.
+CI runs them on Python 3.11, 3.12, 3.13, 3.14 and 3.15 on Linux, and on 3.11 and 3.15 on macOS
+and Windows. One Python on your own machine is enough before a push.
 
 - **`uv lock --check`** runs before anything else in CI. Eleven packages share one lock file,
   and `uv sync` re-locks in silence when a `pyproject.toml` has drifted, which is how an
@@ -55,11 +55,11 @@ machine is enough before a push.
 
 ### mypy on the other Python
 
-`uv run mypy` checks with whatever interpreter your venv has, and CI runs it under both 3.11
-and 3.12. So a clean local run is half of that gate. `[tool.mypy]` pins no `python_version` on
-purpose: pinning 3.11 made mypy reject numpy's stubs under 3.12.
+`uv run mypy` checks with whatever interpreter your venv has, and CI runs it under every Python
+its test job has. So a clean local run is one part of that gate. `[tool.mypy]` pins no
+`python_version` on purpose: pinning 3.11 made mypy reject numpy's stubs under 3.12.
 
-For the other half:
+The part that differs most is 3.11's:
 
 1. `UV_PROJECT_ENVIRONMENT=.venv311 uv sync --python 3.11` keeps a 3.11 environment beside
    `.venv`.
@@ -67,7 +67,7 @@ For the other half:
 
 Name 3.11 on every `uv run` there, with `UV_PYTHON` or `--python 3.11`. One that does not
 reads `.python-version` and rebuilds that environment on 3.12. The same two variables run any
-other gate on 3.11.
+other gate on 3.11, and with another number in both places, on any other Python.
 
 ### One repository, eleven packages
 

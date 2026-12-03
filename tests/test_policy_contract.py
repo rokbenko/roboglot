@@ -209,6 +209,7 @@ def test_the_servers_bounds_are_the_jetson_daemons() -> None:
         "MAX_CONNECTIONS",
         "LINGER_S",
         "DRAIN_CHUNK_BYTES",
+        "READ_BUFFER_BYTES",
     ):
         assert getattr(S, name) == getattr(hostd, name), name
     assert wire.TOKEN_HEADER == hostd.TOKEN_HEADER

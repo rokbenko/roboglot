@@ -1771,17 +1771,18 @@ class AgentLoop:
         from roboglot.safety import TOO_SOON_ONLY
 
         placed = await hand.wait(self.PLACE_IT, deliberate=TOO_SOON_ONLY)
+        # The invitation said "put whatever it needs in the gripper", so from the moment it is
+        # answered the jaws may be holding something whatever happens next, a record that cannot
+        # be written included, and the teardown owes them the chance to take it out before the
+        # arm folds on it.
+        self._handed_over = placed
         self._ask_recorded("hand_off", self.PLACE_IT, placed, hand)
         if not placed:
-            # The invitation said "put whatever it needs in the gripper", so from the moment it
-            # is answered the jaws may be holding something whatever happens next, and the
-            # teardown owes them the chance to take it out before the arm folds on it.
             # the abort flag is what a Ctrl-C during the wait sets, and the loop's own reason
             # for one is better than this function's guess at it
             if self.executor.abort.is_set():
                 raise Aborted(self._abort_reason())
             raise Aborted(self.NOBODY_PLACED_IT)
-        self._handed_over = True
         held = await self._take_hold()
         if not held.ok:
             if self._not_taken is not None:
@@ -2137,12 +2138,39 @@ class AgentLoop:
         teardown's stop, where their hand has it, and the fold used to start in the same breath,
         under that hand. `robot release`, `doctor` and the hand-back each count `HANDS_AWAY_S`
         first, and so does this, in the same words and with the same press to hold the arm where it
-        is. Nothing is counted over an arm whose take-hold was refused: it is still in their hands
-        (`in_hand`), they have been told so, and nothing folds it."""
+        is.
+
+        Only an arm that was taken back and answers a read is one to let go of. Told to take their
+        hands away from any other, somebody lets a limp arm drop. Three are not:
+
+        - One whose take-hold was refused. It is still in their hands (`in_hand`), they have been
+          told so, and nothing folds it.
+        - One still in their hands with no refusal known. The stop was not answered in the time it
+          has and goes on by itself, so its take-hold may land at any moment. The rest move, which
+          asked the arm a moment later, found it taken and folded it under their hand with no word
+          said, or torque came on there and nobody was told.
+        - One that stopped answering once it was taken, whose supply may be gone.
+
+        Over the last two they are told to keep hold of it, and it is not folded."""
         hand = self.cfg.hand_off
-        if hand is None or getattr(self.cfg.transport, "in_hand", None) is True:
+        if hand is None:
             return
-        await self._hands_away(hand)
+        transport = self.cfg.transport
+        if getattr(transport, "in_hand", None) is True:
+            refused = self._not_taken or getattr(transport, "refused_hold", None)
+            if isinstance(refused, HandResult):
+                return
+            why = "the stop that takes hold of the arm had not been answered"
+        elif await self._arm_answers():
+            await self._hands_away(hand)
+            return
+        else:
+            why = "the arm did not answer once it was taken hold of"
+        self._no_fold = True
+        with contextlib.suppress(Exception):  # to them first, whatever the record does
+            hand.say(self.STILL_UNCONFIRMED)
+        self._emit("hand_off", stage="skipped", reason=why)
+        self._note(self.STILL_UNCONFIRMED)
 
     async def _hands_away(self, hand: HandOff) -> None:
         """The count between the hand-back and the fold, on every way the question can end.

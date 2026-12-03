@@ -60,7 +60,7 @@ These four steps energise nothing.
    because `lerobot-calibrate` is one of the commands it installs.
 
    ```bash
-   uv pip install 'roboglot[lerobot]'      # Python 3.12 or newer, and it pulls torch
+   uv pip install 'roboglot[lerobot]'      # Python 3.12 or 3.13, and it pulls torch
    uv run roboglot doctor
    ```
 
@@ -71,9 +71,10 @@ These four steps energise nothing.
      version. That is the library that drives the motors since LeRobot 0.7.0. It lives in
      lerobot's own `[feetech]` extra rather than its base dependencies, so a lerobot installed
      without it imports perfectly and then cannot build a follower.
-   * **If `lerobot` itself stays `not installed`** after a successful install, check
-     `python --version`. The SDK half carries a `python_version >= '3.12'` marker and resolves
-     to nothing below that, which leaves you the adapter, `lerobot:mock` and no arm.
+   * **If `lerobot` itself stays `not installed`** after a successful install, read what `doctor`
+     says beside it. LeRobot has no build for Python 3.11, nor for 3.14 and newer, so there the
+     install leaves you the adapter, `lerobot:mock` and no arm. `doctor` then names the Pythons
+     that have one, 3.12 and 3.13.
 
 ## First power: the port, then the calibration
 
@@ -833,7 +834,7 @@ Last come a grip, and a learned policy that drives the arm itself.
 18. **Hand the arm to a learned policy, and only after every step above. Keep a hand on the
     switch.** `pick` and `manipulate` reach this arm through a policy server, a process of its
     own that no checkpoint ever leaves. Run `roboglot policy serve` in a second terminal, with
-    `roboglot[lerobot-vla]` in a Python 3.12 environment, and give the run
+    `roboglot[lerobot-vla]` in a Python 3.12 or 3.13 environment, and give the run
     `--policy-url http://127.0.0.1:9875` ([guides/policies.md](../../guides/policies.md), and
     [section 16 of the first run](first-run.md#16-optional-hand-the-arm-to-a-learned-policy)).
 

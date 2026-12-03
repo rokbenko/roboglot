@@ -24,6 +24,18 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   Praxis-1 is a LeRobot type only on LeRobot's main branch, and NVIDIA's Cosmos 3 policies are
   LeRobot types since 0.7.0 whose base checkpoints' action modules, by LeRobot's own page,
   "are not trained for a robot yet". GR00T N1.7 is still the GR00T Roboglot serves.
+- **Python 3.13, 3.14 and 3.15 are supported, with one limit: a real SO-101 arm and its learned
+  policies need 3.12 or 3.13.** Roboglot already installed on a newer Python than 3.12, and nothing
+  tested it there. The whole suite now runs on every Python from 3.11 to 3.15 on Linux, and on 3.11
+  and 3.15 on macOS and Windows, and all eleven packages name the five. LeRobot has no build for
+  3.14 or newer, as it has none for 3.11, so there `roboglot[lerobot]` and `roboglot[lerobot-vla]`
+  install the adapter and its mock alone. On 3.14 they asked for LeRobot before, and with it for a
+  numpy that has no build for 3.14. On such a Python `roboglot doctor` and the arm's own refusal say
+  so and name the two that work, where on 3.11 both named only the install that had just succeeded. On 3.15 `roboglot[rosbridge]`,
+  `roboglot[rosarm]` and `roboglot[robots]` build one package, autobahn, from its source, since it
+  has no ready-made build for 3.15 yet. And from 3.14 on, requests to a System One decision LLM go
+  compressed, which a server you wrote yourself has to read. The table is in
+  [the FAQ](docs/faq.md#what-it-can-and-cannot-drive).
 
 ### Changed
 
@@ -775,7 +787,10 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   breath, under your hand. It is announced and counted now, as `roboglot robot release`, `doctor`
   and the end of such a run count before they fold, and a fresh Ctrl-C or `q` in those seconds holds
   the arm where it is. An arm Roboglot does not take hold of, with a joint outside its travel, stays
-  in your hands and is not folded, as before.
+  in your hands and is not folded, as before. Nor is one whose stop had not been answered in time, or
+  that went silent once it was taken: it could be folded, or come on, under your hand with nothing
+  said, and you are told to keep hold of it now. And an Enter in that wait whose record could not be
+  written still leads to the question about the gripper, where the arm folded on what was in it.
 - **An arm left holding is told what holding does, and no longer that it will not fall.** A close
   away from the rest pose keeps torque on, and said the arm `will not fall as it stands`, with no
   word of time, while from the close on nothing reads its servos: holding a pose heats them, and
@@ -1334,6 +1349,12 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   `ClassVar` or an `enum.nonmember`. A third party's verb flagged `read_only` could reach the robot
   through it and move it. Such a value is refused now, with the dry run's usual words. No adapter
   Roboglot ships has one, and each of their dry runs reads what it did.
+- **How deep a downloaded model's JSON may nest is Roboglot's own limit, and the same on every
+  Python.** `roboglot policy serve` refused a config or a tokenizer file nested deeper than Python's
+  own reader follows, and that depth is the interpreter's: about a thousand levels on 3.11, three
+  thousand on 3.12, and a hundred thousand on 3.14 on Linux, where such a file passed and went on to
+  the checks and the build. It is refused past 500 levels now, on all of them. A real model's files
+  nest a handful.
 - **The line under the run panel names `q` only where `q` is read.** It said `Ctrl-C or q stops the
   robot` whatever stdin was, and a team run made the same promise for every robot, while keys are
   read only at a terminal. With stdin a pipe or a file it says `Ctrl-C stops the robot. Ctrl-C

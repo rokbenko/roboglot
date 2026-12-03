@@ -341,9 +341,10 @@ v=0.16.1 last=0.16.0 out="$(mktemp -d)"
    ```
 
    Without `--no-sync` and the lines this step adds, these are the lines of CI's test job, which
-   runs them on Python 3.11 and 3.12, on Linux, macOS and Windows. Step 8 waits for all of them.
+   runs them on Python 3.11, 3.12, 3.13, 3.14 and 3.15 on Linux, and on 3.11 and 3.15 on macOS and
+   Windows. Step 8 waits for all of them.
 
-   - **mypy runs under 3.11 and 3.12** because CI's 3.12 jobs see stricter numpy stubs.
+   - **mypy runs under 3.11 and 3.12 here** because the jobs from 3.12 on see stricter numpy stubs.
    - **The line before the first mypy** fails when `.venv` is not the 3.11 environment. In the
      main checkout it is, and nothing makes it so anywhere else. In a worktree whose `.venv` is
      3.12, run that mypy with `UV_PROJECT_ENVIRONMENT` naming a 3.11 environment.

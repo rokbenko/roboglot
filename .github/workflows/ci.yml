@@ -56,10 +56,20 @@ jobs:
         # specific `ssh -L` message covered by a test that only runs on Windows. Without a
         # Windows job that test never ran anywhere, and neither did the path it describes.
         os: [ubuntu-latest, macos-latest, windows-latest]
-        python: ["3.11", "3.12"]
+        # Every Python the packages' classifiers declare, all of them on Linux, and the oldest
+        # and the newest on macOS and Windows, whose runners are slower and fewer. A new Python is
+        # added here and to the classifiers together, which tests/test_workflows.py holds.
+        python: ["3.11", "3.12", "3.13", "3.14", "3.15"]
+        exclude:
+          - { os: macos-latest, python: "3.12" }
+          - { os: macos-latest, python: "3.13" }
+          - { os: macos-latest, python: "3.14" }
+          - { os: windows-latest, python: "3.12" }
+          - { os: windows-latest, python: "3.13" }
+          - { os: windows-latest, python: "3.14" }
     env:
       # .python-version asks for 3.12, and a `uv run` rebuilds an environment on any other Python
-      # to match it, so without this every step after the sync would run the 3.11 cells on 3.12.
+      # to match it, so without this every step after the sync would run every cell on 3.12.
       UV_PYTHON: ${{ matrix.python }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -188,7 +198,7 @@ jobs:
     runs-on: ubuntu-latest
     # The files that need Streamlit, with it installed: the page's screens, its token, and a
     # goal, a chat and a Stop run through it end to end. The page's plain modules and the JSON
-    # front end it drives run in `test`, on all six cells, without Streamlit, which is how a core
+    # front end it drives run in `test`, on all nine cells, without Streamlit, which is how a core
     # install stays free of it.
     #
     # Not a matrix: the page reaches its runs through pipes, which `test` covers on every OS, and
@@ -229,7 +239,7 @@ jobs:
     # `roboglot onboard` runs on a robot's own computer, and its Bluetooth half is BlueZ over D-Bus,
     # so bleak and dbus-fast install on Linux only and only with the onboard extra. Everything of
     # the radio that is plain Python (the advert, the link frames, proximity, rotation, the sim
-    # air) runs in `test`, on all six cells, without them. What this job adds is the two packages
+    # air) runs in `test`, on all nine cells, without them. What this job adds is the two packages
     # themselves: mypy against their own types, the D-Bus objects held to BlueZ's documented
     # interfaces, and the BlueZ radio registering its advert and GATT service with a fake BlueZ
     # and carrying a central's link frames, on a private bus that dbus-run-session starts and
@@ -240,8 +250,9 @@ jobs:
     # requests to the real SDK on a local fake server run here, and so does the MQTT bus's test of
     # the real paho client: every other job skips them, as their own skips say.
     #
-    # A matrix of two, as `test` is on Linux, because dbus-fast has a wheel per Python and a
-    # Jetson's JetPack 6 runs 3.10 or a uv-managed 3.12, and 3.11 is the floor Roboglot keeps.
+    # A matrix of two, because dbus-fast has a wheel per Python and a Jetson's JetPack 6 runs 3.10
+    # or a uv-managed 3.12, and 3.11 is the floor Roboglot keeps. The newer Pythons run in `test`
+    # alone: a board's own is 3.12 at the newest, which is JetPack 7's Ubuntu 24.04.
     timeout-minutes: 15
     strategy:
       fail-fast: false
@@ -298,8 +309,10 @@ jobs:
   # which keeps the torch already there. Nothing here holds huggingface-hub below 2, as diffusers
   # does in uv.lock, so this job runs the newest hub LeRobot allows. `--no-sync` from then on, or
   # `uv run` would sync them both away again. Not a matrix: nothing here differs by platform that
-  # the default suite does not already run six times. Pillow is the lock's here as in every job,
-  # 13 being Roboglot's floor and inside LeRobot 0.7.0's cap, so no job runs an older one.
+  # the default suite does not already run nine times, and LeRobot has no build for 3.11 or for
+  # 3.14 and newer, so it is on 3.12, the Python `.python-version` names. Pillow is the lock's here
+  # as in every job, 13 being Roboglot's floor and inside LeRobot 0.7.0's cap, so no job runs an
+  # older one.
   policy:
     name: policy · torch cpu + lerobot, a tiny ACT and a tiny X-VLA offline
     runs-on: ubuntu-latest
