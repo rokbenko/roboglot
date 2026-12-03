@@ -175,17 +175,21 @@ def _host_fresh(state: RobotState) -> str | None:
 
     It also exits by itself after 6000 seconds, and kills its own process after twenty
     consecutive over-current reads. Both look identical from here: the observation stops
-    advancing. Saying so beats a verb that claims a move nobody made."""
+    advancing. Saying so beats a verb that claims a move nobody made. A host whose observations
+    are refused is said to be that, in the transport's words (`zmq_host.AlohaMiniZmq._refused`):
+    it is running, and restarting it would help nothing."""
     stale_ms = state.extras.get("stale_ms")
     if stale_ms is None:
         return None
     limit = float(state.extras.get("stale_limit_ms") or 1000.0)
     if float(stale_ms) <= limit:
         return None
+    late = f"no fresh observation from the robot for {float(stale_ms):.0f} ms (limit {limit:.0f})"
+    if refused := state.extras.get("observations_refused"):
+        return f"{late}. {refused}"
     return (
-        f"no fresh observation from the robot for {float(stale_ms):.0f} ms (limit {limit:.0f}): "
-        "the host is not answering. It exits by itself after about 100 minutes, and it also "
-        "exits on an over-current trip, so it may need restarting on the robot."
+        f"{late}: the host is not answering. It exits by itself after about 100 minutes, and it "
+        "also exits on an over-current trip, so it may need restarting on the robot."
     )
 
 

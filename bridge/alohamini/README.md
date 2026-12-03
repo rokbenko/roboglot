@@ -54,6 +54,10 @@ Every other argument is passed straight through to upstream's host, so `--no_fol
 `--profile_timing` work as they always did. `--check` installs the wrappers and exits, which is
 a quick way to confirm the imports resolve before you power the arms.
 
+Roboglot reads a reply of at most 32,152,576 bytes, five cameras' 1080p frames at their raw size,
+and refuses a larger one, saying so. If it does, make the cameras in upstream's config on the
+robot fewer or smaller.
+
 ## Rules this file lives by
 
 - **It never imports Roboglot.** Roboglot's dependencies do not belong on a robot, and a test

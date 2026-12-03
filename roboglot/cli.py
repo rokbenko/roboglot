@@ -577,20 +577,37 @@ def _terminal_record() -> Iterator[None]:
     is a refusal that has already printed its own line. A `KeyboardInterrupt` is somebody
     pressing Ctrl-C twice, which prints nothing at all. Anything else is a crash, and the
     traceback for it is drawn by `sys.excepthook` after this has closed, so the file would
-    otherwise end mid-sentence with no sign of why."""
+    otherwise end mid-sentence with no sign of why (`_ended_on`).
+
+    Inside it the terminal is written by a thread of its own (`ui.writing`), so a terminal that
+    holds a write never holds the run's loop, and the capture closes only once that thread has
+    written what came before, the verdict among it. What the command ended on is told to the
+    capture before that wait as well, for a press that ends the process from inside it
+    (`ui.last_word`)."""
     capture = ui.begin_capture(header=_terminal_header())
     try:
-        yield
-    except typer.Exit:
-        raise
-    except KeyboardInterrupt:
-        ui.note("^C")
-        raise
+        with ui.writing():
+            try:
+                yield
+            except BaseException as e:
+                capture.owed = _ended_on(e)
+                raise
     except BaseException as e:
-        ui.note(f"Roboglot crashed: {type(e).__name__}: {e}")
+        line = _ended_on(e)
+        if line is not None:
+            ui.note(line)
         raise
     finally:
         capture.close()
+
+
+def _ended_on(e: BaseException) -> str | None:
+    """What the saved terminal says of the way a command left, where nothing it printed does."""
+    if isinstance(e, typer.Exit):
+        return None
+    if isinstance(e, KeyboardInterrupt):
+        return "^C"
+    return f"Roboglot crashed: {type(e).__name__}: {e}"
 
 
 def _version_callback(value: bool) -> None:
@@ -712,14 +729,21 @@ def _print_outcome(
     run itself did rather than in a second dialect somebody has to keep in step. `counters`
     is a list because a team counts different things than a solo run does."""
     ui.console.print(ui.verdict(outcome, reason, counters=counters, run_dir=run_dir))
-    if log_dropped:
-        # a console that raised on every event produced a silent log and no sign of it
-        ui.err_console.print(
-            f"log: {log_dropped} line(s) could not be shown (the console raised); "
-            "transcript.jsonl has them",
-            style="yellow",
-            markup=False,
-        )
+
+    def unshown() -> None:
+        # and the lines the run's terminal writer could not print, the verdict's own among them,
+        # counted once it has been tried (`ui.TerminalWriter.failed`)
+        count = log_dropped + ui.prints_failed()
+        if count:
+            # a console that raised on every event produced a silent log and no sign of it
+            ui.err_console.print(
+                f"log: {count} line(s) could not be shown (the console raised); "
+                "transcript.jsonl has them",
+                style="yellow",
+                markup=False,
+            )
+
+    ui.after_the_rest(unshown)
 
 
 def _number(value: Any) -> float | None:
@@ -747,7 +771,7 @@ def run_counters(end: Mapping[str, Any]) -> list[str]:
     from roboglot.agent.providers.pricing import fmt_usd
     from roboglot.log import asks_no_llm, fmt_duration
 
-    usage = end.get("usage") or {}
+    usage = _block(end, "usage")
     # A VLA pilot's run asks no LLM: its pilot takes turns handing the arm's policy one line at a
     # time, so it counts those, and it has no LLM's seconds to split out or to spread.
     vla = asks_no_llm(end)
@@ -774,7 +798,7 @@ def run_counters(end: Mapping[str, Any]) -> list[str]:
         spent = []
         if not vla and (llm := _number(end.get("llm_latency_s"))) is not None:
             spent.append(f"LLM {fmt_duration(llm)}")
-        if (stepper := _number((end.get("decision") or {}).get("latency_s"))) is not None:
+        if (stepper := _number(_block(end, "decision").get("latency_s"))) is not None:
             spent.append(f"stepper {fmt_duration(stepper)}")
         # and the seconds `watch` waited on its answers, a share of its verbs' own time rather
         # than of the turns between them, only where a run had it
@@ -806,7 +830,7 @@ def run_counters(end: Mapping[str, Any]) -> list[str]:
         counters.append(f"first motion at {fmt_duration(first)}{after}")
     if (policy := _policy_counter(end.get("policy"))) is not None:
         counters.append(policy)
-    decision_block = end.get("decision") or {}
+    decision_block = _block(end, "decision")
     decision_cost = _number(decision_block.get("cost_usd"))
     # On a cost KEY, not on the presence of a stepper block. A stepper block recorded before
     # the costing existed carries no `cost_usd`, and gating on the block gave those records a
@@ -1872,6 +1896,14 @@ class _TerminalHandOff:
     }
     """What the saved terminal says about each way a wait ends, since none of them printed."""
 
+    NOT_SHOWN = "(never shown, its wait over before the terminal took it) {question}"
+    """What the saved terminal says of a question whose wait ended while the terminal still held
+    what came before it: taken back (`ui.OnItsWay`), and never written."""
+
+    NO_LONGER_ASKED = "That question is no longer asked: its wait was over before you saw it."
+    """The line after a question whose own write the terminal held until its wait was over, which
+    nothing could take back, so nobody answers a question nobody waits for."""
+
     def __init__(self) -> None:
         self.switch: KillSwitch | None = None
         self.ended: str | None = None
@@ -1913,12 +1945,40 @@ class _TerminalHandOff:
         # that ended this wait has always been counted by the time it returns. From before the
         # question is printed: one made as it prints ends the wait too, and was filed under a wait
         # nobody answered
+        import asyncio
+
         presses = self.switch.presses
-        self.say(text)
+        # a stale `pressed` from before the count would end the wait for the question below; one
+        # set from now on is a press made as the question is put, and ends it
+        self.switch.pressed.clear()
+        # and a stale no: the wait for Enter says afresh whether a line was typed, and one that
+        # never began left the last question's, so a question nobody saw was filed as answered no
+        self.switch.declined = False
+        loop = asyncio.get_running_loop()
+        began = loop.time()
+        under_a_writer = ui.writer_on()
+        question = ui.OnItsWay(lambda: self.say(text))  # here and now with no writer on
         with ui.asking_a_person():
-            came = await self.switch.wait_for_enter(
-                timeout_s=timeout_s, until_abort=until_abort, deliberate=deliberate, said=self.say
-            )
+            # and the wait for Enter begins once the question is on the terminal, after every
+            # line printed before it: a terminal that held its writes showed it late, and an Enter
+            # typed before it could be read counted from when it was printed (`ui.writing`). What
+            # ends the wait for Enter ends this wait too, and its time counts against the deadline
+            shown = False
+            try:
+                shown = not under_a_writer or await self._on_the_terminal(
+                    presses, until_abort=until_abort, timeout_s=timeout_s
+                )
+            finally:
+                if not shown:  # a second Ctrl-C, which cancels this, among the ways
+                    self._over_before_it_showed(question, text)
+            if shown and question.refused is not None:
+                raise question.refused  # nobody saw it, so no Enter answers it, as with no writer
+            came = False
+            if shown:
+                left = None if timeout_s is None else max(0.0, timeout_s - (loop.time() - began))
+                came = await self.switch.wait_for_enter(
+                    timeout_s=left, until_abort=until_abort, deliberate=deliberate, said=self.say
+                )
         if came:
             self.ended = "enter"
         elif self.switch.presses > presses:
@@ -1936,6 +1996,75 @@ class _TerminalHandOff:
         # half: a hand-off that timed out is why the arm was left where it was.
         ui.note(self.WAIT_ENDED[self.ended])
         return came
+
+    def _over_before_it_showed(self, question: ui.OnItsWay, text: str) -> None:
+        """A wait that ended while its question was still on its way to the terminal, on a press,
+        the abort, its deadline or a cancel: the question is taken back and never written, since
+        the Enter somebody pressed for it would answer the teardown's next one, which folds the
+        arm. One whose own write the terminal was holding is on the screen once it is let go, so
+        the line after it says it is over."""
+        if question.take_back():
+            ui.note(self.NOT_SHOWN.format(question=text))
+            return
+
+        def over() -> None:
+            if question.held:
+                self.say(self.NO_LONGER_ASKED)
+
+        ui.after_the_rest(over)
+
+    async def _on_the_terminal(
+        self, presses: int, *, until_abort: bool, timeout_s: float | None
+    ) -> bool:
+        """Whether the wait for Enter is still to be made once the question has reached the
+        terminal (`ui.in_turn`): False where something that ends that wait with no Enter came
+        first, a press since `presses` were counted, the abort where the wait watches it, or the
+        wait's own deadline. A terminal that held its writes held the question, and the stop and
+        the deadline with it, while the arm held its pose. The end of the keys stops this wait and
+        leaves the answer to the wait for Enter: no key is read after it, for this question or a
+        later one."""
+        import asyncio
+
+        switch = self.switch
+        if switch is None:  # `wait` has refused already
+            return False
+        loop = asyncio.get_running_loop()
+        deadline = None if timeout_s is None else loop.time() + timeout_s
+
+        def ended() -> bool:
+            return switch.presses > presses or (until_abort and switch.abort.is_set())
+
+        shown = asyncio.ensure_future(ui.in_turn())
+        try:
+            while not shown.done() and not switch.keys_ended.is_set():
+                if ended():
+                    return False
+                left = None if deadline is None else deadline - loop.time()
+                if left is not None and left <= 0:
+                    return False
+                ending = (switch.abort if until_abort else switch.pressed).wait()
+                watched = [
+                    asyncio.ensure_future(ending),
+                    asyncio.ensure_future(switch.keys_ended.wait()),
+                ]
+                try:
+                    await asyncio.wait(
+                        {shown, *watched}, timeout=left, return_when=asyncio.FIRST_COMPLETED
+                    )
+                finally:
+                    for task in watched:
+                        task.cancel()
+                        with contextlib.suppress(asyncio.CancelledError, Exception):
+                            await task
+                if not until_abort and switch.presses == presses:
+                    switch.pressed.clear()  # a set left by a press from before the count
+            # a press that came as the question was written is a press made as it showed
+            return not ended()
+        finally:
+            if not shown.done():
+                shown.cancel()
+                with contextlib.suppress(asyncio.CancelledError, Exception):
+                    await shown
 
     @property
     def presses(self) -> int:
@@ -2064,6 +2193,10 @@ def _ask(question: str) -> bool | Awaitable[bool]:
         raise RuntimeError("a run driven from the page puts no question to a terminal")
     switch = _SWITCH
     if switch is None:
+        from roboglot.safety import ASK_POLL_S
+
+        # what was printed before the question reaches the terminal first (`ui.writing`)
+        ui.caught_up(poll_s=ASK_POLL_S)
         agreed = typer.confirm(_folded(question, ui.console), default=False)
         ui.note(f"{question} [y/N]: {'y' if agreed else 'n'}")
         return agreed
@@ -2200,9 +2333,16 @@ async def _on_its_own_line(member: str, asked: Awaitable[bool]) -> bool:
     line read off a pipe is not echoed, so the question's line was left open whatever became of
     it, and what came next, the next member's warning or the verdict, was printed on its end. The
     line is ended once the question has its answer, the end of input or the team's stop, and a
-    question the stop took back says so under it."""
+    question the stop took back says so under it. One taken back while it was still on its way to
+    the terminal was never written, and has no line to end and nothing to be said of it. The end
+    of the line is written in turn, as the question was, and never on the loop's thread."""
     import asyncio
 
+    def end_the_line() -> None:
+        sys.stdout.write("\n")
+        sys.stdout.flush()
+
+    switch = _SWITCH
     taken_back = False
     try:
         return await asked
@@ -2210,12 +2350,12 @@ async def _on_its_own_line(member: str, asked: Awaitable[bool]) -> bool:
         taken_back = True
         raise
     finally:
-        sys.stdout.write("\n")
-        sys.stdout.flush()
-        if taken_back:
-            ui.err_console.print(
-                Text(TAKEN_BACK.format(member=ui.printable(member)), style=ui.STYLES["muted"])
-            )
+        if switch is None or switch.shown:
+            ui.after_the_rest(end_the_line)
+            if taken_back:
+                ui.err_console.print(
+                    Text(TAKEN_BACK.format(member=ui.printable(member)), style=ui.STYLES["muted"])
+                )
 
 
 def _judge_prompt(why: str) -> bool | Awaitable[bool]:
@@ -3331,9 +3471,11 @@ def _run_impl(
 
     def killed(msg: str) -> None:
         """Always printed, unlike `log`, which is --verbose only. Someone who has just hit
-        Ctrl-C on a walking robot needs to see that it registered."""
+        Ctrl-C on a walking robot needs to see that it registered, so a terminal that fell
+        behind never drops it (`ui.kept`)."""
         status.stopping()  # first, or the line printed here draws the old words under it
-        ui.err_console.print(Text(msg, style=ui.STYLES["warn"]))
+        with ui.kept():
+            ui.err_console.print(Text(msg, style=ui.STYLES["warn"]))
 
     ran: list[Any] = []
     """The loop, once built, so a run that ended in an error can still be read for what it
@@ -3612,7 +3754,8 @@ def _run_pilots_impl(
 
     def killed(msg: str) -> None:
         status.stopping()
-        ui.err_console.print(Text(msg, style=ui.STYLES["warn"]))
+        with ui.kept():  # never dropped for a terminal that fell behind, as a solo run's
+            ui.err_console.print(Text(msg, style=ui.STYLES["warn"]))
 
     async def main() -> Any:
         global _SWITCH
@@ -4549,12 +4692,18 @@ def _replay(
     *,
     from_step: int | None,
     frames: bool,
+    undrawn: list[int],
 ) -> dict[str, Any] | None:
     """Records back through the same renderer that printed them live, and the `run_end`.
 
     A transcript written before the log existed has `verb` records and no `verb_end`; they
     carry the same fields, so they are shown under the name the renderer knows. `frame` is
-    skipped unless asked: one line per camera frame buries everything else."""
+    skipped unless asked: one line per camera frame buries everything else.
+
+    A record the renderer cannot draw, a field in it holding what no run writes, is skipped
+    and counted in `undrawn` rather than ending the replay in a traceback: `roboglot log` is
+    pointed at folders people edit and copy. A stream that refuses the write still raises, as it
+    does wherever Roboglot prints."""
     from roboglot.log import LogEvent
 
     end: dict[str, Any] | None = None
@@ -4578,9 +4727,30 @@ def _replay(
             continue
         if kind == "verb" and legacy:
             kind = "verb_end"
-        view(LogEvent(kind, float(rec.get("t") or 0.0), data))
-    view.flush()
+        try:
+            view(LogEvent(kind, _number(rec.get("t")) or 0.0, data))
+        except OSError:
+            raise
+        except Exception:
+            undrawn[0] += 1
+    try:
+        view.flush()
+    except OSError:
+        raise
+    except Exception:
+        undrawn[0] += 1
     return end
+
+
+def _summary_of(path: Path) -> dict[str, Any] | None:
+    """A run's `summary.json`, or None where it is not what a run writes: not UTF-8, not JSON,
+    nested deeper than the parser follows, or JSON that is no object. `roboglot log` is pointed at
+    folders people edit and copy, and such a file ended the replay in a traceback."""
+    try:
+        read = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, RecursionError):
+        return None
+    return read if isinstance(read, dict) else None
 
 
 _LOG_RUN = typer.Argument(
@@ -4992,9 +5162,13 @@ def log_cmd(
     width = max((len(p.parent.name) for p in transcripts), default=0) if len(transcripts) > 1 else 0
     end: dict[str, Any] | None = None
     cut = 0
+    foreign = 0
+    undrawn = [0]
     for i, path in enumerate(transcripts):
-        records = Transcript.read(path, lenient=True)
-        cut += int(records[-1].get("_skipped", 0)) if records else 0
+        # the counts from the read itself, never from a key the file's last record carries
+        records, skipped, not_records = Transcript.read_counted(path)
+        cut += skipped
+        foreign += not_records
         view = ConsoleLog(
             ui.console,
             thinking_chars=(
@@ -5007,8 +5181,10 @@ def log_cmd(
             # a replay has no CLI header in front of it, so this is where the run says what
             # it was: which task, which LLM, which robot, and how long connecting took
             header=True,
+            # and a record that names no task is titled with the folder it is in
+            untitled=run_dir.name,
         )
-        end = _replay(records, view, from_step=from_step, frames=frames) or end
+        end = _replay(records, view, from_step=from_step, frames=frames, undrawn=undrawn) or end
 
     if cut:
         ui.err_console.print(
@@ -5016,12 +5192,29 @@ def log_cmd(
             style="yellow",
             markup=False,
         )
+    if foreign:
+        ui.err_console.print(
+            f"log: {foreign} line(s) skipped that are not records: JSON that is not an object, "
+            "nested too deep, or not UTF-8",
+            style="yellow",
+            markup=False,
+        )
+    if undrawn[0]:
+        ui.err_console.print(
+            f"log: {undrawn[0]} record(s) skipped that could not be drawn: a field holds what "
+            "no run writes",
+            style="yellow",
+            markup=False,
+        )
     summary = run_dir / "summary.json"
     if summary.exists() and (end is None or len(transcripts) > 1):
         # A team replays every member, so `end` is whichever member happened to finish last
         # and its wall clock and its bill are that ONE robot's. The team's own summary is
-        # sitting in the same directory and is the thing the counters are about.
-        end = json.loads(summary.read_text(encoding="utf-8"))
+        # sitting in the same directory and is the thing the counters are about. One that is
+        # not the object a run writes is read as absent.
+        read = _summary_of(summary)
+        if read is not None:
+            end = read
     if end is None:
         _fail("no run_end: the run did not finish, or is still running")
         return
@@ -9980,6 +10173,21 @@ def main() -> None:
     if not _asks_only_for_help(sys.argv[1:]):
         _load_what_a_command_needs()
     try:
+        _run_app()
+    except BaseException as e:
+        if ui.terminal_stuck():
+            # The end of the run gave up on a terminal that holds a write (`ui.writing`), and its
+            # writer is still held inside it. Leaving through the interpreter flushes the stream
+            # that write holds, and waited on it for ever, so the process leaves here, on every way
+            # out, its record long written (`terminal.txt` says a crash), with the code that way
+            # out has: its own for an exit, 130 for an interrupt, 1 for a crash
+            os._exit(_exit_code_of(e))
+        raise
+
+
+def _run_app() -> None:
+    """`app()`, and `main`'s own handling of how it ends."""
+    try:
         app()
     except SystemExit as e:
         # read off the module where one was loaded, so a `--help` imports nothing for it
@@ -9996,6 +10204,19 @@ def main() -> None:
         if e.errno not in (errno.EPIPE, errno.EINVAL) or _stdout_alive():
             raise
         _leave_quietly()
+
+
+def _exit_code_of(e: BaseException) -> int:
+    """The exit code a way out of `main` leaves with: an exit's own, the one a Ctrl-C leaves with
+    for an interrupt (`EXIT_PRESSED`), and 1 for a crash, as the interpreter would have given."""
+    from roboglot.safety import EXIT_PRESSED
+
+    if isinstance(e, SystemExit):
+        code = e.code
+        return code if isinstance(code, int) else 0 if code is None else 1
+    if isinstance(e, KeyboardInterrupt):
+        return EXIT_PRESSED
+    return 1
 
 
 if __name__ == "__main__":

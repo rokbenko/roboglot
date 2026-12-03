@@ -161,6 +161,22 @@ A task pings `transport.heartbeat()` every 500 ms (`robot.health` on a Microduck
 backend's own health call elsewhere, a scripted one on a mock). One failure → `stop` intent → abort flag → the loop ends with
 `outcome: aborted`. Upstream's own rationale: "LLMs stall mid-inference".
 
+The heartbeat shares the run's loop with every verb's timeout and with the stop a press or the
+page sets, and no terminal holds that loop up. While a run is on, what it prints is written by a
+thread of its own, and so are Python's warnings and a log line no handler took, so a terminal
+that holds its writes, a Windows console with a selection up or a terminal paused with Ctrl-S,
+holds only that thread. One that falls behind by more than 1000 of the lines the loop prints has
+the newest dropped, and once it takes a write again it is told how many, in the place they would
+have been: `log: 3 line(s) were not shown while the terminal took no writes; transcript.jsonl
+has every event`. What a person is asked is never dropped, nor is the verdict or what the end of
+the run says it left the body doing. A question is put only once every line before it has
+reached the terminal, and what ends its wait for an answer, a press, the run's stop or its
+deadline, ends its wait for those lines too. One still behind them then is never written, so it
+is never on the screen above the next one, whose answer may move an arm. The end of a run waits
+for its last lines as long as the terminal goes on taking them; past a minute, once the terminal
+holds a write, the process leaves without them, and `terminal.txt` says where the terminal
+stopped.
+
 ## A detector on another machine
 
 With `--host`, the detections can come from YOLO on a Jetson rather than from this process

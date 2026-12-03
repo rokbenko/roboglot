@@ -483,6 +483,10 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
 
 ### Fixed
 
+- **The Memory screen reads a robot's memory only when it may have changed.** It started a whole
+  `roboglot memory show` each time it was drawn, any widget's change included. It reads when the screen
+  is opened, when another robot is picked, when a note is kept or the notes are cleared, once a run
+  on the page has gone further, and after a reading that failed.
 - **The page's Stop stays over a screen that fails.** The floating Stop was drawn after the
   screen, and a screen that stops on an error ends the page's script there, so the Stop went from
   that tab while a run went on. Setup, the screen a phone opens on, Robots and Memory all stop on
@@ -1251,6 +1255,34 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   twice quits at once.`, and `Ctrl-C stops every robot.` for a team. The note a run says before
   it waits to ask the LLM's API again ends `and Ctrl-C ends the run instead` there, where it
   ended `Ctrl-C or q ends the run instead`. At a terminal both read as they did.
+- **A terminal that holds its writes no longer holds up the run.** A run wrote every line of its
+  log, and the copy for `terminal.txt`, on the thread its heartbeat, its verbs' timeouts and its
+  stops run on, so a terminal that held a write, a Windows console with a selection up or a
+  terminal paused with Ctrl-S, froze them all: the heartbeat did not beat, a verb ran past its
+  timeout and a press of the kill switch or the page's Stop waited, while the robot went on with
+  its last command. What a run prints is written by a thread of its own now, and so are Python's
+  warnings and a log line no handler took. A terminal that takes its writes gets the same lines
+  in the same order, and so does `terminal.txt`; one that falls behind by more than 1000 of the
+  lines the run's loop prints has the newest dropped, never the verdict or what the end of the
+  run says it left the body doing, and once it takes a write again a line says how many, as in
+  `log: 3 line(s) were not shown while the terminal took no writes; transcript.jsonl has every
+  event`. A question is put once every line before it is on the terminal, and what ends its wait
+  for an answer, a press, the run's stop or its deadline, ends its wait for those lines too; one
+  still behind them then is never written. The end of a run waits for its last lines, the verdict
+  among them, as long as the terminal goes on taking them; past a minute, once the terminal holds
+  a write, the process leaves without them, with the run's own exit code, a crash's or a Ctrl-C's
+  included, and `terminal.txt` says where the terminal stopped.
+- **`roboglot log` replays a folder that is not what Roboglot writes without a traceback.** A
+  transcript line that was JSON but not an object, one nested thousands deep, one that was not
+  UTF-8, a `summary.json` that was not an object or not JSON, a `connect_s` that was a string,
+  and a last record whose own `_skipped` was not a number each ended the replay in a traceback.
+  Such a line is skipped, and counted in one line, `log: 4 line(s) skipped that are not records:
+  JSON that is not an object, nested too deep, or not UTF-8`; such a summary is read as absent; a
+  field of the wrong type is shown as it is; and a record the replay still cannot draw is skipped
+  and counted the same way. A folder Roboglot wrote replays as it did.
+- **A run recorded before the rename replays under its folder's name.** Its records keep the task
+  under the project's earlier key, which is not read, and its replay opened with a panel titled
+  `None`. A record that names no task is titled with its run folder's name.
 - **A body whose manifest has no blurb is introduced to the pilot as a robot.** The system prompt
   opens with `You are the brain of` and the manifest's `blurb`, and for a manifest that left the
   field empty it borrowed the Microduck's, so an adapter of your own with no blurb had its arm or
@@ -1668,6 +1700,27 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   older than four of the stream's own periods, two seconds at least, the Microduck's rule for the
   same hazard, is not handed out, and the verb that wanted it says `the newest image on` the topic
   and how old it is.
+- **An XLeRobot's or an AlohaMini's observation has a size limit, and is parsed off the event
+  loop.** Neither observation socket bounded a message, so the newest observation was taken whole
+  however large and parsed on the event loop, its cameras included, which held every verb and the
+  heartbeat for as long as that took. An XLeRobot's observation larger than 25,931,776 bytes, or
+  an AlohaMini's reply larger than 32,152,576, every camera at a 1080p frame's raw size, is
+  refused before it is parsed now, nothing more is read from that port after it, and the
+  heartbeat, a stop, a connect and a verb that needs a fresh reading say `The host's observations
+  are refused` and why, rather than that the host has stopped answering. An observation is parsed
+  in the thread that received it, and one within the limit reads as before.
+- **An AlohaMini host's camera names reach the pilot only as short names.** The names in the
+  host's `_images` list, or in its name frames, went into the manifest and the system prompt as
+  they came, any count, length or character, a newline among them, so a host could write lines of
+  its own into what the pilot reads. A name is kept now only as letters, digits, `_` and `-`, 64
+  at most, and five names at most, every camera position upstream's config declares; the rest are
+  left out with one warning that says how many and why. Upstream's own names pass as before.
+- **An XLeRobot's or an AlohaMini's camera frame that claims to be enormous is refused before it
+  is decoded.** Both decoded the picture they kept with no bound but Pillow's, which only warns
+  until twice its limit, so a JPEG of a few hundred bytes whose header claimed 7681 by 4320 pixels
+  was decoded in full. A frame whose header claims more than 33,177,600 pixels, an 8K UHD frame,
+  the largest a robot's camera sends, is no frame now, as one that does not decode is, and nothing
+  of it is decoded. A frame within the bound decodes as it did.
 - **An XLeRobot's or an AlohaMini's stop to a host that has gone silent no longer reads as
   stopped.** Their command sockets take a send whether anything reads it or not, so a stop to a
   host stuck in a cycle said `stopped (velocity zeroed)` while its wheels kept turning, and the
@@ -1858,6 +1911,20 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   run's summary and frames, and what a robot or a server answered a check with, as plain text
   rather than Markdown, where a strike-through or a hidden formula could hide part of them. Text
   with no such character reads as it did.
+- **SECURITY.md says whom a run started with `--front jsonl` trusts.** The page `roboglot ui`
+  starts its runs and drive sessions with the hidden `--front jsonl`, and the child takes each
+  answer on its stdin as a person's at the page, a `dangerous` verb's confirm among them.
+  SECURITY.md and a dated note on ADR-0069 now say so: whatever starts a run with `--front jsonl`
+  is trusted as a person at the page, since whoever starts a run owns its stdin. No gate changed,
+  and the record reads as it did.
+- **What a robot's software says is held to 4000 characters.** A daemon's error message, a
+  refusal's reason or a line a maker's script printed went unchanged and unbounded into an
+  intent's answer and a verb's result, and from there into the record, the step line and the
+  pilot's next prompt, so one answer could fill them all. Where that text enters, every intent's
+  reason, and the result of every verb an adapter's own code runs, now keeps its first 4000
+  characters and says how many more there were, as in `... (196000 more characters)`, whichever
+  adapter it came through. A reason within that reads as it did, and a summary Roboglot itself
+  writes, an `observe` over many boxes among them, is never cut.
 - **What an LLM, a robot or a server wrote can no longer act on the live terminal.** A run
   printed an LLM's reply and its thinking, a verb's result, a note the pilot asked to keep, a
   refusal, a detection, the reason the run ended on and a server's error body as they came, and
@@ -1983,6 +2050,24 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   `--extra-body={...}`, and a value that is not one JSON object replaced whole. A body with no
   such key reads as it was typed. The refusal of a value that is not JSON no longer quotes its
   first 60 characters: it says what is wrong, at which column, and how many characters arrived.
+- **The page draws what a command, a file or a server said as text, never as Markdown.** An image
+  link in a Markdown box is fetched by the browser that shows it, from whatever address it names.
+  The refusal of an uploaded task file, which quotes the file, its name, what `roboglot memory` and
+  `roboglot robot` printed for the Memory and Robots screens, a line sent to a chat and the name of a
+  Hugging Face endpoint were still drawn as Markdown. Each reads as its own characters now, under a
+  box that says only how it went.
+- **The browser `roboglot ui` opens is given the page's token by a private file, never on its command
+  line.** The address it was opened at carried the token, and on Linux a browser is started with
+  that address as an argument, which every user of the machine can read. The browser is opened at
+  `ui-open.html` in the Roboglot home now, which only its owner can read and which sends it on to the
+  page. Where that file cannot be written, `roboglot ui` says so and opens nothing. The address it
+  prints is the same.
+- **The page puts no password from an address on the command line of what it starts.** A password
+  typed in a URL option, such as `--camera-url http://user:pw@cam.local/snapshot.jpg`, went onto the
+  command line of the run, the check or the `roboglot robot add` the page started, which every user of
+  a Linux machine can read, and onto the command the page keeps for the job. The address goes
+  through the child's environment now, and the command line shows it with `***`, as the run's
+  record does. What the child does with the address is the same.
 - **The page hands an extra body to its runs through their environment, never their command
   line.** An extra request body chosen on the page went onto the command line of the run it
   started, which every user of a Linux machine can read for as long as the run lasts, onto the
@@ -1993,7 +2078,7 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   words `roboglot run` uses for `--extra-body`, whichever pilot the run has.
 - **An address in the run's record, in doctor and in the refusals and lines named here shows no
   credential.** The record and doctor kept an address's user name, which is often a token, and
-  wrote down whole a URL flag typed without its scheme, as in `--address rok:pw@duck.local:9870`,
+  wrote down whole a URL flag typed without its scheme, as in `--address user:pw@duck.local:9870`,
   one the parser cannot read, such as one with a stray `[`, and one whose password holds an
   unencoded `#`, `?` or `/`, as an IP camera's often does, where the parser then reads a port that
   is not a number. The

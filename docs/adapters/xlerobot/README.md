@@ -161,6 +161,15 @@ a wrist one, whose bearing means nothing for navigation, and the choice is recor
 Note that the commented config has `right_wrist` and `head(RGDB)` both pointing at
 `/dev/video2`, so an owner enabling cameras has to edit it regardless.
 
+Roboglot reads an observation of at most 25,931,776 bytes: the reference build's three cameras,
+each a 1080p frame at its raw size as base64 writes it, which a JPEG at the host's quality stays
+under. A larger one is refused before any of it is read, nothing more is read from the observation
+port after it, and the heartbeat says so rather than that the host has stopped answering: `The
+host's observations are refused: it sent one larger than the 25,931,776 bytes Roboglot reads, and
+nothing more is read from its observation port. Make its cameras fewer or smaller on the robot,
+then connect again.` An observation is parsed in the thread that received it, never on the loop
+that runs the verbs and the heartbeat.
+
 ### Enabling a camera makes the whole robot depend on it
 
 This is the hazard to know before you uncomment that block, because the symptom looks nothing

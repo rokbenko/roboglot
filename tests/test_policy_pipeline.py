@@ -782,6 +782,38 @@ def test_a_family_roboglot_read_and_will_not_serve_is_refused_from_its_config_al
     assert [filename for _, _, filename in hub.asked] == [up.CONFIG_FILE]
 
 
+def test_a_key_a_checkpoint_chose_reaches_the_terminal_written_out_in_a_refusal(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A checkpoint chooses its own features' keys, and a refusal quotes the key it refuses as the
+    checkpoint wrote it, so a key holding `ESC[2K ESC[1A` could erase the line above the refusal
+    on the terminal of whoever served it. `policy serve` and `policy endpoint up` print every
+    refusal through Roboglot's console (`cli._fail`), which writes each character a terminal could
+    act on out as its escape. This fails if a refusal of theirs reaches the terminal raw."""
+    import io
+
+    import typer
+
+    from roboglot import cli, ui
+
+    sequence = "\x1b[2K\x1b[1A"
+    config = _act_config()
+    config["input_features"][f"{sequence}observation.x"] = {"type": "ENV", "shape": [1]}
+    with pytest.raises(P.PipelineRefused) as refused:
+        P.check_config(config, "maker/arm@abc", gpu=False)
+    assert sequence in str(refused.value), "the refusal quotes the key as the checkpoint chose it"
+    out = io.StringIO()
+    console = ui.TeeConsole(
+        file=out, force_terminal=True, width=200, theme=ui.THEME, highlight=False, emoji=False
+    )
+    monkeypatch.setattr(ui, "err_console", console)
+    with pytest.raises(typer.Exit):
+        cli._fail(str(refused.value))
+    shown = out.getvalue()
+    assert sequence not in shown, shown
+    assert sequence.replace("\x1b", "\\x1b") + "observation.x" in shown, shown
+
+
 BART = "facebook/bart-large"
 """The tokenizer an X-VLA's processor names unless its config says otherwise."""
 

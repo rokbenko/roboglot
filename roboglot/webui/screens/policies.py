@@ -17,7 +17,7 @@ from typing import Any
 
 import streamlit as st
 
-from roboglot.ui import printable_lines
+from roboglot.ui import printable, printable_lines
 from roboglot.webui import catalog, jobs, launch, widgets
 from roboglot.webui.options import DECISION_OPTIONS, LLM_OPTIONS
 
@@ -199,9 +199,9 @@ def _rows(listed: jobs.Command) -> None:
     held = ["policy", "endpoint", "pause", name]
     start = held if pause.button("Pause it", width="stretch") else None
     with delete.popover("Delete it", width="stretch"):
-        st.write(f"Delete {name} on Hugging Face?")
+        st.text(printable(f"Delete {name} on Hugging Face?"))  # a name as the server gave it
         gone = ["policy", "endpoint", "delete", name, "--yes"]
-        sure = gone if st.button(f"Yes, delete {name}", type="primary") else None
+        sure = gone if st.button(f"Yes, delete {widgets.in_label(name)}", type="primary") else None
         widgets.pressed("policies:delete", sure, "Deleting it", _code, **_THEN_LISTED)
     widgets.pressed("policies:pause", start, "Pausing it", _code, **_THEN_LISTED)
 
