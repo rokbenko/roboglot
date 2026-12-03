@@ -62,7 +62,7 @@ The whole run at ten times speed, filmed on a phone. It opens on the command goi
 
 **What you can do with it:**
 
-- **Talk to one robot.** Give it a goal like *"find the ball and kick it"*. An LLM picks one of the robot's own skills, Roboglot runs it, looks at the camera and asks again, until the job is done or clearly impossible.
+- **Talk to one robot.** Give it a goal like *"find the ball and kick it"*. An LLM picks one of the robot's own skills, its **verbs**, Roboglot runs it, looks at the camera and asks again, until the job is done or clearly impossible.
 - **Talk to a team.** Give the same goal to several robots. Each gets an LLM of its own, and they divide the work by telling each other what they are going to do ([Team mode](#team-mode)).
 - **Let robots meet.** A robot can carry a passport signed by its owner. Two that have never met check each other's, and then they may talk ([Robot Passport](#robot-passport)).
 - **Stay in charge.** A goal can come from a chat, the page, a command line or a `.glot` task file. Whichever way it comes, Roboglot holds the pilot, the LLM that flies the robot, to a contract it cannot talk its way out of: which skills are allowed, how many steps, when a human must say yes, when to abort.
@@ -137,7 +137,7 @@ The rest of the documentation is in [docs/](docs/), and [docs/README.md](docs/RE
 
 ## No robot yet? Try it in 60 seconds
 
-You can try Roboglot with no robot and no key. You need Python 3.11 or newer and [`uv`](https://docs.astral.sh/uv/), nothing else. Here a Microduck, a 25 cm biped, is on lookout: it stands still, looks around and says what it can see. It is not the real duck but its **mock**, a stand-in:
+You need no robot and no key, only Python 3.11 or newer and [`uv`](https://docs.astral.sh/uv/). Here a Microduck, a 25 cm biped, is on lookout: it stands still, looks around and says what it can see. It is not the real duck but its **mock**, a stand-in:
 
 ```bash
 uvx --from "roboglot[microduck]" roboglot run microduck-lookout --llm fake
@@ -170,11 +170,11 @@ $ roboglot run microduck-lookout --llm fake
 The duck's mock sends grey frames, so the lookout had nothing to find and said so, which is the answer the task asks for.
 
 - **What a mock is.** Every adapter has a `mock` backend, an in-memory test double for its robot. It takes every intent, which is what Roboglot sends a robot, answers with a state from a script and, for a body with a camera, draws frames of its own.
-- **What a run on one shows.** The agent loop, the contract, the gates and the command line at work with no robot anywhere: here the task file, the verdict gate, the allowlist and the run record.
+- **What a run on one shows.** The agent loop, the contract, the gates and the command line at work with no robot anywhere: here the task file, the verdict gate, the allowlist of verbs and the run record.
 - **What it cannot show.** How a robot behaves: whether a gait works, a grasp holds or a camera sees. Nothing a mock reports was measured on a robot.
 - **Who flew it.** The scripted pilot, `--llm fake`, which calls no LLM.
 
-Other things to try. Only the line with `--llm anthropic` needs a key:
+Other things to try, all but one with no key:
 
 ```bash
 uvx --from "roboglot[rosbridge]" roboglot run --goal "walk in a square" --robot rosbridge:mock --llm fake   # a wheeled base's mock
@@ -218,7 +218,9 @@ Either way you need the arm and its serial port, a USB webcam, and Python 3.12 o
     lerobot-calibrate --robot.type=so101_follower --robot.port=COM3 --robot.id=arm-01
     ```
 
-4. **First contact, which moves nothing.** It connects, reads the joints, temperatures and torque back, and disconnects. **Support the arm while it starts,** because connecting releases torque for a moment. With no rest pose recorded yet, `doctor` keeps the arm powered where it stands, and at a terminal asks first whether to drop it into your hands. Hold it before you press Enter there, and it is limp for you to fold in step 6.
+4. **First contact, which moves nothing.** It connects, reads the joints, temperatures and torque back, and disconnects. **Support the arm until you have read what `doctor` says.** Only torque holds it up, and connecting takes that off for a moment. An arm Roboglot then refuses, such as an uncalibrated one, is let go of before the message is printed.
+
+   With no rest pose recorded yet (step 6), `doctor` keeps the arm powered where it stands, and at a terminal asks first whether to drop it into your hands. Hold it before you press Enter there, and it is limp for you to fold.
 
     ```bash
     roboglot doctor --robot lerobot:real --address COM3
@@ -227,7 +229,7 @@ Either way you need the arm and its serial port, a USB webcam, and Python 3.12 o
     <details>
     <summary>If you calibrated under another name than arm-01</summary>
 
-    Do step 5 first, then run `roboglot doctor --robot` with that name, which reads the calibration kept under it. A spec on its own carries no name, so it reads the one saved as `arm-01`.
+   Do step 5 first, then run `roboglot doctor --robot` with that name, which reads the calibration kept under it. A spec on its own carries no name, so it reads the one saved as `arm-01`.
 
     </details>
 
@@ -237,7 +239,7 @@ Either way you need the arm and its serial port, a USB webcam, and Python 3.12 o
     roboglot robot add arm-01 lerobot:real --address COM3 --llm openai:gpt-6-astra
     ```
 
-6. **Fold the arm by hand, then record where it rests.** From here on the arm moves by itself at both ends of a run: every run starts at this pose and returns to it before Roboglot lets go. Without one the arm would drop from wherever a run left it, so Roboglot refuses to run it at all ([why](#where-an-arm-rests)).
+6. **Fold the arm by hand, then record where it rests.** If it is still powered, [let go of it](#an-arm-that-is-holding-itself-up) first. From here on the arm moves by itself at both ends of a run, to this pose at the start and back to it before Roboglot lets go. Without one there is nowhere to put the arm down, so Roboglot refuses to run it at all ([why](#where-an-arm-rests)).
 
     ```bash
     roboglot robot rest-pose arm-01
@@ -251,7 +253,9 @@ Either way you need the arm and its serial port, a USB webcam, and Python 3.12 o
 
     </details>
 
-7. **The first task moves nothing itself.** `lerobot-lookout` allows `report_state` and `stop` and nothing else: it reads the arm and says what it found. **The run drives the arm to its rest pose first,** so an arm that is not lying there moves: keep your hands out of its way. There is nothing to improvise, so the scripted pilot is enough and this costs no tokens.
+7. **The first task moves nothing itself.** `lerobot-lookout` allows `report_state` and `stop` and nothing else: it reads the arm and says what it found. There is nothing to improvise, so the scripted pilot is enough and this costs no tokens.
+
+   **From here on, start with the arm lying in its fold and your hands out of its way.** Connecting takes torque off for a moment, and the run then drives the arm there at once, with no count for your hands.
 
     ```bash
     roboglot run lerobot-lookout --robot arm-01 --llm fake
@@ -271,21 +275,23 @@ Either way you need the arm and its serial port, a USB webcam, and Python 3.12 o
 
 10. **Then let it move.** Keep a hand near the power switch and the arm's whole sweep clear, and give the same sentence without the flag.
 
+    * **To stop the run, press Ctrl-C or `q` once.** The arm stops, then folds to its rest pose. A second Ctrl-C can quit and leave it holding itself up.
     * **If the arm cannot get back to its rest pose at the end,** the run says it is holding itself up and asks you to clear whatever is in its way and press Enter. Then it tries the fold once more.
     * **Only if that fold misses too does it ask again.** Enter at that second question takes torque off where the arm stands, so the arm drops: hold it first.
-    * **Leave either question for 60 seconds and torque stays on.** After that, put the arm down with `roboglot robot release arm-01`, [step by step](#an-arm-that-is-holding-itself-up). Support it while that connects, because connecting takes torque off for a moment, and take your hands away when it says so, in the 3 seconds before it folds. If its fold misses it asks the same two questions.
+    * **Leave either question for 60 seconds and torque stays on.** After that, put the arm down with `roboglot robot release arm-01`, [step by step](#an-arm-that-is-holding-itself-up). Support it while that connects, and take your hands away when it says so, in the 3 seconds before it folds.
 
     ```bash
     roboglot run --goal "Wave to the camera with an extended arm" --robot arm-01 --max-steps 10
     ```
 
-**Start from a pose you set by hand.** `--by-hand` gives you the arm before the pilot gets it. It is how you put a pen in the gripper, or set the arm on the piece it has to work on, without teaching the LLM to find either first.
+**Start from a pose you set by hand.** `--by-hand` gives you the arm before the pilot gets it, to put a pen in the gripper or set the arm on the piece it has to work on, without teaching the LLM to find either first.
 
 - **At the start** the arm is driven to its rest pose, torque comes off there, and Roboglot waits. Lift the arm, put whatever the task needs into the gripper, close the gripper on it, hold the arm where the run should begin, and press Enter. **Lift it out of its fold before you press Enter,** even where the run should begin next to it.
-- **You can let go** once Roboglot prints the angles it is now holding. The pilot works from there.
-- **If a joint is outside its calibrated travel when you press Enter,** nothing can hold it there, so torque stays off. The run ends with the arm limp, in your hands or still lying at its rest pose, and nothing moves it or puts torque on it after that. Take out whatever is in the gripper yourself.
-- **At the end** the arm is still holding whatever it ended on, so it is handed back to you before anything opens. Take hold of what is in the gripper and press Enter. The gripper opens all the way, and 3 seconds later the arm folds back to the rest pose and the gripper closes again. A Ctrl-C or `q` in that time holds it where it is.
-- **If you do not press Enter there,** the arm folds up with the gripper still shut. A Ctrl-C at the question only skips the question: the arm still folds 3 seconds later, unless you press again.
+- **Keep hold of it until Roboglot prints the angles it is now holding,** and only then let go. The pilot works from there.
+- **A Ctrl-C or `q` while you are placing it** ends the run and takes the arm from your hand. Keep hold of it until you are told to let go. It folds 3 seconds later, unless another press holds it there.
+- **If a joint is outside its calibrated travel at your Enter or that press,** nothing can hold it there, so torque stays off. The run ends with the arm limp, in your hands or still lying at its rest pose, and nothing moves it or puts torque on it after that. Put it down, and take out whatever is in the gripper yourself.
+- **At the end** the arm still holds whatever it ended on, and is handed back to you before anything opens. Take hold of what is in the gripper and press Enter. The gripper opens all the way, so take your hands away at once: 3 seconds later the arm folds back to the rest pose and the gripper closes again. A Ctrl-C or `q` in that time holds it where it is.
+- **If you do not press Enter there** within two minutes, the arm folds up with the gripper still shut. A Ctrl-C at the question only skips the question: the arm still folds 3 seconds later, unless you press again.
 
 ```bash
 roboglot run --goal "draw a circle on the paper in front of you" --robot arm-01 --by-hand
@@ -294,10 +300,10 @@ roboglot run --goal "draw a circle on the paper in front of you" --robot arm-01 
 <details>
 <summary>What --by-hand needs, what it checks, and when it leaves the arm limp</summary>
 
-- **What it needs.** A terminal, because somebody has to press Enter, and the rest pose from step 6. That is the one place Roboglot will drop torque, because an arm released anywhere else falls.
+- **What it needs.** A terminal, because somebody has to press Enter, and the rest pose from step 6. That pose is the one place `--by-hand` lets go, because an arm released anywhere else falls.
 - **Why to lift it out of the fold first.** A fold that lies past the travel step 3 recorded is let go of at the edge of that travel, and is free to settle back past it.
 - **What your Enter does.** Roboglot writes the pose you left as the goal, puts torque back on, and reads the joints again to check nothing sagged.
-- **When a joint is outside its travel,** whether you placed it there or never lifted it out of the fold, Roboglot names the joint and its travel. The gripper does not open, nothing folds the arm, and neither question about a missed fold is asked. The run ends saying the arm is in your hands, or that it is already at its rest pose where it never left it.
+- **When a joint is outside its travel,** whether you placed it there or never lifted it out of the fold, Roboglot names the joint and its travel. The gripper does not open, and neither question about a missed fold is asked. The run ends saying the arm is in your hands, or that it is already at its rest pose where it never left it.
 - **On an arm** it has run in [E119](docs/examples/lerobot/e119/README.md).
 
 </details>
@@ -317,34 +323,34 @@ roboglot run --goal "draw what is in the picture" --robot arm-01 --image sketch.
 
 </details>
 
-**Put the two together** and you have the drawing case. You set the arm down holding a pen where the paper is, and the LLM is looking at the sketch it has to copy.
+**Put the two together** to draw: you set the arm down holding a pen where the paper is, and the LLM is looking at the sketch it has to copy.
 
 ```bash
 roboglot run --goal "draw what is in the picture" --robot arm-01 --image sketch.png --by-hand
 ```
 
-**Put a decision LLM in front of the pilot.** It answers the turns that are a choice, and every joint angle is still the pilot's ([Decision LLMs](#decision-llms)). It changes none of the ten steps. In `shadow` mode it changes nothing about the run either, and the record says whether it is worth switching on for your bench.
+**Put a decision LLM in front of the pilot.** It answers the turns that are a choice, and every joint angle is still the pilot's ([Decision LLMs](#decision-llms)). It changes none of the ten steps, and in `shadow` mode nothing about the run: the record says whether it is worth switching on for your bench.
 
 ```bash
 roboglot run arm-grip-check --robot arm-01 --by-hand --decision-llm jev --decision-mode shadow
 ```
 
-**How much of this path an arm has walked.** The recording at the top of this page took it without steps 5 and 6. Step 5 existed that day and was not used, and the rest pose, `--by-hand` and `--image` are newer than that afternoon. Both steps were taken on the same arm on 2026-09-23, and it [could not reach its rest pose](#what-has-run-on-a-real-robot-and-what-has-not). Walk all ten and you are the second person down this path, so what differs on your bench is the part worth writing down.
+**How much of this path an arm has walked.** The recording above took it without step 5, which existed and was not used, and step 6, which is newer, as `--by-hand` and `--image` are. Both steps were taken on the same arm on 2026-09-23, and it [could not reach its rest pose](#what-has-run-on-a-real-robot-and-what-has-not). Walk all ten and you are the second person down this path, so what differs on your bench is the part worth writing down.
 
 [docs/adapters/lerobot/first-run.md](docs/adapters/lerobot/first-run.md) is the long way round the same path: every refusal you can hit and what it means, the safety checks worth running before a wave, what the camera can and cannot see with each kind of pilot, and [what to report](docs/adapters/lerobot/first-run.md#14-what-to-report) afterwards. Nothing moves until step 10 of [the hardware checklist](docs/adapters/lerobot/hardware-checklist.md).
 
 ### From Claude, over MCP
 
-The LLM you are chatting with is the pilot here, so there is no `--llm` at all. Most of the ten steps stay:
+The LLM you are chatting with is the pilot, so there is no `--llm`. Most of the ten steps stay:
 
 - **Step 1 needs no pilot extra,** so it is `uv pip install "roboglot[lerobot]"` on its own.
 - **Step 2 goes away.** Roboglot picks no LLM in this mode and reads no key.
 - **Steps 3 to 8 are the same,** because they are about the body.
 - **Steps 9 and 10 become one.** Point your client at the arm, then ask it in the chat.
 
-Two things to know before the first session:
+Before the first session:
 
-- **Starting the server moves the arm.** Connecting drives it to the rest pose from step 6, and the server refuses to start at all if the arm cannot get there. Nobody should be in reach when a client spawns it.
+- **Starting the server moves the arm.** Connecting drives it to the rest pose from step 6, and the server refuses to start at all if the arm cannot get there. Have the arm lying in its fold, and nobody in reach, when a client spawns it.
 - **There is no Ctrl-C.** Between verbs the brake is asking for `stop`, and during one it is the power switch.
 
 In Claude Code it is one command, which names the `roboglot` inside the venv from step 1 by its absolute path:
@@ -362,13 +368,13 @@ claude mcp add arm -- D:\Development\lerobot-test\.venv\Scripts\roboglot.exe ser
 
 </details>
 
-Either way nine `robot_*` tools appear, behind the executor every run has: the same allowlist, the same budgets, the same feasibility verdict before anything moves, and the same refusal for a joint goal outside the range your calibration recorded. What you gain over a `--goal` run is that you choose each verb and each number yourself. You can ask for one verb and stop, and ask a real arm for a camera frame on purpose. A call typed at `roboglot drive` does both too.
+Nine `robot_*` tools appear, behind the executor every run has: the same allowlist, budgets, feasibility verdict before anything moves, and refusal of a joint goal outside the range your calibration recorded. Unlike in a `--goal` run, you choose each verb and each number yourself. You can ask for one verb and stop, and ask a real arm for a camera frame on purpose. A call typed at `roboglot drive` does both too.
 
 **No MCP session has yet driven a real arm.** [Part 2 of docs/adapters/lerobot/first-run.md](docs/adapters/lerobot/first-run.md#part-2-from-claude-over-mcp) is that path in fifteen steps, the half of the page with the least behind it. It has both clients configured, what each tool answers, what every refusal means, and which moments move the arm without anybody asking.
 
 ### What happened in that run
 
-On 2026-09-15 a real arm got one sentence and an LLM, and waved. The LLM read the arm, judged the task feasible, raised it, rolled the wrist four times, returned it and stopped. That took ten calls and 78.8 seconds, and most of it was waiting for the LLM. The raised arm ran off the top of the camera's picture, and the LLM said so rather than claiming a wave it could not see. When the run ended the arm fell, because this was before the rest pose existed.
+On 2026-09-15 a real arm got one sentence and an LLM, and waved. The LLM read the arm, judged the task feasible, raised the forearm, rolled the wrist four times, returned it and stopped. That took ten calls and 78.8 seconds, and most of it was waiting for the LLM. The raised arm ran off the top of the camera's picture, and the LLM said so rather than claiming a wave it could not see. When the run ended the arm fell, because this was before the rest pose existed.
 
 The command, as it was typed on the laptop in the recording:
 
@@ -534,9 +540,9 @@ flowchart TD
     O -- "next verb, until done or impossible" --> LLM
 ```
 
-The verbs the LLM can pick from are the robot's real, existing capabilities and nothing more. They come from its manifest, and a verb that is not in the manifest does not exist. A Microduck can `kick`, and an SO-101 arm can `move_joints`.
+The verbs the LLM can pick from are the robot's real, existing capabilities and nothing more. They come from its manifest, and a verb that is not in the manifest does not exist.
 
-**The steering is not the LLM's job either.** `go_to` is a small closed loop in plain Python that steers toward whatever the camera sees, ten times a second, without asking the LLM. The LLM says *"go to the ball"* and never *"turn 4° left"*. The same code steers a duck, a cart and a wheeled base, clamped to each manifest's speed limits. On a body with no locomotion, such as the arm, `go_to` does not exist at all.
+**The LLM does not steer either.** `go_to` is a small closed loop in plain Python that steers toward whatever the camera sees, ten times a second, without asking the LLM. The LLM says *"go to the ball"* and never *"turn 4° left"*. The same code steers a duck, a cart and a wheeled base, clamped to each manifest's speed limits. On a body with no locomotion, such as the arm, `go_to` does not exist at all.
 
 **A team** is that same loop once per robot, all at once, with a bus between the pilots ([Team mode](#team-mode)).
 
@@ -1061,19 +1067,19 @@ Register a robot once, and `--robot NAME` means the same thing in every command 
 
 #### An arm that is holding itself up
 
-Torque is still on, because the arm is not at its [rest pose](#where-an-arm-rests), and Roboglot lets go by itself only there. A run whose fold missed can leave an arm like this, and so can a probe or a dry run of an arm away from its rest pose, which used to drop it. **Do not leave it holding.** Holding heats the servos, and a servo that reaches its cut-off goes slack without announcing it. To put it down:
+Torque is still on, because the arm is not at its [rest pose](#where-an-arm-rests), and a run lets go by itself only there. A run whose fold missed or was cut short can leave an arm like this, and so can a probe or a dry run of an arm away from its rest pose, which used to drop it. **Do not leave it holding.** Holding heats the servos, and a servo that reaches its cut-off goes slack without announcing it. To put it down:
 
 1. **Clear whatever is in the arm's way,** and run `roboglot robot release NAME`. It says what it is about to do, and asks before it connects (`--yes` skips only that question).
-2. **Support the arm while it connects,** because connecting takes torque off every motor for a moment.
-3. **Take your hands away when it says so,** in the 3 seconds it waits before it folds. It folds the arm to its rest pose, closes the gripper and lets go of it there.
-4. **If the fold misses,** it asks you to clear the arm's way and press Enter, and folds once more.
+2. **Support the arm before you say yes, and while it connects,** because connecting takes torque off every motor for a moment. An arm it then refuses, such as an uncalibrated one, drops before the message is printed.
+3. **Take your hands away when it says so,** in the 3 seconds it waits before it folds. It folds the arm to its rest pose, closes the gripper and lets go of it there. A Ctrl-C or `q` stops it.
+4. **If the fold misses,** it asks you to clear the arm's way and press Enter, and folds once more. If that gets there, it lets go there.
 5. **Only if that fold misses too** does it ask whether to take torque off where the arm stands. **Enter at that question drops the arm, so hold it first.** Anything but Enter at either question leaves torque on.
 
 It then reads torque back off every motor, and exits 1 unless every one of them reads off. The other way down is to hold the arm and cut its power.
 
 **An arm with no rest pose recorded** has nothing to fold to. Its one question, which says the arm will drop, comes before anything connects, so hold the arm before you answer it.
 
-**Taking torque off is something only a person asks for.** No verb and no MCP tool can do it, and `--by-hand` does it at the rest pose and nowhere else ([ADR-0058](docs/adr/0058-letting-go-of-the-arm-means-putting-it-down-first.md)).
+**Only a person can ask for torque off.** No verb and no MCP tool can do it, and `--by-hand` does it at the rest pose and nowhere else ([ADR-0058](docs/adr/0058-letting-go-of-the-arm-means-putting-it-down-first.md)).
 
 #### Register a robot, and a team
 
@@ -1103,15 +1109,15 @@ robots (--robot NAME)
 +--------------------------------------------------------------------------------+
 ```
 
-The two mocks answer because a mock always answers. `scout` is a real robot's address with nothing at it, which is what a robot that is switched off looks like, and it makes the command exit 1 so a script can branch on it.
+A mock always answers. `scout` is a real robot's address with nothing at it, which is what a robot that is switched off looks like, and it makes the command exit 1 so a script can branch on it.
 
 The robots and the teams are two files under `~/.roboglot/`, and `--registry-dir` or `ROBOGLOT_REGISTRY_DIR` moves them. **Tokens are stored there in plain text.** What a name changes, and what happens when a team's member goes missing: [docs/guides/registry.md](docs/guides/registry.md).
 
 #### Where an arm rests
 
-`roboglot robot rest-pose` records the folded pose an arm is driven to at both ends of a run. An SO-101 has no brake, and LeRobot's `disconnect()` disables torque by its own default, so without a rest pose the arm would go limp at the end of a run and drop from wherever it stands. Until 0.24 a clean close asked for exactly that, and every run started from wherever the last one had left the arm. Now a real arm with no rest pose is refused a run, a dry run and an MCP session before anything connects.
+`roboglot robot rest-pose` records the folded pose an arm is driven to at both ends of a run. An SO-101 has no brake, and LeRobot's `disconnect()` disables torque by its own default. Until 0.24 a clean close with no rest pose recorded asked for exactly that, so the arm dropped from wherever a run ended, and the next run started from there. Now a real arm with no rest pose is refused a run, a dry run and an MCP session before anything connects.
 
-Fold the arm by hand while it is limp and nothing is connected to it, then record the pose it is in. An arm that is [holding itself up](#an-arm-that-is-holding-itself-up) has to be let go of into your hands first, and `roboglot doctor` leaves a real arm with no rest pose that way unless you tell it to let go:
+An arm that is [holding itself up](#an-arm-that-is-holding-itself-up), as `roboglot doctor` can leave one with no rest pose, has to be let go of into your hands first. Fold the arm by hand while it is limp and nothing is connected to it, then record the pose it is in:
 
 ```
 $ roboglot robot rest-pose arm-01 --yes     # without --yes it prints the joints and asks
@@ -1126,7 +1132,7 @@ gripper        100.0
   roboglot run <task> --robot arm-01 starts from it and returns to it before letting go
 ```
 
-Those joint numbers are the mock arm's, from `lerobot:mock`, and a real SO-101 reports its own. The pose is kept in `~/.roboglot/robots.json` beside the address and the cameras, `roboglot robot show NAME` prints it back, and `rest-pose NAME --clear` forgets it.
+Those joint numbers are the mock arm's, from `lerobot:mock`, and a real SO-101 reports its own. A no to the question keeps a real arm powered in its fold. The pose is kept in `~/.roboglot/robots.json` beside the address and the cameras, `roboglot robot show NAME` prints it back, and `rest-pose NAME --clear` forgets it.
 
 **A run can begin in either of two places,** and the arm folds back to the rest pose at the end either way. By default it begins at the rest pose, so what an LLM improvises from is the same arm every time, and two runs of one task are comparable. With [`--by-hand`](#from-the-terminal) it begins where you put it.
 
@@ -1134,16 +1140,16 @@ What Roboglot does with a pose it has:
 
 | When | What happens |
 |---|---|
-| The start of a run | The arm is driven to the pose before the pilot gets control. A run that cannot get there aborts before a single LLM call |
+| The start of a run | The arm is driven to the pose as soon as it has connected, before the pilot gets control. A run that cannot get there aborts before a single LLM call |
 | The end of a run | The arm is driven back, between the stop and the disconnect, on every exit path: success, failure, a task judged infeasible, a spent budget, an abort, an error and Ctrl+C |
-| Letting go | Torque is released only where the arm is known to be at that pose, or as near it as its calibration lets the servos go. Where it is not, a run at a terminal asks the two questions of steps 4 and 5 above, and Enter at the second drops the arm, so you hold it first. Otherwise, or after 60 seconds with no answer, the arm is left holding itself up |
-| The gripper | Recorded, and never driven to what was recorded, for the same reason `stop` leaves it alone: re-sending it would open a hand that is holding something. Only the five body joints are driven to the pose. Once the arm is down there, `roboglot robot release` closes the gripper, and so does a `--by-hand` run that opened it: keep your fingers out of its jaws |
+| Letting go | A run releases torque only where the arm is known to be at that pose, or as near it as its calibration lets the servos go. Where it is not, a run at a terminal asks the two questions of steps 4 and 5 above, and Enter at the second drops the arm. Otherwise, or after 60 seconds with no answer, the arm is left holding itself up |
+| The gripper | Recorded, and never driven there, for the same reason `stop` leaves it alone: re-sending it would open a hand that is holding something. Only the five body joints are. Once the arm is down, `roboglot robot release` closes the gripper, and so does a `--by-hand` run that opened it: keep your fingers out of its jaws |
 | A fold past the travel | Every joint is driven clipped into the travel its calibration recorded. A joint recorded past it counts as there at the edge of the travel or anywhere beyond it, and torque is released there. This has been exercised against `lerobot:mock` and in the test suite, and not yet on the arm |
-| `--by-hand` | The arm is still driven to the pose, and torque comes off there as well as at the end, so you can lift the arm and set the start yourself. Where the run returns to, and how it lets go there, are unchanged, unless Roboglot [refused to take hold of the arm you placed](#from-the-terminal). Then nothing moves it or puts torque on it again |
-| `--dry-run` | Nothing moves, at either end |
-| `roboglot doctor` | Returns a probed arm to its rest pose as well, and says so in a `rest pose` row. It gives your hands 3 seconds to come away first, and Ctrl+C or `q` stops the fold. A probe drops torque too, which is one of the ways the arm fell, so a real arm with no pose recorded is kept powered where it stands instead, and at a terminal doctor asks first whether to drop it into your hands |
+| `--by-hand` | The arm is still driven to the pose, and torque comes off there as well as at the end, so you can set the start yourself. Where the run returns to, and how it lets go there, are unchanged, unless Roboglot [refused to take hold of the arm you placed](#from-the-terminal). Then nothing moves it again |
+| `--dry-run` | Nothing is driven, at either end |
+| `roboglot doctor` | Returns a probed arm to its rest pose as well, and says so in a `rest pose` row. It gives your hands 3 seconds to come away first, and Ctrl+C or `q` stops the fold. A probe used to drop torque too, which is one of the ways the arm fell. Now a real arm with no pose recorded is kept powered where it stands, unless you tell doctor at a terminal to drop it into your hands |
 | `roboglot robot release` | Folds the arm to the pose from wherever it stands, in the steps above |
-| `roboglot robot list --probe` | Never drives the arm, but takes torque off it for a moment with no warning first, so [hold an arm that is holding itself up](#register-a-robot-and-a-team). It says `torque left on: not at its rest pose` when it had to keep it, and `torque left on: no rest pose recorded` for a real arm with none, which it no longer lets fall |
+| `roboglot robot list --probe` | Never drives the arm, but [hold one that is holding itself up](#register-a-robot-and-a-team). It says `torque left on: not at its rest pose` when it had to keep it, and `torque left on: no rest pose recorded` for a real arm with none, which it no longer lets fall |
 | An MCP session | The same at both ends, and it refuses to start if it cannot get there |
 
 <details>
@@ -1152,7 +1158,7 @@ What Roboglot does with a pose it has:
 - **When torque stays on,** Roboglot turns LeRobot's own flag off and prints one line, with the name you registered the arm under in place of `NAME`:
 
   `the arm is not at its rest pose (...), so torque was left on and it is holding its pose. Holding heats the servos, and a servo that reaches its cut-off goes slack without announcing it, so do not leave it holding. To put it down, clear whatever is in its way and run roboglot robot release NAME, which folds it to its rest pose and lets go of it there: support the arm while that connects, because connecting takes torque off every motor for a moment. Or hold it and cut its power`
-- **A fold past the travel.** A servo is never driven past the travel its calibration recorded, and a hand can still fold a joint past it. The run says once which joint is free to settle the rest of the way. `stop` writes no goal for a joint that reads past its travel, because the servo would haul it up to the edge. This is the answer to [what happened on 2026-09-23](#what-has-run-on-a-real-robot-and-what-has-not) ([A pose past the travel](docs/adapters/lerobot/README.md#a-pose-past-the-travel)).
+- **A fold past the travel.** A hand can fold a joint past the travel, where its servo is never driven. The run says once which joint is free to settle the rest of the way. `stop` writes no goal for a joint that reads past its travel, because the servo would haul it up to the edge. This is the answer to [what happened on 2026-09-23](#what-has-run-on-a-real-robot-and-what-has-not) ([A pose past the travel](docs/adapters/lerobot/README.md#a-pose-past-the-travel)).
 
 </details>
 
@@ -1305,7 +1311,7 @@ Details: [docs/guides/memory.md](docs/guides/memory.md).
 **You are responsible for your robot.** Run on the floor, not a table. Keep pets and kids clear of `kick`.
 
 - **To stop it,** press Ctrl+C or `q`, which means `stop`, then abort. In a team that one kill switch reaches every member's executor, so it stops every body rather than the one in front of you.
-- **A second Ctrl+C quits,** with exceptions on an SO-101 arm, because somebody is at it. No press quits a `--by-hand` run, nor any run from its first question about a missed fold until it has closed. The same holds for `roboglot robot release` once it has connected, and for `roboglot doctor` from where it would fold the arm (under Kill switch in [docs/concepts/safety.md](docs/concepts/safety.md)).
+- **A second Ctrl+C quits,** and can leave an SO-101 arm holding itself up, so press once there. With somebody at that arm no press quits: not a `--by-hand` run, nor any run from its first question about a missed fold until it has closed. The same holds for `roboglot robot release` once it has connected, and for `roboglot doctor` from where it would fold the arm (under Kill switch in [docs/concepts/safety.md](docs/concepts/safety.md)).
 - **`stop` always means stop,** never collapse, on every body. Roboglot never uses a robot's go limp call as a stop.
 - **Roboglot adds** allowlists, confirmation gates and budgets ([in what order](#architecture)), and a heartbeat, whose failure also means `stop`, then abort. A verb that times out or raises stops the robot and comes back as a failed result, not an abort ([docs/concepts/safety.md](docs/concepts/safety.md)).
 - **Before a robot that cannot detect its own fall walks,** `roboglot run` asks once whether you are watching it, and no is the default (`--yes` skips the question).
@@ -1325,7 +1331,7 @@ Details: [docs/guides/memory.md](docs/guides/memory.md).
 | Industrial arm on ROS 2 | it finishes the move it was given, and has its pendant's stop |
 
 - **An Open Duck Mini cannot get up if it falls,** and neither can a ToddlerBot. Work with the duck on a stand until you trust the link, and keep a hand near the power switch, which is its only e-stop.
-- **An SO-101 arm that loses torque away from its rest pose drops** ([An arm that is holding itself up](#an-arm-that-is-holding-itself-up)).
+- **An SO-101 arm that loses torque away from its rest pose drops,** and every command that connects takes torque off for a moment ([An arm that is holding itself up](#an-arm-that-is-holding-itself-up)). Keep a hand near its power switch, the only stop that works in every case.
 - **A Microduck's gamepad does not out-rank Roboglot.** robotd walks on the newest twist from either, so letting go of a pad's sticks does not stop a walk Roboglot is sending. Roboglot's own `stop`, Ctrl+C or `q`, does ([docs/concepts/safety.md](docs/concepts/safety.md#on-hardware) says what else does).
 
 <br>
