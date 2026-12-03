@@ -185,6 +185,89 @@ def test_an_ended_run_shows_the_last_frame_it_saved_and_its_folder_under_the_pag
     assert widgets.last_saved_frame(page / "nothing") is None
 
 
+def test_two_tabs_drawing_one_run_at_once_draw_each_of_its_lines_once() -> None:
+    """Every tab drew a run's steps through one renderer the page kept for the run, with no
+    lock, so two tabs drawing it at the same moment fed it the same records twice and the run's
+    steps showed those lines twice. Each record is fed once, whichever tab gets to it first. The
+    two are made to read the run at the same moment: the newest record is handed to each only
+    once both are waiting."""
+    import threading
+
+    records = [
+        {"ev": "event", "kind": "note", "t": 0.0, "data": {"text": f"step {n}"}, "i": n}
+        for n in range(3)
+    ]
+    together: list[threading.Barrier] = []
+
+    def since(index: int) -> list[dict[str, Any]]:
+        if together:
+            together[0].wait(60)
+        return [r for r in records if r["i"] >= index]
+
+    job = SimpleNamespace(id="goal-1", running=True, since=since)
+    first = list(widgets.lines(job))
+    assert len(first) == 3 and widgets.lines(job) == first, first
+    records.append({"ev": "event", "kind": "note", "t": 0.0, "data": {"text": "step 3"}, "i": 3})
+    together.append(threading.Barrier(2))
+    drawn: dict[str, list[str]] = {}
+
+    def draw(tab: str) -> None:
+        drawn[tab] = list(widgets.lines(job))
+
+    readers = [threading.Thread(target=draw, args=(tab,)) for tab in ("one", "two")]
+    for reader in readers:
+        reader.start()
+    for reader in readers:
+        reader.join(60)
+    together.clear()
+    alone = list(widgets.lines(job))  # the run as the next tab to draw it draws it
+    assert len(alone) == len(set(alone)) == len(records), alone
+    assert drawn == {"one": alone, "two": alone}, drawn
+
+
+def _steps_of_goal_one() -> None:
+    from roboglot.webui import jobs, widgets
+
+    widgets.narration(jobs.table().get("chat-1"), goal=1)
+
+
+def test_a_tab_opened_later_draws_an_older_goals_steps_as_one_open_all_along_does(
+    page: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A job keeps its newest `EVENTS_KEPT` records and the page the lines they made, so a long
+    chat's older goals are drawn from the lines. With lines of each tab's own, a tab opened later
+    (a refresh, a phone whose session lapsed, a second device) drew nothing of a goal the first
+    tab still showed. The refuter's test, with a session for each tab; the chat has no process."""
+    table = jobs.Jobs(cwd=page)
+    monkeypatch.setattr(jobs, "_TABLE", table)
+    alive = SimpleNamespace(poll=lambda: None, stdin=None)
+    chat = jobs.Job(id="chat-1", kind="chat", robot="arm", argv=[], proc=alive)
+    table._jobs[chat.id] = chat
+
+    def steps(goal: int, count: int) -> None:
+        for n in range(count):
+            data = {"text": f"goal {goal} step {n}"}
+            note = {"ev": "event", "kind": "note", "t": float(n), "data": data, "goal": goal}
+            chat.take(json.dumps(note) + "\n")
+
+    def drawn(at: AppTest) -> list[str]:
+        at.run()
+        assert not at.exception, [str(e.value) for e in at.exception]
+        return [c.value for c in at.code]
+
+    try:
+        steps(1, 5)
+        all_along = AppTest.from_function(_steps_of_goal_one, default_timeout=60)
+        first = drawn(all_along)
+        assert first and "goal 1 step 4" in first[0], first
+        steps(2, jobs.EVENTS_KEPT)
+        assert drawn(all_along) == first
+        later = drawn(AppTest.from_function(_steps_of_goal_one, default_timeout=60))
+        assert later == first, f"the tab opened later draws {later} of goal 1"
+    finally:
+        table._jobs.clear()  # nothing for the fixture to shut down
+
+
 def test_a_paid_endpoint_starts_only_once_its_box_is_ticked_and_then_with_yes(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -228,6 +311,113 @@ def test_a_paid_endpoint_starts_only_once_its_box_is_ticked_and_then_with_yes(
     ]
 
 
+def test_no_screen_waits_on_a_command_on_the_thread_its_stop_is_pressed_on(
+    page: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Streamlit runs a tab's script, its fragments and its buttons' callbacks on one thread,
+    and acts on a press only between two of the script's own calls. The screens ran their
+    commands to the end on that thread: the endpoint list, pause and delete, a policy server's
+    check and its Stop it, a robot's add and remove, discovery, a memory's show, add and clear,
+    and a task file's validation, so the floating Stop pressed meanwhile waited for the command,
+    up to two minutes. AppTest cannot press while a command runs, so the test records the thread
+    each command, each `Job.stop` and each `Job.shutdown` ran on, against the threads the
+    screens were drawn on."""
+    import os
+    import threading
+
+    import streamlit as st
+
+    from roboglot.registry import ENV_DIR, Registry, RobotEntry
+    from tests.test_webui_jobs import _fake
+
+    drawn_on: list[threading.Thread] = []
+    real_sync = widgets.sync
+
+    def sync() -> None:
+        drawn_on.append(threading.current_thread())
+        real_sync()
+
+    ran: list[tuple[threading.Thread, list[str]]] = []
+
+    def run_command(argv: list[str], **_kw: Any) -> Any:
+        ran.append((threading.current_thread(), list(argv)))
+        listed = argv[:3] == ["policy", "endpoint", "list"]
+        row = json.dumps({"name": "arm-act", "state": "running"}) if listed else ""
+        return SimpleNamespace(returncode=0, stdout=row, stderr="")
+
+    stopped: list[threading.Thread] = []
+    shut: list[threading.Thread] = []
+    real_stop, real_shutdown = jobs.Job.stop, jobs.Job.shutdown
+
+    def stop(self: Any, **kw: Any) -> bool:
+        stopped.append(threading.current_thread())
+        return real_stop(self, **kw)
+
+    def shutdown(self: Any, **kw: Any) -> None:
+        shut.append(threading.current_thread())
+        real_shutdown(self, **kw)
+
+    upload = SimpleNamespace(name="mine.glot", getvalue=lambda: b"---\nname: mine\n---\nwave\n")
+    monkeypatch.setattr(widgets, "sync", sync)
+    monkeypatch.setattr(jobs, "run_command", run_command)
+    monkeypatch.setattr(jobs.Job, "stop", stop)
+    monkeypatch.setattr(jobs.Job, "shutdown", shutdown)
+    monkeypatch.setattr(st, "file_uploader", lambda *_a, **_kw: upload)
+    Registry(os.environ[ENV_DIR]).add_robot(RobotEntry(name="arm-01", spec="lerobot:mock"))
+    state.setup().set("robot", "microduck:mock")
+    table = jobs.Jobs(cwd=page, spawn=_fake(page, "listening"))
+    monkeypatch.setattr(jobs, "_TABLE", table)
+    for name, value in (("_task", "file"), ("_file_from", "upload")):
+        state.setup().set(name, value)
+    _screen("goal")  # its form, and the task file's check, only while no goal runs
+    goal = table.start("goal", ["run", "hello-world"], robot="microduck:mock")
+    server = table.start("policy", ["policy", "serve", "--port", "9875"], front=False)
+    try:
+        at = _screen("policies")
+        _until(at, lambda: any(b.label == "Pause it" for b in at.button))
+        for label in ("Pause it", "Yes, delete arm-act", "Check it", "Stop it"):
+            next(b for b in at.button if b.label == label).click().run()
+        at = _screen("robots")
+        next(b for b in at.button if b.label == "Yes, forget arm-01").click().run()
+        next(t for t in at.text_input if t.label == "Name").input("arm-02").run()
+        next(b for b in at.button if b.label == "Register it").click().run()
+        at = _screen("memory")
+        next(t for t in at.text_input if t.label == "A note to keep").input("by the door")
+        next(b for b in at.button if b.label == "Keep it").click().run()
+        next(b for b in at.button if b.label == "Yes, clear microduck:mock").click().run()
+        at.button(key="roboglot-stop-press").click().run()
+        assert server.wait(30), "Stop it never ended the policy server"
+        wanted = [
+            ["policy", "endpoint", "pause"],
+            ["policy", "endpoint", "delete"],
+            ["policy", "check", "--policy-url"],
+            ["robot", "remove", "arm-01"],
+            ["robot", "add", "arm-02"],
+            ["validate"],
+            ["memory", "show", "--robot"],
+            ["memory", "add", "by the door"],
+            ["memory", "clear", "--robot"],
+        ]
+
+        def missing() -> list[list[str]]:
+            return [w for w in wanted if not any(a[: len(w)] == w for _t, a in ran)]
+
+        deadline = time.monotonic() + 90  # a bound on a wait, never a figure the test checks
+        while missing() and time.monotonic() < deadline:
+            time.sleep(0.3)
+            at.run()
+        assert not missing(), f"never ran: {missing()}; ran: {[a[:4] for _t, a in ran]}"
+    finally:
+        for job in (goal, server):
+            job.end_input()
+            job.wait(30)
+    assert stopped and shut, "the Stop reached no run, or Stop it no server"
+    on_the_script_thread = [a[:4] for t, a in ran if any(t is d for d in drawn_on)]
+    assert not on_the_script_thread, f"commands a Stop would wait on: {on_the_script_thread}"
+    waited = [t.name for t in shut if any(t is d for d in drawn_on)]
+    assert not waited, f"a server's Stop it ended it on the thread a Stop needs: {waited}"
+
+
 def test_setup_says_before_a_check_that_connecting_the_arm_drops_its_torque() -> None:
     """The check is `roboglot robot list --probe` for one robot, and the arm's connect takes torque
     off every motor for a moment: an arm holding itself up can drop."""
@@ -237,6 +427,120 @@ def test_setup_says_before_a_check_that_connecting_the_arm_drops_its_torque() ->
     warned = [w.value for w in at.warning if "torque off every motor" in w.value]
     assert warned, [w.value for w in at.warning]
     assert any(b.label == "Check the connection" for b in at.button)
+
+
+def _silent(_argv: list[str], *, cwd: Path, env: dict[str, str], **_kw: Any) -> Any:
+    """A check that never answers: it says nothing and hears nothing, as a probe whose close
+    waits on a peer, or whose port open blocks, does."""
+    import subprocess
+    import sys
+
+    return subprocess.Popen(
+        [sys.executable, "-c", "import time\nwhile True:\n    time.sleep(1)"],
+        cwd=str(cwd),
+        env=env,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    )
+
+
+def test_a_check_from_the_robots_screen_is_drawn_there_and_ended_at_its_deadline(
+    page: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Check it on the Robots screen started a check and drew nothing more of it, and only
+    Setup's fragment, in the tab that started a check, ended one that took too long. A check
+    that never answered held its robot, so every Run on it was refused as busy until the page
+    restarted, with nothing on any screen to end it. The Robots screen draws its check now, and
+    the table ends it at its deadline on its own clock, which this test moves."""
+    import os
+
+    from roboglot.registry import ENV_DIR, Registry, RobotEntry
+    from roboglot.webui import catalog
+
+    monkeypatch.setattr(jobs, "PROBE_END_GRACE_S", 0.0)
+    now = [1000.0]
+    table = jobs.Jobs(cwd=page, spawn=_silent, clock=lambda: now[0])
+    monkeypatch.setattr(jobs, "_TABLE", table)
+    Registry(os.environ[ENV_DIR]).add_robot(
+        RobotEntry(name="arm-01", spec="lerobot:real", address="COM3")
+    )
+    at = _screen("robots")
+    next(b for b in at.button if b.label == "Check it").click().run()
+    (check,) = [j for j in table.all() if j.kind == "probe"]
+    shown = [c.value for c in at.caption]
+    assert "Checking: connecting, asking how it is, and closing" in shown, shown
+    now[0] += jobs.PROBE_WAIT_S
+    assert table.end_overdue() == [check] and not check.running
+    goal = table.start(
+        "goal", ["run"], robot="arm-01", holds=catalog.robot_identity("arm-01", None)
+    )
+    try:
+        at.run()
+        said = [e.value for e in at.error]
+        assert f"the check said nothing within {jobs.PROBE_WAIT_S:g} seconds" in said, said
+    finally:
+        goal.proc.kill()
+        goal.wait(30)
+
+
+def test_a_check_of_a_registered_robot_opens_what_a_run_would_and_is_held_by_it(
+    page: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A check of a registered robot sent its name alone, so the check opened the stored port
+    while its hold, and the run, took the address typed on Setup: the check answered for one
+    port and the run drove another. And the Robots screen's check took Setup's address for
+    whichever robot was picked there, so with a goal on the arm at its stored port and another
+    address typed on Setup, Check it was let through onto the port the goal drives, where a
+    LeRobot connect takes torque off every motor. The check is run here as the page's child runs
+    it (`probe.probe` on the request it was started with), opening nothing but a recorder."""
+    import os
+
+    from roboglot import registry
+    from roboglot.registry import ENV_DIR, Registry, RobotEntry
+    from roboglot.webui import catalog, probe
+    from tests.test_webui_jobs import _fake
+
+    stored, typed = "COM3", "COM5"
+    Registry(os.environ[ENV_DIR]).add_robot(
+        RobotEntry(name="arm-01", spec="lerobot:real", address=stored)
+    )
+    opened: list[str | None] = []
+
+    async def probe_entry(entry: Any, **_kw: Any) -> Any:
+        opened.append(entry.address)
+        return registry.ProbeResult(True, "ok", 0.0)
+
+    monkeypatch.setattr(registry, "probe_entry", probe_entry)
+    table = jobs.Jobs(cwd=page, spawn=_fake(page, "listening"))
+    monkeypatch.setattr(jobs, "_TABLE", table)
+    for name, value in (
+        ("_robot_from", "registered"),
+        ("_registered", "arm-01"),
+        ("address", typed),
+    ):
+        state.setup().set(name, value)
+    at = _screen("setup")
+    next(b for b in at.button if b.label == "Check the connection").click().run()
+    (check,) = [j for j in table.all() if j.kind == "probe"]
+    check.end_input()
+    assert check.wait(30)
+    probe.probe(json.loads(check.argv[-1]))
+    assert opened == [typed], f"the check opened {opened}, the run would open {typed}"
+    assert check.holds == catalog.robot_identity("arm-01", typed)
+    goal = table.start("goal", ["run"], robot="arm-01", holds=catalog.robot_identity("arm-01"))
+    try:
+        at = _screen("robots")
+        next(b for b in at.button if b.label == "Check it").click().run()
+        let_through = [(j.id, j.holds) for j in table.running() if j.kind == "probe"]
+        assert not let_through, f"a check onto the port {goal.id} drives: {let_through}"
+        assert [e.value for e in at.error if "busy with goal" in e.value], at.error
+    finally:
+        goal.end_input()
+        goal.wait(30)
+        for job in table.running():
+            job.end_input()
+            job.wait(30)
 
 
 def test_the_same_as_line_names_only_what_was_chosen_and_a_vla_only_when_chosen() -> None:
@@ -271,6 +575,51 @@ def test_quit_at_once_is_offered_for_a_stopped_run_while_a_chat_goes_on(
     for job in (run, chat):
         job.end_input()
         job.wait(30)
+
+
+def test_the_floating_stop_reaches_a_goal_while_a_chat_line_waits_on_a_child_not_yet_reading(
+    page: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The jobs file's test with the floating Stop's real callback, run on a thread of its own
+    as a tab's script thread runs it: a chat line longer than a pipe holds, sent to a chat
+    whose child is still starting, held the tab that sent it, and the Stop pressed then in any
+    tab braked that chat first and waited behind the line, so the goal on another robot was not
+    sent its Stop. The refuter's test, its look at the write widened to the job's own writer."""
+    import threading
+
+    from tests.support import until
+    from tests.test_webui_jobs import _starting, held_in_a_write, more_lines_than_a_pipe_holds
+    from tests.test_webui_jobs import _until as soon
+
+    table = jobs.Jobs(cwd=page, spawn=_starting(page))
+    monkeypatch.setattr(jobs, "_TABLE", table)
+    chat = table.start("chat", ["drive"], robot="arm")
+    goal = table.start("goal", ["run", "hello-world"], robot="duck")
+    sender = threading.Thread(target=more_lines_than_a_pipe_holds, args=(chat,), daemon=True)
+    stopper = threading.Thread(target=widgets._stop_everything, daemon=True)
+    try:
+        soon(lambda: goal.hello is not None)
+        sender.start()
+        soon(held_in_a_write)
+        stopper.start()
+        stopped = {"op": "stop", "now": False}
+        until(
+            lambda: stopped in [x["data"] for x in goal.since(0) if x.get("kind") == "got"],
+            within_s=30.0,
+            every_s=0.05,
+            what="the goal on the other robot to be sent its Stop",
+        )
+        assert goal.stop_sent
+        for thread in (sender, stopper):
+            thread.join(30)
+            assert not thread.is_alive(), "a tab's thread waits on the chat's child"
+    finally:
+        (page / "go").write_text("go", encoding="utf-8")
+        sender.join(30)
+        stopper.join(30)
+        for job in (chat, goal):
+            job.end_input()
+            job.wait(30)
 
 
 def test_a_chat_under_a_vla_pilot_is_drive_flying_it(
@@ -328,6 +677,39 @@ def test_a_chat_starts_takes_a_line_and_ends_in_order() -> None:
     assert job.snapshot()["end"]["reason"] == "the session ended"
 
 
+def test_a_goal_and_a_chat_whose_process_dies_are_drawn_as_ended_and_say_so(
+    page: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A run whose process dies with no `end` line, killed outright or crashed below Python:
+    the Goal screen drew its last status and its question with a Yes and a No that sent
+    nothing, the Chat screen said "working it out" under a line nobody would answer, and
+    neither said the robot may not have been stopped or folded. The stand-ins are killed here
+    as the system would kill them, each with a question waiting."""
+    from tests.test_webui_jobs import _fake
+    from tests.test_webui_jobs import _until as until
+
+    table = jobs.Jobs(cwd=page, spawn=_fake(page, "listening"))
+    monkeypatch.setattr(jobs, "_TABLE", table)
+    goal = table.start("goal", ["run", "hello-world"], robot="a")
+    chat = table.start("chat", ["drive"], robot="b")
+    until(lambda: bool(goal.snapshot()["asks"]) and bool(chat.snapshot()["asks"]))
+    goal.take(json.dumps({"ev": "status", "step": "step 4", "text": "move_joints(x=40)"}) + "\n")
+    assert chat.line("wave at the door")
+    for job in (goal, chat):
+        job.proc.kill()
+        assert job.wait(30)
+    for name, job in (("goal", goal), ("chat", chat)):
+        at = _screen(name)
+        texts = [t.value for t in at.text]
+        code = job.snapshot()["returncode"]
+        told = [t for t in texts if f"exit code {code}" in t and "stopped or folded" in t]
+        assert told, f"{name}: nothing says the run ended out of order: {texts}"
+        assert not [t for t in texts if "move_joints" in t], f"{name}: a live status: {texts}"
+        answers = [b.label for b in at.button if str(b.key or "").endswith(f"{job.id}-1")]
+        assert not answers, f"{name}: a question that can no longer be answered: {answers}"
+        assert "working it out" not in [c.value for c in at.caption], name
+
+
 def test_the_floating_stop_stops_a_run_waiting_on_a_question(page: Path) -> None:
     state.setup().set("_task", "file")
     state.setup().set("_file_from", "bundled")
@@ -346,6 +728,121 @@ def test_the_floating_stop_stops_a_run_waiting_on_a_question(page: Path) -> None
     assert job.stop_sent
     assert job.wait(60)
     assert job.snapshot()["end"]["outcome"] == "aborted"
+
+
+@pytest.mark.parametrize("kind", ["goal", "chat"])
+def test_a_screen_draws_a_dead_run_whose_helper_holds_its_output_as_ended(
+    page: Path, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    """The screens' half of the jobs file's helper test: a run's process is killed outright
+    while one it started holds its output, and its screen kept the last status and the question's
+    Yes and No and never said the run ended out of order. A screen looks on until what the run
+    said last has been read, or given up on as it is here (`settle`, with the table's own wait
+    put out of the way), so the last drawing is the true one. AppTest has no timers: what each
+    screen's live fragment asked for is recorded as it is made."""
+    import streamlit as st
+
+    from tests.test_webui_jobs import _until as soon
+    from tests.test_webui_jobs import with_a_helper
+
+    looks: dict[str, Any] = {}
+    real = st.fragment
+
+    def fragment(**kw: Any) -> Any:
+        def made(func: Any) -> Any:
+            looks[f"{func.__module__}.{func.__name__}"] = kw.get("run_every")
+            return real(**kw)(func)
+
+        return made
+
+    monkeypatch.setattr(st, "fragment", fragment)
+    monkeypatch.setattr(jobs, "READ_GRACE_S", 600.0)
+    table = jobs.Jobs(cwd=page, spawn=with_a_helper(page))
+    monkeypatch.setattr(jobs, "_TABLE", table)
+    run = table.start(kind, ["run"], robot="duck")
+    try:
+        soon(lambda: bool(run.snapshot()["asks"]))
+        run.proc.kill()
+        run.proc.wait(30)
+        _screen(kind)
+        live = f"roboglot.webui.screens.{kind}.live"
+        assert looks.get(live), f"the {kind} screen looks no more, and the end is still to be said"
+        run.settle()
+        at = _screen(kind)
+        texts = [t.value for t in at.text]
+        assert not [b.label for b in at.button if str(b.key or "").endswith(f"{run.id}-1")], texts
+        assert not [t for t in texts if "move_joints" in t], texts
+        assert [t for t in texts if "before the run ended in order" in t], texts
+    finally:
+        (page / "release").write_text("go", encoding="utf-8")
+        run.readers[0].join(60)
+
+
+def test_the_floating_stop_stays_on_a_screen_that_raises_while_a_run_goes_on(
+    page: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The page drew its floating Stop after the screen, and a screen that raises ends the
+    script there, so the Stop went from that tab while the run went on. Setup, the screen a
+    phone lands on, raises on a robots.json that does not parse. The page is drawn as it is
+    served, from app.py: first with a readable registry, where the Stop is drawn, then with the
+    file broken, where the screen's error must still be shown and the Stop beside it."""
+    import os
+
+    from roboglot.registry import ENV_DIR, ROBOTS_FILE
+    from tests.test_webui_jobs import _fake, _until
+
+    table = jobs.Jobs(cwd=page, spawn=_fake(page, "listening"))
+    monkeypatch.setattr(jobs, "_TABLE", table)
+    job = table.start("goal", ["run", "hello-world"], robot="microduck:mock")
+    try:
+        _until(lambda: job.hello is not None)
+        at = AppTest.from_file(APP, default_timeout=120)
+        at.run()
+        assert not at.exception, [str(e.value) for e in at.exception]
+        assert any(b.key == "roboglot-stop-press" for b in at.button), "no Stop at all"
+        (Path(os.environ[ENV_DIR]) / ROBOTS_FILE).write_text("{", encoding="utf-8")
+        at = AppTest.from_file(APP, default_timeout=120)
+        at.run()
+        raised = [str(e.value) for e in at.exception]
+        assert any("not valid JSON" in said for said in raised), raised
+        assert job.running, "the run was meant to be going"
+        stop = [b.label for b in at.button if b.key == "roboglot-stop-press"]
+        assert stop == ["Stop"], f"no Stop beside the screen's error: {raised}"
+    finally:
+        job.end_input()
+        job.wait(30)
+
+
+@pytest.mark.parametrize("kind", ["goal", "chat"])
+def test_a_tab_that_started_no_run_shows_every_runs_question(
+    page: Path, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    """A tab that did not start a run, a refresh, a phone whose session lapsed or a second
+    device, drew the newest goal and the newest chat alone. With two going on two robots, the
+    older one's question was on no screen, and was taken back unanswered after five minutes,
+    where the guide says the page finds a run again with its questions. Each one going is drawn
+    with its status and its question now, and the older one's Yes reaches it."""
+    from tests.test_webui_jobs import _fake
+    from tests.test_webui_jobs import _until as until
+
+    table = jobs.Jobs(cwd=page, spawn=_fake(page, "listening"))
+    monkeypatch.setattr(jobs, "_TABLE", table)
+    args = ["run"] if kind == "goal" else ["drive"]
+    older = table.start(kind, args, robot="duck-a")
+    newer = table.start(kind, args, robot="duck-b")
+    try:
+        until(lambda: bool(older.snapshot()["asks"]) and bool(newer.snapshot()["asks"]))
+        at = _screen(kind)
+        for job in (older, newer):
+            asked = [b.label for b in at.button if b.key in (f"yes-{job.id}-1", f"no-{job.id}-1")]
+            assert asked == ["Yes", "No"], f"{job.id}'s question is on no screen: {asked}"
+        at.button(key=f"yes-{older.id}-1").click().run()
+        answered = {"op": "answer", "id": 1, "yes": True}
+        until(lambda: answered in [x["data"] for x in older.since(0) if x.get("kind") == "got"])
+    finally:
+        for job in (older, newer):
+            job.end_input()
+            job.wait(30)
 
 
 def _one_question(question: str, detail: str) -> None:

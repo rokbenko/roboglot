@@ -10,6 +10,10 @@ it.
 from __future__ import annotations
 
 import json
+import threading
+import time
+from collections.abc import Callable
+from typing import Any
 
 import streamlit as st
 
@@ -18,6 +22,10 @@ from roboglot.webui import catalog, jobs, launch, widgets
 from roboglot.webui.options import DECISION_OPTIONS, LLM_OPTIONS
 
 DEFAULT_PORT = 9875
+
+LISTED_FOR_S = 30.0
+"""How long one answer of `policy endpoint list` is drawn before it is asked again: it may ask
+Hugging Face, so it is asked at most every half minute, never again on every redraw."""
 
 
 def screen() -> None:
@@ -65,12 +73,16 @@ def _local() -> None:
                 for name in (*LLM_OPTIONS, *DECISION_OPTIONS):  # as Setup's own VLA choice does
                     widgets.forget(name)
                 st.success("Setup now flies the arm with this policy.")
-            if check.button("Check it", key=f"check-{job.id}", width="stretch"):
-                done = jobs.run_command(["policy", "check", "--policy-url", url], timeout_s=60)
-                st.code((done.stdout + done.stderr).strip(), language=None)
+            # a check and a Stop it both run off the script thread: the Stop over the screen
+            # must never wait on either
+            ask = ["policy", "check", "--policy-url", url]
+            asked = check.button("Check it", key=f"check-{job.id}", width="stretch")
+            start = ask if asked else None
             if stop.button("Stop it", key=f"stop-{job.id}", width="stretch"):
-                job.shutdown(stop_grace_s=0, end_grace_s=5)
-                st.rerun()
+                job.shutdown_soon(stop_grace_s=0, end_grace_s=5)
+            if job.stopping:
+                widgets.until(_ended(job), "Stopping it")
+            widgets.pressed(f"policy-check-{job.id}", start, "Asking it", _code, timeout_s=60)
             st.code("\n".join(list(job.stderr)[-20:]), language=None)
     with st.form("policy-serve"):
         policy = st.text_input(
@@ -81,53 +93,68 @@ def _local() -> None:
         )
         port = st.number_input("Port", value=DEFAULT_PORT, step=1)
         if st.form_submit_button("Start it") and policy.strip():
-            table.start(
-                "policy",
-                ["policy", "serve", "--policy", policy.strip(), "--port", str(int(port))],
-                front=False,
-            )
-            st.rerun()
+            try:
+                table.start(
+                    "policy",
+                    ["policy", "serve", "--policy", policy.strip(), "--port", str(int(port))],
+                    front=False,
+                )
+            except RuntimeError as e:  # one that could not start is said, as on the other screens
+                st.error(str(e))
+            else:
+                st.rerun()
 
 
-@st.cache_data(ttl=30, show_spinner=False)
-def _listed(folder: str) -> tuple[str, str]:
-    """`policy endpoint list --json`, asked at most every half minute, since it may ask Hugging
-    Face, and never again on every redraw of the screen. `folder` is only what it is kept by."""
-    done = jobs.run_command(["policy", "endpoint", "list", "--json"], timeout_s=60)
-    return done.stdout, done.stderr
+def _code(command: Any) -> None:
+    st.code(command.said, language=None)
+
+
+def _ended(job: jobs.Job) -> Callable[[], bool]:
+    """Whether `job` has ended, asked again by the fragment that waits on it."""
+    return lambda: not job.running
+
+
+_LISTED: dict[str, tuple[jobs.Command | None, jobs.Command | None]] = {}
+"""By working folder, for every tab: the newest asking of the endpoints, and the newest ended."""
+_LISTED_LOCK = threading.Lock()
+
+
+def _listed(folder: str) -> tuple[jobs.Command, jobs.Command | None]:
+    """`policy endpoint list --json`, run off the script thread and asked again once its answer
+    is `LISTED_FOR_S` old: the newest asking, and the newest that has ended, which is drawn
+    while a newer one is on its way. `folder` is only what it is kept by."""
+    with _LISTED_LOCK:
+        current, last = _LISTED.get(folder, (None, None))
+        if current is not None and current.done.is_set():
+            last = current
+        if current is None or (
+            current is last and time.monotonic() - (current.ended_at or 0.0) >= LISTED_FOR_S
+        ):
+            current = jobs.Command(["policy", "endpoint", "list", "--json"], timeout_s=60)
+        _LISTED[folder] = (current, last)
+        return current, last
+
+
+def _forget_listed() -> None:
+    """The endpoints are asked again the next time the screen is drawn: one was paused, deleted
+    or started. The last answer is still drawn while the new one is on its way."""
+    with _LISTED_LOCK:
+        for folder, (_current, last) in list(_LISTED.items()):
+            _LISTED[folder] = (None, last)
+
+
+_THEN_LISTED: dict[str, Any] = {"timeout_s": 120.0, "then": _forget_listed}
+"""A pause or a delete, as either was run before: two minutes at most, then the list asked again."""
 
 
 def _endpoints() -> None:
     st.subheader("Hugging Face endpoints")
-    stdout, stderr = _listed(str(launch.CONFIG.folder) if launch.CONFIG else "")
-    rows = []
-    for line in stdout.splitlines():
-        try:
-            row = json.loads(line)
-        except ValueError:
-            continue
-        if isinstance(row, dict):  # one object per endpoint, and nothing when there is none
-            rows.append(row)
-    if rows:
-        st.dataframe(rows, hide_index=True, width="stretch")
-        names = [str(r.get("name")) for r in rows]
-        name = st.selectbox("An endpoint", names)
-        pause, delete = st.columns(2)
-        if pause.button("Pause it", width="stretch"):
-            done = jobs.run_command(["policy", "endpoint", "pause", name], timeout_s=120)
-            _listed.clear()
-            st.code((done.stdout + done.stderr).strip(), language=None)
-        with delete.popover("Delete it", width="stretch"):
-            st.write(f"Delete {name} on Hugging Face?")
-            if st.button(f"Yes, delete {name}", type="primary"):
-                done = jobs.run_command(
-                    ["policy", "endpoint", "delete", name, "--yes"], timeout_s=120
-                )
-                _listed.clear()
-                st.code((done.stdout + done.stderr).strip(), language=None)
-    else:
-        # what Hugging Face said of the endpoints: a server's words, plain text, never Markdown
-        st.text(printable_lines((stdout + stderr).strip()) or "No endpoint is recorded here.")
+    current, last = _listed(str(launch.CONFIG.folder) if launch.CONFIG else "")
+    # the newest answer, the one before it while a newer is on its way, and before the first
+    # nothing but the word that it is being asked
+    listed = last if widgets.until(current.done.is_set, "Asking for the endpoints") else current
+    if listed is not None:
+        _rows(listed)
     with st.expander("Start one (paid)"):
         name = st.text_input("Name", key="ep:name")
         policy = st.text_input("Policy, REPO@REVISION", key="ep:policy")
@@ -147,8 +174,36 @@ def _endpoints() -> None:
                 jobs.table().start("command", [*args, "--yes"], front=False)
             except RuntimeError as e:
                 st.error(str(e))
-            _listed.clear()
+            _forget_listed()
     _started()
+
+
+def _rows(listed: jobs.Command) -> None:
+    """The endpoints `listed` named, each to pause or delete, or what was said in their place."""
+    rows = []
+    for line in listed.stdout.splitlines():
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(row, dict):  # one object per endpoint, and nothing when there is none
+            rows.append(row)
+    if not rows:
+        # what Hugging Face said of the endpoints: a server's words, plain text, never Markdown
+        st.text(printable_lines(listed.said) or "No endpoint is recorded here.")
+        return
+    st.dataframe(rows, hide_index=True, width="stretch")
+    names = [str(r.get("name")) for r in rows]
+    name = st.selectbox("An endpoint", names)
+    pause, delete = st.columns(2)
+    held = ["policy", "endpoint", "pause", name]
+    start = held if pause.button("Pause it", width="stretch") else None
+    with delete.popover("Delete it", width="stretch"):
+        st.write(f"Delete {name} on Hugging Face?")
+        gone = ["policy", "endpoint", "delete", name, "--yes"]
+        sure = gone if st.button(f"Yes, delete {name}", type="primary") else None
+        widgets.pressed("policies:delete", sure, "Deleting it", _code, **_THEN_LISTED)
+    widgets.pressed("policies:pause", start, "Pausing it", _code, **_THEN_LISTED)
 
 
 def _started() -> None:

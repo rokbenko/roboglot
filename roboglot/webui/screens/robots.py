@@ -13,9 +13,12 @@ from typing import Any
 import streamlit as st
 
 from roboglot.ui import printable_lines
-from roboglot.webui import catalog, jobs, widgets
-from roboglot.webui.screens.setup import _probe
+from roboglot.webui import catalog, widgets
+from roboglot.webui.screens.setup import _probe, _probe_answer
 from roboglot.webui.state import setup
+
+CHECK_KEY = "robots_probe_job"
+"""Where a tab keeps the check this screen started, apart from Setup's: each draws its own."""
 
 
 def screen() -> None:
@@ -48,7 +51,7 @@ def _registered() -> None:
     if check.button(
         "Check it", help="Connects, asks how it is, and closes. Moves nothing.", width="stretch"
     ):
-        _probe({"registered": name}, name)
+        _probe({"registered": name}, name, key=CHECK_KEY)
     if use.button("Use it on Setup", width="stretch"):
         widgets.write("_robot_from", "registered")
         widgets.write("_registered", name)
@@ -56,11 +59,11 @@ def _registered() -> None:
         st.success(f"Goal and Chat now run {name}.")
     with remove.popover("Remove it", width="stretch"):
         st.write(f"Forget {name}? Its memory stays.")
-        if st.button(f"Yes, forget {name}", type="primary"):
-            done = jobs.run_command(["robot", "remove", name, "--yes"])
-            (st.success if done.returncode == 0 else st.error)(
-                (done.stdout + done.stderr).strip() or "done"
-            )
+        forget = ["robot", "remove", name, "--yes"]
+        start = forget if st.button(f"Yes, forget {name}", type="primary") else None
+        # every command here runs off the script thread, so the Stop over the screen never waits
+        widgets.pressed("robots:remove", start, "Forgetting it", widgets.told("done"))
+    _probe_answer(key=CHECK_KEY)
 
 
 def _add() -> None:
@@ -83,6 +86,8 @@ def _add() -> None:
         token_env = getattr(block, "token_env", None)
         if token_env:
             widgets.key_field(token_env, f"Token ({token_env})")
+        start: list[str] | None = None
+        env: dict[str, Any] = {}
         if st.button("Register it", type="primary", disabled=not name.strip()):
             args = ["robot", "add", name.strip(), f"{adapter}:{backend}"]
             if robot_type:
@@ -94,15 +99,29 @@ def _add() -> None:
                     args += ["--camera-url", url]
             if note.strip():
                 args += ["--note", note.strip()]
-            env: dict[str, Any] = {}
             if token_env and setup().keys.get(token_env):
                 # the token travels in the environment, named on the line, never written on it
                 args += ["--token-env", token_env]
                 env = {token_env: setup().keys[token_env]}
-            done = jobs.run_command(args, env=env)
-            (st.success if done.returncode == 0 else st.error)(
-                (done.stdout + done.stderr).strip() or "done"
-            )
+            start = args
+        widgets.pressed("robots:add", start, "Registering it", widgets.told("done"), env=env)
+
+
+def _found(done: Any) -> None:
+    """What `discover --json` found: a table, or what the network said."""
+    found = []
+    for line in done.stdout.splitlines():
+        try:
+            found.append(json.loads(line))
+        except ValueError:
+            continue
+    if found:
+        st.dataframe(found, hide_index=True, width="stretch")
+    elif done.result is None:
+        st.error(done.said)
+    else:
+        # what the network said: a stranger's words, plain text, never Markdown
+        st.text(printable_lines((done.result.stderr or "").strip()) or "Nothing answered.")
 
 
 def _network() -> None:
@@ -113,16 +132,6 @@ def _network() -> None:
             )
             return
         st.caption("Robots something on this network announces with `roboglot announce`.")
-        if st.button("Look"):
-            done = jobs.run_command(["discover", "--json", "--timeout", "3"], timeout_s=30)
-            found = []
-            for line in done.stdout.splitlines():
-                try:
-                    found.append(json.loads(line))
-                except ValueError:
-                    continue
-            if found:
-                st.dataframe(found, hide_index=True, width="stretch")
-            else:
-                # what the network said: a stranger's words, plain text, never Markdown
-                st.text(printable_lines((done.stderr or "").strip()) or "Nothing answered.")
+        look = ["discover", "--json", "--timeout", "3"]
+        start = look if st.button("Look") else None
+        widgets.pressed("robots:look", start, "Looking", _found, timeout_s=30)

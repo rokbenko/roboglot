@@ -65,8 +65,9 @@ def robot_identity(
     robot: str | None, address: str | None = None, registry_dir: str | None = None
 ) -> str | None:
     """The body a run would drive, as one key: a registered name and its spec at the same address
-    are one robot, so the page holds them as one job. The spec alone where there is no address,
-    as for a mock."""
+    are one robot, so the page holds them as one job. The address is the one the run connects
+    to, the backend's own default where none is given or stored, read as its adapter reads it
+    (`_place`). The spec alone where there is no address at all, as for a mock."""
     if not robot:
         return None
     spec, where = robot.strip(), (address or "").strip()
@@ -76,7 +77,78 @@ def robot_identity(
         entry = Registry(registry_dir).robots().get(spec)
         if entry is not None:
             spec, where = entry.spec, where or (entry.address or "")
-    return f"{spec.lower()}@{where.lower()}" if where else spec.lower()
+    spec = spec.lower()
+    adapter, _, backend = spec.partition(":")
+    if is_mock(backend):  # a body of the run's own, whatever the address asks of it
+        return f"{spec}@{where.lower()}" if where else spec
+    block = connect(adapter, backend)
+    default = str(getattr(block, "default", None) or UNSAID_DEFAULTS.get(spec, ""))
+    where = where or default
+    example = str(getattr(block, "example", None) or "")
+    return f"{spec}@{_place(where, default, example)}" if where else spec
+
+
+UNSAID_DEFAULTS = {"rosarm:ws": "ws://localhost:9090"}
+"""The default of a backend whose catalogue row says nothing of connecting it, as its transport
+has it. A test reads each back from its adapter."""
+
+NAMES_A_BODY = {"cmd_vel": "/cmd_vel", "action": ""}
+"""What in an address's query tells one body from another behind one rosbridge server, and what
+it is where not given: the topic a base is driven by, and the action an arm is. The rest of a
+query is options of the one body: which version of it, a side port, a topic that is read."""
+
+
+def _place(address: str, default: str, example: str) -> str:
+    """Where a run connects for `address`, written one way, as the backend's adapter reads it: a
+    host alone takes the default's scheme and port, an address with no port the default's, and
+    of a query only `NAMES_A_BODY` counts. `localhost` and every loopback address are one host,
+    and a user name, a password and a trailing slash are nothing. `default` and `example` are the
+    catalogue's, so no adapter is imported to ask it: a test holds this to each one's reader. A
+    backend whose addresses have no scheme takes a serial port (`_serial_port`)."""
+    import os
+    from urllib.parse import parse_qs, urlsplit
+
+    scheme, shaped, _ = (default or example).partition("://")
+    if "://" not in address:
+        if not shaped:
+            return _serial_port(address)
+        address = f"{'unix' if address.startswith('/') else scheme}://{address}"
+    try:
+        parts = urlsplit(address)
+        port = parts.port or urlsplit(default).port
+    except ValueError:  # a bracket left open, a port that is no number: the run refuses it itself
+        return address.lower()
+    host = (parts.hostname or "").rstrip(".")
+    if not host:  # a socket's path, which may be a link to it
+        return f"{parts.scheme}:{os.path.realpath(parts.path)}" if parts.path else address.lower()
+    query = {name: values[-1] for name, values in parse_qs(parts.query).items()}
+    named = [f"{n}={query[n]}" for n, usual in NAMES_A_BODY.items() if query.get(n, usual) != usual]
+    where = "127.0.0.1" if _loopback(host) else host
+    return " ".join([f"{where}:{port}" if port else where, *named])
+
+
+def _serial_port(name: str) -> str:
+    """A serial port, one way: `\\\\.\\COM5` is `COM5`, macOS names one port `cu.` and `tty.`, and
+    a `/dev/serial/by-id` link is the device it leads to."""
+    import os
+
+    if name.startswith(("\\\\.\\", "\\\\?\\")):
+        name = name[4:]
+    elif name.startswith("/") or os.path.isabs(name):
+        name = os.path.realpath(name.replace("/dev/cu.", "/dev/tty.", 1))
+    return name.lower()
+
+
+def _loopback(host: str) -> bool:
+    """Whether `host` is this computer on its loopback: `localhost`, or a loopback address."""
+    import ipaddress
+
+    if host == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:  # a name rather than an address, and only `localhost` is known to be here
+        return False
 
 
 def registered(registry_dir: str | None = None) -> list[dict[str, Any]]:
