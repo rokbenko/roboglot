@@ -9,20 +9,26 @@ Source of truth: https://github.com/huggingface/lerobot at the commit its v0.7.0
 410c095eacc0011d998a73383eb94abed2715af0, read on 2026-11-08. 0.7.0 is the first release with
 LeRobot's #4672, which replaced the servo SDK the arm's bus spoke through, feetech-servo-sdk, with
 rustypot, under one `SerialMotorsBus` for every Feetech and Dynamixel servo. So the rows about the
-bus below its Python are rustypot's, at the commit its v1.13.1 tag names, the only release so far
-in the `>=1.13.1,<2.0.0` LeRobot 0.7.0 allows, and what two rows say of the port's exclusive open
-and of the words for a reply that never came is serialport-rs's, at the v4.9.0 rustypot's
-Cargo.lock pins. These rows were first read on 2026-09-02 and 2026-09-13 at
-fbb811fca92504439792b97d216f0d00c2268382 (main, 2026-09-01, which called itself 0.6.2), and every
-one was read again at the tag: each row about something 0.7.0 removed says what replaced it.
+bus below its Python are rustypot's, at the commit its v1.16.0 tag names, read on 2026-12-03, the
+newest release in the `>=1.13.1,<2.0.0` LeRobot 0.7.0 allows. roboglot-lerobot installs no rustypot
+from 1.14 on, so the one under an arm is 1.13.1 (`RUSTYPOT_LOCK_PIN`), where these rows were first
+read. What 1.14 to 1.16 add, a reset of a servo's turn count and of its parameters, reads of several
+registers at once and two more servos, is added beside the code these rows cite and changes none of
+it: every line cited reads the same in both, most at other line numbers. What two rows say of the
+port's exclusive open and of the words for a reply that never came is serialport-rs's, at the
+v4.9.0 both rustypots' Cargo.lock pins. LeRobot's rows were first read on 2026-09-02 and
+2026-09-13 at fbb811fca92504439792b97d216f0d00c2268382 (main, 2026-09-01, which called itself
+0.6.2), and every one was read again at the tag: each row about something 0.7.0 removed says what
+replaced it.
 LeRobot is never imported outside the `real` backend.
 
 First run against an arm on 2026-09-15, on lerobot 0.6.1 (Windows 11, Python 3.12.12):
 connect, `get_observation`, `send_action`, the two register reads and `disconnect` behaved
-as the rows read at the old pin said. No arm has run on 0.7.0, whose bus is new from the port it
-opens to the words a failure raises, so what only an arm can settle is in CHANGELOG.md's Known
-limitations and PLAN.md. The rows carry the status they were read with, because one afternoon on
-one arm confirmed what was exercised and says nothing about the rest.
+as the rows read at the old pin said. An arm has run on 0.7.0 since 2026-11-10 (`ARM_BENCH` in
+`roboglot/adapters/catalogue.py` has the days), whose bus is new from the port it opens to the
+words a failure raises, and what only an arm can still settle is in PLAN.md. The rows carry the
+status they were read with, because a day on an arm confirms what was exercised and says nothing
+about the rest.
 
 A policy's names are not here. They live in `policy/upstream_api.py`, read at the same tag,
 because a checkpoint is loaded in the policy server and never beside the arm's bus.
@@ -41,16 +47,22 @@ READ_ON = "2026-11-08"
 PYPI_VERSION_READ = "0.7.0"
 
 RUSTYPOT_REPO = "https://github.com/pollen-robotics/rustypot"
-RUSTYPOT_PIN = "7aa85e13143594ea4fd4ed9f29e3e29d39b5de85"  # the v1.13.1 tag
-RUSTYPOT_VERSION = "1.13.1"
-"""The one rustypot LeRobot 0.7.0's `rustypot>=1.13.1,<2.0.0` allowed on the day (FEETECH_EXTRA)."""
-RELEASES = {"pollen-robotics/rustypot": "v1.13.1"}
+RUSTYPOT_PIN = "662968dbb920857047275619cd8c916724c28982"  # the v1.16.0 tag
+RUSTYPOT_VERSION = "1.16.0"
+"""The newest rustypot LeRobot 0.7.0's `rustypot>=1.13.1,<2.0.0` allowed on 2026-12-03, when its
+rows were read there (FEETECH_EXTRA). Roboglot installs an earlier one (`RUSTYPOT_LOCK_VERSION`)."""
+RUSTYPOT_LOCK_PIN = "7aa85e13143594ea4fd4ed9f29e3e29d39b5de85"  # the v1.13.1 tag
+RUSTYPOT_LOCK_VERSION = "1.13.1"
+"""The rustypot `uv.lock` holds and roboglot-lerobot installs, which is below 1.14, at the commit
+its tag names. Every line the rows cite was read there beside 1.16.0's, so a lock that moves
+rustypot is a re-read."""
+RELEASES = {"pollen-robotics/rustypot": "v1.16.0"}
 """The other repositories these rows cite as a source, each with the release it was read at, so
 the nightly compares each with its own newest release and not with its default branch."""
 SERIALPORT_REPO = "https://github.com/serialport/serialport-rs"
 SERIALPORT_PIN = "2a62b225b2dd043fa982f91d0fb54c7e26fb221e"  # the v4.9.0 tag
-"""serialport-rs at the version rustypot 1.13.1's Cargo.lock pins, which opens the port. Cited in
-notes only."""
+"""serialport-rs at the version the Cargo.lock of rustypot 1.13.1 and of 1.16.0 pins, which opens
+the port. Cited in notes only."""
 
 
 def src(path: str, line: int | None = None) -> str:
@@ -317,7 +329,7 @@ KOCH_REGISTERS = UpstreamRef(
     "VERIFIED",
     rp("src/servo/dynamixel/xl430.rs", 51),
     "the two names Roboglot reads off a bus, in rustypot's XL430 table, with Present_Temperature "
-    "at line 80, and at the same addresses in its XL330 table (xl330.rs lines 52 and 81): "
+    "at line 80, and at the same addresses in its XL330 table (xl330.rs lines 55 and 84): "
     "LeRobot's own Dynamixel tables went with #4672. How a Dynamixel bus fails has been read at "
     "the pin (DYNAMIXEL_BUS_WORDS and the rows beside it, including protocol 2's status and what "
     "rustypot makes of it), which wiring a Koch would have to act on",
@@ -548,7 +560,7 @@ BUS_ENABLE_TORQUE = UpstreamRef(
     src(_BUS, 670),
     "called by `take_hold()`, to pick up an arm a person has just placed, with num_retry=5 "
     "as for the release. On an sts3215 it writes Torque_Enable 1 and then Lock 1 to each "
-    "motor in turn (rustypot bus.rs lines 240 to 247): two writes a motor, not one, every motor "
+    "motor in turn (rustypot bus.rs lines 373 to 380): two writes a motor, not one, every motor "
     "tried (TORQUE_TRIED_ON_EVERY_MOTOR), and connect() makes this same call with no retry at "
     "all (CONFIGURE_TORQUE_WRITES_ONCE)",
 )
@@ -568,11 +580,12 @@ TORQUE_TRIED_ON_EVERY_MOTOR = UpstreamRef(
 RUSTYPOT_SET_TORQUE = UpstreamRef(
     "rustypot's Bus.set_torque tries every motor and hands back each that still failed",
     "VERIFIED",
-    rp(_RP_BUS, 237),
-    "a loop over every id (to line 253): each id's Torque_Enable, and then its Lock where the "
-    "servo's EEPROM has one, as an sts3215's does, written in one try and retried together "
-    "(`retrying`, lines 238 to 249), a failure kept by id in a sorted map and the next id tried "
-    "(lines 250 to 252), and the map handed back (line 254). A try ends at its first write that "
+    rp(_RP_BUS, 375),
+    "a loop over every id (lines 370 to 386): each id's Torque_Enable (the line cited), and then "
+    "its Lock where the servo's EEPROM has one, as an sts3215's does, written in one try and "
+    "retried together (`retrying`, lines 371 to 382), a failure kept by id in a sorted map and the "
+    "next id tried (lines 383 to 385), and the map handed back (line 387), which is the same body "
+    "in the 1.13.1 installed (its lines 229 to 255). A try ends at its first write that "
     "gets no reply, so a motor that does not answer never gets its Lock. This is the half of "
     "TORQUE_TRIED_ON_EVERY_MOTOR below LeRobot's Python, its source here so the nightly compares "
     "it with rustypot's newest release, since LeRobot 0.7.0 allows any rustypot below 2: a "
@@ -612,7 +625,7 @@ NO_BUSY_FLAG = UpstreamRef(
     "flag that a serial error in the middle of a packet could leave raised. rustypot flushes "
     "whatever is waiting on the line before every instruction instead, up to three times 5 ms "
     "apart, and fails with `Timeout error` when bytes keep coming "
-    f"({rp(_RP_PROTOCOL, 757)}, to line 806). Roboglot's close used to lower that flag after its "
+    f"({rp(_RP_PROTOCOL, 828)}, to line 877). Roboglot's close used to lower that flag after its "
     "own; it has nothing to lower now",
 )
 BUS_MOTORS = UpstreamRef(
@@ -692,13 +705,13 @@ BUS_SYNC_READ_ERROR = UpstreamRef(
     "sync_write() says \"Failed to sync write '<register>' to motor IDs [<N>, ...] after <k> "
     'tries. <error>" (lines 1292 to 1295) only when the packet could not be sent, because it '
     "waits for no reply (rustypot's sync_write sends and returns, "
-    f"{rp(_RP_PROTOCOL, 746)}, to line 755). The words after the list are rustypot's: a sync "
-    "read that failed at one motor's reply says `motor <M>: ` and why (lines 997 to 1001 there), "
+    f"{rp(_RP_PROTOCOL, 817)}, to line 826). The words after the list are rustypot's: a sync "
+    "read that failed at one motor's reply says `motor <M>: ` and why (lines 1072 to 1076 there), "
     "M being the first motor whose own status packet did not come back whole, with every motor "
-    "after it not known to be fine (lines 973 to 978). `Operation timed out` is serialport-rs's "
+    "after it not known to be fine (lines 1048 to 1053). `Operation timed out` is serialport-rs's "
     f"for a reply that never came ({serialport('src/windows/com.rs', 229)} and "
     f"{serialport('src/posix/poll.rs', 37)}), and `Timeout error` is rustypot's for a packet "
-    "that could not go out or stale input it could not flush (lines 757 to 806). Roboglot "
+    "that could not go out or stale input it could not flush (lines 828 to 877). Roboglot "
     "names motor M as the first that did not answer, through BUS_MOTORS, and names no joint for "
     "a sync write",
 )
@@ -868,10 +881,10 @@ STS3215_RESOLUTION = UpstreamRef(
 STS3215_REGISTERS = UpstreamRef(
     "Torque_Enable (40, 1) and Present_Temperature (63, 1)",
     "VERIFIED",
-    rp(_RP_STS3215, 68),
+    rp(_RP_STS3215, 72),
     "address and size in rustypot's STS3215 table, which LeRobot reads every register name "
-    "through, temperature at line 81. Present_Load (line 79), Present_Voltage (80), Status (82), "
-    "Present_Current (84) and Max_Temperature_Limit (43) are in the same table and Roboglot reads "
+    "through, temperature at line 85. Present_Load (line 83), Present_Voltage (84), Status (87), "
+    "Present_Current (89) and Max_Temperature_Limit (47) are in the same table and Roboglot reads "
     "none of them yet. Nothing upstream reads these two either: the arm's own protection can "
     "drop torque and get_observation() will not mention it",
 )
@@ -880,22 +893,22 @@ STATUS_ALARMS_ONLY = UpstreamRef(
     "VERIFIED",
     rp(_RP_STS3215, 19),
     "the STS3215's definition says `status_alarms_only: true`, so `refuses()` is False for "
-    f"every status it can send ({rp(_RP_DEFINITION, 320)}, to line 322), and the RuntimeError "
+    f"every status it can send ({rp(_RP_DEFINITION, 383)}, to line 385), and the RuntimeError "
     "LeRobot raises for a motor that refused an instruction never comes from an sts3215 "
     "(motors_bus.py lines 1139, 1187 and 1240). An overloaded or overheated servo answers reads "
     "and writes as any other, its status byte thrown away (line 1246), and the handshake finds it "
     "(HANDSHAKE_NAMES_THE_ID). On the old pin a single read, write or ping raised on any error "
     "bit, so the handshake listed such a servo as missing. So LeRobot 0.7.0 surfaces no overload "
     "and no overheat at all, and Roboglot's own read of Present_Temperature, refused at 60 "
-    "(TEMPERATURE_C), is the only heat guard it has. The Status register (line 82) holds the "
+    "(TEMPERATURE_C), is the only heat guard it has. The Status register (line 87) holds the "
     "alarms, and Roboglot does not read it. What a servo's own protection then does to its torque "
     "is its firmware's, and nothing here has read or measured it",
 )
 PORT_OPENED_EXCLUSIVELY = UpstreamRef(
     "rustypot opens the port exclusively, on every platform",
     "VERIFIED",
-    rp(_RP_BUS, 367),
-    "rustypot's Bus opens the port through serialport-rs's builder (to line 370), whose open is "
+    rp(_RP_BUS, 535),
+    "rustypot's Bus opens the port through serialport-rs's builder (to line 538), whose open is "
     f"exclusive: no sharing on Windows ({serialport('src/windows/com.rs', 62)}), and TIOCEXCL "
     f"and an exclusive team on Linux and macOS ({serialport('src/posix/tty.rs', 134)}, to line "
     f"136), the default there ({serialport('src/lib.rs', 913)}), a team that fails rather than "
@@ -942,7 +955,7 @@ DYNAMIXEL_BUS_WORDS = UpstreamRef(
     "SO arm's (BUS_WRITE_ERROR_NAMES_THE_ID, TORQUE_TRIED_ON_EVERY_MOTOR, BUS_SYNC_READ_ERROR and "
     "HANDSHAKE_NAMES_THE_ID), and rustypot words a failure the same way on both protocols: a "
     "Dynamixel speaks protocol 2 (xl430.rs line 8), whose Protocol impl is the shared one "
-    "(dynamixel_protocol/v2.rs line 14, with sync_read_with_error at mod.rs lines 729 to 745), and "
+    "(dynamixel_protocol/v2.rs line 14, with sync_read_with_error at mod.rs lines 800 to 816), and "
     "Bus::new leaves fast sync read off (bus.rs line 45, mod.rs line 78), so `motor <M>: <error>` "
     "is still one motor's own status packet that did not come back whole. KochFollower.connect() "
     "has the SO's shape, the same frames real.py places a failure by (koch_follower.py line 96, "
@@ -958,7 +971,7 @@ DYNAMIXEL_HANDSHAKE_PINGS_ONLY = UpstreamRef(
     "_assert_same_firmware() reads Firmware_Major_Version and Firmware_Minor_Version (lines 377 "
     "and 378) through _sync_read_where, which reads a register only from the motors that have it "
     "(lines 769 to 772), and an XL430 or XL330 has neither (its firmware register is "
-    "`firmware_version`, xl430.rs line 31, xl330.rs line 28), so no sync read goes out at all. A "
+    "`firmware_version`, xl430.rs line 31, xl330.rs line 31), so no sync read goes out at all. A "
     "Koch's handshake is the six reads of Model_Number in _assert_motors_exist (BUS_HANDSHAKE), "
     "and writes nothing, as an SO arm's does, and a failure in it leaves the port shut the same "
     "way (HANDSHAKE_CLOSES_THE_PORT). The two firmware sync reads an SO's handshake makes are "
@@ -979,18 +992,18 @@ DYNAMIXEL_FACTORY_BAUD = UpstreamRef(
 DYNAMIXEL_STATUS_REFUSES = UpstreamRef(
     "a Dynamixel can refuse an instruction, and LeRobot raises on it",
     "VERIFIED",
-    rp(_RP_DEFINITION, 324),
+    rp(_RP_DEFINITION, 387),
     "STATUS_ALARMS_ONLY's opposite: an XL430 or XL330 does not set status_alarms_only (its default "
-    "is false, servo_macro.rs lines 1139 to 1142), so `refuses()` is true for any non-zero error "
-    "number on protocol 2 (bits 0 to 6, dynamixel_protocol/mod.rs lines 893 to 895), and the "
+    "is false, servo_macro.rs lines 1202 to 1205), so `refuses()` is true for any non-zero error "
+    "number on protocol 2 (bits 0 to 6, dynamixel_protocol/mod.rs lines 968 to 970), and the "
     "RuntimeError LeRobot raises for a motor that refused an instruction, which never comes from "
     "an sts3215, can come from one, on a read, a write or a sync read (motors_bus.py lines 1139 "
     "to 1141, 1187 to 1191 and 1240 to 1245, each naming `motor ID <N>`). The alert bit alone, "
-    "0x80, is no refusal (definition.rs line 684, and `v2_alert`, mod.rs line 901): a latched "
+    "0x80, is no refusal (definition.rs line 761, and `v2_alert`, mod.rs line 976): a latched "
     "hardware fault answers reads as an sts3215 in an alarm does (DYNAMIXEL_LATCHED_FAULT). A "
     "torque call's failure keeps its form with rustypot's words inside it, `motor <N> refused "
-    "the instruction with status error 0x<XX>` (mod.rs lines 925 to 932), and a refused write is "
-    "not tried again whatever num_retry says (definition.rs line 514). real.py's patterns read "
+    "the instruction with status error 0x<XX>` (mod.rs lines 1000 to 1007), and a refused write is "
+    "not tried again whatever num_retry says (definition.rs line 577). real.py's patterns read "
     "each of these as they read the rest: `motor ID <N>` names the joint, `Failed to write` "
     "counts as a write that failed, `'<joint>' (motor ID <N>)` names a torque failure, and "
     "LeRobot's words are quoted as they stand",
@@ -998,9 +1011,9 @@ DYNAMIXEL_STATUS_REFUSES = UpstreamRef(
 DYNAMIXEL_TORQUE_ONE_WRITE = UpstreamRef(
     "a torque call writes only Torque_Enable to a Dynamixel",
     "VERIFIED",
-    rp(_RP_BUS, 244),
-    "the Lock write is behind `if definition.info.eeprom_lock` (lines 244 to 247), which an XL430 "
-    "or XL330 does not set and which defaults to false (servo_macro.rs lines 1128 to 1131), and "
+    rp(_RP_BUS, 377),
+    "the Lock write is behind `if definition.info.eeprom_lock` (lines 377 to 380), which an XL430 "
+    "or XL330 does not set and which defaults to false (servo_macro.rs lines 1191 to 1194), and "
     "neither table has a lock register. So a Koch's torque call is one write a motor, where an "
     "sts3215's is Torque_Enable and then Lock (BUS_ENABLE_TORQUE); every motor is still tried and "
     "retried the same way (RUSTYPOT_SET_TORQUE), so TORQUE_TRIED_ON_EVERY_MOTOR holds. real.py's "
@@ -1012,7 +1025,7 @@ BUS_IS_CALIBRATED_DYNAMIXEL = UpstreamRef(
     "VERIFIED",
     src(_BUS, 729),
     "BUS_IS_CALIBRATED on a Dynamixel. An XL430 and an XL330 both have Homing_Offset and "
-    "Drive_Mode (rustypot xl430.rs lines 39 and 35, xl330.rs lines 36 and 32), so "
+    "Drive_Mode (rustypot xl430.rs lines 39 and 35, xl330.rs lines 39 and 35), so "
     "read_calibration() makes "
     "four sync reads on a Koch, the two limits and then both of those (lines 753 to 756), where "
     "on an sts3215 it makes three, and _same_calibration() holds the file's drive_mode against "
@@ -1066,10 +1079,10 @@ KOCH_READS_HAVE_NO_RETRIES = UpstreamRef(
 DYNAMIXEL_LATCHED_FAULT = UpstreamRef(
     "DYNAMIXEL_LATCHED_FAULT",
     "UNVERIFIED",
-    rp(_RP_PROTOCOL, 899),
+    rp(_RP_PROTOCOL, 974),
     "rustypot says the alert bit of a protocol 2 status means a hardware fault is latched and "
-    "not which one, that being in the servo's Hardware Error Status register (lines 899 and "
-    "900, at address 70 in both XL tables, xl430.rs line 55 and xl330.rs line 56), and LeRobot "
+    "not which one, that being in the servo's Hardware Error Status register (lines 974 and "
+    "975, at address 70 in both XL tables, xl430.rs line 55 and xl330.rs line 59), and LeRobot "
     "reads the status byte and acts on refuses() alone (motors_bus.py lines 1139 and 1187). What "
     "the servo does next, whether it cuts its own torque and whether it keeps answering, is its "
     "firmware's, and nothing in LeRobot or rustypot reads it. Roboglot would not know either: it "
@@ -1091,7 +1104,7 @@ KOCH_MODEL_NUMBERS = UpstreamRef(
     rp(_RP_SERVOS, 148),
     "(line 143 for the XL330), what a Koch's servos answer a ping with in rustypot's table, "
     "as STS3215_MODEL_NUMBER is an SO's, found by name without hyphens or case "
-    "(servo_macro.rs lines 1901 to 1918). The handshake prints them beside each id it lists "
+    "(servo_macro.rs lines 1979 to 1996). The handshake prints them beside each id it lists "
     "(HANDSHAKE_NAMES_THE_ID), two different numbers on a Koch's bus where an SO's shows one, and "
     "nothing Roboglot reads depends on them: it reads the ids",
 )
@@ -1221,7 +1234,7 @@ TORQUE_ENABLE_HOLDS_PRESENT = UpstreamRef(
     "UNVERIFIED",
     src(_BUS, 670),
     "what a servo does with its goal when torque is switched back on. `enable_torque()` "
-    "writes Torque_Enable and then Lock on each motor (rustypot bus.rs lines 240 to 247), "
+    "writes Torque_Enable and then Lock on each motor (rustypot bus.rs lines 373 to 380), "
     "neither of them a goal, so whether the motor then holds "
     "where it is or drives to the goal it was last written is the firmware's business and is "
     "documented nowhere Roboglot can read. It matters because the goal last written before a "
@@ -1254,7 +1267,7 @@ HOLDING_INFERRED = UpstreamRef(
 TEMPERATURE_C = UpstreamRef(
     "TEMPERATURE_C",
     "UNVERIFIED",
-    rp(_RP_STS3215, 81),
+    rp(_RP_STS3215, 85),
     "Present_Temperature is one byte with no unit in rustypot's table, and Feetech's "
     "documentation calls it degrees Celsius, which nothing in LeRobot reads or converts. Roboglot "
     "reports it raw and refuses to move a joint at or above 60, which is the datasheet's "
@@ -1311,11 +1324,11 @@ THREAD_SAFETY = UpstreamRef(
     "worker thread with a deadline, and when a call blows its deadline it refuses every "
     "later call rather than starting a second thread on the same bus. Under LeRobot, rustypot's "
     "Bus serialises every call on one lock and lets go of the GIL while it waits for it and "
-    f"while it talks ({rp(_RP_BUS, 326)}, and lines 336 and 337), and its close takes the same "
-    "lock holding the GIL (lines 375 to 377), so a close made while another thread's call is on "
+    f"while it talks ({rp(_RP_BUS, 494)}, and lines 504 and 505), and its close takes the same "
+    "lock holding the GIL (lines 543 to 545), so a close made while another thread's call is on "
     "the wire holds up every Python thread until that call ends. Roboglot makes no close over a "
     "call it has lost, and LeRobot's own Robot.__del__ (ROBOT_DEL) is the one close it does not "
-    "make. It opens the port holding the GIL as well (lines 358 to 371), so an open that blocks, "
+    "make. It opens the port holding the GIL as well (lines 526 to 539), so an open that blocks, "
     "a Bluetooth port's say, holds up every Python thread, Roboglot's own deadlines and its Ctrl-C "
     "among them, until the open returns, where pyserial's open let go of the GIL",
 )

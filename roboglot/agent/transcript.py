@@ -110,6 +110,11 @@ class SavedFrame(NamedTuple):
     png: bytes
 
 
+_NOT_UTF8 = re.compile(f"[{chr(0xDC80)}-{chr(0xDCFF)}]")
+"""A byte that is not UTF-8, as `surrogateescape` reads one: U+DC80 to U+DCFF stand for the
+bytes 0x80 to 0xFF, and a text Roboglot wrote holds none of them."""
+
+
 class Transcript:
     def __init__(self, run_dir: Path) -> None:
         self.run_dir = run_dir
@@ -303,19 +308,44 @@ class Transcript:
     def read(path: Path, *, lenient: bool = False) -> list[dict[str, Any]]:
         """Every record in the file. `lenient` skips the unparsable ones and counts them under
         the key `_skipped` on the last record: a run killed mid-write leaves a half line, and
-        `roboglot log` should show the run that happened rather than a JSON error."""
+        `roboglot log` should show the run that happened rather than a JSON error. It skips the
+        lines that are no record Roboglot writes too (`read_counted`)."""
+        records, skipped, _foreign = Transcript.read_counted(path, lenient=lenient)
+        if skipped and records:
+            records[-1]["_skipped"] = skipped
+        return records
+
+    @staticmethod
+    def read_counted(path: Path, *, lenient: bool = True) -> tuple[list[dict[str, Any]], int, int]:
+        """Every record in the file, with how many lines were skipped as unparsable, a run cut
+        while it wrote, and how many as no record Roboglot writes: JSON that is not an object, JSON
+        nested deeper than the parser follows, and a line that is not UTF-8. A folder somebody
+        edited or copied is shown, then, rather than ending the replay in a traceback, and the
+        counts come from the read itself, never from a key a record of the file carries."""
         records: list[dict[str, Any]] = []
         skipped = 0
-        with path.open(encoding="utf-8") as fh:
+        foreign = 0
+        # lenient, a byte that is not UTF-8 is read as a lone surrogate, so the line it is on is
+        # found and skipped rather than ending the read
+        errors = "surrogateescape" if lenient else "strict"
+        with path.open(encoding="utf-8", errors=errors) as fh:
             for line in fh:
                 if not line.strip():
                     continue
                 try:
-                    records.append(json.loads(line))
+                    record = json.loads(line)
                 except ValueError:
                     if not lenient:
                         raise
                     skipped += 1
-        if skipped and records:
-            records[-1]["_skipped"] = skipped
-        return records
+                    continue
+                except RecursionError:
+                    if not lenient:
+                        raise
+                    foreign += 1
+                    continue
+                if lenient and (not isinstance(record, dict) or _NOT_UTF8.search(line)):
+                    foreign += 1
+                    continue
+                records.append(record)
+        return records, skipped, foreign

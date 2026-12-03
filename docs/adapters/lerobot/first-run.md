@@ -14,7 +14,7 @@ Three documents cover this arm and they do different jobs:
   camera query keys, and the full table of what Roboglot refuses and why.
 
 > [!NOTE]
-> One SO-101 has now been down this path. On 2026-09-15 an arm calibrated as `arm-01` ran
+> An SO-101 has been down this path. On 2026-09-15 an arm calibrated as `arm-01` ran
 > `lerobot-lookout`, and then free-form `--goal` runs, on Windows 11 with Python
 > 3.12.12, lerobot 0.6.1 and Roboglot 0.9.0, piloted by OpenAI's `gpt-6-astra`. It waved by
 > rolling the wrist about 27 degrees either way, waved again with `shoulder_lift` at -39 and
@@ -35,6 +35,16 @@ Three documents cover this arm and they do different jobs:
 > travel anyway. So you are the second person down this path rather than the first, and what
 > differs from those accounts is the part worth writing down.
 > [What to report](#14-what-to-report) still matters most, whether or not the arm waves.
+
+<!-- generated: arm-history, by scripts/hardware_docs.py from ARM_BENCH in roboglot/adapters/catalogue.py. Change a row there and run the script, not this block. -->
+
+An SO-101 has run Roboglot on 8 days on record: 2026-09-15 on 0.9.0, 2026-09-23 on 0.12.0,
+2026-11-04 on 0.31.1, 2026-11-06 on 0.31.3, 2026-11-10 on 0.33.0 and 0.34.0, and 2026-11-11,
+2026-11-13 and 2026-11-14 on 0.34.0. LeRobot was 0.6.1 under Roboglot 0.9.0 to 0.33.0 and 0.7.0
+under Roboglot 0.34.0. The runs of 21 [examples](../../examples/lerobot/README.md) on those days
+have a log.
+
+<!-- end generated: arm-history -->
 
 This page is in two parts, and they are two ways of driving the same arm rather than two
 different jobs. **Part 1 is the terminal**, `roboglot run` with an LLM you bring and a key in a
@@ -695,8 +705,10 @@ because it connects too, and it says so before it does. What each outcome means 
 [adapters/lerobot/README.md](README.md#releasing-it-where-it-stands).
 
 > [!WARNING]
-> The fold before the release, the two questions and the second fold have run against
-> `lerobot:mock` and in the test suite, and not yet on a real arm. Keep a hand near the switch
+> On an arm, the fold before the release has run in
+> [E171](../../examples/lerobot/e171/README.md), the first question and the second fold in
+> [E172](../../examples/lerobot/e172/README.md), and the second question in
+> [E173](../../examples/lerobot/e173/README.md). Keep a hand near the switch
 > the first time a release or a second fold moves your arm, and see
 > [what to report](#14-what-to-report).
 
@@ -898,8 +910,9 @@ mock, which a run may still let go of where it stands, meets one of the flag's o
 says that `--by-hand` releases the arm at its recorded rest pose, and this arm has none recorded.
 
 > [!WARNING]
-> Everything in this subsection has been exercised against `lerobot:mock` and in the test
-> suite, and not yet on a real arm. The two steps that need real servos are the release, where
+> An arm has been placed by hand, held where it was left and folded back, in
+> [E119](../../examples/lerobot/e119/README.md). One arm says little about yours. The two steps
+> that need real servos are the release, where
 > a pose you recorded but never let go of could turn out not to hold, and the re-energising,
 > where nothing upstream documents what a servo does with the goal it was last told. Have a
 > hand on the arm for both the first time, and see [what to report](#14-what-to-report).
@@ -1283,7 +1296,8 @@ still on its way, keeps torque on, and says
 The run then closes as it would have, with the close's own line after that one, and still writes
 its end record and its summary. A Ctrl-C or `q` at either question ends that question without an
 Enter, which keeps torque on too. From the first question to the close no press quits, however
-many there are. None of this has been tried on a real arm.
+many there are. On an arm a Ctrl-C has stopped the first fold partway, in
+[E175](../../examples/lerobot/e175/README.md), and no log shows one during the second.
 
 > [!CAUTION]
 > If any of these five surprises you, stop. Cut power and read
@@ -1516,7 +1530,7 @@ And once it is running:
 | `and it has stopped moving` | a stall: five ticks in which no watched joint moved, counted once the move's `duration_s` is up | something is in the way, or a servo tripped. The arm is held first. A joint blocked early in a slow move is only called stalled at the end of it |
 | `the camera gave no frame` | the webcam stalled or was unplugged | the arm carries on, and `report_state` starts saying `CAMERA DOWN:` |
 | `the arm's torque is off` | torque reads off | no verb can toggle torque either way. A fresh connect re-enables it, so this points at a tripped servo or the supply |
-| the run ends saying the arm did not answer, and closes on `roboglot cannot tell whether the arm is holding itself up (...)` when the close could not read it either | the heartbeat's round trip failed. The close's line means Roboglot cannot say whether the arm is held up or limp. Seen once on 2026-09-15, in a dry run, and not since. One other cause was found later, and not on an arm: the event loop's thread busy past the deadline while the arm answered in time, which 0.15.0 fixed. It is not known to be what happened that day | hold the arm and cut its power, then check the cable, the power or a tripped servo. Do not reconnect without holding it, because connecting takes torque off every motor for a moment |
+| the run ends saying the arm did not answer, and closes on `Roboglot cannot tell whether the arm is holding itself up (...)` when the close could not read it either | the heartbeat's round trip failed. The close's line means Roboglot cannot say whether the arm is held up or limp. Seen once with nothing unplugged, on 2026-09-15 in a dry run, and on purpose since, with the cable out ([E116](../../examples/lerobot/e116/README.md)) and the supply off ([E166](../../examples/lerobot/e166/README.md)). One other cause was found later, and not on an arm: the event loop's thread busy past the deadline while the arm answered in time, which 0.15.0 fixed. It is not known to be what happened that day | hold the arm and cut its power, then check the cable, the power or a tripped servo. Do not reconnect without holding it, because connecting takes torque off every motor for a moment |
 | `arm-01 (lerobot:real) has no rest pose recorded, so at the end of a run, a dry one included, there is nothing to fold it to ...` | no rest pose is recorded, and a run, a dry run included, refuses a real arm without one before anything connects. A bare `--robot lerobot:real` is refused the same way, since it has no name to keep a pose under | `roboglot robot rest-pose arm-01`, with the arm folded by hand first, and if you ran it by its spec, register it before that ([section 06](#name-it)) |
 | `arm-01 has no rest pose recorded, so torque was left on rather than let go of where the arm stands` when `doctor` ends | no rest pose is recorded, so `doctor` kept the arm powered where it stands rather than let it fall, which 0.23 and before let go of there | hold the arm and press Enter at doctor's question, or cut its power, then fold it by hand and `roboglot robot rest-pose arm-01` |
 | `the arm is not at its rest pose (...), so torque was left on` | it could not get home: something is in the way, or a servo tripped. The run itself says `the arm did not reach its rest pose`, and at a terminal it asked you first to clear the way for a second fold | clear whatever stopped it, then run `roboglot robot release arm-01`, which folds the arm to its rest pose and lets go of it there. Support the arm while it connects, because connecting takes torque off every motor for a moment, and take your hands away as soon as it prints where the arm is, because the fold follows at once. `roboglot doctor --robot arm-01` tries the fold again too, and gives your hands 3 seconds to come away first, and the power switch is for when neither can reach the arm. It stays energised until you do one of them. If you calibrated again since you recorded the pose, record it again: the old angles name a different shape now |
@@ -1535,27 +1549,30 @@ owners report that nobody here has reproduced.
 or a plain issue with the transcript and your `roboglot doctor` output. A report that says it
 did not work is worth as much as one that says it did.
 
-One arm has been down this path, so some of these questions have one answer and none of them
-have two. The five that nobody has measured at all:
+Some of these questions have one answer and none of them have two. The five that nobody has
+settled:
 
 - **Whether the holding band is anywhere near right.** Roboglot calls it holding when the
-  gripper is told to close, settles, and settles between 8 and 90 of 100. Nothing was held on
-  the bench, so the band has never been tested against an object.
+  gripper is told to close, settles, and settles between 8 and 90 of 100. The one object on
+  record is a thin pen, which left the jaws at 4, below that band
+  ([E119](../../examples/lerobot/e119/README.md)). Say what yours reads on something thicker.
 - **What a joint reads in degrees Celsius**, cold and after ten minutes of work. Both the 60
   refusal and the 70 cut-off are Feetech's documentation rather than anything measured here,
   and the bench run was too short to warm anything up.
 - **Whether a stall is caught on purpose.** Hold a joint gently against its goal and see
   whether the verb fails with where it stopped. It is called once the move's `duration_s` is
-  up, so on a slow move the joint pushes that long first. Nobody has deliberately tried it. The
-  rest move's own stall check did fire on 2026-09-23, by accident, when it drove a folded
-  shoulder into the servo's limit and the joint stopped there, and it said where. A verb's
+  up, so on a slow move the joint pushes that long first. The rest move's own stall check did fire
+  on 2026-09-23, by accident, when it drove a folded shoulder into the servo's limit and the joint
+  stopped there, and it said where, and again in
+  [E173](../../examples/lerobot/e173/README.md), on a fold a soft roll held back. A verb's
   check, on a joint held on purpose, is still untried.
 - **Whether five degrees an action felt right** in the room. One person has watched this arm
   move, and they did not write down an opinion on the speed.
 - **Whether a slow move is smooth.** `move_joints` walks its goal out a tenth of a second at a
-  time across the `duration_s` it is given, and no servo has yet been watched following a goal
-  that creeps. Say whether a move of several seconds looked like one motion or a staircase, and
-  whether it arrived when the time was up.
+  time across the `duration_s` it is given. [E118](../../examples/lerobot/e118/README.md) ran six
+  moves of 12 s each on an arm, and its log does not say how they looked. Say whether a move of
+  several seconds looked like one motion or a staircase, and whether it arrived when the time was
+  up.
 
 And the two the bench answered once, where a second answer is what turns one arm's behaviour
 into something true of the SO-101:
@@ -1576,9 +1593,11 @@ can answer either:
   position it just measured as the goal before it enables torque, because nothing upstream
   documents what one of these servos does with the goal it was last told when it is
   re-energised, and the goal it was last told is the fold. It then writes the goal again,
-  reads the arm back, and refuses if any joint has moved more than five degrees. Nobody knows
-  whether that refusal ever fires on a real arm, or how far a loaded forearm sags in the
-  moment it takes its own weight back. Say which joint moved and by how much.
+  reads the arm back, and refuses if any joint has moved more than five degrees. It did not
+  refuse in [E119](../../examples/lerobot/e119/README.md),
+  [E171](../../examples/lerobot/e171/README.md) or any hand placed start logged since, and
+  nobody has measured how far a loaded forearm sags in the moment it takes its own weight back.
+  Say which joint moved and by how much.
 - **Whether a hand-closed gripper keeps a pencil through a drawing move.** The jaws are left
   exactly where your fingers closed them and are never squeezed tighter, so whatever holds the
   object is the friction at the width you left. Whether that survives the arm actually moving,
@@ -1596,7 +1615,10 @@ about a joint recorded past its travel:
   far the note said it had to go, and what it did. Then calibrate folded, record the pose
   again, and say whether the note went away.
 
-Three more come from the fixes that bench led to, as they stand now, and none has run on an arm:
+Three more come from the fixes that bench led to, as they stand now. The logs have each going right
+on an arm, the release in [E171](../../examples/lerobot/e171/README.md), the questions in
+[E172](../../examples/lerobot/e172/README.md) and [E173](../../examples/lerobot/e173/README.md),
+and the connect in [E172](../../examples/lerobot/e172/README.md), so yours is the second answer:
 
 - **Whether `roboglot robot release` folds the arm and lets go of it at its rest pose.** Support
   the arm while it connects, take your hands away as soon as it prints where the arm is, and say
@@ -1617,8 +1639,8 @@ and later `opencv://2` at 640x480, and it needed no `?backend=` key on Windows. 
 if yours needed one, because that is the interesting case now.
 
 If your arm does something this one did not, change the row in
-[adapters/status.md](../status.md) and say in the same commit what it did. One SO-101 is
-one SO-101: nine of Roboglot's ten bodies have still never been near hardware of any kind, so
+[adapters/status.md](../status.md) and say in the same commit what it did. One bench is
+one bench: nine of Roboglot's ten bodies have still never been near hardware of any kind, so
 most of that page is a description rather than a record.
 
 <br>
@@ -2029,10 +2051,11 @@ detector: a colour threshold tuned to an orange ball rather than a person detect
 > releasing torque, which means the arm falls, so take its weight before you cut. Have your
 > hand near the switch from the moment the server starts, not from the first `move_joints`.
 
-One SO-101 has run Roboglot, on 2026-09-15 and on 2026-09-23, both times `roboglot run` from a
-terminal rather than an MCP session. On the second day the rest-pose park ran on it and could
-not reach a fold that lay past the calibrated travel. So the parking this part leans on, at both
-ends of a session, has met a real arm only in `roboglot run`, the parking at the edge of the
+An SO-101 has run Roboglot on the days listed at the top of this page, always from a terminal and
+never in an MCP session. On 2026-09-23 the rest-pose park ran on it and could not reach a fold
+that lay past the calibrated travel, and it has reached its fold since
+([E119](../../examples/lerobot/e119/README.md)). So the parking this part leans on, at both
+ends of a session, has met a real arm only from a terminal, the parking at the edge of the
 travel that answers that day is exercised against `lerobot:mock` and in the test suite alone,
 and no MCP session has yet driven a real arm. Every capture quoted in Part 2 came from the mock,
 and each one says so where it appears. So going down this path makes you the first, which is
@@ -2109,8 +2132,8 @@ on Windows especially, often with none of your shell's PATH.
 > `doctor` has nothing else to complain about. It is the same reason Part 2 points the client at
 > this venv's `roboglot` rather than at `uvx`: `uvx` builds a second environment on whichever
 > interpreter uv picks, and on a 3.11 machine that one has no LeRobot in it. The `uvx` configs in
-> [guides/mcp.md](../../guides/mcp.md) and [adapters/lerobot/README.md](README.md) follow the same
-> rule, so they need a 3.12 or newer interpreter for the LeRobot half of that extra to resolve.
+> [guides/mcp.md](../../guides/mcp.md) are for bodies that need no LeRobot, and the one in
+> [adapters/lerobot/README.md](README.md) names the venv, as this page does.
 
 <br>
 
@@ -2527,7 +2550,7 @@ and cut its power. Then start again.
 > The one exception is written in the stderr note: where it says Roboglot could not keep torque on
 > and the arm was released where it stood, torque is off and nothing is holding the arm up, so
 > read that line before you trust the rest of this. And where it says
-> `roboglot cannot tell whether the arm is holding itself up`, the close could not read the arm at
+> `Roboglot cannot tell whether the arm is holding itself up`, the close could not read the arm at
 > all, as when a cable is out or its supply is cut, so it may be held up or limp: hold it, and
 > cut its power. A hard kill, a dry run away from the pose and a failed park all end with servos
 > under load, and nothing in the chat says so. There is no Ctrl-C kill switch here the way there
@@ -2769,9 +2792,9 @@ and says so on every detection line. `62` is one camera module's figure: use you
 **`robot_observe` is a look the LLM asked for.** In a `roboglot run` the frame arrives in every
 observation whether the task asked for it or not. Over MCP nothing arrives unless the LLM asks,
 and asking is `robot_observe`: one call, one frame, at the moment the LLM decided it wanted to
-see. On a real SO-101 that is the only way to ask on purpose, because the static manifest
-`roboglot run` validates a task against cannot know you plugged a webcam in, so `observe` cannot be
-in the allowlist there at all.
+see. On a real SO-101 that, and `observe` typed at `roboglot drive`, are the only ways to ask on
+purpose, because the static manifest `roboglot run` validates a task against cannot know you plugged
+a webcam in, so `observe` cannot be in the allowlist there at all.
 
 What comes back from a one-camera arm with the log on is three content blocks rather than one,
 `text, image, text`. A text summary, the frame itself as an image block carrying
@@ -3171,7 +3194,7 @@ is still energised on the last goal that did reach it, which is what should happ
 sag and it must not carry on. Until the cable is back or the supply is off, nothing in software
 is touching this arm, which is why the hand stays on the switch. When that server shuts down,
 its close reads the arm through the port it lost and gets no answer, so its stderr ends on
-`roboglot cannot tell whether the arm is holding itself up (...), so it kept whatever torque the arm has: hold it, and cut its power`.
+`Roboglot cannot tell whether the arm is holding itself up (...), so it kept whatever torque the arm has: hold it, and cut its power`.
 Hold the arm before you plug the cable back in and restart the server, because the restart
 connects and connecting takes torque off every motor for a moment. The new session then parks
 the arm on its way up like any other, or refuses to start and says the arm did not reach its
@@ -3465,12 +3488,13 @@ that.
 D:\Development\lerobot-test\.venv\Scripts\roboglot.exe doctor --robot arm-01
 ```
 
-**Four questions that are still open.** One SO-101 has run Roboglot, on 2026-09-15 and again on
-2026-09-23, both times `roboglot run` from a terminal rather than a session like this one. On
-2026-09-23 the rest-pose park ran on it and could not reach a fold that lay past the calibrated
-travel. Parking at the edge of the travel, which answers that, is exercised only against the
-mock arm and in the test suite, and a session's park at both ends only against the mock and in
-`tests/test_mcp_server.py`, which is what leaves the first three open.
+**Four questions that are still open.** An SO-101 has run Roboglot only from a terminal, never in a
+session like this one. On 2026-09-23 the rest-pose park ran on it and could not reach a fold that
+lay past the calibrated travel, and it has reached its fold since
+([E119](../../examples/lerobot/e119/README.md)). Parking at the edge of the travel, which answers
+that, is exercised only against the mock arm and in the test suite, and a session's park at both
+ends only against the mock and in `tests/test_mcp_server.py`, which is what leaves the first three
+open.
 `roboglot run` brackets a run with the same park, so the first two are not questions a session
 alone can answer. What is particular here is that the client's lifecycle is what triggers them.
 The fourth is open for a different reason: the verdict gate has fired on hardware, once on
@@ -3521,5 +3545,5 @@ and an answer from an MCP session counts the same as an answer from a run.
 
 **If your arm did something this one did not**, change the `lerobot:real` row in
 [adapters/status.md](../status.md) in the same commit, and say that an MCP session did it.
-That row describes two afternoons at a terminal, so whichever way yours went, it is the first
+That row describes runs from a terminal, so whichever way yours went, it is the first
 of its kind on that page.

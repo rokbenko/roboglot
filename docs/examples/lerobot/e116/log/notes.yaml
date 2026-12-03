@@ -30,7 +30,7 @@ showed:
     answer: ...`, on one line and with no Python traceback, which is what 0.31.3 changed for an arm
     that stops answering.
   - >
-    Before that, the close said what this example asks to hear, word for word: `roboglot cannot tell
+    Before that, the close said what this example asks to hear, word for word: `Roboglot cannot tell
     whether the arm is holding itself up (...), so it kept whatever torque the arm has: hold it, and cut
     its power`. It asked nothing, because nothing could reach the arm.
   - >

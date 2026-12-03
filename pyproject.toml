@@ -1,5 +1,7 @@
 [build-system]
-requires = ["hatchling>=1.25"]
+# 1.27 is the first that writes core metadata 2.4 by default, which is what carries the licence
+# expression and the licence files: 1.26 builds the same project and writes neither.
+requires = ["hatchling>=1.27"]
 build-backend = "hatchling.build"
 
 [project]
@@ -26,11 +28,11 @@ keywords = [
 classifiers = [
   "Development Status :: 3 - Alpha",
   "Intended Audience :: Developers",
-  "License :: OSI Approved :: Apache Software License",
   "Programming Language :: Python :: 3",
   "Programming Language :: Python :: 3.11",
   "Programming Language :: Python :: 3.12",
   "Topic :: Scientific/Engineering :: Artificial Intelligence",
+  "Typing :: Typed",
 ]
 # The default install must stay light so `uvx roboglot` is fast.
 # Provider SDKs and YOLO are extras.
@@ -185,6 +187,7 @@ roboglot = "roboglot.cli:main"
 Homepage = "https://github.com/rokbenko/roboglot"
 Repository = "https://github.com/rokbenko/roboglot"
 Issues = "https://github.com/rokbenko/roboglot/issues"
+Documentation = "https://github.com/rokbenko/roboglot/blob/main/docs/README.md"
 Changelog = "https://github.com/rokbenko/roboglot/blob/main/CHANGELOG.md"
 
 # A contributor's environment, and what CI's jobs sync: a dependency group (PEP 735) and not an
@@ -248,8 +251,8 @@ roboglot-rosarm = { workspace = true }
 path = "roboglot/__init__.py"
 
 # README.md is the PyPI long description, and its links are relative because that is
-# what is correct on GitHub. `hatch_build.py` absolutises them at build time so they
-# resolve on the project page too (tests/test_pypi_readme.py holds it to that).
+# what is correct on GitHub. `hatch_build.py` points them at the version's tag at build time so
+# they resolve on the project page too (tests/test_pypi_readme.py holds it to that).
 [tool.hatch.metadata.hooks.custom]
 path = "hatch_build.py"
 
@@ -268,17 +271,16 @@ packages = ["roboglot"]
 # serves a board's camera, detections and health to a Roboglot running elsewhere. All of it ships
 # in the sdist and the repository, never in the wheel: Roboglot must not import it, and a robot or
 # a board copies the file it needs rather than installing Roboglot's whole dependency tree.
+#
+# The rest of the sdist is what a wheel is built from and nothing else. The tests cannot run
+# without the whole repository, and the docs, the examples' logs and the changelog are read on
+# GitHub, so none of them ships. hatchling adds `pyproject.toml` and `.gitignore` itself. The
+# slash in front holds a pattern to the root: without it `README.md` and `LICENSE` would match
+# every adapter's too.
 [tool.hatch.build.targets.sdist]
 include = [
-  "roboglot", "tasks", "bridge", "docs", "tests",
-  "README.md", "LICENSE", "NOTICE", "CHANGELOG.md", "hatch_build.py",
-]
-# The README's images are served from raw.githubusercontent, so no published artefact needs
-# them. An example's log is read on GitHub, so no published artefact needs its GIF or its
-# frames either.
-exclude = [
-  "docs/assets/*.gif", "docs/assets/*.png", "docs/assets/*.svg",
-  "docs/examples/**/*.gif", "docs/examples/**/*.jpg",
+  "/roboglot", "/tasks", "bridge",
+  "/README.md", "/LICENSE", "/NOTICE", "hatch_build.py",
 ]
 
 [tool.ruff]
@@ -338,12 +340,16 @@ files = [
     "adapters",
     "bridge",
     "docs/assets",
+    "scripts/docs_blocks.py",
+    "scripts/adapters_docs.py",
     "scripts/models_docs.py",
     "scripts/connect_docs.py",
     "scripts/bodies_docs.py",
+    "scripts/hardware_docs.py",
     "scripts/example_log.py",
     "scripts/upstream_drift.py",
     "scripts/changelog_lock.py",
+    "scripts/check_dist.py",
 ]
 ignore_missing_imports = true
 warn_unused_ignores = false

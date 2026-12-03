@@ -161,6 +161,22 @@ A task pings `transport.heartbeat()` every 500 ms (`robot.health` on a Microduck
 backend's own health call elsewhere, a scripted one on a mock). One failure → `stop` intent → abort flag → the loop ends with
 `outcome: aborted`. Upstream's own rationale: "LLMs stall mid-inference".
 
+The heartbeat shares the run's loop with every verb's timeout and with the stop a press or the
+page sets, and no terminal holds that loop up. While a run is on, what it prints is written by a
+thread of its own, and so are Python's warnings and a log line no handler took, so a terminal
+that holds its writes, a Windows console with a selection up or a terminal paused with Ctrl-S,
+holds only that thread. One that falls behind by more than 1000 of the lines the loop prints has
+the newest dropped, and once it takes a write again it is told how many, in the place they would
+have been: `log: 3 line(s) were not shown while the terminal took no writes; transcript.jsonl
+has every event`. What a person is asked is never dropped, nor is the verdict or what the end of
+the run says it left the body doing. A question is put only once every line before it has
+reached the terminal, and what ends its wait for an answer, a press, the run's stop or its
+deadline, ends its wait for those lines too. One still behind them then is never written, so it
+is never on the screen above the next one, whose answer may move an arm. The end of a run waits
+for its last lines as long as the terminal goes on taking them; past a minute, once the terminal
+holds a write, the process leaves without them, and `terminal.txt` says where the terminal
+stopped.
+
 ## A detector on another machine
 
 With `--host`, the detections can come from YOLO on a Jetson rather than from this process
@@ -212,8 +228,9 @@ asks (under "On hardware" below). The first asks you to clear whatever is in the
 press Enter, and the arm folds once more: if it gets there, the close lets go of it at the pose.
 Only if that fold misses too does the second ask, and it says that Enter now takes torque off
 where the arm stands and that the arm will drop, so you hold it first. Anything but Enter at
-either question leaves torque on, as a close away from the rest pose always does. Neither
-question has been asked over a real arm yet.
+either question leaves torque on, as a close away from the rest pose always does. Both have been
+asked over a real arm: the first in [E172](../examples/lerobot/e172/README.md), where the second
+fold arrived, and both in [E173](../examples/lerobot/e173/README.md).
 
 A second Ctrl-C raises straight through that teardown. If it lands during the first rest move
 the close is skipped, and a LeRobot arm is left holding rather than sagging. LeRobot can still
@@ -554,16 +571,29 @@ instead of going limp.
 
 ## On hardware
 
-One of the ten bodies has run on hardware, on two afternoons. On 2026-09-15 a LeRobot SO-101
+One of the ten bodies has run on hardware.
+
+<!-- generated: arm-history, by scripts/hardware_docs.py from ARM_BENCH in roboglot/adapters/catalogue.py. Change a row there and run the script, not this block. -->
+
+An SO-101 has run Roboglot on 8 days on record: 2026-09-15 on 0.9.0, 2026-09-23 on 0.12.0,
+2026-11-04 on 0.31.1, 2026-11-06 on 0.31.3, 2026-11-10 on 0.33.0 and 0.34.0, and 2026-11-11,
+2026-11-13 and 2026-11-14 on 0.34.0. LeRobot was 0.6.1 under Roboglot 0.9.0 to 0.33.0 and 0.7.0
+under Roboglot 0.34.0. The runs of 21 [examples](../examples/lerobot/README.md) on those days have
+a log.
+
+<!-- end generated: arm-history -->
+
+On the first of those days, 2026-09-15, a LeRobot SO-101
 follower arm ran `lerobot-lookout` and then a series of free-form `--goal` runs, piloted by
 OpenAI gpt-6-astra on Windows 11 with lerobot 0.6.1: it waved the wrist about 27 degrees either
 way, waved again from a raised pose, and opened and closed the gripper. **It also fell at the
 end of every one of those runs**, because LeRobot's `disconnect()` drops torque, which is the
 whole reason the rest pose below exists. On 2026-09-23 the same arm ran 26 runs on Roboglot
 0.12.0, under a registered name with a rest pose recorded, and that afternoon is where the
-parking, release and verdict changes on this page come from. None of those changes has run on an
-arm yet. [adapters/lerobot/first-run.md](../adapters/lerobot/first-run.md) is the account, including
-what the first day did not measure, and most of what this page would want to know is on that list:
+parking, release and verdict changes on this page come from. What has run on an arm since is in
+[the arm's Status](../adapters/lerobot/README.md#status).
+[adapters/lerobot/first-run.md](../adapters/lerobot/first-run.md) is the account, including what
+the first day did not measure, and most of what this page would want to know is on that list:
 whether the holding band is right, what a joint reads after ten minutes of work, and whether a stall
 is caught on purpose rather than by luck. The other nine bodies have not been on hardware at all.
 
@@ -613,10 +643,12 @@ else, so the questions about a missed fold are still put wherever a terminal can
 needing its own Enter. With no terminal a fold that misses keeps torque on and nothing more is
 tried, an arm with no rest pose is refused, `--yes` or not, and without `--yes` the command
 refuses before it connects. The questions are never put on a dry run, over MCP, in a team or
-over an arm that stopped answering. And never a verb or a tool. None of this
-has run on an arm yet. On 2026-09-23 the power switch was the only other way to put down an arm
-a run had left energised, and every run that got to its end that afternoon finished there
-([adapters/lerobot/README.md](../adapters/lerobot/README.md#the-torque-rule)).
+over an arm that stopped answering. And never a verb or a tool. On an
+arm, the release has folded it and let go in [E171](../examples/lerobot/e171/README.md), and both
+questions about a missed fold were put by a run's own close in
+[E173](../examples/lerobot/e173/README.md). On 2026-09-23 the power switch was the only other way
+to put down an arm a run had left energised, and every run that got to its end that afternoon
+finished there ([adapters/lerobot/README.md](../adapters/lerobot/README.md#the-torque-rule)).
 
 **If a run ends while the arm is still limp in your hands and no take-hold has been refused,
 Roboglot picks it up before it folds it.** That state takes a Ctrl-C during the placement wait or

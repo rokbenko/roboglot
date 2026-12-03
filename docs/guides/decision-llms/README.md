@@ -70,7 +70,7 @@ decision LLM, needs no key for one, and never switches this on because it found 
   * [2. The hero run, call by call](#2-the-hero-run-call-by-call)
   * [3. Where the arm does hand over: the grip
     check](#3-where-the-arm-does-hand-over-the-grip-check)
-  * [4. The other six bodies](#4-the-other-six-bodies)
+  * [4. The other nine bodies](#4-the-other-nine-bodies)
 - [How much faster, and how much cheaper](#how-much-faster-and-how-much-cheaper)
 - [How a turn is decided](#how-a-turn-is-decided)
 - [What it is never allowed to do](#what-it-is-never-allowed-to-do)
@@ -352,7 +352,7 @@ it out chooses nothing. Everything else is a number, and a number is the pilot L
 read off each tool's own JSON Schema, so it gives the same answer whichever decision LLM is behind
 it, and gives an answer at all for a body Roboglot has never shipped.
 
-That one rule is why `move_joints` can never be the stepper's, on this arm or the two other bodies
+That one rule is why `move_joints` can never be the stepper's, on this arm or the three other bodies
 that have one. Its `positions` is a required object. And there is a second reason that is stronger
 than the first: **the joint names are not in the schema at all.** They live in a validator, so
 there is nothing for a classifier to enumerate even in principle.
@@ -439,7 +439,7 @@ Five things in that are worth reading twice.
   [Measuring it yourself](#measuring-it-yourself). This transcript was recorded before Roboglot
   counted either, and replays exactly as it was written.
 
-### 4. The other six bodies
+### 4. The other nine bodies
 
 The same loop and the same rule, with no per-body code anywhere.
 [`microduck-lookout`](../../../tasks/microduck-lookout.glot) is the most discrete task Roboglot ships:

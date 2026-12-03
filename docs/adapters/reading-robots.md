@@ -1,8 +1,8 @@
 # Reading someone else's robot
 
-Roboglot drives ten bodies and has run on one of them: a LeRobot SO-101 follower arm, on
-2026-09-15 and again on 2026-09-23, the only two days any of this met hardware
-([adapters/status.md](status.md) says what those runs covered and what they did not). The
+Roboglot drives ten bodies and has run on one of them: a LeRobot SO-101 follower arm, first on
+2026-09-15 ([adapters/status.md](status.md) lists the days, and says what the first runs covered
+and what they did not). The
 other nine it has never touched. Almost everything it does was worked out by reading upstream
 code closely enough to be safe without executing it, and the same handful of traps came up on
 robot after robot. They are collected here by pattern, because

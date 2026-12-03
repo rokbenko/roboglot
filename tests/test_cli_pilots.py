@@ -898,6 +898,8 @@ class _Late:
     backend = "mock"
     async def connect(self):
         await asked.wait()
+        while not cli._SWITCH.shown:  # the question is on the screen, not only on its way there
+            await asyncio.sleep(0.01)
         raise RuntimeError("no socket")
     async def close(self):
         return None
@@ -908,7 +910,7 @@ cli.app(args=["run", sys.argv[1], "--llm", "fake", "--no-memory", "--no-log", "-
               sys.argv[2]], prog_name="roboglot")
 """
 """The real CLI on `BLIND_TEAM`, its duck made to read as its bridge does and its buddy given a
-transport whose connect fails once the duck's question has been put, which stops the team."""
+transport whose connect fails once the duck's question is on the screen, which stops the team."""
 
 CHILD_EXIT_S = 120.0
 """How long the child has to end: a bound on a run that never ends, not a figure any test checks."""
@@ -981,6 +983,38 @@ def test_a_question_the_team_takes_back_is_taken_back_on_the_screen(tmp_path: Pa
     said = flat.find(TAKEN_BACK.format(member="duck"))
     assert -1 < flat.find("Are you watching duck") < said < flat.find("buddy error"), text
     assert code == 1, (code, text[-3000:])
+
+
+@pytest.mark.parametrize("shown", [True, False], ids=["shown", "still-on-its-way"])
+async def test_a_team_question_is_said_to_be_taken_back_only_where_it_was_shown(
+    shown: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A run's prompts are written in turn by a thread of its own, so a team can stop while the
+    question still waits behind what was printed before it. That question is never written, and
+    a line saying it was taken back was about nothing anybody had seen, with an empty line above
+    it. The end of a shown one's line is that thread's to write too, never the loop's."""
+    import asyncio
+    from types import SimpleNamespace
+
+    from roboglot import cli, ui
+
+    said: list[str] = []
+    in_turn: list[object] = []
+    monkeypatch.setattr(cli, "_SWITCH", SimpleNamespace(shown=shown))
+    monkeypatch.setattr(ui.err_console, "print", lambda text: said.append(str(text)))
+    monkeypatch.setattr(ui, "after_the_rest", in_turn.append)
+
+    async def unanswered() -> bool:
+        await asyncio.Event().wait()
+        return True
+
+    asked = asyncio.create_task(cli._on_its_own_line("duck", unanswered()))
+    await asyncio.sleep(0)
+    asked.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await asked
+    assert said == ([cli.TAKEN_BACK.format(member="duck")] if shown else [])
+    assert len(in_turn) == (1 if shown else 0), "the end of its line, in turn"
 
 
 TWO_BLIND = (

@@ -16,7 +16,10 @@ its run ends. Read [the adapter's page](README.md) first, the stop contract abov
   maker's cycle moves the arm out over the front and back over the bin, and nothing checks the
   scene on the way.
 - **Know where the emergency stop button is** (the LA16 in MOSS's BOM), and what it cuts on your
-  build. Nothing in Roboglot can tell you that.
+  build. Nothing in Roboglot can tell you that. Wired as MOSS's guide says for its v5 motor
+  firmware, the button stops the tracks and holds them stopped until you clear it by hand. The
+  guide says it is
+  [not a power cutoff or an arm stop](https://github.com/metrox-eth/moss/blob/e6c46cf6a50f047e56420feb861a8e11794131b0/Software.md).
 - **Know what drops the arm.** `tools/moss-fly.sh stop` ends every dimOS run, the arm's included,
   and the arm's adapter turns its torque off as its run ends. The cockpit runs it when you stop
   the stack from its page, and its idle stop runs it after 300 s idle. Roboglot never does. You

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import io
 import json
 import os
 import re
@@ -1578,6 +1579,44 @@ def test_a_servers_error_text_reaches_the_live_terminal_without_its_escapes(
     assert result.exit_code != 0, result.output
     assert result.output.count(error) == 0, result.output
     assert error.replace("\x1b", "\\x1b") in result.output
+
+
+def test_a_boards_own_words_reach_the_run_header_written_out() -> None:
+    """A run with `--host` puts the board's daemon version and its detector's model in the run
+    header (`_host_row`, `HostHello.label`), and both are what the board said. Printed as they
+    came, an escape sequence in either could retitle the window or redraw the header it sits in.
+    The header goes through Roboglot's console, which writes every character a terminal could act
+    on out as its escape, so this fails if either string reaches the terminal raw again."""
+    import io
+    from types import SimpleNamespace
+
+    from roboglot import ui
+    from roboglot.host import HostHello
+
+    mark = "\x1b]0;pwned\x1b\\"
+    hello = HostHello(
+        protocol="roboglot-host",
+        protocol_version=1,
+        daemon_version="1.0" + mark,
+        hostname="board",
+        python="3.12",
+        capabilities={"camera": False, "detect": True, "tegra": False},
+        camera=None,
+        camera_error=None,
+        detect={"model": "yolo" + mark, "device": "cuda"},
+        detect_error=None,
+        board_model=None,
+    )
+    row = cli_mod._host_row(SimpleNamespace(address="board.local:9874"), hello, None)
+    out = io.StringIO()
+    console = ui.TeeConsole(
+        file=out, force_terminal=True, width=200, theme=ui.THEME, highlight=False, emoji=False
+    )
+    console.print(ui.run_header("hello-world", [("host", row), ("detector", hello.label())]))
+    shown = out.getvalue()
+    assert mark not in shown, shown
+    written = mark.replace("\x1b", "\\x1b")
+    assert f"1.0{written}" in shown and f"yolo{written}" in shown, shown
 
 
 def test_no_string_a_pilot_sends_reaches_the_live_terminal_raw(
@@ -3420,6 +3459,492 @@ async def test_the_terminal_hand_off_says_how_each_wait_ended(ending: str) -> No
     )
     assert came is (ending == "enter")
     assert person.ended == ending
+
+
+async def test_the_hand_off_waits_for_enter_once_its_question_is_on_the_terminal(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The by-hand start and the questions at the end of a run print a question and wait for
+    Enter. While a run is on, its lines are written by a thread of their own (`ui.writing`), so
+    on a terminal that held its writes the wait began before the question, or the lines above
+    it, could be read, and an Enter typed then was timed from when the question was printed
+    rather than from when it was shown. The wait begins once the question, after every line
+    printed before it, is on the terminal."""
+    from roboglot import ui
+    from roboglot.cli import _TerminalHandOff
+    from roboglot.safety import KillSwitch
+    from tests.support import HeldTerminal, until_async
+
+    terminal = HeldTerminal()
+    console = ui.TeeConsole(file=terminal, width=200, theme=ui.THEME, highlight=False)
+    monkeypatch.setattr(ui, "err_console", console)
+    switch = KillSwitch(asyncio.Event())
+    switch._loop = asyncio.get_running_loop()  # what `install()` sets, without taking SIGINT
+    waited: list[str] = []
+    real_wait = switch.wait_for_enter
+
+    async def wait_for_enter(**kwargs: Any) -> bool:
+        waited.append(terminal.getvalue())  # what the terminal had when the wait began
+        waiting = asyncio.ensure_future(real_wait(**kwargs))
+        await asyncio.sleep(0)  # it clears `entered` on its way in
+        switch.entered.set()
+        return await waiting
+
+    monkeypatch.setattr(switch, "wait_for_enter", wait_for_enter)
+    person = _TerminalHandOff()
+    person.bind(switch)
+
+    def waits_for_the_terminal() -> bool:
+        writer = ui._writer
+        return writer is not None and len(writer._queue) > 0
+
+    try:
+        with ui.writing():
+            console.print("the arm is limp now")
+            # the terminal holds that line now, so anything queued from here is the question's
+            assert await asyncio.to_thread(terminal.entered.wait, 5.0)
+            asking = asyncio.ensure_future(
+                person.wait("hold it, then press Enter", timeout_s=5.0, until_abort=False)
+            )
+            await until_async(lambda: bool(waited) or waits_for_the_terminal())
+            terminal.release()
+            await asyncio.wait_for(asking, timeout=5.0)
+    finally:
+        terminal.release()
+    assert waited, "the wait never began"
+    assert "the arm is limp now" in waited[0], f"the wait began first: {waited}"
+    assert "hold it, then press Enter" in waited[0], f"the wait began first: {waited}"
+
+
+def _held_hand_off_tee(terminal: Any, *, force_terminal: bool | None = None) -> Any:
+    """A Roboglot console on a stand-in terminal (`tests.support.HeldTerminal` and its like)."""
+    from roboglot import ui
+
+    return ui.TeeConsole(
+        file=terminal,
+        width=200,
+        theme=ui.THEME,
+        highlight=False,
+        emoji=False,
+        force_terminal=force_terminal,
+    )
+
+
+def _a_switch_and_its_hand_off() -> tuple[Any, Any]:
+    """A kill switch bound to the running loop as `install` binds it, with no signal handler and
+    no key thread, and the terminal's hand-off bound to it as `_run_impl` binds one."""
+    from roboglot.cli import _TerminalHandOff
+    from roboglot.safety import KillSwitch
+
+    switch = KillSwitch(asyncio.Event())
+    switch._loop = asyncio.get_running_loop()
+    hand = _TerminalHandOff()
+    hand.bind(switch)
+    return switch, hand
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "by-hand start, then q",
+        "by-hand start, then a heartbeat fails",
+        "hand-back, its own timeout",
+    ],
+)
+def test_a_terminal_that_holds_its_writes_holds_no_hand_off_past_its_stop_or_its_deadline(
+    case: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The hand-off waits for its question to reach the terminal before it waits for Enter, and
+    nothing raced that first wait: while the terminal held a write in front of the question, the
+    by-hand start's wait ended on no `q` and no abort a failed heartbeat set, and the hand-back's
+    on no deadline (`HAND_BACK_S`, there "because a run must still end when the room is empty"),
+    though the run's loop was free to act on all three. The arm held its pose, energised, for as
+    long as the terminal held the write. Whatever ends the wait for Enter ends the wait for the
+    question too now, and the question's time on the way counts against its deadline."""
+    from roboglot import ui
+    from roboglot.agent.loop import AgentLoop
+    from roboglot.safety import ASK_POLL_S, TOO_SOON_ONLY
+    from tests.support import UNTIL_WITHIN_S, HeldTerminal
+
+    monkeypatch.setattr(ui, "_writer", None)  # put back as it was, whatever this leaves
+    terminal = HeldTerminal()
+    monkeypatch.setattr(ui, "err_console", _held_hand_off_tee(terminal))
+    deadline_s = 2 * ui.HELD_WRITE_S
+
+    async def scenario() -> tuple[bool, str | None]:
+        switch, hand = _a_switch_and_its_hand_off()
+        ui.err_console.print("the narration line the terminal is holding")
+        assert await asyncio.to_thread(terminal.entered.wait, UNTIL_WITHIN_S)
+        if case.startswith("by-hand"):
+            waiting = asyncio.ensure_future(hand.wait(AgentLoop.PLACE_IT, deliberate=TOO_SOON_ONLY))
+            await asyncio.sleep(ASK_POLL_S)
+            if case.endswith("q"):
+                switch._fire("'q' pressed")
+            else:
+                switch.abort.set()  # what a heartbeat that failed sets, through the executor
+        else:
+            waiting = asyncio.ensure_future(
+                hand.wait(
+                    AgentLoop.HAND_IT_BACK, timeout_s=deadline_s, until_abort=False, deliberate=True
+                )
+            )
+        # the terminal holds the question until the end, so only what ends the wait can end it
+        done, _ = await asyncio.wait({waiting}, timeout=UNTIL_WITHIN_S)
+        terminal.release()  # whatever was seen, the wait may finish so the loop can close
+        await asyncio.wait_for(waiting, UNTIL_WITHIN_S)
+        return waiting in done, hand.ended
+
+    try:
+        with ui.writing():
+            ended, how = asyncio.run(scenario())
+    finally:
+        terminal.release()
+    assert ended, (
+        f"{case}: the hand-off still waited {UNTIL_WITHIN_S:g} s on, while the terminal held a "
+        f"write (it ended as {how!r} only once the terminal was let go)"
+    )
+    expected = {"q": "kill switch", "fails": "stopped", "timeout": "timeout"}
+    assert how == expected[case.split()[-1]], how
+
+
+class _PressedAsItShows(io.StringIO):
+    """A terminal that takes every write at once, and a person who presses `q` the moment the
+    question shows: the write that carries the question fires the kill switch, as the key thread
+    does (`KillSwitch._fire`)."""
+
+    def __init__(self, needle: str) -> None:
+        super().__init__()
+        self.needle = needle
+        self.switch: Any = None
+        self.pressed = False
+
+    def write(self, s: str) -> int:
+        written = super().write(s)
+        if not self.pressed and self.switch is not None and self.needle in s:
+            self.pressed = True
+            self.switch._fire("'q' pressed")
+        return written
+
+
+@pytest.mark.parametrize("writer", [False, True], ids=["no writer", "under the writer"])
+def test_a_press_made_as_a_teardown_question_shows_ends_its_wait(
+    writer: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A Ctrl-C or `q` made as a teardown question is put (a fold that missed, the hand-back)
+    ends its wait: the hand-off counts presses from before the question is printed for that.
+    Under the run's writer the wait for the question to reach the terminal let the loop turn, the
+    press's `pressed` landed in that turn, and the wait for Enter cleared it and counted afresh:
+    the press was lost, and the question waited out its whole deadline, or the next Enter, which
+    opens the jaws or drops the arm. The deadline here is one the test never waits out, so only
+    the press can end the wait in its time."""
+    import contextlib
+
+    from roboglot import release, ui
+    from tests.support import UNTIL_WITHIN_S
+
+    monkeypatch.setattr(ui, "_writer", None)
+    terminal = _PressedAsItShows("the fold missed")
+    monkeypatch.setattr(ui, "err_console", _held_hand_off_tee(terminal))
+    seconds = 2 * UNTIL_WITHIN_S
+    monkeypatch.setattr(ui, "HELD_WRITE_S", seconds)  # this terminal holds nothing, however slow
+    question = "the fold missed: clear the way and press Enter to fold once more"
+
+    async def scenario() -> str | None:
+        switch, hand = _a_switch_and_its_hand_off()
+        terminal.switch = switch
+        asking = asyncio.ensure_future(release.ask(hand, question, seconds))
+        done, _ = await asyncio.wait({asking}, timeout=UNTIL_WITHIN_S)
+        if asking not in done:
+            asking.cancel()  # the test's own end, which `ask` takes as an interrupt
+            await asking
+            return None
+        return asking.result()
+
+    with ui.writing() if writer else contextlib.nullcontext():
+        answer = asyncio.run(scenario())
+    assert terminal.pressed, "the stand-in never saw the question"
+    assert answer is not None, (
+        f"the press came as the question showed and the wait went on {UNTIL_WITHIN_S:g} s on: "
+        "the press was lost, and only the deadline would have ended it"
+    )
+    assert answer == release.WAIT_INTERRUPTED, answer
+    # the question and nothing after it, with a writer as without
+    assert terminal.getvalue().split() == question.split(), terminal.getvalue()
+
+
+def test_a_press_in_the_turn_the_question_reaches_the_terminal_ends_its_wait(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A press can land in the very turn of the loop that sees a teardown question reach the
+    terminal, after it: the wait for the question ends on the question, and the wait for Enter
+    takes its count of presses afresh on the way in, so it never hears that press, and the
+    question waits out its deadline. The hand-off looks at its own count once more as the
+    question shows. Stand-in: the question's turn on the terminal, which ends in a press of `q`."""
+    from roboglot import release, ui
+    from tests.support import UNTIL_WITHIN_S
+
+    monkeypatch.setattr(ui, "_writer", None)
+    monkeypatch.setattr(ui, "err_console", _held_hand_off_tee(io.StringIO()))
+    on_the_terminal = ui.in_turn
+    question = "the fold missed: clear the way and press Enter to fold once more"
+
+    async def scenario() -> str | None:
+        switch, hand = _a_switch_and_its_hand_off()
+
+        async def then_a_press(act: Any = None) -> None:
+            await on_the_terminal(act)
+            switch._fire("'q' pressed")
+
+        monkeypatch.setattr(ui, "in_turn", then_a_press)
+        asking = asyncio.ensure_future(release.ask(hand, question, 2 * UNTIL_WITHIN_S))
+        done, _ = await asyncio.wait({asking}, timeout=UNTIL_WITHIN_S)
+        if asking not in done:
+            asking.cancel()  # the test's own end, which `ask` takes as an interrupt
+            await asking
+            return None
+        return asking.result()
+
+    with ui.writing():
+        answer = asyncio.run(scenario())
+    assert answer is not None, (
+        f"the press came in the question's turn and the wait went on {UNTIL_WITHIN_S:g} s on: "
+        "the press was lost, and only the deadline would have ended it"
+    )
+    assert answer == release.WAIT_INTERRUPTED, answer
+
+
+_STILL_ASKED = "the run is over and the arm is holding where it ended: press Enter"
+
+
+@pytest.mark.parametrize("way", ["its deadline", "q", "a failed heartbeat", "a second Ctrl-C"])
+def test_a_hand_off_question_whose_wait_ended_on_its_way_is_never_written(
+    way: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A hand-off question whose wait ended while it still waited behind a write the terminal
+    held was written all the same once the terminal took writes again: a question no longer
+    asked, with nothing after it to say so, and the teardown's next question under it, whose wait
+    took the Enter pressed for the first, and folded the arm. It is taken back (`ui.OnItsWay`),
+    whatever ended the wait, the cancel of a second Ctrl-C among it, and never written;
+    `terminal.txt`, which says how every wait ended, says this one was never shown."""
+    from roboglot import ui
+    from roboglot.safety import ASK_POLL_S
+    from tests.support import UNTIL_WITHIN_S, HeldTerminal
+
+    monkeypatch.setattr(ui, "_writer", None)
+    terminal = HeldTerminal()
+    monkeypatch.setattr(ui, "err_console", _held_hand_off_tee(terminal))
+    capture = ui.begin_capture(header=["$ roboglot run hello-world --by-hand"])
+    capture.attach(tmp_path)
+
+    async def scenario() -> str | None:
+        switch, hand = _a_switch_and_its_hand_off()
+        ui.err_console.print("the narration line the terminal is holding")
+        assert await asyncio.to_thread(terminal.entered.wait, UNTIL_WITHIN_S)
+        waiting = asyncio.ensure_future(
+            hand.wait(
+                _STILL_ASKED,
+                timeout_s=2 * ui.HELD_WRITE_S if way == "its deadline" else None,
+                until_abort=way == "a failed heartbeat",
+                deliberate=True,
+            )
+        )
+        await asyncio.sleep(ASK_POLL_S)
+        if way == "q":
+            switch._fire("'q' pressed")
+        elif way == "a failed heartbeat":
+            switch.abort.set()
+        elif way == "a second Ctrl-C":
+            waiting.cancel()
+        done, _ = await asyncio.wait({waiting}, timeout=UNTIL_WITHIN_S)
+        assert waiting in done, f"the wait went on after {way}"
+        assert waiting.cancelled() or waiting.result() is False
+        terminal.release()
+        writer = ui._writer
+        assert writer is not None
+        assert await asyncio.to_thread(writer.drain, UNTIL_WITHIN_S)
+        return hand.ended
+
+    try:
+        with ui.writing():
+            ended = asyncio.run(scenario())
+    finally:
+        terminal.release()
+        capture.close()
+    expected = {"its deadline": "timeout", "q": "kill switch", "a failed heartbeat": "stopped"}
+    assert ended == expected.get(way), ended
+    assert _STILL_ASKED not in terminal.getvalue(), (
+        f"the wait ended on {way} on the question's way, and the question was written to the "
+        "terminal afterwards, as if it were still asked"
+    )
+    saved = (tmp_path / "terminal.txt").read_text(encoding="utf-8")
+    assert cli_mod._TerminalHandOff.NOT_SHOWN.format(question=_STILL_ASKED) in saved, saved
+    assert ended is None or cli_mod._TerminalHandOff.WAIT_ENDED[ended] in saved, saved
+
+
+def test_a_hand_off_question_held_in_its_own_write_is_followed_by_the_end_of_its_wait(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A question whose own write the terminal holds is already on its way, and nothing can take
+    it back: the terminal shows it once it takes writes again, after its wait has ended. The line
+    after it says the question is no longer asked, so nobody answers a question nobody waits
+    for."""
+    from roboglot import ui
+    from tests.support import UNTIL_WITHIN_S, HeldTerminal
+
+    monkeypatch.setattr(ui, "_writer", None)
+    terminal = HeldTerminal()  # held from the first write on, which is the question's own
+    monkeypatch.setattr(ui, "err_console", _held_hand_off_tee(terminal))
+
+    async def scenario() -> tuple[bool, str | None]:
+        _switch, hand = _a_switch_and_its_hand_off()
+        came = await hand.wait(
+            _STILL_ASKED, timeout_s=2 * ui.HELD_WRITE_S, until_abort=False, deliberate=True
+        )
+        assert terminal.entered.is_set(), "the terminal never held the question's write"
+        terminal.release()
+        writer = ui._writer
+        assert writer is not None
+        assert await asyncio.to_thread(writer.drain, UNTIL_WITHIN_S)
+        return came, hand.ended
+
+    try:
+        with ui.writing():
+            came, ended = asyncio.run(scenario())
+    finally:
+        terminal.release()
+    assert came is False and ended == "timeout", (came, ended)
+    over = cli_mod._TerminalHandOff.NO_LONGER_ASKED
+    assert terminal.getvalue().split() == [*_STILL_ASKED.split(), *over.split()], terminal.writes
+
+
+@pytest.mark.parametrize("writer", [False, True], ids=["no writer", "under the writer"])
+def test_a_hand_off_question_the_terminal_refused_is_answered_by_no_enter(
+    writer: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A question the stream refuses raises out of the wait, and the teardown goes on without it.
+    Under a run's writer the refusal was counted there and the wait for Enter went on, so a press
+    answered a question nobody saw, and opened the jaws. It is raised out of the wait now too."""
+    import errno
+
+    from roboglot import ui
+    from tests.support import UNTIL_WITHIN_S
+
+    class Refuses(io.StringIO):
+        def write(self, s: str) -> int:
+            raise BlockingIOError(errno.EAGAIN, "write could not complete without blocking")
+
+    monkeypatch.setattr(ui, "_writer", None)
+    monkeypatch.setattr(ui, "err_console", _held_hand_off_tee(Refuses()))
+    asked: list[bool] = []
+
+    async def scenario() -> None:
+        switch, hand = _a_switch_and_its_hand_off()
+
+        async def enter(**_: Any) -> bool:
+            asked.append(True)
+            return True
+
+        monkeypatch.setattr(switch, "wait_for_enter", enter)
+        with pytest.raises(BlockingIOError):
+            await asyncio.wait_for(hand.wait(_STILL_ASKED, deliberate=True), UNTIL_WITHIN_S)
+
+    with ui.writing() if writer else contextlib.nullcontext():
+        asyncio.run(scenario())
+    assert not asked, "an Enter was waited for, for a question nobody saw"
+
+
+def test_an_enter_typed_before_the_next_question_shows_never_answers_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """After a question taken back on its way, the next is answered only by a press made after it
+    is on the terminal, by the rule every deliberate question keeps (`TYPED_AHEAD_S`, a bare Enter
+    standing alone): an Enter typed for the one taken back, while the next still waited behind
+    the held write, never answers the next. Stand-in for the key thread: `_heard_enter`, what it
+    calls with what it read."""
+    from roboglot import release, ui
+    from roboglot.safety import ENTER_ALONE_S, TYPED_AHEAD_S
+    from tests.support import UNTIL_WITHIN_S, HeldTerminal
+
+    monkeypatch.setattr(ui, "_writer", None)
+    terminal = HeldTerminal()
+    monkeypatch.setattr(ui, "err_console", _held_hand_off_tee(terminal))
+    seconds = 4 * (TYPED_AHEAD_S + ENTER_ALONE_S)
+
+    async def scenario() -> tuple[str | None, str]:
+        switch, hand = _a_switch_and_its_hand_off()
+        ui.err_console.print("the narration line the terminal is holding")
+        assert await asyncio.to_thread(terminal.entered.wait, UNTIL_WITHIN_S)
+        await hand.wait(
+            _STILL_ASKED, timeout_s=2 * ui.HELD_WRITE_S, until_abort=False, deliberate=True
+        )
+        first = hand.ended
+        asking = asyncio.ensure_future(release.ask(hand, "the fold missed: clear the way", seconds))
+        await asyncio.sleep(TYPED_AHEAD_S + ENTER_ALONE_S)  # past the next one's half second
+        switch._heard_enter("")  # the Enter meant for the one taken back
+        await asyncio.sleep(ENTER_ALONE_S)  # and it stands alone
+        terminal.release()
+        return first, await asyncio.wait_for(asking, UNTIL_WITHIN_S)
+
+    try:
+        with ui.writing():
+            first, answer = asyncio.run(scenario())
+    finally:
+        terminal.release()
+    assert first == "timeout", first
+    assert answer == release.NOBODY, (
+        f"an Enter typed before the question was on the terminal answered it: {answer!r}"
+    )
+
+
+def test_a_question_cut_short_on_its_way_is_not_filed_as_the_last_questions_no(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A wait that ended on its question's way to the terminal skipped the wait for Enter, which is
+    what sets `declined` afresh, and the hand-off read it all the same: on a switch whose last
+    question was answered with a typed line, a question nobody saw was filed as "answered no".
+    The run that gets here: `--by-hand`, the hand-back answered `n`, the fold misses, and
+    `release`'s first question waits out its deadline behind a held write. Every road resets what
+    the wait for Enter does now. Stand-ins: the typed `n` is `KillSwitch._heard_enter("n")`, what
+    the key thread calls, typed until the first question takes it; the held terminal is
+    `HeldTerminal`, let go once the second question has its answer."""
+    from roboglot import release, ui
+    from roboglot.agent.loop import AgentLoop
+    from roboglot.safety import TYPED_AHEAD_S
+    from tests.support import UNTIL_WITHIN_S, HeldTerminal
+
+    monkeypatch.setattr(ui, "_writer", None)
+    terminal = HeldTerminal(held=False)
+    monkeypatch.setattr(ui, "err_console", _held_hand_off_tee(terminal))
+
+    async def scenario() -> tuple[str | None, str]:
+        switch, hand = _a_switch_and_its_hand_off()
+        back = asyncio.ensure_future(
+            hand.wait(
+                AgentLoop.HAND_IT_BACK, timeout_s=UNTIL_WITHIN_S, until_abort=False, deliberate=True
+            )
+        )
+        while not back.done():  # past the half second the question must have been up for
+            switch._heard_enter("n")
+            await asyncio.wait({back}, timeout=TYPED_AHEAD_S)
+        assert back.result() is False
+        first = hand.ended
+        terminal.hold()
+        ui.err_console.print("the fold's line the terminal is holding")
+        assert await asyncio.to_thread(terminal.entered.wait, UNTIL_WITHIN_S)
+        answer = await release.ask(hand, "the fold missed: clear the way", 2 * ui.HELD_WRITE_S)
+        terminal.release()
+        return first, answer
+
+    try:
+        with ui.writing():
+            first, answer = asyncio.run(scenario())
+    finally:
+        terminal.release()
+    assert first == "declined", first
+    assert answer == release.NOBODY, (
+        f"a question that never reached the terminal, cut by its deadline, was filed as "
+        f"{answer!r}: the no typed to the question before it"
+    )
 
 
 async def test_the_terminal_hand_off_stops_on_a_fresh_press_only() -> None:

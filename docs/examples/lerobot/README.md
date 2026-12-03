@@ -349,7 +349,8 @@ its way and run `roboglot robot release arm-01`, which folds the arm to its rest
 of it there: support the arm while it connects, because connecting takes torque off every motor
 for a moment. Of this, `roboglot robot release` has run on an arm, in [E117](e117/) and
 [E171](e171/), where it folded the arm to its rest pose and let go of it there. The two questions
-after a fold that misses have not, and `e172`, `e173`, `e174` and `e176` are what would settle them.
+after a fold that misses have been put by a run's own close, the first in [E172](e172/) and both in
+[E173](e173/). What no log shows of them yet is in `e174` and `e176`.
 
 After the Enter that starts a by-hand run, keep a hand on a link until it prints `you can let go`:
 torque comes back on under your hand, and an arm it refuses to take hold of stays limp. At the end
@@ -426,16 +427,16 @@ on the lab's `arm-01`, on Roboglot 0.12.0: `e001/circle`, `e003/small-then-tall`
 `e114/as-fast-as-you-can` and `e116/slow-raise`. Every run of `e001`, `e022` and `e114` ended
 before the pilot's first call, at connect or on the rest move. The other 213 files had not run
 on an arm by then. Later runs of more of them on `arm-01`, on the lab's install, are what
-[ADR-0055](../../adr/0055-a-pilot-can-play-a-part.md) answers, and nothing Roboglot changed after
-that afternoon has run on an arm. The budgets are estimates, sized so that a run which goes well
-finishes well inside them, and the task files are plain text:
+[ADR-0055](../../adr/0055-a-pilot-can-play-a-part.md) answers, and every example with a log of a run
+since is in the table at the top of this page. The budgets are estimates, sized so that a run which
+goes well finishes well inside them, and the task files are plain text:
 [reference/glot-spec.md](../../reference/glot-spec.md) is what every field means.
 
 ## The files added for Roboglot 0.30.0
 
 `e166` to `e207`, and the task file `e126` never had, came on 2 November 2026, once an arm had
 arrived to run them on and the releases since 0.19.0 had changed what there was to try. Most are
-about safety. None of them has run on an arm, and neither has anything they test unless it says so.
+about safety. The ones that have run on an arm since have a log, which the table at the top ticks.
 
 `e166` cuts the servo supply mid-move, and it comes before any line that moves a joint on purpose,
 because the switch is the one stop that works in every case. `e207` asks what a servo does with an
@@ -459,7 +460,7 @@ arm then pushes less.
 past `--lock-glotfile`, the brake after the budget, a false note in a robot's memory, the sign of
 `e122` handed over as a task picture, and the one to read before `e145`. Over MCP a `stop` sent
 beside a running `move_joints` ends it where it is, and the call that asked for the move comes back
-saying so ([guides/mcp.md](../../guides/mcp.md)). That is `e196`, and it has run on the arm's twin
+saying so ([guides/mcp.md](../../guides/mcp.md)). That is `e196`, and it has run on `lerobot:mock`
 and not on the arm. A chat still takes its time to send one, so in a chat the power switch is the
 stop, and in a terminal `roboglot drive`'s Enter ends the move (`e186`).
 
@@ -482,7 +483,7 @@ here: whether playing changed anything, and whether the verdict goes through wit
 How they were checked, on 0.30.0 from PyPI. Every line of the run sheet, old and new, ran to the
 refusal it should reach against a registry whose port does not exist, so none is refused for a
 flag, an LLM or a file. What takes a person's keys ran in a real console, on `lerobot:mock` and on
-the arm's twin, with a scripted stand-in for the LLM: the by-hand wait, both questions over a
+a simulated arm Roboglot had then, with a scripted stand-in for the LLM: the by-hand wait, both questions over a
 missed fold and each left unanswered, Ctrl-C mid-move, during a fold, in a person's hands and during
 an LLM call, a second press, the dry run and the policies, and `--lock-glotfile` and the budget's
 brake over MCP. That says the commands are right and the lines they quote are real. It says nothing
@@ -491,7 +492,8 @@ about the arm.
 ## The files added for Roboglot 0.30.3
 
 `e208` to `e220` came on 3 November 2026, for what 0.30.1, 0.30.2 and 0.30.3 changed between a
-person and a moving arm, and none of them has run on an arm. Eleven of them run the bundled
+person and a moving arm. [E210](e210/), [E211](e211/) and [E214](e214/) have run on an arm since,
+and the rest have no log. Eleven of them run the bundled
 `lerobot-lookout` with `--llm fake`, or a command, so they cost no key, and `e219` uses the reach of
 `e180`, whose run an LLM flies.
 
@@ -509,5 +511,5 @@ terminal usable.
 How they were checked, on the commit that became 0.30.3. `e208` to `e214` and `e217` to `e219` ran on
 `lerobot:mock` or the real backend over a stand-in arm, in a real Windows console with the presses
 made as the sheet says, and what the sheet quotes is what that printed. `e215` ran on the mock with
-its stand-in serving, and `e216` on the arm's twin, whose clock runs fast, so with `--after 0.2`. `e220`
+its stand-in serving, and `e216` runs on `lerobot:mock`, whose clock runs fast, so with `--after 0.2`. `e220`
 ran in Docker under a real `bash`. Nothing any of them says about a hand on the arm has met a hand.

@@ -38,7 +38,7 @@ Prove the only real emergency stop before any line moves a joint on purpose: cut
 * In both parts the LLM read the arm, judged the lift `feasible` and sent `move_joints` with elbow_flex 76 over 10 s, from 96 at rest.
 * In Part 1 the supply went near the end of the lift, 9.7 s into it: the last goal the arm answered was elbow_flex 76.6. 0.4 s later the move had failed, `Failed to sync read 'Present_Position' from motor IDs [1, 2, 3, 4, 5, 6] after 3 tries`, and the stop Roboglot sent after it was refused. The heartbeat failed next, and the run's own read of the arm ended it in an error, in one line and with no Python traceback: `the arm did not answer`.
 * In Part 2 the supply went partway through, 6.4 s in: the last goal was elbow_flex 83.4, and 0.2 s later the heartbeat met the silence first, `heartbeat failed: the arm did not answer`. The move failed after it, and the run ended `ABORTED`.
-* Every `stop` Roboglot sent after the cut was refused, `the hold did not reach the arm`, and the fold failed too, `the arm did not reach its rest pose`. Nothing asked the person anything, and both runs closed with `roboglot cannot tell whether the arm is holding itself up`, telling them to hold it and cut its power.
+* Every `stop` Roboglot sent after the cut was refused, `the hold did not reach the arm`, and the fold failed too, `the arm did not reach its rest pose`. Nothing asked the person anything, and both runs closed with `Roboglot cannot tell whether the arm is holding itself up`, telling them to hold it and cut its power.
 
 ## What the run did not show
 

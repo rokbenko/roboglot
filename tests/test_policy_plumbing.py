@@ -218,6 +218,47 @@ def test_a_token_found_nowhere_is_refused_as_the_arm_is_built(
     assert adapter.transport.policy_loop is not None  # type: ignore[attr-defined]
 
 
+def test_this_machines_own_server_token_goes_to_no_server_elsewhere(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`roboglot policy serve` writes a token to a file for the client beside it, and a run or a
+    check with no token typed sent that one to whatever `--policy-url` named, an https server on
+    another machine too, which could then drive this machine's server with it. The file is read
+    for a loopback address alone. A variable a person exported goes where they point it."""
+    own = "t0ken-of-this-machines-own-server"
+    kept = tmp_path / "policy.token"
+    kept.write_text(own, encoding="utf-8")
+    monkeypatch.setattr(wire, "DEFAULT_TOKEN_FILE", str(kept))
+    monkeypatch.delenv(wire.TOKEN_ENV, raising=False)
+    built: list[tuple[str, str]] = []
+    real = RemoteRunner.__init__
+
+    def watched(self: RemoteRunner, url: str, *, token: str, **kw: Any) -> None:
+        built.append((url, token))
+        real(self, url, token=token, **kw)
+
+    monkeypatch.setattr(RemoteRunner, "__init__", watched)
+
+    def arm(url: str) -> None:
+        make_adapter("lerobot:real", address="COM5", policy=PolicyChoice(url))
+
+    elsewhere = "https://gpu.invalid"
+    with pytest.raises(AdapterError, match=f"no token for the policy server at {elsewhere}") as no:
+        arm(elsewhere)
+    assert wire.TOKEN_ENV in str(no.value) and "--policy-token" in str(no.value)
+    checked = runner.invoke(app, ["policy", "check", "--policy-url", elsewhere])
+    said = " ".join(plain_text(checked.output).split())
+    assert checked.exit_code == 1 and "no token for the policy server at" in said, said
+    assert own not in str(no.value) + said and not built
+    here = ["http://127.0.0.1:9875", "http://[::1]:9875", "https://127.0.0.1:9875"]
+    for url in here:
+        arm(url)
+    assert built == [(url, own) for url in here]
+    monkeypatch.setenv(wire.TOKEN_ENV, TOKEN)
+    arm(elsewhere)
+    assert built[-1] == (elsewhere, TOKEN)
+
+
 def _plugin(monkeypatch: pytest.MonkeyPatch, make: Any) -> str:
     """A third party's adapter, installed here as `toybot` with one backend, whose `make()` is
     `make` and whose `describe()` takes no policy either."""
