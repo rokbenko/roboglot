@@ -538,6 +538,6 @@ def manifest_json_schema() -> dict[str, Any]:
     schema = RobotManifest.model_json_schema()
     return {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "$id": "https://github.com/rokbenko/quackd/blob/main/roboglot/adapters/manifest.schema.json",
+        "$id": "https://github.com/rokbenko/roboglot/blob/main/roboglot/adapters/manifest.schema.json",
         **schema,
     }

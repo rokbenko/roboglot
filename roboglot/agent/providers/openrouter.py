@@ -82,7 +82,7 @@ UNREAD_ADDRESS = "an address Roboglot cannot read"
 credential, as the provider's own refusals say it (`openai._quoted`)."""
 
 ATTRIBUTION: dict[str, str] = {
-    "HTTP-Referer": "https://github.com/rokbenko/quackd",
+    "HTTP-Referer": "https://github.com/rokbenko/roboglot",
     "X-OpenRouter-Title": "roboglot",
 }
 """Sent with every request, the LLM list's included. OpenRouter credits an app on its public

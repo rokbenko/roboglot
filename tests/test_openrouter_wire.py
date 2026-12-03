@@ -95,7 +95,7 @@ def test_every_request_says_who_is_asking_and_what_it_insists_on(tmp_path: Path)
     for post in posts:
         assert post.path == "/api/v1/chat/completions"
         assert post.headers["authorization"] == f"Bearer {KEY}"
-        assert post.headers["http-referer"] == "https://github.com/rokbenko/quackd"
+        assert post.headers["http-referer"] == "https://github.com/rokbenko/roboglot"
         assert post.headers["x-openrouter-title"] == "roboglot"
         assert post.headers["user-agent"].startswith("AsyncOpenAI/Python")
         assert post.body["model"] == "openai/gpt-6-sol"

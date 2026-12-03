@@ -234,7 +234,9 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   home directory, `.env` variables and an MCP configuration from before need renaming to match,
   and what older entries below say about files in the home directory, the keys 0.23 to 0.28 left
   there among them, means the renamed one. A robot on an earlier release does not discover one on
-  this release.
+  this release. The repository is `github.com/rokbenko/roboglot`, GitHub sends the earlier address
+  there, and the links, the two schemas' `$id`s and the `HTTP-Referer` OpenRouter is sent say the
+  new one.
 - **The Enter that starts a `--by-hand` run is pressed on purpose.** It takes hold of the arm
   where you put it and starts the run, and it was the one such question that took any Enter: one
   typed before the question was printed, or the next repeat of an Enter held down from the
@@ -4539,7 +4541,7 @@ their makers' published figures, are what has run.
   them. They hold private keys, so delete them yourself once you are done with them, with
   `rm -r ~/.roboglot/keys ~/.roboglot/known_robots.json` or the same paths under the folder
   `--registry-dir` or `ROBOGLOT_REGISTRY_DIR` named. The commands and what they wrote are at
-  [docs/passport/ as of v0.28.0](https://github.com/rokbenko/quackd/tree/v0.28.0/docs/passport).
+  [docs/passport/ as of v0.28.0](https://github.com/rokbenko/roboglot/tree/v0.28.0/docs/passport).
 - **Breaking. QR stickers.** `roboglot passport qr`, `roboglot meet` on a picture, and the `#rp=` short
   id after a passport's URL. `roboglot ui` still prints a QR code for a phone to open the page.
 - **Breaking. The MQTT and ROS 2 bindings.** A passport retained on a broker, `meet mqtt://`, the
@@ -4667,7 +4669,7 @@ Known limitations.
   start and after a bump or a fall until two stops agree. `map` draws it, the place verbs mark
   places in it, and a recorded GIF of the cartoon shades the floor it has not seen. Without `--room`
   each simulator lays out the walled arena it always has, and keeps no map
-  ([docs/concepts/places.md](https://github.com/rokbenko/quackd/blob/v0.34.0/docs/concepts/places.md#a-room-for-the-simulator)).
+  ([docs/concepts/places.md](https://github.com/rokbenko/roboglot/blob/v0.34.0/docs/concepts/places.md#a-room-for-the-simulator)).
 - **`go_to_place` walks back to a place.** On the robot's own reading of where it is, never its
   camera: round what its map has seen to be solid when it keeps a map and its size is known,
   crossing unseen floor only where no seen way goes, and straight otherwise, never further blind
@@ -4707,7 +4709,7 @@ Known limitations.
   why: on odometry alone it keeps no map, and beside `mapd` nothing publishes its body radius.
   The pilot reads why beside the body, and a task that needs `explore` is refused in those words
   by `roboglot run`, `roboglot validate` and MCP alike
-  ([docs/adapters/microduck/README.md](https://github.com/rokbenko/quackd/blob/v0.34.0/docs/adapters/microduck/README.md#explore-walking-to-what-its-map-has-not-seen),
+  ([docs/adapters/microduck/README.md](https://github.com/rokbenko/roboglot/blob/v0.34.0/docs/adapters/microduck/README.md#explore-walking-to-what-its-map-has-not-seen),
   [ADR-0071](docs/adr/0071-a-duck-explores-what-its-map-has-not-seen-and-stops-so-the-map-can-look.md)).
 - **`find`: a Microduck explores until it sees what it was asked for.** `find(target,
   minutes)` explores as `explore` does, with a camera frame at every look and a whole turn of
@@ -4717,13 +4719,13 @@ Known limitations.
   for the target says so rather than that it saw none. A label the detector never gives is
   refused before anything moves, now that detectors say which labels they give. It is offered
   where `explore` is and the duck has a camera, and asks first
-  ([docs/adapters/microduck/README.md](https://github.com/rokbenko/quackd/blob/v0.34.0/docs/adapters/microduck/README.md#find-looking-for-something-by-exploring)).
+  ([docs/adapters/microduck/README.md](https://github.com/rokbenko/roboglot/blob/v0.34.0/docs/adapters/microduck/README.md#find-looking-for-something-by-exploring)).
 - **Two starters that explore: `find-the-ball` and `favourite-spot`.** `find-the-ball` finds the
   ball hidden in the room the duck does not start in, walks up to it, says where it was and walks
   back to `start`. `favourite-spot` marks where the duck stands, explores, and walks back to it.
   Both run in the duck's simulator given a room, `roboglot run find-the-ball --room two-rooms --yes`,
   and the scripted pilot completes each on 10 of 10 seeds, judged by the simulator's own truth
-  ([docs/guides/explore.md](https://github.com/rokbenko/quackd/blob/v0.34.0/docs/guides/explore.md)).
+  ([docs/guides/explore.md](https://github.com/rokbenko/roboglot/blob/v0.34.0/docs/guides/explore.md)).
 - **`roboglot validate --room`.** Checks a task against the robot's simulator laid out in a room,
   which offers the place verbs, `explore` and `find`. A task that names no robot is checked
   against every verb something installed here offers, now a simulator in a room among them.
@@ -7715,7 +7717,7 @@ what a version promises and how one ships.
 - **The arm simulator's sweeps cite the nightly job's first run.** Dispatched on `main` on
   2026-09-29, at the commit tagged `v0.16.0`, `lerobot-sim-assets` fetched the maker's model and
   passed the grasp sweep, `lerobot-lookout`'s rehearsal and the grasp task's rehearsal ten of
-  ten each ([run 36523568197](https://github.com/rokbenko/quackd/actions/runs/36523568197)).
+  ten each ([run 36523568197](https://github.com/rokbenko/roboglot/actions/runs/36523568197)).
   README.md, docs/adapter-status.md and the arm's page cited only the sweeps run by hand on
   2026-09-27.
 - **ADR-0048 records one more place the code settled differently from the plan.** The plan had
@@ -8412,7 +8414,7 @@ below, lists what only the hardware can settle.
   and it and `roboglot robot release` say it is the simulator rather than asking anybody to hold an
   arm. Its ✅ rests on a seeded grasp sweep on the maker's model, judged by the world's truth,
   and it never raises `lerobot:real`'s
-  ([docs/adapters/lerobot.md](https://github.com/rokbenko/quackd/blob/v0.34.0/docs/adapters/lerobot/README.md#the-simulator-lerobotmujoco)).
+  ([docs/adapters/lerobot.md](https://github.com/rokbenko/roboglot/blob/v0.34.0/docs/adapters/lerobot/README.md#the-simulator-lerobotmujoco)).
 - **`roboglot robot twin SOURCE [NAME]` registers a simulator of a registered arm.** NAME is
   `SOURCE-sim` unless given, its address is the calibration file SOURCE's runs read, and it
   copies SOURCE's rest pose, pilot and each camera the simulator renders, naming any it leaves
@@ -8420,7 +8422,7 @@ below, lists what only the hardware can settle.
   registered LeRobot arm, a missing calibration file, a serial port where the file goes, and
   `--force` over anything but a `lerobot:mujoco` robot, so no arm is ever overwritten by its own
   simulator. `--robot arm-01:mujoco` does not parse, and this is the command instead
-  ([docs/registry.md](https://github.com/rokbenko/quackd/blob/v0.34.0/docs/guides/registry.md#a-simulator-of-an-arm)).
+  ([docs/registry.md](https://github.com/rokbenko/roboglot/blob/v0.34.0/docs/guides/registry.md#a-simulator-of-an-arm)).
 - **`roboglot preflight FILES --robot NAME --llm VENDOR[:MODEL]` rehearses task files on a
   simulator.** A robot that is not a simulator is refused before it is built, with a pointer to
   `robot twin`, and so is a pilot nobody named: the scripted one runs only when typed as
@@ -8443,7 +8445,7 @@ below, lists what only the hardware can settle.
   checks read the transcript. Object checks read the simulator's truth, latched on the way into
   the teardown's stop or at its peak before then, which is kept off the state's extras, so the
   pilot and an MCP client never see it. It is never the frontmatter, which an MCP pilot is
-  handed whole ([docs/adapters/lerobot.md](https://github.com/rokbenko/quackd/blob/v0.34.0/docs/adapters/lerobot/README.md#the-sidecar)).
+  handed whole ([docs/adapters/lerobot.md](https://github.com/rokbenko/roboglot/blob/v0.34.0/docs/adapters/lerobot/README.md#the-sidecar)).
 - **`roboglot[lerobot-sim]` installs the simulator.** It is `roboglot-lerobot[sim]`, the arm's
   package with MuJoCo and without LeRobot, so it needs no torch and installs on Python 3.11.
   `roboglot doctor` gains a `lerobot-sim (mujoco)` row, and a row in its transports table saying
@@ -8578,7 +8580,7 @@ below, lists what only the hardware can settle.
 
 - **Breaking. Roboglot's Jetson container, the workflow that built it and its `.dockerignore`.**
   The Dockerfile, the compose file and their README went with their directory,
-  [`deploy/jetson/`](https://github.com/rokbenko/quackd/tree/v0.13.0/deploy/jetson), linked here
+  [`deploy/jetson/`](https://github.com/rokbenko/roboglot/tree/v0.13.0/deploy/jetson), linked here
   at the `v0.13.0` tag, where the files still are. The arm64 image workflow,
   `.github/workflows/jetson-image.yml`, went with them, and so did `.dockerignore`, whose only
   consumer was that Dockerfile. `tests/test_deploy_jetson.py` is removed too, and its two tests
@@ -9054,7 +9056,7 @@ it counts.
 - **Roboglot has a path onto an NVIDIA Jetson, and a Jetson is a host rather than a body.**
   There is no adapter, no extra and no `--robot jetson:...`: the board runs the Roboglot
   process the way a laptop does, and everything interesting is about what runs beside it.
-  [`deploy/jetson/`](https://github.com/rokbenko/quackd/tree/v0.13.0/deploy/jetson) is a Dockerfile that builds Roboglot from the
+  [`deploy/jetson/`](https://github.com/rokbenko/roboglot/tree/v0.13.0/deploy/jetson) is a Dockerfile that builds Roboglot from the
   checkout you build it in, with its third-party Python packages pinned by `uv.lock`, onto a
   plain Debian Python image with no CUDA in it at all, and a compose file that gives the GPU
   to Ollama and nothing to Roboglot. The Roboglot service is behind a profile with
@@ -13330,49 +13332,49 @@ First release: sim-first, honest about hardware.
 - The README hero is a scripted-pilot recording; a real-model recording needs an API key.
 - Non-Anthropic default model IDs are unverified; override with `ROBOGLOT_MODEL`.
 
-[Unreleased]: https://github.com/rokbenko/quackd/compare/v0.34.0...HEAD
-[0.34.0]: https://github.com/rokbenko/quackd/compare/v0.33.0...v0.34.0
-[0.33.0]: https://github.com/rokbenko/quackd/compare/v0.32.0...v0.33.0
-[0.32.0]: https://github.com/rokbenko/quackd/compare/v0.31.3...v0.32.0
-[0.31.3]: https://github.com/rokbenko/quackd/compare/v0.31.2...v0.31.3
-[0.31.2]: https://github.com/rokbenko/quackd/compare/v0.31.1...v0.31.2
-[0.31.1]: https://github.com/rokbenko/quackd/compare/v0.31.0...v0.31.1
-[0.31.0]: https://github.com/rokbenko/quackd/compare/v0.30.3...v0.31.0
-[0.30.3]: https://github.com/rokbenko/quackd/compare/v0.30.2...v0.30.3
-[0.30.2]: https://github.com/rokbenko/quackd/compare/v0.30.1...v0.30.2
-[0.30.1]: https://github.com/rokbenko/quackd/compare/v0.30.0...v0.30.1
-[0.30.0]: https://github.com/rokbenko/quackd/compare/v0.29.1...v0.30.0
-[0.29.1]: https://github.com/rokbenko/quackd/compare/v0.29.0...v0.29.1
-[0.29.0]: https://github.com/rokbenko/quackd/compare/v0.28.0...v0.29.0
-[0.28.0]: https://github.com/rokbenko/quackd/compare/v0.27.0...v0.28.0
-[0.27.0]: https://github.com/rokbenko/quackd/compare/v0.26.0...v0.27.0
-[0.26.0]: https://github.com/rokbenko/quackd/compare/v0.25.0...v0.26.0
-[0.25.0]: https://github.com/rokbenko/quackd/compare/v0.24.0...v0.25.0
-[0.24.0]: https://github.com/rokbenko/quackd/compare/v0.23.0...v0.24.0
-[0.23.0]: https://github.com/rokbenko/quackd/compare/v0.22.0...v0.23.0
-[0.22.0]: https://github.com/rokbenko/quackd/compare/v0.21.0...v0.22.0
-[0.21.0]: https://github.com/rokbenko/quackd/compare/v0.20.0...v0.21.0
-[0.20.0]: https://github.com/rokbenko/quackd/compare/v0.19.1...v0.20.0
-[0.19.1]: https://github.com/rokbenko/quackd/compare/v0.19.0...v0.19.1
-[0.19.0]: https://github.com/rokbenko/quackd/compare/v0.18.1...v0.19.0
-[0.18.1]: https://github.com/rokbenko/quackd/compare/v0.18.0...v0.18.1
-[0.18.0]: https://github.com/rokbenko/quackd/compare/v0.17.1...v0.18.0
-[0.17.1]: https://github.com/rokbenko/quackd/compare/v0.17.0...v0.17.1
-[0.17.0]: https://github.com/rokbenko/quackd/compare/v0.16.1...v0.17.0
-[0.16.1]: https://github.com/rokbenko/quackd/compare/v0.16.0...v0.16.1
-[0.16.0]: https://github.com/rokbenko/quackd/compare/v0.15.0...v0.16.0
-[0.15.0]: https://github.com/rokbenko/quackd/compare/v0.14.0...v0.15.0
-[0.14.0]: https://github.com/rokbenko/quackd/compare/v0.13.0...v0.14.0
-[0.13.0]: https://github.com/rokbenko/quackd/compare/v0.12.0...v0.13.0
-[0.12.0]: https://github.com/rokbenko/quackd/compare/v0.11.0...v0.12.0
-[0.11.0]: https://github.com/rokbenko/quackd/compare/v0.10.0...v0.11.0
-[0.10.0]: https://github.com/rokbenko/quackd/compare/v0.9.0...v0.10.0
-[0.9.0]: https://github.com/rokbenko/quackd/compare/v0.8.0...v0.9.0
-[0.8.0]: https://github.com/rokbenko/quackd/compare/v0.7.0...v0.8.0
-[0.7.0]: https://github.com/rokbenko/quackd/compare/v0.6.0...v0.7.0
-[0.6.0]: https://github.com/rokbenko/quackd/compare/v0.5.0...v0.6.0
-[0.5.0]: https://github.com/rokbenko/quackd/compare/v0.4.0...v0.5.0
-[0.4.0]: https://github.com/rokbenko/quackd/compare/v0.3.0...v0.4.0
-[0.3.0]: https://github.com/rokbenko/quackd/compare/v0.2.0...v0.3.0
-[0.2.0]: https://github.com/rokbenko/quackd/compare/v0.1.0...v0.2.0
-[0.1.0]: https://github.com/rokbenko/quackd/releases/tag/v0.1.0
+[Unreleased]: https://github.com/rokbenko/roboglot/compare/v0.34.0...HEAD
+[0.34.0]: https://github.com/rokbenko/roboglot/compare/v0.33.0...v0.34.0
+[0.33.0]: https://github.com/rokbenko/roboglot/compare/v0.32.0...v0.33.0
+[0.32.0]: https://github.com/rokbenko/roboglot/compare/v0.31.3...v0.32.0
+[0.31.3]: https://github.com/rokbenko/roboglot/compare/v0.31.2...v0.31.3
+[0.31.2]: https://github.com/rokbenko/roboglot/compare/v0.31.1...v0.31.2
+[0.31.1]: https://github.com/rokbenko/roboglot/compare/v0.31.0...v0.31.1
+[0.31.0]: https://github.com/rokbenko/roboglot/compare/v0.30.3...v0.31.0
+[0.30.3]: https://github.com/rokbenko/roboglot/compare/v0.30.2...v0.30.3
+[0.30.2]: https://github.com/rokbenko/roboglot/compare/v0.30.1...v0.30.2
+[0.30.1]: https://github.com/rokbenko/roboglot/compare/v0.30.0...v0.30.1
+[0.30.0]: https://github.com/rokbenko/roboglot/compare/v0.29.1...v0.30.0
+[0.29.1]: https://github.com/rokbenko/roboglot/compare/v0.29.0...v0.29.1
+[0.29.0]: https://github.com/rokbenko/roboglot/compare/v0.28.0...v0.29.0
+[0.28.0]: https://github.com/rokbenko/roboglot/compare/v0.27.0...v0.28.0
+[0.27.0]: https://github.com/rokbenko/roboglot/compare/v0.26.0...v0.27.0
+[0.26.0]: https://github.com/rokbenko/roboglot/compare/v0.25.0...v0.26.0
+[0.25.0]: https://github.com/rokbenko/roboglot/compare/v0.24.0...v0.25.0
+[0.24.0]: https://github.com/rokbenko/roboglot/compare/v0.23.0...v0.24.0
+[0.23.0]: https://github.com/rokbenko/roboglot/compare/v0.22.0...v0.23.0
+[0.22.0]: https://github.com/rokbenko/roboglot/compare/v0.21.0...v0.22.0
+[0.21.0]: https://github.com/rokbenko/roboglot/compare/v0.20.0...v0.21.0
+[0.20.0]: https://github.com/rokbenko/roboglot/compare/v0.19.1...v0.20.0
+[0.19.1]: https://github.com/rokbenko/roboglot/compare/v0.19.0...v0.19.1
+[0.19.0]: https://github.com/rokbenko/roboglot/compare/v0.18.1...v0.19.0
+[0.18.1]: https://github.com/rokbenko/roboglot/compare/v0.18.0...v0.18.1
+[0.18.0]: https://github.com/rokbenko/roboglot/compare/v0.17.1...v0.18.0
+[0.17.1]: https://github.com/rokbenko/roboglot/compare/v0.17.0...v0.17.1
+[0.17.0]: https://github.com/rokbenko/roboglot/compare/v0.16.1...v0.17.0
+[0.16.1]: https://github.com/rokbenko/roboglot/compare/v0.16.0...v0.16.1
+[0.16.0]: https://github.com/rokbenko/roboglot/compare/v0.15.0...v0.16.0
+[0.15.0]: https://github.com/rokbenko/roboglot/compare/v0.14.0...v0.15.0
+[0.14.0]: https://github.com/rokbenko/roboglot/compare/v0.13.0...v0.14.0
+[0.13.0]: https://github.com/rokbenko/roboglot/compare/v0.12.0...v0.13.0
+[0.12.0]: https://github.com/rokbenko/roboglot/compare/v0.11.0...v0.12.0
+[0.11.0]: https://github.com/rokbenko/roboglot/compare/v0.10.0...v0.11.0
+[0.10.0]: https://github.com/rokbenko/roboglot/compare/v0.9.0...v0.10.0
+[0.9.0]: https://github.com/rokbenko/roboglot/compare/v0.8.0...v0.9.0
+[0.8.0]: https://github.com/rokbenko/roboglot/compare/v0.7.0...v0.8.0
+[0.7.0]: https://github.com/rokbenko/roboglot/compare/v0.6.0...v0.7.0
+[0.6.0]: https://github.com/rokbenko/roboglot/compare/v0.5.0...v0.6.0
+[0.5.0]: https://github.com/rokbenko/roboglot/compare/v0.4.0...v0.5.0
+[0.4.0]: https://github.com/rokbenko/roboglot/compare/v0.3.0...v0.4.0
+[0.3.0]: https://github.com/rokbenko/roboglot/compare/v0.2.0...v0.3.0
+[0.2.0]: https://github.com/rokbenko/roboglot/compare/v0.1.0...v0.2.0
+[0.1.0]: https://github.com/rokbenko/roboglot/releases/tag/v0.1.0

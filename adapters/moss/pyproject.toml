@@ -17,8 +17,8 @@ dependencies = ["roboglot>=0.34.0,<0.35"]
 moss = "roboglot_moss"
 
 [project.urls]
-Homepage = "https://github.com/rokbenko/quackd"
-Documentation = "https://github.com/rokbenko/quackd/blob/main/docs/adapters/moss/README.md"
+Homepage = "https://github.com/rokbenko/roboglot"
+Documentation = "https://github.com/rokbenko/roboglot/blob/main/docs/adapters/moss/README.md"
 
 [tool.hatch.version]
 path = "src/roboglot_moss/__init__.py"

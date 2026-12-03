@@ -104,7 +104,7 @@ def unit_text(
     return f"""# Written by `roboglot onboard`; running it again rewrites this file.
 [Unit]
 Description=Roboglot onboard: this robot's passport, its talk, and its brain
-Documentation=https://github.com/rokbenko/quackd/blob/main/docs/passport/roboglot.md
+Documentation=https://github.com/rokbenko/roboglot/blob/main/docs/passport/roboglot.md
 Wants=network-online.target bluetooth.service
 After=network-online.target bluetooth.service
 StartLimitIntervalSec=300

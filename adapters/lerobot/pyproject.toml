@@ -46,8 +46,8 @@ vla = [
 lerobot = "roboglot_lerobot"
 
 [project.urls]
-Homepage = "https://github.com/rokbenko/quackd"
-Documentation = "https://github.com/rokbenko/quackd/blob/main/docs/adapters/lerobot/README.md"
+Homepage = "https://github.com/rokbenko/roboglot"
+Documentation = "https://github.com/rokbenko/roboglot/blob/main/docs/adapters/lerobot/README.md"
 
 [tool.hatch.version]
 path = "src/roboglot_lerobot/__init__.py"

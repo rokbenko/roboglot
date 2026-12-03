@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/rokbenko/quackd/blob/main/docs/passport/schema/message.schema.json",
+  "$id": "https://github.com/rokbenko/roboglot/blob/main/docs/passport/schema/message.schema.json",
   "title": "Robot Passport v1.0 talk message",
   "description": "One talk message: the payload of a compact JWS whose protected header carries alg Ed25519 (or the older EdDSA), kid equal to from, and typ robot-passport-msg+jws. Every message is signed by its sender's robot key. The normative text is docs/passport/spec.md.",
   "type": "object",

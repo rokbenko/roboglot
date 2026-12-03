@@ -182,10 +182,10 @@ microduck-camera = ["roboglot-microduck[camera]>=0.34.0,<0.35"]
 roboglot = "roboglot.cli:main"
 
 [project.urls]
-Homepage = "https://github.com/rokbenko/quackd"
-Repository = "https://github.com/rokbenko/quackd"
-Issues = "https://github.com/rokbenko/quackd/issues"
-Changelog = "https://github.com/rokbenko/quackd/blob/main/CHANGELOG.md"
+Homepage = "https://github.com/rokbenko/roboglot"
+Repository = "https://github.com/rokbenko/roboglot"
+Issues = "https://github.com/rokbenko/roboglot/issues"
+Changelog = "https://github.com/rokbenko/roboglot/blob/main/CHANGELOG.md"
 
 # A contributor's environment, and what CI's jobs sync: a dependency group (PEP 735) and not an
 # extra, so it is never published with the wheel and nobody is offered `roboglot[dev]`. uv
