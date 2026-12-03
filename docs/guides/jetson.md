@@ -1,9 +1,10 @@
 # Roboglot and an NVIDIA Jetson
 
-A Jetson is a robot's computer with a GPU, small enough to ride on one. Roboglot stays on your
-laptop, and `--host` names the board. The board then lends it an LLM, a camera, a detector and
-its own health. A robot that carries a Jetson can also run `roboglot onboard` on it, to
-introduce itself to robots it meets.
+A Jetson is a robot's computer with a GPU, small enough to ride on one. Every Roboglot command
+but one stays on your laptop, and `--host` names the board. The board then lends the Roboglot
+there an LLM, a camera, a detector and its own health. The one command that does not stay is
+`roboglot onboard`, which a robot that carries a Jetson runs on it, to introduce itself to
+robots it meets.
 
 Nothing on this page has been run on a Jetson by this project. It is written from NVIDIA's own
 documentation, and Roboglot's side of it was exercised against fakes on a laptop.
@@ -69,8 +70,8 @@ roboglot robot add duck open_duck:bridge --address tcp://127.0.0.1:9871 --host 1
   or a server, as `robot add` refuses one without `--host`, and fails `doctor`'s host section.
   A `ROBOGLOT_HOST_TOKEN` with no board to go to is left unread.
 * **A token the daemon refuses.** The refusal says how to change the one that was sent. For a
-  token the robot keeps, that is `roboglot robot edit NAME --host-token`, because it outranks
-  `ROBOGLOT_HOST_TOKEN` and setting the variable changes nothing.
+  token the robot keeps, that is `roboglot robot edit NAME --host-token`, because the robot's
+  token outranks `ROBOGLOT_HOST_TOKEN` and setting the variable changes nothing.
 * **A team is refused with `--host`,** and with a host stored with one of its members, because
   a host is one camera and one detector. `ROBOGLOT_HOST` does not stop a team. It is the board
   you usually use rather than a claim about these bodies, and for a team it moves only a local
@@ -108,8 +109,9 @@ server, share a board with a robot's control loop ([below](#beside-a-robots-own-
   runs and Roboglot's bridge beside it ([adapters/moss/README.md](../adapters/moss/README.md)).
 
 The Microduck's onboard computer is a Radxa Zero 3W on an alpha and Seeed's RK3566 board on a
-beta, and the Open Duck Mini's is a Raspberry Pi Zero 2 W. For those, a Jetson is a second
-machine on the bench, lending its LLM and its detector to a robot that has neither.
+beta, and the Open Duck Mini's is a Raspberry Pi Zero 2 W, and none of them is a Jetson. For
+those, a Jetson is a second machine on the bench, lending its LLM and its detector to a robot
+that has neither.
 
 ## Which JetPack
 
@@ -205,7 +207,8 @@ ollama pull qwen3:4b             # 8 GB board. On 16 GB or more, qwen3:8b
 ```
 
 Read the installer before you run it, the same stance `bridge/open_duck/install.sh` takes about
-itself. This one writes a systemd unit and a user on a machine with a robot attached to it.
+itself, and for the same reason: this one writes a systemd unit and a user on a machine with a
+robot attached to it.
 
 **Leave it on loopback.** Ollama listens on `127.0.0.1:11434` unless it is told otherwise, and
 it authenticates nothing. Reach it through [the ssh tunnel](#from-the-laptop), which is what
@@ -553,8 +556,8 @@ sudo jetson_clocks               # pins clocks to that mode's maximum; does NOT 
   the power cap and not the thermal limit, so a board with modest cooling can end up slower
   than one a step below it. Measure yours with `tegrastats` running beside a real workload.
 * **`jetson_clocks` after a reboot.** NVIDIA's r36.4 developer guide documents `nvpmodel` but
-  says nothing about whether it survives one. The workaround its own forum recommends is a boot
-  time unit, so assume it does not.
+  says nothing about whether `jetson_clocks` survives a reboot. The workaround its own forum
+  recommends is a boot time unit, so assume it does not.
 
 **Drop the desktop if the board is headless.** `sudo systemctl set-default multi-user.target`
 gives the LLM back whatever the graphical session was holding, and
@@ -608,7 +611,8 @@ two rows, and the body's section an error, since no ToddlerBot was there:
 
 `roboglot onboard` is the one part of Roboglot that runs on a Jetson, and it runs there because
 a robot's identity belongs to its body. It is for a robot that carries the board, a humanoid or
-a robot on four legs. A board on the bench beside a robot is what `--host` is for.
+a robot on four legs. A board on the bench beside a robot is what `--host` is for, and
+everything else on this page still runs on the laptop.
 
 It keeps the robot's [Robot Passport](../passport/README.md), listens over Bluetooth LE for
 robots that come close, checks their passports, and lets the robot's brain talk to them over

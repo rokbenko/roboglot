@@ -236,7 +236,8 @@ runs/<timestamp>-team-hello/
 
 * **There is no per-robot `summary.json`.** The rollup is the team's, and a member's directory
   must not read as a solo run.
-* **`terminal.txt` is at the root** because every member narrated to one terminal.
+* **`terminal.txt` is at the root** for the same reason: every member narrated to one terminal,
+  so there is one file of what was on it.
 * **Times in `team.jsonl`** are stamped `t`, in wall seconds since the run started.
 * **`--run-name`** works here exactly as it does on a solo run. The slug goes in the directory
   name after the task (`runs/20260921-160600-team-hello-demo-2/`), and the text as you typed it

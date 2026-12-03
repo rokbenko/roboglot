@@ -61,8 +61,9 @@ day. They are the base rates rather than the higher ones some entries charge pas
 
 **The three Claude rows** are asked rather than told because they refuse a forced call.
 OpenRouter's migration guide for Claude 5.5 says a forced `tool_choice` on Opus 5.5 or Sonnet 5.5
-gets "the provider's 400", Anthropic's own sentence. Anthropic lists Fable 5.2 beside them. A turn
-answered in prose is the loop's to handle: it asks once more, then ends the run.
+gets "the provider's 400", Anthropic's own sentence. Anthropic lists Fable 5.2 beside them as
+refusing forced tool use. A turn answered in prose is the loop's to handle: it asks once more,
+then ends the run.
 
 ## Ids Roboglot does not carry
 
@@ -151,8 +152,8 @@ be waited out inside the task's `max_minutes`, and a day's still ends the run
 inside a `200` is not asked again.
 
 **Which providers serve a free LLM,** and what they do with a prompt, is up to them and to your
-OpenRouter [privacy settings](#where-your-prompt-goes), which can leave it with no provider you
-allow.
+OpenRouter [privacy settings](#where-your-prompt-goes), which can leave a free LLM with no
+provider you allow.
 
 ## Where your prompt goes
 
@@ -177,9 +178,10 @@ or your key, and nothing else is added.
 **What does not go.** Nothing the `openai` package reads out of the environment for itself. That
 is a line of `OPENAI_CUSTOM_HEADERS`, which may be a gateway's credential, and `OPENAI_ORG_ID` and
 `OPENAI_PROJECT_ID`, OpenAI's identifiers for an account. They go to OpenAI's own API and to the
-address `OPENAI_BASE_URL` gives `--llm openai`. No authorization goes with a turn but your
-OpenRouter key, `--api-key` or `OPENROUTER_API_KEY`, even where `OPENAI_CUSTOM_HEADERS` carries an
-`Authorization` line of its own ([SECURITY.md](../../SECURITY.md)).
+address `OPENAI_BASE_URL` gives `--llm openai`, and `--llm openrouter` sends OpenRouter none of
+them. No authorization goes with a turn but your OpenRouter key, `--api-key` or
+`OPENROUTER_API_KEY`, even where `OPENAI_CUSTOM_HEADERS` carries an `Authorization` line of its
+own ([SECURITY.md](../../SECURITY.md)).
 
 A turn OpenRouter answers with a redirect fails, because the client follows none.
 
@@ -234,9 +236,10 @@ $0.80 minimum by card and 5% in crypto.
 
 ## What to know before you point a robot at it
 
-- **Chat Completions only.** OpenRouter has a Responses API too, and Roboglot does not use it.
-  `ROBOGLOT_OPENAI_API` is not read. If OpenRouter relays OpenAI's refusal of function tools on
-  Chat Completions for an LLM, the run ends and says to pick another LLM rather than moving.
+- **Chat Completions only.** OpenRouter has a Responses API too, but everything above is
+  chat-shaped. `ROBOGLOT_OPENAI_API` is not read. If OpenRouter relays OpenAI's refusal of
+  function tools on Chat Completions for an LLM, the run ends and says to pick another LLM rather
+  than moving.
 - **Reasoning goes back as it came.** An LLM's `reasoning_details`, which carry Claude's signed
   thinking and Gemini's thought signatures, go back unmodified on the assistant turn that made the
   call, as OpenRouter asks.

@@ -1,8 +1,8 @@
 # Robots on a LAN: discovery and the MQTT bus
 
 Robots on one network can find each other, and a team can talk over an MQTT broker. Discovery
-is two commands, `roboglot announce` and `roboglot discover`. Both ship in 0.4 behind one
-extra.
+is two commands, `roboglot announce` and `roboglot discover`. Discovery and the MQTT bus both
+ship in 0.4 behind one extra.
 
 ```bash
 uv pip install 'roboglot[lan,microduck]'   # zeroconf + paho-mqtt, and a robot to announce

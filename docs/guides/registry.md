@@ -336,9 +336,9 @@ LeRobot arm does today
 
 ### Releasing the arm
 
-`roboglot robot release` puts down an arm that is holding itself up, without you reaching for
-the power switch. An arm that could not get back to its rest pose keeps its torque at the end of
-a run rather than falling, and the line the run ends on says so.
+`roboglot robot release` puts down an arm that could not get back to its rest pose, without you
+reaching for the power switch. Such an arm keeps its torque at the end of a run, holding itself
+up rather than falling, and the line the run ends on says so.
 
 The command folds the arm to its recorded rest pose, closes its gripper and takes torque off
 there, because an SO-101 has no brake and an arm let go of where it stands drops. This was
@@ -417,8 +417,8 @@ a run asks there when its rest move missed:
 1. **Clear whatever is in the arm's way and press Enter,** and the arm folds once more. If that
    fold arrives, the arm is let go of at the pose, and the command ends as the first capture
    does, exiting 0.
-2. **Only if that fold misses too,** Enter takes torque off where the arm stands, into your
-   hands.
+2. **Only if that fold misses too** does the second come, and Enter at it takes torque off where
+   the arm stands, into your hands.
 
 This is the same arm with `--yes`, and Enter at both questions. Both folds are scripted to miss,
 since a mock cannot miss on its own, and `shoulder_pan stopped 30 deg short` is the capture
@@ -490,7 +490,8 @@ where it stands drops it, which only Enter at a terminal may do
   run it from a terminal, or hold the arm and cut its power
 ```
 
-What each other ending means, and the same two questions at a run's own terminal, is
+What each other ending means, and the same two questions a run puts at its own terminal when its
+rest move missed, is
 [adapters/lerobot/README.md](../adapters/lerobot/README.md#releasing-it-where-it-stands).
 
 ## Probing
@@ -498,8 +499,8 @@ What each other ending means, and the same two questions at a run's own terminal
 `--probe` connects to every registered robot, asks how it is, and closes.
 
 > [!WARNING]
-> A probe's connect takes torque off every motor of an arm for a moment, like any connect, and
-> it prints no warning first. Hold an arm that is holding itself up before you probe it.
+> A probe's connect still takes torque off every motor for a moment, like any connect, and it
+> prints no warning first. Hold an arm that is holding itself up before you probe it.
 
 ```
 $ roboglot robot list --probe

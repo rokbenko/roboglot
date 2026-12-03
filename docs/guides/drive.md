@@ -38,12 +38,11 @@ result   ok: goodbye
 record   runs\20261026-034255-drive
 ```
 
-**Reading it.** Each first line names the lane that took the line, what it came to, and the
-milliseconds from the moment the line arrived to the moment that lane took it. Here that is
-Roboglot's own time, since no line went to a decision LLM. A line that names a call is read
-without asking anybody, in under a millisecond above. A question put to you after it,
-`run it? [y/N]`, is never counted in it, and the robot's link and the robot itself come after
-it.
+**Reading it.** A line that names a call is read without asking anybody, in under a millisecond
+above. Each first line names the lane that took the line, what it came to, and the milliseconds
+from the moment the line arrived to the moment that lane took it. Here that is Roboglot's own
+time, since no line went to a decision LLM. A question put to you after it, `run it? [y/N]`, is
+never counted in it, and the robot's link and the robot itself come after it.
 
 **Places.** A robot that says where it is can name a spot with `mark_place NAME` and walk back
 to it with `go_to_place NAME` ([guides/places.md](places.md)).

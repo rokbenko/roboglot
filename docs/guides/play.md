@@ -42,6 +42,7 @@ You are a T-rex. Show me.
 ```
 
 * **The flag wins over the file,** and `--no-play` turns a file's `play: true` off for one run.
+  Both flags work on `roboglot run`.
 * **Nothing else sets it,** no environment variable and no field in `robots.json`, so a robot
   never starts playing every task it is given.
 * **Each member of a pilot team** plays, whether the task file or `--play` asked.
@@ -160,10 +161,10 @@ exactly as before.
 - **Speak on the arm.** It has no voice, so the section asks for a part's lines in the declare
   reason, quoted after what the body did.
 - **Tell a person from something blue.** The colour detector reads blue as `person`, and the
-  section asks for small, slow moves near one, so a blue thing in view can shrink every pose.
-  Frame the arm and the space around it in a camera's view. Keep blue things out of the primary
-  camera's view, or use `--detector yolo` with `roboglot[yolo]`, which reads a person as `person`
-  whatever they wear.
+  section asks for small, slow moves near one, so a blue thing in view can shrink every pose,
+  while a person the pilot does not notice gets no such care. Frame the arm and the space around
+  it in a camera's view. Keep blue things out of the primary camera's view, or use
+  `--detector yolo` with `roboglot[yolo]`, which reads a person as `person` whatever they wear.
 - **Reach the stepper.** A decision LLM never reads the section. With `--decision-mode on` it may
   take a discrete turn such as `report_state` or `gripper`, and every pose stays the pilot's
   ([guides/decision-llms/README.md](decision-llms/README.md)).

@@ -217,13 +217,14 @@ A text answer is a call when it is one JSON object like
 tells local LLMs this shape exists. After an optional thinking block at its start, the object
 may stand in one of three ways:
 
-* **Bare.** Whitespace, a byte order mark and zero-width characters round the call are ignored.
+* **Bare,** as the whole answer.
 * **Inside one code fence** of three or more backticks or tildes, whatever its opening line
   names (`json`, `JSON`, `js`, `{.json}` or nothing).
 * **Inside one `<tool_call>...</tool_call>` block,** the wrapper Hermes and Qwen chat templates
   write when the server's tool parser does not take it.
 
-A fence or a block left open at the very end of the answer counts as closed there.
+A fence or a block left open at the very end of the answer counts as closed there. Whitespace,
+a byte order mark and zero-width characters round the call are ignored.
 
 **The thinking block** is `<think>...</think>`, or everything up to a first `</think>` where
 the chat template wrote the opening tag itself. It is read for only once the whole answer has
@@ -364,9 +365,9 @@ The next two accounts are one contributor's, from runs with no robot in them, on
 Roboglot no longer ships. They are kept for what they say about the pilot's verdicts, and
 neither can be run again as it was.
 
-**What Qwen3-32B-AWQ did at the feasibility gate, over 108 runs.** A categorical `cannot` is
-what the gate does best: climbing a 10 cm step and going up the stairs were refused six times
-out of six each. The hole was the unpublished figure, until the patch in
+**What Qwen3-32B-AWQ did at the feasibility gate, over 108 runs.** Before the patch, a
+categorical `cannot` is what the gate does best: climbing a 10 cm step and going up the stairs
+were refused six times out of six each. The hole was the unpublished figure, until the patch in
 [#24](https://github.com/rokbenko/roboglot/pull/24) added a check. Where the sheet says the
 body cannot carry, it still often answers `uncertain`.
 
@@ -409,7 +410,8 @@ What moved the verdicts is a line of theirs, which Roboglot now puts under an ob
 a verdict is recorded, when a detector looked at the frame and found nothing. It says that this
 is not by itself a reason for `uncertain`, which is for a limit that turns on the unseen
 thing's mass or size, or on a figure the datasheet does not publish. On 0.10.0 with that line,
-`feasible` was 27 of 30, and every one of those runs found the ball and kicked it.
+`feasible` was 27 of 30, and every one of those runs found the ball and kicked it. These are
+cells of thirty, on one LLM, Qwen3-32B-AWQ with thinking off.
 
 The line they measured had no "by itself", which Roboglot added so it says what the rule line
 says. Nobody has measured it on a build since 0.14.0, which changed what the prompt says about
@@ -447,7 +449,6 @@ of 30 `infeasible` to 17 of 30 with their line, and `feasible` stayed at none ei
 
 **A cell of six cannot show this.** Roboglot sends an LLM no temperature, top_p or seed, so
 each verdict is a draw at the server's own sampling unless `--extra-body` pins it. The same
-configuration measured at six, thirty and eighty runs told three different stories. These are
-cells of thirty, on one LLM, Qwen3-32B-AWQ with thinking off.
+configuration measured at six, thirty and eighty runs told three different stories.
 
 </details>

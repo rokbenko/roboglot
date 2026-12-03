@@ -173,8 +173,8 @@ Everything else `roboglot run` and `roboglot drive` take is under **Everything e
 `--help` groups it, each with the flag it sets and that flag's own help.
 
 * **An option one of the two commands does not take** is marked *goal only* or *chat only*.
-* **Memory** is one switch for both, on as a run keeps it, where `roboglot drive` at a terminal
-  keeps none unless asked.
+* **Memory** is one switch for both, on as a run keeps it, so a chat keeps a memory unless you
+  turn it off, where `roboglot drive` at a terminal keeps none unless asked.
 * **An option that is on or off unless a task file says otherwise** offers three choices: the
   default, on and off.
 * **Options that carry a secret** are offered as key fields, which reach a run as keys do.
@@ -237,8 +237,8 @@ cameras and token already stored. The Robots screen registers one from the page.
 * **An address or cameras set on Setup** win over the stored ones, for its runs and for its check
   alike. A check is held as the body it opens, so a check of a robot a run holds is refused as
   busy.
-* **Its token** is passed by the name of the variable that holds it (`--token-env`), so it is
-  never on a command line.
+* **A token** the Robots screen registers is passed by the name of the variable that holds it
+  (`--token-env`), so it is never on a command line.
 * **Nor is a password typed in an address,** such as a camera's. A run, a check and a registration
   each get the address through their environment, and their command line shows `***` in the
   password's place, as the **Same as** lines do.
@@ -396,8 +396,8 @@ A Yes clicked in the page counts as a person's answer. It can clear a dangerous 
 arm under a VLA pilot, and the record says a person answered, on the web.
 
 That holds only because the page can be reached by you alone. It listens on this computer alone by
-default, and asks for its token everywhere. Another account on the same computer reaches it too,
-and so can a web page in your browser that points a name of its own at it
+default, and asks for its token everywhere, since another account on the same computer reaches it
+too, and so can a web page in your browser that points a name of its own at it
 ([ADR-0070](../adr/0070-the-page-is-reachable-by-its-own-user-alone.md)).
 
 ## Runs, Robots, Memory and Policies

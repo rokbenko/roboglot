@@ -66,9 +66,9 @@ robot a name, and a run by that name keys its memory by the name instead:
 ~/.roboglot/memory/duck-b.jsonl
 ```
 
-So two real ducks on one desk keep separate notes. A registered name may not collide with
-an adapter name or with one of the `adapter-backend` slugs above, so the two schemes never
-meet in one file ([guides/registry.md](registry.md),
+So two real ducks on one desk keep separate notes, which the rule above could not express.
+A registered name may not collide with an adapter name or with one of the `adapter-backend`
+slugs above, so the two schemes never meet in one file ([guides/registry.md](registry.md),
 [ADR-0034](../adr/0034-registered-robots-and-pilot-teams.md) amending
 [ADR-0025](../adr/0025-memory-between-runs.md)).
 
@@ -79,11 +79,11 @@ A line that is not JSON is skipped, not fatal. It is capped at 400 entries, and 
 **episodes** go first, because notes were chosen on purpose.
 
 > [!WARNING]
-> **What the file says does not stay on this machine.** Every run sends its newest notes
-> and episodes to the pilot's LLM in the system prompt, which is a vendor's service unless
-> the LLM runs here. Over MCP `robot_recall` hands them, the robot's places and the file's
-> path to the MCP client. Write nothing into a note, or with `roboglot memory add`, that
-> you would not send there.
+> **The file stays here and what it says does not.** Every run sends its newest notes and
+> episodes to the pilot's LLM in the system prompt, which is a vendor's service unless the
+> LLM runs here. Over MCP `robot_recall` hands them, the robot's places and the file's path
+> to the MCP client. Write nothing into a note, or with `roboglot memory add`, that you
+> would not send there.
 
 ## The `remember` tool
 

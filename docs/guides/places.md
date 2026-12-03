@@ -115,7 +115,8 @@ $ roboglot map --wipe --robot rosbridge:mock < /dev/null
 ## On a real robot
 
 - **A Microduck** says where it is by its odometry, today, which drifts as it walks and begins
-  again when it is picked up. `go_to_place` walks the straight line there, no further than one
+  again when it is picked up. Places marked on one stretch of it are orphaned once it begins
+  again, and listed with why. `go_to_place` walks the straight line there, no further than one
   `move` could walk blind, and says the reading drifts.
 - **A Microduck that runs `mapd`** beside its robotd keeps a map, which `map` draws.
   `--map-address` says where its `mapd` answers, as it does on `run`. No robotd release carries
