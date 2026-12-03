@@ -1,14 +1,16 @@
 # RELEASING.md — what a version says, and how Roboglot ships one
 
-Roboglot is eleven distributions with one version between them: `roboglot`, and
-`roboglot-microduck`, `roboglot-lerobot`, `roboglot-rosbridge`, `roboglot-open-duck`,
-`roboglot-xlerobot`, `roboglot-alohamini`, `roboglot-toddlerbot`, `roboglot-huebot`,
-`roboglot-moss` and `roboglot-rosarm`. Sixteen releases, 0.1.0 to 0.16.0, were all minors
-whatever each one held, so the number said only that something had shipped. 0.16.1 is the first
-patch. This file is the rule that says which a release is, and then the order a maintainer ships
-one in. [ADR-0049](docs/adr/0049-a-version-says-what-changed.md) records why it was written
-down. A contributor needs only the part about the changelog, and
+Roboglot is eleven distributions with one version between them. This page is the rule that says
+which release is a patch and which a minor, and then the order a maintainer ships one in. A
+contributor needs only the part about the changelog, and
 [CONTRIBUTING.md](CONTRIBUTING.md#versions-and-releases) says what that asks of a pull request.
+
+- **The eleven** are `roboglot`, and `roboglot-microduck`, `roboglot-lerobot`,
+  `roboglot-rosbridge`, `roboglot-open-duck`, `roboglot-xlerobot`, `roboglot-alohamini`,
+  `roboglot-toddlerbot`, `roboglot-huebot`, `roboglot-moss` and `roboglot-rosarm`.
+- **Why there is a rule.** Sixteen releases, 0.1.0 to 0.16.0, were all minors whatever each one
+  held, so the number said only that something had shipped. 0.16.1 is the first patch.
+  [ADR-0049](docs/adr/0049-a-version-says-what-changed.md) records why it was written down.
 
 ## What a version number speaks about
 
@@ -43,30 +45,44 @@ Any release may change those.
 
 ## While Roboglot is 0.x
 
-[Semantic Versioning](https://semver.org/spec/v2.0.0.html) lets anything change at any time
-while the major is 0. Roboglot holds itself to more than that: the minor does the job a major will
-do after 1.0.0, and the patch does the rest.
+The minor does the job a major will do after 1.0.0, and the patch does the rest. That is more
+than [Semantic Versioning](https://semver.org/spec/v2.0.0.html) asks, which lets anything change
+at any time while the major is 0.
+
+### A patch
 
 **A patch, 0.Y.Z+1, changes nothing a user has to act on and adds nothing to learn.** What
-worked before it works after it, but for the safety exception below. It holds fixes that bring
-shipped behaviour back to what the docs or Roboglot's own output said it would do, safety fixes,
-corrections to the docs, the examples and the images, catalogue data that changes no default
-(a price, an LLM row), and dependency and packaging fixes. It adds no command, flag, verb,
-backend, adapter, extra, MCP tool, configuration key, `.glot` version or protocol version, and
-it changes no default. A record, or an object `--json` prints, may gain a field in a patch only
-as part of a fix, and only if a reader that does not know the field still works. A patch may
-refuse what the release before it accepted only when what it accepted never did what Roboglot
-said it would, or under the safety exception.
+worked before it works after it, but for [the safety exception](#the-safety-exception). It
+holds:
+- fixes that bring shipped behaviour back to what the docs or Roboglot's own output said it
+  would do
+- safety fixes
+- corrections to the docs, the examples and the images
+- catalogue data that changes no default (a price, an LLM row)
+- dependency and packaging fixes.
 
-**A minor, 0.Y+1.0, is everything else.** Anything new on the surface, any changed default, and
-any removal or rename, which is announced a minor ahead with a `Deprecated` entry and a warning
-at run time wherever that is practical. Any file a newer Roboglot writes that an older one cannot
-read. A dropped Python version, a new required dependency, or a raised floor a user has to act
-on.
+It adds no command, flag, verb, backend, adapter, extra, MCP tool, configuration key, `.glot`
+version or protocol version, and it changes no default. It may:
 
-**The changelog decides, by its headings.** Every entry under `## [Unreleased]` in
-[CHANGELOG.md](CHANGELOG.md) sits under one of these, and nobody has to weigh the entries to know
-what the release is:
+- **Add a field** to a record, or to an object `--json` prints, only as part of a fix, and only
+  if a reader that does not know the field still works.
+- **Refuse what the release before it accepted,** only when what it accepted never did what
+  Roboglot said it would, or under the safety exception.
+
+### A minor
+
+**A minor, 0.Y+1.0, is everything else:**
+
+- anything new on the surface, and any changed default
+- any removal or rename, which is announced a minor ahead with a `Deprecated` entry and a
+  warning at run time wherever that is practical
+- any file a newer Roboglot writes that an older one cannot read
+- a dropped Python version, a new required dependency, or a raised floor a user has to act on.
+
+### The changelog decides, by its headings
+
+Every entry under `## [Unreleased]` in [CHANGELOG.md](CHANGELOG.md) sits under one of these, and
+nobody has to weigh the entries to know what the release is:
 
 | Heading | What goes under it | The release it makes |
 |---|---|---|
@@ -80,35 +96,43 @@ what the release is:
 | `Known limitations` | what the release does not do, written as it ships | no bump of its own |
 
 So `[Unreleased]` with an entry under any of the first four is a minor, and with only `Fixed`,
-`Security` and `Documentation` it is a patch. An entry about the docs, the examples or the
-images goes under `Documentation` whatever it does to them, a new page, a corrected sentence or
-a deleted picture, so it never raises the bump. That is where the bench steps and the corrected
-pages written after 0.16.0 are filed. A test, a CI job or a script is said in the entry of the
-change it checks. One that stands on its own, such as a new nightly job, goes under
-`Documentation` too, since what it changes is the evidence the pages cite and not what
-Roboglot does. So does a refresh of `uv.lock`, a Dependabot pull request among them, and
-a change to the tooling that makes one. The lock is what a checkout and CI install, and a
-wheel's requirements are its `pyproject.toml`'s, so a refresh changes no requirement a user
-installs against. A floor raised in a `pyproject.toml` does, and is filed by what it asks of a
-user.
+`Security` and `Documentation` it is a patch.
 
-The line between `Fixed` and `Changed` is whether what changed worked. A fix may change how
-something the pages describe works inside, since the pages are not the surface, and it may
-refuse what the release before accepted when that never did what Roboglot said it would. A
-latency that `roboglot policy serve` took, and that `roboglot policy check --bench` said covered
-what it timed, but that left a segment nothing to play for part of every chunk, is that kind.
-So the fix that refuses it goes under `Fixed`, and its entry says what is refused now and what
-to do instead. A refusal of something that worked goes under `Changed`, and makes a minor.
+**What goes under `Documentation`:**
 
-`tests/test_docs.py` fails when a released patch carries one of the first four headings, when a
-release whose patch number is zero carries none of them, and when any section carries a
-heading this table does not have, a heading at any other level, or one twice.
+- **An entry about the docs, the examples or the images,** whatever it does to them, a new page,
+  a corrected sentence or a deleted picture, so it never raises the bump. That is where the
+  bench steps and the corrected pages written after 0.16.0 are filed.
+- **A test, a CI job or a script that stands on its own,** such as a new nightly job, since what
+  it changes is the evidence the pages cite and not what Roboglot does. Any other is said in the
+  entry of the change it checks.
+- **A refresh of `uv.lock`,** a Dependabot pull request among them, and a change to the tooling
+  that makes one. The lock is what a checkout and CI install, and a wheel's requirements are its
+  `pyproject.toml`'s, so a refresh changes no requirement a user installs against. A floor
+  raised in a `pyproject.toml` does, and is filed by what it asks of a user.
 
-**The safety exception.** A fix that tightens behaviour, because the looser behaviour could
-move a body in a way the docs never promised, ships as a patch even when a script relied on the
-looser one. It goes under `Fixed`, and its entry says what changes for the user: what is
-refused or asked now that was not, and what to do instead. Holding a fix like that back for a
-minor is the one trade these rules will not make.
+**`Fixed` or `Changed`** turns on whether what changed worked:
+
+- **A refusal of something that worked** goes under `Changed`, and makes a minor.
+- **A fix may change how something the pages describe works inside,** since the pages are not
+  the surface.
+- **A fix may refuse what the release before accepted** when that never did what Roboglot said
+  it would. It goes under `Fixed`, and its entry says what is refused now and what to do
+  instead. A latency is an example: `roboglot policy serve` took it and
+  `roboglot policy check --bench` said it covered what it timed, but it left a segment nothing
+  to play for part of every chunk.
+
+**`tests/test_docs.py` fails** when a released patch carries one of the first four headings, and
+when a release whose patch number is zero carries none of them. It fails too when any section
+carries a heading this table does not have, a heading at any other level, or one twice.
+
+### The safety exception
+
+A fix that tightens behaviour, because the looser behaviour could move a body in a way the docs
+never promised, ships as a patch even when a script relied on the looser one. It goes under
+`Fixed`, and its entry says what changes for the user: what is refused or asked now that was
+not, and what to do instead. Holding a fix like that back for a minor is the one trade these
+rules will not make.
 
 ## 1.0.0
 
@@ -129,22 +153,26 @@ minor is the one trade these rules will not make.
    - `tests/test_workspace.py`, which fails when the eleven versions or the windows between them
      disagree.
 
-   None of those proves that an older script still works. The exit codes, the refusals scripts
-   match on, the keys `--json` prints and the safety behaviour are tested case by case, and
-   none of them is written down as one list that a test holds a change to. The registry has
-   tests that a robot with no board and one with a single camera are written the way an older
-   Roboglot reads them, and nothing covers the rest of it or the memory files. Nothing guards the
-   rest of `summary.json`'s keys, and each wire protocol is tested only against its other half
-   from the same commit, never against an older one.
+   None of those proves that an older script still works:
+   - **The exit codes, the refusals scripts match on, the keys `--json` prints and the safety
+     behaviour** are tested case by case, and none of them is written down as one list that a
+     test holds a change to.
+   - **The registry** has tests that a robot with no board and one with a single camera are
+     written the way an older Roboglot reads them. Nothing covers the rest of it, or the memory
+     files.
+   - **The rest of `summary.json`'s keys** have no guard.
+   - **Each wire protocol** is tested only against its other half from the same commit, never
+     against an older one.
 2. **At least one body has taken its bench checklist to the end on real hardware.** None has
    yet. The SO-101 is the nearest, and it still owes the bench steps 0.14.0 and 0.15.0 left.
 3. **A deprecation path exists:** announced a minor ahead, warned at run time, and removed in
    the next major.
 4. **The registry and the records carry a version that an older file is read by.**
-   `robots.json` carries `"version": 1` and has never moved it, while Roboglot since 0.15.0 can
-   write a registry that older releases cannot read: one holding a robot stored with a host is
-   unreadable to 0.12 to 0.14. `summary.json` carries the version of Roboglot that wrote it, and
-   the memory files carry none.
+   - `robots.json` carries `"version": 1` and has never moved it, while Roboglot since 0.15.0
+     can write a registry that older releases cannot read: one holding a robot stored with a
+     host is unreadable to 0.12 to 0.14.
+   - `summary.json` carries the version of Roboglot that wrote it.
+   - The memory files carry none.
 
 After 1.0.0 it is Semantic Versioning proper: a major for anything that breaks the surface, a
 minor for additions and deprecations that break nothing, and a patch for fixes. The safety
@@ -152,30 +180,41 @@ exception still holds.
 
 ## How the numbers move
 
-- **Eleven distributions, one version, released together,** even when only one of them changed,
-  so nobody has to work out which `roboglot-lerobot` goes with which `roboglot`.
-- **Every window starts at the release it ships in.** Each adapter allows the core from its own
-  release up to the next minor (`roboglot>=X.Y.Z,<X.Y+1`), and each of the core's extras allows
-  its adapter's the same way. `scripts/set_version.py X.Y.Z` writes both from the whole version,
-  beside the eleven `__version__` lines, so a patch raises every floor in the eleven
-  `pyproject.toml` files to itself, and a minor or a major moves the whole window. The window
-  quoted in prose, in CONTRIBUTING.md, docs/adapters/writing-an-adapter.md and ADR-0037, is edited
-  by hand at every release.
-- **So an adapter from a patch never installs beside a core from before it.** `roboglot-lerobot`
-  0.16.1 needs `roboglot` 0.16.1 or a later 0.16, and `roboglot[lerobot]` 0.16.1 installs
-  `roboglot-lerobot` 0.16.1 or a later 0.16, so an adapter's fix may need what the core gained in
-  the same patch. An installer that upgrades the adapter upgrades the core with it, so the
-  raised floor asks nothing of anybody. The other way round still installs: `roboglot` 0.16.1
-  upgraded on its own beside `roboglot-lerobot` 0.16.0 is inside that adapter's window, so the
-  core's fix may not break an adapter from earlier in its minor. A fix that would is a minor.
-- **A patch is cut from `main`** when `main` holds nothing above patch level since the last
-  tag, which its `[Unreleased]` headings say. Otherwise it is cut from the last tag, on its own
+Eleven distributions, one version, released together, even when only one of them changed. So
+nobody has to work out which `roboglot-lerobot` goes with which `roboglot`.
+
+### The windows between the packages
+
+**Every window starts at the release it ships in.** Each adapter allows the core from its own
+release up to the next minor (`roboglot>=X.Y.Z,<X.Y+1`), and each of the core's extras allows
+its adapter's the same way.
+
+- **`scripts/set_version.py X.Y.Z`** writes both from the whole version, beside the eleven
+  `__version__` lines. A patch raises every floor in the eleven `pyproject.toml` files to
+  itself, and a minor or a major moves the whole window.
+- **The window quoted in prose** is edited by hand at every release
+  ([Cutting a release](#cutting-a-release) names the three pages).
+
+**So an adapter from a patch never installs beside a core from before it.** `roboglot-lerobot`
+0.16.1 needs `roboglot` 0.16.1 or a later 0.16, and `roboglot[lerobot]` 0.16.1 installs
+`roboglot-lerobot` 0.16.1 or a later 0.16.
+
+- **An adapter's fix may need what the core gained in the same patch.** An installer that
+  upgrades the adapter upgrades the core with it, so the raised floor asks nothing of anybody.
+- **A core's fix may not break an adapter from earlier in its minor.** `roboglot` 0.16.1
+  upgraded on its own beside `roboglot-lerobot` 0.16.0 is inside that adapter's window, so it
+  still installs. A fix that would break one is a minor.
+
+### Where a release is cut, and what it cannot take back
+
+- **A patch is cut from `main`** when `main` holds nothing above patch level since the last tag,
+  which its `[Unreleased]` headings say. Otherwise it is cut from the last tag, on its own
   `release/X.Y.Z` branch with the fixes brought over, and merged back into `main` once it has
   shipped.
-- **A fix found while a release is still local goes into that release.** Nothing is public
-  until the tag is pushed, so the release commit is written again on top of the fix. 0.15.0's
-  release commit was written on 2026-09-27 and held for fixes found after it, and 0.15.0 shipped
-  with them on 2026-09-29.
+- **A fix found while a release is still local goes into that release.** Nothing is public until
+  the tag is pushed, so the release commit is written again on top of the fix. 0.15.0's release
+  commit was written on 2026-09-27 and held for fixes found after it, and 0.15.0 shipped with
+  them on 2026-09-29.
 - **A published version is never uploaded again.** PyPI refuses a file name it has had once,
   even after the file is deleted. A broken release is yanked on PyPI, which leaves it
   installable by an exact pin and hides it from every other resolve, and the next patch fixes
@@ -186,28 +225,36 @@ exception still holds.
 
 ## Cutting a release
 
+Eighteen steps, in this order. Nothing is public until step 9 pushes the tag, and no file can be
+uploaded to PyPI twice.
+
 The commands are for Git Bash on this project's Windows machine. A running MCP server holds
 `.venv`'s `roboglot.exe` open there, and a plain `uv run` fails trying to replace it, so every
-`uv run` below carries `--no-sync`. Set the two versions once, here for 0.16.1, and a scratch
-directory outside the checkout for everything the steps write:
+`uv run` below carries `--no-sync`.
+
+Set the two versions once, here for 0.16.1, and a scratch directory outside the checkout for
+everything the steps write:
 
 ```bash
 v=0.16.1 last=0.16.0 out="$(mktemp -d)"
 ```
 
-1. **Decide the number** from `[Unreleased]`'s headings, as above. This prints the ones that
-   make a minor, and for a patch it prints nothing:
+1. **Decide the number** from `[Unreleased]`'s headings, as above.
 
    ```bash
    awk '/^## \[Unreleased\]/ {f = 1; next} /^## \[/ {f = 0} f && /^### (Added|Changed|Deprecated|Removed)$/' CHANGELOG.md
    ```
 
+   It prints the headings that make a minor, and for a patch it prints nothing.
+
    An entry under one of them that the table files elsewhere, such as a deleted picture under
    `Removed`, moves to its own heading first, since the headings are what the number is read
    from.
-2. **Branch.** `git switch -c release/$v main`. A patch while `main` holds work above patch
-   level starts from the last tag instead, `git switch -c release/$v v$last`, and brings each
-   fix over with its changelog entry by `git cherry-pick -x`.
+2. **Branch.** `git switch -c release/$v main`.
+
+   **A patch while `main` holds work above patch level** starts from the last tag instead,
+   `git switch -c release/$v v$last`, and brings each fix over with its changelog entry by
+   `git cherry-pick -x`.
 3. **Set the version.**
 
    ```bash
@@ -216,45 +263,62 @@ v=0.16.1 last=0.16.0 out="$(mktemp -d)"
    ```
 
    It changes the eleven `__version__` lines and every window in the eleven `pyproject.toml`
-   files: a patch raises each floor to itself, and a minor moves the whole window. Then the
-   copies of the window in CONTRIBUTING.md, docs/adapters/writing-an-adapter.md and ADR-0037 are
-   edited by hand, and so is the version in the `policy` line of the two `roboglot policy check`
-   outputs quoted in docs/adapters/lerobot/README.md, which a check run on the release has to print.
-   A minor also moves the `Version X.Y` line under the README's Status.
-4. **The changelog.** `## [Unreleased]` becomes `## [X.Y.Z] — YYYY-MM-DD`, dated the day it
-   ships, so a release that is held is dated again. At the foot, `[Unreleased]:` compares
-   `vX.Y.Z...HEAD`, and a new `[X.Y.Z]:` line compares the last tag with `vX.Y.Z` the way every
-   line below it does. A minor opens with a few paragraphs on what the release is, and a patch
-   with a sentence or two. Once the note reads as it will ship, lock the new section:
+   files, each [moved as above](#the-windows-between-the-packages).
+
+   **Then by hand:**
+   - the copies of the window in CONTRIBUTING.md, docs/adapters/writing-an-adapter.md and
+     ADR-0037
+   - the version in the `policy` line of the two `roboglot policy check` outputs quoted in
+     docs/adapters/lerobot/README.md, which a check run on the release has to print
+   - on a minor, the `Version X.Y` line under the README's Status.
+4. **The changelog.**
+   - **The heading.** `## [Unreleased]` becomes `## [X.Y.Z] — YYYY-MM-DD`, dated the day it
+     ships, so a release that is held is dated again.
+   - **The links at the foot.** `[Unreleased]:` compares `vX.Y.Z...HEAD`, and a new `[X.Y.Z]:`
+     line compares the last tag with `vX.Y.Z` the way every line below it does.
+   - **The opening.** A minor opens with a few paragraphs on what the release is, and a patch
+     with a sentence or two.
+
+   Once the note reads as it will ship, lock the new section:
 
    ```bash
    uv run --no-sync python scripts/changelog_lock.py add $v
    ```
 
    It writes the section's hash into `tests/golden/changelog_released.json`, and it takes only
-   the newest released section, once. From the dated heading until then
-   `tests/test_changelog_lock.py` fails and names this command, which is the step. A sentence
-   corrected in step 5 changes the bytes again: run `update` as step 5 says, or put the
-   correction in before the `add`.
+   the newest released section, once.
+
+   **What proves it:** from the dated heading until then `tests/test_changelog_lock.py` fails
+   and names this command, which is the step.
+
+   A sentence corrected in step 5 changes the bytes again. Run `update` as step 5 says, or put
+   the correction in before the `add`.
 5. **Read the note against the code.** Every release so far has found claims that went stale
-   between writing and tagging, and a correction made during the read is the likeliest sentence
-   in the file to be wrong, so read those again after. Sweep every `used to`, `no longer` and
-   `now` against the last tag and not the commit before: a note written commit by commit
-   compares each fix with a state no user ever installed. `git show v$last:<path>` is what users
-   had, and `git log -S'<text>' v$last..HEAD` says when it changed. Then check that every
-   released section is byte for byte what its lock holds:
+   between writing and tagging.
+   - **Read your corrections again after.** A correction made during the read is the likeliest
+     sentence in the file to be wrong.
+   - **Sweep every `used to`, `no longer` and `now`** against the last tag and not the commit
+     before. A note written commit by commit compares each fix with a state no user ever
+     installed. `git show v$last:<path>` is what users had, and
+     `git log -S'<text>' v$last..HEAD` says when it changed.
+
+   Then check that every released section is byte for byte what its lock holds:
 
    ```bash
    uv run --no-sync python scripts/changelog_lock.py
    ```
 
    It prints how many released sections are as locked, or names each one whose bytes moved and
-   exits 1; `tests/test_changelog_lock.py` makes the same check in every gate. A released
-   section changes only on purpose, and then with a reason, which the lock keeps beside the old
-   and the new hash: `uv run --no-sync python scripts/changelog_lock.py update --accept "<why>"`.
+   exits 1. `tests/test_changelog_lock.py` makes the same check in every gate.
+
+   **A released section changes only on purpose,** and then with a reason, which the lock keeps
+   beside the old and the new hash:
+
+   `uv run --no-sync python scripts/changelog_lock.py update --accept "<why>"`
+
    The lock reads CRLF as LF and leaves `[Unreleased]` and the links at the foot alone.
 
-   PLAN.md's open items are read against the release the same way. An item that lists what
+   **Last, read PLAN.md's open items against the release the same way.** An item that lists what
    each release still owes the hardware, as the SO-101's does, names this release too when it
    changed what the item is about. Reflow what you splice in: `tests/test_docs.py` fails on a
    PLAN.md line that stops short in the middle of a sentence.
@@ -276,17 +340,20 @@ v=0.16.1 last=0.16.0 out="$(mktemp -d)"
    uv run --no-sync roboglot validate tasks/*.glot
    ```
 
-   mypy runs under 3.11 and 3.12 because CI's 3.12 jobs see stricter numpy stubs. `.venv` is the
-   3.11 environment in the main checkout, and nothing makes it so anywhere else, so the line
-   before the first mypy fails when it is not. In a worktree whose `.venv` is 3.12, run that
-   mypy with `UV_PROJECT_ENVIRONMENT` naming a 3.11 environment. `.python-version` names 3.12,
-   so each `uv run --no-sync` here warns that a 3.11 `.venv` does not satisfy it and runs there
-   all the same, where a `uv run` without `--no-sync` would rebuild it on 3.12. The second pair
-   is for what fails only on GitHub's runners, where Typer colours `--help` because
-   `GITHUB_ACTIONS` is set. The packaging check, a core wheel installed alone that must refuse
-   and say what to install, is CI's `packaging` job, and it runs in the next step. Without
-   `--no-sync` and the lines this step adds, these are the lines of CI's test job, which runs
-   them on Python 3.11 and 3.12, on Linux, macOS and Windows, and step 8 waits for all of them.
+   Without `--no-sync` and the lines this step adds, these are the lines of CI's test job, which
+   runs them on Python 3.11 and 3.12, on Linux, macOS and Windows. Step 8 waits for all of them.
+
+   - **mypy runs under 3.11 and 3.12** because CI's 3.12 jobs see stricter numpy stubs.
+   - **The line before the first mypy** fails when `.venv` is not the 3.11 environment. It is in
+     the main checkout, and nothing makes it so anywhere else. In a worktree whose `.venv` is
+     3.12, run that mypy with `UV_PROJECT_ENVIRONMENT` naming a 3.11 environment.
+   - **`.python-version` names 3.12,** so each `uv run --no-sync` here warns that a 3.11 `.venv`
+     does not satisfy it and runs there all the same. A `uv run` without `--no-sync` would
+     rebuild it on 3.12.
+   - **The second pair of pytest lines** is for what fails only on GitHub's runners, where Typer
+     colours `--help` because `GITHUB_ACTIONS` is set.
+   - **The packaging check,** a core wheel installed alone that must refuse and say what to
+     install, is CI's `packaging` job, and it runs in the next step.
 8. **Merge, push and wait.**
 
    ```bash
@@ -296,10 +363,13 @@ v=0.16.1 last=0.16.0 out="$(mktemp -d)"
    gh run watch -R rokbenko/roboglot
    ```
 
-   Every job of `main`'s run has to pass: the six test jobs, `packaging`, `ui`, the two `onboard`
-   jobs, `policy` and `workflows`. So does the `rosarm contract` workflow's run, which a push to
-   `main` starts when it moves anything under `adapters/rosarm/`, as a release's versions do. A red
-   one stops the release here, with nothing tagged.
+   **What has to pass:**
+   - every job of `main`'s run: the six test jobs, `packaging`, `ui`, the two `onboard` jobs,
+     `policy` and `workflows`
+   - the `rosarm contract` workflow's run, which a push to `main` starts when it moves anything
+     under `adapters/rosarm/`, as a release's versions do.
+
+   A red one stops the release here, with nothing tagged.
 
    **A patch cut from the last tag** skips those four commands, because `main` carries work the
    patch leaves out and its merge would carry that work too. It pushes the release branch
@@ -319,16 +389,20 @@ v=0.16.1 last=0.16.0 out="$(mktemp -d)"
    git push origin v$v
    ```
 
-   The message's first line is `vX.Y.Z:` and a lowercase clause, the one the merge carries.
-   Then paragraphs on what changed, then the line `Eleven distributions, one version between
-   them:` naming all eleven, and last `The full note is in CHANGELOG.md.` It goes out under the
-   maintainer's name, so it keeps the first two rules of
+   **The message** is, in this order:
+   - a first line that is `vX.Y.Z:` and a lowercase clause, the one the merge carries
+   - paragraphs on what changed
+   - the line `Eleven distributions, one version between them:` naming all eleven
+   - last, `The full note is in CHANGELOG.md.`
+
+   **Its voice.** It goes out under the maintainer's name, so it keeps the first two rules of
    [How the reply is written](CONTRIBUTING.md#how-the-reply-is-written): no dash used as
    punctuation, with a hyphen only inside a name such as `roboglot-lerobot`, and none of the
    assistant tells. That section's rule on length is for a reply to one person, and a minor's
-   release body has a heading for each theme. Pushing the tag runs CI again on the same commit.
-   That run is for the record, since this order exists so that a red run never sits behind a
-   tag that is already public.
+   release body has a heading for each theme.
+
+   **Pushing the tag runs CI again on the same commit.** That run is for the record, since this
+   order exists so that a red run never sits behind a tag that is already public.
 10. **Build from the tag, never from the checkout.**
 
     ```bash
@@ -338,18 +412,27 @@ v=0.16.1 last=0.16.0 out="$(mktemp -d)"
     uv run --no-sync python "$out/src/scripts/check_dist.py" "$out/dist"
     ```
 
-    The last line it prints says 22 files and nothing wrong. The script opens all of them, eleven
-    wheels and eleven sdists, and holds each to the tree it was run from, here the archive of the
-    tag: the names and the version, the licence with LICENSE and NOTICE inside, the windows
-    between the eleven, the classifiers and the addresses, `py.typed`, no test and no example's
-    log, every link from the core's PyPI page into this repository at this version's tag, and a
-    size within its bound. It prints a line for each thing wrong and exits 1, and then none of the
-    files is published. CI's `packaging` job ran the same script on this commit in step 8, so a
-    line here is first of all about the archive or the machine that built it.
+    **What proves it:** the last line it prints says 22 files and nothing wrong. Otherwise the
+    script prints a line for each thing wrong and exits 1, and then none of the files is
+    published.
 
-    The core's wheel takes `roboglot/` and `tasks/` whole, and its sdist takes those and `bridge/`,
-    so a file the checkout has and no commit does would ship. The archive holds exactly what the
-    tag names.
+    **What the script checks.** It opens all of them, eleven wheels and eleven sdists, and holds
+    each to the tree it was run from, here the archive of the tag:
+    - the names and the version
+    - the licence, with LICENSE and NOTICE inside
+    - the windows between the eleven
+    - the classifiers and the addresses
+    - `py.typed`
+    - no test and no example's log
+    - every link from the core's PyPI page into this repository at this version's tag
+    - a size within its bound.
+
+    CI's `packaging` job ran the same script on this commit in step 8, so a line here is first
+    of all about the archive or the machine that built it.
+
+    **Why not the checkout.** The core's wheel takes `roboglot/` and `tasks/` whole, and its
+    sdist takes those and `bridge/`, so a file the checkout has and no commit does would ship.
+    The archive holds exactly what the tag names.
 11. **The GitHub Release**, with all twenty-two attached:
 
     ```bash
@@ -381,21 +464,24 @@ v=0.16.1 last=0.16.0 out="$(mktemp -d)"
     (cd "$out" && wc -l < local.txt && diff local.txt pypi.txt && diff local.txt github.txt && echo "one hash each")
     ```
 
-    Twenty-two lines, and no difference. PyPI's JSON is the verdict and the upload's output is not:
-    it has reported files uploading that never appeared.
+    **What proves it:** twenty-two lines, and no difference. PyPI's JSON is the verdict and the
+    upload's output is not: it has reported files uploading that never appeared.
 14. **Wait for PyPI's simple index**, which is what `uv` resolves from:
 
     ```bash
     for n in $names; do curl -s -H 'Cache-Control: no-cache' "https://pypi.org/simple/$n/" | grep -cE -- "-$v(-py3-none-any\.whl|\.tar\.gz)#"; done
     ```
 
-    Every line says 2. A minute after the 0.15.0 and 0.16.0 uploads the first `uvx` found no
-    solution, while PyPI's JSON already listed every file. And this asks the origin, where a client
-    with an empty cache takes what the CDN holds, for as long as the index's `max-age` of ten
-    minutes: after the 0.30.1 upload every line said 2 and `uvx` went on refusing for about five
-    minutes, with `only roboglot-microduck<=0.30.0 is available`. Nothing is wrong with a release
-    that says that. Wait a minute and run the next step again from a new empty cache, and stop only
-    if it outlasts the ten minutes.
+    **What proves it:** every line says 2.
+
+    **`uvx` may still refuse for some minutes.** This asks the origin, where a client with an
+    empty cache takes what the CDN holds, for as long as the index's `max-age` of ten minutes.
+    Nothing is wrong with a release that says that. Wait a minute and run the next step again
+    from a new empty cache, and stop only if it outlasts the ten minutes.
+    - A minute after the 0.15.0 and 0.16.0 uploads the first `uvx` found no solution, while
+      PyPI's JSON already listed every file.
+    - After the 0.30.1 upload every line said 2 and `uvx` went on refusing for about five
+      minutes, with `only roboglot-microduck<=0.30.0 is available`.
 15. **Smoke the published release from an empty cache.**
 
     ```bash
@@ -405,13 +491,18 @@ v=0.16.1 last=0.16.0 out="$(mktemp -d)"
     uvx --refresh --from "roboglot==$v" roboglot run hello-world
     ```
 
-    The first run's header says `0 notes, 0 earlier runs` on its `memory` line, and the
-    second's `0 notes, 1 earlier runs`: the second read the first one's episode. The scratch
-    memory keeps the smoke out of the maintainer's own. The third installs no body, so it must
-    refuse with `no robot adapter is installed` and the line that installs one, and run
-    nothing. A release that touched the arm's policy path also runs
-    `uvx --refresh --from "roboglot[lerobot]==$v" roboglot policy check --policy scripted:sweep`,
-    whose `policy` line names the new version.
+    **What proves it:**
+    - **The first run's** header says `0 notes, 0 earlier runs` on its `memory` line.
+    - **The second's** says `0 notes, 1 earlier runs`: it read the first one's episode.
+    - **The third** installs no body, so it must refuse with `no robot adapter is installed` and
+      the line that installs one, and run nothing.
+
+    The scratch memory keeps the smoke out of the maintainer's own.
+
+    **A release that touched the arm's policy path** also runs this, whose `policy` line names
+    the new version:
+
+    `uvx --refresh --from "roboglot[lerobot]==$v" roboglot policy check --policy scripted:sweep`
 16. **Dispatch the drift job on `main`** when the release moved a pin or a `READ_ON`, so the
     issue `upstream-drift.yml` keeps for that upstream closes the same day rather than the next
     night.
