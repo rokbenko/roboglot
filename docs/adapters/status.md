@@ -34,12 +34,16 @@ under the tiers' table.
 Every backend carries a tier, in the catalogue and in the second table below, and
 `roboglot list-adapters` prints the same words:
 
+<!-- generated: tiers, by scripts/adapters_docs.py from roboglot/adapters/catalogue.py. Change a row there and run the script, not this table. -->
+
 | Tier | What it means |
 |---|---|
-| 🤖 **verified** | The real robot has moved under Roboglot, and the row names who ran it and the first day it did |
-| 🧪 **bound** | Code that reaches a real robot and has never met one. The row names who answers for its first hardware run and a date |
-| ✅ **rehearsed** | Runs whole tasks with no robot, against a scripted mock, in CI |
-| 📄 **described** | A body Roboglot lists and reasons about and drives no part of: one file of its maker's figures. [Described bodies](#described-bodies) lists them. One backend is described too, `rosarm:ws`: bound code nobody has named an owner for, which refuses to start until somebody does |
+| 🤖 **verified** | The real robot has moved under Roboglot at least once, on a day and a build that are written down, with what went wrong beside what worked. `roboglot list-adapters` names who ran it and the first day it did. One backend carries this mark, `lerobot:real`, and [the README's table of robots](../../README.md#which-robots-work) says **hardware** beside it |
+| 🧪 **bound** | Code that reaches a real robot and has never met one. A new one enters only with a named owner and a date for its first hardware run ([ADR-0076](../adr/0076-every-backend-has-a-tier-and-bound-code-names-its-owner.md)), or as described and refused until both are named. `roboglot list-adapters` names them, or says `grandfathered 0.33.0` where the code was here before that rule and nobody has promised a run. There are two kinds, and [the README's table of robots](../../README.md#which-robots-work) says which each one is. **Daemon**: the wire protocol runs end to end against the real on-robot daemon over loopback in CI, so everything except the robot is exercised. **Names**: every upstream name was read from upstream source at a pinned commit and exercised against fakes, and it has never connected to anything real |
+| ✅ **rehearsed** | Runs a whole task with no robot, on its mock: every verb runs offline against a scripted double, in the test suite and from the command line. A mock shows the contract and the gates working and nothing about the body |
+| 📄 **described** | A body Roboglot lists and reasons about and drives no part of: one file of its maker's published figures, with a source for each. [Described bodies](#described-bodies) lists them. One backend is described too, `rosarm:ws`: bound code with no owner yet, so it refuses to start until somebody names a date for its first hardware run ([ADR-0078](../adr/0078-an-industrial-arm-is-moved-one-confirmed-goal-at-a-time.md)) |
+
+<!-- end generated: tiers -->
 
 The rule since 2026-11-05
 ([ADR-0076](../adr/0076-every-backend-has-a-tier-and-bound-code-names-its-owner.md)) is that a
@@ -55,18 +59,22 @@ the rule's words until somebody names a date, and `rosarm:ws` is the one backend
 > `uv pip install roboglot` installs the core and no robot at all. Every body below is its own
 > distribution, and the extra that names it is what installs it.
 
+<!-- generated: adapters, by scripts/adapters_docs.py from roboglot/adapters/catalogue.py. Change a row there and run the script, not this table. -->
+
 | Adapter | Extra | Distribution |
 |---|---|---|
-| Microduck | `roboglot[microduck]` | `roboglot-microduck` |
-| LeRobot | `roboglot[lerobot]` | `roboglot-lerobot` |
-| rosbridge | `roboglot[rosbridge]` | `roboglot-rosbridge` |
-| Open Duck Mini v2 | `roboglot[open_duck]` | `roboglot-open-duck` |
-| XLeRobot | `roboglot[xlerobot]` | `roboglot-xlerobot` |
-| AlohaMini | `roboglot[alohamini]` | `roboglot-alohamini` |
-| ToddlerBot | `roboglot[toddlerbot]` | `roboglot-toddlerbot` |
-| Huebot | `roboglot[huebot]` | `roboglot-huebot` |
-| MOSS | `roboglot[moss]` | `roboglot-moss` |
-| Industrial arm on ROS 2 | `roboglot[rosarm]` | `roboglot-rosarm` |
+| [Microduck](microduck/README.md) | `roboglot[microduck]` | `roboglot-microduck` |
+| [LeRobot](lerobot/README.md) | `roboglot[lerobot]` | `roboglot-lerobot` |
+| [rosbridge](rosbridge/README.md) | `roboglot[rosbridge]` | `roboglot-rosbridge` |
+| [Open Duck Mini v2](open_duck/README.md) | `roboglot[open_duck]` | `roboglot-open-duck` |
+| [XLeRobot](xlerobot/README.md) | `roboglot[xlerobot]` | `roboglot-xlerobot` |
+| [AlohaMini](alohamini/README.md) | `roboglot[alohamini]` | `roboglot-alohamini` |
+| [ToddlerBot](toddlerbot/README.md) | `roboglot[toddlerbot]` | `roboglot-toddlerbot` |
+| [Huebot](huebot/README.md) | `roboglot[huebot]` | `roboglot-huebot` |
+| [MOSS](moss/README.md) | `roboglot[moss]` | `roboglot-moss` |
+| [Industrial arm on ROS 2](rosarm/README.md) | `roboglot[rosarm]` | `roboglot-rosarm` |
+
+<!-- end generated: adapters -->
 
 So `uv pip install "roboglot[open_duck]"` buys the Open Duck Mini and nothing else, and
 `roboglot[robots]` buys all ten, each with the SDK its real backend needs. One extra buys the

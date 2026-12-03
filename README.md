@@ -503,12 +503,16 @@ An SO-101 has run Roboglot on 8 days on record: 2026-09-15 on 0.9.0, 2026-09-23 
 
 Each of the ten is its own package, pulled in by the extra that carries its name (`roboglot[microduck]`, `roboglot[lerobot]` and so on, or `roboglot[robots]` for all of them), so a build knows only the bodies you asked for. `roboglot list-adapters` prints the whole table either way and marks the ones this machine cannot run, whether that is the adapter missing or the library its real backend needs.
 
-| Tier | What that means |
+<!-- generated: tiers, by scripts/adapters_docs.py from roboglot/adapters/catalogue.py. Change a row there and run the script, not this table. -->
+
+| Tier | What it means |
 |---|---|
-| 🤖 **verified** | The real robot has moved under Roboglot at least once, on a day and a build this table names, with what went wrong written down beside what worked. One backend carries this mark, and the table below says **hardware** beside it |
-| 🧪 **bound** | Code that reaches a real robot and has never met one. A new one enters only with a named owner and a date for its first hardware run ([ADR-0076](docs/adr/0076-every-backend-has-a-tier-and-bound-code-names-its-owner.md)), or as described and refused until both are named. Two kinds. **Daemon**: the wire protocol runs end to end against the real on-robot daemon over loopback in CI, so everything except the robot is exercised. **Names**: every upstream name was read from upstream source at a pinned commit and exercised against fakes, and it has never connected to anything real |
+| 🤖 **verified** | The real robot has moved under Roboglot at least once, on a day and a build that are written down, with what went wrong beside what worked. `roboglot list-adapters` names who ran it and the first day it did. One backend carries this mark, `lerobot:real`, and [the README's table of robots](#which-robots-work) says **hardware** beside it |
+| 🧪 **bound** | Code that reaches a real robot and has never met one. A new one enters only with a named owner and a date for its first hardware run ([ADR-0076](docs/adr/0076-every-backend-has-a-tier-and-bound-code-names-its-owner.md)), or as described and refused until both are named. `roboglot list-adapters` names them, or says `grandfathered 0.33.0` where the code was here before that rule and nobody has promised a run. There are two kinds, and [the README's table of robots](#which-robots-work) says which each one is. **Daemon**: the wire protocol runs end to end against the real on-robot daemon over loopback in CI, so everything except the robot is exercised. **Names**: every upstream name was read from upstream source at a pinned commit and exercised against fakes, and it has never connected to anything real |
 | ✅ **rehearsed** | Runs a whole task with no robot, on its mock: every verb runs offline against a scripted double, in the test suite and from the command line. A mock shows the contract and the gates working and nothing about the body |
-| 📄 **described** | A body Roboglot lists and reasons about and drives no part of: one file of its maker's published figures, with a source for each. They are under the table below. One backend in it is described too: `rosarm:ws` is bound code with no owner yet, so it refuses to start until somebody names a date for its first hardware run ([ADR-0078](docs/adr/0078-an-industrial-arm-is-moved-one-confirmed-goal-at-a-time.md)) |
+| 📄 **described** | A body Roboglot lists and reasons about and drives no part of: one file of its maker's published figures, with a source for each. [Described bodies](docs/adapters/status.md#described-bodies) lists them. One backend is described too, `rosarm:ws`: bound code with no owner yet, so it refuses to start until somebody names a date for its first hardware run ([ADR-0078](docs/adr/0078-an-industrial-arm-is-moved-one-confirmed-goal-at-a-time.md)) |
+
+<!-- end generated: tiers -->
 
 | Robot | `--robot` | The body | How far it has got |
 |---|---|---|---|
@@ -545,34 +549,42 @@ Each of the ten is its own package, pulled in by the extra that carries its name
 
 A run has up to three models in it, and only the first is required: the pilot LLM, which plans and calls the robot's verbs, an optional decision LLM in front of it for the turns that are a choice, and on the SO-101 arm a learned policy that drives the arm for one short segment at a time. The robots are the section above. Every id, what each one needs and who makes it is in [docs/models/](docs/models/README.md), whose tables are rendered from the code that decides what Roboglot takes, and `roboglot list-models` prints the same rows (`--kind decision` and `--kind policy` for the other two).
 
+<!-- generated: readme-roles, by scripts/models_docs.py from the three catalogues and ARM_BENCH. Change a row there and run the script, not this table. -->
+
 | Role | Named with | What it does | What Roboglot names | How far it has got |
 |---|---|---|---|---|
-| **Pilot LLM**, required | `--llm VENDOR[:LLM]` | reads the robot's manifest, plans, calls its verbs one turn at a time and judges the result | 122 LLM ids from twelve cloud vendors, more through OpenRouter, and any LLM your own Ollama, vLLM, llama.cpp or LM Studio serves | 🤖 two of OpenAI's have flown the SO-101 arm, `gpt-6-astra` first on 2026-09-15 and `gpt-6-sol` first on 2026-09-23. No OpenRouter LLM has answered a real Roboglot request |
+| **Pilot LLM**, required | `--llm VENDOR[:LLM]` | reads the robot's manifest, plans, calls its verbs one turn at a time and judges the result | 122 LLM ids from twelve cloud vendors, more through OpenRouter, and any LLM your own Ollama, vLLM, llama.cpp or LM Studio serves | 🤖 two LLMs have flown the SO-101 arm, `openai:gpt-6-astra` first on 2026-09-15 and `openai:gpt-6-sol` first on 2026-09-23. No OpenRouter LLM has answered a real Roboglot request |
 | **Decision LLM**, optional | `--decision-llm NAME[:LLM]` | answers the turns that are a choice among calls the body already has, with a probability, and writes nothing | seven decision LLMs, hosted or your own | 🧪 stand-ins only. None has answered a real robot |
-| **Learned policy**, the SO-101 arm only | `--policy-url`, to `roboglot policy serve` or to an endpoint as `hf:NAME` | drives the arm for one `manipulate` or `pick` segment, at the arm's rate, with every goal held to its travel | six LeRobot policy types from the Hub, five of them VLAs: ACT, SmolVLA, pi05, pi0, X-VLA and NVIDIA's GR00T N1.7 | 🧪 a trained ACT from the Hub has answered Roboglot's own client from a laptop's CPU, and none has driven the real arm |
+| **Learned policy**, the SO-101 arm only | `--policy-url`, to `roboglot policy serve` or to an endpoint as `hf:NAME` | drives the arm for one `manipulate` or `pick` segment, at the arm's rate, with every goal held to its travel | six LeRobot policy types from the Hub, five of them VLAs: ACT, SmolVLA, Pi0.5, Pi0, X-VLA and GR00T N1.7 | 🧪 a trained ACT from the Hub has answered Roboglot's own client from a laptop's CPU, and none has driven the real arm |
+
+<!-- end generated: readme-roles -->
 
 ### Pilot LLMs
+
+<!-- generated: readme-pilots, by scripts/models_docs.py from roboglot/agent/providers/factory.py and local.py. Change a row there and run the script, not this table. -->
 
 | Provider | Extra | Key | Run |
 |---|---|---|---|
 | Claude | `roboglot[anthropic]` | `ANTHROPIC_API_KEY` | `uvx --from "roboglot[microduck,anthropic]" roboglot run hello-world --llm anthropic` |
 | OpenAI | `roboglot[openai]` | `OPENAI_API_KEY` | `uvx --from "roboglot[microduck,openai]" roboglot run hello-world --llm openai` |
-| Gemini | `roboglot[gemini]` | `GEMINI_API_KEY` | `uvx --from "roboglot[microduck,gemini]" roboglot run hello-world --llm gemini` |
+| Gemini | `roboglot[gemini]` | `GEMINI_API_KEY`, or `GOOGLE_API_KEY` | `uvx --from "roboglot[microduck,gemini]" roboglot run hello-world --llm gemini` |
 | Grok | `roboglot[grok]` | `XAI_API_KEY` | `uvx --from "roboglot[microduck,grok]" roboglot run hello-world --llm grok` |
 | Mistral | `roboglot[mistral]` | `MISTRAL_API_KEY` | `uvx --from "roboglot[microduck,mistral]" roboglot run hello-world --llm mistral` |
 | DeepSeek | `roboglot[deepseek]` | `DEEPSEEK_API_KEY` | `uvx --from "roboglot[microduck,deepseek]" roboglot run hello-world --llm deepseek` |
-| Cohere | `roboglot[cohere]` | `COHERE_API_KEY` | `uvx --from "roboglot[microduck,cohere]" roboglot run hello-world --llm cohere` |
+| Cohere | `roboglot[cohere]` | `COHERE_API_KEY`, or `CO_API_KEY` | `uvx --from "roboglot[microduck,cohere]" roboglot run hello-world --llm cohere` |
 | Qwen | `roboglot[qwen]` | `DASHSCOPE_API_KEY` | `uvx --from "roboglot[microduck,qwen]" roboglot run hello-world --llm qwen` |
 | Kimi | `roboglot[kimi]` | `MOONSHOT_API_KEY` | `uvx --from "roboglot[microduck,kimi]" roboglot run hello-world --llm kimi` |
 | GLM | `roboglot[glm]` | `ZAI_API_KEY` | `uvx --from "roboglot[microduck,glm]" roboglot run hello-world --llm glm` |
-| Meta | `roboglot[meta]` | `META_API_KEY` | `uvx --from "roboglot[microduck,meta]" roboglot run hello-world --llm meta` |
+| Meta | `roboglot[meta]` | `META_API_KEY`, or `MODEL_API_KEY` | `uvx --from "roboglot[microduck,meta]" roboglot run hello-world --llm meta` |
 | OpenRouter | `roboglot[openrouter]` | `OPENROUTER_API_KEY` | `uvx --from "roboglot[microduck,openrouter]" roboglot run hello-world --llm openrouter` |
 | fake (scripted) | none | none | `uvx --from "roboglot[microduck]" roboglot run hello-world --llm fake` |
-| Ollama (local) | `roboglot[openai]` | none | `uvx --from "roboglot[microduck,openai]" roboglot run hello-world --llm ollama:qwen3:8b` |
-| vLLM (local) | `roboglot[openai]` | none | `uvx --from "roboglot[microduck,openai]" roboglot run hello-world --llm vllm:Qwen/Qwen3-8B` |
-| llama.cpp (local) | `roboglot[openai]` | none | `uvx --from "roboglot[microduck,openai]" roboglot run hello-world --llm llamacpp` |
-| LM Studio (local) | `roboglot[openai]` | none | `uvx --from "roboglot[microduck,openai]" roboglot run hello-world --llm lmstudio` |
-| any OpenAI compatible server | `roboglot[openai]` | optional | `uvx --from "roboglot[microduck,openai]" roboglot run hello-world --llm local --base-url http://host:8000/v1` |
+| Ollama (local) | `roboglot[openai]` | `LOCAL_API_KEY`, or none | `uvx --from "roboglot[microduck,openai]" roboglot run hello-world --llm ollama:qwen3:8b` |
+| vLLM (local) | `roboglot[openai]` | `LOCAL_API_KEY`, or none | `uvx --from "roboglot[microduck,openai]" roboglot run hello-world --llm vllm:Qwen/Qwen3-8B` |
+| llama.cpp (local) | `roboglot[openai]` | `LOCAL_API_KEY`, or none | `uvx --from "roboglot[microduck,openai]" roboglot run hello-world --llm llamacpp` |
+| LM Studio (local) | `roboglot[openai]` | `LOCAL_API_KEY`, or none | `uvx --from "roboglot[microduck,openai]" roboglot run hello-world --llm lmstudio` |
+| any OpenAI compatible server | `roboglot[openai]` | `LOCAL_API_KEY`, or none | `uvx --from "roboglot[microduck,openai]" roboglot run hello-world --llm local --base-url http://host:8000/v1` |
+
+<!-- end generated: readme-pilots -->
 
 Every row above runs on the Microduck's mock, because `roboglot[microduck]` is the one body those lines install and `hello-world` names no robot of its own, so the run takes that adapter's first backend, its `mock`. The extras are independent, so `roboglot[anthropic]` alone gives you a brain and no body at all.
 
@@ -669,6 +681,23 @@ The full map, with a "why it exists" line per module: [docs/concepts/architectur
 Requirements: Python 3.11 or newer and [`uv`](https://docs.astral.sh/uv/). Windows, macOS and Linux. No GPU needed: Roboglot's core touches none. Every Roboglot command but one runs on your laptop and reaches an NVIDIA Jetson's LLM server, camera and detector over the network with `--host` ([docs/guides/jetson.md](docs/guides/jetson.md)). The one that runs on a robot's own computer is `roboglot onboard`, [Robot Passport](#robot-passport)'s service, which can drive the robot from there as well, and a Jetson is its first board, though nothing of it has run on one yet. The core is about 120 MB on disk with everything it depends on, and it is the loop, the executor and the contract, with no robot in it. That was measured on 2026-12-03 by installing the built wheel alone into a new Python 3.12 environment, 115 MB of files on Windows, and the files the same install takes elsewhere come to 124 MB for Linux on x86-64 and 90 MB for a Mac on Apple silicon.
 
 **`uv pip install roboglot` installs no robot.** You choose the body next, and each of the ten is its own package on PyPI (`roboglot-microduck`, `roboglot-lerobot` and eight more) that the extra of the same name pulls in. Until one of them is installed, every command that needs a body refuses and says what to install.
+
+<!-- generated: adapters, by scripts/adapters_docs.py from roboglot/adapters/catalogue.py. Change a row there and run the script, not this table. -->
+
+| Adapter | Extra | Distribution |
+|---|---|---|
+| [Microduck](docs/adapters/microduck/README.md) | `roboglot[microduck]` | `roboglot-microduck` |
+| [LeRobot](docs/adapters/lerobot/README.md) | `roboglot[lerobot]` | `roboglot-lerobot` |
+| [rosbridge](docs/adapters/rosbridge/README.md) | `roboglot[rosbridge]` | `roboglot-rosbridge` |
+| [Open Duck Mini v2](docs/adapters/open_duck/README.md) | `roboglot[open_duck]` | `roboglot-open-duck` |
+| [XLeRobot](docs/adapters/xlerobot/README.md) | `roboglot[xlerobot]` | `roboglot-xlerobot` |
+| [AlohaMini](docs/adapters/alohamini/README.md) | `roboglot[alohamini]` | `roboglot-alohamini` |
+| [ToddlerBot](docs/adapters/toddlerbot/README.md) | `roboglot[toddlerbot]` | `roboglot-toddlerbot` |
+| [Huebot](docs/adapters/huebot/README.md) | `roboglot[huebot]` | `roboglot-huebot` |
+| [MOSS](docs/adapters/moss/README.md) | `roboglot[moss]` | `roboglot-moss` |
+| [Industrial arm on ROS 2](docs/adapters/rosarm/README.md) | `roboglot[rosarm]` | `roboglot-rosarm` |
+
+<!-- end generated: adapters -->
 
 ```bash
 uvx roboglot --version                                   # the core on its own: the loop, the executor, the contract
@@ -1231,18 +1260,22 @@ The honest part: Robot Passport is a specification, version 1.0, with its schema
 
 **Real robots.** Each needs `--robot`, `--address` and its own adapter package, which the extra in the last column installs. One of the ten has been run against its target, the LeRobot arm, first on 2026-09-15, and the other nine have not: eight of those are still 🧪, and the industrial arm's is 📄 and refuses to start until somebody names a date for its first run ([docs/adapters/status.md](docs/adapters/status.md)).
 
-| Body | `--robot ... --address ...` | Needs |
-|---|---|---|
-| Microduck | `microduck:jsonrpc --address unix:///run/robotd.sock` on the robot, or `tcp://127.0.0.1:9870` after `ssh -L 9870:/run/robotd.sock microduck@<robot>`, as an account in the robot's `robot` group. For a picture, which `robotd` does not serve, `--camera-url http://127.0.0.1:8080/frame` after `ssh -L 8080:127.0.0.1:8080 microduck@<robot>`, `mediad`'s own snapshot, or `--camera-url webrtc://<robot>:8443` for its video track | `roboglot[microduck]`, and `roboglot[microduck-camera]` for the WebRTC camera |
-| Open Duck Mini v2 | `open_duck:bridge --address tcp://open-duck.local:9871 --camera-url http://open-duck.local:9872/snapshot.jpg --token <the bridge token>` | `roboglot[open_duck]`, and no robot library: the daemon runs on the robot |
-| LeRobot arm | `lerobot:real --address /dev/ttyACM0` (the arm's serial port, `COM5` on Windows), and `--camera-url opencv://N` for a USB webcam (`lerobot-find-cameras opencv` prints the indices), which repeats, because this is the one body that reads more than one camera | `roboglot[lerobot]`, Python 3.12 or newer, and the arm registered under a name with a rest pose recorded for it (`roboglot robot add NAME lerobot:real --address ...`, then `roboglot robot rest-pose NAME`), without which a run is refused, because the arm would fall where it ended |
-| Any ROS base | `rosbridge:ws --address "ws://robot.local:9090?cmd_vel=/cmd_vel&odom=/odom&image=/camera/image/compressed"` | `roboglot[rosbridge]` |
-| XLeRobot | `xlerobot:zmq --address tcp://xlerobot.local:5555` (add `?variant=diff2` or `?variant=mecanum` for a base other than the default three-omniwheel one, or `?swap_colour=0`, if you need them) | `roboglot[xlerobot]` |
-| AlohaMini | `alohamini:zmq --address tcp://alohamini.local:5555` | `roboglot[alohamini]` |
-| ToddlerBot | `toddlerbot:bridge --address tcp://toddlerbot.local:9873 --token <the daemon token>` | `roboglot[toddlerbot]`, and no robot library: the daemon runs on the robot |
-| Huebot | `huebot:jsonrpc --address tcp://127.0.0.1:9870` after `ssh -L 9870:<socket> <huebot>` to the shim its maker is writing for it, which has no default address, and `--camera-url` for a picture, which the shim does not serve | `roboglot[huebot]`, and no robot library |
-| MOSS | `moss:cockpit --address http://127.0.0.1:8904` after `ssh -L 8904:127.0.0.1:8904 -L 9876:127.0.0.1:9876 <rover>`, with MOSS's cockpit and Roboglot's bridge running on the rover and the bridge's token in `ROBOGLOT_MOSS_TOKEN` | `roboglot[moss]`, and no robot library: the bridge runs on the rover |
-| Industrial arm on ROS 2 | none yet: `rosarm:ws` is refused at `make()` and at `roboglot robot add` until somebody names an owner and a date for its first hardware run. The address it would take is on [its page](docs/adapters/rosarm/README.md#the-address) | `roboglot[rosarm]`, and a rosbridge that runs each action goal on a thread of its own |
+<!-- generated: real-robots, by scripts/connect_docs.py from roboglot/adapters/catalogue.py. Change a block there and run the script, not this table. -->
+
+| Body | `--robot` | `--address` | Camera | Before the first connect | Extra |
+|---|---|---|---|---|---|
+| [Microduck](docs/adapters/microduck/README.md) | `microduck:jsonrpc` | robotd's socket: `unix:///PATH` with Roboglot on the duck itself, or `tcp://HOST:PORT` for the socket forwarded over ssh. For example `tcp://127.0.0.1:9870`. With none given, `unix:///run/robotd.sock` | One camera URL: mediad's `http://HOST:8080/frame`, `webrtc://HOST:8443` with `roboglot[microduck-camera]`, or any HTTP snapshot, a JPEG or a PNG. Without one the duck runs blind | **On the robot:** Pollen's robotd, at API 23 or later, and mediad for the camera. Roboglot installs nothing on the duck. **First:** Forward the socket with `ssh -L 9870:/run/robotd.sock microduck@DUCK` and use `tcp://127.0.0.1:9870`, always on Windows, which refuses a unix socket. The ssh account must be in the group `robot`. For mediad's picture, `ssh -L 8080:127.0.0.1:8080 microduck@DUCK` and `http://127.0.0.1:8080/frame` | `roboglot[microduck]` |
+| [LeRobot](docs/adapters/lerobot/README.md) | `lerobot:real` | the arm's USB serial port on this computer: `COM5` or the like on Windows, `/dev/ttyACM0` elsewhere. For example `COM5`. There is no default | Any number of cameras, as `opencv://N?name=front`, each with a name of its own. `lerobot-find-cameras opencv` saves a picture from each index, so you can tell which is which. No other body reads a second camera | **On the robot:** Nothing: the SO-101 is on USB, and LeRobot runs inside Roboglot. **First:** Python 3.12 and `roboglot[lerobot]`. LeRobot's calibration, `lerobot-calibrate --robot.type=so101_follower --robot.port=COM5 --robot.id=arm-01`, with the id the robot's registered name. Then `roboglot robot add arm-01 lerobot:real --address COM5` and `roboglot robot rest-pose arm-01`: with no rest pose recorded a run is refused, because the arm would fall where it ended. **Careful:** Connecting takes torque off every motor for a moment, as any connect does, a check included: hold an arm that is holding itself up before you connect it | `roboglot[lerobot]` |
+| [rosbridge](docs/adapters/rosbridge/README.md) | `rosbridge:ws` | rosbridge_server's WebSocket, which carries the topics too: `ws://HOST:9090?cmd_vel=/cmd_vel&odom=/odom&image=/camera/image/compressed`. For example `"ws://robot.local:9090?cmd_vel=/cmd_vel&odom=/odom&image=/camera/image/compressed"`. With none given, `ws://localhost:9090` | An image topic in the address, as `?image=`. A camera URL is not read | **On the robot:** ROS 2 with rosbridge_server and rosapi, on a base that takes `geometry_msgs/msg/Twist` and publishes odometry | `roboglot[rosbridge]` |
+| [Open Duck Mini v2](docs/adapters/open_duck/README.md) | `open_duck:bridge` | Roboglot's bridge daemon on the duck's Pi, `tcp://HOST:PORT`. For example `tcp://127.0.0.1:9871`. With none given, `tcp://open-duck.local:9871`. Its token is `--token` or `ROBOGLOT_DUCK_TOKEN` | The snapshot the bridge names, `http://HOST:9872/snapshot.jpg`, unless a camera URL is given, which serves a JPEG or a PNG | **On the robot:** Roboglot's bridge and camera daemons, installed by `bridge/open_duck/install.sh` and started from their systemd units. **First:** `ssh -L 9871:127.0.0.1:9871 -L 9872:127.0.0.1:9872 PI`, and the token from `/etc/roboglot/duck-bridge.token` on the Pi | `roboglot[open_duck]` |
+| [XLeRobot](docs/adapters/xlerobot/README.md) | `xlerobot:zmq` | the robot's ZeroMQ host, `tcp://HOST:5555`, with `?variant=omni3`, `diff2` or `mecanum`. For example `tcp://192.168.1.42:5555`. With none given, `tcp://127.0.0.1:5555` | From the host's observations. A camera URL is not read. If red and blue come out the wrong way round, put `?swap_colour=0` on the address | **On the robot:** Upstream's XLerobotHost, uncommented from its package, on the machine wired to both buses. It exits after an hour. **First:** Start the host, restart it each hour, and reach it through an ssh tunnel. An address that names no variant means the base with three omniwheels, `omni3` | `roboglot[xlerobot]` |
+| [AlohaMini](docs/adapters/alohamini/README.md) | `alohamini:zmq` | the robot's ZeroMQ host, `tcp://HOST:5555`, with `?model=alohamini1`, `alohamini2` or `alohamini2pro`. For example `tcp://192.168.1.50:5555`. With none given, `tcp://127.0.0.1:5555` | From the host's replies. A camera URL is not read | **On the robot:** Roboglot's host wrapper from `bridge/alohamini`, or upstream's host, both at the commit Roboglot read, `ab4462b`. **First:** Calibrate the robot and install upstream on it at `ab4462b713aeb24d0473f1ec6c8812290ab19510`, since a newer main refuses the stop Roboglot sends. Then start the host and reach it through an ssh tunnel | `roboglot[alohamini]` |
+| [ToddlerBot](docs/adapters/toddlerbot/README.md) | `toddlerbot:bridge` | Roboglot's daemon on the robot's Jetson, `tcp://HOST:PORT`. For example `tcp://127.0.0.1:9873`. With none given, `tcp://toddlerbot.local:9873`. Its token is `--token` or `ROBOGLOT_TODDLERBOT_TOKEN` | From the daemon, started with `--camera left` or `right`. A camera URL is not read | **On the robot:** Roboglot's daemon from `bridge/toddlerbot`, in upstream's environment. **First:** Upstream's `calibrate_zero`, the robot on its stand, an ssh tunnel to 9873, and the same token on both sides | `roboglot[toddlerbot]` |
+| [Huebot](docs/adapters/huebot/README.md) | `huebot:jsonrpc` | the maker's shim, which speaks robotd's protocol: `tcp://HOST:PORT`, or `unix:///PATH` with Roboglot on the robot itself. For example `tcp://127.0.0.1:9870`. There is no default | Any HTTP URL that answers each request with one still image, a JPEG or a PNG. The shim serves no picture | **On the robot:** The maker's shim. **First:** Forward the shim with `ssh -L 9870:SOCKET HUEBOT` and use `tcp://127.0.0.1:9870` | `roboglot[huebot]` |
+| [MOSS](docs/adapters/moss/README.md) | `moss:cockpit` | MOSS's cockpit on the rover, `http://HOST:8904`, with Roboglot's bridge port as `?bridge=9876`. For example `http://127.0.0.1:8904`. With none given, `http://127.0.0.1:8904?bridge=9876`. Its token is `--token` or `ROBOGLOT_MOSS_TOKEN` | None to give: the nose and wrist cameras come from the rover | **On the robot:** The MOSS stack with its cockpit, and Roboglot's bridge from `bridge/moss` as the `roboglot-moss-bridge` service. **First:** `ssh -L 8904:127.0.0.1:8904 -L 9876:127.0.0.1:9876 ROVER`, and the token from `/etc/roboglot/moss-bridge.token` on the rover | `roboglot[moss]` |
+| [Industrial arm on ROS 2](docs/adapters/rosarm/README.md) | none yet: `rosarm:ws` is refused at `make()` and at `roboglot robot add` until somebody names an owner and a date for its first hardware run | The address it would take is on [its page](docs/adapters/rosarm/README.md#the-address) | none yet | **On the robot:** a rosbridge that runs each action goal on a thread of its own | `roboglot[rosarm]` |
+
+<!-- end generated: real-robots -->
 
 **Several cameras, on the arm and nowhere else.** `--camera-url` repeats, and the LeRobot arm on the desk (`lerobot:real`) is the only body that reads a second one. Every other body refuses a second url, the arm's own mock included, with a message naming who takes several, and MOSS takes none at all: its nose and wrist cameras come from the rover itself.
 

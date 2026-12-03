@@ -637,9 +637,12 @@ Then, for one Roboglot publishes:
    `doctor.py`'s `EXTRAS` if it has an SDK worth probing.
 8. `docs/adapters/<name>/README.md` (every ref name, the pin, "never"), a row in the README
    status table, in `docs/adapters/status.md` and in `docs/README.md`, a CHANGELOG entry, a
-   `docs/concepts/architecture.md` mention. For a backend that reaches hardware, a
-   `<name>-lookout` task that moves nothing and a `docs/adapters/<name>/hardware-checklist.md`:
-   the first thing an owner will point at the robot, and the order to do it in.
+   `docs/concepts/architecture.md` mention. The tables of extras and packages, and of what
+   connecting the robot takes, are written from the catalogue: add the robot's name to `ROBOTS` in
+   `scripts/docs_blocks.py` and run `scripts/adapters_docs.py` and `scripts/connect_docs.py`. For a
+   backend that reaches hardware, a `<name>-lookout` task that moves nothing and a
+   `docs/adapters/<name>/hardware-checklist.md`: the first thing an owner will point at the robot,
+   and the order to do it in.
 9. The gate: `uv lock --check && uv run ruff check . && uv run ruff format --check . && uv run mypy && uv run pytest && uv run roboglot validate tasks/*.glot`.
 
 ### Publishing one yourself
