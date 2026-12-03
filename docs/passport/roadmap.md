@@ -13,11 +13,16 @@ between two machines, and `--board generic` has run on no robot's computer.
 
 The nearest it has come to a Jetson is JetPack 6's userland without the board. On 2026-11-01 the
 three commands ran in an `ubuntu:22.04` container for arm64 under emulation, whose own Python is
-3.10. The plain `uv tool install "roboglot[onboard]"` stopped there, as the pages say it does on
-JetPack 6, and with `--python 3.12` it installed Roboglot 0.29.0 with bleak and dbus-fast. The bare
-wizard refused the computer and named `--board sim`, and on the sim board the wizard from a file
-and `preflight` ran, and every one of the demo's five acts matched what it expected. The container
-had none of a Jetson's own files, no bluetoothd and no systemd, so no column of the table moves.
+3.10:
+
+- **The plain `uv tool install "roboglot[onboard]"`** stopped there, as the pages say it does on
+  JetPack 6. With `--python 3.12` it installed Roboglot 0.29.0 with bleak and dbus-fast.
+- **The bare wizard** refused the computer and named `--board sim`.
+- **On the sim board** the wizard from a file and `preflight` ran, and every one of the demo's five
+  acts matched what it expected.
+
+The container had none of a Jetson's own files, no bluetoothd and no systemd, so no column of the
+table moves.
 
 | Part | Specified | Built in Roboglot | Tested on the sim board | Run on a Jetson | Run over a real radio |
 |---|---|---|---|---|---|
@@ -36,11 +41,13 @@ had none of a Jetson's own files, no bluetoothd and no systemd, so no column of 
 | the demo | Roboglot's own | yes: `roboglot onboard demo` | yes, on Windows, macOS and Linux | does not apply | does not apply |
 
 "Run on a Jetson" and "Run over a real radio" stay "no" until somebody runs that part on two boards,
-writes down what happened, and the record is in the repository, which is the same rule
-[guides/lan.md](../guides/lan.md) has always followed. The run 0.29.0 owes is two Jetsons with
-Bluetooth: the three commands on each, a reboot that brings the service back, one carried toward the
-other with the signal strength written down at 1, 3 and 10 m, once on one Wi-Fi and once with it off,
-so the robots meet over the LAN once and over the Bluetooth link once.
+writes down what happened, and the record is in the repository. [guides/lan.md](../guides/lan.md)
+has always followed the same rule.
+
+The run 0.29.0 owes is two Jetsons with Bluetooth: the three commands on each, a reboot that brings
+the service back, and one carried toward the other with the signal strength written down at 1, 3 and
+10 m. It is carried once on one Wi-Fi and once with it off, so the robots meet over the LAN once and
+over the Bluetooth link once.
 
 ## Phases
 
@@ -59,8 +66,8 @@ Roboglot 0.23.0 shipped phases 1 to 6, 0.29.0 phase 8, and phase 7 was dropped.
 6. **Talk, second step.** `ask`, `answer` and `share`, and the courtesy handler with its tiers and
    global budget.
 7. **Reach, dropped.** A single-file server for any Linux robot, an ESP32 library, a ROS 2 node, a
-   phone page and translators. ADR-0073 dropped it on 2026-10-29 and nothing of it was built;
-   [its note](../design/robot-passport-phase-7.md) is kept as the record.
+   phone page and translators. ADR-0073 dropped it on 2026-10-29 and nothing of it was built.
+   [Its note](../design/robot-passport-phase-7.md) is kept as the record.
 8. **Onboard, 0.29.0.** The passport moves onto the robot it introduces, `roboglot onboard` on a
    Jetson first and the sim board for laptops and CI: the owner's signature in place of stamps,
    Bluetooth LE with a rotating id, the LAN or a Bluetooth link, both robots checked before a word,
