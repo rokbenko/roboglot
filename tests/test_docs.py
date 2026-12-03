@@ -54,11 +54,19 @@ def test_every_body_roboglot_ships_has_a_row_on_the_safety_pages_other_bodies() 
 
 
 def _what_stops_each_body() -> dict[str, str]:
-    """The safety page's own cell for each adapter: what stops its body when Roboglot goes quiet."""
+    """The safety page's own cell for each adapter: what stops its body when Roboglot goes quiet.
+    A cell whose detail stands in a section of the page, which it links, is read with that
+    section."""
     page = (REPO / "docs" / "concepts" / "safety.md").read_text(encoding="utf-8")
     section = page.split("## On other bodies", 1)[1].split("\n## ", 1)[0]
     rows = re.findall(r"^\| [^|]*\(`(\w+):\*`\) \| ((?:[^|\\]|\\.)*) \|", section, flags=re.M)
-    return dict(rows)
+    told = {_github_slug(part.split("\n", 1)[0]): part for part in page.split("\n### ")[1:]}
+    return {
+        name: "\n".join(
+            [cell, *(told[to] for to in re.findall(r"\]\(#([^)]+)\)", cell) if to in told)]
+        )
+        for name, cell in rows
+    }
 
 
 def test_the_safety_page_says_of_each_body_what_its_manifest_says() -> None:
@@ -85,7 +93,9 @@ def test_the_safety_page_says_of_each_body_what_its_manifest_says() -> None:
         if info.kind == "described":
             continue  # nothing of Roboglot's moves it, so there is nothing a deadman would stop
         says_none = re.search(
-            r"\b(?:no|neither|nothing|without)\b[^.;]*\b(?:deadman|watchdog)\b", cell
+            r"\b(?:no|neither|nothing|without)\b[^.;]*\b(?:deadman|watchdog)\b",
+            cell.split("\n")[0],
+            re.I,
         )
         assert bool(says_none) != authority.deadman, f"{info.name}: {authority}: {cell}"
 
