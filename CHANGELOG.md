@@ -1577,6 +1577,37 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   left on an arm, went to the log alone, a bare line on stderr, and the session's record and the
   page never had it. It is written in the record as a `note` now, which `roboglot log` replays and
   the page shows.
+- **`rosbridge:mock` keeps a Twist until the next one or a stop, as the robot does.** The mock
+  brought the base to rest half a second after the last Twist, though neither rosbridge nor a
+  base's driver has a deadman Roboglot verified and both backends' manifests say `deadman:
+  false`, so a rehearsal of a lost stop showed the base halting where the robot drives on. The
+  half-second coast is kept for a test that switches it on. A run whose verbs end on their own
+  stops, as every core verb does, records what it did before.
+- **What a rosbridge base's description and bridge say reaches its datasheet on one line, and
+  cut to a bound.** Joint names and types, the robot's and a link's name, the topics the bridge
+  lists and the reasons it gives went into the datasheet's notes as they came, past the rule an
+  adapter's own sentences are held to, so a joint whose name held a newline wrote a line of its
+  own into the prompt, shaped like an offered verb where the name said so, and a name of any
+  length went in whole, and every link whose mass could not be read was a note of its own, so a
+  large description put thousands of bullets into every prompt. Each is folded onto one line now
+  and cut to 100 characters, and such links are one note, with their count and the first two
+  names. A description with ordinary names reads as before.
+- **A rosbridge camera image whose header claims more pixels than a camera frame may have is
+  refused before it is decoded.** Whatever any node published on the image topic was decoded on
+  every look, bounded only by Pillow's own limit, which warns before it refuses, so a few
+  hundred bytes could claim a picture of hundreds of megabytes. Such an image is refused now past
+  an 8K frame's pixels, the bound a frame from a camera URL is held to, and `observe`, `go_to`
+  and `search_scan` say what it claimed. The adapter's reference says what is done with
+  an image whose format is empty, which is decoded as before.
+- **An industrial arm's travel is never wider than its stock description's.** Each joint's
+  travel, which every goal is held to and the pilot is told, was whatever the description on the
+  bridge said, though the rated speed beside it was already held to the stock figure, and
+  anything on the ROS graph can publish the latched description. Each joint's travel is the
+  narrower of the served and the stock one now, on each side, the travel's source in the manifest
+  names the joints the stock travel holds, a goal refused at an edge says whose edge it was, and
+  a description that leaves a joint nothing inside its stock travel is refused at connect.
+  `rosarm:ws` drives no arm yet, and `rosarm:mock`, whose description is the stock one, reads as
+  before.
 - **A rosbridge base whose link has dropped or gone quiet is said to be, and its stops to have
   gone nowhere.** roslibpy holds a publish while its socket is down and raises nothing, and the
   stop swallowed whatever happened, so with the link gone `move` said it walked, `stop` said
@@ -1586,9 +1617,11 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   close that could not send it. A link that dies without a close kept the socket reading up for
   minutes, and the heartbeat read nothing else: it fails now when the link has given no sign of
   life for two beats in a row, a sign being any message on `/odom` or the camera, within five of
-  the pace they keep now (the slowest of their last five gaps, no slower than half a hertz, and
-  never the gaps of messages a hiccup held and let through together), a second at least and ten
-  at most, or any answer from the bridge, a failed one included. A
+  the pace they keep now (the slowest of their last five gaps, no slower than half a hertz, never
+  the gaps of messages a hiccup held and let through together, and, from a driver that sends in
+  batches a second or more apart, the gaps between its batches once two have been seen apart, a
+  stream's first burst being paced by its own gaps and given two seconds at least), a second at
+  least and ten at most, or any answer from the bridge, a failed one included. A
   stream gone quiet asks the bridge for its topic list in the background, and no beat waits for
   the answer, so a dead link under a 10 Hz `/odom` is noticed within about two seconds, with
   `rosapi` or without. A stream that stops while the bridge runs on keeps its run only while the
@@ -1600,7 +1633,8 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   slow is not cut off between its first messages. A stop on a link with a stream listens after
   its zero Twist for two of the stream's pace, a second at least and four at most, for a message
   or an answer, and with nothing heard says its zero is not known to have reached the base. Where
-  `/odom` had a pace and has gone quiet, only `/odom` vouches for the base, since a base's
+  `/odom` had a pace and has gone quiet, or has brought only its first burst, only `/odom`
+  vouches for the base, since a base's
   driver can die while the bridge runs on: a stop that hears the bridge and no `/odom` says what
   it heard and when, that the zero reached the bridge only where its own request, sent after the
   zero, was answered, and that the base is not known to have taken the zero. A bridge
@@ -2015,6 +2049,13 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   younger one, which can be a live writer's; and a file the filesystem leaves readable by others
   is written, with a warning on stderr naming it. A write that meets no other writer gives the
   same file as before.
+- **The rosbridge and industrial-arm pages and `SECURITY.md` say that nothing authenticates a
+  rosbridge wire.** Roboglot sends a rosbridge server no credential, and `ws://` is plain text,
+  so anything that reaches its port can publish the same Twist, send an arm a trajectory goal
+  with no confirmation asked of anyone, or read the camera, as the XLeRobot, AlohaMini, Microduck
+  and Huebot pages say of their own wires and these two did not. Both say it now beside the
+  address, with the ssh tunnel that keeps the port to the robot, and `wss://` with authentication
+  of your own in front of it for a bridge that must listen on a network.
 - **What a Microduck's robotd, a Huebot's shim or `mapd` says goes on escaped and cut.** A health
   reason, an error's message, a refused intent's reason, the policy the state names, the skills a
   Huebot's shim listed as a refusal quotes them, the build a version warning quotes, the release

@@ -225,7 +225,9 @@ IMAGE_FORMAT = UpstreamRef(
     "UNVERIFIED",
     msg("sensor_msgs/msg/CompressedImage.msg", 10),
     "the format string names jpeg or png and bgr8 or rgb8; Roboglot decodes with PIL and "
-    "swaps channels when the format says bgr8, otherwise assumes rgb; anything else is refused",
+    "swaps channels when the format says bgr8, otherwise assumes rgb; any other format is "
+    "refused, and an empty format, which names none, is decoded as whichever of the two the "
+    "bytes are",
 )
 ODOM_YAW = UpstreamRef(
     "ODOM_YAW",

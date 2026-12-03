@@ -28,11 +28,20 @@ and turns the camera verbs on). Two more name where the robot's own description 
 `urdf_param` defaults to `/robot_state_publisher:robot_description` and `urdf_topic` to
 `/robot_description`, and either can be set to `off`.
 
+**Nothing authenticates this wire.** Roboglot sends a rosbridge server no credential, so the
+server it drives a base through authenticates nobody, and `ws://` is plain text: anything that
+reaches its port, 9090 by default, can publish the same Twist, read the camera and the robot's
+description, and on an industrial arm's bridge send a trajectory goal. Keep the port to the
+robot's own loopback and reach it through an ssh tunnel (`ssh -L 9090:127.0.0.1:9090
+robot.local`, then `ws://127.0.0.1:9090`), or, where it must listen on a network, put it behind
+`wss://`, which the address takes, with authentication of your own in front of it, such as a VPN
+that only your machines can join.
+
 ## Backends
 
 | `--robot` | Status | What it is |
 |---|---|---|
-| `rosbridge:mock` | ✅ | a planar kinematic integrator with a deadman (a Twist holds for half a second, then the base coasts to zero), integrated odometry, a synthetic camera with an orange disc at a fixed spot |
+| `rosbridge:mock` | ✅ | a planar kinematic integrator with no deadman, as the robot has none (a Twist holds until the next one or a stop), integrated odometry, a synthetic camera with an orange disc at a fixed spot |
 | `rosbridge:ws` | 🧪 | roslibpy 2.x to a rosbridge server (extra `roboglot[rosbridge]`); every roslibpy, rosbridge protocol and message name VERIFIED against pinned commits, never run against a bridge |
 
 ## The manifest
@@ -91,10 +100,12 @@ named like a gripper are noted and claimed as nothing. A pilot reading a datashe
 "not published" is told to answer `uncertain` wherever a task turns on one of them, and a
 `feasible` that names one is refused, which is the point.
 
-Two caps bound what comes back. A description over 8 MiB is refused unparsed, so mass and
-joint count stay unknown with `the description is over 8192 KiB` as the reason, and only the
+Three caps bound what comes back. A description over 8 MiB is refused unparsed, so mass and
+joint count stay unknown with `the description is over 8192 KiB` as the reason, only the
 first 24 moving joints reach the notes, the rest counted as `and N more joints not listed
-here`. Neither is settable.
+here`, and each piece of text the robot supplies, a joint's name or type, the robot's own name
+or a link's, a topic the bridge lists or a reason it gives, reaches a note folded onto one line
+and cut to 100 characters. None is settable.
 
 If nothing answers, Roboglot connects anyway and the datasheet says `nothing discovered on the
 bridge`, with the reason. A bridge launched without the `rosapi` node is the usual cause,
@@ -137,7 +148,17 @@ that pace, a second at least and ten at most: a pause the link came back from, a
 a stalled process, widens nothing once five fresh gaps have come. Messages that a long gap held
 and that come back to back once it ends, a hundredth of a second apart or less, are not its
 pace, and set nothing: the gap that held them is the pace until the stream's own gaps come
-again. A stream is not judged before
+again. Nor are the gaps inside a later batch, from a driver that sends its messages back to
+back a second or more after the last ones, closer than half its pace between batches: once two
+batches have been seen apart the pace is read between them, the last message of one to the first
+of the next, so a base whose `/odom` comes in a batch every two seconds keeps its heartbeat, and
+a stop just after a batch listens for the next. A stream's first
+messages pace it by their own gaps however close together they came, so a stream that dies in
+its first burst is judged as any is, but while everything has come in that first burst it is
+given two seconds at least, the slowest pace taken, since a driver that batches has shown no gap
+between its batches yet. A first burst that went on for a fifth of a second is a stream that fast
+and not a batch, so after a pause its own gaps are its pace again once five have come, and so are
+messages that keep coming back to back for a whole second. A stream is not judged before
 its pace is known, so a base whose `/odom` comes once every two seconds is not quiet between its
 first messages. A beat past that window is silent whether the bridge has `rosapi` or not. It
 asks the bridge for its topic list in the background, and the answer is a sign of life when it
@@ -189,6 +210,13 @@ is up`. A base that publishes `/odom` only while it moves says this of a stop se
 after it has stood still past that window. A base that never had `/odom`, a camera's base among
 them, is vouched for by its link, as before.
 
+The same holds while `/odom` has brought only its first burst, however lately: nothing has said
+when its next message is due, and its driver may have died with that burst. The stop listens for
+`/odom` alone for two seconds, as long as the heartbeat gives it, so a driver that batches confirms
+its own stop with its next batch, and with only the camera or the bridge heard the stop is not
+known to have reached the base: `but /odom has brought one burst of messages and nothing for 0.5 s
+since`.
+
 Listening is what a stop costs here. On a live link it ends with the next message or the answer,
 and at worst, on a stream at the slowest pace taken, a stop's answer comes four seconds after its
 zero, inside the five the `stop` verb is given and the executor waits for a stop it owes. A base
@@ -200,13 +228,15 @@ which the run says after the close.
 The worst cases follow from the constants: the heartbeat beats every half second (B), the
 floor is a second, a window is five of a stream's pace, two silent beats fail it, the slowest
 pace taken is two seconds, a request is given two seconds before a beat counts it unanswered,
-and a stop listens two of its stream's pace, a second at least.
+and a stop listens two of its stream's pace, a second at least, and two seconds at least while
+`/odom` has brought only its first burst.
 
 | Kind of base | Longest a dead link goes unnoticed | What a stop says meanwhile |
 |---|---|---|
 | `/odom` at 10 Hz, with `rosapi` or without | a second, then 2B: 2 s | `went out but is not known to have reached the body`, after listening 1 s |
-| `/odom` at half a hertz, or slower | 5 × 2 s, then 2B: 11 s, the most for any stream | the same, after listening 4 s |
+| `/odom` at half a hertz, or slower, or in batches two seconds apart | 5 × 2 s, then 2B: 11 s, the most for any stream | the same, after listening 4 s |
 | `/odom` at 10 Hz after a pause it came back from, of 3 s or 30 s | 2 s again once five fresh gaps have come, and 11 s at most before then | the same, after listening 1 s, and 4 s at most before then |
+| `/odom` that dies in its first burst: a driver's first batch, or a stream faster than a hundredth of a second in its first second | 2 s, then 2B: 3 s, with `rosapi` or without | the same, after listening 2 s for `/odom`, whatever the camera or the bridge sends |
 | `/odom` at 10 Hz gone quiet, while the bridge answers or a camera still sends: the base's driver gone | never while a camera still sends or the bridge answers each ask within a beat, half a second; a bridge slower than that ends the run as a dead link does, a second, then 2B: 2 s after `/odom` went quiet | `went out but is not known to have reached the body`, what the bridge sent and when, `but /odom has brought nothing`, after listening 1 s for `/odom` |
 | no stream, a bridge that answered at connect | a second, B, then twice 2 s and B: 6.5 s | `stopped (velocity zeroed)`, while the socket reads up |
 | no stream, a bridge that did not answer at connect | never: only the socket's own state | `stopped (velocity zeroed)`, while the socket reads up |
@@ -230,7 +260,10 @@ subscribes.
 how long it was on the way, and one older than four of the stream's own periods, two seconds at
 least, is not handed out, the rule the Microduck keeps for the same hazard. `observe`, `go_to`
 and `search_scan` say why: `the newest image on /cam/compressed is 3.1 s old, older than the
-2.0 s Roboglot steers on`.
+2.0 s Roboglot steers on`. Any node can publish on the image topic, so an image whose header
+claims more pixels than an 8K frame's is refused before it is decoded, as a frame a camera URL
+answers with is, and the same verbs say so: `the newest image on /cam/compressed claims
+5761x5761 pixels, more than the 33,177,600 Roboglot decodes from a camera`.
 
 `go_to_place` walks on `/odom`, every message taken into the reading as it arrives, so the
 stream's own period sizes the walk's windows however seldom Roboglot reads it. A message is dated
@@ -341,7 +374,7 @@ adapter sends no goal.
 | `NO_DEADMAN` | re-sends at 10 Hz, zeroes on stop; the manifest says `native: none` |
 | `TOPIC_NAMES` | every topic is set in the address query; the defaults are conventions |
 | `TWIST_UNITS` | m/s and rad/s in the base frame, angular z positive to the left |
-| `IMAGE_FORMAT` | jpeg or png decoded with PIL, channels swapped when the format says `bgr8`, anything else refused |
+| `IMAGE_FORMAT` | jpeg or png decoded with PIL, channels swapped when the format says `bgr8`, any other format refused, and an empty format, which names none, decoded as whichever of the two the bytes are |
 | `ODOM_YAW` | yaw from the quaternion's z and w, a planar base assumed |
 | `THREAD_SAFETY` | only the latest odometry and image are kept, under a lock; nothing calls back into the event loop from roslibpy's thread |
 | `ROS1_BRIDGE` | a ROS 1 rosbridge should accept the three-part type strings; not tried |
@@ -351,7 +384,7 @@ adapter sends no goal.
 
 ## Status
 
-`rosbridge:mock` drives, coasts on silence, turns, and reaches the ball through the
+`rosbridge:mock` drives, keeps its last Twist until a stop, turns, and reaches the ball through the
 executor in the test suite, and serves a canned description so `introspect` and the
 datasheet have something to read offline. `rosbridge:ws` is exercised with an injected fake
 client, fake topics and fake services (verified names, message shapes, base64 images,

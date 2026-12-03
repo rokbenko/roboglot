@@ -34,10 +34,13 @@ from roboglot.space.pose import Fix, where_record
 from roboglot.transport.base import (
     CLOSE_STOP_NOTE,
     Ack,
+    FrameTooLarge,
     HeartbeatError,
     Intent,
     RobotState,
     TransportError,
+    check_frame_pixels,
+    frame_header_guard,
 )
 from roboglot_rosbridge import upstream_api as up
 from roboglot_rosbridge.introspection import (
@@ -45,6 +48,7 @@ from roboglot_rosbridge.introspection import (
     Source,
     UrdfSummary,
     parse_urdf,
+    robot_text,
 )
 
 STATUS = "EXPERIMENTAL: roslibpy and rosbridge names verified at pinned commits, never run"
@@ -88,6 +92,14 @@ a stream's pace: under a hundredth of a second, where those six held messages ca
 apart, and a 100 Hz stream, faster than an /odom or a camera a base publishes, is a hundredth
 apart. After a long gap only messages this close are taken as ones it held (`_Pace`), so a
 stream that starts again at its own rate sets its pace at once."""
+RATE_SHOWN_S = STALE_FLOOR_S / STALE_PERIODS
+"""How long a stream's first burst must have gone on for its own gaps to be taken for the stream's
+rate, which its messages after a pause are then told by (`_Pace`): a fifth of a floor, the slowest
+pace whose window is still the floor. A batch is let go at once, so a first burst shorter than
+that, a small part of the floor or more its driver waits between two, is taken for a batch until a
+gap between them has come. A longer one is a stream past a hundred hertz in its first second: one
+that paused there was taken for a batch when it came back, and kept the pause's window, up to ten
+seconds, for a second more."""
 LISTEN_FLOOR_S = STALE_FLOOR_S
 """The least a stop listens, whatever its stream's pace: a stop gives the link no less time to
 show it is alive than a stream's window gives it, the floor. A pace is measured from arrivals,
@@ -114,7 +126,28 @@ class _Pace:
     the pace, as many messages as that gap could have held that come back to back
     (`BACK_TO_BACK_S`, and closer than half the pace before it) are counted as held, and set
     nothing; the gap itself is the pace until the stream's own gaps come again. A gap at the
-    stream's own rate breaks the run at once."""
+    stream's own rate breaks the run at once.
+
+    A driver can send in batches, a few messages back to back and then nothing for a second or
+    more, every time, and there the pace before each gap was the batch's own millisecond, so the
+    held messages were looked for closer than half of it, the batch's gaps were counted, and a
+    window of a floor against two seconds between batches failed a healthy base's heartbeat.
+    So after a gap of a floor or more, messages back to back, closer than half the pace before
+    the gap and than `BACK_TO_BACK_S`, are a burst and set nothing, and the pace is read between
+    bursts, a burst's last message to the next one's first. Only after a gap that long: a
+    burst's millisecond taken for the pace gives the floor's window and listen, which cover any
+    shorter gap. A pace a stream's own gaps measured is the stream's own rate, so its messages
+    after a pause end the burst at once, as they end a held run; one that goes on back to back
+    for a whole floor is a stream that fast, not a burst.
+
+    A stream's first messages are paced by their own gaps, as any are, even when all of them so
+    far came back to back, so a stream that dies in its first burst is judged as any is. A
+    driver that batches has shown no gap between its batches yet, though, so while every
+    message has come in that first burst the window is held to the slowest pace a stream is
+    taken at (`SLOWEST_PACE_S`), the gap a next batch is waited for at the most; the slower
+    pace between batches is taken once a gap outside the burst has come. A first burst that went
+    on for `RATE_SHOWN_S` is no batch, and what it measured is the stream's own rate after a
+    pause."""
 
     def __init__(self) -> None:
         self.at: float | None = None
@@ -124,32 +157,76 @@ class _Pace:
         self._held = 0
         """How many more messages that come closer than `_held_below` are ones a gap held."""
         self._held_below = 0.0
+        self._burst_at: float | None = None
+        """When the burst coming now began, after a gap of a floor or more or as the stream's
+        first message, or None while messages come at the stream's own pace."""
+        self._burst_below = BACK_TO_BACK_S
+        """How close together the burst's messages come: than `BACK_TO_BACK_S`, and than half the
+        pace before the gap that began it where the stream's own gaps measured that pace."""
+        self._first_burst = True
+        """Whether every message so far came in the stream's first burst: its own gaps pace it,
+        and its window is held to `SLOWEST_PACE_S` at least until a gap outside it comes."""
 
     def clear(self) -> None:
         self.at, self.pace, self._held, self._held_below = None, None, 0, 0.0
+        self._burst_at, self._burst_below, self._first_burst = None, BACK_TO_BACK_S, True
         self._gaps.clear()
+
+    def _in_burst(self, at: float, gap: float) -> bool:
+        """Whether a message at `at`, `gap` after the one before it, is one of a burst: back to
+        back, in a burst that has not yet gone on for a floor."""
+        began = self._burst_at
+        return began is not None and gap < self._burst_below and at - began < STALE_FLOOR_S
 
     def heard(self, at: float) -> None:
         """A message came at `at`."""
-        if self.at is not None:
-            gap = at - self.at
-            if self._held and gap < self._held_below:
-                self._held -= 1  # one the gap before held, come with the rest
-            else:
-                pace = self.pace
-                if pace is not None and pace > 0 and gap > 2 * pace:
-                    self._held = math.ceil(gap / pace)
-                    self._held_below = min(pace / 2, BACK_TO_BACK_S)
-                else:
-                    self._held, self._held_below = 0, 0.0
+        if self.at is None:
+            self._burst_at = at  # a stream's first messages can be a batch
+        elif self._in_burst(at, gap := at - self.at):
+            if self._first_burst:  # all the stream has shown: its gaps pace it, as any gaps do
                 self._gaps.append(gap)
                 self.pace = min(max(self._gaps), SLOWEST_PACE_S)
+            # one of a later burst, come with the rest, sets nothing
+        elif self._held and gap < self._held_below:
+            self._held -= 1  # one the gap before held, come with the rest
+        else:
+            pace = self.pace
+            if pace is not None and pace > 0 and gap > 2 * pace:
+                self._held = math.ceil(gap / pace)
+                self._held_below = min(pace / 2, BACK_TO_BACK_S)
+            else:
+                self._held, self._held_below = 0, 0.0
+            self._gaps.append(gap)
+            self.pace = min(max(self._gaps), SLOWEST_PACE_S)
+            if gap >= STALE_FLOOR_S:
+                # a pace a short first burst gave, a batch's, is no rate the next burst can be told
+                # apart by; one that went on for `RATE_SHOWN_S` is the stream's own
+                began = self._burst_at
+                shown = began is not None and self.at - began >= RATE_SHOWN_S
+                own = pace if pace is not None and (shown or not self._first_burst) else None
+                self._burst_at = at
+                self._burst_below = BACK_TO_BACK_S if own is None else min(own / 2, BACK_TO_BACK_S)
+            else:
+                self._burst_at = None
+            self._first_burst = False
         self.at = at
 
-    def window(self) -> float | None:
+    @property
+    def one_burst(self) -> bool:
+        """Whether the stream has a pace and has shown nothing but its first burst, so that
+        nothing yet says when its next message is due."""
+        return self._first_burst and self.pace is not None
+
+    def window(self, *, held: bool = True) -> float | None:
         """How long the stream may bring nothing before it is quiet: five of its pace, a second
-        at least (`STALE_PERIODS`, `STALE_FLOOR_S`), or None while no pace is known."""
-        return None if self.pace is None else max(STALE_FLOOR_S, STALE_PERIODS * self.pace)
+        at least (`STALE_PERIODS`, `STALE_FLOOR_S`), or None while no pace is known. With `held`,
+        the heartbeat's, the slowest pace taken (`SLOWEST_PACE_S`) at least while it has shown
+        only its first burst: that keeps a batching driver's run going until its next batch, and
+        is no evidence that anything arrived, so a stop and the close judge without it."""
+        if self.pace is None:
+            return None
+        window = max(STALE_FLOOR_S, STALE_PERIODS * self.pace)
+        return max(window, SLOWEST_PACE_S) if held and self._first_burst else window
 
 
 def _listen_s(pace: float) -> float:
@@ -382,7 +459,8 @@ def command_topic(name: str, topics: dict[str, str]) -> tuple[str | None, str | 
         return None, None
     twist = up.MSG_TWIST.name
     twists = sorted(t for t, kind in topics.items() if _same_type(kind, twist))
-    found = f"the Twist topics it lists: {', '.join(twists) or 'none'}"
+    # the bridge's names, quoted as a datasheet note quotes the robot's (`robot_text`)
+    found = f"the Twist topics it lists: {', '.join(map(robot_text, twists)) or 'none'}"
     listed = topics.get(name)
     if listed is None:
         why = (
@@ -392,8 +470,8 @@ def command_topic(name: str, topics: dict[str, str]) -> tuple[str | None, str | 
         return why, why
     if not _same_type(listed, twist):
         why = (
-            f"the bridge lists {name} as {listed}, and Roboglot publishes only {twist}, so it "
-            f"sends no Twist there ({found})"
+            f"the bridge lists {name} as {robot_text(listed)}, and Roboglot publishes only "
+            f"{twist}, so it sends no Twist there ({found})"
         )
         return why, why
     others = [t for t in twists if t != name]
@@ -402,20 +480,25 @@ def command_topic(name: str, topics: dict[str, str]) -> tuple[str | None, str | 
     more = "topic" if len(others) == 1 else "topics"
     return None, (
         f"Roboglot drives {name}, the topic the address names; the bridge lists {len(others)} "
-        f"more Twist {more} it does not drive: {', '.join(others)}"
+        f"more Twist {more} it does not drive: {', '.join(map(robot_text, others))}"
     )
 
 
 def decode_compressed_image(message: dict[str, Any]) -> Image.Image:
-    """A `sensor_msgs/msg/CompressedImage` (data base64 over rosbridge) to RGB."""
+    """A `sensor_msgs/msg/CompressedImage` (data base64 over rosbridge) to RGB. Any publisher on
+    the topic can send one, so a picture whose header claims more pixels than a camera frame
+    may have is refused with a `FrameTooLarge` before anything is decoded (`MAX_FRAME_PIXELS`):
+    Pillow's own limit only warns, and a few hundred bytes can claim a frame of gigabytes."""
     fmt = str(message.get("format", "")).lower()
     data = message.get("data", "")
     raw = base64.b64decode(data) if isinstance(data, str) else bytes(data)
     if not any(codec in fmt for codec in ("jpeg", "jpg", "png")) and fmt:
         raise ValueError(f"unsupported CompressedImage format {fmt!r} (jpeg or png only)")
-    # the same two the check above takes, since the bytes need not be what `format` says
-    img: Image.Image = Image.open(io.BytesIO(raw), formats=["JPEG", "PNG"])
-    img.load()
+    with frame_header_guard(raw):
+        # the same two the check above takes, since the bytes need not be what `format` says
+        img: Image.Image = Image.open(io.BytesIO(raw), formats=["JPEG", "PNG"])
+        check_frame_pixels(*img.size)  # on the header Pillow read, before it decodes
+        img.load()
     if img.mode != "RGB":
         img = img.convert("RGB")
     if "bgr8" in fmt:
@@ -463,6 +546,9 @@ class RosbridgeWs:
         """When the newest image arrived, on this machine's clock, under the lock."""
         self._image_period: float | None = None
         """How long the newest image came after the one before it: the stream's own period."""
+        self._image_refused: str | None = None
+        """Why the newest image was not decoded, a header claiming more pixels than a camera
+        frame may have, under the lock; None from the next image on."""
         self._closed = False
         self._t0 = time.monotonic()
         self.last_twist = (0.0, 0.0, 0.0)
@@ -550,38 +636,48 @@ class RosbridgeWs:
             if base or not base_only:
                 listener.set()
 
-    def _window(self) -> float | None:
+    def _window(self, *, held: bool = True) -> float | None:
         """How long the link may bring nothing before it may be gone: five of its streams' pace
         now, a second at least (`STALE_PERIODS`, `STALE_FLOOR_S`), and never more than five of
-        the slowest pace taken (`SLOWEST_PACE_S`), or None while no pace is known."""
+        the slowest pace taken (`SLOWEST_PACE_S`), or None while no pace is known; with `held`,
+        the heartbeat's, held to `SLOWEST_PACE_S` while the streams have shown only a first
+        burst (`_Pace.window`)."""
         with self._lock:
-            return self._arrivals.window()
+            return self._arrivals.window(held=held)
 
     def _base_quiet(self) -> str | None:
         """Why the base itself may not have taken a zero Twist the link carried, or None: /odom
-        had a pace and has brought nothing for longer than its window (`_Pace.window`). A base
-        that never had one is not judged by it."""
+        had a pace and has brought nothing for longer than its own window (`_Pace.window`), not
+        the first burst's two seconds, which keep a batching driver's run and vouch for nothing;
+        or it has shown only that first burst, however lately, and its driver may have died with
+        it while the camera or the bridge goes on. A base that never had a pace is not judged."""
         with self._lock:
-            at, window = self._odom_arrivals.at, self._odom_arrivals.window()
+            odom = self._odom_arrivals
+            at, window, one_burst = odom.at, odom.window(held=False), odom.one_burst
         if at is None or window is None or self.endpoint.odom is None:
             return None
         age = time.monotonic() - at
-        if age <= window:
-            return None
-        return (
-            f"{self.endpoint.odom} has brought nothing for {age:.1f} s, longer than the "
-            f"{window:.1f} s its pace gives it"
-        )
+        if age > window:
+            return (
+                f"{self.endpoint.odom} has brought nothing for {age:.1f} s, longer than the "
+                f"{window:.1f} s its pace gives it"
+            )
+        if one_burst:
+            return (
+                f"{self.endpoint.odom} has brought one burst of messages and nothing for "
+                f"{age:.1f} s since"
+            )
+        return None
 
-    def _quiet(self) -> str | None:
+    def _quiet(self, *, held: bool = True) -> str | None:
         """Why the link's own streams say it may be gone, or None: nothing has come on any topic
-        this transport subscribes for longer than its window (`_window`). None too while no gap
-        is known, as before a second message: a stream is not judged before its pace is, and
-        one slower than the floor was otherwise quiet between every two of its first three
-        messages."""
+        this transport subscribes for longer than its window (`_window`, `held` as there). None
+        too while no gap is known, as before a second message: a stream is not judged before its
+        pace is, and one slower than the floor was otherwise quiet between every two of its
+        first three messages."""
         with self._lock:
             at = self._heard_at
-        window = self._window()
+        window = self._window(held=held)
         if at is None or window is None:
             return None
         age = time.monotonic() - at
@@ -646,6 +742,7 @@ class RosbridgeWs:
             if self._image_at is not None:
                 self._image_period = at - self._image_at
             self._latest_image, self._image_at = dict(message), at
+            self._image_refused = None
 
     def _image_stale(self) -> str | None:
         """Why the newest image is too old to hand out, or None: older than four of the stream's
@@ -667,10 +764,15 @@ class RosbridgeWs:
 
     @property
     def camera_error(self) -> str | None:
-        """Why `get_frame` hands out no image although one came: it is too old (`_image_stale`).
-        `observe`, `go_to` and `search_scan` read it off what they were handed when a frame does
-        not come, so the camera going quiet is said rather than a frame that never came."""
-        return None if self._image is None else self._image_stale()
+        """Why `get_frame` hands out no image although one came: it is too old (`_image_stale`),
+        or its header claimed more pixels than a camera frame may have. `observe`, `go_to` and
+        `search_scan` read it off what they were handed when a frame does not come, so the
+        camera going quiet is said rather than a frame that never came."""
+        if self._image is None:
+            return None
+        with self._lock:
+            refused = self._image_refused
+        return self._image_stale() or refused
 
     # ── protocol ────────────────────────────────────────────────────────────────────
 
@@ -715,7 +817,7 @@ class RosbridgeWs:
             # a bridge that will not describe the body is still a bridge that drives it; the
             # datasheet says nothing was discovered and the pilot declines what hinges on it
             self.introspection = Introspection.from_urdf(
-                None, errors=(f"introspection failed: {type(e).__name__}: {e}",)
+                None, errors=(f"introspection failed: {type(e).__name__}: {robot_text(e)}",)
             )
 
     def _judge(self, topics: dict[str, str]) -> None:
@@ -752,7 +854,7 @@ class RosbridgeWs:
             return {}, False
         except Exception as e:
             if errors is not None:
-                errors.append(f"{name}: {type(e).__name__}: {e}")
+                errors.append(f"{name}: {type(e).__name__}: {robot_text(e)}")
             if loop.time() - asked >= seconds:
                 # the client's own deadline, at the same moment as this one's: no answer
                 self._unanswered = f"{name}: no answer within {seconds:g} s ({e})"
@@ -777,7 +879,7 @@ class RosbridgeWs:
         except TimeoutError:
             errors.append(f"{what}: no answer within {seconds:.0f} s")
         except Exception as e:
-            errors.append(f"{what}: {type(e).__name__}: {e}")
+            errors.append(f"{what}: {type(e).__name__}: {robot_text(e)}")
         return None
 
     def _service(self, name: str, service_type: str) -> ServiceLike:
@@ -817,7 +919,8 @@ class RosbridgeWs:
             )
             if isinstance(answer, dict):
                 if answer.get("successful") is False:
-                    errors.append(f"{param}: {answer.get('reason') or 'the bridge said no'}")
+                    said = answer.get("reason") or "the bridge said no"
+                    errors.append(f"{param}: {robot_text(said)}")
                 elif text := param_text(answer.get("value")):
                     summary, source, where = parse_urdf(text), "param", param
 
@@ -1043,8 +1146,9 @@ class RosbridgeWs:
         """Why a stop cannot vouch for the link, or None: its streams have gone quiet (`_quiet`)
         and no answer has come within the floor either. Judged by what is heard and nothing kept
         from a beat: a message, or an answer, clears it, so a stop after the link came back is
-        not judged by a heartbeat long gone, and with no stream to go by there is nothing to say."""
-        quiet = self._quiet()
+        not judged by a heartbeat long gone, and with no stream to go by there is nothing to say.
+        The streams' own window judges it, not the first burst's two seconds, as `_base_quiet`."""
+        quiet = self._quiet(held=False)
         if quiet is None:
             return None
         answered = self._answered_at
@@ -1053,8 +1157,9 @@ class RosbridgeWs:
         return quiet
 
     async def get_frame(self) -> Image.Image | None:
-        """The newest image, or None: no image topic, none yet, one that will not decode, or one
-        too old to steer on (`_image_stale`), which `camera_error` says."""
+        """The newest image, or None: no image topic, none yet, one that will not decode, one
+        too old to steer on (`_image_stale`), or one whose header claims more pixels than a
+        camera frame may have, refused undecoded; `camera_error` says the last two."""
         if self._image is None:
             return None
         with self._lock:
@@ -1063,6 +1168,11 @@ class RosbridgeWs:
             return None
         try:
             return decode_compressed_image(message)
+        except FrameTooLarge as e:
+            with self._lock:
+                if self._latest_image is message:  # and not one that came since
+                    self._image_refused = f"the newest image on {self.endpoint.image} {e}"
+            return None
         except (ValueError, OSError, Image.DecompressionBombError):
             # `frames_of` promises every caller this never raises for a camera that failed
             return None
@@ -1235,14 +1345,17 @@ class RosbridgeWs:
         camera's image, says the zero reached the bridge and nothing of the base. So the stop
         listens for /odom alone, asks the bridge with a request of its own whatever else is out,
         and with only the bridge heard says what it heard and when, and that the base is not
-        known to have taken the zero (`_heard_after`, `_base_not_known`). A base that never had
-        /odom, or has none, is vouched for by its link, and one with no stream at all by its
-        socket, as it always was."""
+        known to have taken the zero (`_heard_after`, `_base_not_known`). The same while /odom has
+        shown only its first burst, whatever its age: the stop then listens for /odom as long as
+        the heartbeat gives it (`SLOWEST_PACE_S`), so a driver that batches confirms its stop
+        with its next batch. A base that never had /odom, or has none, is vouched for by its
+        link, and one with no stream at all by its socket, as it always was."""
         if not self._zero():
             return
         sent_at = time.monotonic()
         with self._lock:
             pace, odom_pace = self._arrivals.pace, self._odom_arrivals.pace
+            one_burst = self._odom_arrivals.one_burst
         if pace is None:
             return
         base = self._base_quiet()
@@ -1257,6 +1370,8 @@ class RosbridgeWs:
                 return
         else:
             listen = _listen_s(odom_pace if odom_pace is not None else pace)
+            if one_burst:
+                listen = max(listen, SLOWEST_PACE_S)
             if await self._hears_within(listen, base_only=True):
                 return
             if (heard := self._heard_after(sent_at, mine)) is not None:

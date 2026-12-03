@@ -1,7 +1,7 @@
 """A wheeled base that does exactly what the test tells it to.
 
-`RosbridgeMock` is a planar kinematic integrator with a deadman: a Twist holds for half a
-second, then the base coasts to zero. Odometry is the
+`RosbridgeMock` is a planar kinematic integrator: a Twist holds until the next one or a stop, as
+on the robot, which has no deadman that Roboglot verified. Odometry is the
 integrated pose, and the optional camera serves a synthetic frame with an orange disc at a
 fixed spot, so `observe`, `search_scan` (turn mode) and `go_to` can be
 exercised offline, all the way to the executor's gates.
@@ -47,6 +47,10 @@ wheel pair that moves, and one link (the caster) with no inertial at all, becaus
 real URDFs leave them out. 11 kg over three links, two moving joints."""
 
 DEADMAN_S = 0.5
+"""How long a Twist holds on a mock built with its deadman switched on (`deadman=True`) before
+the base coasts to zero, for a test that wants one. Off by default: neither rosbridge nor a
+base's driver has a deadman Roboglot verified, so on the robot a Twist holds until the next one
+or a stop, and a mock that halted by itself showed every lost stop ending in a base at rest."""
 TICK_S = 0.05
 MOCK_CAM_HEIGHT_M = 0.2
 MOCK_BALL_R = 0.05
@@ -86,8 +90,11 @@ class RosbridgeMock:
         frame_size: int = 128,
         fail_heartbeat_after: int | None = None,
         urdf: str | None = MOCK_URDF,
+        deadman: bool = False,
     ) -> None:
         self.camera_available = camera
+        self.deadman = deadman
+        """Whether a Twist nobody sends again stops after `DEADMAN_S`, as the robot's does not."""
         self.urdf = urdf
         self.introspection: Introspection | None = None
         self.introspections = 0
@@ -115,8 +122,8 @@ class RosbridgeMock:
     # ── motion ──────────────────────────────────────────────────────────────────────
 
     def _integrate(self, dt: float) -> None:
-        if self._last_cmd_t is not None and self._t - self._last_cmd_t > DEADMAN_S:
-            self.vx = self.vy = self.wz = 0.0  # the deadman: silence means stop
+        if self.deadman and self._last_cmd_t is not None and self._t - self._last_cmd_t > DEADMAN_S:
+            self.vx = self.vy = self.wz = 0.0  # the deadman switched on: silence means stop
         c, s = math.cos(self.theta), math.sin(self.theta)
         dx = (self.vx * c - self.vy * s) * dt
         dy = (self.vx * s + self.vy * c) * dt
