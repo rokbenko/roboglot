@@ -2367,11 +2367,11 @@ roboglot robot rest-pose NAME [--clear] [--yes] [--address ADDR] [--registry-dir
 2. **Fold the arm, with nothing connected,** so the pose you record is one it can hold with
    torque off. An arm still powered with no pose recorded can be let go of into your hands
    first, at [`doctor`'s question](#over-an-arm-with-no-rest-pose-doctor-asks).
-3. **Run the command.** It connects, reads every joint, prints them and asks. It opens no camera
-   and drives the arm nowhere, because it is to be let go of at the pose you are choosing now
-   rather than the one you are replacing.
+3. **Run the command.** It connects, reads every joint, prints them and asks. It opens no
+   camera, because reading joints needs none, and drives the arm nowhere, because it is to be
+   let go of at the pose you are choosing now rather than the one you are replacing.
 4. **Answer yes.** The pose is kept in `~/.roboglot/robots.json` beside the address and the
-   cameras, and the arm is let go of where it lies.
+   cameras, and the arm is let go of where it lies, since that is the pose now recorded.
 
 **Only a yes, or `--yes`, lets go of the arm.** A no, or a read that fails, keeps a real arm
 powered in its fold, and its close says how to put it down. Until 0.24 the close let go of it
@@ -2512,8 +2512,8 @@ sentence [as advice](#doctor-and-a-pose-past-the-travel), an MCP session logs it
 at connect, and `roboglot robot rest-pose` warns in it before it asks.
 
 It names only a joint clipped by more than 5 degrees, since a smaller clip is inside the
-tolerance any reached pose may miss by. The run's first record names every clipped joint,
-whatever the amount, in the manifest:
+tolerance any reached pose may miss by, and goes away once none is. The run's first record names
+every clipped joint, whatever the amount, in the manifest:
 
 ```
 "rest_pose_clipped": {"shoulder_lift": {"recorded": -118.0, "reachable": -100.0}}
@@ -2533,8 +2533,8 @@ all.
 ### Placing it by hand
 
 `roboglot run --by-hand` gives you the limp arm to pose before the run starts, and takes it back
-when you are done. Some tasks cannot begin from a fold. A drawing run starts with a pencil in
-the gripper and its tip near the paper, and the pencil has to be handed to it.
+when you are done. A fold is the wrong place to begin some tasks. A drawing run starts with a
+pencil in the gripper and its tip near the paper, and the pencil has to be handed to it.
 
 ```bash
 roboglot run --goal "draw the circle in the picture" --robot arm-01 --by-hand \
@@ -2571,8 +2571,8 @@ You can skip none of this, and the order matters:
 > that ends in that window goes into a teardown that tries to pick the arm back up once, and
 > only where no take-hold has been refused since the release.
 >
-> Where one has, and left the arm in your hands, nothing touches the arm again, and the close
-> says so rather than that torque was left on:
+> Where one has, and left the arm in your hands, nothing touches the arm again. The close says
+> what it reads, and never that torque was left on. Of a limp arm it says:
 >
 > ```
 > the arm is limp and in your hands (...): put it down before you let go of it, because
@@ -2679,6 +2679,9 @@ would stop nothing, and the fold would be of an arm that is not listening. You a
 take your hands away, and 3 seconds later the rest move folds the arm. A fresh Ctrl-C or `q` in
 those seconds, or during the fold, holds it where it is.
 
+**Where the stop was not answered in time, or the arm went silent once it was taken, you are
+told to keep hold of it and cut its power, and nothing folds it.**
+
 **While a joint reads outside its travel the take-hold
 [refuses](#when-roboglot-refuses-to-take-hold).** You are told so once, naming the joint, and
 then nothing is written to the arm and nothing folds it. The close says what its own read finds:
@@ -2769,10 +2772,10 @@ it.
 ·  note    the gripper was left as it is, and the arm still folds up
 ```
 
-**The first Ctrl-C of a run nobody had stopped yet, or `q`,** is recorded in the same words,
-where it used to be filed as nobody answering. The wait watches for a fresh key press and not
-for the run being stopped. Captured on `lerobot:mock` with the key reader stood in for, and the
-kill switch at this wait:
+**The first Ctrl-C of a run nobody had stopped yet, or `q`,** ends that wait too, in the same
+words, where it used to be filed as nobody answering. The wait watches for a fresh key press and
+not for the run being stopped. Captured on `lerobot:mock` with the key reader stood in for, and
+the kill switch at this wait:
 
 ```
 ·  hand    skipped: interrupted while waiting
@@ -2868,8 +2871,8 @@ joint to lift inside its travel, and not to keep hold of it.
 <details>
 <summary>That refusal, captured</summary>
 
-Captured on `lerobot:mock` registered as `arm-03`, as in the Ctrl-C capture above, with Enter
-pressed and nothing lifted. The log's copies of the lines said to you are left out:
+Captured on the same `arm-03` as the Ctrl-C above. The log's copies of the lines said to you are
+left out:
 
 ```
 ·  hand    hold refused: shoulder_lift reads -110.0, outside its calibrated travel of -100.0..100.0, and Roboglot takes hold of the arm only once shoulder_lift is lifted inside its travel
@@ -2929,7 +2932,7 @@ All five come before anything connects and before a run directory exists:
 | What you see | Why |
 |---|---|
 | `--by-hand is one person placing one arm, and this run has several robots` | one pair of hands and one terminal. Drop `--team` and `--robots`. The flag is refused rather than quietly applied to the first body |
-| `--by-hand and --dry-run ask for opposite things: one takes torque off the arm, the other moves nothing` | taking torque off is not a command to the robot but a change to it. Rehearse with `--dry-run`, then run it again with `--by-hand` |
+| `--by-hand and --dry-run ask for opposite things: one takes torque off the arm, the other moves nothing` | taking torque off is the one thing here that is not a command to the robot but a change to it. Rehearse with `--dry-run`, then run it again with `--by-hand` |
 | `--by-hand waits for you to press Enter, and there is no terminal to ask on` | the wait reads a real keystroke. With nobody to ask, nothing would ever pick the released arm back up |
 | `microduck:mock is not a body a person places by hand: only the LeRobot arm is` | a body declares `supports_hand_off`, and nine of the ten do not. `roboglot list-adapters` |
 | `--by-hand releases the arm at its recorded rest pose, and this arm has none recorded` | record one: `roboglot robot rest-pose NAME`. This line is the mock's, because [every run of a real arm with no rest pose](#why-a-real-arm-needs-one) is refused first |
@@ -2985,9 +2988,9 @@ something connects to it. [Put it down](#your-arm-is-holding-itself-up-right-now
 - **`NAME`** is the name the arm was registered under wherever Roboglot built it from the
   registry: a run, an MCP session, a team, `doctor --robot NAME` and the `robot` commands. A
   bare spec such as `doctor --robot lerobot:real` has none, and the line leaves `NAME` as it is
-  rather than offer the calibration id.
+  rather than offer the calibration id, which nobody may have registered.
 
-These closes do not print it, because it would be wrong in them:
+These closes do not print it, because it would be wrong:
 
 - **An arm that did not answer the close's own read** may be one whose supply you have just cut,
   limp in your hands, or one whose cable came out in front of live servos. So its line says
@@ -3047,7 +3050,7 @@ roboglot robot release NAME [--yes] [--address ADDR] [--registry-dir DIR]
 1. **It says what it will do before it touches anything, and asks.** A warning printed after the
    connect would come after [the arm had already been limp once](#what-connecting-does).
 2. **Only then it connects,** with no camera and with the registered rest pose. **Support the
-   arm while it connects.**
+   arm while it connects:** it goes limp for a moment.
 3. **It prints the joints and says it folds in 3 seconds** (`roboglot.release.HANDS_AWAY_S`).
    **Take your hands away then, before it moves.** A Ctrl-C or `q` in those seconds stops it
    with nothing moved.
@@ -3157,9 +3160,10 @@ where it still reads: it rests there with no torque, as it does at the end of ev
 ```
 
 **The second drops the arm, so hold it before you press Enter.** It comes only when that fold
-misses too, and says so before anything else you could act on. Enter releases the arm through
-[the second door](#when-a-person-asks-for-torque-off), into your hands, with its gripper as it
-was. The same capture with both folds scripted to miss, and Enter at both questions:
+misses too, and says that the arm will drop before anything else you could act on. Enter takes
+torque off where the arm stands, through [the second door](#when-a-person-asks-for-torque-off),
+into your hands, with its gripper as it was. The same capture with both folds scripted to miss,
+and Enter at both questions:
 
 ```
 the arm did not reach its rest pose the second time either (shoulder_pan stopped 30 deg short), so
@@ -3235,7 +3239,7 @@ says which it was:
 |---|---|
 | `torque still reads on for <joints>: cut the power` | those motors kept their torque through the release, or every motor did and nothing was released. The ones not named are limp. The close's line after it [says which case it was](#after-torque-still-reads-on) |
 | `torque was taken off and could not be read back: ...` | Roboglot could not confirm the release and reads that silence as one. So **hold the arm as though nothing holds it, and cut its power to be sure** ([what may still hold](#after-could-not-be-read-back)) |
-| `nothing was released: ...` | the arm did not answer before the release, so nothing was sent. Whether it is holding itself up is not something Roboglot could read, so hold it |
+| `nothing was released: ...` | the arm did not answer before the release, so nothing was sent. Roboglot could not read whether it is holding itself up, so hold it and cut its power |
 | `torque stays on and nothing was released: ...` | no Enter at a question about a fold that missed: the arm holds itself up where the fold stopped ([put it down](#your-arm-is-holding-itself-up-right-now)) |
 | `the arm did not reach its rest pose (...), and its last read finds torque off on <joints>: ...` | a brown-out, or a supply cut and back, left those servos answering with their torque off. They may already have dropped, and a fold cannot move them, so nothing is asked. **Hold the arm, put it down, and cut its power before it is powered again** |
 | `the fold was stopped where it was, and nothing was released: ...` | Ctrl-C or `q` during a fold |
@@ -3271,7 +3275,7 @@ let go of it
 ```
 
 **Every motor held, away from the rest pose.** That is after both folds missed and Enter at the
-second question, so nothing was released and torque is kept. The same arm, every motor kept on:
+second question, so nothing was released and torque is kept:
 
 ```
 ✗ error: torque still reads on for shoulder_pan, shoulder_lift, elbow_flex, wrist_flex, wrist_roll,
@@ -3306,8 +3310,9 @@ The close's line after it turns on a read of its own:
   answers, the line says what it found: the arm limp in your hands, or the joints still on by
   name, with the power switch as what lets go of them.
 - **When no read answers, or on an arm with no rest pose,** which the close does not read, the
-  line says that nothing has read the release back, and ends on the power switch. Over an arm
-  let go of at its rest pose it says the arm lies in its fold and to leave it there.
+  line says that nothing has read the release back, not that the arm is limp, and ends on the
+  power switch. Over an arm let go of at its rest pose it says the arm lies in its fold and to
+  leave it there.
 
 Captured on `lerobot:mock` registered as `arm-01`, folded to its pose, its torque register made
 to stop answering once the release went out:
@@ -3343,7 +3348,7 @@ The questions are never put:
 <summary>Three captures: Enter at both questions, a second fold that arrives, and nobody at the first</summary>
 
 Captured on `lerobot:mock` registered as `arm-01` with `shoulder_pan` at 30 in its pose and
-every rest move scripted to miss, with Enter at both questions:
+every rest move scripted to miss:
 
 ```
 ·  note    moving to the rest pose
@@ -3417,13 +3422,13 @@ which side of the send it landed, which the arm's backend knows.
 
 The close's line comes next and says, from a read of its own, whether the arm is holding itself
 up. On the arm the read the Ctrl-C landed on may not have come back by then, and while it is out
-the line says Roboglot cannot tell. Either way the rest of the teardown still happens.
+the line says Roboglot cannot tell. Either way the close, the summary and the rest of the
+teardown still happen.
 
 <details>
 <summary>A Ctrl-C before the send, captured</summary>
 
-Captured on `lerobot:mock` registered as `arm-01`, with the same pose and the same scripted
-misses as above, and Enter at both questions:
+Captured with the pose and the scripted misses above, and Enter at both questions:
 
 ```
 ·  release kept: interrupted before the release was sent
@@ -3458,7 +3463,7 @@ and the person's hands second.
 - **It goes out [clipped](#where-the-arm-parks-and-is-let-go-of)** into the travel, so the
   out-of-range refusal that guards `move_joints` has nothing to refuse. Until 2026-09-23 it was
   the one move sent unclipped, on the belief that the servo would drive the arm back into a fold
-  outside its recorded travel.
+  outside its recorded travel. The bench showed it does not.
 - **It is not paced the way `move_joints` is.** It re-sends the goal at 10 Hz and runs at the 5
   degree step cap. Its budget is computed from how far the arm has to travel, and bounded so a
   teardown cannot hold a run open for minutes.
@@ -3622,8 +3627,8 @@ message says which of these it is:
   each note says.
 - **A failed read.** A cable that breaks at the joint named silences the motors after it too, as
   a supply cut after the handshake does from the first motor on.
-- **Nothing about torque** is said over the port, a missing motor or a failed read, unless an
-  earlier attempt got as far as writing.
+- **Nothing about torque** is said over the port, a missing motor or a failed read, which come
+  before anything is written, unless an earlier attempt got that far.
 - **A stop.** After it come LeRobot's words and the joints they name, then what became of the
   port: closed by Roboglot with no write, closed by LeRobot behind its handshake, or never
   opened.
@@ -3650,7 +3655,7 @@ message says which of these it is:
 | `cannot move_joints: the arm's torque is off, so a goal would reach a limp servo` | torque reads off | no verb can toggle torque either way. A fresh connect re-enables it, so torque still off after one points at a tripped servo or the supply |
 | `cannot place: nothing is held: pick something first` | the `holding` precondition, which is inferred from the gripper stopping short of shut | have the pilot close the gripper on the object first, the pencil [you put between the jaws yourself](#what-you-are-told-and-what-the-record-says) too |
 | the run ends saying the arm did not answer | the heartbeat's round trip to the motors failed. The words after `TimeoutError:` name the call and its budget | check the cable, the power, or a servo that has tripped. The arm holds its last goal under torque |
-| `NAME (lerobot:real) has no rest pose recorded, so at the end of a run, a dry one included, there is nothing to fold it to, and it would be left holding itself up wherever it stopped` | [a real arm needs a rest pose](#why-a-real-arm-needs-one). A spec such as `--robot lerobot:real` is refused the same way, saying it `names no registered arm` | fold the arm by hand and record one: `roboglot robot rest-pose NAME`. For a spec, register the arm first: `roboglot robot add NAME lerobot:real --address PORT` |
+| `NAME (lerobot:real) has no rest pose recorded, so at the end of a run, a dry one included, there is nothing to fold it to, and it would be left holding itself up wherever it stopped` | [a real arm with no rest pose](#why-a-real-arm-needs-one) is refused before anything connects. A spec such as `--robot lerobot:real` is refused the same way, saying it `names no registered arm` | fold the arm by hand and record one: `roboglot robot rest-pose NAME`. For a spec, register the arm first: `roboglot robot add NAME lerobot:real --address PORT` |
 | `NAME has no rest pose recorded, so torque was left on rather than let go of where the arm stands, where it would fall` | a probe, `doctor` or `robot list --probe`, read a real arm with no rest pose and kept it powered where it stands | hold it and cut its power, or press Enter at doctor's question holding the arm, or run `roboglot robot release <name>` and press Enter when it asks. Then fold it by hand and record the pose: `roboglot robot rest-pose <name>` |
 | `the arm is not at its rest pose (...), so torque was left on and it is holding its pose. Holding heats the servos, and a servo that reaches its cut-off goes slack without announcing it, so do not leave it holding. To put it down, clear whatever is in its way and run roboglot robot release NAME, which folds it to its rest pose and lets go of it there: support the arm while that connects, because connecting takes torque off every motor for a moment. Or hold it and cut its power` | the arm did not reach the pose you recorded, or the edge of its travel where the pose lies past it, so Roboglot kept torque rather than dropping it. The parenthesis names the joints that fell short | what the line says, [step by step](#your-arm-is-holding-itself-up-right-now) |
 | `the close was letting go of the arm and its disconnect did not finish, so some motors may have torque and some not: hold it, and cut its power to be sure` | the disconnect that takes torque off at a close raised, naming no joint or every one, or had not come back in 15 s. The exit does not wait for it after that, so nobody knows what the motors are doing | hold it, and cut the servo supply |
@@ -3689,8 +3694,9 @@ message says which of these it is:
 
 ### Reported by owners, not by us
 
-These are things SO-101 owners report, **not verified against hardware by anyone in this repo**.
-They are here because they cost an afternoon, not because we can vouch for them.
+SO-101 owners report these, collected while writing this page and **not verified against
+hardware by anyone in this repo**. They are here because they cost an afternoon, not because we
+can vouch for them.
 
 - **No serial port appears at all.** A charge-only USB cable, or the arm's barrel jack out.
 - **A fresh kit's motors usually all come on id 1**, so the bus sees duplicates. For
@@ -3752,7 +3758,7 @@ is.
 | `lerobot` | PyPI and import name |
 | `>=3.12` | requires-python, one end of [the extra's marker](#installing-it) |
 | `0.7.0` | the release the pin is, and PyPI's |
-| `lerobot[feetech]` | the extra that brings rustypot, which drives the motors and opens the port, and pyserial, neither of them a base dependency of lerobot ([Installing it](#installing-it)) |
+| `lerobot[feetech]` | the extra that brings rustypot and pyserial, neither of them a base dependency of lerobot ([Installing it](#installing-it)) |
 | `lerobot.robots.Robot` | the abstract base every robot implements |
 | `Robot.connect(calibrate=True)` | Roboglot passes False; connect() then writes no calibration into the motors |
 | `Robot.disconnect()` | |
@@ -3817,18 +3823,18 @@ is.
 | `SOFollower.bus is a SerialMotorsBus` | the attribute registers are read through, and the class LeRobot's refusals name for the bus. `FeetechMotorsBus` is a deprecated alias of it that the follower does not use |
 | `no deadman: nothing stops the arm when the client goes quiet` | the class has no thread, timer or timeout; a goal stands until the next write |
 | `RobotKinematics sets a URDF joint to np.deg2rad(degrees)` | LeRobot's own kinematics helper puts a reading on a model of the arm in radians with no offset and no sign, in forward and inverse kinematics alike |
-| `SerialMotorsBus.disable_torque()` | never called on Roboglot's own initiative. The one call is `let_go()`, and it has [two doors](#when-a-person-asks-for-torque-off): `let_go()` at the recorded rest pose, which `roboglot robot release` calls as `let_go(asked=True)`, changing only what the close then says, and `let_go(anywhere=True)` wherever the arm stands, with or without a rest pose recorded. On an sts3215 it writes `Torque_Enable` 0 then `Lock` 0 to each motor in turn, through rustypot, the pair tried `num_retry` + 1 times a motor and every motor tried even after one fails, and Roboglot asks for `num_retry=5`, the count upstream's own `disconnect()` uses |
-| `SerialMotorsBus.enable_torque()` | called by `take_hold()`, to pick up an arm a person has just placed, with `num_retry=5` as for the release. It writes `Torque_Enable` 1 **and then `Lock` 1** to each motor, every motor tried, and connect makes the same call with no retry at all |
+| `SerialMotorsBus.disable_torque()` | never called on Roboglot's own initiative. The one call is `let_go()`, and it has [two doors](#when-a-person-asks-for-torque-off): `let_go()` at the recorded rest pose, which `roboglot robot release` calls as `let_go(asked=True)`, changing only what the close then says, and `let_go(anywhere=True)` wherever the arm stands, with or without a rest pose recorded. On an sts3215 it writes `Torque_Enable` 0 then `Lock` 0 to each motor in turn, through rustypot, the pair tried `num_retry` + 1 times a motor, and Roboglot asks for [`num_retry=5`](#what-the-release-checks) |
+| `SerialMotorsBus.enable_torque()` | called by `take_hold()`, to pick up an arm a person has just placed, with `num_retry=5` as for the release. It writes `Torque_Enable` 1 **and then `Lock` 1** to each motor, and connect makes the same call with no retry at all |
 | `Failed to <enable\|disable> torque after <k> tries on '<joint>' (motor ID <N>): <error>, ...` | the one error a torque call raises, once rustypot has tried every motor and handed back each that still failed: one `'<joint>' (motor ID <N>): <error>` a motor, joined by commas. So every motor it does not name took the write, where the old pin's call stopped at the first write that failed. Roboglot counts it as a failed write and names every joint it names, through the bus's motor table. [A release that raised](#after-could-not-be-read-back) says which joints may still hold, and a connect whose error names every motor of the arm is said as the arm's cables and power |
 | `rustypot's Bus.set_torque tries every motor and hands back each that still failed` | rustypot's half of the row above: each motor's `Torque_Enable` and then its `Lock` in one try, retried together, and a failure kept by id. A try ends at its first write that gets no reply, so a motor that does not answer never gets its `Lock`. The nightly compares this row with rustypot's newest release, since a `set_torque` that stopped at its first failure would have Roboglot say joints let go that still hold |
 | `SerialMotorsBus.disconnect(disable_torque=True)` | the `disable_torque()` call is inside `if disable_torque`, so False closes the port and leaves every motor holding the goal it was last written: what an arm that missed its rest pose gets, and a port between two connect attempts. A bus already closed returns without a word |
 | `SerialMotorsBus.disconnect() releases the port whatever its torque-off did` | the torque-off runs in a `try` whose `finally` closes the port, so a disconnect that raised has still shut it, and has tried every motor: the ones its error names may still hold. On the old pin a torque-off that raised left the port open |
 | `the bus holds rustypot's Bus and no port handler` | while the port is open, and nothing otherwise. There is no busy flag that a serial error in the middle of a packet could leave raised: rustypot flushes whatever is waiting on the line before every instruction, up to three times 5 ms apart, and fails with `Timeout error` when bytes keep coming. Roboglot's close used to lower that flag after its own, and has nothing to lower now |
 | `SerialMotorsBus.motors: name -> Motor(id, model, norm_mode)` | the table that gives each servo its bus address; a bus error's id is turned into a joint through it, never through an assumed order |
-| `Failed to write <value> to '<register>' of motor ID <N> after <k> tries. <error>` | what a single write that got no good reply raises, and a single read says `Failed to read '<register>' from motor ID <N> after <k> tries. <error>`. Roboglot reads `motor ID <N>` out of it to name the joint. The error a motor that refused an instruction would raise never comes from an sts3215, whose status byte is alarms only |
-| `_handshake` | what `SerialMotorsBus.connect()` runs once the port is open: a ping per motor and the firmware reads, and no write. The calibration check after it only reads, and `configure()`, where every write of a connect is, comes last. So a connect refused in either of the first two left every motor's torque as it was. Roboglot tells which by the frames in the error's traceback |
+| `Failed to write <value> to '<register>' of motor ID <N> after <k> tries. <error>` | what a single write that got no good reply raises, and a single read says `Failed to read '<register>' from motor ID <N> after <k> tries. <error>`. Roboglot reads `motor ID <N>` out of it to name the joint |
+| `_handshake` | what `SerialMotorsBus.connect()` runs once the port is open: a ping per motor and the firmware reads, and no write. [The calibration check after it only reads](#what-connecting-does), so a connect refused in either left every motor's torque as it was, and every write is in `configure()`, last. Roboglot tells which by the frames in the error's traceback |
 | `a failed handshake closes the port behind it` | LeRobot catches whatever the handshake raises, closes the port and raises it again, where the old pin left it open. A failure in the calibration check or in `configure()` still leaves it open |
-| `Missing motor IDs: / Motors with incorrect model numbers: - <N> (...)` | what the handshake raises, headed `SerialMotorsBus motor check failed on port '<port>':`, for a servo that did not answer its ping, or answered as another model: one line per motor. A servo answering with an alarm set, an overload say, answers its ping and is not listed, where the old pin listed it as missing. Roboglot names the joint of the first id listed, and [none when every motor is](#what-connecting-does) |
+| `Missing motor IDs: / Motors with incorrect model numbers: - <N> (...)` | what the handshake raises, headed `SerialMotorsBus motor check failed on port '<port>':`, for a servo that did not answer its ping, or answered as another model: one line per motor. A servo with an alarm set, an overload say, is not listed, where the old pin listed it as missing. Roboglot names the joint of the first id listed, and [none when every motor is](#what-connecting-does) |
 | `Failed to sync read '<register>' from motor IDs [<N>, ...] after <k> tries. motor <M>: <error>` | what a read of several motors at once raises when no good reply came back, listing every motor it read, and a sync write says `Failed to sync write '<register>' to motor IDs [<N>, ...]` only when its packet could not go out: it waits for no reply, so a lost one cannot fail it. The words after the list are rustypot's: `motor <M>: ` and why, M being the first motor whose own reply did not come back whole, and no motor after it known to be fine. `Operation timed out` is serialport-rs's for a reply that never came, and `Timeout error` rustypot's for a packet that could not go out. Roboglot names motor M as the first that did not answer, and names no joint for a sync write. A read that ends a run says `the arm did not answer: ConnectionError: ` in front of them |
 | `sts3215 model number 777` | what an SO-101 servo answers a ping with, and what the handshake prints beside each id it lists |
 | `check_if_not_connected refuses a call on a port that is not open` | ``<class> is not connected. Run `.connect()` first.``, a ConnectionError, on the follower's observation, send and disconnect and on every bus read and write, and its counterpart says `<class> is already connected.` for a connect. The mock's arm in memory refuses in the same words under upstream's class names |
@@ -3844,7 +3850,7 @@ is.
 | `write_calibration() writes Min_Position_Limit and Max_Position_Limit, and the servo clamps Goal_Position to them` | and never a reading, seen on an SO-101 on 2026-09-23 ([A pose past the travel](#a-pose-past-the-travel)) |
 | `sts3215 resolution 4096` | one tick is about 0.088 degrees |
 | `Torque_Enable (40, 1) and Present_Temperature (63, 1)` | the two registers Roboglot reads, in rustypot's STS3215 table; upstream reads neither. `Present_Load`, `Present_Voltage`, `Status`, `Present_Current` and `Max_Temperature_Limit` are in the same table, and Roboglot reads none of them yet |
-| `an sts3215's status byte is alarms only, and nothing raises on one` | rustypot's STS3215 definition says `status_alarms_only: true`, so no status an sts3215 sends counts as a refusal, and LeRobot drops the status byte. An overloaded or overheated servo answers reads and writes as any other and passes the handshake, where the old pin's single reads, writes and pings raised on any error bit. So Roboglot's own temperature read, refused at 60, is the only heat guard. The `Status` register holds the alarms, and Roboglot does not read it. What a servo's own protection does to its torque meanwhile is its firmware's, and nobody here has measured it |
+| `an sts3215's status byte is alarms only, and nothing raises on one` | rustypot's STS3215 definition says `status_alarms_only: true`, so no status an sts3215 sends counts as a refusal, and LeRobot drops the status byte. An overloaded or overheated servo answers reads and writes as any other and passes the handshake, where the old pin's single reads, writes and pings raised on any error bit. Roboglot's temperature read, refused at 60, is the only heat guard. The `Status` register holds the alarms, and Roboglot does not read it. What a servo's own protection does to its torque meanwhile is its firmware's, and nobody here has measured it |
 | `rustypot opens the port exclusively, on every platform` | serialport-rs opens it with no sharing on Windows, and with `TIOCEXCL` and an exclusive `team` that fails rather than waits on Linux and macOS, its default there. [One program on the port](#one-program-on-the-port) has what that refuses, which LeRobot says as `Could not connect on port ...`. serialport-rs's own comment says its lock holds only against programs that lock as well, which pyserial does not unless asked, and `TIOCEXCL` does not stop root. The old SDK's pyserial locked the port on Windows alone |
 | `each attempt waits 50 ms for a status packet` | LeRobot's default timeout, longer than a USB adapter's 16 ms latency timer, handed to rustypot as the port's read timeout, and a retry waits again. A release or a take-hold with `num_retry=5` spends some 300 ms on each motor that does not answer, so some 1.8 s over six silent ones, past the 1 s Roboglot gives most calls: their torque calls get a deadline of their own, worked out from these numbers |
 | `Camera.async_read(timeout_ms)` | the most recent new frame |
@@ -3869,13 +3875,12 @@ is.
 
 ### UNVERIFIED (our assumptions, and what Roboglot does about each)
 
-A policy's names, and the one assumption about running one, are in
-[the policies' table](#the-policies-upstream-lerobot-070) below, read at the version a policy
-server runs.
+A policy's names, and the assumptions about running one, are in
+[the policies' table](#the-policies-upstream-lerobot-070) below.
 
 | Name | What Roboglot does |
 |---|---|
-| `TORQUE_ENABLE_HOLDS_PRESENT` | what a servo does with the goal it was last told when torque comes back on. `enable_torque()` writes no goal, so whether the motor then holds where it is or drives to that stale goal is the firmware's business and is documented nowhere Roboglot can read. After a hand-off that goal is the rest pose the arm has since been lifted out of, and a snap back to it would happen with somebody's fingers in the way. So `take_hold()` writes the present position as the goal **before** enabling torque, writes it again after, and reads the arm back to check it stayed. [A joint placed past its travel](#a-joint-placed-past-its-travel) is where that cannot work (`POSITION_LIMITS_CLAMP_GOALS`), so `take_hold()` refuses there |
+| `TORQUE_ENABLE_HOLDS_PRESENT` | what a servo does with the goal it was last told when torque comes back on. `enable_torque()` writes no goal, so whether the motor then holds where it is or drives to that stale goal is the firmware's business and is documented nowhere Roboglot can read. After a hand-off that goal is the rest pose the arm has since been lifted out of, and a snap back to it would happen with somebody's fingers in the way. So `take_hold()` writes the present position as the goal **before** enabling torque, writes it again after, and reads the arm back to check it stayed, so the assumption is never relied on in either direction. [A joint placed past its travel](#a-joint-placed-past-its-travel) is where that cannot work (`POSITION_LIMITS_CLAMP_GOALS`), so `take_hold()` refuses there |
 | `GRIPPER_OPEN_VALUE` | 100 is assumed open; which end is open is how the arm was calibrated, and the checklist asks for it by hand |
 | `HOLDING_INFERRED` | holding is the gripper told to close, settled, and short of shut; listed in `extras.assumptions`. A gripper a person closed by hand [is not a grip](#what-you-are-told-and-what-the-record-says) |
 | `TEMPERATURE_C` | the register is read raw and treated as Celsius; the 60 °C refusal and the 70 °C cut-off are Feetech's numbers, not measured |
@@ -3914,11 +3919,11 @@ trained checkpoints on one laptop's CPU, both before LeRobot 0.7.0.
 |---|---|
 | `lerobot.policies.pretrained.PreTrainedPolicy` | |
 | `lerobot.configs.policies.PreTrainedConfig` | a checkpoint's own config, read before the policy class is built; the one policy name that is not in the factory. Since 0.7.0 it carries a `dtype`, which a name in `config.json` decodes to, and `from_pretrained` sets the path it was read from, which no code of the six served types reads |
-| `a policy's config carries no fps` | the rate a policy runs at is the fps of the data it learned from, so the server [never guesses one](#what-loading-one-refuses) |
+| `a policy's config carries no fps` | the rate a policy runs at is the fps of the data it learned from, so the server [never guesses one](#what-loading-one-refuses), and the rate travels with where it came from |
 | `PreTrainedPolicy.from_pretrained(path, *, config=None, local_files_only=False, revision=None, strict=False)` | a local directory or a Hub repo id, at a revision, and the policy comes back in eval mode; since 0.7.0 a config with no device raises, which the server never meets, since it sets one. Left lenient, a weight the file lacks is only logged and the model keeps what it was built with, so the server asks for `strict=True` and refuses a checkpoint whose weights are not its model's |
-| `PreTrainedPolicy.select_action(batch: dict[str, Tensor]) -> Tensor, or PolicyOutput` | one action per call, or since 0.7.0 a `PolicyOutput` holding it |
-| `PreTrainedPolicy.predict_action_chunk(batch: dict[str, Tensor]) -> Tensor, or PolicyOutput` | the whole chunk for one observation, which is what a step is answered with, or since 0.7.0 a `PolicyOutput` holding it |
-| `PolicyOutput, {"action": Tensor, "prediction": ...}, which select_action and predict_action_chunk may answer in place of a tensor` | new at 0.7.0. Of LeRobot's policies g05 answers one when it predicts something besides its action, and lingbot_va when it is told to return its predicted video. None of the six Roboglot serves does, and the server would take the `action` of one and nothing of its prediction |
+| `PreTrainedPolicy.select_action(batch: dict[str, Tensor]) -> Tensor, or PolicyOutput` | one action per call |
+| `PreTrainedPolicy.predict_action_chunk(batch: dict[str, Tensor]) -> Tensor, or PolicyOutput` | the whole chunk for one observation, which is what a step is answered with |
+| `PolicyOutput, {"action": Tensor, "prediction": ...}, which select_action and predict_action_chunk may answer in place of a tensor` | new at 0.7.0. Of LeRobot's policies g05 answers one when it predicts something besides its action, and lingbot_va when it is told to return its predicted video. None of the six Roboglot serves does, and the server would take the `action` of a `PolicyOutput` and nothing of its prediction |
 | `PreTrainedPolicy.reset()` | |
 | `lerobot.policies.factory.get_policy_class(name)` | |
 | `lerobot.policies.factory.make_pre_post_processors(policy_cfg, pretrained_path=None, pretrained_revision=None)` | the observation and the action tensor each go through one, loaded at the revision given. Since 0.7.0 it first asks a type for processors of its own. Of the served types GR00T alone has them, and only for a checkpoint whose `config.json` names no `type`, which the server refuses. So every served type loads the processor JSONs the server checked |
@@ -3931,7 +3936,7 @@ trained checkpoints on one laptop's CPU, both before LeRobot 0.7.0.
 | `ActionTokenizerProcessorStep.trust_remote_code defaults to True` | the action tokenizer trusts a repository's code unless told not to, the observation tokenizer loads one by name at no revision, and SmolVLA names its backbone by an unpinned Hub name. The server allows no action tokenizer, and [No repository's own code](#no-repositorys-own-code) has what it pins and refuses. SmolVLA's build asks transformers for its backbone without saying `trust_remote_code` either way, or which attention to build it with, so a pinned model whose files name a way to code is refused |
 | `a processor step's artifacts: directories inside the checkpoint that LeRobot loads in place of the config keys they name` | new at 0.7.0: a save writes what a step saved, a tokenizer step's tokenizer every time, into such a directory and declares it in the step's `artifacts`, and a load puts the directory in place of whatever the step names. Every SmolVLA, pi05, pi0 and X-VLA that LeRobot 0.7.0 saves names its tokenizer this way. Roboglot fetches and checks no such directory yet, so the server refuses any step that carries `artifacts`, before a pin or a weight, and with it every such checkpoint |
 | `config.json, model.safetensors, policy_preprocessor.json, policy_postprocessor.json, train_config.json` | the files a checkpoint is [read from](#what-loading-one-refuses), and nothing else of the repository |
-| `train_config.json's dataset.repo_id and dataset.revision; meta/info.json's fps` | where a checkpoint's rate is read when the server is given no `--fps`, and only at a commit or a tag, since a branch would give a rate that could change between two serves |
+| `train_config.json's dataset.repo_id and dataset.revision; meta/info.json's fps` | where a checkpoint's rate is read when the server is given no `--fps`, and only at a commit or a tag, since the checkpoint chose that revision and a branch would give a rate that could change between two serves |
 | `observation.state, observation.images.<name>, action` | the keys a policy's state, images and action go by. An image's frame is handed over under its key with `observation.images.` cut off, which is why each camera is the image of its own name |
 | `FeatureType: "STATE", "VISUAL", "ENV", "ACTION", "REWARD", "LANGUAGE"` | a checkpoint whose inputs are anything but one state and some images, or whose output is anything but one action, is refused, since an arm has nothing to give the rest from |
 | `"act", "smolvla", "pi05", "pi0", "xvla", "groot"` | the types whose processors the allowlist was read from, each its own, and any other is refused before its weights are fetched |
@@ -3943,7 +3948,7 @@ trained checkpoints on one laptop's CPU, both before LeRobot 0.7.0.
 | `tokenizer_processor, xvla_image_to_float, xvla_imagenet_normalize, xvla_add_domain_id, xvla_image_scale` | the steps X-VLA's processors add, each but the tokenizer a fixed transform of the data, the domain step handing the model the domain its data came from, which has to be one of the model's own. |
 | `X-VLA's action_mode: ee6d, joint, agibot_ee6d, franka_joint7, auto, so101_bimanual` | what an X-VLA's answer means, set in its config, `ee6d` unless it says otherwise. `auto` is the dataset's own action, an SO-101's joints, and the server serves it alone, refusing every other mode before a pin or a weight |
 | `groot_n1_7_pack_inputs_v1, groot_n1_7_vlm_encode_v1, groot_n1_7_action_decode_v1, groot_action_unpack_unnormalize_v2, relative_actions_processor, absolute_actions_processor` | the steps GR00T N1.7's processors are built from besides the default ones: the pack step, the backbone's encoder, one of two decode steps, and the relative and absolute steps one that learned relative actions without grouped statistics adds |
-| `GrootConfig.base_model_path, nvidia/GR00T-N1.7-3B unless it says otherwise` | the base a GR00T is built from before its own weights replace it, filled with LeRobot's own when a config names none, so that is refused, and pinned otherwise. Its backbone is built from a config LeRobot carries only while the base names `nvidia/Cosmos-Reason2-2B`, so the pinned base's `config.json` is read before any weight and another backbone refused. The rest of the base is fetched at the commit that read found, so a tag that moves in between cannot hand the build a `config.json` nobody read. The backbone takes `flash_attention_2` when the checkpoint's own `use_flash_attention` is true and flash_attn imports, which is [a way to a kernel](#no-repositorys-own-code), so such a checkpoint is refused |
+| `GrootConfig.base_model_path, nvidia/GR00T-N1.7-3B unless it says otherwise` | the base a GR00T is built from before its own weights replace it, [pinned, or refused where a config names none](#no-repositorys-own-code). Its backbone is built from a config LeRobot carries only while the base names `nvidia/Cosmos-Reason2-2B`, so the pinned base's `config.json` is read before any weight and another backbone refused. The rest of the base is fetched at the commit that read found, so a tag that moves in between cannot hand the build a `config.json` nobody read. The backbone takes `flash_attention_2` when the checkpoint's own `use_flash_attention` is true and flash_attn imports, which is [a way to a kernel](#no-repositorys-own-code), so such a checkpoint is refused |
 | `GrootN17VLMEncodeStep loads its tokenizer and processors with trust_remote_code=True` | hard-wired, the first time the step runs. The server pins its `model_name`, fetches no `.py` and no weight of it, and refuses a directory that maps a class to code. A step that names no `model_name` gets LeRobot's own backbone, `nvidia/Cosmos-Reason2-2B`, loaded at no revision, so the server refuses one. LeRobot 0.6.1 filled it the same way, and until this release Roboglot let such a step through with no pin |
 | `groot_n1_7_action_decode_v1 unnormalises each action group and makes a relative one absolute against the state the pack step cached` | the decode of a checkpoint whose statistics come grouped, beside the one for a checkpoint that took its dataset's. An EEF group, LIBERO's gripper and a decode with no statistics are each refused, since the arm would take its actions as joints it never meant |
 | `a relative GR00T's chunk is decoded whole, against the state it was predicted from` | LeRobot refuses to decode one an action at a time, and the server decodes every chunk whole |
@@ -3959,12 +3964,12 @@ trained checkpoints on one laptop's CPU, both before LeRobot 0.7.0.
 | `NormalizerProcessorStep.state_dict() -> {'<feature>.<stat>': Tensor}` | where the state's and the action's 1st and 99th percentiles are read, which the arm holds against its travel |
 | `PI05Config.action_feature_names, a list of names or None` | the action's dimensions by name, where a checkpoint has them, which the arm checks against its bus |
 | `SmolVLA, pi05, pi0 and X-VLA run with some of their images missing` | an ACT and a GR00T take every image they name ([what the arm refuses](#whether-the-policy-fits-the-arm)). pi0 pads a missing one with -1 and a mask of zero, and X-VLA pads out to its own number of views with zeros |
-| `ACTConfig.pretrained_backbone_weights = "ResNet18_Weights.IMAGENET1K_V1"` | torchvision would fetch these as ACT is built, before the checkpoint's own weights replace them, so the server sets it to None |
+| `ACTConfig.pretrained_backbone_weights = "ResNet18_Weights.IMAGENET1K_V1"` | torchvision would fetch these as ACT is built, so [the server](#what-loading-one-refuses) sets it to None |
 | `RelativeActionsProcessorStep caches the state the absolute step adds back, and holds it while a policy bound to it still plays the chunk predicted from it` | training makes a chunk relative to one state, and the absolute step adds back the state cached. At 0.6.1 LeRobot's own loop cached it every tick, so each action it played from its queue was made absolute against the state of the tick it was played at; at 0.7.0 its rollout and eval hold the state while the chunk predicted from it plays out. The server makes a whole chunk absolute against that state, as OpenPI does too, and serves such a pi05 in chunks |
 | `PI05Policy.from_pretrained returns the model without its weights when they do not load` | pi05's own loader catches a load that fails, prints a line and hands back the model as it was built, a random network. The server loads a pi05's weights the way that loader does, its key fixes and a `model.` prefix, strictly and with nothing caught. 0.7.0's loader fills a missing memory projection as it was built, and the server refuses a checkpoint that lacks one |
 | `a pi05 with MEM keeps one observation each time it is asked, and looks back over them memory_stride apart` | new at 0.7.0: the stride is counted in frames, and LeRobot's own loop asks such a pi05 every tick. The server asks it once a chunk, so it would look back over chunks where it learned frames, and a pi05 with visual or proprioceptive memory is refused on its `config.json` |
 | `PI0Policy.from_pretrained returns the model without its weights when they do not load` | pi0's loader is pi05's, in 0.6.1's shape still, so the server loads a pi0's weights the same way, with pi0's own key fixes |
-| `PreTrainedPolicy renames a state dict's vision_tower.vision_model. keys to vision_tower. as it loads one` | new at 0.7.0, for a checkpoint saved before transformers 5.6 flattened SigLIP's vision tower: so the server's own strict load of a pi05 or a pi0 takes such a checkpoint as LeRobot's loaders do, and still refuses a weight the policy lacks |
+| `PreTrainedPolicy renames a state dict's vision_tower.vision_model. keys to vision_tower. as it loads one` | new at 0.7.0, for a checkpoint saved before transformers 5.6 flattened SigLIP's vision tower. So the server's own strict load of a pi05 or a pi0 takes such a checkpoint as LeRobot's loaders do, and still refuses a weight the policy lacks |
 | `PI0FastPolicy loads the FAST tokenizer with trust_remote_code=True` | hard-wired in the policy rather than in a processor step an override could reach, so serving a pi0-FAST would run its tokenizer's repository's own Python. The server refuses the type on its `config.json` |
 | `LeRobot 0.6.1's async inference unpickled what it was sent, and 0.7.0's remote inference, which replaced it, decodes bounded MessagePack` | 0.6.1's `pickle.loads`, over an insecure port, is why Roboglot has a protocol of its own. 0.7.0's, over zenoh, refuses MessagePack's extensions. Roboglot has read no more of it than that and runs neither |
 | `LeRobot 0.6.1's async robot client imported torch, and 0.7.0's remote client does too` | and the arm's process is the one Roboglot keeps free of torch |
@@ -4009,10 +4014,9 @@ relies on lives in
   allows.
 
 Of the 17 lines the rows cited at 1.33.0, 16 read the same at 2.4.0 and at 2.5.0, most at other
-line numbers. The other named a fourth endpoint type, `protected`, which 2.4.0 dropped and both
-refuse. The rows cite 19 lines now, that one among them, and Roboglot's endpoint code imports
-neither release. Every file these rows cite was the same in each release's wheel the day it was
-read.
+line numbers. The other named a fourth endpoint type, `protected`, which both refuse. The rows
+cite 19 lines now, that one among them, and Roboglot's endpoint code imports neither release.
+Every file these rows cite was the same in each release's wheel the day it was read.
 
 </details>
 
@@ -4037,8 +4041,8 @@ worst: Roboglot's own token on the server is the lock, whatever the proxy in fro
 | `POST and GET /v2/endpoint/{namespace}; GET and DELETE /v2/endpoint/{namespace}/{name}; POST /v2/endpoint/{namespace}/{name}/pause, /resume and /scale-to-zero; GET /v2/endpoint/{namespace}/{name}/logs` | create, list, read, delete, pause and resume an endpoint, and the last lines of its log, each with the account's token. The list is filtered by Roboglot's own tag, `roboglot-policy` |
 | `GET /v2/provider/quotas/{namespace}` | an instance type the account has no room left on is refused before anything is created |
 | `lower-case letters, digits and '-', 32 characters at most` | an endpoint's name, the NAME of `hf:NAME`, and any other is refused before Hugging Face is asked anything |
-| `"public", "authenticated", "private"` | an endpoint's type. Roboglot creates `authenticated` and nothing else. huggingface_hub 1.33.0 kept `protected` as a deprecated name for it, and 2.4.0 refuses it |
-| `Authenticated: anyone with a Hugging Face account` | the configuration page's words for who reaches an `authenticated` endpoint, so the proxy keeps out only somebody with no account, and the lock on the server is Roboglot's own token |
+| `"public", "authenticated", "private"` | an endpoint's type. Roboglot creates `authenticated` and nothing else. huggingface_hub 1.33.0 kept `protected` as a deprecated name for it, and 2.4.0 dropped it |
+| `Authenticated: anyone with a Hugging Face account` | the configuration page's words for who reaches an `authenticated` endpoint, so the proxy keeps out only somebody with no account |
 | `"pending", "initializing", "updating", "updateFailed", "running", "paused", "failed", "scaledToZero"` | an endpoint's states. `up` waits through the first two, pauses one that fails, wakes one at zero with a request and resumes one that is paused |
 | `Endpoint: name, type, provider {vendor, region}, compute {accelerator, instanceType, instanceSize, scaling {minReplica, maxReplica, scaleToZeroTimeout}}, model {repository, revision, framework, image {custom {url, port, healthRoute}}, env, secrets, command, args}, tags` | the body an endpoint is created from: one replica at most, scaled to zero when idle, uv's image running `uvx` to install this Roboglot's release and `roboglot policy serve` behind the proxy's TLS |
 | `model.secrets: secret environment variables, encrypted at rest` | where the server's token goes, as `ROBOGLOT_POLICY_TOKEN`, and a Hub token for a gated checkpoint, as `HF_TOKEN`. The account's own token never goes into an endpoint |
@@ -4071,7 +4075,7 @@ worst: Roboglot's own token on the server is the lock, whatever the proxy in fro
 | `LOGS_BODY` | what the log route answers, which the API's document leaves out. Roboglot takes a JSON list of entries when it is one and text when not, bounded, scrubbed of both tokens and cut to a few lines |
 | `QUOTA_LISTING` | whether the quota listing names every instance type or only those with quota. A type it names with no room is refused, and one it does not name is left to Hugging Face to refuse |
 | `NAMESPACE_READS` | that the API answers a read of an account's endpoints only to that account's token, or an organisation member's, which its document does not say. A run reads the recorded endpoint first and sends the bearer only to an address the answer confirms, carrying the tags `up` gave it, so while this holds a planted record naming another account's endpoint is refused. The registry is one the shell or `--registry-dir` names, never one a project's `.env` named. An organisation the account belongs to is trusted as the account is |
-| `ADDRESS_KEPT` | that an endpoint keeps its `status.url` through a pause, a resume and a scale to zero, which the API's document does not say. Roboglot sends the account's token to the first address it is given and no other: a run refuses an endpoint the API gives another address, and `up` pauses one whose address changes while it waits. A tag `up` gives it, not its address, tells which endpoint is the record's |
+| `ADDRESS_KEPT` | that an endpoint keeps its `status.url` for its life, through a pause, a resume and a scale to zero, which the API's document does not say. Roboglot sends the account's token to the first address it is given and no other: a run refuses an endpoint the API gives another address, and `up` pauses one whose address changes while it waits. A tag `up` gives it, not its address, tells which endpoint is the record's |
 | `GPU_IN_CONTAINER` | that torch from PyPI finds the endpoint's GPU in the container, which a CUDA build newer than the host's driver would not. `up` asks the server whether it has one and pauses an endpoint that has none, quoting its log |
 
 ## Status
@@ -4163,7 +4167,7 @@ What went wrong:
   from joint readings. A view that shows the whole arm is the first thing the second bench
   should fix, and it is now two `--camera-url` flags rather than a choice between views.
 
-What nobody measured, and what this page therefore still cannot tell you:
+What nobody measured:
 
 - whether the `holding` band is right, or whether an empty hand that binds reads the same as a
   grip
