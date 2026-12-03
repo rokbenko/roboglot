@@ -2,6 +2,14 @@
 
 **Status:** accepted · **Date:** 2026-10-25 · Amends [ADR-0048](0048-policies-are-the-arms-executor.md) (Roboglot may start the policy server, still in a process of its own, and `hf:NAME` is still typed on the flag and named nowhere else) · Implemented in `adapters/lerobot/src/roboglot_lerobot/policy/endpoint.py`, `policy/endpoint_upstream_api.py`, the `/v1/health` route and `--token-env` in `policy/server.py`, the bearer in `policy/client.py`, `roboglot policy endpoint` in `roboglot/cli.py` and `hf:NAME` in `roboglot/adapters/base.py` ([page](../guides/policies.md#on-a-hugging-face-endpoint), [the endpoint's table](../adapters/lerobot/README.md#the-endpoints-upstream-hugging-face-inference-endpoints))
 
+**Amended 2026-12-03:** points 3, 4 and 7 below have a consequence together that was not written
+down. The server's token is the lock on the policy, and the address is what keeps the endpoint,
+and its bill, to its owner: any Hugging Face account that knows the address can send the health
+route a request, which wakes the endpoint from zero and keeps it billing. The records of a run on
+an endpoint carry the address, so a record shared is an address shared. The confirmation, the
+[policies guide](../guides/policies.md#on-a-hugging-face-endpoint) and
+[SECURITY.md](../../SECURITY.md) say so now, and the decision is unchanged.
+
 **Amended 2026-11-16:** `roboglot preflight`, one of the commands the Decision says take
 `--policy-url hf:NAME`, no longer exists: it went with every simulator on 2026-11-15. The decision
 otherwise stands for `run`, `serve-mcp` and `policy check`.
