@@ -82,7 +82,8 @@ What each family needs, what it refuses and why, and its licence in full are in
    client.
 3. **Serve it** where it answers in time, below.
 4. **Point a run at it:** `roboglot run task.glot --robot arm-01 --policy-url ...`, with a hand on
-   the arm's power switch the first time.
+   the arm's power switch the first time. The run folds the arm to its rest pose as soon as it has
+   connected, so start with the arm lying in its fold and your hands out of its way.
 
 ## Where it runs
 

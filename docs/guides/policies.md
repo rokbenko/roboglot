@@ -223,7 +223,9 @@ wrote or read, and the rate and where that came from.
 
 ### 4. Point a run at it
 
-In the first terminal, with a hand on the arm's power switch the first time:
+In the first terminal. **The run folds the arm to its rest pose as soon as it has connected,**
+with no count for your hands, and again at its end. So start with the arm lying in its fold and
+your hands out of its way, one of them on its power switch the first time:
 
 ```bash
 roboglot run task.glot --robot arm-01 --policy-url http://127.0.0.1:9875 --llm openai
@@ -264,7 +266,8 @@ policy sends, so the policy could never move it.
   ([ADR-0045](../adr/0045-a-rest-pose-the-calibration-cannot-reach.md)), so a `manipulate` from
   that fold is refused.
 * **A pilot that can call `move_joints`,** an LLM under `--controller llm` or an MCP client, can
-  move the joint inside first.
+  move the joint inside first. The joint rises to the edge of its travel at the servo's own
+  speed, and only the power switch stops that, so keep a hand on it.
 * **`--controller vla`** only ever calls `manipulate`, so it cannot move the joint in. Its run
   ends in failure, in the verb's own words.
 * **The lasting fix** is to calibrate the arm again folded, so the fold lies inside its travel.
@@ -282,9 +285,9 @@ policy sends, so the policy could never move it.
 * **`--controller vla`** involves no LLM at all. A scripted pilot hands the policy each listed
   instruction in turn, and then asks you whether the arm did it ([the arm's
   page](../adapters/lerobot/README.md#a-scripted-pilot-that-a-person-judges---controller-vla)).
-* **A goal in `roboglot drive`** given `--policy-url` does the same, asking you at its keyboard
-  or in the page. Under `--controller vla` each line you type is its one instruction
-  ([guides/drive.md](drive.md#a-vla-pilot-a-line-at-a-time)).
+* **A goal in `roboglot drive`** given `--policy-url` does as a `--goal` run does, asking you at
+  its keyboard or in the page. Under `--controller vla` each line you type is its one
+  instruction ([guides/drive.md](drive.md#a-vla-pilot-a-line-at-a-time)).
 
 #### Wait for every chunk, if you want to compare
 
@@ -344,7 +347,8 @@ laptop's own file for `127.0.0.1` and `::1` alone. Either way the token goes in 
 never in a URL, and a run's record keeps `***` in its place.
 
 **4. Check the server through the tunnel**, which measures the round trip a segment will see.
-Then run as on the laptop, with a hand on the arm's power switch:
+Then run as on the laptop, with the arm lying in its fold when you start and a hand on its power
+switch:
 
 ```bash
 roboglot policy check --policy-url http://127.0.0.1:9875 --bench
@@ -463,14 +467,15 @@ While it starts:
   once with `--no-wait`.
 * **A failure stops the bill.** `up` pauses an endpoint that fails, that does not serve in time,
   whose server says it has no GPU, or that meets any other error while `up` waits. Then it
-  quotes the last lines of its log, every token taken out of them.
+  quotes the last lines of its log, every token taken out of them. If the pause itself fails, it
+  says that the endpoint may still bill, and how to pause it.
 * **Ctrl-C does not.** Once `up` has asked Hugging Face to create, resume or wake an endpoint,
   Ctrl-C leaves it as it is, and names the command that stops its bill.
 
 ### Check it and run on it
 
-As on any server, with a hand on the arm's power switch, but with no tunnel and no token to hand
-over:
+As on any server, with the arm lying in its fold when you start and a hand on its power switch,
+but with no tunnel and no token to hand over:
 
 ```bash
 roboglot policy check --policy-url hf:arm-smolvla --bench
@@ -535,7 +540,7 @@ which no account holds:
 
 | Token | Where it comes from | Where it goes | Where it never goes |
 |---|---|---|---|
-| Your Hugging Face token | `HF_TOKEN`, `HUGGING_FACE_HUB_TOKEN` or `hf auth login`'s file | huggingface.co and api.endpoints.huggingface.cloud, to manage the endpoint, and as the bearer to the one endpoint address `up` recorded, once the API has said it still is that endpoint's | the endpoint, PyPI, the price list, any other address |
+| Your Hugging Face token | `HF_TOKEN`, `HUGGING_FACE_HUB_TOKEN` or `hf auth login`'s file | huggingface.co and api.endpoints.huggingface.cloud, to manage the endpoint, and as the bearer to the one endpoint address `up` recorded, once the API has said it still is that endpoint's | the endpoint's secrets, PyPI, the price list, any other address |
 | The server's token | made by `up`, 64 hex digits | the endpoint's secrets as `ROBOGLOT_POLICY_TOKEN`, and `~/.roboglot/endpoints.json` | a URL, a run's record, the terminal |
 | A Hub token for a gated checkpoint | the variable `--hub-token-from` names | the endpoint's secrets as `HF_TOKEN`, and huggingface.co, to read the checkpoint's config | refused when it is your account's own token |
 
@@ -564,8 +569,8 @@ N1.7. `roboglot policy list` prints them and the ones refused, on a machine with
 * **Any other type** is refused before a byte of its weights is fetched, and pi0-FAST in a
   sentence of its own ([below](#pi0-and-why-not-pi0-fast)). MolmoAct2 is not served yet
   ([below](#molmoact2)).
-* **Pi0, a trained X-VLA and GR00T N1.7** have not been loaded, benched or served, on this
-  project's laptop or on a GPU.
+* **Not run yet.** Roboglot has not loaded, benched or served a Pi0, a trained X-VLA or a GR00T
+  N1.7, on this project's laptop or on a GPU.
 
 ### SmolVLA and ACT
 
