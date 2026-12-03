@@ -77,6 +77,19 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   task under `glot` and `member_end` names the member under `robot`, where both said `duck`. No
   reader keeps the old key, so `roboglot log` given a team's record from an earlier release shows
   each member's end without the member's name, as `success after 0 steps`.
+- **What pip downloads is licensed, typed, small and described the same way for all eleven
+  packages.** Each of the ten adapters' wheels and sdists carries LICENSE and NOTICE, which only
+  the core's did, and the core and every adapter ship `py.typed`, so a type checker reads their
+  annotations once they are installed. All eleven have the same classifiers and the same five
+  links on PyPI, with a documentation page of its own for each, and the licence is said once, as
+  the expression `Apache-2.0`, with no `License ::` classifier beside it. The core's sdist is 1.5
+  MB, where 0.34.0's was 5.3 MB: it holds what a wheel is built from, and `bridge/`, and no longer
+  `tests/`, `docs/` or CHANGELOG.md, so whoever packages Roboglot and runs its tests or ships its
+  docs takes those from the repository's tag. Building from an sdist needs hatchling 1.27 or
+  later, the first whose metadata carries the licence. The links and the images on the core's PyPI
+  page go to the tag of that version, where they went to `main` and broke as files moved there.
+  Before anything is published, `scripts/check_dist.py` opens all 22 files and names each thing
+  wrong with them, and CI runs it on every build.
 - **A bare `uv sync` is a contributor's whole setup, and `roboglot[dev]` is no longer an extra.**
   The test, lint and type tools, all ten adapters from the workspace, `pyzmq` and the headless
   OpenCV a contributor works with were the `dev` extra, published with the wheel, so a `uv sync`
@@ -94,6 +107,22 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
 - **The page `roboglot ui` serves forgets its saved choice of a bundled task file once.** The choice
   is kept in `ui-setup.json` under a new name, so one saved before is not read, and the Task file
   picker starts on `hello-world` until another is chosen.
+- **The nightly drift job compares MOSS's dimOS with the commit MOSS installs, and three upstreams
+  are read again.** MOSS's Software.md installs dimOS at one commit, `a7d19f7`, which is what a rover
+  runs and what Roboglot read. The job compared those refs with dimOS's own main, so its issue stayed
+  open every night for lines no rover had. A module can name the page that installs a second
+  repository now (`INSTALLED_BY`), and its refs there are compared at the commit the page names.
+  When the page stops naming one full commit, the job says so as drift. Every other adapter is
+  compared as before. MOSS's own pin moves from `d1cbe1f` to `e6c46cf` (2026-11-25): its cockpit,
+  its stack and its arm script are unchanged between the two, two cited lines of its README and its
+  parts list moved, and seven refs that sat on a line like others in its file have a line of their
+  own. What changed beside them is the motor firmware, whose v5 takes a button that stops the tracks
+  and holds them stopped until it is cleared by hand, and Roboglot reads nothing of it. The
+  endpoint's huggingface_hub rows are read at 2.5.0, where every line they cite reads as it did at
+  2.4.0. The arm's rustypot rows are read at 1.16.0, where the torque call and everything else they
+  cite read as in 1.13.1, which is still the one Roboglot installs. The module names both, and a
+  test holds the second to `uv.lock`. All of it was read and none of it was run, and nothing
+  Roboglot sends to a robot or to Hugging Face changes.
 - **`uv.lock` moves 37 packages inside the ranges Roboglot already asks for, and the `dev` group
   brings `pytest-cov` and `pytest-timeout`.** A refresh of the lock changes no requirement a user
   installs against, so what it moves is a checkout and CI: `openai` 3.46.0 to 3.51.0, `laya` 0.4.26
@@ -116,6 +145,10 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   `--token-file` or `ROBOGLOT_TODDLERBOT_TOKEN`, or `--allow-no-token` to serve anyone who can
   reach it on purpose, which its log then says. On loopback it starts with no token, as before.
   What changes for you: a daemon you start on `0.0.0.0` with no token needs one of the two.
+- **The page's Setup screen says more about connecting four robots.** The tunnel for a Microduck's
+  picture, how to tell an SO-101's cameras apart and why an arm with no rest pose is refused a run,
+  what to do on an XLeRobot when red and blue are swapped, and that a Huebot's shim serves no
+  picture. The README's table of addresses is written from the same text now.
 - **`roboglot policy check --bench` says what a declared latency is for on the arm.** Its advice
   says `so the arm asks for each chunk in time`, where it said the simulator holds each chunk back
   as long.
@@ -312,6 +345,19 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   must be.`, and a `feasible` or `uncertain` answer from `robot_assess_task` carries the same
   words in a `warning` field for the client. A body whose state cannot be read then is warned of
   all the same. A team server says it for each such member, and every other body reads as before.
+- **`roboglot[anthropic]` and `roboglot[gemini]` need the new major of their vendor's library, and
+  a key and an address typed for Claude count.** The minimum versions are `anthropic` 2.0 and
+  `google-genai` 3.0, for `roboglot[all]` too. `--api-key` and `--base-url` with `--llm anthropic`
+  were taken and dropped, and so was `--base-url` with `--llm gemini`: a run went where the
+  environment pointed, and Claude's with the environment's key. Both now decide. With
+  `ANTHROPIC_API_KEY` and `ANTHROPIC_AUTH_TOKEN` both set, a run used to send both, and is now
+  refused in a line that names them: unset one, or give the key with `--api-key`. So is a
+  `--base-url` beside `ANTHROPIC_CUSTOM_HEADERS`, whose lines are for another address, unless it is
+  Anthropic's own. A call to Gemini that gets no answer ends after ten minutes, as a call to every
+  other vendor does, and is asked again like one, where it used to wait until somebody stopped the
+  run. A Gemini key is asked of the Gemini API even where `GOOGLE_GENAI_USE_VERTEXAI` is set. What
+  the LLM is sent has not changed by a byte. This was tested through both libraries against
+  stand-ins on this machine, and no vendor has answered it yet.
 - **Four vendors' defaults moved to a newer LLM, and Jev's pin moved with them.** A bare
   `--llm openai` is `gpt-6.1-sol` (it was `gpt-6-sol`, which OpenAI no longer lists among its
   flagships), `--llm gemini` is `gemini-4-hydrogen` (it was `gemini-3.8-flash`, which Google now
@@ -400,6 +446,12 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   on something that gives, or one that has stopped is not on its way, and the move ends as it
   did: within its time on the stall rule, and past it as the budget ended it, saying the time ran
   out. What changes for you: a slow arm arrives where it used to fail.
+- **`roboglot list-adapters` says which days an SO-101 has run, and on what.** Its note on
+  `lerobot:real` named 2026-09-15 and 2026-09-23 and said LeRobot 0.7.0's bus had not met the arm,
+  which has run on it since 2026-11-10. It now gives the number of days on record, the first and the
+  last, and the Roboglot and LeRobot releases of the last. The note is made from a table in the
+  package, `ARM_BENCH`, which a test holds equal to the logs under `docs/examples/lerobot/`, and
+  `scripts/hardware_docs.py` writes the same days into the pages that list them.
 - **`find-and-kick` tells the pilot to check a kick with a fresh frame or a person's word.** Its
   strategy said the kick's result tells you whether the ball moved and by how much, which only a
   simulator's ever did. It says now that the result says the kick was sent, not whether the ball
@@ -483,6 +535,10 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
 
 ### Fixed
 
+- **The Memory screen reads a robot's memory only when it may have changed.** It started a whole
+  `roboglot memory show` each time it was drawn, any widget's change included. It reads when the screen
+  is opened, when another robot is picked, when a note is kept or the notes are cleared, once a run
+  on the page has gone further, and after a reading that failed.
 - **The page's Stop stays over a screen that fails.** The floating Stop was drawn after the
   screen, and a screen that stops on an error ends the page's script there, so the Stop went from
   that tab while a run went on. Setup, the screen a phone opens on, Robots and Memory all stop on
@@ -929,6 +985,19 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   as an answer holds. A note keeps at most 8 tags of at most 32 characters each now, cut as the
   text is, the first in sort order where there are more, and a refresh keeps the note's own tags
   before any new one. A note with a handful of short tags is stored as it was.
+- **`roboglot policy endpoint up` says what keeps an endpoint, and its bill, to you.** It asked for
+  a yes to a GPU that scales to zero and bills nothing then, and did not say that any Hugging Face
+  account that knows the endpoint's address can wake it and keep it billing, nor that the records of
+  a run on it carry the address. The question says both now, and so do the policies guide, with what
+  to do before a record is shared, and SECURITY.md.
+- **Ctrl-C while `roboglot policy endpoint up` creates, resumes or wakes an endpoint names the
+  command that stops its bill.** Only the wait for the endpoint to serve did. A Ctrl-C in the request
+  before it, or as the server was asked what it serves, ended the command without a word of an
+  endpoint that may be billing. It says which endpoint that is, how long it bills with no request
+  and `roboglot policy endpoint pause NAME`.
+- **An endpoint that fails is paused before its log is read.** The log came first, a request that may
+  take 30 s while the endpoint bills, and a Ctrl-C during it left the endpoint unpaused with nothing
+  said. The pause goes out first, and a Ctrl-C meanwhile says how to make sure of it.
 - **A local YOLO no longer holds up the run while it looks.** `--detector yolo` ran each forward
   pass on the event loop, so while a frame was in the network `go_to` could neither re-send its
   twist nor zero it once its deadman window had passed, and the body kept walking on its last
@@ -1132,6 +1201,11 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   terminal how. The line speaks only of the stops sent since the service's stop came, the last
   one winning, in the run's record's own words. Where the run had not ended, the robot is as it
   left it: an arm keeps its torque on and holds where it stood.
+- **The onboard service's close looks at a worker thread that got an ended one's id.** The close
+  names a call still running on a thread pool of a library's, and ends the process in its place.
+  It told the workers there were before the service started from the later ones by their thread
+  ids, and the system gives an ended thread's id to a new one. A call still running on such a
+  worker was not named, and the process waited on it.
 - **`roboglot onboard stop` says the run stopped only once it has.** It printed `stopped the
   run in hand` as soon as the service had passed the stop on, so a run whose stop had not
   landed, or whose teardown was still sending, read as stopped. The service waits now, 5 s at
@@ -1915,6 +1989,13 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   run's summary and frames, and what a robot or a server answered a check with, as plain text
   rather than Markdown, where a strike-through or a hidden formula could hide part of them. Text
   with no such character reads as it did.
+- **A redirect no longer takes Claude's or Gemini's requests to another host.** Both vendors'
+  libraries follow one by themselves, and a 307 or a 308 sent the whole request on to wherever it
+  pointed, the task, the robot's state and the camera's frames. Gemini's key went with it, to any
+  host, and so did Claude's in the library's last major, since an HTTP client takes only an
+  `Authorization` header off a request that leaves for another host, and neither key was one. Roboglot
+  now builds both on a client that follows none, as it builds OpenAI's and every vendor's on that
+  library: the turn fails and the error says where the redirect pointed.
 - **SECURITY.md says whom a run started with `--front jsonl` trusts.** The page `roboglot ui`
   starts its runs and drive sessions with the hidden `--front jsonl`, and the child takes each
   answer on its stdin as a person's at the page, a `dangerous` verb's confirm among them.
@@ -2054,6 +2135,24 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   `--extra-body={...}`, and a value that is not one JSON object replaced whole. A body with no
   such key reads as it was typed. The refusal of a value that is not JSON no longer quotes its
   first 60 characters: it says what is wrong, at which column, and how many characters arrived.
+- **The page draws what a command, a file or a server said as text, never as Markdown.** An image
+  link in a Markdown box is fetched by the browser that shows it, from whatever address it names.
+  The refusal of an uploaded task file, which quotes the file, its name, what `roboglot memory` and
+  `roboglot robot` printed for the Memory and Robots screens, a line sent to a chat and the name of a
+  Hugging Face endpoint were still drawn as Markdown. Each reads as its own characters now, under a
+  box that says only how it went.
+- **The browser `roboglot ui` opens is given the page's token by a private file, never on its command
+  line.** The address it was opened at carried the token, and on Linux a browser is started with
+  that address as an argument, which every user of the machine can read. The browser is opened at
+  `ui-open.html` in the Roboglot home now, which only its owner can read and which sends it on to the
+  page. Where that file cannot be written, `roboglot ui` says so and opens nothing. The address it
+  prints is the same.
+- **The page puts no password from an address on the command line of what it starts.** A password
+  typed in a URL option, such as `--camera-url http://user:pw@cam.local/snapshot.jpg`, went onto the
+  command line of the run, the check or the `roboglot robot add` the page started, which every user of
+  a Linux machine can read, and onto the command the page keeps for the job. The address goes
+  through the child's environment now, and the command line shows it with `***`, as the run's
+  record does. What the child does with the address is the same.
 - **The page hands an extra body to its runs through their environment, never their command
   line.** An extra request body chosen on the page went onto the command line of the run it
   started, which every user of a Linux machine can read for as long as the run lasts, onto the
@@ -2064,7 +2163,7 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   words `roboglot run` uses for `--extra-body`, whichever pilot the run has.
 - **An address in the run's record, in doctor and in the refusals and lines named here shows no
   credential.** The record and doctor kept an address's user name, which is often a token, and
-  wrote down whole a URL flag typed without its scheme, as in `--address rok:pw@duck.local:9870`,
+  wrote down whole a URL flag typed without its scheme, as in `--address user:pw@duck.local:9870`,
   one the parser cannot read, such as one with a stray `[`, and one whose password holds an
   unencoded `#`, `?` or `/`, as an IP camera's often does, where the parser then reads a port that
   is not a number. The
@@ -2201,6 +2300,20 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   written a byte of the token to the journal. `--token` still works, and warns. An empty token,
   from the flag or the variable, is no token: it was kept as an empty one, which a handshake that
   sent no token matched.
+- **A learned policy is served at a commit or a tag, and a branch is refused.** `--policy REPO@main`
+  was served at whatever had been pushed to `main` last, and a Hugging Face Endpoint fetched it again
+  each time it woke, so the policy that drives the arm could change between two runs, although the
+  help and the refusals said a commit or a tag, and every `--pin` was held to one. The checkpoint is
+  held as a pin is, before any of it is fetched, by `roboglot policy serve` and `policy check`, and
+  `roboglot policy endpoint up` holds it and every `--pin` before anything is created. A short commit
+  is refused too: give all 40 characters. A tag needs the Hub in reach, or `HF_HUB_OFFLINE` set, which serves it from
+  the machine's own cache as before.
+- **The token of this machine's own policy server goes to no other machine.** With no
+  `--policy-token` and no `ROBOGLOT_POLICY_TOKEN`, a run or `roboglot policy check` given an `https://`
+  server elsewhere sent it the token `roboglot policy serve` had written to
+  `~/.roboglot/policy.token` for the client beside it. The file is read for `127.0.0.1` and `::1`
+  alone now, and a server elsewhere with no token given is refused before anything connects, saying
+  where to put its own.
 - **Roboglot says when a ToddlerBot it reached over the network checks no token.** The daemon's
   handshake said nothing about it, so a client that sent a token connected to a daemon that checked
   none exactly as to one that had. The handshake says whether a token is checked (`auth`), and

@@ -7567,12 +7567,12 @@ def test_the_joint_is_named_through_the_bus_s_own_table_and_never_by_position() 
 def test_a_torque_error_names_every_joint_it_could_not_switch() -> None:
     """LeRobot 0.7.0's torque calls try every motor and raise once, naming each motor whose
     write they could not confirm by name and id, `'<joint>' (motor ID <N>): <reason>`, joined by
-    commas (motors_bus.py lines 642 to 648, rustypot's set_torque at bus.rs lines 229 to 255).
-    Every joint it names is named, through the bus's own table and in the error's order, whatever
-    rustypot's reason says, and none it does not: the motors it leaves out took the write. One
-    that names every motor of the arm names none, as a handshake that found no motor does, since
-    that is the arm's cables or its power. The message counts as a failed write, so a connect
-    that met one warns that the arm may be half energised."""
+    commas (motors_bus.py lines 642 to 648, rustypot's set_torque at its v1.13.1 tag's bus.rs
+    lines 229 to 255). Every joint it names is named, through the bus's own table and in the
+    error's order, whatever rustypot's reason says, and none it does not: the motors it leaves out
+    took the write. One that names every motor of the arm names none, as a handshake that found no
+    motor does, since that is the arm's cables or its power. The message counts as a failed write,
+    so a connect that met one warns that the arm may be half energised."""
     from roboglot_lerobot.real import failed_on_a_write, motors_in_error, torque_failed_on
 
     table = {joint: SimpleNamespace(id=n) for joint, n in REWIRED.items()}
@@ -7605,10 +7605,10 @@ def test_a_torque_error_names_every_joint_it_could_not_switch() -> None:
 def test_a_sync_read_names_its_first_motor_that_did_not_answer() -> None:
     """A sync read that got no good reply lists every motor it asked, `motor IDs [...]`, and
     then rustypot's `motor <M>: ` and why (motors_bus.py lines 1236 to 1239, rustypot's
-    SyncReadError at dynamixel_protocol/mod.rs lines 997 to 1001): M is the first motor whose own
-    status packet did not come back whole, and the motors after it are not known to be fine,
-    since a cable that breaks at one motor silences every motor after it. That motor is named, as
-    the first that did not answer, and the list is never read for a joint."""
+    SyncReadError at its v1.13.1 tag's dynamixel_protocol/mod.rs lines 997 to 1001): M is the
+    first motor whose own status packet did not come back whole, and the motors after it are not
+    known to be fine, since a cable that breaks at one motor silences every motor after it. That
+    motor is named, as the first that did not answer, and the list is never read for a joint."""
     table = {joint: SimpleNamespace(id=n) for joint, n in REWIRED.items()}
     for joint, n in REWIRED.items():
         for register in ("Min_Position_Limit", "Firmware_Major_Version", "Present_Position"):

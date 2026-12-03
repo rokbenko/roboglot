@@ -234,8 +234,9 @@ asks (under "On hardware" below). The first asks you to clear whatever is in the
 press Enter, and the arm folds once more: if it gets there, the close lets go of it at the pose.
 Only if that fold misses too does the second ask, and it says that Enter now takes torque off
 where the arm stands and that the arm will drop, so you hold it first. Anything but Enter at
-either question leaves torque on, as a close away from the rest pose always does. Neither
-question has been asked over a real arm yet.
+either question leaves torque on, as a close away from the rest pose always does. Both have been
+asked over a real arm: the first in [E172](../examples/lerobot/e172/README.md), where the second
+fold arrived, and both in [E173](../examples/lerobot/e173/README.md).
 
 A second Ctrl-C raises straight through that teardown. If it lands during the first rest move
 the close is skipped, and a LeRobot arm is left holding rather than sagging. LeRobot can still
@@ -339,7 +340,8 @@ wrong address or a server that is not running as a dropped connection. A server 
 `x-should-retry: true` is asked again whatever its status, and one that answers `false` is not.
 
 The SDKs retry nothing of their own: Roboglot builds every anthropic and openai client with
-`max_retries=0`, and google-genai retries nothing by default. Until 0.24 the first two made two
+`max_retries=0`, and google-genai retries nothing by default. A call has timed out after
+ten minutes without a word from the API, whichever vendor it went to. Until 0.24 the first two made two
 tries of their own inside the call, about half a second and a second apart unless the API asked
 for longer, which both honoured, openai up to 120 seconds and anthropic at any length, and a
 first Ctrl-C did not reach into those waits, so a call an API asked to be left for minutes could
@@ -577,16 +579,29 @@ instead of going limp.
 
 ## On hardware
 
-One of the ten bodies has run on hardware, on two afternoons. On 2026-09-15 a LeRobot SO-101
+One of the ten bodies has run on hardware.
+
+<!-- generated: arm-history, by scripts/hardware_docs.py from ARM_BENCH in roboglot/adapters/catalogue.py. Change a row there and run the script, not this block. -->
+
+An SO-101 has run Roboglot on 8 days on record: 2026-09-15 on 0.9.0, 2026-09-23 on 0.12.0,
+2026-11-04 on 0.31.1, 2026-11-06 on 0.31.3, 2026-11-10 on 0.33.0 and 0.34.0, and 2026-11-11,
+2026-11-13 and 2026-11-14 on 0.34.0. LeRobot was 0.6.1 under Roboglot 0.9.0 to 0.33.0 and 0.7.0
+under Roboglot 0.34.0. The runs of 21 [examples](../examples/lerobot/README.md) on those days have
+a log.
+
+<!-- end generated: arm-history -->
+
+On the first of those days, 2026-09-15, a LeRobot SO-101
 follower arm ran `lerobot-lookout` and then a series of free-form `--goal` runs, piloted by
 OpenAI gpt-6-astra on Windows 11 with lerobot 0.6.1: it waved the wrist about 27 degrees either
 way, waved again from a raised pose, and opened and closed the gripper. **It also fell at the
 end of every one of those runs**, because LeRobot's `disconnect()` drops torque, which is the
 whole reason the rest pose below exists. On 2026-09-23 the same arm ran 26 runs on Roboglot
 0.12.0, under a registered name with a rest pose recorded, and that afternoon is where the
-parking, release and verdict changes on this page come from. None of those changes has run on an
-arm yet. [adapters/lerobot/first-run.md](../adapters/lerobot/first-run.md) is the account, including
-what the first day did not measure, and most of what this page would want to know is on that list:
+parking, release and verdict changes on this page come from. What has run on an arm since is in
+[the arm's Status](../adapters/lerobot/README.md#status).
+[adapters/lerobot/first-run.md](../adapters/lerobot/first-run.md) is the account, including what
+the first day did not measure, and most of what this page would want to know is on that list:
 whether the holding band is right, what a joint reads after ten minutes of work, and whether a stall
 is caught on purpose rather than by luck. The other nine bodies have not been on hardware at all.
 
@@ -636,10 +651,12 @@ else, so the questions about a missed fold are still put wherever a terminal can
 needing its own Enter. With no terminal a fold that misses keeps torque on and nothing more is
 tried, an arm with no rest pose is refused, `--yes` or not, and without `--yes` the command
 refuses before it connects. The questions are never put on a dry run, over MCP, in a team or
-over an arm that stopped answering. And never a verb or a tool. None of this
-has run on an arm yet. On 2026-09-23 the power switch was the only other way to put down an arm
-a run had left energised, and every run that got to its end that afternoon finished there
-([adapters/lerobot/README.md](../adapters/lerobot/README.md#the-torque-rule)).
+over an arm that stopped answering. And never a verb or a tool. On an
+arm, the release has folded it and let go in [E171](../examples/lerobot/e171/README.md), and both
+questions about a missed fold were put by a run's own close in
+[E173](../examples/lerobot/e173/README.md). On 2026-09-23 the power switch was the only other way
+to put down an arm a run had left energised, and every run that got to its end that afternoon
+finished there ([adapters/lerobot/README.md](../adapters/lerobot/README.md#the-torque-rule)).
 
 **If a run ends while the arm is still limp in your hands and no take-hold has been refused,
 Roboglot picks it up before it folds it.** That state takes a Ctrl-C during the placement wait or

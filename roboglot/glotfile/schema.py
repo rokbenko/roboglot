@@ -156,7 +156,7 @@ class Budgets(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     max_steps: int = Field(
-        default=40, ge=1, le=1000, description="Maximum number of LLM decisions."
+        default=40, ge=1, le=1000, description="Maximum number of verbs that run."
     )
     max_minutes: float = Field(default=5.0, gt=0, le=180, description="Wall-clock cap.")
     max_llm_calls: int = Field(

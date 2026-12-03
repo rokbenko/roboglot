@@ -272,7 +272,9 @@ variable there is for it:
 export ROBOGLOT_POLICY_TOKEN="$(ssh you@gpu-host cat .roboglot/policy.token)"
 ```
 
-`--policy-token` does the same on one command. Either way the token goes in a header and never
+`--policy-token` does the same on one command. A server you give as `https://` on another machine
+gets its token one of those two ways or the run is refused: the client reads the laptop's own file
+for `127.0.0.1` and `::1` alone. Either way the token goes in a header and never
 in a URL, and a run's record keeps `***` in its place. Then check the server through the tunnel,
 which measures the round trip a segment will see, and run as on the laptop:
 
@@ -328,15 +330,16 @@ roboglot policy endpoint up arm-smolvla --policy lerobot/smolvla_base@d9f33c94a6
 
 Before anything bills, `up` checks what it can: that this Roboglot is a release on PyPI, that the
 instance is a GPU Hugging Face offers in that region and its price that day, that the account has
-quota left for one, that the checkpoint and every `--pin` exist at their revisions and are not
-gated or private, and that the checkpoint's `config.json` is one the server serves. Every flag is
+quota left for one, that the checkpoint and every `--pin` exist at their revisions, each a whole
+commit or a tag, since the endpoint fetches them again each time it wakes, and are not gated or
+private, and that the checkpoint's `config.json` is one the server serves. Every flag is
 checked as `roboglot policy serve` checks it, and a scripted policy is refused, since it needs no
 GPU. Then it asks, and with no terminal to ask at it needs `--yes`. Here it is against the test
 suite's stand-ins, run with `python tests/fake_hugging_face.py`, with the `y` a person types:
 
 ```
 $ roboglot policy endpoint up arm-smolvla --policy lerobot/smolvla_base@d9f33c94a60fb382c90dea2164c96845bd955e28 --pin HuggingFaceTB/SmolVLM2-500M-Video-Instruct@7b375e1b73b11138ff12fe22c8f2822d8fe03467 --fps 30
-This starts a Hugging Face Inference Endpoint on rok's account: arm-smolvla, serving lerobot/smolvla_base@d9f33c94a60fb382c90dea2164c96845bd955e28 on nvidia-l4 x1 in aws us-east-1. It bills $0.80 an hour while it runs (Hugging Face's price, read just now), scales to zero after 15 minutes with no request, and bills nothing then or while paused. Start it? [y/N]: y
+This starts a Hugging Face Inference Endpoint on rok's account: arm-smolvla, serving lerobot/smolvla_base@d9f33c94a60fb382c90dea2164c96845bd955e28 on nvidia-l4 x1 in aws us-east-1. It bills $0.80 an hour while it runs (Hugging Face's price, read just now), scales to zero after 15 minutes with no request, and bills nothing then or while paused. Its address is what keeps it to you: any Hugging Face account that knows the address can wake it and keep it billing, and the records of a run on it carry the address. Start it? [y/N]: y
 created  arm-smolvla on rok's account, nvidia-l4 x1 in aws us-east-1, $0.80 an hour while it runs
 state    pending at 0 s
 state    initializing at 1 s
@@ -353,8 +356,9 @@ since the container installs torch and the checkpoint is fetched as it starts, a
 names the checkpoint, where the stand-in container serves `scripted:sweep` in its place. `up`
 waits 30 minutes unless `--wait-minutes` says otherwise, and returns at once with `--no-wait`. An
 endpoint that fails, that does not serve in time, whose server says it has no GPU, or that meets
-any other error while `up` waits is paused, which stops its bill, and the last lines of its log
-are quoted, every token taken out of them.
+any other error while `up` waits is paused, which stops its bill, and then the last lines of its
+log are quoted, every token taken out of them. Ctrl-C once `up` has asked Hugging Face to create,
+resume or wake an endpoint leaves it as it is, and names the command that stops its bill.
 
 **Check it and run on it**, as on any server, with no tunnel and no token to hand over:
 
@@ -395,6 +399,14 @@ has no request for `--idle-minutes`, 15 unless told and from 15 to 720, scales t
 nothing, and the next request wakes it, which takes minutes: start it with `up` before a run
 rather than waking it with one. `up` asks before it wakes one, as before it resumes a paused one.
 Roboglot starts no endpoint that never scales to zero.
+
+**Keep its address to yourself.** The address is what keeps an endpoint to its owner. Hugging
+Face lets in any account that knows it, and while the server's own token keeps every account
+from the policy, a request with none still wakes the endpoint from zero, or keeps it from getting
+there, and it bills on. `up` prints the address, and the records of a run on an endpoint carry it:
+the run's header, its transcript and the `policy` block of its `summary.json`. So a record shared
+is an address shared: take the address out first, or delete the endpoint. A paused one bills
+nothing until `up` resumes it, at the address it had.
 
 **What it costs.** Hugging Face's price list, `GET /v2/provider`, which `up` reads with no token
 before it asks you, said this of AWS on 2026-10-25. An endpoint bills by the minute while it is
@@ -706,7 +718,8 @@ the range to plan for. Four things make a recording one Roboglot can serve on th
   size and says to give the camera that size with `--camera-url`'s `width=` and `height=`.
 - **Serve it from the Hub.** `--policy` takes a Hub repository at a revision, so push the
   checkpoint LeRobot's training wrote to a repository of your own and serve it at the commit
-  that push made.
+  that push made, or at a tag. A branch, `main` above all, is refused: it names whatever
+  was pushed last, so the policy could change under you between two runs.
 - **Keep the dataset's rate.** The server reads the rate from the dataset the checkpoint names,
   at a commit or a tag, or you give it `--fps`.
 

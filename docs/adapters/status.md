@@ -7,24 +7,43 @@ message type, enum or convention it relies on lives in one file per upstream, ta
 it). A test proves UNVERIFIED names stay inside the backend that needs them.
 `roboglot doctor` prints every UNVERIFIED list on your machine.
 
-One row below has met hardware: `lerobot:real`, on a LeRobot SO-101 arm, on 2026-09-15 and again
-on 2026-09-23. Nine of the ten bodies here have still never been driven by Roboglot, and the row
-that has was driven on one arm for two afternoons, the second on Roboglot 0.12.0. Nothing changed
-since that afternoon has run on it: the rest pose clipped into the travel,
-`roboglot robot release` with the fold it now makes before it lets go, the two questions a run
-asks when its rest move missed, the paced `move_joints` and the connect retries are exercised
-only against a fake arm, `lerobot:mock` and the test suite ([CHANGELOG.md](../../CHANGELOG.md),
-Known limitations). What the first afternoon did and did not settle is under the table.
+One row below has met hardware: `lerobot:real`, on a LeRobot SO-101 arm, first on 2026-09-15.
+Nine of the ten bodies here have still never been driven by Roboglot. These are the days on record
+that an arm has run:
+
+<!-- generated: arm-days, by scripts/hardware_docs.py from ARM_BENCH in roboglot/adapters/catalogue.py. Change a row there and run the script, not this block. -->
+
+| Day | Roboglot | LeRobot | What ran |
+|---|---|---|---|
+| 2026-09-15 | 0.9.0 | 0.6.1 | `lerobot-lookout` and twelve goals typed on the line |
+| 2026-09-23 | 0.12.0 | 0.6.1 | 26 runs, 23 of them of ten task files written for the day |
+| 2026-11-04 | 0.31.1 | 0.6.1 | E114, whose log is of its rerun on 2026-11-06 |
+| 2026-11-06 | 0.31.3 | 0.6.1 | [E114](../examples/lerobot/e114/README.md), [E116](../examples/lerobot/e116/README.md), [E118](../examples/lerobot/e118/README.md), [E119](../examples/lerobot/e119/README.md), [E120](../examples/lerobot/e120/README.md), [E121](../examples/lerobot/e121/README.md), [E167](../examples/lerobot/e167/README.md), [E169](../examples/lerobot/e169/README.md), [E170](../examples/lerobot/e170/README.md), [E187](../examples/lerobot/e187/README.md) |
+| 2026-11-10 | 0.33.0 | 0.6.1 | [E117](../examples/lerobot/e117/README.md) |
+| 2026-11-10 | 0.34.0 | 0.7.0 | [E166](../examples/lerobot/e166/README.md), [E182](../examples/lerobot/e182/README.md), [E186](../examples/lerobot/e186/README.md) |
+| 2026-11-11 | 0.34.0 | 0.7.0 | [E171](../examples/lerobot/e171/README.md), [E172](../examples/lerobot/e172/README.md), [E173](../examples/lerobot/e173/README.md), [E175](../examples/lerobot/e175/README.md) |
+| 2026-11-13 | 0.34.0 | 0.7.0 | [E210](../examples/lerobot/e210/README.md), [E211](../examples/lerobot/e211/README.md) |
+| 2026-11-14 | 0.34.0 | 0.7.0 | [E214](../examples/lerobot/e214/README.md) |
+
+<!-- end generated: arm-days -->
+
+Which of the arm's features those logs show, and which none does, is in
+[the arm's Status](lerobot/README.md#status). What the first afternoon did and did not settle is
+under the tiers' table.
 
 Every backend carries a tier, in the catalogue and in the second table below, and
 `roboglot list-adapters` prints the same words:
 
+<!-- generated: tiers, by scripts/adapters_docs.py from roboglot/adapters/catalogue.py. Change a row there and run the script, not this table. -->
+
 | Tier | What it means |
 |---|---|
-| 🤖 **verified** | The real robot has moved under Roboglot, and the row names who ran it and the first day it did |
-| 🧪 **bound** | Code that reaches a real robot and has never met one. The row names who answers for its first hardware run and a date |
-| ✅ **rehearsed** | Runs whole tasks with no robot, against a scripted mock, in CI |
-| 📄 **described** | A body Roboglot lists and reasons about and drives no part of: one file of its maker's figures. [Described bodies](#described-bodies) lists them. One backend is described too, `rosarm:ws`: bound code nobody has named an owner for, which refuses to start until somebody does |
+| 🤖 **verified** | The real robot has moved under Roboglot at least once, on a day and a build that are written down, with what went wrong beside what worked. `roboglot list-adapters` names who ran it and the first day it did. One backend carries this mark, `lerobot:real`, and [the README's table of robots](../../README.md#which-robots-work) says **hardware** beside it |
+| 🧪 **bound** | Code that reaches a real robot and has never met one. A new one enters only with a named owner and a date for its first hardware run ([ADR-0076](../adr/0076-every-backend-has-a-tier-and-bound-code-names-its-owner.md)), or as described and refused until both are named. `roboglot list-adapters` names them, or says `grandfathered 0.33.0` where the code was here before that rule and nobody has promised a run. There are two kinds, and [the README's table of robots](../../README.md#which-robots-work) says which each one is. **Daemon**: the wire protocol runs end to end against the real on-robot daemon over loopback in CI, so everything except the robot is exercised. **Names**: every upstream name was read from upstream source at a pinned commit and exercised against fakes, and it has never connected to anything real |
+| ✅ **rehearsed** | Runs a whole task with no robot, on its mock: every verb runs offline against a scripted double, in the test suite and from the command line. A mock shows the contract and the gates working and nothing about the body |
+| 📄 **described** | A body Roboglot lists and reasons about and drives no part of: one file of its maker's published figures, with a source for each. [Described bodies](#described-bodies) lists them. One backend is described too, `rosarm:ws`: bound code with no owner yet, so it refuses to start until somebody names a date for its first hardware run ([ADR-0078](../adr/0078-an-industrial-arm-is-moved-one-confirmed-goal-at-a-time.md)) |
+
+<!-- end generated: tiers -->
 
 The rule since 2026-11-05
 ([ADR-0076](../adr/0076-every-backend-has-a-tier-and-bound-code-names-its-owner.md)) is that a
@@ -40,18 +59,22 @@ the rule's words until somebody names a date, and `rosarm:ws` is the one backend
 > `uv pip install roboglot` installs the core and no robot at all. Every body below is its own
 > distribution, and the extra that names it is what installs it.
 
+<!-- generated: adapters, by scripts/adapters_docs.py from roboglot/adapters/catalogue.py. Change a row there and run the script, not this table. -->
+
 | Adapter | Extra | Distribution |
 |---|---|---|
-| Microduck | `roboglot[microduck]` | `roboglot-microduck` |
-| LeRobot | `roboglot[lerobot]` | `roboglot-lerobot` |
-| rosbridge | `roboglot[rosbridge]` | `roboglot-rosbridge` |
-| Open Duck Mini v2 | `roboglot[open_duck]` | `roboglot-open-duck` |
-| XLeRobot | `roboglot[xlerobot]` | `roboglot-xlerobot` |
-| AlohaMini | `roboglot[alohamini]` | `roboglot-alohamini` |
-| ToddlerBot | `roboglot[toddlerbot]` | `roboglot-toddlerbot` |
-| Huebot | `roboglot[huebot]` | `roboglot-huebot` |
-| MOSS | `roboglot[moss]` | `roboglot-moss` |
-| Industrial arm on ROS 2 | `roboglot[rosarm]` | `roboglot-rosarm` |
+| [Microduck](microduck/README.md) | `roboglot[microduck]` | `roboglot-microduck` |
+| [LeRobot](lerobot/README.md) | `roboglot[lerobot]` | `roboglot-lerobot` |
+| [rosbridge](rosbridge/README.md) | `roboglot[rosbridge]` | `roboglot-rosbridge` |
+| [Open Duck Mini v2](open_duck/README.md) | `roboglot[open_duck]` | `roboglot-open-duck` |
+| [XLeRobot](xlerobot/README.md) | `roboglot[xlerobot]` | `roboglot-xlerobot` |
+| [AlohaMini](alohamini/README.md) | `roboglot[alohamini]` | `roboglot-alohamini` |
+| [ToddlerBot](toddlerbot/README.md) | `roboglot[toddlerbot]` | `roboglot-toddlerbot` |
+| [Huebot](huebot/README.md) | `roboglot[huebot]` | `roboglot-huebot` |
+| [MOSS](moss/README.md) | `roboglot[moss]` | `roboglot-moss` |
+| [Industrial arm on ROS 2](rosarm/README.md) | `roboglot[rosarm]` | `roboglot-rosarm` |
+
+<!-- end generated: adapters -->
 
 So `uv pip install "roboglot[open_duck]"` buys the Open Duck Mini and nothing else, and
 `roboglot[robots]` buys all ten, each with the SDK its real backend needs. One extra buys the
@@ -67,7 +90,7 @@ at all, every command that needs a body refuses and names all ten.
 | Microduck | `microduck:mock` | ✅ rehearsed | | | [adapters/microduck/README.md](microduck/README.md) |
 | | `microduck:jsonrpc` | 🧪 bound · grandfathered 0.33.0 · 2026-11-05 | every method VERIFIED, never run on a duck | [`adapters/microduck/src/roboglot_microduck/upstream_api.py`](../../adapters/microduck/src/roboglot_microduck/upstream_api.py) | |
 | LeRobot | `lerobot:mock` | ✅ rehearsed | | | [adapters/lerobot/README.md](lerobot/README.md) |
-| | `lerobot:real` | 🤖 verified · rok · 2026-09-15 | **run on a real arm on 2026-09-15 and again on 2026-09-23**, the only row here that has been. On 2026-09-15 it was an SO-101 follower calibrated as `arm-01` and reached as `--robot lerobot:real --address COM3` with no registered name, on Windows 11, Python 3.12.12, lerobot 0.6.1, Roboglot 0.9.0, piloted by OpenAI `gpt-6-astra`. `lerobot-lookout` ran, once with `--llm fake` as well. Free-form `--goal` runs waved the wrist roll about plus or minus 27 degrees, reached wider with `shoulder_lift` -39 and `elbow_flex` 24 to 30, opened and closed the gripper (commanded 100, reported 98 open and 3 closed with the jaws nearly touching), and one of them mimed a duck quacking with the gripper. A USB webcam answered at `opencv://1`, and at `opencv://2` after a replug, 640x480, with no `?backend=` key needed. **The arm fell at the end of every run that day**, which is the fault the rest pose was written to fix. The rest pose first met that arm on 2026-09-23 and could not reach a fold that lay past the travel its calibration recorded, which is [ADR-0045](../adr/0045-a-rest-pose-the-calibration-cannot-reach.md). That second afternoon was 26 runs on Roboglot 0.12.0 with the arm registered as `arm-01`: 19 never moved the arm at a pilot's request, three failed at connect, each on one bad status packet, one lost and two garbled, and all 21 that reached their close kept torque on and ended at the power switch, which `roboglot robot release` now answers. None of what changed after it has run on the arm. Every LeRobot name is still VERIFIED at a pinned commit, and still exercised with a fake arm (Python 3.12+, [checklist](lerobot/hardware-checklist.md)). An SO-100 is registered with `--robot-type so100_follower` and runs the same code, bound and never run, and a Koch v1.1 is described and registered by nothing ([which arms](lerobot/README.md#which-arms)) | [`adapters/lerobot/src/roboglot_lerobot/upstream_api.py`](../../adapters/lerobot/src/roboglot_lerobot/upstream_api.py) | |
+| | `lerobot:real` | 🤖 verified · rok · 2026-09-15 | **run on a real arm, first on 2026-09-15**, the only row here that has been, and the days are at the top of this page. On 2026-09-15 it was an SO-101 follower calibrated as `arm-01` and reached as `--robot lerobot:real --address COM3` with no registered name, on Windows 11, Python 3.12.12, lerobot 0.6.1, Roboglot 0.9.0, piloted by OpenAI `gpt-6-astra`. `lerobot-lookout` ran, once with `--llm fake` as well. Free-form `--goal` runs waved the wrist roll about plus or minus 27 degrees, reached wider with `shoulder_lift` -39 and `elbow_flex` 24 to 30, opened and closed the gripper (commanded 100, reported 98 open and 3 closed with the jaws nearly touching), and one of them mimed a duck quacking with the gripper. A USB webcam answered at `opencv://1`, and at `opencv://2` after a replug, 640x480, with no `?backend=` key needed. **The arm fell at the end of every run that day**, which is the fault the rest pose was written to fix. The rest pose first met that arm on 2026-09-23 and could not reach a fold that lay past the travel its calibration recorded, which is [ADR-0045](../adr/0045-a-rest-pose-the-calibration-cannot-reach.md). That second afternoon was 26 runs on Roboglot 0.12.0 with the arm registered as `arm-01`: 19 never moved the arm at a pilot's request, three failed at connect, each on one bad status packet, one lost and two garbled, and all 21 that reached their close kept torque on and ended at the power switch, which `roboglot robot release` now answers. What has run on an arm since is in [its Status](lerobot/README.md#status). Every LeRobot name is still VERIFIED at a pinned commit, and still exercised with a fake arm (Python 3.12+, [checklist](lerobot/hardware-checklist.md)). An SO-100 is registered with `--robot-type so100_follower` and runs the same code, bound and never run, and a Koch v1.1 is described and registered by nothing ([which arms](lerobot/README.md#which-arms)) | [`adapters/lerobot/src/roboglot_lerobot/upstream_api.py`](../../adapters/lerobot/src/roboglot_lerobot/upstream_api.py) | |
 | | `lerobot:real`, `--robot-type so100_follower` | 🧪 bound · rok · 2026-09-15 | no SO-100 has run: it runs the code that drove the SO-101, through the same LeRobot class | | |
 | | `lerobot:real`, `--robot-type koch_follower` | 📄 described | data only: Roboglot lists a Koch v1.1 and registers none, and `make()` refuses it until an owner names a date | | |
 | rosbridge | `rosbridge:mock` | ✅ rehearsed | | | [adapters/rosbridge/README.md](rosbridge/README.md) |
@@ -154,7 +177,7 @@ row links.
 ## How to help
 
 **Built an Open Duck Mini v2?** That is the row most likely to flip this year, because it
-is one of three bodies here you can build from scratch, and one of three whose robot side Roboglot
+is a body you can build from scratch, and one of four whose robot side Roboglot
 ships and already exercises.
 [adapters/open_duck/hardware-checklist.md](open_duck/hardware-checklist.md) is the order to try it
 in, and there is an issue template waiting for the result.
@@ -178,6 +201,6 @@ rests on anyone remembering either. A run directory holds `terminal.txt` beside 
 not the evidence: it is the screen, a rendering of the same events that `--no-log` shortens. The
 transcript is every intent Roboglot sent and every answer the robot gave back, which is what
 somebody else can check. Every row above that flips from 🧪 to 🤖 is one line in an
-`upstream_api.py` and one row here. `lerobot:real` is the one that has already flipped, on one
-arm on one bench, so a second run against an SO-101 is still worth an issue: it either widens
-that row or contradicts it, and the one that contradicts it is worth more.
+`upstream_api.py` and one row here. `lerobot:real` is the one that has already flipped, so
+a run against an SO-101 of yours is still worth an issue: it either widens that row or
+contradicts it, and the one that contradicts it is worth more.

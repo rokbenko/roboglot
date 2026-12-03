@@ -535,6 +535,43 @@ def test_up_given_a_quota_listing_not_the_shape_documented_says_so_and_creates_n
     assert not _posts(hf) and _store().get("arm") is None
 
 
+def _ref(kind: str, name: str) -> dict[str, str]:
+    """A branch (`heads`) or a tag (`tags`) as the Hub's `refs` route lists one."""
+    return {"name": name, "ref": f"refs/{kind}/{name}", "targetCommit": "0" * 40}
+
+
+def test_up_refuses_a_branch_before_its_config_is_read_or_anything_is_created(hf: FakeAPI) -> None:
+    """An endpoint fetches its checkpoint each time it wakes, so one started at a branch served
+    whatever had been pushed there by then. The checkpoint and every `--pin` are held to a commit
+    or a tag the Hub lists, in the words the server refuses one in, while nothing exists to bill.
+    A name a branch has too is no tag, and an answer that lists nothing readable is refused."""
+    pin = "SomeOrg/Some-VLM"
+    up_ = ["policy", "endpoint", "up", "arm", "--fps", "30", "--yes", "--no-wait"]
+    hf.refs[ACT_REPO] = {
+        "branches": [_ref("heads", "main"), _ref("heads", "v2")],
+        "tags": [_ref("tags", "v1"), _ref("tags", "v2")],
+    }
+    for args, flag, spec in (
+        (["--policy", f"{ACT_REPO}@main"], "--policy", f"{ACT_REPO}@main"),
+        (["--policy", f"{ACT_REPO}@v2"], "--policy", f"{ACT_REPO}@v2"),
+        (["--policy", ACT, "--pin", f"{pin}@main"], "--pin", f"{pin}@main"),
+    ):
+        result = _cli(*up_, *args)
+        said = one_line(result.output)
+        assert result.exit_code == 1 and f"{flag} names {spec}, and " in said, said
+        assert "is neither a whole commit nor one of its tags" in said, said
+        assert not _posts(hf) and _store().get("arm") is None
+        assert not [r for r in hf.requests if "/raw/" in r.path], "its config was read"
+    hf.refs[pin] = {"tags": 5}
+    result = _cli(*up_, "--policy", ACT, "--pin", f"{pin}@v1")
+    assert result.exit_code == 1 and "is not the shape it documents" in one_line(result.output)
+    assert not _posts(hf)
+    tagged = _cli(*up_, "--policy", f"{ACT_REPO}@v1")
+    assert tagged.exit_code == 0 and len(_posts(hf)) == 1, tagged.output
+    (asked, *_) = [r for r in hf.requests if r.path == f"/api/models/{ACT_REPO}/refs"]
+    assert asked.headers["authorization"] == f"Bearer {ACCOUNT_TOKEN}"
+
+
 def test_up_with_no_token_or_a_name_hugging_face_would_refuse_asks_nothing(
     hf: FakeAPI, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -782,6 +819,62 @@ def test_a_resume_whose_answer_is_lost_pauses_the_endpoint_again(
     said = one_line(result.output)
     assert result.exit_code == 1 and "would not resume arm (HTTP 504)" in said, said
     assert "and it may have resumed all the same, so it was paused, and bills nothing now" in said
+    assert hf.endpoints[("rok", "arm")].state == "paused"
+
+
+def _interrupted_after(monkeypatch: pytest.MonkeyPatch, owner: Any, name: str) -> None:
+    """`owner.name` does what it does, and a Ctrl-C lands before its answer is back, which is
+    where Windows delivers one that came while the socket was waiting."""
+    real = getattr(owner, name)
+
+    def interrupted(*args: Any, **kw: Any) -> Any:
+        real(*args, **kw)
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(owner, name, interrupted)
+
+
+@pytest.mark.parametrize("during", ["create", "resume", "wake", "asked"])
+def test_a_ctrl_c_once_an_endpoint_may_be_billing_says_how_to_stop_it(
+    hf: FakeAPI, monkeypatch: pytest.MonkeyPatch, during: str
+) -> None:
+    """Only the wait caught a Ctrl-C. One during the request that creates an endpoint, resumes it,
+    wakes it from zero or asks its server what it serves ended the command with no word of an
+    endpoint that may bill from then on. It is named now, with the command that stops its bill,
+    which works, since the record is kept before anything is created."""
+    args = [*UP, "--yes"]
+    if during in ("resume", "wake"):
+        assert _cli(*args).exit_code == 0
+        verb = "pause" if during == "resume" else "scale-to-zero"
+        E._request("POST", E.API, f"/v2/endpoint/rok/arm/{verb}", bearer=ACCOUNT_TOKEN)
+        args = ["policy", "endpoint", "up", "arm", "--yes"]
+    owner: Any = RemoteRunner if during == "asked" else E.HFEndpoints
+    method = {"wake": "health", "asked": "policy"}.get(during, during)
+    with monkeypatch.context() as patched:
+        _interrupted_after(patched, owner, method)
+        stopped = _cli(*args)
+    said = one_line(stopped.output)
+    assert stopped.exit_code == 130, said
+    assert "stopped while" in said and "hf:arm" in said, said
+    assert "it bills until it has had no request for 15 minutes" in said, said
+    assert "roboglot policy endpoint pause arm stops its bill now" in said, said
+    assert hf.endpoints[("rok", "arm")].state != "paused", "a Ctrl-C leaves it, as the wait's does"
+    assert _cli("policy", "endpoint", "pause", "arm").exit_code == 0
+    assert hf.endpoints[("rok", "arm")].state == "paused"
+
+
+@pytest.mark.parametrize("during", ["pause", "logs"])
+def test_a_ctrl_c_while_a_failed_endpoint_is_paused_names_the_command_that_pauses_it(
+    hf: FakeAPI, monkeypatch: pytest.MonkeyPatch, during: str
+) -> None:
+    """An endpoint that failed is paused before its log is read, and a Ctrl-C during either says
+    why it was being paused and how to make sure it is, where it ended the command with neither."""
+    hf.fail = True
+    _interrupted_after(monkeypatch, E.HFEndpoints, during)
+    result = _cli(*UP, "--yes")
+    said = one_line(result.output)
+    assert result.exit_code == 130 and "hf:arm reached failed" in said, said
+    assert "roboglot policy endpoint pause arm makes sure" in said, said
     assert hf.endpoints[("rok", "arm")].state == "paused"
 
 
