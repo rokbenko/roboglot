@@ -26,6 +26,16 @@ Somebody should be holding the pad all the same, and should know which of these 
 for. Roboglot's `stop` is a request over a socket, and step 8 is where you find out what happens when
 that socket is not there.
 
+**A newer duck can also be driving itself, and no `stop` ends that.** From `daemon-v0.19.0` robotd
+can have the duck follow a laser dot, and from `daemon-v0.21.0` play soccer with it or let it go
+about as it likes, its autonomous mode. All three are off by default, and each walks the duck on
+after a `stop` of Roboglot's, which zeroes only the twist robotd's clients share. Roboglot sends
+nothing that moves a duck one of them has, ends a walk one of them takes over, and says which it is
+and what ends it. So on such a robot see that they are off before anything moves:
+`ssh microduck@<duck> robotctl autonomous` says whether the duck is on its own, and with its
+owner's yes `robotctl autonomous off`, `robotctl soccer off` and `robotctl laser-track off` switch
+off all three.
+
 ## 0. Rehearse on the mock
 
 ```bash
@@ -85,8 +95,9 @@ Read three things: that the handshake passed, what `robot.health` said, and the 
 `robotd` row under health should name the release, the API version and the revision the robot
 answered with.
 
-A robot running `mapd` beside robotd, which no release does yet (the `maploc-v2` branch), has a
-socket of its own to forward, and doctor asks it when told where:
+A robot running `mapd` beside robotd, as one on `daemon-v0.21.0` or later does, has a socket of its
+own to forward, and doctor asks it when told where. It maps only while `[map] enabled` is set in the
+robot's `robotd.toml`, which is off by default, or while the duck is in autonomous mode:
 
 ```bash
 ssh -L 9870:/run/robotd.sock -L 9871:/run/mapd/map.sock microduck@<duck>
@@ -110,6 +121,11 @@ the duck is. Given an address nothing answers at, doctor exits 1. Everything Rob
 > detector, so nothing tells Roboglot when somebody is holding the duck: stop it before you pick it
 > up, every time. `stand_up` refuses to run on such a robot, so a duck that falls is yours to
 > stand up.
+
+> Abort if there is an `own_driver` row under health. One of the duck's own drivers has it right now,
+> and the row says which and what ends it. No row means that none has it at this moment, and not
+> that all three are switched off: a duck tracking a laser dot it does not see drives nowhere until
+> somebody shows it one.
 
 > Abort if `healthy` is false, or if the battery is low. A duck that browns out mid-walk
 > teaches you nothing.
@@ -208,13 +224,13 @@ whether it clamped.
 A robot on `daemon-v0.16.1` or later glances around on its own once nobody has steered its head
 for two seconds and it has then stood still for two more, about four seconds after the last head
 command, and each spell of glancing fades in rather than jumping. After a `gaze`, Roboglot sends the
-head where the gaze put it again every second, so the head should stay where it was pointed for as
-long as you watch, and `report_state` should show what is held in `extras.gaze_hold`, and about
-the bearing you asked for in `extras.head_yaw_deg`. A `stop` ends the hold, at most a second after
-the head last went out, so from 3 to 4 s after the stop the head may start to look around, at its
-full size 1.5 s later: that is robotd's, not a fault. Pose the head with the gamepad while a gaze
-is held, and Roboglot should let go of it rather than pull it back, with `extras.gaze_released`
-saying `overridden`.
+head where the gaze put it again every second, and twice a second to a robotd from API v52 up, so
+the head should stay where it was pointed for as long as you watch, and `report_state` should show
+what is held in `extras.gaze_hold`, and about the bearing you asked for in `extras.head_yaw_deg`. A
+`stop` ends the hold, at most a second after the head last went out, so from 3 to 4 s after the stop
+the head may start to look around, at its full size 1.5 s later: that is robotd's, not a fault. Pose
+the head with the gamepad while a gaze is held, and Roboglot should let go of it rather than pull it
+back, with `extras.gaze_released` saying `overridden`.
 
 > Abort if the head wanders off a gaze while `extras.gaze_hold` says it is held, or if Roboglot
 > keeps pulling the head back from the gamepad.
@@ -288,8 +304,11 @@ stands, the pad's sit button.
 > there, so the recovery is the owner's. From `daemon-v0.16.2` robotd goes limp as the duck
 > falls while it walks or stands, though not during a kick, a grab or a sit, poses it and
 > hands it back to its walking policy, which upstream says gets it up, and Roboglot sends it no
-> walk meanwhile. Nobody has seen that on a duck under Roboglot, so watch what it does and write
-> it down (step 10).
+> walk meanwhile. From `daemon-v0.21.0` robotd tries again where that stalls, three times, and then
+> parks the duck, stiff and with `policy` reading `held`. Nothing Roboglot sends moves a parked duck:
+> stand it on its feet and let go, and a second later it is back with its policy, or press Start
+> twice on the pad. Nobody has seen any of that on a duck under Roboglot, so watch what it does and
+> write it down (step 10).
 
 ## 10. Tell everyone
 
@@ -320,11 +339,22 @@ What is most worth writing down, because it is what nobody can check without a d
 - what a pad nobody touched did to Roboglot's walks in step 9: whether the duck walked on, slowed
   or stuttered, and how often a verb failed with `robotd has not taken robot.move`
 - whether a fallen duck got up, how long that took against the ten seconds `stand_up` waits
-  for it to read as standing, and how much it moved doing it. `stand_up`'s `robot.enable`
-  only sets a flag that is on already when the duck fell while its policy drove it, so what got
-  the duck up, if anything did, was that policy. On `daemon-v0.16.2` or later, write down too
-  what robotd's own answer to the fall did first: whether `policy` read `limp_fall` and then
-  `limp_pose`, and whether the duck was up before `stand_up` was asked
+  for it to read as standing, or the sixteen and a half it waits on `daemon-v0.21.0` or later, and
+  how much it moved doing it. `stand_up`'s `robot.enable` only sets a flag that is on already when
+  the duck fell while its policy drove it, so what got the duck up, if anything did, was that
+  policy. On `daemon-v0.16.2` or later, write down too what robotd's own answer to the fall did
+  first: whether `policy` read `limp_fall` and then `limp_pose`, and whether the duck was up before
+  `stand_up` was asked. On `daemon-v0.21.0` or later, write down how many times it read `limp_pose`
+  and whether robotd parked the duck, and if it did, whether `stand_up` said so and a duck stood on
+  its feet walked again
+- whether `stand_up` called a duck lying on its front anything but down, since `safety.fallen` can
+  be false there and only robotd's own measure of up, read off `safety.gravity`, says otherwise
+- on a duck whose owner lets you, on the stand, what happened when its autonomous mode was switched
+  on, or a laser dot was shown to it, in the middle of a Roboglot walk: whether the walk ended naming
+  the driver, how long that took, and that the legs went on after Roboglot's stop, as robotd's
+  source says they do
+- whether a `gaze` kept the head from a laser dot while somebody walked the duck with the pad, and
+  let go of it once the dot had the legs
 - whether the head held still after a `gaze`, whether `extras.head_yaw_deg` agreed with where the
   camera visibly pointed, and how long the gamepad had the head before Roboglot let go of it
 - what pulling `/frame` cost the duck: how old `extras.camera` said the newest frame was, and the

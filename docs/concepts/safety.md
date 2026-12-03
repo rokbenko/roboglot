@@ -753,6 +753,13 @@ and a read that got the bus just before a write says nothing about what that wri
   a process killed. A pad that drops out mid-walk is none of those. The walk goes on, and
   `padd` asks robotd to sit the duck 1 s after the pad went, after which Roboglot sends no walk
   to a duck that is not standing.
+- **A duck that drives itself walks on after a `stop`.** From `daemon-v0.19.0` robotd can have the
+  duck follow a laser dot, and from `daemon-v0.21.0` play soccer with it or let it go about as it
+  likes, its autonomous mode. `robot.stop` zeroes the twist robotd's clients share and ends none of
+  the three. So Roboglot refuses every verb that moves a duck one of them has, ends a walk one of
+  them takes over, and names what ends it: `robotctl autonomous off`, `robotctl soccer off` or
+  `robotctl laser-track off`, run on the robot. A `stop` goes out all the same. This was read in
+  robotd's source, and nobody has seen it on a duck.
 - Roboglot never sends `robot.relax` (torque off — the robot collapses) or `robot.init`
   (moves every joint). Use `robotctl` for those, with the robot on its stand.
 - A good first contract: `allow: [quack, gaze, stop]`, then add walking.

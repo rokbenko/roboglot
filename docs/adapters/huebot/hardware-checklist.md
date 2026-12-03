@@ -59,7 +59,7 @@ Read four rows of what the robot itself reported:
   `stand` and `kick` whose skills the shim did not list.
 - `pickup_detection` should say `True`.
 
-> Abort if the handshake is refused: Roboglot prints why. A shim on an API version other than 41
+> Abort if the handshake is refused: Roboglot prints why. A shim on an API version other than 68
 > is served, and `doctor`'s advice says so. One that has no `robot.subscribe` is refused as not
 > robotd.
 
@@ -68,6 +68,10 @@ Read four rows of what the robot itself reported:
 > Ask the maker for it before going on.
 
 > Abort if `healthy` is false, or if the battery is low.
+
+> Abort if there is an `own_driver` row under health. The shim says that Huebot is driving itself,
+> and the row says what has it: its behaviours are not off, whatever the minute before step 1
+> looked like.
 
 ## 2. Does Roboglot see the robot? A dry run moves nothing
 

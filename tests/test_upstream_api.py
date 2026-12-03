@@ -457,6 +457,60 @@ def test_the_head_vocabulary_and_the_idle_numbers_are_the_ones_read() -> None:
         assert ref.status == "VERIFIED" and upstream_api.PIN in ref.source, ref
 
 
+def test_robotds_own_drivers_are_read_where_the_refs_say_robotd_says_them() -> None:
+    """Roboglot refuses every verb that moves a duck one of its own drivers has, and finds out by
+    four flags in the state frame. A key spelled as robotd does not spell it is a driver nobody
+    sees, with a frame that reads as it always did, so each is the one its VERIFIED ref names, each
+    body has words for each, and a held gaze goes by the second the ref on it read."""
+    from roboglot_huebot.body import HUEBOT
+    from roboglot_microduck.body import MICRODUCK
+    from roboglot_microduck.transports.jsonrpc_unix import OWN_DRIVER_FLAGS
+
+    api = upstream_api
+    refs = {
+        "autonomous": api.STATE_AUTONOMOUS,
+        "soccer": api.STATE_SOCCER,
+        "laser": api.STATE_LASER,
+    }
+    assert {path[0] for path in OWN_DRIVER_FLAGS} == refs.keys()
+    for path in OWN_DRIVER_FLAGS:
+        ref = refs[path[0]]
+        assert ref.name == f"robot.state.{path[0]}" and ref.status == "VERIFIED", ref
+        assert api.PIN in ref.source and path[-1] in ref.note, (path, ref)
+    for body in (MICRODUCK, HUEBOT):
+        assert body.words.own_drivers.keys() == refs.keys(), body.name
+    assert api.CLIENT_HEAD_S == 1.0 and "is one second" in api.CLIENT_HEAD.note
+    assert f"from v{api.CLIENT_HEAD_SINCE_API} " in api.STATE_LASER.note
+    assert int(api.API_VERSION.name) >= api.CLIENT_HEAD_SINCE_API, "read at the pin"
+
+
+def test_the_numbers_of_robotds_own_stand_up_are_the_ones_read() -> None:
+    """How long `stand_up` waits is added up from robotd's defaults, when a duck is up is a measure
+    of robotd's, and both hold from the release that has them. A re-pin that moves one of them in
+    the sentence has to move the constant, and the other way about, or the wait ends in the middle
+    of robotd's tries again."""
+    api = upstream_api
+    watch, fall = api.STAND_UP_WATCH, api.LIMP_FALL
+    for said in (
+        "New in daemon-v" + ".".join(str(n) for n in api.STAND_UP_WATCH_SINCE),
+        f"limp_fall_standup_ms, {api.STAND_UP_TRY_S:g} s",
+        f"limp_fall_standup_retries times in a row, {api.STAND_UP_RETRIES} by default",
+        f"limp_fall_standup_resume_ms ({api.STAND_UP_RESUME_S:g} s)",
+        f"limp_fall_tilt_z, {api.UPRIGHT_GRAVITY_Z:.2f}, or below",
+        f"limp_fall_arm_ms, {api.UPRIGHT_FOR_S:g} s",
+    ):
+        assert said in watch.note, said
+    for said in (
+        f"limp_fall_max_ms, {api.LIMP_FALL_MAX_S:g} s",
+        f"limp_fall_pose_ms, {api.LIMP_FALL_POSE_S:g} s",
+    ):
+        assert said in fall.note, said
+    for ref in (watch, fall):
+        assert ref.status == "VERIFIED" and api.PIN in ref.source, ref
+    read = tuple(int(n) for n in api.RELEASE.removeprefix("daemon-v").split("."))
+    assert read >= api.STAND_UP_WATCH_SINCE, "the release read has to be one that has it"
+
+
 def test_the_numbers_that_stop_a_walk_are_the_ones_read() -> None:
     """The safety page, the hardware checklist and the Microduck page say when robotd's deadman
     zeroes a twist, how often `padd` re-sends a still pad's stop, and how long after a driving pad

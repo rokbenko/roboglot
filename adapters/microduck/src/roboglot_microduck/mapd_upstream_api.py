@@ -2,11 +2,14 @@
 
 `mapd` is the Microduck's onboard mapper. It builds an occupancy grid from robotd's state and
 tofd's depth frames, keeping a keyframe each time the duck stands still, and says where the duck
-is in it, or why it does not know. It is on one upstream branch, `maploc-v2`, read at the commit
-below on the day below, and in no robotd release: daemon-v0.17.9, tagged that day, is API 44 and
-has no `map.*`. So every ref here is UNVERIFIED: read from a branch that may change before it
-ships, and never answered by a robot Roboglot has spoken to. When a release carries `mapd`, these
-are read again at that release's tag and the rows say VERIFIED.
+is in it, or why it does not know. It was read on one upstream branch, `maploc-v2`, at the commit
+below on the day below, when no robotd release had it: daemon-v0.17.9, tagged that day, is API 44
+and has no `map.*`. Releases have had it since daemon-v0.21.0, where `map.*` is API 59, and it has
+not been read again at one. The five calls and the members of their answers are the same at
+daemon-v0.23.1, the Microduck's own pin, as on the branch; what the mapper does behind them, whose
+numbers and words half of these refs are, nobody has compared. So every ref here is still
+UNVERIFIED: read from a branch, and never answered by a robot Roboglot has spoken to. Once they
+are read at a release's tag the rows say VERIFIED.
 
 The client that speaks it, `transports/mapd.py`, is the only code that reads its names (the
 adapter lists the module for `roboglot doctor`), and `tests/test_upstream_api.py` holds every

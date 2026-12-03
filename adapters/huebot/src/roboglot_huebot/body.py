@@ -20,6 +20,7 @@ from roboglot_microduck.body import (
     SEARCH_SCAN_TEXT,
     SIT_TOGGLE,
     Body,
+    OwnDriver,
     Words,
 )
 
@@ -209,6 +210,37 @@ HUEBOT = Body(
         stand_up_text=(
             "Ask the robot to get up after a fall. It may not manage: the result says whether it "
             "is upright within 10 s, or that it is still answering the fall itself."
+        ),
+        # robotd's three, which a shim that answers as robotd does says the same way
+        # (`up.SHIM_BEHAVIOURS`). What a stop does about one on Huebot nobody has said, so these
+        # say nothing of it, where the Microduck's do.
+        own_drivers=MappingProxyType(
+            {
+                "autonomous": OwnDriver(
+                    what=(
+                        "Huebot's own behaviours are on, as its state says (autonomous), so it "
+                        "drives itself"
+                    ),
+                    end=(
+                        "Ask whoever is with Huebot to switch its own behaviours off, then try "
+                        "again"
+                    ),
+                ),
+                "soccer": OwnDriver(
+                    what="Huebot's state says it is playing soccer by itself (soccer.autonomous)",
+                    end="Ask whoever is with Huebot to end the game, then try again",
+                ),
+                "laser": OwnDriver(
+                    what=(
+                        "Huebot's state says laser tracking has it, with its legs or its head "
+                        "following a dot"
+                    ),
+                    end=(
+                        "Ask whoever is with Huebot to take the laser away or to switch the "
+                        "tracking off, then try again"
+                    ),
+                ),
+            }
         ),
     ),
     not_standing=up.NOT_STANDING_LABELS,

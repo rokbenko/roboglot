@@ -28,6 +28,35 @@ KICK_SKILLS: dict[str, Literal["kick_left", "kick_right"]] = {
 
 
 @dataclass(frozen=True)
+class OwnDriver:
+    """One of the robot's own drivers in this body's words: what drives it without any client, or
+    beside them all (`upstream_api.STATE_AUTONOMOUS`, `STATE_SOCCER`, `STATE_LASER`). Each line that
+    says it has the body is built from these two, so a refusal, a verb cut short and a gaze let go
+    of name it alike."""
+
+    what: str
+    """What has the body, and what it does with it: the clause a refusal opens with."""
+    end: str
+    """What ends it, for whoever the pilot can ask: the sentences a refusal closes with."""
+
+
+@dataclass(frozen=True)
+class GetUp:
+    """What a robot's own software does about a stand-up that stalls, on the releases that do
+    something, which `stand_up` waits out rather than judge the robot in the middle of
+    (`upstream_api.STAND_UP_WATCH`)."""
+
+    since: tuple[int, int, int]
+    """The first release that does."""
+    within_s: float
+    """How long after a request all of it can take, by that release's defaults."""
+    still: str
+    """What `stand_up` says of a body still in the middle of it then, with `{fall}`, `{waited}`."""
+    parked: str
+    """What `stand_up` says of a body the robot has given up on, with `{waited}`."""
+
+
+@dataclass(frozen=True)
 class Words:
     """How this body and what answers for it are named in what Roboglot says.
 
@@ -97,6 +126,9 @@ class Words:
     """What `kick` having finished means."""
     stand_up_text: str
     """`stand_up`'s description."""
+    own_drivers: Mapping[str, OwnDriver]
+    """The robot's own drivers, each by the key its state frame names it under, which are the same
+    three for every body: `autonomous`, `soccer`, `laser`."""
 
 
 def _always(_backend: str) -> bool:
@@ -135,6 +167,9 @@ class Body:
     """That record as one row of `doctor`'s health block."""
     assumptions: tuple[str, ...]
     """What Roboglot stands in for on this robot, whatever the camera."""
+    get_up: GetUp | None = None
+    """What its own software does about a stand-up that stalls, or None when nobody has said it does
+    anything."""
     default_address: str | None = None
     """Where what answers for it listens, or None when nothing says."""
     no_address: str = ""
@@ -279,8 +314,9 @@ MICRODUCK = Body(
     intents=("twist", "skill", "gaze", "sound", "pose"),
     sensors=("battery", "odometry", "imu", "tof"),
     # Roboglot's own clamp, robotd's being none (`NO_TWIST_CLAMP`). The turn is the one upstream's
-    # walking task was trained on (`rl_upstream_api.TRAINING_TWIST`) and its pad asks for from
-    # daemon-v0.16.2, where v8's velstand follows it well: past that is asking, not getting.
+    # walking task was trained on (`rl_upstream_api.TRAINING_TWIST`), and the one its pad asks for
+    # from daemon-v0.16.2 on, which upstream still calls right on the velstand it went back to at
+    # daemon-v0.19.0 (`VELSTAND`): past that is asking, not getting.
     limits=MappingProxyType({"max_vx": 0.3, "max_vy": 0.2, "max_wz": 1.0}),
     verbs=frozenset(
         {
@@ -388,11 +424,72 @@ MICRODUCK = Body(
             "says whether the duck is upright, or that the robot is still answering the fall "
             "itself."
         ),
+        # What ends each is what ends it at the pin, and no call of Roboglot's does: whoever
+        # switched one on is the one to switch it off.
+        own_drivers=MappingProxyType(
+            {
+                "autonomous": OwnDriver(
+                    what=(
+                        "robotd's autonomous mode is on: the duck drives itself, its legs and its "
+                        "head, and makes way for nobody but a gamepad in use"
+                    ),
+                    end=(
+                        "A stop does not switch it off. Ask whoever is with the duck to run "
+                        "`robotctl autonomous off` on it, then try again"
+                    ),
+                ),
+                "soccer": OwnDriver(
+                    what=(
+                        "robotd is playing soccer by itself: it walks the duck after the ball, "
+                        "turns its head and kicks"
+                    ),
+                    end=(
+                        "A stop does not end the game. Ask whoever is with the duck to run "
+                        "`robotctl soccer off` on it, or to press any button of its gamepad, then "
+                        "try again"
+                    ),
+                ),
+                "laser": OwnDriver(
+                    what=(
+                        "robotd's laser tracking has the duck: its legs or its head are following "
+                        "a dot on the floor"
+                    ),
+                    end=(
+                        "A stop does not end it. Ask whoever is with the duck to take the laser "
+                        "away, or to run `robotctl laser-track off` on it, then try again"
+                    ),
+                ),
+            }
+        ),
     ),
     not_standing=up.NOT_STANDING_LABELS,
     health_key="robotd",
     health_line=_robotd_line,
     assumptions=(up.STAND_UP_RPC.name,),
+    get_up=GetUp(
+        since=up.STAND_UP_WATCH_SINCE,
+        # A fall robotd catches just as it is asked rides down limp and is posed before anything
+        # else, and then the policy gets the duck for its first try and each retry, with a ramp to
+        # the standing pose after every one of them, the last of which parks the duck: 16.5 s.
+        within_s=(
+            up.LIMP_FALL_MAX_S
+            + up.LIMP_FALL_POSE_S
+            + (1 + up.STAND_UP_RETRIES) * (up.STAND_UP_TRY_S + up.LIMP_FALL_POSE_S)
+        ),
+        still=(
+            "asked the policy to run, but robotd is still answering the fall itself ({fall}), "
+            "{waited} s on. It poses the duck again after each try at standing it up, and parks "
+            "it once it is out of tries, so run stand_up again in a moment to see whether the "
+            "duck is up"
+        ),
+        parked=(
+            "asked the policy to run, and {waited} s later robotd drives nothing (policy 'held'), "
+            "which is how it leaves a duck it has tried to stand up and given up on, so the duck "
+            "needs a hand: ask somebody to stand it on its feet and let go, and once it has stood "
+            "still for a second robotd hands it back to its policy. Asking again changes nothing "
+            "until then"
+        ),
+    ),
     default_address=DEFAULT_ADDRESS,
     places_backends=PLACES_BACKENDS,
     map_backends=MAP_BACKENDS,

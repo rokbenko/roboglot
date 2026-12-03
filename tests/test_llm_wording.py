@@ -133,7 +133,6 @@ SENTENCES: dict[str, tuple[str, ...]] = {
     ),
     "adapters/microduck/src/roboglot_microduck/upstream_api.py": (
         '"(DEFAULT_POSITION, duck-control/src/model.rs:37-53), so',
-        "word on its model, and",
     ),
     "adapters/rosbridge/src/roboglot_rosbridge/upstream_api.py": ("had one) or model a tool",),
     "adapters/toddlerbot/src/roboglot_toddlerbot/verbs.py": ("returns a model of the same shape",),
