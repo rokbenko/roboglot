@@ -868,7 +868,7 @@ the omission is the thing you are checking.
   reaches its body some other way is outside it: an SDK handle, a socket, or the adapter itself
   held from before the call. Such a verb sends on a dry run as it does on any run. The adapters
   Roboglot ships reach their bodies through the transport. The rule for one you write is in
-  [adapters/writing-an-adapter.md](../adapters/writing-an-adapter.md#the-manifest-decides-what-exists).
+  [adapters/writing-an-adapter.md](../adapters/writing-an-adapter.md#everything-a-verb-does-to-the-body-goes-through-its-transport).
 
 ### What still runs
 
