@@ -79,6 +79,89 @@ def test_an_observer_that_raises_never_ends_a_run() -> None:
     assert written == ["llm"] and event_log.dropped == 1
 
 
+def test_a_terminal_that_holds_a_write_holds_up_no_heartbeat_timeout_or_stop() -> None:
+    """A run wrote every line of its live log, and the copy for `terminal.txt` with it, on its
+    event loop's thread, so a terminal that held a write (a Windows console with a selection up,
+    a terminal paused with Ctrl-S) froze the loop: the heartbeat did not beat, a verb's timeout
+    did not fire and a stop from the page or the key thread was not acted on, while the robot went
+    on with its last command. Inside the command's own wrapper (`_terminal_record`) this holds the
+    terminal's first write until the heartbeat has beaten twice more by its own count, a verb's
+    timeout has fired and a stop set from another thread has been acted on, and fails if any of
+    them waited for the terminal instead."""
+    import contextlib
+    import dataclasses
+    import threading
+
+    from roboglot import ui
+    from roboglot.agent.loop import RunConfig
+    from roboglot.cli import _terminal_record
+    from roboglot.safety import Heartbeat
+    from tests.support import UNTIL_WITHIN_S, HeldTerminal, until
+
+    period = next(
+        f.default for f in dataclasses.fields(RunConfig) if f.name == "heartbeat_period_s"
+    )
+    assert isinstance(period, float)
+    terminal = HeldTerminal()
+    console = ui.TeeConsole(file=terminal, width=120, theme=ui.THEME, highlight=False)
+    events = EventLog(observers=[ConsoleLog(console)])
+    came = {"timed out": threading.Event(), "stopped": threading.Event()}
+    seen: dict[str, Any] = {}
+
+    async def scenario() -> None:
+        loop = asyncio.get_running_loop()
+        heartbeat = Heartbeat(MockTransport(), asyncio.Event(), period_s=period)
+        heartbeat.start()
+        stop, never = asyncio.Event(), asyncio.Event()
+
+        async def verb() -> None:
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(never.wait(), timeout=period)
+            came["timed out"].set()
+
+        async def stopping() -> None:
+            await stop.wait()
+            came["stopped"].set()
+
+        def watch() -> None:  # on a thread of its own, as the key thread and the page are
+            try:
+                if not terminal.entered.wait(UNTIL_WITHIN_S):
+                    seen["failed"] = "the terminal was never written to"
+                    return
+                held_at = heartbeat.beats
+                loop.call_soon_threadsafe(stop.set)
+                try:
+                    until(
+                        lambda: (
+                            heartbeat.beats >= held_at + 2
+                            and all(e.is_set() for e in came.values())
+                        )
+                    )
+                except AssertionError:
+                    seen["failed"] = (
+                        f"while the terminal held a write: {heartbeat.beats - held_at} beat(s), "
+                        + ", ".join(f"{k} {e.is_set()}" for k, e in came.items())
+                    )
+            finally:
+                terminal.release()
+
+        tasks = [asyncio.create_task(verb()), asyncio.create_task(stopping())]
+        watcher = threading.Thread(target=watch, daemon=True)
+        watcher.start()
+        events.emit("note", text="walking to the door")  # what a run emits between two moves
+        await asyncio.gather(*tasks)
+        await asyncio.to_thread(watcher.join)
+        await heartbeat.stop()
+
+    try:
+        with _terminal_record():
+            asyncio.run(scenario())
+    finally:
+        terminal.release()
+    assert "failed" not in seen, seen["failed"]
+    assert "walking to the door" in terminal.getvalue(), "the line reached the terminal after"
+
+
 def test_a_payload_may_have_a_field_called_kind() -> None:
     """The intent's own kind used to collide with the event kind, and the transcript wrote
     `{"kind": "move"}` for what was an `intent` event."""
@@ -125,6 +208,39 @@ async def test_a_refused_intent_says_so() -> None:
     ack = await logged.send_intent(Intent.sound("greet", "hi"))
     assert not ack.accepted
     assert seen[0].data["accepted"] is False and "refuses" in seen[0].data["reason"]
+
+
+async def test_what_a_robots_software_says_is_held_to_a_bound_in_the_record_and_the_result() -> (
+    None
+):
+    """Text a robot's software sends, a daemon's error message, a refusal's reason, a line a
+    maker's script printed, went unchanged and unbounded into an intent's answer and a verb's
+    result, and from there into the record, the step line and the pilot's next prompt, so one
+    answer could fill them all. Every adapter's answer to an intent becomes an `Ack`, which holds
+    its reason to `TEXT_FROM_A_ROBOT_MAX` characters and says how much was cut, so a verb of
+    Roboglot's that quotes it quotes the held reason. A reason within the bound reads as it always
+    did. (A verb an adapter's own code runs: `test_manifest.py`.)"""
+    from roboglot.transport.base import TEXT_FROM_A_ROBOT_MAX
+    from roboglot.verbs.core import CORE, SayParams
+    from roboglot.verbs.registry import VerbContext
+
+    said = "the daemon says the gripper stalled " * 10_000
+
+    class Refusing(MockTransport):
+        async def send_intent(self, intent: Intent) -> Ack:
+            return Ack(accepted=False, reason=said)
+
+    event_log = EventLog()
+    seen = events(event_log)
+    logged = LoggedTransport(Refusing(), event_log)
+    ack = await logged.send_intent(Intent.sound("greet", "hi"))
+    cut = f"... ({len(said) - TEXT_FROM_A_ROBOT_MAX} more characters)"
+    assert ack.reason == said[:TEXT_FROM_A_ROBOT_MAX] + cut
+    assert seen[0].data["reason"] == ack.reason, "the record keeps what the verb was given"
+    refused = await CORE["say"].execute(VerbContext(transport=logged), SayParams(text="hi"))
+    assert refused.summary == f"sound refused: {ack.reason}", refused.summary[-200:]
+    short = "the gripper stalled at 12 degrees"
+    assert Ack(accepted=False, reason=short).reason == short
 
 
 async def test_a_transport_that_raises_is_logged_and_still_raises() -> None:

@@ -13,7 +13,6 @@ import dataclasses
 import functools
 import random
 import re
-import sys
 import threading
 import time
 from collections.abc import Awaitable, Callable, Mapping, Sequence
@@ -920,12 +919,14 @@ class AgentLoop:
         filled, is said where it can be: on the run's own error, which is what leaves `run`, and
         handed back for a run that has none. `text` can carry a transport's own words, so every
         character a terminal could act on is written out, as everywhere the terminal prints
-        outside text."""
+        outside text. While a command's writer is on it writes the line, in turn and kept, and the
+        teardown waits `ui.HELD_WRITE_S` for it at most: a refusal within that is handed back as
+        one made here is, and a terminal holding a write holds the teardown no longer
+        (`roboglot.ui.on_stderr`)."""
         try:
-            from roboglot.ui import printable
+            from roboglot.ui import on_stderr, printable
 
-            sys.stderr.write(printable(text) + "\n")
-            sys.stderr.flush()
+            on_stderr(printable(text) + "\n")
         except Exception as e:
             refused = f"stderr refused it too: {type(e).__name__}: {e}"
             if self._raising is not None:
@@ -1370,17 +1371,21 @@ class AgentLoop:
         The order is the finally's order for the same reasons: stop holds the body where it is,
         the rest move is the only window in which putting it down changes whether it falls, and
         the close is what releases torque. The record's end is the caller's, which has the
-        failure (`_record_a_run_that_never_began`)."""
+        failure (`_record_a_run_that_never_began`). What it says about the body is kept, as the
+        teardown's is (`roboglot.ui.kept`)."""
+        from roboglot.ui import kept
+
         cfg = self.cfg
-        with contextlib.suppress(Exception):
-            await cfg.transport.stop()
-        with contextlib.suppress(Exception):
-            await self._rest_a_person_can_stop()
-        with contextlib.suppress(Exception):
-            await cfg.transport.close()
-        if note := getattr(cfg.transport, "close_note", None):
+        with kept():
             with contextlib.suppress(Exception):
-                self._note(str(note))
+                await cfg.transport.stop()
+            with contextlib.suppress(Exception):
+                await self._rest_a_person_can_stop()
+            with contextlib.suppress(Exception):
+                await cfg.transport.close()
+            if note := getattr(cfg.transport, "close_note", None):
+                with contextlib.suppress(Exception):
+                    self._note(str(note))
 
     async def _wait_out_pause(self) -> None:
         """Hold still until a pause granted to a robot met is over, before a move that reaches
@@ -3935,6 +3940,12 @@ class AgentLoop:
             raise
         finally:
             self._ending = True
+            # what the teardown says about the body (torque left on, a gripper left as it is, a
+            # fold that missed) is said to whoever holds the arm, as the verdict is: a terminal
+            # that fell behind never has it dropped (`roboglot.ui.kept`)
+            from roboglot.ui import keep_no_more, keep_what_follows
+
+            kept = keep_what_follows()
             self._keep_stop_rows()
             # closed before the rest move and the hand-back, which reach the body without
             # passing the executor's gates
@@ -4023,6 +4034,7 @@ class AgentLoop:
             # the run ends on its own outcome, or its own error, and says once that its record is
             # incomplete, now that the robot has been stopped, put down and closed
             self._say_the_record_is_incomplete()
+            keep_no_more(kept)
         return RunResult(
             outcome=outcome,
             reason=reason,

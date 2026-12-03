@@ -673,6 +673,55 @@ async def test_a_question_still_takes_its_line() -> None:
         done.set()
 
 
+async def test_a_question_is_put_once_the_lines_printed_before_it_are_on_the_terminal(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """While a run is on, its lines are written by a thread of their own (`ui.writing`), and the
+    question's prompt by the question itself, on stderr. Put at once, it reached a terminal that
+    held its writes before the lines printed above it, the reason it asks about among them, and a
+    line typed meanwhile answered a question nobody could read yet. The prompt now waits for every
+    line before it, and a line typed before the prompt is out answers nothing."""
+    from roboglot import ui
+    from tests.support import HeldTerminal, until_async
+
+    terminal = HeldTerminal()
+    console = ui.TeeConsole(file=terminal, width=120, theme=ui.THEME, highlight=False)
+    shown: list[str] = []
+
+    class Stderr(io.StringIO):
+        def write(self, s: str) -> int:
+            shown.append(terminal.getvalue())  # what the terminal had when the prompt came
+            return super().write(s)
+
+    monkeypatch.setattr(sys, "stderr", Stderr())
+    ks = KillSwitch(asyncio.Event())
+    ks._loop = asyncio.get_running_loop()
+    done = _reader(ks)
+
+    def waits_for_the_terminal() -> bool:
+        writer = ui._writer
+        return writer is not None and len(writer._queue) > 0
+
+    try:
+        with ui.writing():
+            console.print("the pilot is not sure the bowl is in reach")
+            # the terminal holds that line now, so anything queued from here is the question's
+            assert await asyncio.to_thread(terminal.entered.wait, 5)
+            asking = asyncio.create_task(asyncio.to_thread(ks.ask, "Go ahead anyway? [y/N]: "))
+            await until_async(lambda: bool(shown) or waits_for_the_terminal())
+            ks._lines.put("y")  # typed while the line above the question was held
+            terminal.release()
+            await until_async(lambda: asking.done() or ks._line_wanted.is_set())
+            if not asking.done():
+                ks._lines.put("n")
+            answer = await asyncio.wait_for(asking, timeout=5)
+    finally:
+        terminal.release()
+        done.set()
+    assert shown and "the pilot is not sure" in shown[0], f"the prompt came first: {shown}"
+    assert answer == "n", "a line typed before the prompt was out answered it"
+
+
 async def test_the_end_of_the_keys_is_said_once() -> None:
     ks, _, _ = await press()
     assert ks.keys_ended.is_set() or await _soon(ks.keys_ended)

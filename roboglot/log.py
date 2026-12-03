@@ -437,6 +437,31 @@ def _seconds(d: Mapping[str, Any]) -> str:
     return f"{float(d.get('elapsed_s', 0) or 0):.1f} s"
 
 
+def _connected_in(d: Mapping[str, Any]) -> str:
+    """`connected in 0.42 s`, from a run's `connect_s`. A value that is no number, in a record
+    somebody edited, is shown as it is, where formatting it as one ended `roboglot log`."""
+    value = d.get("connect_s")
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return f"connected in {value:.2f} s"
+    return f"connected in {value} s"
+
+
+def _joined(names: Any) -> str:
+    """A run's list of names, `a, b, c`, and anything that is not a list, in a record somebody
+    edited, as it is."""
+    if isinstance(names, list | tuple):
+        return ", ".join(str(name) for name in names)
+    return str(names)
+
+
+def _memory_said(memory: Any) -> str:
+    """`3 notes, 2 earlier runs`, from a run's `memory`, or what is there as it is where that is
+    not the mapping a run writes."""
+    if isinstance(memory, Mapping):
+        return f"{memory.get('notes')} notes, {memory.get('episodes')} earlier runs"
+    return str(memory)
+
+
 def fmt_duration(seconds: float) -> str:
     """How long a run took, in the units a person would say it in.
 
@@ -570,19 +595,15 @@ def render_events(
         if isinstance(play := d.get("play"), Mapping) and play.get("on"):
             head += " play"
         if "connect_s" in d:
-            head += f" connected in {d['connect_s']:.2f} s"
+            head += f" {_connected_in(d)}"
         lines: list[LogLine] = [LogLine("run", head, "bold", mark="start")]
-        lines.append(LogLine("tools", ", ".join(d.get("tools") or []), "dim"))
+        lines.append(LogLine("tools", _joined(d.get("tools") or []), "dim"))
         memory = d.get("memory")
         if memory:
-            lines.append(
-                LogLine(
-                    "memory",
-                    f"{memory.get('notes')} notes, {memory.get('episodes')} earlier runs",
-                    "dim",
-                )
-            )
+            lines.append(LogLine("memory", _memory_said(memory), "dim"))
         system = d.get("system_prompt")
+        if system is not None and not isinstance(system, str):
+            system = str(system)  # a record somebody edited: shown as it is
         if prompt and system:
             n_lines = system.count("\n") + 1
             lines.append(
@@ -1323,6 +1344,7 @@ class ConsoleLog(LineLog):
         prefix: str = "",
         prefix_style: str = "",
         header: bool = False,
+        untitled: str | None = None,
     ) -> None:
         # `None` means unlimited here exactly as it does in `render_lines`: one sentinel, one
         # meaning. The environment is read by the caller, where `ROBOGLOT_LOG` already is,
@@ -1343,6 +1365,10 @@ class ConsoleLog(LineLog):
         """Draw `run_start` as the panel a run opens with. True for `roboglot log`, which has
         no other header, and False for a live run, where the CLI printed one before it
         connected and a second would say the same thing twice."""
+        self.untitled = untitled
+        """The panel's title for a record that names no task: `roboglot log` gives the run
+        folder's name. A record from before the rename keeps its task under the project's
+        earlier key, which is not read, and its panel was titled `None`."""
         self._ui = ui
         self._glyphs = ui.glyphs_for(console)
         self._budget = ""
@@ -1448,11 +1474,9 @@ class ConsoleLog(LineLog):
         if d.get("dry_run"):
             rows.append(("mode", Text("DRY RUN", style=self._ui.STYLES["warn"])))
         if memory := d.get("memory"):
-            rows.append(
-                ("memory", f"{memory.get('notes')} notes, {memory.get('episodes')} earlier runs")
-            )
+            rows.append(("memory", _memory_said(memory)))
         if tools := d.get("tools"):
-            rows.append(("tools", ", ".join(tools)))
+            rows.append(("tools", _joined(tools)))
         # the row the live header had, from what the connect heard, and only for a run whose
         # arm had a policy server, so every other replay opens as it always did
         if isinstance(policy := d.get("policy"), Mapping) and policy.get("server"):
@@ -1460,7 +1484,7 @@ class ConsoleLog(LineLog):
         # the play row the live header had, from the record's own `play`, and none for a
         # record from before there was one
         if isinstance(play := d.get("play"), Mapping):
-            contract = d.get("contract") or {}
+            contract = _as_mapping(d.get("contract"))
             said = play_row(
                 bool(play.get("on")),
                 str(play.get("from")),
@@ -1486,8 +1510,13 @@ class ConsoleLog(LineLog):
                     _price_line(d.get("price"), d.get("decision_price"), watch="watch" in d),
                 )
             )
-        hint = f"connected in {d['connect_s']:.2f} s" if "connect_s" in d else ""
-        self._write_line(self._ui.run_header(str(d.get("glot")), rows, hint=hint))
+        hint = _connected_in(d) if "connect_s" in d else ""
+        title = d.get("glot")
+        if title is None or title == "":
+            # a record that names no task, as every one from before the rename does: the folder
+            # it is in names it, and the task's key from then is not read
+            title = self.untitled if self.untitled is not None else title
+        self._write_line(self._ui.run_header(str(title), rows, hint=hint))
 
     # ── reading ─────────────────────────────────────────────────────────────────────
 
@@ -1512,9 +1541,7 @@ class ConsoleLog(LineLog):
             elif "connect_s" in event.data:
                 # a live run was introduced by the CLI before it connected; all this adds is
                 # how long connecting took, which the panel could not have known
-                self._show(
-                    LogLine("run", f"connected in {event.data['connect_s']:.2f} s", "dim"), event
-                )
+                self._show(LogLine("run", _connected_in(event.data), "dim"), event)
             for line in render_events(
                 event, thinking_chars=self.thinking_chars, prompt=self.prompt
             ):

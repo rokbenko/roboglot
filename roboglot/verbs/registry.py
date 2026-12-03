@@ -8,6 +8,7 @@ confirmations) lives here — that is `roboglot.safety`.
 from __future__ import annotations
 
 import dataclasses
+import functools
 import inspect
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -16,7 +17,7 @@ from typing import TYPE_CHECKING, Any, Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from roboglot.perception.base import Detector
-from roboglot.transport.base import CameraFrame, RobotState, RobotTransport
+from roboglot.transport.base import CameraFrame, RobotState, RobotTransport, within_the_bound
 from roboglot.verbs.aliases import ALIASES
 
 if TYPE_CHECKING:
@@ -265,6 +266,30 @@ class ManifestError(ValueError):
     """A manifest names a verb or a precondition that no code implements."""
 
 
+def _roboglots_own(execute: Any) -> bool:
+    """Whether a verb's code is Roboglot's own, in the `roboglot` package, rather than an
+    adapter's: a `roboglot_*` package, or anybody else's."""
+    module = str(getattr(execute, "__module__", None) or type(execute).__module__)
+    return module == "roboglot" or module.startswith("roboglot.")
+
+
+def _robots_words_held(execute: ExecuteFn) -> ExecuteFn:
+    """`execute`, its result's summary held to the bound on what a robot's software says
+    (`TEXT_FROM_A_ROBOT_MAX`). An adapter's own verb can quote that software, a daemon's error or
+    a line a maker's script printed, so this is where such text enters a verb's result; a summary
+    Roboglot's own code writes is never cut."""
+
+    @functools.wraps(execute)
+    async def held(ctx: VerbContext, params: Any) -> VerbResult:
+        result = await execute(ctx, params)
+        summary = within_the_bound(result.summary)
+        if summary == result.summary:
+            return result
+        return result.model_copy(update={"summary": summary})
+
+    return held
+
+
 def registry_from_manifest(
     manifest: RobotManifest,
     adapter: Any = None,
@@ -294,9 +319,15 @@ def registry_from_manifest(
                     f"{manifest.id}: precondition {condition!r} of {spec.name} has no predicate"
                 )
             preconditions.append(predicate)
+        execute = template.execute
+        if spec.name in implementations and not _roboglots_own(execute):
+            # an adapter's own code runs this verb, and its result can quote what the robot's
+            # software said: held to the bound there, where that text enters a verb's result
+            execute = _robots_words_held(execute)
         registry.register(
             dataclasses.replace(
                 template,
+                execute=execute,
                 description=spec.description or template.description,
                 safety_class="safe" if spec.name == "stop" else spec.safety_class,
                 timeout_s=spec.timeout_s if spec.timeout_s is not None else template.timeout_s,

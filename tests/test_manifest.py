@@ -156,6 +156,47 @@ def test_registry_from_manifest_refuses_what_no_code_implements() -> None:
         registry_from_manifest(_manifest(preconditions={"move": ["upright"]}))
 
 
+async def test_only_a_verb_an_adapters_code_runs_has_its_result_held_to_the_bound() -> None:
+    """What a robot's software says is held to `TEXT_FROM_A_ROBOT_MAX` where it enters, so one
+    answer cannot fill the record or the pilot's prompt. Held on every verb's result, it cut
+    Roboglot's own summaries too: an `observe` over many boxes lost the end of what it saw. A
+    summary Roboglot writes is kept whole, and only the result of a verb an adapter's own code
+    runs, which can quote the robot's software, is held, saying how much was cut."""
+    from roboglot.perception.base import Detection
+    from roboglot.transport.base import TEXT_FROM_A_ROBOT_MAX
+    from roboglot.transport.mock import MockTransport
+    from roboglot.verbs.registry import NoParams, Verb, VerbContext, VerbResult
+
+    said = "the daemon says the gripper stalled " * 1000
+
+    async def chirp(_ctx: VerbContext, _p: Any) -> VerbResult:
+        return VerbResult.fail(f"chirp refused: {said}")
+
+    class Boxes:
+        """A detector that sees a crowd: many boxes, each with every clause a box can have."""
+
+        name = "boxes"
+
+        def detect(self, _image: Any) -> list[Detection]:
+            box = {"label": "person", "cx": 0.5, "cy": 0.5, "area": 0.01, "bearing_deg": -179.0}
+            return [Detection(**box, est_distance_m=9.99, calibrated=False) for _ in range(300)]
+
+    registry = registry_from_manifest(
+        _manifest(verbs=[VerbSpec(name="observe", core=True), VerbSpec(name="chirp")]),
+        implementations={"chirp": Verb("chirp", "Chirp at somebody.", chirp)},
+    )
+    ctx = VerbContext(transport=MockTransport(), detector=Boxes())
+    seen = await registry.get("observe").execute(ctx, NoParams())
+    assert len(seen.summary) > TEXT_FROM_A_ROBOT_MAX, "too few boxes to tell"
+    assert "more characters)" not in seen.summary, seen.summary[-200:]
+    assert seen.summary.endswith("(uncalibrated: distance is a rough guess)"), seen.summary[-200:]
+    refused = await registry.get("chirp").execute(ctx, NoParams())
+    whole = f"chirp refused: {said}"
+    assert refused.summary == whole[:TEXT_FROM_A_ROBOT_MAX] + (
+        f"... ({len(whole) - TEXT_FROM_A_ROBOT_MAX} more characters)"
+    ), refused.summary[-200:]
+
+
 def test_manifest_schema_on_disk_is_current() -> None:
     on_disk = json.loads(
         (Path(roboglot.adapters.__file__).with_name("manifest.schema.json")).read_text(

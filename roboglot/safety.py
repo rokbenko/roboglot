@@ -2721,9 +2721,20 @@ class AfterTheClose:
     def __call__(self, _signum: int, _frame: Any) -> None:
         AfterTheClose.heard += 1
         if time.monotonic() - self.since >= OUTSTAYED_S:
-            with contextlib.suppress(OSError):
-                os.write(2, OUTSTAYED.encode())
-            os._exit(EXIT_PRESSED)
+            ui = sys.modules.get("roboglot.ui")
+            try:
+                if ui is not None:
+                    # what a normal exit gives `terminal.txt`, its last line and its flush, for a
+                    # bound of its own (`roboglot.ui.last_word`)
+                    ui.last_word()
+                # Not while a command's writer still has something for the terminal: the terminal
+                # may be holding it, and a write of its own there would wait on that write, here on
+                # the main thread, and the press would never reach its way out (`ui.writing`)
+                if ui is None or not ui.terminal_behind():
+                    with contextlib.suppress(OSError):
+                        os.write(2, OUTSTAYED.encode())
+            finally:
+                os._exit(EXIT_PRESSED)
 
     def _deaf_to_the_end(self) -> None:
         with contextlib.suppress(ValueError):
@@ -3017,6 +3028,9 @@ class KillSwitch:
         self._looking: asyncio.TimerHandle | None = None
         self.unanswered: str | None = None
         """Why the last `ask` came back with no line anybody typed, or None where one did."""
+        self.shown = False
+        """Whether the last `ask_async`'s prompt was written: one taken back while it waited its
+        turn never is, and nobody has seen that question."""
 
     def _heard_enter(self, text: str, *, answers: bool = True) -> None:
         """An Enter the key thread read, recorded with what was typed on its line and when, and
@@ -3265,17 +3279,33 @@ class KillSwitch:
         if in_the_background(sys.stdin):
             self.unanswered = "(this process is in the terminal's background: no)"
             return ""
+        from roboglot import ui
+
         thread = self._thread
         if thread is None or not thread.is_alive():
             if self._keys is not None and not self._uninstalled:
                 # a console the key thread had out of its line mode, and nothing reading it now
                 self.unanswered = "(no key could be read: no)"
                 return ""
+            ui.caught_up(poll_s=ASK_POLL_S)
             return input(prompt)
         with self._asking:
+            presses = self.presses
+            # Every line printed before the question reaches the terminal before it does, the
+            # reason it is asked about among them: while a run is on its lines are written by a
+            # thread of their own (`ui.writing`), and a terminal that holds its writes would show
+            # the question first. What is typed meanwhile is typed before the question was put.
+            if not ui.caught_up(
+                poll_s=ASK_POLL_S, until=lambda: self.presses != presses or not thread.is_alive()
+            ):
+                self.unanswered = (
+                    "(the kill switch ended the question: no)"
+                    if self.presses != presses
+                    else "(no key could be read: no)"
+                )
+                return ""
             while not self._lines.empty():  # anything typed before the question was asked
                 self._lines.get_nowait()
-            presses = self.presses
             self._line_wanted.set()
             try:
                 sys.stderr.write(prompt)
@@ -3312,11 +3342,21 @@ class KillSwitch:
         where `input()` writes it, and the line read by the stream's one reader while the loop
         goes on (`_StreamLines`). The end of input raises `EOFError`, as `input()` does. A
         question with no deadline, as one at a terminal has none, taken back by cancelling it,
-        which the run's abort does (`roboglot.answers.answered`)."""
+        which the run's abort does (`roboglot.answers.answered`). The prompt is written after
+        every line printed before it, and while a run is on by the thread that writes those, so
+        a terminal that holds its writes never holds the loop for it (`ui.in_turn`)."""
+        from roboglot import ui
+
         self.unanswered = None
+        self.shown = False
         lines = _lines_of(sys.stdin)
-        sys.stdout.write(prompt)
-        sys.stdout.flush()
+
+        def put() -> None:
+            sys.stdout.write(prompt)
+            sys.stdout.flush()
+            self.shown = True
+
+        await ui.in_turn(put)
         return await lines.line()
 
     def _announce(self, event: asyncio.Event) -> None:
