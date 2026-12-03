@@ -632,6 +632,27 @@ def test_the_arms_lerobot_facts_are_the_ones_its_refs_read() -> None:
     assert "is already connected." in lerobot_api.NOT_CONNECTED.note
 
 
+def test_the_arms_rustypot_rows_name_the_release_read_and_the_one_installed() -> None:
+    """The rows about the bus below LeRobot's Python are read at rustypot's newest release, which
+    the nightly compares them with, while roboglot-lerobot installs an earlier one, which is what
+    talks to an arm. With the first moved and the second written nowhere, the rows would read as
+    though the newest were installed, so the module names both, and a lock that moves rustypot is
+    a re-read somebody has to make on purpose, as it is for huggingface_hub."""
+    api = lerobot_api
+    pins = {api.RUSTYPOT_PIN, api.RUSTYPOT_LOCK_PIN}
+    assert all(re.fullmatch(r"[0-9a-f]{40}", pin) for pin in pins)
+    assert (len(pins) == 1) == (api.RUSTYPOT_LOCK_VERSION == api.RUSTYPOT_VERSION)
+    for ref in api.all_refs():
+        if ref.source.startswith(api.RUSTYPOT_REPO):
+            assert api.RUSTYPOT_PIN in ref.source, ref
+    lock = (PKG.parent / "uv.lock").read_text(encoding="utf-8")
+    locked = set(re.findall(r'name = "rustypot"\nversion = "([^"]+)"', lock))
+    assert locked == {api.RUSTYPOT_LOCK_VERSION}, f"uv.lock moved rustypot: re-read ({locked})"
+    page = (PKG.parent / "docs" / "adapters" / "lerobot" / "README.md").read_text(encoding="utf-8")
+    for pin in pins:
+        assert f"{api.RUSTYPOT_REPO}/tree/{pin}" in page, pin
+
+
 def test_the_policy_refs_are_read_at_the_release_a_policy_server_installs() -> None:
     """LeRobot's policy names are read against the release a policy server installs, at the
     commit its tag names, which since 0.7.0 is the commit the arm's own refs are pinned to as

@@ -505,7 +505,9 @@ others in its file is a weak one, which it cannot follow once it leaves its line
 branch the pin sits on in a `BRANCH` constant when that is not the repository's default
 (`BRANCHES`, keyed `owner/repo`, for a second repository), and the release you pinned in `TAG`,
 `RELEASE` or `VERSION`, so a release-pinned module is compared with the newest release of its
-kind and a branch-pinned one with its branch. A `PYPI_VERSION_READ` beside a `PACKAGE` ref says
+kind and a branch-pinned one with its branch. When your robot's own repository installs the second
+one at a commit, name the page that does in `INSTALLED_BY`, keyed `owner/repo`: the second is then
+compared at the commit that page names, which is what a robot runs. A `PYPI_VERSION_READ` beside a `PACKAGE` ref says
 which release you read, and a newer one on PyPI is reported as drift. And list the module in your adapter's `UPSTREAMS`, which is the walk both
 `roboglot doctor` and the job make. What the job cannot do is read: a line that is the only one
 of its kind and never said what your ref claims compares as the same every night. It lists a
