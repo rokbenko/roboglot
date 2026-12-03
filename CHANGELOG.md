@@ -1725,6 +1725,32 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   ranges as well, as the mock does a lift height: a NaN height went to the host as full speed.
   A gripper intent takes a goal only for the gripper of a side it names: a shoulder goal sent
   through one went out, and the next stop did not hold it.
+- **An AlohaMini whose host is upstream's main is stopped.** Since 2026-09-11 upstream's host checks
+  a command whole, and refuses one that names the lift's velocity, as every stop, `move`, arm and
+  gripper command Roboglot sent did. So on a robot set up at main a `move` said it had walked and
+  nothing had moved, and after a `lift` a stop left the lift running until the host's own watchdog,
+  a second later. Roboglot reads which kind of host it is in the first answer now, and speaks to
+  each as it takes it. One from main is stopped as upstream's own client stops it: the wheels at
+  zero and the lift held at its last measured height, at once, and said again after each answer
+  until two running find the lift still. With no height from the last second it names none, and
+  holds the lift at the first one it hears. A lift not shown still within a second, a host that
+  answers and has not taken the stop, and one that does not answer are each said for what they are,
+  by the `stop` verb, by the verb that ends on the stop, by the executor and after the close, as a
+  stop not known to have landed. A robot on an older commit, back to `ab4462b`, is spoken to as it
+  was. The setup page, the AlohaMini's pages and Roboglot's own host name `d78dd5c` (main,
+  2026-11-19) now. It is all read from upstream's source, and none of it has been run on a robot.
+- **Where another client has control of an AlohaMini, Roboglot says so.** A host from upstream's
+  main takes commands from one client at a time, and drops another's without a word, so while
+  somebody drove the robot with upstream's own client every verb here said what it had done and
+  every stop that it had stopped the robot. The host says who has control, and Roboglot reads it: a
+  verb that moves the robot is refused before it starts, a stop goes out all the same and says it
+  was not taken, and the state says `another_client_in_control`. The arm goals Roboglot had sent
+  before are forgotten then: the next `move` would have swung the arms back to them.
+- **Roboglot's AlohaMini host asks the motors once whether they are calibrated.** It asked with
+  every observation, and upstream's answer reads three registers of every motor, 54 reads of the
+  serial bus on a robot of eighteen, in each cycle of the one loop that answers Roboglot, takes its
+  commands and runs the watchdog. It asks with the first observation now, and says the same in each
+  one after it.
 - **An AlohaMini host that does not say the robot is calibrated is shown as not saying.** A
   missing `roboglot_calibrated` read as calibrated, and the string `"false"` read as true, for the
   arms' torque as well, so on upstream's own host the pilot was told `"calibrated": true` of a

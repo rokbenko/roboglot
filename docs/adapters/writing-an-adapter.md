@@ -418,8 +418,9 @@ You own the framing, so you own the failure modes that come with it.
 - **A socket may drop your older message.** ZeroMQ's `CONFLATE` keeps only the newest, so two
   intents in one tick become one. Roboglot's answer on both ZeroMQ bodies is a single writer
   that re-sends the whole desired action, rather than a mirror of the robot's state.
-- **A partial payload can mean something else entirely.** The AlohaMini's driver indexes three
-  velocity keys with no `.get()`, so omitting one discards the whole action, arms included.
+- **A partial payload can mean something else entirely.** The AlohaMini's older host indexes three
+  velocity keys with no `.get()`, so omitting one discards the whole action, arms included, and its
+  newer one discards it for a key too many.
   Route every verb through one payload builder rather than composing dicts at each call site.
 - **Refusal is data.** Whatever the socket raises when the host dies, the pilot should get an
   `Ack(accepted=False)` naming the address, not an exception through the executor's catch-all.

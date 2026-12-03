@@ -33,8 +33,9 @@ what these steps assume) or give an LLM a goal narrow enough to reach one verb
 --max-steps 3`). `--llm fake` will not do: it answers a free-form goal with a fixed
 script that ignores it.
 
-4. Start upstream's own host, from a checkout at `ab4462b`, the commit Roboglot was read against:
-   a host from upstream's `main` refuses Roboglot's stop ([README.md](README.md) says why).
+4. Start upstream's own host, from a checkout at `d78dd5c`, the commit Roboglot read
+   ([README.md](README.md) says what an older one does otherwise), and nothing else that drives it:
+   its host takes commands from one client at a time.
    `uv pip install 'roboglot[alohamini]'`, which installs the `roboglot-alohamini` package and
    pyzmq and nothing of upstream's, then
 
@@ -45,15 +46,20 @@ script that ignores it.
    With no torque on the arms, Roboglot refuses `move_joints`, `gripper` and `home_arms` and
    says why. The base, the lift and `stop` work. This is the state to learn the robot in.
    This host does not say whether the robot is calibrated, so Roboglot's state shows
-   `"calibrated": null`, unknown rather than true.
+   `"calibrated": null`, unknown rather than true. Its own log shows an error as Roboglot connects,
+   `Invalid actuator target: lift_axis.vel`, once or a few times: the first stop, in an older host's
+   words, which this one refuses. It is stopped again as it takes it right after.
 5. `alohamini-lookout`. It moves no wheel, no arm and no lift.
-6. **`lift` to a height you can watch**, then `stop` mid-travel. Confirm it actually stops:
-   every payload Roboglot sends carries a lift key, because an action carrying neither leaves
-   the servo travelling while the refreshed watchdog keeps it from firing.
+6. **`lift` to a height you can watch**, then `stop` mid-travel, going up and going down, with
+   nothing on the lift and nobody near it. Confirm it actually stops, and measure how. This host has
+   no zero for the lift, so the stop holds it at the height it was last read at and says so again
+   until it is still: as read from upstream's source it goes on for a few millimetres, comes back
+   for a few and rests. If it swings, runs on for a second, or `stop` answers that the lift may still
+   be moving, stop here and report what you saw.
 7. **`move` at `vx` 0.1, then pull the network cable.** The base and the lift stop within a
-   second. The arms are not covered by that watchdog at all — here they are limp anyway,
-   which is exactly why this is the safe moment to learn that the deadman's scope is
-   `base_and_lift_only`.
+   second of the last command the host took. It sends the arms to where they read then, which limp
+   arms should not act on: watch whether they stiffen, and report it if they do. Nothing holds an
+   arm with no torque, and the deadman's scope stays `base_and_lift_only`.
 
 ## On Roboglot's host, arms live
 
@@ -63,15 +69,21 @@ script that ignores it.
    surprise.
 9. **Know how this host ends.** Upstream's `disconnect()` disables torque again, so a loaded
    arm falls when the host exits. It exits by itself after about 6000 seconds, and also after
-   twenty consecutive over-current reads on any motor.
+   an over-current on any motor that lasts.
 10. `move_joints`, one arm, one joint, small. The values are a normalised −100..100 range,
     **not degrees**. Then `gripper`, with nothing fragile in it.
+11. **`gripper` closed on something soft and light, held over a table, and then nothing for five
+    seconds.** A second after Roboglot's last command the host sends every joint to where it reads,
+    the gripper too, so the hand is no longer told to squeeze. Whether what it holds stays there is
+    what this step finds out. Give it nothing that matters until you know.
 
 ## What to report
 
-Whether the arms really were limp on the stock host, what the lift's travel speed actually is
-in mm/s, and whether the over-current trip fired before anything you would have wanted it to
-catch.
+Whether the arms really were limp on the stock host, how the lift came to rest at step 6 and how far
+it went first, what its travel speed actually is
+in mm/s, whether the hand at step 11 let go, and whether the over-current trip fired before anything
+you would have wanted it to catch. And the commit the host was at, which
+`git -C lerobot_alohamini rev-parse HEAD` says on the robot.
 
 Open an issue with `runs/<timestamp>-<name>/terminal.txt` from whichever `roboglot run` you did.
 It is the whole session as plain text, opening with the command that started it and the version

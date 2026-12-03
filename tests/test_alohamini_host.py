@@ -12,6 +12,7 @@ import asyncio
 import json
 import math
 import time
+from collections.abc import Awaitable, Callable
 from functools import partial
 from types import SimpleNamespace
 from typing import Any
@@ -19,9 +20,17 @@ from typing import Any
 import pytest
 
 from roboglot.registry import _torque_phrase
+from roboglot.safety import Aborted, allow_all
 from roboglot.transport.base import CLOSE_STOP_NOTE, HeartbeatError, Intent, TransportError
+from roboglot.verbs.core import CORE
+from roboglot.verbs.registry import NoParams, VerbContext
 from roboglot_alohamini import AlohaMiniAdapter, zmq_host
-from roboglot_alohamini.verbs import LIFT_MAX_MM, LIFT_MIN_MM, alohamini_conditions
+from roboglot_alohamini.verbs import (
+    GRIPPER_CLOSED,
+    LIFT_MAX_MM,
+    LIFT_MIN_MM,
+    alohamini_conditions,
+)
 from roboglot_alohamini.zmq_host import (
     LIFT_HEIGHT_KEY,
     LIFT_VEL_KEY,
@@ -29,8 +38,13 @@ from roboglot_alohamini.zmq_host import (
     AlohaMiniZmq,
     split_address,
 )
-from tests.fake_alohamini_host import FakeAlohaMiniHost
-from tests.support import until_async
+from tests.fake_alohamini_host import (
+    MM_PER_UNIT_S,
+    V_MAX,
+    FakeAlohaMiniHost,
+    FakeAlohaMiniMainHost,
+)
+from tests.support import executor_for, until_async
 
 pytest.importorskip("zmq", reason="the alohamini zmq backend needs roboglot[alohamini]")
 
@@ -999,3 +1013,704 @@ async def test_a_host_that_dies_mid_verb_is_a_refusal_and_not_a_crash() -> None:
         assert not ack.accepted
         assert "stopped answering" in str(ack.reason)
         await link.close()
+
+
+# ── a host from upstream's main, which refuses the lift's velocity zero ────────────────
+
+
+class _InStep:
+    """Main's host, turning only while the transport waits for an answer, twenty milliseconds a
+    turn, and the transport's clock as well (`monotonic`), so its seconds are the host's. A command
+    or a request gets to it `there` turns after it went, and an answer is back `back` turns after
+    the host sent it. What the lift has done by the time a message lands, and whether it was in
+    time, is the same on any machine."""
+
+    def __init__(self, host: FakeAlohaMiniMainHost, *, there: int = 1, back: int = 1) -> None:
+        self.host, self.there, self.back = host, there, back
+        self.mute = False
+        """Its answers are lost, and it hears."""
+        self.deaf = False
+        """What is sent to it is lost, and it answers."""
+        self.said: list[dict[str, float]] = []
+        self._commands: list[tuple[int, str]] = []
+        self._requests: list[tuple[int, bytes]] = []
+        self._answers: list[tuple[int, list[bytes]]] = []
+
+    def monotonic(self) -> float:
+        return self.host.turns / self.host.loop_hz
+
+    def open(self, host: str, cmd_port: int, obs_port: int) -> None: ...
+
+    def close(self) -> None: ...
+
+    def send(self, text: str) -> None:
+        self.said.append(json.loads(text))
+        if not self.deaf:
+            self._commands.append((self.host.turns + self.there, text))
+
+    def turn(self, turns: int = 1) -> None:
+        for _ in range(turns):
+            now = self.host.turns + 1
+            landed = [text for at, text in self._commands if at <= now]
+            self._commands = [c for c in self._commands if c[0] > now]
+            asked = [token for at, token in self._requests if at <= now][:1]
+            self._requests = self._requests[len(asked) :]
+            # the command socket keeps the newest alone, and one request is read a turn
+            request = (b"", asked[0]) if asked else None
+            for parts in self.host.turn(landed[-1] if landed else None, request):
+                self._answers.append((self.host.turns + self.back, parts[1:]))
+
+    def request(self, token: bytes, timeout_ms: int) -> list[bytes] | None:
+        self._requests.append((self.host.turns + self.there, token))
+        return self.answer(timeout_ms)
+
+    def answer(self, timeout_ms: int) -> list[bytes] | None:
+        for waited in range(0, timeout_ms + 1, 20):
+            if self._answers and self._answers[0][0] <= self.host.turns and not self.mute:
+                return self._answers.pop(0)[1]
+            if waited < timeout_ms:
+                self.turn()
+        return None
+
+
+InStep = Callable[..., Awaitable[tuple[AlohaMiniZmq, _InStep]]]
+
+
+@pytest.fixture
+def in_step(monkeypatch: pytest.MonkeyPatch) -> InStep:
+    """Connects a transport to main's host in step with it: no socket, and no time but the host's,
+    so every wait of the transport's is as long as it is on a robot and nothing waits for real."""
+
+    async def connected(
+        host: FakeAlohaMiniMainHost, **there_and_back: int
+    ) -> tuple[AlohaMiniZmq, _InStep]:
+        step = _InStep(host, **there_and_back)
+        monkeypatch.setattr(zmq_host, "time", step)
+        link = AlohaMiniZmq(client=step, timeout_s=ANSWERED_WITHIN_S)
+        await link.connect()
+        return link, step
+
+    return connected
+
+
+async def _lift_under_way(link: AlohaMiniZmq, step: _InStep, goal_mm: float = 590.0) -> float:
+    """The lift on its way from 300 mm to `goal_mm` at full speed, sent as the `lift` verb sends it,
+    ten times a second with the state read after each, and the height it is at."""
+    host = step.host
+    host.state[LIFT_HEIGHT_KEY] = 300.0
+    await link.get_state()
+    for _ in range(5):
+        ack = await link.send_intent(Intent(kind="pose", params={"lift_height_mm": goal_mm}))
+        assert ack.accepted, ack.reason
+        step.turn(5)
+        await link.get_state()
+    assert abs(host.lift_speed) > 0.9 * V_MAX, "the lift was never under way"
+    return host.state[LIFT_HEIGHT_KEY]
+
+
+def _last_heard_long_ago(link: AlohaMiniZmq) -> None:
+    """The newest answer came before the host's watchdog window began."""
+    assert link._rx_at is not None
+    link._rx_at -= 2 * link.stale_limit_ms / 1000.0
+
+
+FULL_SPEED_MM_S = V_MAX * MM_PER_UNIT_S
+"""How far the twin's lift goes in a second at full speed, which is how far it goes on after a stop
+that is left to the host's watchdog."""
+
+
+def test_the_twin_of_mains_host_takes_a_command_whole_or_not_at_all() -> None:
+    """The twin reproduces what makes main's host another one to stop, or the tests below would be
+    worth nothing: a key it does not know, the lift's velocity among them, or a value that is no
+    number, loses the whole command, where the older host took what it knew; a base velocity left
+    out is zero, where the older host discarded the command; a lift height past the travel is held
+    to it; and a command with no lift key leaves the lift's register as it stands."""
+    with FakeAlohaMiniMainHost() as host:
+        zeros = dict.fromkeys(VEL_KEYS, 0.0)
+        running, before = host.lift_goal_velocity, dict(host.state)
+        assert running < 0, "the twin starts where home() leaves the robot"
+        for refused in (
+            {**zeros, LIFT_VEL_KEY: 0},
+            {**zeros, LIFT_HEIGHT_KEY: math.nan},
+            {**zeros, "arm_left_no_such_joint.pos": 1.0},
+            {},
+        ):
+            with pytest.raises(ValueError):
+                host.apply(refused)
+        assert (host.lift_goal_velocity, host.state) == (running, before), "it moved something"
+
+        host.apply({"x.vel": 0.1})
+        assert host.state["x.vel"] == pytest.approx(0.1) and host.state["y.vel"] == 0.0
+        assert host.lift_goal_velocity == running, "a command with no lift key wrote the lift's"
+        host.state[LIFT_HEIGHT_KEY] = 599.5
+        host.apply({**zeros, LIFT_HEIGHT_KEY: 10_000.0})
+        assert host.lift_goal_velocity == 0, "a height past the top is the top"
+
+
+@pytest.mark.parametrize(
+    ("goal_mm", "back", "follows", "unread"),
+    [
+        (590.0, 1, 1.0, 0),
+        (10.0, 1, 0.4, 0),
+        (590.0, 4, 0.4, 0),
+        (10.0, 4, 1.0, 0),
+        (590.0, 1, 1.0, 25),
+        (10.0, 4, 0.4, 25),
+    ],
+    ids=[
+        "up",
+        "down-with-a-lag",
+        "up-over-wifi-with-a-lag",
+        "down-over-wifi",
+        "up-last-read-half-a-second-ago",
+        "down-over-wifi-with-a-lag-last-read-half-a-second-ago",
+    ],
+)
+async def test_a_stop_leaves_a_travelling_lift_still_on_a_host_from_upstreams_main(
+    goal_mm: float, back: int, follows: float, unread: int, in_step: InStep
+) -> None:
+    """Every stop carried `lift_axis.vel`, which a host from upstream's main refuses, and the whole
+    stop with it: the lift and the wheels went on until that host's own watchdog, a second after
+    the last command it took. It is stopped as upstream's own client stops it now, held at its last
+    measured height, and there is no zero in that: one command is one step toward the height from
+    where the lift is by then, and it stands until the next. So it is said until two answers running
+    find the lift where it is held, and what is asserted is the lift's register, which is what
+    drives it, before that watchdog has had time to clear it. It rests near where it was as the stop
+    went out, and not back where it was last read, which the stop begins with and the first answer
+    replaces: at full speed half a second is twenty millimetres."""
+    with FakeAlohaMiniMainHost() as host:
+        link, step = await in_step(host, back=back)
+        host.lift_follows = follows
+        await _lift_under_way(link, step, goal_mm)
+        step.turn(unread)
+        was = host.state[LIFT_HEIGHT_KEY]
+        refused, trips = len(host.rejected), host.watchdog_trips
+
+        await link.stop()
+        step.turn(step.there)  # for what it said last to land
+        assert len(host.rejected) == refused, f"the stop was refused: {host.rejected[-1]}"
+        assert host.lift_goal_velocity == 0, "the lift's register still drives it"
+        assert (link.stop_error, link.stop_unconfirmed) == (None, False)
+        moved = abs(host.state[LIFT_HEIGHT_KEY] - was)
+        assert moved < FULL_SPEED_MM_S / 4, f"it went on for {moved:.1f} mm"
+        assert host.watchdog_trips == trips, "the host's watchdog stopped it, and not the stop"
+
+
+async def test_every_command_says_one_lift_key_a_host_from_main_takes(in_step: InStep) -> None:
+    """A `move`, an arm's goal and a gripper's carried the lift's velocity zero too, so on main's
+    host each was refused whole, and the verb said it had moved the robot. Each says the height the
+    lift was last measured at now, as upstream's own client does with no lift key pressed, and a
+    `pose` says where the lift is sent, as it did."""
+    with FakeAlohaMiniMainHost() as host:
+        link, step = await in_step(host)
+        said, refused = len(step.said), len(host.rejected)
+        gripper = {"side": "left", "open": False}
+        for intent in (
+            Intent.move(vx=0.1),
+            Intent.joint({"arm_left_elbow_flex": 20.0}, 0.2),
+            Intent(kind="gripper", params=gripper),
+            Intent(kind="pose", params={"lift_height_mm": 200.0}),
+        ):
+            assert (await link.send_intent(intent)).accepted
+            step.turn(2)
+        assert (await link.send_intent(Intent.stop())).accepted
+        step.turn(2)
+        assert len(host.rejected) == refused, host.rejected[refused:]
+        for payload in step.said[said:]:
+            assert set(VEL_KEYS) <= set(payload), payload
+            assert LIFT_HEIGHT_KEY in payload and LIFT_VEL_KEY not in payload, payload
+        assert host.state["arm_left_elbow_flex.pos"] == pytest.approx(20.0)
+
+
+@pytest.mark.parametrize("answers", ["the-stop", "only-later"])
+async def test_a_connect_to_a_host_from_main_stops_it_in_words_it_takes(
+    answers: str, in_step: InStep, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Homing leaves full-speed descent in the lift's register, and nothing has said yet which host
+    this is, so the first thing Roboglot says is the stop every older host takes. A host from main
+    refuses it, and its watchdog waits for a first command that is taken, so nothing would clear
+    that register: the first answer says which host it is, and it is stopped again as it takes it,
+    before the connect is over, whether that answer comes while the stop still asks for one or
+    only to the connect."""
+    if answers == "only-later":
+        monkeypatch.setattr(zmq_host, "HOLD_READ_S", 0.0)
+    with FakeAlohaMiniMainHost() as host:
+        assert host.lift_goal_velocity < 0, "the twin starts where home() leaves the robot"
+        link, step = await in_step(host)
+        step.turn(step.there)
+        assert step.said[0][LIFT_VEL_KEY] == 0, "the first thing Roboglot says is stop"
+        assert host.lift_goal_velocity == 0, "homing's speed is in the lift's register still"
+        assert host.actions and host.actions[-1][LIFT_HEIGHT_KEY] >= 0.0
+        assert link.stop_error is None, link.stop_error
+
+
+async def test_a_stop_to_a_host_that_turns_out_to_be_mains_is_said_again_in_words_it_takes(
+    in_step: InStep,
+) -> None:
+    """The robot's host was restarted on a newer commit while Roboglot was connected, so a stop went
+    out in the older host's words and was refused whole, and the answer it then asked for, fresh and
+    from the right robot, read as one that had landed. What that answer says of the host decides
+    what the stop says, so it is said again."""
+    with FakeAlohaMiniMainHost() as host:
+        link, step = await in_step(host)
+        await _lift_under_way(link, step)
+        link.guarded = False  # as the host before it was
+        _last_heard_long_ago(link)
+        said = len(step.said)
+        await link.stop()
+        step.turn(step.there)
+        assert LIFT_VEL_KEY in step.said[said], "the test's own premise"
+        assert host.lift_goal_velocity == 0, "the stop it refused was the last word"
+        assert link.stop_error is None, link.stop_error
+
+
+async def test_a_stop_to_a_host_restarted_as_an_older_one_is_said_again_in_its_words(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The other way round: the robot's host went back to an older commit while Roboglot was
+    connected, so a stop went out as a height, which is one step of the lift and no stop, and an
+    older host has no `_safety` to say it was taken. The first answer says which host it is now, and
+    it is stopped as it takes it, by the lift's velocity zero."""
+    monkeypatch.setattr(zmq_host, "LIFT_SETTLE_S", ANSWERED_WITHIN_S)  # for any machine
+    with FakeAlohaMiniHost(watchdog_s=ANSWERED_WITHIN_S) as host:
+        link = await _connected(host, **ANY_MACHINE)
+        try:
+            await _lands(link, host, Intent(kind="pose", params={"lift_height_mm": 400.0}))
+            assert host.lift_goal_velocity != 0, "the lift was asked to move"
+            link.guarded, link._owner = True, zmq_host.UNNAMED_CLIENT  # as the host before it was
+            await link.stop()
+            await until_async(lambda: LIFT_VEL_KEY in host.actions[-1], within_s=READ_WITHIN_S)
+            assert host.lift_goal_velocity == 0, "its lift was left running"
+            assert not link.guarded and link.stop_error is None, link.stop_error
+        finally:
+            await link.close()
+
+
+async def test_a_stop_with_no_recent_height_names_none_and_holds_the_first_it_hears(
+    in_step: InStep,
+) -> None:
+    """A height from before the host's watchdog window is where the lift was then, and holding it
+    there is a move of its own: another client may have had the lift since, the whole of its
+    travel away. So such a stop zeroes the wheels at once and says nothing of the lift, which only
+    the next answer can place, and holds it at the first height it hears."""
+    with FakeAlohaMiniMainHost() as host:
+        link, step = await in_step(host)
+        await _lift_under_way(link, step)
+        assert (await link.send_intent(Intent.move(vx=0.2))).accepted
+        step.turn(2)
+        assert host.state["x.vel"] == pytest.approx(0.2), "the base really was moving"
+        _last_heard_long_ago(link)
+        said = len(step.said)
+        await link.stop()
+        step.turn(step.there)
+        first = step.said[said]
+        assert [first[key] for key in VEL_KEYS] == [0.0] * 3, "the wheels waited on a height"
+        assert not {LIFT_HEIGHT_KEY, LIFT_VEL_KEY} & set(first), first
+        assert host.lift_goal_velocity == 0 and link.stop_error is None, link.stop_error
+
+
+async def test_a_move_after_a_stop_does_not_send_the_lift_back_to_where_it_was_held(
+    in_step: InStep,
+) -> None:
+    """A stop holds the lift where it was. Kept past the stop, that height would go out with every
+    command after it, and a `move` a minute later drive the lift back there from wherever a hand or
+    another client had put it since. Every command says where the lift was last read."""
+    with FakeAlohaMiniMainHost() as host:
+        link, step = await in_step(host)
+        await _lift_under_way(link, step)
+        await link.stop()
+        step.turn(60)
+        host.state[LIFT_HEIGHT_KEY] = 500.0
+        await link.get_state()
+        assert (await link.send_intent(Intent.move(vx=0.1))).accepted
+        step.turn(2)
+        assert host.state["x.vel"] == pytest.approx(0.1), "the move was not taken"
+        assert host.lift_goal_velocity == 0 and step.said[-1][LIFT_HEIGHT_KEY] == 500.0
+
+
+async def test_two_stops_at_once_bring_the_lift_to_rest_between_them(in_step: InStep) -> None:
+    """The heartbeat's stop, the verb's and the executor's overlap on a link that fails, and each
+    says the stop again after every answer it gets. Holding the lift at a height of its own, one
+    would send it off from where another held it, so they hold it at the one height."""
+    with FakeAlohaMiniMainHost() as host:
+        link, step = await in_step(host, back=4)
+        await _lift_under_way(link, step)
+        await asyncio.gather(link.stop(), link.heartbeat(), link.stop())
+        step.turn(step.there)
+        assert host.lift_goal_velocity == 0 and link.stop_error is None, link.stop_error
+
+
+async def test_of_two_stops_at_once_the_one_that_ends_last_says_how_it_went(
+    in_step: InStep,
+) -> None:
+    """Both say how they went in the same two fields. One that begins just before the host's window
+    is up gives it a second to answer. One that begins just after gives it a fifth of one, and gives
+    up. The host answers then, and the first hears it out and finds the lift still, and what the
+    other had said stood: a stop that had landed was not known to have reached the robot."""
+    with FakeAlohaMiniMainHost() as host:
+        link, step = await in_step(host)
+        step.mute = True
+        step.turn(40)
+        first = asyncio.ensure_future(link.stop())
+        # the host turns while the first one waits for it, so this looks again at every chance
+        await until_async(lambda: link._stale_ms() > link.stale_limit_ms, READ_WITHIN_S, every_s=0)
+        await link.stop()
+        assert link.stop_unconfirmed and not first.done(), "the test's own premise"
+        step.mute = False
+        await first
+        assert (link.stop_error, link.stop_unconfirmed) == (None, False)
+
+
+async def test_a_stop_a_host_from_main_never_took_does_not_read_as_one_that_landed(
+    in_step: InStep,
+) -> None:
+    """An ssh tunnel that forwards the observation port alone is a host that answers and hears
+    nothing, and no stop could tell it from one that had stopped: the wire says nothing of what is
+    sent. Main's host says whose commands it takes, and that nobody's are being taken after a stop
+    is that the stop did not land, however still the lift reads."""
+    with FakeAlohaMiniMainHost() as host:
+        link, step = await in_step(host)
+        step.turn(60)  # Roboglot's own second is over, and nobody has the robot
+        step.deaf = True
+        await link.stop()
+        assert link.stop_unconfirmed and link.stop_error is not None
+        assert "has not taken this stop" in link.stop_error, link.stop_error
+
+
+@pytest.mark.parametrize("silent", ["before-the-stop", "as-it-went-out"])
+async def test_a_stop_main_does_not_answer_is_said_once_so_its_watchdog_is_not_put_off(
+    silent: str, in_step: InStep
+) -> None:
+    """Every command main's host takes puts its watchdog off by another second, and with no answer
+    nothing Roboglot says can bring the lift to rest: each of the stops a failed link brings, the
+    heartbeat's, the verb's, the executor's and the close's, would keep a travelling lift going for
+    a second more. One goes out, zeroes the wheels and takes the place of whatever waits in the
+    socket. After it nothing is said until an answer comes or the host's watchdog has had its time,
+    and it stops the lift a second after that one, whether the host had gone silent before it or
+    only as it went out. A host known to be silent is asked for no longer than an older one is."""
+    with FakeAlohaMiniMainHost() as host:
+        link, step = await in_step(host)
+        await _lift_under_way(link, step)
+        step.mute = True  # what is sent still gets there, as past a reply too large to read
+        if silent == "before-the-stop":
+            _last_heard_long_ago(link)
+        said, trips, began = len(step.said), host.watchdog_trips, step.monotonic()
+        waits: list[float] = []
+        while step.monotonic() - began < 1.5 * host.watchdog_s:
+            asked = step.monotonic()
+            await link.stop()
+            waits.append(step.monotonic() - asked)
+            assert link.stop_unconfirmed and link.stop_error is not None
+            assert "not known to have reached it" in link.stop_error, link.stop_error
+        assert len(waits) > 2 and len(step.said) == said + 1, step.said[said:]
+        assert (LIFT_HEIGHT_KEY in step.said[-1]) is (silent == "as-it-went-out"), step.said[-1]
+        assert host.watchdog_trips == trips + 1 and host.lift_goal_velocity == 0
+        if silent == "before-the-stop":
+            assert max(waits) <= zmq_host.HOLD_READ_S + 0.05, "it waited on a silent host"
+
+
+async def test_a_stop_to_a_silent_host_is_said_again_once_something_else_has_been(
+    in_step: InStep,
+) -> None:
+    """A verb that has not heard its cancel yet can send one more twist behind the stop, and the
+    executor stops it again for that. With the host silent that stop is the only thing that takes
+    the twist back before the watchdog does, so it is only a stop nothing has been said since that
+    is not said again."""
+    with FakeAlohaMiniMainHost() as host:
+        link, step = await in_step(host)
+        step.mute = True
+        _last_heard_long_ago(link)
+        await link.stop()
+        assert (await link.send_intent(Intent.move(vx=0.2))).accepted
+        step.turn(2)
+        assert host.state["x.vel"] == pytest.approx(0.2), "the test's own premise"
+        await link.stop()
+        assert host.state["x.vel"] == 0.0, "the wheels were left to the host's watchdog"
+        assert host.watchdog_trips == 0
+
+
+async def test_a_stop_to_a_silent_host_is_said_again_once_its_watchdog_has_had_its_time(
+    in_step: InStep,
+) -> None:
+    """A stop is not said again for as long as that could put the host's watchdog off, and no
+    longer. A host whose answers are lost still hears, and two Roboglots are one client to it, so a
+    minute later the other one may be driving the robot. Whoever pressed stop here then had a brake
+    that sent nothing: the last thing said was the stop a minute ago, and nothing had been heard
+    since."""
+    with FakeAlohaMiniMainHost() as host:
+        link, step = await in_step(host)
+        step.mute = True
+        _last_heard_long_ago(link)
+        await link.stop()
+        step.turn(60 * int(host.loop_hz))
+        host.turn(json.dumps({"x.vel": 0.2}))  # the other one's
+        assert host.state["x.vel"] == pytest.approx(0.2), "the test's own premise"
+        await link.stop()
+        assert host.state["x.vel"] == 0.0, "the brake sent nothing"
+        assert link.stop_unconfirmed, "and whether it landed nobody can say"
+
+
+@pytest.mark.parametrize("fails", ["the-send", "the-wait"])
+async def test_a_stop_over_a_link_that_fails_raises_nothing_and_says_so_to_a_host_from_main(
+    fails: str, in_step: InStep
+) -> None:
+    """Whatever the socket raises, a stop ends as a stop: an exception out of it would end the verb,
+    the run's teardown or the close it belongs to, and nobody would hear that the robot may still be
+    moving. One that could not be sent says that it did not go. One that went, and met a dead link
+    while it waited for the lift, says what it met and that it is not known to have landed."""
+
+    def gone(*args: object) -> Any:
+        raise RuntimeError("Resource temporarily unavailable")
+
+    with FakeAlohaMiniMainHost() as host:
+        link, step = await in_step(host)
+        await _lift_under_way(link, step)
+        step.request = gone  # type: ignore[method-assign]
+        if fails == "the-send":
+            step.send = gone  # type: ignore[method-assign]
+        await link.stop()
+        why = str(link.stop_error)
+        assert "Resource temporarily unavailable" in why, why
+        assert link.stop_unconfirmed is (fails == "the-wait"), why
+        assert ("could not be sent" in why) is (fails == "the-send"), why
+        assert ("not known to have reached it" in why) is (fails == "the-wait"), why
+
+
+@pytest.mark.parametrize(
+    ("held_from", "held_at"),
+    [(1, None), (2, None), (1, -2.0)],
+    ids=["at-the-stop", "on-its-way-back", "under-its-zero"],
+)
+async def test_a_stop_leaves_nothing_driving_a_lift_that_cannot_go_where_it_is_held(
+    held_from: int, held_at: float | None, in_step: InStep
+) -> None:
+    """A lift that has met something reads the same however often it is sent to a height it cannot
+    reach, and a stop that kept to that height would drive it against what it had met for as long
+    as it went on saying so, and then say that the lift was moving. It is held where two answers
+    running read it. One whose servo is off and that rests under the zero homing found, which is
+    the lowest height the host takes, is still all the same. `held_from` is which of the stop's
+    requests the lift no longer moves from."""
+    with FakeAlohaMiniMainHost() as host:
+        link, step = await in_step(host, back=4)  # far enough for it to pass where it is held
+        await _lift_under_way(link, step)
+        asked: list[bytes] = []
+        request = step.request
+
+        def asking(token: bytes, timeout_ms: int) -> list[bytes] | None:
+            asked.append(token)
+            if len(asked) == held_from:
+                host.lift_held = True
+                if held_at is not None:
+                    host.state[LIFT_HEIGHT_KEY] = held_at
+            return request(token, timeout_ms)
+
+        step.request = asking  # type: ignore[method-assign]
+        await link.stop()
+        step.turn(step.there)
+        assert host.lift_held and link.stop_error is None, link.stop_error
+        assert host.lift_goal_velocity == 0 or held_at is not None, "it is driven against that"
+
+
+async def test_a_stop_says_so_where_the_lift_is_not_still_after_it(in_step: InStep) -> None:
+    """Main's host answers, and takes the stop, and the lift goes on: a servo that does not follow,
+    or a link so slow that the height it is held at is always an old one. The stop has gone out and
+    cannot say the lift stopped, so it says that (`stop_unconfirmed`), and the `stop` verb answers
+    that the body may still be moving, where a host that only answered read as one that had
+    stopped."""
+
+    class Runaway(FakeAlohaMiniMainHost):
+        def _step(self, target_mm: float) -> int:
+            return int(V_MAX)
+
+    with Runaway() as host:
+        link, _step = await in_step(host)
+        adapter = AlohaMiniAdapter(link)
+        await adapter.stop()
+        assert adapter.stop_unconfirmed and adapter.stop_error is not None
+        assert "lift" in adapter.stop_error and "still" in adapter.stop_error, adapter.stop_error
+        assert "no observation" not in adapter.stop_error, "the host answered"
+        answer = await CORE["stop"].execute(VerbContext(transport=adapter), NoParams())
+        assert not answer.ok and "may still be moving" in answer.summary, answer.summary
+
+
+@pytest.mark.parametrize(("goal_mm", "back"), [(590.0, 4), (590.0, 8), (10.0, 8)])
+async def test_a_stop_is_not_said_to_have_landed_while_the_lift_is_driven_past_where_it_is_held(
+    goal_mm: float, back: int, in_step: InStep
+) -> None:
+    """A servo that takes seventy milliseconds to follow its register swings past where the lift is
+    held, and on a link that answers in two hundred one answer can find it there as it passes, and
+    the next find it there on its way back. They read as a lift at rest, and the stop said nothing
+    over a register that drove the lift until the host's watchdog. An answer says how fast the servo
+    turns as well, so it has to find the lift there and hardly turning, and two running have to.
+    Where they do not, the stop says that the lift may still be moving."""
+    with FakeAlohaMiniMainHost() as host:
+        link, step = await in_step(host, back=back)
+        host.lift_follows = 0.25
+        await _lift_under_way(link, step, goal_mm)
+        await link.stop()
+        step.turn(step.there)  # for what it said last to land
+        assert link.stop_unconfirmed or host.lift_goal_velocity == 0, "it is said to have stopped"
+
+
+async def test_where_another_client_has_control_nothing_is_said_to_have_been_done(
+    in_step: InStep,
+) -> None:
+    """Main's host takes commands from one client at a time and drops another's without a word, so
+    with upstream's own client driving, every verb here said it had moved the robot and every stop
+    that it had stopped it. The host says who has control, and Roboglot reads it now: a verb is
+    refused before it starts and an intent before it is sent, a stop goes out all the same, since
+    that client may have just left, and says it was not taken, the close's after the close, and the
+    state says whose the robot is."""
+    with FakeAlohaMiniMainHost() as host:
+        link, step = await in_step(host)
+        step.turn(60)  # Roboglot's own second is over
+        host.other_client = {"x.vel": 0.1}
+        step.turn(2)
+        adapter = AlohaMiniAdapter(link)
+        state = await adapter.get_state()
+        assert state.extras["another_client_in_control"] is True
+        shut = alohamini_conditions()["host_fresh"](state)
+        assert shut is not None and "another client has control" in shut, shut
+        said = len(step.said)
+        ack = await adapter.send_intent(Intent.move(vx=0.1))
+        assert not ack.accepted and "another client has control" in str(ack.reason), ack
+        assert len(step.said) == said, "it was sent to a host that drops it"
+
+        await adapter.stop()
+        assert adapter.stop_error is not None and not adapter.stop_unconfirmed
+        assert "another client has control" in adapter.stop_error, adapter.stop_error
+        assert len(step.said) > said and host.state["x.vel"] == pytest.approx(0.1)
+        ack = await adapter.send_intent(Intent.stop())
+        assert not ack.accepted and "another client has control" in str(ack.reason), ack
+        await adapter.close()
+        note = adapter.close_note
+        assert note is not None and note.startswith(CLOSE_STOP_NOTE), note
+        assert "another client has control" in note, note
+
+        await link.connect()
+        host.other_client = None
+        step.turn(60)  # and that client's
+        state = await adapter.get_state()
+        assert state.extras["another_client_in_control"] is False
+        assert (await adapter.send_intent(Intent.move(vx=0.2))).accepted
+        step.turn(2)
+        assert host.state["x.vel"] == pytest.approx(0.2)
+        await adapter.stop()
+        step.turn(step.there)
+        assert adapter.stop_error is None and host.state["x.vel"] == 0.0, adapter.stop_error
+
+
+async def test_an_older_host_is_not_said_to_be_anybodys() -> None:
+    """Only main's host says who has control. An older one takes whatever comes, and its state says
+    nothing of it, where a `false` would say that nobody else is driving the robot."""
+    with FakeAlohaMiniHost() as host:
+        link = await _connected(host)
+        try:
+            state = await link.get_state()
+        finally:
+            await link.close()
+    assert not link.guarded and "another_client_in_control" not in state.extras
+
+
+async def test_arm_goals_from_before_another_client_had_the_robot_are_not_sent_again(
+    in_step: InStep,
+) -> None:
+    """Every payload carries the arm goals Roboglot has sent, so after a person had driven the arms
+    with upstream's own client, the first command Roboglot sent, a `move` of the base, swung them
+    back to where Roboglot had last sent them. The host says when another client has the robot, so
+    the goals are forgotten then: main's host keeps the ones that client left."""
+    key = "arm_left_elbow_flex.pos"
+    with FakeAlohaMiniMainHost() as host:
+        link, step = await in_step(host)
+        assert (await link.send_intent(Intent.joint({"arm_left_elbow_flex": 40.0}, 0.2))).accepted
+        step.turn(60)
+        host.other_client = {key: -20.0}
+        step.turn(2)
+        await link.get_state()
+        host.other_client = None
+        step.turn(60)
+        await link.get_state()
+        assert (await link.send_intent(Intent.move(vx=0.1))).accepted
+        step.turn(2)
+        assert host.state["x.vel"] == pytest.approx(0.1), "the base's own command was taken"
+        assert key not in step.said[-1] and host.state[key] == pytest.approx(-20.0)
+
+
+async def test_a_host_from_main_that_has_lost_its_arms_still_takes_the_stop(
+    in_step: InStep,
+) -> None:
+    """An arm goal goes out with every payload, and main's host refuses a whole command for one key
+    it does not know: restarted with `--no_follower` while Roboglot was connected, it refused every
+    stop after that for the goals of arms it no longer had. Only a joint its newest answer shows is
+    named to it."""
+    with FakeAlohaMiniMainHost() as host:
+        link, step = await in_step(host)
+        assert (await link.send_intent(Intent.joint({"arm_left_elbow_flex": 40.0}, 0.2))).accepted
+        step.turn(60)
+        for key in [k for k in host.state if k.startswith("arm_")]:
+            del host.state[key]
+        host.arm_goals.clear()
+        await link.get_state()
+        refused = len(host.rejected)
+        await link.stop()
+        step.turn(step.there)
+        assert len(host.rejected) == refused, host.rejected[-1]
+        assert link.stop_error is None, link.stop_error
+
+
+async def test_a_stop_holds_an_arm_on_its_way_on_a_host_from_main_too(in_step: InStep) -> None:
+    """The arms' hold is built from the second answer after the stop began, whichever host it is:
+    a joint on its way is held where it reads, once for each goal, and a gripper never, while the
+    lift beside them is brought to rest."""
+    elbow, grip = "arm_left_elbow_flex.pos", "arm_right_gripper.pos"
+    with FakeAlohaMiniMainHost() as host:
+        link, step = await in_step(host)
+        host.slow = {elbow, grip}
+        assert (await link.send_intent(Intent.joint({"arm_left_elbow_flex": 80.0}, 2.0))).accepted
+        closing = {"side": "right", "open": False}
+        assert (await link.send_intent(Intent(kind="gripper", params=closing))).accepted
+        host.state[elbow], host.state[grip] = 12.0, 40.0
+        await _lift_under_way(link, step)
+        await link.stop()
+        step.turn(step.there)
+        assert link.stop_left_going == () and link.stop_error is None, link.stop_error
+        assert host.arm_goals[elbow] == pytest.approx(12.0)
+        assert host.arm_goals[grip] == pytest.approx(GRIPPER_CLOSED), "the jaws were sent what read"
+        assert host.lift_goal_velocity == 0
+
+
+async def test_a_ctrl_c_in_a_lift_stops_it_on_a_host_from_main_over_real_sockets(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Every path that stops goes through the one transport: a verb's own stop at the end of a
+    `move`, the `stop` verb, and the one the executor sends after a Ctrl-C, or a heartbeat that
+    failed, has ended a `lift`, which said a stop was sent over a lift that went on for a second.
+    Over loopback sockets, with the host in a thread of its own as it is on the robot."""
+    monkeypatch.setattr(zmq_host, "LIFT_SETTLE_S", ANSWERED_WITHIN_S)  # for any machine
+    monkeypatch.setattr(zmq_host, "HOLD_READ_S", ANSWERED_WITHIN_S)
+    # a watchdog that no machine is slow enough to let stop the lift in the stop's place
+    with FakeAlohaMiniMainHost(watchdog_s=ANSWERED_WITHIN_S) as host:
+        adapter = AlohaMiniAdapter(AlohaMiniZmq(address=host.address, **ANY_MACHINE))
+        host.start()
+        await until_async(lambda: host.turns > 0, within_s=READ_WITHIN_S)
+        try:
+            manifest = await adapter.connect()
+            ex = executor_for(adapter, manifest, contract=None, confirm=allow_all)
+            moved = await ex.run_verb("move", {"vx": 0.1, "duration_s": 0.2})
+            assert moved.ok, moved.summary
+            assert any(a.get("x.vel") == pytest.approx(0.1) for a in host.actions), "it never moved"
+            assert host.state["x.vel"] == 0.0, "the walk's own stop was refused"
+            lifting = asyncio.ensure_future(ex.run_verb("lift", {"height_mm": LIFT_MAX_MM}))
+            await until_async(
+                lambda: host.actions[-1].get(LIFT_HEIGHT_KEY) == LIFT_MAX_MM, within_s=READ_WITHIN_S
+            )
+            assert host.lift_goal_velocity == V_MAX, "the lift is on its way"
+            ex.abort.set()  # what a Ctrl-C and a failed heartbeat both do
+            with pytest.raises(Aborted, match=r"and a stop was sent$"):
+                await lifting
+            assert host.watchdog_trips == 0 and host.lift_goal_velocity == 0
+            braked = await ex.run_verb("stop", {})
+            assert braked.ok, braked.summary
+        finally:
+            await adapter.close()
+        assert adapter.close_note is None, adapter.close_note

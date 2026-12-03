@@ -6,27 +6,26 @@ materials says so. It is Roboglot's second bimanual body and its first with a li
 
 Upstream: [liyiteng/lerobot_alohamini](https://github.com/liyiteng/lerobot_alohamini),
 Apache-2.0, pinned at
-[`ab4462b`](https://github.com/liyiteng/lerobot_alohamini/tree/ab4462b713aeb24d0473f1ec6c8812290ab19510)
-(`main`, 2026-07-24; read 2026-09-05). There are no tags and no releases, so a commit hash is
-the only pin there is. The hardware repository
+[`d78dd5c`](https://github.com/liyiteng/lerobot_alohamini/tree/d78dd5c0ee563566266d118538f77ba5bbe5c7c9)
+(`main`, 2026-11-19; read 2026-12-03). The hardware repository
 [liyiteng/AlohaMini](https://github.com/liyiteng/AlohaMini) (`17c6a98d`) holds the CAD and the
 BOM and no software Roboglot uses. Every name Roboglot spells lives in
 [`adapters/alohamini/src/roboglot_alohamini/upstream_api.py`](../../../adapters/alohamini/src/roboglot_alohamini/upstream_api.py).
 
-> [!WARNING]
-> **Run the robot's host at the pin.** Upstream's `main` has moved past it in a way Roboglot does
-> not follow. Since
-> [`9e5eb5a`](https://github.com/liyiteng/lerobot_alohamini/commit/9e5eb5a887ccdbe44817c2f70eddb9d8c8a47607)
-> (2026-09-11) its host refuses a command that carries any key outside `action_features`, and
-> `lift_axis.vel` is not one. So a host from `main` drops whole every payload Roboglot sends
-> without a lift height, the stop below among them, and only the host's own watchdog stops the
-> base and the lift, a second after the last command it took. Roboglot read `main` again on
-> 2026-11-08, at `ec65318`, and stays at `ab4462b` until it follows. Check that commit out on
-> the robot before you start either host:
+> [!NOTE]
+> **Which host to run on the robot.** The one at the pin, upstream's `main` as Roboglot read it:
 >
 > ```bash
-> git -C lerobot_alohamini checkout ab4462b713aeb24d0473f1ec6c8812290ab19510
+> git -C lerobot_alohamini checkout d78dd5c0ee563566266d118538f77ba5bbe5c7c9
 > ```
+>
+> Roboglot speaks to two kinds of host, and tells them apart by itself. Since
+> [`9e5eb5a`](https://github.com/liyiteng/lerobot_alohamini/commit/9e5eb5a887ccdbe44817c2f70eddb9d8c8a47607)
+> (2026-09-11) the host checks a command whole, takes one client's at a time, and stops the lift
+> only by a height, and [the stop below](#the-stop-which-is-the-whole-difficulty) is another one
+> there. A robot still on an older commit, back to `ab4462b` of 2026-07-24, is spoken to as it
+> always was. Upstream's newest release, v0.6.0, is older still: its host sends its observations
+> unasked, which Roboglot cannot read, so a connect to it fails.
 
 **Nothing here has ever run on a robot.**
 
@@ -63,7 +62,9 @@ disagrees with the host's. Reading the wire makes both impossible to get wrong.
 **Nothing authenticates this wire.** Upstream's host binds its two ZeroMQ ports and accepts
 whatever arrives: there is no handshake, no token and no `--token` here, because Roboglot is a
 client of someone else's protocol rather than the author of one. Anything that can reach the
-port can drive the robot. Bind it to loopback and reach it through an ssh tunnel.
+port can drive the robot. Bind it to loopback and reach it through an ssh tunnel. A host from
+2026-09-11 on takes commands from one client at a time, by a name each client gives itself, which
+keeps two drivers apart and keeps nobody out.
 
 ## What this robot cannot do
 
@@ -118,57 +119,123 @@ there vouches only as JSON `true`: `false`, `0`, `null` or any string is shown a
 
 ## The stop, which is the whole difficulty
 
+The lift is a servo that latches: what stands in its `Goal_Velocity` register drives it until
+something else is written there. A payload with neither of the lift's two keys writes nothing
+(`LiftAxis.apply_action` has no `else`), so the lift keeps travelling, while the command itself puts
+off the watchdog that would have stopped it. What clears that register is not the same on every
+host, so a stop is another message on each, and which host it is the host says itself: every one
+since 2026-09-11 sends `_safety` in its state, and none from before does.
+
+`home()` runs during `connect()` and leaves full-speed descent in that register, because the write
+that would zero it afterwards is commented out, so **the first thing Roboglot says to this robot is a
+stop**. Nothing has said yet which host it is, so that one is the older host's, which a newer one
+refuses, harmlessly, with an error in its own log. The first answer says which it is, and a newer one
+is stopped again as it takes it before the connect is over.
+
+### On a host from 2026-09-11 on
+
+```python
+{"x.vel": 0.0, "y.vel": 0.0, "theta.vel": 0.0, "lift_axis.height_mm": 312.4}
+```
+
+1. **A command is checked whole.** One key that is not in `action_features`, or one value that is no
+   finite number, and none of it is taken. `lift_axis.vel` is such a key, so the zero that stops the
+   lift of an older host loses the whole stop here, the wheels' zeros with it. An arm goal goes only
+   with a joint the host's newest answer shows, for the same reason.
+2. **The lift has no zero but a height.** One command is one step toward its height, from where the
+   lift is read in that cycle, and the step stands until the next command. It is zero only within
+   1 mm. So Roboglot stops the lift as upstream's own client does when its key is let go: held at its
+   last measured height. And since one step would leave it running back the way it came, the stop is
+   said again after each answer, until two answers running find the lift where it is held and its
+   servo hardly turning. The height is the first the host answers with after the stop began, kept
+   while the lift travels, and where it reads once it is at rest. A lift that stands still takes two
+   answers.
+3. **One client has control at a time**, and another's command is dropped without a word. Roboglot
+   gives no name, as no client did before, so one Roboglot can stop what another started. While a
+   client that gives one has control, upstream's own for instance, every verb that moves the robot is
+   refused before it starts, `another_client_in_control` in the state is true, and a stop goes out all
+   the same and says it was not taken. The goals Roboglot had sent the arms are forgotten then: that
+   client's stand, and the next `move` would have swung the arms back.
+
+What such a stop says depends on what there is to go by:
+
+| | What goes out | What the stop says of itself |
+|---|---|---|
+| the lift was read within the last 1000 ms | the wheels at zero and the lift held there, at once, then as above | nothing, once two answers find the lift still |
+| no height was ever read, or the last one is older | the wheels at zero and nothing of the lift, at once: where the lift was then may be the whole of its travel away. Then the first height the host answers with, as above | as above |
+| no answer comes | that one message, and no other stop for the next two seconds, whoever asks for one, unless something else has been said since: every command the host takes puts its own watchdog off by another second, and with no answer that watchdog is what stops the lift | `this stop is not known to have reached it` |
+| answers come, and the lift is not still within a second | the stop again, after each | `the host has not shown the lift still within 1 s of this stop, so the lift may still be moving` |
+| answers come, and say nobody has control | the stop again, after each | `the host answers, and has not taken this stop`, as with the command port not forwarded |
+| another client has control | the stop, until an answer says so | `another client has control of this robot`, and when its host will hear Roboglot again |
+
+How fast a lift at full speed comes to rest turns on how fast the host answers. In the model the tests
+run against, upstream's law and a servo that lags it by up to an eighth of a second, every stop is over
+within a second, with the lift within 4 mm of where it was, while an answer takes up to 120 ms. Over a
+slower link more and more of them end in the fourth row, most of them from 200 ms on, and there the
+lift can go on until the host's watchdog stops it: by 17 mm at most in that model, and nobody has
+measured one.
+
+The host's own watchdog waits for a first command it takes, and fires once, a second after the last.
+It **sends every arm joint to where it reads**, the grippers among them, before it stops the base and
+the lift. Roboglot sends a command only while a verb runs, so a second after `gripper` has closed a
+hand on something, that hand's goal is where it stands and no longer closed. Whether it lets go then
+is the first thing to find out with a real one, before it holds anything that matters.
+
+### On an older host
+
 ```python
 {"x.vel": 0.0, "y.vel": 0.0, "theta.vel": 0.0, "lift_axis.vel": 0}
 ```
 
-Every element is load-bearing, and three separate upstream behaviours conspire here:
+Every element is load-bearing, and two more upstream behaviours conspire with the latch:
 
 1. **All three velocity keys are mandatory in every payload.** `send_action` indexes
    `base_goal_vel["x.vel"]` with no `.get()` and no default, and it does so *before* the lift
    is touched and before any bus write. Omit one and the whole action is discarded, arms
-   included, and `last_cmd_time` is never refreshed.
-2. **The lift latches.** `LiftAxis.apply_action` is two independent `if key in action` blocks
-   with no `else` and no unconditional write. A payload carrying neither lift key writes
-   nothing, so the servo keeps its last `Goal_Velocity` and keeps travelling, while the command
-   itself refreshes the watchdog that would have stopped it.
-3. **The two lift keys are not symmetric.** The height branch runs first and the velocity
-   branch second, so a payload carrying *both* ends with velocity winning and the lift frozen.
+   included, and `last_cmd_time` is never refreshed. A newer host reads one left out as zero.
+2. **The two lift keys are not symmetric.** The height branch runs first and the velocity
+   branch second, so a payload carrying *both* ends with velocity winning and the lift frozen. On a
+   newer host the height wins.
 
 Hence Roboglot's rule, enforced in one function: **every payload carries all three velocity keys
-and exactly one lift key** — the height while deliberately driving the lift, the velocity zero
+and exactly one lift key**, the height while deliberately driving the lift and the velocity zero
 the rest of the time. Two tests pin it, and a third proves the fake host really does discard a
 payload that breaks rule 1.
 
-Two more, for completeness. `home()` runs during `connect()` and leaves full-speed descent in
-the lift's register, because the write that would zero it afterwards is commented out, so **the
-first thing Roboglot says to this robot is a stop**. And `stop_base` writes with `num_retry=0` on
+`stop_base` writes with `num_retry=0` on
 a bus it shares with the lift. Roboglot sends its stop three times, one after the other, but the
 host's command socket keeps only the newest message, so as a rule the host takes one of them and
 makes one write of it. If that serial packet is lost, what stops the base and the lift is the host's
-own watchdog, a second after the last command it took, if its loop still runs.
+own watchdog, a second after the last command it took, if its loop still runs. That watchdog leaves
+the arms alone.
 
-A stop stops the base and the lift at once, and then holds an arm on its way somewhere where it
-stands, which the watchdog does not do. A reading here takes a request and a reply, so that comes
+### On either
+
+A stop goes to the base and the lift first, and then holds an arm on its way somewhere where it
+stands. A reading here takes a request and a reply, so that comes
 second, one request at a time, and the second answer after the stop began is the one used. The rules
-are the XLeRobot's: that reading within 200 ms, or the joint goes on to its goal and `stop` names it, once
+are the XLeRobot's: that reading within 200 ms, or within the second a newer host's lift is given, or the
+joint goes on to its goal and `stop` names it, once
 for each goal, or an arm under load would walk down a stop at a time, and never a gripper, which
 would open on what it holds. From beside a verb it ends `lift`
 before its next send, `home_arms` before the next arm's, and `move_joints` and `gripper` at once,
 and what they answer says which of these it was. `gripper` has to say which way: `open` has no
-default. None of this has met a real arm.
+default. None of this has met a real arm, and no lift has been stopped by either message.
 
 **What a stop and the heartbeat can know.** The command socket takes a send whether anything reads
 it or not, and ZeroMQ says nothing of a peer that has gone, so a stop cannot know it landed. This
 wire answers only what is asked, so what Roboglot can know is how old the newest answer is, the
-heartbeat's or the one a stop waited for to hold an arm. Where that is older than the host's
+heartbeat's or the one a stop waited for to hold an arm, and from a newer host what that answer says
+of the lift and of who has control. Where the answer is older than the host's
 1000 ms watchdog window, the stop asks the host once more after it is sent, since a host nothing
 asked for a while, as while a close waits out a pause, is not a silent one; one that does not
 answer that either says `so this stop is not known to have reached it`, which `stop` and every
 verb that ends on a stop answer as such (`stop went out but is not known to have reached the
 body`), and the heartbeat fails at the same window. What the host does then is said only as far as it is known:
 `Its own watchdog stops the base and the lift once it has read no command for 1000 ms, if its loop
-still runs; the arms keep their last goal.` A host stuck in a cycle runs no watchdog. The close
+still runs; the arms keep their last goal.` of an older one, and of a newer one `Its own watchdog
+stops the base and the lift, and holds the arms where they read, once it has taken no command for
+1000 ms, if its loop still runs.` A host stuck in a cycle runs no watchdog. The close
 sends a stop of its own, and one that did not land, or is not known to have, is said by the run
 after the close, beginning `at the close,` (`close_note`).
 
@@ -179,6 +246,8 @@ heartbeat says so rather than that the host has stopped answering: `The host's o
 refused: it sent one larger than the 32,152,576 bytes Roboglot reads, and nothing more is read from
 its observation port. Make its cameras fewer or smaller on the robot, then connect again.` A reply
 is parsed in the thread that received it, never on the loop that runs the verbs and the heartbeat.
+An `alohamini2edu` has six cameras of its own, at 320 by 240: Roboglot takes the first five, and says
+so in one warning.
 
 ## Units
 
@@ -186,21 +255,25 @@ is parsed in the thread that received it, never on the loop that runs the verbs 
   converts both ways.
 - **Arm positions are normalised, not degrees**: `use_degrees` defaults to `False`, so a body
   joint is −100..100 and a gripper is 0..100. A host built with `use_degrees=True` would make
-  every number mean something else, and nothing on the wire reports which it is.
+  every number mean something else. A host from 2026-09-11 on says which it is, for each motor, and
+  Roboglot does not read it yet.
 - **The lift is absolute millimetres**, 5 to 600. The floor is 5, not 0, because upstream
   refuses downward motion below it rather than clamping.
 
 ## Which robot it is
 
-Three SKUs. `alohamini1` has six joints per arm; `alohamini2` and `alohamini2pro` have seven,
-inserting `wrist_yaw`. Roboglot derives which from the observed key set, never from config,
+Four SKUs. `alohamini1` has six joints per arm; `alohamini2`, `alohamini2pro` and `alohamini2edu`
+have seven, inserting `wrist_yaw`. Roboglot derives which from the observed key set, never from config,
 because the host's config says `alohamini2`, its own `--robot_model` flag says `alohamini1` and
 wins, upstream's own client says `alohamini1`, and nothing cross-checks them. A `--no_follower` host runs the base and the lift alone. Roboglot detects that from the
 first observation's key set and drops `move_joints`, `gripper` and `home_arms`, leaving
 eight verbs rather than eleven: `report_state`, `stop`, `move`, `lift`, `observe`, `go_to`,
 `search_scan` and `approach_and`. The lift survives because it is not an arm.
 
-## VERIFIED (read from upstream source on 2026-09-05, at `ab4462b`)
+## VERIFIED (read from upstream source on 2026-12-03, at `d78dd5c`)
+
+Read there, and at every commit to the same files back to `ab4462b`, the one Roboglot read first, on
+2026-09-05. Where an older host does something else that Roboglot still reckons with, the row says so.
 
 | Thing | Value | Used for |
 |---|---|---|
@@ -208,56 +281,67 @@ eight verbs rather than eleven: `report_state`, `stop`, `move`, `lift`, `observe
 | Observation port | `5556` | the host binds ROUTER, Roboglot connects DEALER |
 | Command conflation | `zmq.CONFLATE = 1` | newest command wins; Roboglot merges into one payload |
 | Request window | `3` | SNDHWM and RCVHWM on the ROUTER |
-| Request/reply | `recv_multipart / send_multipart` | a token out, `[token, state, name, jpeg, ...]` back |
+| Request/reply | `recv_multipart / send_multipart` | a token out, `[token, state, name, jpeg, ...]` back, the request read before the motors |
+| Which host it is | `"_safety"` | in the state since 2026-09-11 and not before: which stop to send |
+| Who has control | `"control_owner": command_owner.owner` | nobody, a client by its name, or `legacy` for one that gives none |
+| One client at a time | `if self.owner is not None and self.owner != client:` | another's command is dropped without a word |
+| A client with no name | `metadata.get("client_id", "legacy")` | Roboglot, and so one Roboglot can stop what another started |
+| Checked whole | `if key not in robot.action_features or not math.isfinite(numeric_value):` | one bad key loses the command; an older host takes what it knows |
 | Reply shape | `build_observation_multipart` | state as JSON, then two frames per camera |
 | Encoding | `"_image_encoding": "jpeg"` | Roboglot refuses any other value |
 | Camera list | `"_images"` | what the host actually sent; upstream's client discards it |
 | Frame quality | `cv2.IMWRITE_JPEG_QUALITY, 70` | Roboglot never sees a raw sensor frame |
-| Watchdog | `1000` ms | then `robot.stop_motion()` |
-| Watchdog action | `robot.stop_motion()` | the base and the lift, and never the arms |
+| Watchdog | `1000` ms | from the last command taken, then `robot.stop_motion()` |
+| Watchdog waits | `has_received_command` | for a first command; an older host's fires a second after it starts |
+| Watchdog action | `robot.stop_motion()` | the base and the lift |
+| Watchdog and the arms | `hold_action` | every arm joint is sent to where it reads, before that; an older host leaves the arms alone |
 | Host lifetime | `6000` s | then it disconnects and exits |
-| Host loop | `30` Hz | single threaded |
+| Host loop | `50` Hz | one thread, with the JPEGs on others; 30 Hz on an older host |
 | Client poll | `200` ms | must exceed one host cycle |
 | Connect timeout | `5` s | there is no hello: a handshake is the first observation |
 | State keys | `AlohaMini._state_ft` | both arms, three velocities, the lift height |
-| Not a state key | `#"lift_axis.vel"` | commented out, so Roboglot injects it |
+| Not a state key | `# "lift_axis.vel"` | commented out, so the host refuses it; an older one takes it, and there it is the stop |
 | Arm key prefixes | `startswith("arm_left_")` | and `arm_right_`, both with a `.pos` suffix |
-| Mandatory keys | `base_goal_vel["x.vel"]` | no `.get()`: omit one and the action is discarded |
+| Base keys | `action.get(key, 0.0)) for key in ("x.vel", "y.vel", "theta.vel")` | zero where left out; an older host discards the action |
 | Base always written | `self.left_bus.sync_write("Goal_Velocity", base_wheel_goal_vel)` | every accepted action commands the wheels |
 | Joint sets | `ARM_PROFILE_JOINTS` | six per arm on the 5dof profile, seven on the others |
 | SKU table | `ROBOT_SPECS` | lead screw, wheel radius and motors per model |
 | Key format | `f"{prefix}_{joint}.pos"` | with prefixes `arm_left` and `arm_right` |
 | Default disagreement | `robot_model: str = "alohamini2"` | the host config's; the host's `--robot_model` flag defaults to alohamini1 and wins, and the client's is alohamini1 |
-| The lift's two ifs | `LiftAxis.apply_action` | no else, no unconditional write |
+| The lift's two keys | `LiftAxis.apply_action` | the height, else the velocity, and with neither no write; on an older host the velocity wins |
+| The step is from where it is | `current_height_mm=self._feedback_lift_height_mm` | the height read in that cycle |
+| The lift's own speed | `self._bus.read("Present_Velocity", self.cfg.name, normalize=False)` | beside the height in every answer: a stop tells a lift at rest from one that is passing by it |
+| How upstream stops it | `re-latch to feedback` | its own client sends the height it last read |
 | Homing leaves it running | `#self._bus.write("Goal_Velocity", name, 0)` | commented out |
-| Lift stop | `LiftAxis.stop` | writes `Goal_Velocity` 0 |
-| The zero reaches the bus | `self._bus.write("Goal_Velocity", self.cfg.name, v * self.cfg.dir_sign)` | outside the try that wraps the height read |
-| Cast before the try | `v = int(action[key_v])` | so a bad type raises and the stop does nothing |
+| Lift stop | `LiftAxis.stop` | writes `Goal_Velocity` 0, for the watchdog and no command |
+| The zero reaches the bus | `self._bus.write("Goal_Velocity", self.cfg.name, v * self.cfg.dir_sign)` | outside the try that wraps the height read, on an older host |
+| Cast before the try | `v = int(action[key_v])` | so a bad type raises and the stop does nothing, on an older host |
 | Lift limits | `soft_min_mm 0.0, soft_max_mm 600, descent_floor_mm 5.0` | the floor is a refusal |
-| Lift gains | `kp_vel 300, v_max 1300, on_target_mm 1.0` | one step per command received |
-| Lift mode is only set by homing | `#self.lift.configure()` | so an uncalibrated robot's lift means nothing |
-| Stop is not retried | `num_retry=0` | Roboglot sends its stop three times, of which the host as a rule writes one |
+| Lift gains | `kp_vel 300, v_max 1300, on_target_mm 1.0` | one step per command received, and zero within 1 mm |
+| Lift mode is only set by homing | `# self.lift.configure()` | so an uncalibrated robot's lift means nothing |
+| Stop is not retried | `num_retry=0` | Roboglot says its stop more than once: three times to an older host, which as a rule writes one |
 | Stop skips the arms | `AlohaMini.stop_motion` | base plus lift, nothing else |
 | Disconnect goes limp | `AlohaMini.disconnect` | Roboglot never sends it |
-| Torque is never enabled | `#self.left_bus.enable_torque()` | and the right arm's, both commented out |
-| Over-current kills the host | `sys.exit(1)` | after 20 consecutive reads over the limit |
-| Current limits | `gripper 500 mA, joint 1800 mA, global 2000 mA` | raw counts scale by 6.5 |
+| Torque is never enabled | `# self.left_bus.enable_torque()` | and the right arm's, both commented out |
+| Over-current kills the host | `sys.exit(1)` | after 0.65 s at twice a motor's rated current, or 0.08 s near its stall; on an older host after 20 reads running over 2000 mA |
+| Current limits | `_MOTOR_CURRENT_RATINGS_MA` | rated and stall for each servo; a gripper goes no further at 500 mA; raw counts scale by 6.5 |
 | Turn rate unit | `theta_cmd  : Rotational velocity (deg/s)` | Roboglot converts from rad/s |
 | Sign convention | `velocity_vector = np.array([-x, -y, theta_rad])` | negated on both paths, so they agree with each other |
 | Joint units | `use_degrees: bool = False` | normalised −100..100, not degrees |
 | Speed tiers | `[{"xy": 0.15, "theta": 45}, {"xy": 0.2, "theta": 60}, {"xy": 0.25, "theta": 75}]` | the ceiling |
-| Cameras | `alohamini_cameras_config` | five declared, two uncommented |
+| Cameras | `alohamini_cameras_config` | five declared, two uncommented; an `alohamini2edu` has six of its own |
 
 One more, kept out of the table because a pipe character cannot live in one: the arms have
 no per-step clamp at all unless the owner sets one, because the config declares
-`max_relative_target: int | None = None`. It never applies to the base or the lift either,
-so Roboglot validates every goal against the manifest before it is sent. A joint goal outside
+`max_relative_target: float | dict[str, float] | None = None`. It never applies to the base or the
+lift either, so Roboglot validates every goal against the manifest before it is sent. Since
+2026-09-08 the servos themselves are told how fast an arm may go. A joint goal outside
 its normalised range, an infinity or a NaN is refused by `move_joints`, and again by the
 transport and the mock, in the same words: `shoulder_lift=250.0 is outside -100.0..100.0`. The
 transport holds a gripper goal to 0..100 the same way, and takes one only for the gripper of a
 side the intent names: `a gripper intent takes goals for arm_left_gripper only, not for
 arm_left_shoulder_lift`. The transport and the mock hold a lift height to the 5 to 600 mm `lift`
-takes: a NaN height reads to the host's lift law as full speed.
+takes: a height that is no number loses the whole command, on either kind of host.
 
 ## UNVERIFIED, and what Roboglot does about it
 
@@ -265,10 +349,10 @@ takes: a NaN height reads to the host's lift law as full speed.
 |---|---|---|
 | `BASE_SIGN_CONVENTION` | that a positive `x.vel` drives forward | no source read settles it; the bring-up step is to drive +x briefly and watch |
 | `CAMERA_COLOUR_ORDER` | the bytes hold RGB in stored order | the chain swaps twice and most likely lands back on RGB, so Roboglot does not swap again. One photograph of a red object retires this |
-| `LIFT_TRAVEL_SPEED` | nothing states mm/s | the verb is gated and generously timed rather than pretending to know |
-| `USE_DEGREES_IS_INVISIBLE_TO_A_CLIENT` | the host was built with normalised units | nothing on the wire reports the flag; the manifest declares normalised and says so |
+| `LIFT_TRAVEL_SPEED` | nothing states mm/s | the verb is gated and generously timed rather than pretending to know, and a stop waits for the lift to read still |
+| `USE_DEGREES_IS_NOT_CHECKED` | the host was built with normalised units | a host from 2026-09-11 on says which, and Roboglot does not read it; the manifest declares normalised and says so |
 | `ARM_TORQUE_NEEDS_THE_ROBOGLOT_HOST` | the wrapper's own field means torque is on | Roboglot asserts it from a field it puts there itself, and the arm verbs are unavailable without it |
-| `OBSERVATION_STALENESS` | nothing is timestamped | Roboglot stamps on arrival and only surfaces a reading whose sequence advanced |
+| `OBSERVATION_STALENESS` | an answer is as old as it is when it comes | Roboglot reads no stamp, not a newer host's either: it stamps on arrival and only surfaces a reading whose sequence advanced |
 | `THREAD_SAFETY` | the sockets' thread safety is undocumented | every send and receive is serialised under one lock |
 | `BATTERY` | nothing reports a battery | `battery_percent` is None and no battery sensor is declared |
 | `ODOMETRY` | there is no pose | `go_to` closes on the camera alone |
@@ -279,6 +363,8 @@ If you have built an AlohaMini, the useful thing is a first run. Work through
 [adapters/alohamini/hardware-checklist.md](hardware-checklist.md) in order. It starts on
 upstream's **stock** host rather than Roboglot's, because with the arms limp the base and the
 lift can be exercised with no arm risk at all, and only then switches to the wrapper that
-turns torque on. What most needs a real robot: whether `+x` is physically forward, the
+turns torque on. What most needs a real robot: how the lift comes to rest when a stop holds it at a
+height, and how far it goes first, whether a closed hand lets go a second after the last command,
+whether `+x` is physically forward, the
 camera colour order, how fast the lift actually travels, and whether the wrapper really does
 leave the arms holding.

@@ -13,8 +13,8 @@ seven, inserting `wrist_yaw` between `wrist_flex` and `wrist_roll`
 The lift is the reason this adapter exists in the shape it does. It is a velocity servo that
 latches: an action carrying neither lift key writes nothing, so the servo keeps travelling
 while the command itself refreshes the watchdog that would have stopped it. Every payload
-Roboglot sends therefore carries a lift key, and `payload()` in the backend is the only place
-that is allowed to build one.
+Roboglot sends therefore carries a lift key, all but one to a newer host with no recent height to
+hold the lift at, and `_payload()` in the backend is the only place that is allowed to build one.
 """
 
 from __future__ import annotations
@@ -100,10 +100,21 @@ def goal_refused(joint: str, goal: float) -> str | None:
 def height_refused(height_mm: float) -> str | None:
     """Why `height_mm` is no lift height, or None: one outside the travel `lift` takes,
     `LIFT_MIN_MM` to `LIFT_MAX_MM`, which a NaN is too. The transport and the mock refuse a `pose`
-    in these words, since a NaN height reads to the host's lift law as full speed."""
+    in these words, since a height that is no number loses the whole command on either host."""
     if LIFT_MIN_MM <= height_mm <= LIFT_MAX_MM:
         return None
     return f"a lift height of {height_mm} mm is outside {LIFT_MIN_MM:g}..{LIFT_MAX_MM:g}"
+
+
+def another_client(window_ms: float) -> str:
+    """Why nothing reaches the robot while its host says another client has control
+    (`upstream_api.CONTROL_OWNER`). The gate, the transport's refusal of an intent and its stop say
+    it in the same words, so a verb that meets it twice says it once."""
+    return (
+        "another client has control of this robot, and its host takes commands from one client at "
+        "a time: nothing Roboglot sends is taken, a stop included, until that client has sent "
+        f"nothing for {window_ms:.0f} ms"
+    )
 
 
 def model_from_keys(keys: Iterable[object] | None) -> str:
@@ -173,17 +184,21 @@ class LiftParams(BaseModel):
 def _host_fresh(state: RobotState) -> str | None:
     """The host publishes only when asked and stamps nothing, so Roboglot stamps on arrival.
 
-    It also exits by itself after 6000 seconds, and kills its own process after twenty
-    consecutive over-current reads. Both look identical from here: the observation stops
+    It also exits by itself after 6000 seconds, and kills its own process on an over-current that
+    lasts. Both look identical from here: the observation stops
     advancing. Saying so beats a verb that claims a move nobody made. A host whose observations
     are refused is said to be that, in the transport's words (`zmq_host.AlohaMiniZmq._refused`):
-    it is running, and restarting it would help nothing."""
+    it is running, and restarting it would help nothing.
+
+    One that answers, and says another client has control, hears nothing Roboglot sends: the same
+    claim of a move nobody made, so it is refused here too, before anybody is asked to confirm
+    it."""
     stale_ms = state.extras.get("stale_ms")
     if stale_ms is None:
         return None
     limit = float(state.extras.get("stale_limit_ms") or 1000.0)
     if float(stale_ms) <= limit:
-        return None
+        return another_client(limit) if state.extras.get("another_client_in_control") else None
     late = f"no fresh observation from the robot for {float(stale_ms):.0f} ms (limit {limit:.0f})"
     if refused := state.extras.get("observations_refused"):
         return f"{late}. {refused}"

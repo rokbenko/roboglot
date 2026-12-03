@@ -25,8 +25,8 @@ stops, so that too is code we ship. On the other
 five bodies upstream has no deadman that covers the whole body. A rosbridge base declares
 `native: none`, and a LeRobot arm has a torque limit on its gripper alone and holds its last goal.
 An XLeRobot's host watchdog zeroes its wheels and leaves the arms holding, and an
-AlohaMini's covers the base and the lift and never the arms, so both are partial by
-construction. A ToddlerBot has no watchdog, timeout or e-stop anywhere upstream at all, and
+AlohaMini's stops the base and the lift and at most sends the arms to where they read, so both are
+partial by construction. A ToddlerBot has no watchdog, timeout or e-stop anywhere upstream at all, and
 cannot get up if it falls, so its only deadman is the one Roboglot's own daemon runs. On all
 five, Roboglot's own heartbeat and `stop` are most or all of what stops them. That makes the client-side
 layer (verb allowlists, confirm gates, budgets, the heartbeat, the kill switch)
