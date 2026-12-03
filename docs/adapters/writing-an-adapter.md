@@ -306,11 +306,13 @@ behind the public `transport` attribute every shipped adapter has among them, so
 with `[dry-run] <verb> tried to send <what>, and a dry run sends nothing to the body`. Plain data
 is a number, a string, a boolean, bytes, None, an enum member, and a tuple, a list, a set, a
 dict or a dataclass whose contents are all plain, a list, a set, a dict or a dataclass that is
-not frozen handed over as a copy. A verb that reaches its body any other way, an SDK handle, a
-socket, or the adapter held from before the call, sends on a dry run as well, and nothing in
-Roboglot can hold it back. Nor can it hold back a verb that digs into the private fields of the
-transport it is handed, which no wrapper can close: the dry run is a promise about what a verb
-asks its transport for, not a sandbox.
+not frozen handed over as a copy. The class of an enum member or a dataclass counts with it: one
+that holds anything but functions and plain data, a `ClassVar` or an `enum.nonmember` that is your
+backend or a method bound to it, has its values refused too. A verb that reaches its body any
+other way, an SDK handle, a socket, or the adapter held from before the call, sends on a dry run
+as well, and nothing in Roboglot can hold it back. Nor can it hold back a verb that digs into the
+private fields of the transport it is handed, which no wrapper can close: the dry run is a promise
+about what a verb asks its transport for, not a sandbox.
 
 The reads are `DRY_RUN_READS` in `roboglot/safety.py`: `get_state`, `get_frame`, `get_frames`,
 `introspect`, `now` and `sleep`, each of them a read of the body's state, its cameras, a bridge's
@@ -637,9 +639,12 @@ Then, for one Roboglot publishes:
    `doctor.py`'s `EXTRAS` if it has an SDK worth probing.
 8. `docs/adapters/<name>/README.md` (every ref name, the pin, "never"), a row in the README
    status table, in `docs/adapters/status.md` and in `docs/README.md`, a CHANGELOG entry, a
-   `docs/concepts/architecture.md` mention. For a backend that reaches hardware, a
-   `<name>-lookout` task that moves nothing and a `docs/adapters/<name>/hardware-checklist.md`:
-   the first thing an owner will point at the robot, and the order to do it in.
+   `docs/concepts/architecture.md` mention. The tables of extras and packages, and of what
+   connecting the robot takes, are written from the catalogue: add the robot's name to `ROBOTS` in
+   `scripts/docs_blocks.py` and run `scripts/adapters_docs.py` and `scripts/connect_docs.py`. For a
+   backend that reaches hardware, a `<name>-lookout` task that moves nothing and a
+   `docs/adapters/<name>/hardware-checklist.md`: the first thing an owner will point at the robot,
+   and the order to do it in.
 9. The gate: `uv lock --check && uv run ruff check . && uv run ruff format --check . && uv run mypy && uv run pytest && uv run roboglot validate tasks/*.glot`.
 
 ### Publishing one yourself

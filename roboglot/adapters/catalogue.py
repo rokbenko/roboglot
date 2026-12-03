@@ -53,6 +53,35 @@ GRANDFATHERED = "grandfathered 0.33.0"
 """The owner of a bound backend that was here before the rule: a statement that nobody has
 named a date, not a date."""
 
+TIER_MEANING: dict[TierName, str] = {
+    "described": "A body Roboglot lists and reasons about and drives no part of: one file of its "
+    "maker's published figures, with a source for each. "
+    "[Described bodies](docs/adapters/status.md#described-bodies) lists them. One backend is "
+    "described too, `rosarm:ws`: bound code with no owner yet, so it refuses to start until "
+    "somebody names a date for its first hardware run "
+    "([ADR-0078](docs/adr/0078-an-industrial-arm-is-moved-one-confirmed-goal-at-a-time.md))",
+    "rehearsed": "Runs a whole task with no robot, on its mock: every verb runs offline against a "
+    "scripted double, in the test suite and from the command line. A mock shows the contract and "
+    "the gates working and nothing about the body",
+    "bound": "Code that reaches a real robot and has never met one. A new one enters only with a "
+    "named owner and a date for its first hardware run "
+    "([ADR-0076](docs/adr/0076-every-backend-has-a-tier-and-bound-code-names-its-owner.md)), or as "
+    "described and refused until both are named. `roboglot list-adapters` names them, or says "
+    f"`{GRANDFATHERED}` where the code was here before that rule and nobody has promised a run. "
+    "There are two kinds, and "
+    "[the README's table of robots](README.md#which-robots-work) says which each one is. "
+    "**Daemon**: the wire protocol runs end to end against the real on-robot daemon over loopback "
+    "in CI, so everything except the robot is exercised. **Names**: every upstream name was read "
+    "from upstream source at a pinned commit and exercised against fakes, and it has never "
+    "connected to anything real",
+    "verified": "The real robot has moved under Roboglot at least once, on a day and a build that "
+    "are written down, with what went wrong beside what worked. `roboglot list-adapters` names who "
+    "ran it and the first day it did. One backend carries this mark, `lerobot:real`, and "
+    "[the README's table of robots](README.md#which-robots-work) says **hardware** beside it",
+}
+"""What each tier means, in the words of the README and `docs/adapters/status.md`, which
+`scripts/adapters_docs.py` writes there. Its links are paths from the repository's root."""
+
 
 @dataclass(frozen=True)
 class Tier:
@@ -224,6 +253,9 @@ class BenchRuns:
     environment the arm is driven from took 0.7.0, and 0.7.0 from then on."""
     examples: tuple[str, ...] = ()
     """The examples under `docs/examples/lerobot/` whose committed log is of a run that day."""
+    pilots: tuple[str, ...] = ()
+    """The LLMs that piloted the arm in those runs, as `--llm` names them. Empty for a day the
+    scripted pilot alone drove it."""
 
 
 @dataclass(frozen=True)
@@ -241,17 +273,17 @@ class BenchDay:
 ARM_BENCH: tuple[BenchDay, ...] = (
     BenchDay(
         "2026-09-15",
-        (BenchRuns("0.9.0", "0.6.1"),),
+        (BenchRuns("0.9.0", "0.6.1", pilots=("openai:gpt-6-astra",)),),
         account="`lerobot-lookout` and twelve goals typed on the line",
     ),
     BenchDay(
         "2026-09-23",
-        (BenchRuns("0.12.0", "0.6.1"),),
+        (BenchRuns("0.12.0", "0.6.1", pilots=("openai:gpt-6-sol", "openai:gpt-6-astra")),),
         account="26 runs, 23 of them of ten task files written for the day",
     ),
     BenchDay(
         "2026-11-04",
-        (BenchRuns("0.31.1", "0.6.1"),),
+        (BenchRuns("0.31.1", "0.6.1", pilots=("openai:gpt-6-sol",)),),
         account="E114, whose log is of its rerun on 2026-11-06",
     ),
     BenchDay(
@@ -272,14 +304,15 @@ ARM_BENCH: tuple[BenchDay, ...] = (
                     "E170",
                     "E187",
                 ),
+                pilots=("openai:gpt-6-astra",),
             ),
         ),
     ),
     BenchDay(
         "2026-11-10",
         (
-            BenchRuns("0.33.0", "0.6.1", ("E117",)),
-            BenchRuns("0.34.0", "0.7.0", ("E166", "E182", "E186")),
+            BenchRuns("0.33.0", "0.6.1", ("E117",), pilots=("openai:gpt-6-astra",)),
+            BenchRuns("0.34.0", "0.7.0", ("E166", "E182", "E186"), pilots=("openai:gpt-6-astra",)),
         ),
     ),
     BenchDay("2026-11-11", (BenchRuns("0.34.0", "0.7.0", ("E171", "E172", "E173", "E175")),)),
@@ -539,7 +572,8 @@ _CONNECT: dict[str, dict[str, Connect]] = {
             "installs nothing on the duck.",
             first="Forward the socket with `ssh -L 9870:/run/robotd.sock microduck@DUCK` and use "
             "`tcp://127.0.0.1:9870`, always on Windows, which refuses a unix socket. The ssh "
-            "account must be in the group `robot`.",
+            "account must be in the group `robot`. For mediad's picture, "
+            "`ssh -L 8080:127.0.0.1:8080 microduck@DUCK` and `http://127.0.0.1:8080/frame`.",
             docs="docs/adapters/microduck/README.md",
         ),
     },
@@ -550,12 +584,14 @@ _CONNECT: dict[str, dict[str, Connect]] = {
             default=None,
             example="COM5",
             camera="Any number of cameras, as `opencv://N?name=front`, each with a name of its "
-            "own.",
+            "own. `lerobot-find-cameras opencv` saves a picture from each index, so you can tell "
+            "which is which. No other body reads a second camera.",
             on_robot="Nothing: the SO-101 is on USB, and LeRobot runs inside Roboglot.",
             first="Python 3.12 and `roboglot[lerobot]`. LeRobot's calibration, `lerobot-calibrate "
             "--robot.type=so101_follower --robot.port=COM5 --robot.id=arm-01`, with the id the "
             "robot's registered name. Then `roboglot robot add arm-01 lerobot:real --address COM5` "
-            "and `roboglot robot rest-pose arm-01`.",
+            "and `roboglot robot rest-pose arm-01`: with no rest pose recorded a run is refused, "
+            "because the arm would fall where it ended.",
             docs="docs/adapters/lerobot/README.md",
             caution="Connecting takes torque off every motor for a moment, as any connect does, "
             "a check included: hold an arm that is holding itself up before you connect it.",
@@ -594,10 +630,12 @@ _CONNECT: dict[str, dict[str, Connect]] = {
             "or `mecanum`",
             default="tcp://127.0.0.1:5555",
             example="tcp://192.168.1.42:5555",
-            camera="From the host's observations. A camera URL is not read.",
+            camera="From the host's observations. A camera URL is not read. If red and blue come "
+            "out the wrong way round, put `?swap_colour=0` on the address.",
             on_robot="Upstream's XLerobotHost, uncommented from its package, on the machine wired "
             "to both buses. It exits after an hour.",
-            first="Start the host, restart it each hour, and reach it through an ssh tunnel.",
+            first="Start the host, restart it each hour, and reach it through an ssh tunnel. An "
+            "address that names no variant means the base with three omniwheels, `omni3`.",
             docs="docs/adapters/xlerobot/README.md",
         ),
     },
@@ -636,7 +674,8 @@ _CONNECT: dict[str, dict[str, Connect]] = {
             "`unix:///PATH` with Roboglot on the robot itself",
             default=None,
             example="tcp://127.0.0.1:9870",
-            camera="Any HTTP URL that answers each request with one still image, a JPEG or a PNG.",
+            camera="Any HTTP URL that answers each request with one still image, a JPEG or a PNG. "
+            "The shim serves no picture.",
             on_robot="The maker's shim.",
             first="Forward the shim with `ssh -L 9870:SOCKET HUEBOT` and use "
             "`tcp://127.0.0.1:9870`.",

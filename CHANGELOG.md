@@ -145,6 +145,10 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   `--token-file` or `ROBOGLOT_TODDLERBOT_TOKEN`, or `--allow-no-token` to serve anyone who can
   reach it on purpose, which its log then says. On loopback it starts with no token, as before.
   What changes for you: a daemon you start on `0.0.0.0` with no token needs one of the two.
+- **The page's Setup screen says more about connecting four robots.** The tunnel for a Microduck's
+  picture, how to tell an SO-101's cameras apart and why an arm with no rest pose is refused a run,
+  what to do on an XLeRobot when red and blue are swapped, and that a Huebot's shim serves no
+  picture. The README's table of addresses is written from the same text now.
 - **`roboglot policy check --bench` says what a declared latency is for on the arm.** Its advice
   says `so the arm asks for each chunk in time`, where it said the simulator holds each chunk back
   as long.
@@ -341,6 +345,19 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   must be.`, and a `feasible` or `uncertain` answer from `robot_assess_task` carries the same
   words in a `warning` field for the client. A body whose state cannot be read then is warned of
   all the same. A team server says it for each such member, and every other body reads as before.
+- **`roboglot[anthropic]` and `roboglot[gemini]` need the new major of their vendor's library, and
+  a key and an address typed for Claude count.** The minimum versions are `anthropic` 2.0 and
+  `google-genai` 3.0, for `roboglot[all]` too. `--api-key` and `--base-url` with `--llm anthropic`
+  were taken and dropped, and so was `--base-url` with `--llm gemini`: a run went where the
+  environment pointed, and Claude's with the environment's key. Both now decide. With
+  `ANTHROPIC_API_KEY` and `ANTHROPIC_AUTH_TOKEN` both set, a run used to send both, and is now
+  refused in a line that names them: unset one, or give the key with `--api-key`. So is a
+  `--base-url` beside `ANTHROPIC_CUSTOM_HEADERS`, whose lines are for another address, unless it is
+  Anthropic's own. A call to Gemini that gets no answer ends after ten minutes, as a call to every
+  other vendor does, and is asked again like one, where it used to wait until somebody stopped the
+  run. A Gemini key is asked of the Gemini API even where `GOOGLE_GENAI_USE_VERTEXAI` is set. What
+  the LLM is sent has not changed by a byte. This was tested through both libraries against
+  stand-ins on this machine, and no vendor has answered it yet.
 - **Four vendors' defaults moved to a newer LLM, and Jev's pin moved with them.** A bare
   `--llm openai` is `gpt-6.1-sol` (it was `gpt-6-sol`, which OpenAI no longer lists among its
   flagships), `--llm gemini` is `gemini-4-hydrogen` (it was `gemini-3.8-flash`, which Google now
@@ -1289,6 +1306,27 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   person was asked `Go ahead anyway?` without the pilot's doubt, and `Are you watching the robot
   right now?` without the warning that nothing on it detects a fall, while the record said they
   had read both. The doubt or the warning is printed above the question.
+- **A press after a run you stopped no longer cuts its verdict short.** Once a run has closed, a
+  Ctrl-C changes nothing to the end of the process. That held only for a run nobody had stopped with
+  Ctrl-C: after one somebody had, the next press ended the process in the middle of what it was
+  saying, so the panel with the outcome, the cost and the run folder could be missing, and the exit
+  code was 130 whatever the run had come to. It holds for every run now, a team's included, while
+  the verdict prints and while the end waits for the terminal to take it. `roboglot robot release`
+  and `roboglot doctor` hold to the same after a press that stopped them before they moved the arm.
+  A press still ends a process that is there 5 seconds after its close.
+- **A fold that stopped is no longer said to have gone on because you pressed fast.** Each press of
+  Ctrl-C after the one that stopped an arm's fold cut short the wait for that fold to end, so four
+  quick ones, or the key held down, ended the whole of it. A fold that took a moment to end was then
+  reported as `the fold was told to stop, twice, and did not end`, with the advice to keep clear and
+  cut the arm's power, when it had stopped. No press shortens the wait now: a fold is told twice and
+  has 2 seconds each time, and one still going after that is said to be, as before. A fold that
+  missed the first telling is still told again as soon as you press twice more.
+- **A dry run looks at the class of a value as well as at what is in it.** `--dry-run` hands a verb
+  plain data off its transport and refuses everything else, and a dataclass or an enum of nothing
+  but numbers and names passed as plain even where its class held the robot's own backend, as a
+  `ClassVar` or an `enum.nonmember`. A third party's verb flagged `read_only` could reach the robot
+  through it and move it. Such a value is refused now, with the dry run's usual words. No adapter
+  Roboglot ships has one, and each of their dry runs reads what it did.
 - **The line under the run panel names `q` only where `q` is read.** It said `Ctrl-C or q stops the
   robot` whatever stdin was, and a team run made the same promise for every robot, while keys are
   read only at a terminal. With stdin a pipe or a file it says `Ctrl-C stops the robot. Ctrl-C
@@ -1951,6 +1989,13 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   run's summary and frames, and what a robot or a server answered a check with, as plain text
   rather than Markdown, where a strike-through or a hidden formula could hide part of them. Text
   with no such character reads as it did.
+- **A redirect no longer takes Claude's or Gemini's requests to another host.** Both vendors'
+  libraries follow one by themselves, and a 307 or a 308 sent the whole request on to wherever it
+  pointed, the task, the robot's state and the camera's frames. Gemini's key went with it, to any
+  host, and so did Claude's in the library's last major, since an HTTP client takes only an
+  `Authorization` header off a request that leaves for another host, and neither key was one. Roboglot
+  now builds both on a client that follows none, as it builds OpenAI's and every vendor's on that
+  library: the turn fails and the error says where the redirect pointed.
 - **SECURITY.md says whom a run started with `--front jsonl` trusts.** The page `roboglot ui`
   starts its runs and drive sessions with the hidden `--front jsonl`, and the child takes each
   answer on its stdin as a person's at the page, a `dangerous` verb's confirm among them.
