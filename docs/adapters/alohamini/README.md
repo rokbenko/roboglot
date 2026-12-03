@@ -143,7 +143,10 @@ payload that breaks rule 1.
 Two more, for completeness. `home()` runs during `connect()` and leaves full-speed descent in
 the lift's register, because the write that would zero it afterwards is commented out, so **the
 first thing Roboglot says to this robot is a stop**. And `stop_base` writes with `num_retry=0` on
-a bus it shares with the lift, so Roboglot sends its stop more than once.
+a bus it shares with the lift. Roboglot sends its stop three times, one after the other, but the
+host's command socket keeps only the newest message, so as a rule the host takes one of them and
+makes one write of it. If that serial packet is lost, what stops the base and the lift is the host's
+own watchdog, a second after the last command it took, if its loop still runs.
 
 A stop stops the base and the lift at once, and then holds an arm on its way somewhere where it
 stands, which the watchdog does not do. A reading here takes a request and a reply, so that comes
@@ -168,6 +171,14 @@ body`), and the heartbeat fails at the same window. What the host does then is s
 still runs; the arms keep their last goal.` A host stuck in a cycle runs no watchdog. The close
 sends a stop of its own, and one that did not land, or is not known to have, is said by the run
 after the close, beginning `at the close,` (`close_note`).
+
+Roboglot reads a reply of at most 32,152,576 bytes: every camera position upstream's config
+declares, five, each a 1080p frame at its raw size, which a JPEG at the host's quality stays under.
+A reply past it is refused before it is parsed, nothing more is asked of the host after it, and the
+heartbeat says so rather than that the host has stopped answering: `The host's observations are
+refused: it sent one larger than the 32,152,576 bytes Roboglot reads, and nothing more is read from
+its observation port. Make its cameras fewer or smaller on the robot, then connect again.` A reply
+is parsed in the thread that received it, never on the loop that runs the verbs and the heartbeat.
 
 ## Units
 
@@ -225,7 +236,7 @@ eight verbs rather than eleven: `report_state`, `stop`, `move`, `lift`, `observe
 | Lift limits | `soft_min_mm 0.0, soft_max_mm 600, descent_floor_mm 5.0` | the floor is a refusal |
 | Lift gains | `kp_vel 300, v_max 1300, on_target_mm 1.0` | one step per command received |
 | Lift mode is only set by homing | `#self.lift.configure()` | so an uncalibrated robot's lift means nothing |
-| Stop is not retried | `num_retry=0` | Roboglot repeats its stop |
+| Stop is not retried | `num_retry=0` | Roboglot sends its stop three times, of which the host as a rule writes one |
 | Stop skips the arms | `AlohaMini.stop_motion` | base plus lift, nothing else |
 | Disconnect goes limp | `AlohaMini.disconnect` | Roboglot never sends it |
 | Torque is never enabled | `#self.left_bus.enable_torque()` | and the right arm's, both commented out |

@@ -17,6 +17,7 @@ import json
 import math
 import time
 from functools import partial
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -26,7 +27,7 @@ from roboglot.transport.base import CLOSE_STOP_NOTE, HeartbeatError, Intent, Tra
 from roboglot.verbs.core import stop as stop_verb
 from roboglot.verbs.registry import NoParams, VerbContext
 from roboglot_xlerobot import XLerobotAdapter, zmq_host
-from roboglot_xlerobot.verbs import GRIPPER_CLOSED, GRIPPER_OPEN
+from roboglot_xlerobot.verbs import GRIPPER_CLOSED, GRIPPER_OPEN, xlerobot_conditions
 from roboglot_xlerobot.zmq_host import (
     CMD_PORT,
     OBS_PORT,
@@ -484,6 +485,201 @@ async def test_a_stale_reading_is_a_heartbeat_failure_not_a_reading() -> None:
         await link.close()
 
 
+class _Padded(FakeXLerobotHost):
+    """The twin, its observations padded with one more string key, `pad`, to `size` bytes as the
+    wire carries them once `size` is set: an observation as large as a host's with big cameras,
+    with none of the cost of a camera."""
+
+    size: int | None = None
+    made = 0
+    """How many observations it has begun."""
+
+    def observation(self) -> dict[str, Any]:
+        self.made += 1
+        obs = super().observation()
+        if (size := self.size) is not None:  # read once: a test changes it as the twin runs
+            obs["pad"] = ""
+            obs["pad"] = "x" * (size - len(json.dumps(obs)))
+        return obs
+
+
+MARK = ("left_arm_wrist_roll", 42.0)
+"""A joint the twin is set to before it sends the observation a test is about, so a test can tell
+that observation from every one before it: no verb here moves that joint."""
+
+READ_WITHIN_S = 30.0
+"""How long a test gives an observation, or its refusal, to come over loopback: long enough for
+any machine, so it is the transport and not the machine's speed that says what came."""
+
+ANY_MACHINE = {"timeout_s": READ_WITHIN_S, "connect_timeout_s": READ_WITHIN_S}
+"""The transport's own waits, for a test whose twin writes tens of megabytes in this same process:
+on a full machine that alone can outlast a call's two seconds, and it says nothing of a host."""
+
+
+def _marked(state: Any) -> bool:
+    joint, value = MARK
+    return bool(state.extras["joints"].get(joint) == pytest.approx(value))
+
+
+async def _sends_one(host: _Padded, link: XLerobotZmq, size: int) -> None:
+    """The twin sends one observation of `size` bytes, marked, and nothing else: its own loop is
+    stopped first, and what its last cycle left is taken."""
+    host.stop()
+    await link.get_state()
+    host.state[f"{MARK[0]}.pos"] = MARK[1]
+    host.size = size
+    host.pump()
+
+
+async def test_an_observation_as_large_as_the_bound_reads_as_any_other() -> None:
+    """The observation socket refuses a message past `OBSERVATION_MAX_BYTES`, every camera's raw
+    frame as base64 writes it: one exactly that large is a host's own and reads as one does, its
+    joints and its camera. An observation the twin sends, padded, never a real camera."""
+    with _Padded() as host:
+        link = await _connected(host, **ANY_MACHINE)
+        try:
+            await _sends_one(host, link, zmq_host.OBSERVATION_MAX_BYTES)
+            deadline = time.monotonic() + READ_WITHIN_S
+            while not _marked(await link.get_state()):
+                assert time.monotonic() < deadline, "an observation at the bound never read"
+                await asyncio.sleep(0.01)
+            assert link.camera_key == "head"
+            frame = await link.get_frame()
+            assert frame is not None and frame.size == (32, 32)
+        finally:
+            await link.close()
+
+
+async def test_an_observation_past_the_bound_is_refused_unread_and_the_host_said_to_be() -> None:
+    """Nothing bounded an observation's size, so libzmq took one of any size whole before Roboglot
+    saw it, and it was parsed on the event loop, camera strings and all: a host sending full-size
+    cameras, or anything bound to the port, held the memory and the loop for as long as that took.
+    The socket refuses one past the bound now, unread, and the heartbeat and a stop say the host's
+    observations are refused, not that it has gone silent. The window is nothing here, so every
+    heartbeat says why it fails; what the test waits for is the refusal, however long it takes."""
+    with _Padded() as host:
+        link = await _connected(host, stale_limit_ms=0.0, **ANY_MACHINE)
+        try:
+            await _sends_one(host, link, zmq_host.OBSERVATION_MAX_BYTES + 1)
+            deadline = time.monotonic() + READ_WITHIN_S
+            said = ""
+            while "refused" not in said:
+                assert time.monotonic() < deadline, f"the refusal was never said: {said}"
+                try:
+                    await link.heartbeat()
+                except HeartbeatError as e:
+                    said = str(e)
+                assert not _marked(await link.get_state()), "it was taken and parsed"
+            assert said.startswith("xlerobot: no observation for "), said
+            assert f"larger than the {zmq_host.OBSERVATION_MAX_BYTES:,} bytes" in said, said
+            assert "stopped answering" not in said, said
+            await link.stop()
+            assert link.stop_error is not None and "refused" in link.stop_error, link.stop_error
+            assert "not known to have reached it" in link.stop_error, link.stop_error
+            state = await link.get_state()
+            state.extras["stale_ms"] = A_MINUTE_MS  # past the precondition's own window as well
+            shut = xlerobot_conditions()["link_fresh"](state)
+            assert shut is not None and "refused" in shut and "restarting" not in shut, shut
+        finally:
+            await link.close()
+
+
+async def test_a_connect_to_a_host_that_is_refused_says_so_and_can_be_made_again() -> None:
+    """A connect waits for an observation, and with every one of the host's refused it waited out
+    its time and asked whether the host was running, which it was. It says what was refused and
+    what to do about it, as soon as it knows. What it says to do works: the same transport
+    connects again once the host's cameras are smaller, where a link that kept its refusal past
+    its close refused that host as well."""
+    with _Padded() as host:
+        host.size = zmq_host.OBSERVATION_MAX_BYTES + 1
+        host.start()
+        link = XLerobotZmq(address=host.address, **ANY_MACHINE)
+        try:
+            with pytest.raises(TransportError, match="observations are refused") as raised:
+                await link.connect()
+            assert "Make its cameras fewer or smaller" in str(raised.value)
+            assert "Is the host running" not in str(raised.value)
+            await link.close()
+            assert link._link.refused, "the refusal this is about"
+            host.size, made = None, host.made
+            # the second observation begun from here on is begun after the change, and so is small,
+            # with the one before it dropped, since nobody is connected to take it
+            await _until(lambda: host.made >= made + 2, within_s=READ_WITHIN_S)
+            await link.connect()
+            assert link.camera_key == "head"
+        finally:
+            await link.close()
+
+
+async def test_a_host_that_exits_is_said_to_be_silent_and_never_refused() -> None:
+    """libzmq closes the observation link when the host exits as it does on a message past the
+    bound, and says both in the same event. It tries a link the host closed again at once, and
+    that tells them apart: a host that has exited has stopped answering, as it was always said to
+    have, and nobody is told to make its cameras smaller. What is waited for is that the link saw
+    the close, and what the heartbeat then says."""
+    with FakeXLerobotHost() as host:
+        link = await _connected(host, stale_limit_ms=0.0, **ANY_MACHINE)
+        try:
+            host.close()
+            deadline = time.monotonic() + READ_WITHIN_S
+            said = ""
+            while link._link._up or "stopped answering" not in said:
+                assert time.monotonic() < deadline, f"said of a host that has exited: {said}"
+                try:
+                    await link.heartbeat()
+                except HeartbeatError as e:
+                    said = str(e)
+            await link.stop()
+            assert link.stop_error is not None and "refused" not in link.stop_error
+        finally:
+            await link.close()
+
+
+class _Monitor:
+    """libzmq's monitor of the observation link, scripted: what it has said already, and what it
+    says next to whoever waits for it, which a look that does not wait misses."""
+
+    def __init__(self, said: list[int], then: list[int]) -> None:
+        self.said, self.then = said, then
+
+    def poll(self, timeout_ms: int) -> bool:
+        if not self.said and timeout_ms > 0 and self.then:
+            self.said.append(self.then.pop(0))
+        return bool(self.said)
+
+
+@pytest.mark.parametrize("tried_again", [True, False], ids=["the-host-exited", "it-was-refused"])
+def test_a_closed_link_is_refused_only_when_libzmq_does_not_go_on_to_try_it(
+    tried_again: bool,
+) -> None:
+    """That a link has closed, and that it is tried again, are two events a moment apart, and a
+    look that fell between them took a host that had just exited for one whose observations are
+    refused, which `connect` raises at once. The second is waited for now, as long as libzmq waits
+    before it tries. A scripted monitor, so the moment is the test's and not the machine's."""
+    import zmq
+
+    link = zmq_host._PyZmqLink()
+    link._up = True
+    link._obs = SimpleNamespace(getsockopt=lambda option: 100)
+    again = [zmq.EVENT_CONNECT_RETRIED] if tried_again else []
+    link._watch = _Monitor([zmq.EVENT_DISCONNECTED], again)
+    link._event = lambda watch: {"event": watch.said.pop(0)}
+    link._watched()
+    assert link.refused is not tried_again
+
+
+def test_a_link_that_is_opened_has_refused_nothing() -> None:
+    """A refusal outlived its link: until the next one's handshake was read, a connect made again
+    was told that the host's observations are refused, of a host that had sent nothing yet."""
+    link = zmq_host._PyZmqLink()
+    link.refused = link._up = True
+    link.open("127.0.0.1", 59999, 59998)  # nobody there: no handshake, and nothing to read
+    try:
+        assert not link.refused and not link._up
+    finally:
+        link.close()
+
+
 async def test_a_close_to_a_host_gone_silent_says_its_stop_where_the_close_is_read() -> None:
     """A run's last stop that came back unconfirmed or failed reached only the record, since
     nothing reads `stop_error` after a close. The close says its own stop in `close_note` now,
@@ -572,6 +768,44 @@ async def test_a_stop_reads_the_newest_observation_before_it_judges_the_host(
     await link.stop()
     assert link.stop_unconfirmed, "it went out, and only whether the host read it is not known"
     assert link.stop_error is not None and "not known to have reached" in link.stop_error
+    await link.close()
+
+
+def _on_a_loop() -> bool:
+    """Whether the calling thread is running an event loop: the loop's thread is, a worker that
+    `asyncio.to_thread` started is not."""
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return False
+    return True
+
+
+async def test_an_observation_is_parsed_in_the_thread_that_received_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The receive ran in a worker thread, and the JSON it handed over was parsed on the event loop,
+    camera strings included, so every task on the loop, the heartbeat's among them, waited for the
+    largest message a host sends to be read. It is parsed in the worker that received it now.
+    `json` as the transport's module reads it, noting where each parse ran."""
+    on_the_loop: list[bool] = []
+
+    class _Json:
+        def loads(self, text: str) -> Any:
+            on_the_loop.append(_on_a_loop())
+            return json.loads(text)
+
+        def __getattr__(self, name: str) -> Any:
+            return getattr(json, name)
+
+    monkeypatch.setattr(zmq_host, "json", _Json())
+    host = _Publishing()
+    host.publish()  # what the connect reads
+    link = XLerobotZmq(client=host)
+    await link.connect()
+    host.publish()
+    await link.get_state()
+    assert on_the_loop == [False, False]
     await link.close()
 
 

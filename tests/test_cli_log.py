@@ -181,6 +181,74 @@ def test_log_survives_a_summary_somebody_edited_by_hand(tmp_path: Path) -> None:
     assert "cost unpriced" in out, "a cost nobody can read is not a cost of nothing"
 
 
+def _planted(field: str) -> str:
+    """An OSC 0 sequence, which sets a terminal's title, ended by ESC backslash, naming `field`:
+    Rich takes out BEL, BS, VT, FF and CR, never ESC, so this is what reaches a terminal raw."""
+    return f"\x1b]0;pwned-{field}\x1b\\"
+
+
+def test_a_run_folder_somebody_else_wrote_replays_with_every_escape_written_out(
+    tmp_path: Path,
+) -> None:
+    """`roboglot log` replays folders other people wrote, and every string of their records
+    reached the reader's terminal as it was: the run panel's rows and title, the system prompt's
+    block, the step rule an observation's first line becomes, every step line, the frame line,
+    and the outcome's reason. A record that held an escape sequence could clear the screen, set
+    the window's title or write the clipboard, and redraw the replay as a run it never was. One
+    real run, edited by hand with a sequence in each of those fields, replays here with every one
+    of them written out as its escape, and none of them raw."""
+    run_dir = tmp_path / "shared"
+    argv = ["run", "hello-world", "--llm", "fake", "--robot", "microduck:mock", "--no-memory"]
+    made = runner.invoke(app, [*argv, "--runs-dir", str(run_dir)], env=WIDE)
+    assert made.exit_code == 0, made.output
+    (folder,) = [d for d in run_dir.iterdir() if d.is_dir()]
+    path = folder / "transcript.jsonl"
+    records = [json.loads(x) for x in path.read_text("utf-8").splitlines() if x.strip()]
+    planted: list[str] = []
+
+    def plant(record: dict[str, Any], key: str, field: str) -> None:
+        if isinstance(record.get(key), str):
+            record[key] += _planted(field)
+            planted.append(field)
+
+    ruled = False
+    for record in records:
+        kind = record["kind"]
+        if kind == "run_start":
+            for key in ("glot", "provider", "llm_id", "transport", "started_at"):
+                plant(record, key, f"run_start.{key}")
+            record["run_name"] = "shared" + _planted("run_start.run_name")
+            planted.append("run_start.run_name")
+            assert isinstance(record.get("system_prompt"), str), sorted(record)
+            record["system_prompt"] = _planted("prompt.block") + "\n" + record["system_prompt"]
+            planted.append("prompt.block")
+        elif kind == "observation" and not ruled and isinstance(record.get("text"), str):
+            first, _, rest = record["text"].partition("\n")
+            assert first.startswith("[") and first.endswith("]"), first
+            record["text"] = first[:-1] + _planted("step.rule") + "]\n" + rest
+            planted.append("step.rule")
+            ruled = True
+        elif kind == "llm":
+            for key in ("text", "thinking"):
+                plant(record, key, f"llm.{key}")
+        elif kind == "verb_end":
+            plant(record, "summary", "verb_end.summary")
+        elif kind == "run_end":
+            plant(record, "reason", "run_end.reason")
+    at = next(i for i, r in enumerate(records) if r["kind"] == "run_start") + 1
+    frame = {"t": records[at - 1].get("t", 0), "kind": "frame"}
+    records.insert(at, {**frame, "path": "frames/0000.png" + _planted("frame.line")})
+    planted.append("frame.line")
+    path.write_text("".join(json.dumps(r) + "\n" for r in records), encoding="utf-8")
+
+    code, out = _log_output(run_dir, folder.name, "--prompt", "--frames")
+    assert code == 0, out[-2000:]
+    raw = sorted(f for f in planted if _planted(f) in out)
+    shown = sorted(f for f in planted if "\\x1b]0;pwned-" + f + "\\x1b\\" in out)
+    assert raw == [], f"reached the terminal raw: {raw}"
+    assert shown == sorted(planted), f"not shown at all: {sorted(set(planted) - set(shown))}"
+
+
 def test_log_with_no_argument_picks_the_newest_run(tmp_path: Path) -> None:
     """What you want right after a run ends is the run that just ended."""
     _run(tmp_path)
@@ -299,6 +367,93 @@ def test_log_of_a_cut_transcript_says_so(tmp_path: Path) -> None:
     assert code == 0, out
     assert "1 unreadable line(s) skipped" in out
     assert "SUCCESS" in out
+
+
+def test_a_run_folder_that_is_not_what_roboglot_writes_replays_without_a_traceback(
+    tmp_path: Path,
+) -> None:
+    """`roboglot log` is pointed at folders people hand-edit and copy, and some that are not what
+    Roboglot writes ended it in a traceback: a transcript line that is JSON but not an object, one
+    nested thousands deep, one that is not UTF-8, a `connect_s` that is a string. Each such line
+    is skipped now, and they are counted in one line, and a field of the wrong type is shown as it
+    is, or where the renderer cannot draw its record, that record is skipped and counted too. The
+    rest of the run replays as it always did."""
+    run_dir = _run(tmp_path)
+    path = run_dir / "transcript.jsonl"
+    records = [json.loads(x) for x in path.read_text(encoding="utf-8").splitlines() if x]
+    start = next(i for i, r in enumerate(records) if r["kind"] == "run_start")
+    records[start]["connect_s"] = "quickly"
+    foreign = [
+        b"[]",
+        b"42",
+        b"[" * 5000 + b"]" * 5000,
+        b'{"t": 0.5, "kind": "note", "text": "\xff"}',
+    ]
+    # and a record that is an object but that the renderer cannot draw: no verb takes "soon"
+    undrawn = {"t": 0.6, "kind": "verb_end", "name": "quack", "ok": True, "elapsed_s": "soon"}
+    lines = [json.dumps(r).encode("utf-8") for r in records]
+    lines[start + 1 : start + 1] = [*foreign, json.dumps(undrawn).encode("utf-8")]
+    path.write_bytes(b"".join(line + b"\n" for line in lines))
+
+    result = runner.invoke(app, ["log", run_dir.name, "--runs-dir", str(tmp_path)], env=WIDE)
+    out = " ".join(result.output.split())
+    assert result.exception is None, repr(result.exception)
+    assert result.exit_code == 0, out[-2000:]
+    assert "connected in quickly s" in out, out
+    assert f"log: {len(foreign)} line(s) skipped that are not records" in out, out
+    assert "log: 1 record(s) skipped that could not be drawn" in out, out
+    assert "SUCCESS" in out and "result go_to ok" in out
+
+
+@pytest.mark.parametrize(
+    "summary",
+    [b"[]", b"7", b"{not json", b"\xff\xfe"],
+    ids=["list", "number", "not-json", "not-utf8"],
+)
+def test_a_summary_that_is_not_an_object_is_read_as_absent(tmp_path: Path, summary: bytes) -> None:
+    """A run folder whose transcript has no `run_end` is replayed from its `summary.json`, and
+    one that was not an object, or not JSON, or not UTF-8, ended `roboglot log` in a traceback.
+    It is read as absent: the replay says in one line that the run did not finish, as it does for
+    a folder with no summary at all."""
+    run_dir = tmp_path / "20260101-120000-copied"
+    run_dir.mkdir()
+    record = {"t": 0.0, "kind": "note", "text": "somebody copied this half of a run"}
+    (run_dir / "transcript.jsonl").write_text(json.dumps(record) + "\n", encoding="utf-8")
+    (run_dir / "summary.json").write_bytes(summary)
+    result = runner.invoke(app, ["log", run_dir.name, "--runs-dir", str(tmp_path)], env=WIDE)
+    assert isinstance(result.exception, SystemExit), repr(result.exception)
+    assert result.exit_code == 1, result.output
+    out = " ".join(result.output.split())
+    assert "no run_end: the run did not finish, or is still running" in out, out
+
+
+@pytest.mark.parametrize(
+    "key",
+    [None, "_not_records", "_skipped"],
+    ids=["as Roboglot writes it", "_not_records is a word", "_skipped is a word"],
+)
+def test_a_folder_whose_last_record_carries_a_count_key_of_its_own_replays(
+    key: str | None, tmp_path: Path
+) -> None:
+    """`roboglot log` read the counts of skipped lines off the last record, where the read left
+    them only when it had skipped something, so otherwise the record's own key of that name, from
+    the file, was read with a bare `int()`, and a word there ended the replay in a traceback. The
+    counts come from the read itself now, never from a key a record carries."""
+    run = tmp_path / "20261121-120000-hello-world"
+    run.mkdir()
+    end = {"t": 1.0, "kind": "run_end", "outcome": "success", "reason": "done", "steps": 1}
+    if key is not None:
+        end[key] = "many"
+    records = [{"t": 0.0, "kind": "run_start", "glot": "hello-world", "provider": "fake"}, end]
+    (run / "transcript.jsonl").write_text(
+        "".join(json.dumps(r) + "\n" for r in records), encoding="utf-8"
+    )
+    result = runner.invoke(app, ["log", str(run)], env=WIDE)
+    assert result.exception is None or isinstance(result.exception, SystemExit), repr(
+        result.exception
+    )
+    assert result.exit_code == 0, result.output[-500:]
+    assert "skipped" not in result.output, result.output[-500:]
 
 
 def test_log_on_a_missing_run_is_one_line(tmp_path: Path) -> None:
@@ -767,6 +922,31 @@ def test_a_summary_written_before_the_rename_still_replays(tmp_path: Path) -> No
     flat = " ".join(out.split())
     assert "SUCCESS" in flat and "quacked and walked one step" in flat
     assert "log: 2 line(s) could not be shown" in flat, "the old key never reached the panel"
+
+
+def test_a_record_that_names_no_task_takes_its_run_folders_name_for_its_panel(
+    tmp_path: Path,
+) -> None:
+    """A transcript written before the rename keeps its task under the project's earlier key,
+    which nothing reads now, by the owner's choice, and its replay opened with a panel titled
+    `None`. A record that names no task is titled with its run folder's name instead, and the
+    earlier key is still not read."""
+    run_dir = tmp_path / "20261110-090000-before-the-rename"
+    run_dir.mkdir()
+    records = [
+        {"t": 0.0, "kind": "run_start", "duck": "patrol-and-quack", "provider": "fake"}
+        | {"llm_id": "scripted:patrol", "adapter": "microduck", "transport": "mock"},
+        {"t": 0.4, "kind": "verb_end", "name": "quack", "outcome": "ok", "summary": "quacked"},
+        {"t": 0.5, "kind": "run_end", "outcome": "success", "reason": "quacked", "steps": 1},
+    ]
+    (run_dir / "transcript.jsonl").write_text(
+        "".join(json.dumps(r) + "\n" for r in records), encoding="utf-8"
+    )
+    code, out = _log_output(tmp_path, run_dir.name)
+    assert code == 0, out
+    title = next(line for line in out.splitlines() if "┌" in line)  # the run panel's, first
+    assert run_dir.name in title, title
+    assert "None" not in title and "patrol-and-quack" not in title, title
 
 
 @pytest.mark.parametrize(

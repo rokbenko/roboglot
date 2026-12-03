@@ -307,6 +307,33 @@ def test_a_camera_url_frame_claiming_more_pixels_than_a_frame_may_have_is_refuse
     assert decoded == [] and [w.category.__name__ for w in warned] == []
 
 
+ZMQ_SITES = [site for site in SITES if site.name in ("alohamini", "xlerobot")]
+
+
+@pytest.mark.parametrize("site", ZMQ_SITES, ids=[site.name for site in ZMQ_SITES])
+@pytest.mark.parametrize("size", [(7681, 4320), (12000, 12000)], ids=["past-8k", "past-pillow"])
+async def test_a_zmq_hosts_frame_claiming_more_pixels_than_a_frame_may_have_is_refused_undecoded(
+    site: Site, size: tuple[int, int], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Both ZeroMQ hosts' `get_frame` decoded the picture it kept on every call with no pixel bound
+    but Pillow's own, so a JPEG of a few hundred bytes claiming 7681 by 4320 was decoded past the
+    largest frame a robot's camera sends, and one claiming 12000 by 12000 only made Pillow warn.
+    The header is held to `MAX_FRAME_PIXELS` first now, and a frame past it is no frame, None as
+    one that does not decode, with nothing decoded and no warning. Any decode is recorded and
+    stopped here, so no frame is allocated."""
+    decoded: list[tuple[int, int]] = []
+
+    def no_decode(picture: ImageFile.ImageFile) -> Any:
+        decoded.append(picture.size)
+        raise OSError("decoded")
+
+    monkeypatch.setattr(ImageFile.ImageFile, "load", no_decode)
+    with warnings.catch_warnings(record=True) as warned:
+        warnings.simplefilter("always")
+        assert await site.read(jpeg_claiming(*size), monkeypatch, tmp_path) is None
+    assert decoded == [] and [w.category.__name__ for w in warned] == []
+
+
 async def test_the_refusal_is_what_a_person_reads_in_camera_error(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

@@ -3067,6 +3067,112 @@ def test_the_stderr_line_writes_out_what_could_act_on_the_terminal(
     assert err == "the stop did not land: \\x1b[2J\\x1b[Hthe bridge went away\n", repr(err)
 
 
+def test_a_line_the_loop_writes_to_stderr_itself_never_waits_for_a_held_terminal(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The loop writes two lines to stderr itself, past the consoles: a stop that did not land and
+    whose row the record refused, in the teardown, and the record's being incomplete, at the end.
+    Under a run's writer they were still written on the loop's thread, so a terminal holding a
+    write stopped the teardown there, after a stop that did not land. They go through the writer
+    now, kept. Stand-in: `sys.stderr` held, and the line said on a thread standing in for the
+    loop's, so the test can see whether it waited."""
+    from roboglot import ui
+    from roboglot.agent.loop import STOP_UNRECORDED
+    from tests.support import UNTIL_WITHIN_S, HeldTerminal
+
+    monkeypatch.setattr(ui, "_writer", None)  # put back as it was, whatever this leaves
+    terminal = HeldTerminal()
+    monkeypatch.setattr(sys, "stderr", terminal)
+    returned = threading.Event()
+
+    def the_loop_says_it() -> None:
+        loop_like: Any = NS(_raising=None)
+        AgentLoop._on_stderr(loop_like, STOP_UNRECORDED.format(reason="the bus refused it"))
+        returned.set()
+
+    try:
+        with ui.writing():
+            loop_thread = threading.Thread(target=the_loop_says_it, daemon=True)
+            loop_thread.start()
+            came_back = returned.wait(UNTIL_WITHIN_S)  # the terminal holds until it is let go
+            terminal.release()
+            loop_thread.join(UNTIL_WITHIN_S)
+    finally:
+        terminal.release()
+    assert came_back, f"the loop's own stderr line waited for the held terminal: {terminal.writes}"
+    assert terminal.getvalue() == STOP_UNRECORDED.format(reason="the bus refused it") + "\n"
+
+
+class _StderrRefusesAll:
+    """A stderr that refuses every write, as one redirected to a file on a full disk refuses it."""
+
+    def write(self, s: str) -> int:
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    def flush(self) -> None:
+        pass
+
+
+@pytest.mark.parametrize("writer", [False, True], ids=["no writer", "under the writer"])
+def test_the_loop_is_told_when_stderr_refuses_its_own_line(
+    writer: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`_on_stderr` hands back a stderr that refused its line, for the run's own error and for
+    `RunResult.record_incomplete`, which the page and the exit code carry. Under a run's writer
+    the write was made later, on its thread, and its refusal only counted with the console's lines
+    that could not be shown, so the page was told the record was incomplete and not that stderr
+    refused to say so too. The writer's refusal is handed back now, as one made here always was,
+    where it comes within the wait for it (`ui.HELD_WRITE_S`, long enough here for any machine)."""
+    from roboglot import ui
+    from tests.support import UNTIL_WITHIN_S
+
+    monkeypatch.setattr(ui, "HELD_WRITE_S", UNTIL_WITHIN_S)
+    monkeypatch.setattr(ui, "_writer", None)  # put back as it was, whatever this leaves
+    monkeypatch.setattr(sys, "stderr", _StderrRefusesAll())
+    loop_like: Any = NS(_raising=None)
+    with ui.writing() if writer else contextlib.nullcontext():
+        refused = AgentLoop._on_stderr(loop_like, "the run's record is incomplete")
+        failed = ui.prints_failed()
+    assert refused is not None and "stderr refused it too" in refused, (
+        f"stderr refused the line and `_on_stderr` handed back {refused!r}"
+    )
+    assert failed == 0, f"the refusal was handed back and counted as an unshown line too: {failed}"
+
+
+async def test_what_the_teardown_says_about_the_body_is_never_dropped_for_a_held_terminal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A terminal that holds its writes long enough has the newest of the loop's lines dropped,
+    and the teardown's lines about the arm, what its close left it doing among them, are the
+    newest: the person holding the arm was not told. What the teardown says is kept, as the verdict
+    is. Here one line may wait, the terminal holds a write for the whole run, and the teardown's
+    fold, the arm put back at its rest pose, must still reach it once it takes writes again."""
+    from roboglot import ui
+    from roboglot.log import ConsoleLog
+    from tests.support import UNTIL_WITHIN_S, HeldTerminal
+
+    monkeypatch.setattr(ui, "_writer", None)  # put back as it was, whatever this leaves
+    monkeypatch.setitem(ui.TerminalWriter.__init__.__kwdefaults__, "held", 1)
+    terminal = HeldTerminal()
+    console = ui.TeeConsole(file=terminal, width=200, theme=ui.THEME, highlight=False, emoji=False)
+    loop, _mock = _arm_run(tmp_path, view=ConsoleLog(console))
+    try:
+        with ui.writing():
+            writer = ui._writer
+            assert writer is not None
+            console.print("the line the terminal holds")
+            assert await asyncio.to_thread(terminal.entered.wait, UNTIL_WITHIN_S)
+            result = await loop.run()
+            terminal.release()
+    finally:
+        terminal.release()
+    assert result.outcome == "success", result.reason
+    assert writer.dropped > 0, "the terminal never fell behind: the test proves nothing"
+    shown = terminal.getvalue()
+    for said in ("moving to the rest pose", "at the rest pose"):
+        assert said in shown, f"the teardown's {said!r} was dropped: {shown[-1500:]}"
+
+
 async def test_each_last_write_is_tried_whatever_the_others_did(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
