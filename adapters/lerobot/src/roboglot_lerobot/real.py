@@ -1,11 +1,11 @@
-"""A real arm through LeRobot. Every name verified at a pin, and driven on one arm.
+"""A real arm through LeRobot. Every name verified at a pin, and driven on an arm.
 
-One SO-101 ran this backend on 2026-09-15 (lerobot 0.6.1, Windows 11, Python 3.12.12):
+An SO-101 first ran this backend on 2026-09-15 (lerobot 0.6.1, Windows 11, Python 3.12.12):
 connect, `get_observation`, `send_action`, the two register reads and `disconnect` all
 behaved as the rows in `upstream_api.py` then said. The arm fell at the end of every one of
 those runs, which is why `close()` now returns it to a recorded rest pose first and keeps
 torque on when it could not get there. It reads LeRobot 0.7.0 now, whose bus is rustypot's,
-and no arm has run on that.
+and which days an arm ran on which release is `ARM_BENCH` in `roboglot/adapters/catalogue.py`.
 
 Every LeRobot name comes from `upstream_api.py` (ADR-0022). LeRobot is synchronous, so
 every call runs in a worker thread under one lock with a deadline, and a call that blows its
@@ -75,6 +75,7 @@ from roboglot.adapters.base import (
     HandResult,
     RestResult,
 )
+from roboglot.adapters.catalogue import arm_history
 from roboglot.adapters.threads import DaemonThreads
 from roboglot.command import redacted_url
 from roboglot.transport.base import (
@@ -146,10 +147,7 @@ from roboglot_lerobot.verbs import (
     worth_saying,
 )
 
-STATUS = (
-    "LeRobot names verified at its v0.7.0 tag; one SO-101 driven on 0.6.1, first on 2026-09-15 "
-    "and last on 2026-11-06"
-)
+STATUS = f"LeRobot names verified at its v0.7.0 tag; {arm_history()}"
 _THREADS = DaemonThreads("roboglot-lerobot")
 """Where every call that can hang runs, the bus's and the cameras'. Not asyncio's pool, which
 `asyncio.run` and the exit both join: a call that never came back held a run that had finished,

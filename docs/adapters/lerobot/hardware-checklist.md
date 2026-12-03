@@ -1,15 +1,22 @@
 # A LeRobot SO-101 arm: the order to try it in
 
-Roboglot has run on an SO-101 on two afternoons, 2026-09-15 and 2026-09-23, both times on the
-same arm, and [adapters/status.md](../status.md) lists exactly what it did and what fell
-over. That makes this a robot Roboglot has worked on, not a robot Roboglot is tested on. Four of
-the questions at the foot of this page came back from the first afternoon still unanswered,
-the second added more, and what Roboglot changed after the second has not run on an arm yet.
-Both afternoons ran LeRobot 0.6.1, and Roboglot now installs 0.7.0, whose motor bus is new from
-the port it opens to the words a failure raises, so every step below is that bus's first time
-on an arm too, and the questions at the foot of the page say what only it can answer. This is
-the order to find out in, written so that each step can only fail in a way you can recover
-from.
+<!-- generated: arm-history, by scripts/hardware_docs.py from ARM_BENCH in roboglot/adapters/catalogue.py. Change a row there and run the script, not this block. -->
+
+An SO-101 has run Roboglot on 8 days on record: 2026-09-15 on 0.9.0, 2026-09-23 on 0.12.0,
+2026-11-04 on 0.31.1, 2026-11-06 on 0.31.3, 2026-11-10 on 0.33.0 and 0.34.0, and 2026-11-11,
+2026-11-13 and 2026-11-14 on 0.34.0. LeRobot was 0.6.1 under Roboglot 0.9.0 to 0.33.0 and 0.7.0
+under Roboglot 0.34.0. The runs of 21 [examples](../../examples/lerobot/README.md) on those days
+have a log.
+
+<!-- end generated: arm-history -->
+
+[adapters/status.md](../status.md) lists what the arm did on the first two of those days and what
+fell over, and [the arm's Status](README.md#status) which features the logs show. That makes this a
+robot Roboglot has worked on, not a robot Roboglot is tested on. Four of the questions at the foot of
+this page came back from the first afternoon still unanswered, and the second added more. Roboglot
+now installs LeRobot 0.7.0, whose motor bus is new from the port it opens to the words a failure
+raises, and the questions at the foot of the page say what only an arm on it can answer. This is the
+order to find out in, written so that each step can only fail in a way you can recover from.
 **Nothing moves until step 10, and from there a hand stays on the power switch.**
 
 This robot is unusual in a quiet way, and the quiet thing is what makes the order matter:
@@ -547,8 +554,10 @@ means, and which moments move the arm without anybody asking for it.
     fold is moving. That press should not quit: it should stop the fold where it is, at most a
     step cap past where you pressed, keep torque on, and still end the run with its close and
     its summary, saying `the fold was stopped where it was, and nothing was released`. Then put
-    the arm down as above. None of this has met a real arm yet: the two questions and the second
-    fold have run against `lerobot:mock` and in the test suite only.
+    the arm down as above. On an arm the first question and the second fold have run in
+    [E172](../../examples/lerobot/e172/README.md), the second question in
+    [E173](../../examples/lerobot/e173/README.md) and a Ctrl-C during the first fold in
+    [E175](../../examples/lerobot/e175/README.md). No log shows one during the second.
 
 ## Handing the arm over, and taking it back
 
@@ -762,11 +771,13 @@ parameter taken out of `--base-url`, `--address`, `--camera-url`, `--decision-ur
 `--policy-url`. Nothing else on the screen is, so read it before you paste it
 ([SECURITY.md](../../../SECURITY.md)).
 
-**Four things one afternoon on one bench did not answer**, and which still need a real arm:
+**Four things the first afternoon did not answer**, and which still need a real arm:
 
 - **Whether the holding band is anywhere near right.** Roboglot calls it holding when the
-  gripper is told to close, settles, and settles between 8 and 90 of 100. Nobody has yet seen
-  what a real grasp reads. The gripper on 2026-09-15 closed on air, not on an object.
+  gripper is told to close, settles, and settles between 8 and 90 of 100. The gripper on
+  2026-09-15 closed on air, not on an object, and the one object on record since is a thin pen,
+  which left the jaws at 4, below that band
+  ([E119](../../examples/lerobot/e119/README.md)).
 - **What a joint reads in degrees Celsius**, cold and after ten minutes of work. Roboglot
   refuses to move at 60, below the servo's own 70 cut-off, and both numbers are Feetech's
   documentation rather than anything measured here. Nothing on the bench ran long enough to
@@ -777,11 +788,10 @@ parameter taken out of `--base-url`, `--address`, `--camera-url`, `--decision-ur
   right standing next to the arm.
 - **Whether a stall is caught.** Hold a joint gently against its goal and see whether the verb
   fails with where it stopped. It is called once the move's `duration_s` is up, so on a slow
-  move the joint pushes that long first. Nobody has done this on purpose yet. It has happened
-  once by accident: on 2026-09-23 the rest move drove a folded shoulder into its servo's own
-  limit, the joint stopped there, and the rest move's stall check said where. That is the rest
-  move's check and not a verb's, so the question is answered for one and still open for the
-  other.
+  move the joint pushes that long first. Nobody has done this to a verb yet. The rest move's check
+  has fired on an arm: on 2026-09-23, by accident, when it drove a folded shoulder into its servo's
+  own limit, and in [E173](../../examples/lerobot/e173/README.md), on a fold a soft roll held
+  back. So the question is answered for one and still open for the other.
 
 **And one the discrete stepper brought with it**, which nobody has any answer to either.
 `--decision-llm` is off unless you name one and postdates that afternoon, so leave it off for
@@ -796,16 +806,17 @@ under *How to help*. The task
 built for it is `arm-grip-check`, which also happens to be the one that asks the holding-band
 question above ([guides/decision-llms/README.md](../../guides/decision-llms/README.md)).
 
-**And two the hand placed start brought with it**, which nobody has any answer to: `--by-hand`
-postdates that afternoon and has been exercised against `lerobot:mock` and in the test suite,
-and not yet on a real arm.
+**And two the hand placed start brought with it**: `--by-hand` postdates that afternoon, and first
+ran on an arm on record in [E119](../../examples/lerobot/e119/README.md).
 
 - **Whether the arm stays where you put it when torque comes back on.** Roboglot writes the pose
   you are holding as the goal before it enables torque, writes it again after, reads every
   joint back and refuses the run if one of them moved more than five degrees, because nothing
   upstream documents what a servo does with the goal it was last told when it is re-energised.
   Whether a real SO-101 holds, twitches or sags in that second is the thing only somebody
-  standing over one can say. Name the joint that moved and how far, and say whether a loaded
+  standing over one can say. Roboglot did not refuse in
+  [E119](../../examples/lerobot/e119/README.md) or [E171](../../examples/lerobot/e171/README.md).
+  Name the joint that moved and how far, and say whether a loaded
   arm behaved differently from an empty one.
 - **Whether a gripper you closed with your fingers keeps a pencil through a drawing move.** The
   squeeze your hand left is written back as the gripper's goal when torque returns, and a
@@ -825,24 +836,29 @@ as recorded past its travel:
   and what it did, then calibrate folded, record the pose again, and say whether the note went
   away.
 
-**And one the paced `move_joints` brought with it**, which postdates both afternoons and has run
-only against `lerobot:mock` and the test suite:
+**And one the paced `move_joints` brought with it**, which has run on an arm in
+[E118](../../examples/lerobot/e118/README.md), six moves of 12 s each, whose log does not say how
+they looked:
 
 - **Whether a slow move is smooth.** `move_joints` walks its goal out a tenth of a second at a
-  time across the `duration_s` it is given, and nothing has watched a servo follow a goal that
-  creeps. Say whether a move of several seconds looked like one motion or a staircase, and
-  whether it arrived when the time was up.
+  time across the `duration_s` it is given. Say whether a move of several seconds looked like one
+  motion or a staircase, and whether it arrived when the time was up.
 
 **And two more that only an arm can answer:**
 
-- **What the gripper reads on a real pen**, against the band that infers holding.
+- **What the gripper reads on a real pen**, against the band that infers holding. A thin one read
+  4 in [E119](../../examples/lerobot/e119/README.md), below the band.
 - **How fast a policy's loop runs on the real bus** with the server inferring on the same
   laptop, step 18's number.
 
-**And what LeRobot 0.7.0's bus does on an arm**, which no arm has shown yet:
+**And what LeRobot 0.7.0's bus does on an arm**, which an arm has run on since 2026-11-10 and no
+log answers in full:
 
 - **Whether an arm calibrated on 0.6.1 still reads as calibrated**, with every joint's travel
-  as it was and a reading at a fixed pose within a tick of 0.6.1's (step 6).
+  as it was and a reading at a fixed pose within a tick of 0.6.1's (step 6). The travel has one
+  answer: [E118](../../examples/lerobot/e118/README.md), on 0.6.1, and
+  [E171](../../examples/lerobot/e171/README.md), on 0.7.0, tell the pilot the same travel for
+  every joint.
 - **Whether a second program on the arm's port is refused as it opens it.** Run `roboglot doctor
   --robot arm-01` in a second window while step 7's run holds the port, on Linux and macOS
   above all, where the old bus let the two talk over each other. Keep a hand under the arm
@@ -851,7 +867,9 @@ only against `lerobot:mock` and the test suite:
   its rest pose first. With the supply off, run `roboglot doctor --robot arm-01`: every motor
   should be missing and the refusal should send you to the arm's cables and power. Then, with
   the supply still off, unplug the cable into the gripper's servo, switch the supply back on
-  and run it again: the refusal should name `gripper`. Report how long each took to be said,
+  and run it again: the refusal should name `gripper`. With the supply off, a run in
+  [E211](../../examples/lerobot/e211/README.md) found no motor on the port and said to check the
+  arm's cables and power. Report how long each took to be said,
   and the USB pull of step 13 the same way.
 - **Whether a stalled gripper or forearm still stops the move.** LeRobot 0.7.0 raises nothing
   for an overload, so Roboglot's stall check and its 60 °C refusal are what is left: the forearm

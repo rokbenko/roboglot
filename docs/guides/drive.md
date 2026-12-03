@@ -425,10 +425,11 @@ Each goal the pilot flew is under `goals/NN-what-you-typed/`, a whole run `robog
 and that record is where a goal's cost is.
 
 > [!WARNING]
-> **Nothing here has driven a real robot yet.** Drive has run against the mock Microduck and
-> the scripted pilot, and its keyboard against prompt_toolkit's own pipe input. Its prompt has
-> not been tried in PowerShell under conhost, in Windows Terminal or in VS Code's terminal, and
-> how long a real robot takes from a line to its first motion is unmeasured. A VLA pilot's
+> **One session on record has driven a real robot**, an SO-101 from PowerShell, in
+> [E186](../examples/lerobot/e186/README.md). An Enter on an empty line stopped a move partway,
+> its stop going out 20.4 ms after the press, and `gripper false` reached the arm 28.3 ms after it
+> was typed. Beyond that, drive has run against the mock Microduck and the scripted pilot, and its
+> keyboard against prompt_toolkit's own pipe input. A VLA pilot's
 > segments have run on the LeRobot mock's scripted policy alone.
 
 ## Known limits
