@@ -129,9 +129,9 @@ Pack these before you go to the arm.
 
 ### 02. Install Roboglot
 
-You need Python 3.12 or newer, in a clean environment of its own. Roboglot's own floor is 3.11,
-but the `lerobot` extra carries a `python_version >= '3.12'` marker. Below that floor it
-resolves to nothing at all, while the install still reports success.
+You need Python 3.12 or 3.13, in a clean environment of its own, because those are what LeRobot
+has a build for. Roboglot runs on 3.11 to 3.15. On 3.11, and on 3.14 and newer, the `lerobot` extra
+brings the adapter with its mock and no LeRobot, while the install still reports success.
 
 Every command in this guide uses [uv](https://docs.astral.sh/uv/), though Roboglot does not
 require it.
@@ -1451,12 +1451,13 @@ window, is what kills it.
 | At the question about what is in the gripper, whether it is your first press or a later one | Roboglot skips the gripper. The jaws stay where they are and **the arm still folds to its rest pose**, as below. `q` does the same |
 | While the gripper opens, in the 3 seconds before the last fold, or during it | The arm is held where it is, with nothing released. `q` does the same |
 
-**During the placement wait, keep hold of the arm until it has stopped, and keep your fingers
-out of the jaws.** The teardown begins with a `stop`, which on a released arm means taking hold
-of it again. Torque comes back on where you are holding it, the arm then travels to its rest
-pose, and only there does torque drop. From the arm's side that is an ordinary teardown, and
-nothing about it is slower for being one. A second press stops that travel and holds the arm
-where it is.
+**During the placement wait, keep hold of the arm until Roboglot says to take your hands away,
+and keep your fingers out of the jaws.** The teardown begins with a `stop`, which on a released
+arm means taking hold of it again. Torque comes back on where you are holding it.
+
+Roboglot then says `folding the arm to its rest pose in 3 s: take your hands away from it now`,
+and 3 seconds later the arm travels there, and only there does torque drop. A second press in
+those seconds or during that travel holds the arm where it is.
 
 **With a joint outside its travel, none of that happens.** Torque stays off, nothing is written
 to the arm and nothing folds it, even if you then move the joint back inside. You are told once
@@ -1721,7 +1722,7 @@ says so.
 
 | What you see | What it means | What to do |
 |---|---|---|
-| `adapter 'lerobot' needs an extra` | the extra is not in this environment | install it, and check `python --version` is 3.12 or newer |
+| `adapter 'lerobot' needs an extra` | the extra is not in this environment | install it, and check `python --version` is 3.12 or 3.13 |
 | `lerobot (feetech bus)` missing in `doctor` | LeRobot is installed without its `[feetech]` extra | reinstall `roboglot[lerobot]`, which asks for `lerobot[feetech]` |
 | `--address must be the arm's serial port` | no address, or it is not port shaped | Device Manager under Ports on Windows, `/dev/ttyACM0` elsewhere |
 | `connect failed 3 times: Could not connect on port ...` | wrong port, or something else already has it open: the port opens for one program at a time | close any teleoperation, recording, serial monitor or other Roboglot, then `lerobot-find-port` |
@@ -2036,7 +2037,7 @@ This takes two terminals, because the policy runs in a server of its own. No Rob
 loads a checkpoint in the process that holds the serial bus, because a checkpoint is code
 ([guides/policies.md](../../guides/policies.md#a-checkpoint-is-code)).
 
-**Install the server's extra** into a Python 3.12 environment, the arm's own or another:
+**Install the server's extra** into a Python 3.12 or 3.13 environment, the arm's own or another:
 
 ```bash
 uv pip install "roboglot[lerobot-vla]"
@@ -2366,7 +2367,7 @@ client with is all of it.
 ### M02. Install Roboglot
 
 These are the same three commands as in [section 02](#02-install-roboglot), which explains the
-two `doctor` rows below. Use Python 3.12 or newer, in an environment of its own:
+two `doctor` rows below. Use Python 3.12 or 3.13, in an environment of its own:
 
 ```bash
 uv venv --python 3.12
@@ -3716,7 +3717,7 @@ terminal you are watching.
 | no Roboglot tools in the client at all | the client never spawned the server, or spawned it and it died at once | Claude Code: `claude mcp list`, then `/mcp` inside a session. Desktop: Connectors, Manage connectors, and restart the app completely ([M03](#m03-choose-your-client)) |
 | the server listed as pending approval | it came from a project `.mcp.json`, and nobody has approved it in a session yet | run `claude` in that directory and approve it there. You are asked once per project, not once per session |
 | the server will not start, and the log says the command was not found | the path is wrong, or a desktop app cannot see your shell `PATH` | give the absolute path from [M02](#m02-install-roboglot). A desktop client has no shell and starts in a directory you did not choose |
-| `adapter 'lerobot' needs an extra` | the client launched a different environment from the one you installed into | check the command is your venv's own `roboglot`, and that the same venv's `python --version` is 3.12 or newer |
+| `adapter 'lerobot' needs an extra` | the client launched a different environment from the one you installed into | check the command is your venv's own `roboglot`, and that the same venv's `python --version` is 3.12 or 3.13 |
 | the session refuses to start, and the log says `the arm did not reach its rest pose` | it could not get home, so not one tool was ever offered | clear whatever stopped it, then, with a hand under the arm while it connects, run `roboglot robot release arm-01` at a terminal, which folds the arm to its rest pose and lets go of it there, or hold the arm and cut its power. Then start the session again. The refusal carries the closing note, which says whether torque was left on or the arm is limp in your hands ([M07](#m07-record-the-rest-pose)) |
 | a verb refused with `no feasibility verdict has been recorded for this task yet` | the verdict gate, shut until the LLM answers for this body | ask it to call `robot_assess_task` first ([M10](#m10-rehearse-with---dry-run)) |
 | the same verb refused with `the verdict is uncertain and nobody has cleared it` | uncertain does not clear anything that moves the body, and there is no terminal here to ask on | answer the LLM in the chat, and let it record again on its own responsibility ([M10](#m10-rehearse-with---dry-run)) |

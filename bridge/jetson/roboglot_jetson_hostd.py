@@ -114,6 +114,9 @@ LINGER_S = 2.0
 sending, dropping what arrives, before it closes anyway. See `_linger`."""
 DRAIN_CHUNK_BYTES = 64 << 10
 """A body read only to be dropped is read this much at a time, never all at once."""
+READ_BUFFER_BYTES = 8 << 10
+"""What a connection's reads are buffered by: the size Python used by itself until 3.14 made it
+128 KiB, which is twice `DRAIN_CHUNK_BYTES`, the most one read of a dropped body may ask for."""
 MAX_JPEG_BYTES = 8 << 20
 """The largest body `POST /detect` reads. Roboglot sends a 640 by 480 JPEG of tens of kilobytes,
 so this is room for a large frame and a bound on what a stranger can make the board hold."""
@@ -1234,7 +1237,7 @@ def make_handler(daemon: Hostd) -> type[BaseHTTPRequestHandler]:
             # every read of a request goes through one deadline and one allowance (`_Reader`)
             self.rfile.close()
             self._reader = _Reader(self.connection, self.timeout)
-            self.rfile = io.BufferedReader(self._reader)
+            self.rfile = io.BufferedReader(self._reader, READ_BUFFER_BYTES)
 
         def handle_one_request(self) -> None:
             self._consumed = False
