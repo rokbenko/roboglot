@@ -1221,6 +1221,43 @@ async def test_a_press_past_the_end_of_a_command_changes_nothing_and_is_remember
     assert AfterTheClose.exit_code(1) == 1, "what went wrong still says what went wrong"
 
 
+@pytest.mark.parametrize("presses", [1, 2], ids=["stopped", "quit at once"])
+def test_a_press_past_the_end_of_a_command_a_press_stopped_changes_nothing_either(
+    presses: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The first press hands the signal back, and the switch, taken down, put `AfterTheClose` in
+    only where the signal was still its own: so `asyncio.run` put Python's own handler back as it
+    ended, and the next press raised through the verdict of the very runs somebody had stopped.
+    The presses are calls of whatever handler is installed, and no signal is sent. A second one
+    before the close still quits: it is the event loop's own, which the first handed back."""
+    monkeypatch.setattr(AfterTheClose, "heard", 0)
+    switches: list[KillSwitch] = []
+
+    def press() -> None:
+        handler = signal.getsignal(signal.SIGINT)
+        assert callable(handler)
+        handler(signal.SIGINT, None)
+
+    async def command() -> None:
+        ks = KillSwitch(asyncio.Event())
+        switches.append(ks)
+        ks.install(keys=False)
+        try:
+            for _ in range(presses):
+                press()
+            await ks.abort.wait()
+        finally:
+            ks.uninstall(nothing_left_to_stop=True)
+
+    with pytest.raises(KeyboardInterrupt) if presses > 1 else contextlib.nullcontext():
+        asyncio.run(command())
+    after = signal.getsignal(signal.SIGINT)
+    assert isinstance(after, AfterTheClose), f"a press after the close reaches {after}"
+    press()
+    assert AfterTheClose.heard == 1
+    assert switches[0].presses == 1, "a press of the switch's, with the switch gone"
+
+
 def _a_process(script: str, *, limit_s: float = 60.0) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         [sys.executable, "-c", script], capture_output=True, text=True, timeout=limit_s

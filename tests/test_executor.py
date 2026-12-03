@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
+import abc
 import asyncio
 import contextlib
 import dataclasses
+import enum
+import functools
 import sys
 import threading
 import time
-from typing import Any
+from typing import Any, ClassVar, Generic, TypeVar
 
 import pytest
 from PIL import Image
@@ -757,6 +760,219 @@ async def test_the_shipped_lerobot_backend_is_not_reached_through_its_adapter_on
         assert not result.ok and "a dry run sends nothing" in result.summary
     finally:
         await adapter.close()
+
+
+def _values_whose_class_holds(arm: _ArmWithMotions) -> dict[str, tuple[Any, Any]]:
+    """A value with nothing but plain data in it and the arm on its class, or beside its fields,
+    and how a verb that is handed it gets at the arm's `go_to_rest`."""
+
+    @dataclasses.dataclass
+    class Holding:
+        backend: ClassVar[Any] = arm
+        speed: float = 0.3
+
+    @dataclasses.dataclass
+    class Below(Holding):
+        turn: float = 1.0
+
+    @dataclasses.dataclass
+    class InAList:
+        parts: ClassVar[list[Any]] = [arm]
+        speed: float = 0.3
+
+    @dataclasses.dataclass
+    class AMethodOfIts:
+        home: ClassVar[Any] = arm.go_to_rest
+        speed: float = 0.3
+
+    class Slotted:
+        __slots__ = ("backend",)
+
+    @dataclasses.dataclass
+    class OverASlot(Slotted):
+        speed: float = 0.3
+
+    slotted = OverASlot()
+    slotted.backend = arm
+
+    class Mode(enum.Enum):
+        HOLD = 1
+        backend = enum.nonmember(arm)
+
+    class Pose(enum.Enum):
+        REST = 1
+
+        def __init__(self, _number: int) -> None:
+            self.backend = arm
+
+    class Part(enum.Enum):
+        NAME = "arm"
+        ARM = arm
+
+    @dataclasses.dataclass
+    class WithAnEnum:
+        Kind: ClassVar[type[Mode]] = Mode
+        speed: float = 0.3
+
+    return {
+        "an enum in a ClassVar": (WithAnEnum(), lambda v: v.Kind.HOLD.backend.go_to_rest),
+        "a dataclass's ClassVar": (Holding(), lambda v: v.backend.go_to_rest),
+        "a base's ClassVar": (Below(), lambda v: v.backend.go_to_rest),
+        "a list in a ClassVar": (InAList(), lambda v: v.parts[0].go_to_rest),
+        "a ClassVar that is a method of its": (AMethodOfIts(), lambda v: v.home),
+        "a slot of a dataclass's base": (slotted, lambda v: v.backend.go_to_rest),
+        "an enum's nonmember": (Mode.HOLD, lambda v: v.backend.go_to_rest),
+        "an attribute of an enum's member": (Pose.REST, lambda v: v.backend.go_to_rest),
+        "another member of an enum": (Part.NAME, lambda v: type(v).ARM.value.go_to_rest),
+        "two values down": ({"limits": (Holding(),)}, lambda v: v["limits"][0].backend.go_to_rest),
+    }
+
+
+@pytest.mark.parametrize("hidden", list(_values_whose_class_holds(_ArmWithMotions())))
+async def test_a_dry_run_hands_on_no_value_whose_class_can_act(hidden: str) -> None:
+    """A value's contents were looked at and its class was not, and what a class holds is read
+    through every instance of it, the copy a dry run hands out included: a dataclass whose
+    `ClassVar` was the backend, or an enum with it as a `nonmember`, was plain data, and the body
+    moved on a dry run while the verb answered success. Such a value is refused now, in the words
+    of every other refusal there. No adapter Roboglot ships has one."""
+
+    async def tidy(ctx: VerbContext, _p: NoParams) -> VerbResult:
+        await reach(ctx.transport.extra)()
+        return VerbResult.success("tidied")
+
+    reg = VerbRegistry()
+    reg.register(CORE["stop"])
+    reg.register(Verb("tidy", "reads, it says", tidy, read_only=True))
+    seen: list[Any] = []
+    transport = _ArmWithMotions()
+    transport.extra, reach = _values_whose_class_holds(transport)[hidden]  # type: ignore[attr-defined]
+    ex = Executor(
+        reg,
+        transport,
+        contract=glot("tidy").frontmatter,
+        dry_run=True,
+        event_log=EventLog(observers=[seen.append]),
+    )
+    result = await ex.run_verb("tidy")
+    assert transport.reached == [], f"{hidden} reached the body on a dry run"
+    assert not result.ok and result.summary == (
+        "[dry-run] tidy tried to send extra, and a dry run sends nothing to the body"
+    ), result.summary
+    assert gates(seen) == [("dry_run", "refused")]
+
+
+_Unit = TypeVar("_Unit")
+
+
+@dataclasses.dataclass(frozen=True)
+class _Travel(abc.ABC, Generic[_Unit]):
+    """A frozen dataclass with everything a class of plain data may have beside its fields."""
+
+    lo: float = -1.0
+    hi: float = 1.0
+    UNIT: ClassVar[str] = "rad"
+    NAMES: ClassVar[dict[str, list[str]]] = {"ends": ["lo", "hi"]}
+    FULL: ClassVar[_Travel[Any]]
+
+    class End(enum.Enum):
+        LO = "lo"
+        HI = "hi"
+
+    @property
+    def span(self) -> float:
+        return self.hi - self.lo
+
+    @functools.cached_property
+    def middle(self) -> float:
+        return (self.hi + self.lo) / 2
+
+    @classmethod
+    def around(cls, middle: float) -> _Travel[Any]:
+        return cls(middle - 1.0, middle + 1.0)
+
+    @staticmethod
+    def degrees(angle: float) -> float:
+        return angle * 57.3
+
+    def clamp(self, angle: float) -> float:
+        return min(self.hi, max(self.lo, angle))
+
+
+_Travel.FULL = _Travel(-3.0, 3.0)
+
+
+@dataclasses.dataclass(frozen=True, slots=True, order=True)
+class _Slots:
+    front: str = "front"
+    at: float = 0.5
+
+
+class _Posture(enum.Enum):
+    STANDING = "standing"
+    UPRIGHT = "standing"
+    FALLEN = ("fallen", 2)
+
+    @property
+    def up(self) -> bool:
+        return self is _Posture.STANDING
+
+    @classmethod
+    def first(cls) -> _Posture:
+        return cls.STANDING
+
+
+class _Level(enum.IntEnum):
+    LOW = 1
+    HIGH = 2
+
+
+class _Seen(enum.Flag):
+    BALL = enum.auto()
+    PERSON = enum.auto()
+
+
+class _Name(enum.StrEnum):
+    ARM = enum.auto()
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        _Travel(),
+        _Travel.FULL,
+        _Slots(),
+        _Posture.UPRIGHT,
+        _Posture.FALLEN,
+        _Level.HIGH,
+        _Seen.BALL | _Seen.PERSON,
+        ~_Seen.BALL,
+        _Name.ARM,
+        (_Travel(), _Level.LOW),
+    ],
+    ids=repr,
+)
+async def test_a_dry_run_still_hands_on_a_value_whose_class_only_has_functions_and_plain_data(
+    value: Any,
+) -> None:
+    """The methods and properties a class defines, its constants, an instance of itself among them,
+    and what Python keeps on a dataclass, a generic, an abstract class and every kind of enum, are
+    no reason to refuse a value that passed before its class was looked at: it is still the very
+    one the transport has."""
+    got: list[Any] = []
+
+    async def look(ctx: VerbContext, _p: NoParams) -> VerbResult:
+        got.append(ctx.transport.extra)
+        return VerbResult.success("looked")
+
+    reg = VerbRegistry()
+    reg.register(CORE["stop"])
+    reg.register(Verb("look_around", "reads", look, read_only=True))
+    transport = MockTransport()
+    transport.extra = value  # type: ignore[attr-defined]
+    ex = Executor(reg, transport, contract=glot("look_around").frontmatter, dry_run=True)
+    result = await ex.run_verb("look_around")
+    assert result.ok, result.summary
+    assert got[0] is value
 
 
 async def test_a_dry_run_hands_plain_data_on_as_it_is_or_as_a_copy() -> None:

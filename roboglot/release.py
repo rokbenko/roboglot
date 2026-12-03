@@ -356,7 +356,7 @@ STOPPED_FOLD_S = 2.0
 call's or a tick's, so in practice it is gone at once; the bound is for one that would not go, and
 it keeps a teardown a press can no longer quit from being held up for ever by something this
 module did not write (`KillSwitch.stay_to_the_close`). A fold a person stopped is told twice and
-waited for this long each time (`fold_unless_stopped`)."""
+waited for this long each time, however many presses come meanwhile (`_told_twice`)."""
 
 FOLD_WENT_ON = (
     "the fold was told to stop, twice, and did not end, so Roboglot cannot tell whether the arm "
@@ -424,17 +424,38 @@ async def _told_twice(
     A second press, or a cancel, while the fold was waited for raised out of the first wait and
     took the place of everything after it: the fold was told once, nothing marked it, and the
     person was told it had stopped, or that a release had not gone out, while it went on. It is
-    kept here and handed back, and both tellings still happen, each waited for as
-    `cancel_and_wait` waits, so no number of presses can cut them short."""
+    kept here and handed back, and both tellings still happen.
+
+    No press ends the wait: only the fold ending does, or its bound, `STOPPED_FOLD_S` for each
+    telling. Each used to end the wait it landed in, so a Ctrl-C held down ended them all at once,
+    and a fold that had honoured its cancel and was still unwinding, as a call on the arm's bus
+    does, was said to have gone on. What a second press here brings forward is the second telling,
+    as it always did, since a fold that lost the first one is still moving the arm, and the time
+    the first wait had left goes to the second. An interrupt, which is what asyncio makes of a
+    press after the one it cancels on, brings it forward by itself."""
+    loop = asyncio.get_running_loop()
     later: BaseException | None = None
-    for tasks in ((folding, *beside), (folding,)):
-        try:
-            if await cancel_and_wait(*tasks) or folding.done():
-                break
-        except (asyncio.CancelledError, KeyboardInterrupt) as e:
-            later = e
-            if folding.done():
-                break
+    until = loop.time()
+    for tasks, again in (((folding, *beside), True), ((folding,), False)):
+        for task in tasks:
+            task.cancel()
+        until = max(until, loop.time()) + STOPPED_FOLD_S  # in full, however late the last one ended
+        insisted = False
+        while not (
+            all(task.done() for task in tasks)
+            or (again and insisted)
+            or (left := until - loop.time()) <= 0
+        ):
+            try:
+                await asyncio.wait(tasks, timeout=left)
+            except (asyncio.CancelledError, KeyboardInterrupt) as e:
+                insisted = later is not None or isinstance(e, KeyboardInterrupt)
+                later = e
+        for task in tasks:
+            if task.done() and not task.cancelled():
+                task.exception()  # read, as `cancel_and_wait` reads it
+        if folding.done():
+            break
     return not folding.done(), later
 
 

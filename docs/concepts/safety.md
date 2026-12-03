@@ -222,6 +222,12 @@ there with torque on, the close keeps it, and the run says so
 Only a press does that. A team stopping its members, or a heartbeat that fails, ends a run
 with the fold still to come, and the fold goes ahead.
 
+A fold told to stop ends at its next call to the arm, and is waited for until it has: for 2 s, and
+if it is still going it is told again and has 2 s more. Presses made meanwhile, a Ctrl-C held
+down among them, never shorten that wait, so a fold that takes a moment to end is said to have
+stopped. One still going when the wait is over gets the line that begins
+`the fold was told to stop, twice, and did not end`.
+
 Where that rest move misses, the arm is left holding itself up where it stopped, and a run with
 you at its terminal asks two questions before it closes, the same two `roboglot robot release`
 asks (under "On hardware" below). The first asks you to clear whatever is in the arm's way and
@@ -265,7 +271,8 @@ somebody who has to kill it. Anywhere else, the first rest move of a run with no
 included, a second press quits at once, on the terms of the paragraph above.
 
 Once a run has closed, a press changes nothing to the end of the process, so the verdict prints
-however many come. It is still somebody saying stop, so a success comes out as exit 130, and
+however many come, and whether or not it was a press that stopped the run. It is still somebody
+saying stop, so a success comes out as exit 130, and
 `roboglot run a && roboglot run b` does not go on to move an arm. What it can still end is a process
 still there 5 s after its close, which is stuck on something: that press ends it, and says so.
 
@@ -535,8 +542,9 @@ for real, and nothing else it does reaches the body. The transport it is handed 
 its reads, `get_state`, `get_frame`, `get_frames`, `introspect`, `now` and `sleep`
 (`DRY_RUN_READS` in `roboglot/safety.py`), and plain data, a camera's error or its names: a
 number, a string, a boolean, bytes, None, an enum member, and a tuple, a list, a set, a dict or a
-dataclass of nothing else, one that can change handed over as a copy. An intent, a stop intent,
-a stop, any other method of the transport, the arm's own `go_to_rest`, `let_go` and `take_hold`
+dataclass of nothing else, one that can change handed over as a copy. The class of an enum member
+or a dataclass counts with it, and may hold functions and plain data and nothing more.
+An intent, a stop intent, a stop, any other method of the transport, the arm's own `go_to_rest`, `let_go` and `take_hold`
 among them, or any other value, the adapter's own backend behind its public `transport` among
 them, is refused on its way there, each is recorded as a `dry_run` gate `refused` with the
 reason `<verb> sent <what>, and a dry run sends nothing`, and the verb fails with
