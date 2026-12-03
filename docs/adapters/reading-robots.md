@@ -53,10 +53,10 @@ deadman has to be a *trajectory* rather than a message: slew to a safe pose and 
 
 ## A stop that is not a stop
 
-Four of these upstreams disable torque inside `disconnect()`, three by a flag that defaults on
-and the ToddlerBot unconditionally. The ToddlerBot's also installs a C-level `atexit` handler
-that disconnects every client. So **any** normal interpreter exit de-torques a standing robot,
-and `SIGTERM` does not even reach it.
+Five of these upstreams disable torque inside `disconnect()`, three by a flag that defaults
+on, and the ToddlerBot and MOSS's arm unconditionally. The ToddlerBot's also installs a
+C-level `atexit` handler that disconnects every client. So **any** normal interpreter exit
+de-torques a standing robot, and `SIGTERM` does not even reach it.
 
 **What to do:** treat teardown as part of the stop contract. Roboglot never calls those, and the
 daemon it ships settles to a safe pose before anything is allowed to exit.

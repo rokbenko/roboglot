@@ -52,7 +52,8 @@ def make(
 ```
 
 **A `mock` backend,** which `make()` builds
-([Backends](#backends-mock-first-then-whichever-route-the-robot-leaves-you)).
+([Backends](#backends-mock-first-then-whichever-route-the-robot-leaves-you)). The module lists
+it in `BACKENDS`, a tuple of names, because `--robot` refuses a backend that is not there.
 
 Install the package, and the name works everywhere `--robot` does. `roboglot.adapters.factory`
 reads the group, checks the module is really importable (an editable install keeps metadata for
@@ -246,7 +247,7 @@ A `RobotAdapter` is a `RobotTransport` plus self-description. Wrap your backend 
 | Method | What it does |
 |---|---|
 | `connect()` | returns the manifest |
-| `disconnect()`/`close()` | release it |
+| `disconnect()`/`close()` | release the backend |
 | `get_state()` | returns a `RobotState` (`posture="unknown"` is fine for a body without postures, `holding` is for grippers) |
 | `get_frame()` | returns a PIL image or `None` |
 | `send_intent()` | maps an `Intent` to the SDK |
@@ -403,7 +404,7 @@ dataclass counts with it: one that holds anything but functions and plain data h
 refused too, such as a `ClassVar` or an `enum.nonmember` that is your backend or a method bound
 to it.
 
-### A verb that has ended sends nothing more
+### What a verb may still send once it has been ended
 
 The executor can end a verb: the abort, the verb's own `timeout_s`, a caller that cancelled it,
 a pause granted to a robot met, or a newer command. After that:
@@ -468,10 +469,10 @@ core beside one of its own adapters from an older release would read `lerobot:re
 no pose, and run it. pip allows that mix: upgrading Roboglot alone leaves the adapter where it
 was and only warns.
 
-Roboglot's own adapters are therefore released with the core and carry its version
-(`__version__`). One from another major or minor is refused wherever a body is described or
-built, with the command that reinstalls the two together (`factory._same_release`). A third
-party's adapter is never asked.
+Roboglot's own adapters are released with the core and carry its version (`__version__`). One
+from another major or minor is refused wherever a body is described or built, with the command
+that reinstalls the two together (`factory._same_release`). A third party's adapter is never
+asked.
 
 #### A backend on its way out
 
@@ -624,14 +625,15 @@ CONNECT = {
 * **A block that cannot be read is left out and your adapter kept,** as doctor treats its rows:
   it is help, not a contract.
 
-### Three more, for the catalogue
+### Four more, for the catalogue
 
 A row Roboglot publishes carries a tier for every backend, a family and a route, in
 `roboglot/adapters/catalogue.py`
 ([ADR-0076](../adr/0076-every-backend-has-a-tier-and-bound-code-names-its-owner.md),
 [ADR-0075](../adr/0075-an-adapter-is-a-family-a-body-file-and-a-binding.md)). Your module may
 declare the same three, and `roboglot list-adapters` then prints your tiers as it prints the
-ten's and `--json` carries them. A module that declares none keeps its `STATUS` line.
+ten's and `--json` carries them. A module that declares none keeps its `STATUS` line. The
+fourth, `ROBOT_TYPES`, is for an adapter that builds several kinds of robot.
 
 | Attribute | What it is |
 |---|---|
@@ -808,8 +810,8 @@ where it is installed:
 | the page `roboglot ui` says how to connect your robot | from your `CONNECT` |
 | your adapter is the default when it is the only one installed | a machine with one robot has no ambiguity to resolve |
 
-Your row in `list-adapters` reads module-level `BACKENDS`, `STATUS`, `SUMMARY`, `EXTRA` and
-`SDK` if you set them. Without them the status cell says "installed here, not published by
+Your row in `list-adapters` reads module-level `BACKENDS`, and `STATUS`, `SUMMARY`, `EXTRA` and
+`SDK` if you set them. Without a `STATUS` the status cell says "installed here, not published by
 Roboglot".
 
 What you do not get is a catalogue entry, so Roboglot cannot name your robot on a machine where

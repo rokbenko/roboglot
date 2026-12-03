@@ -1,7 +1,7 @@
 # Shoot-day examples for the SO-101 arm
 
 Each folder here is one experiment for an SO-101 arm on [the run sheet](run-sheet.md), `e001` to
-`e220` but for `e199`. The table says which have been run and links each log. Below it are
+`e220` but for `e199`. The table says which have a log of a run, and links it. Below it are
 [running them](#running-them), [writing a log](#how-a-log-is-written), and what came with
 [0.30.0](#the-files-added-for-roboglot-0300) and [0.30.3](#the-files-added-for-roboglot-0303).
 
@@ -265,7 +265,8 @@ With `--by-hand`, lift the arm so that every joint reads inside its travel befor
 above all a joint the run named as recorded past its travel. With one still past it, Roboglot does
 not take hold, torque stays off and the run ends. On the lab's arm on 23 September that joint was
 `shoulder_lift`, and the cure is to calibrate with the arm folded and record the rest pose again,
-which is sections 05 and 07 of the same page.
+which is sections 05 and 07 of
+[adapters/lerobot/first-run.md](../../adapters/lerobot/first-run.md).
 
 After that Enter:
 
@@ -273,8 +274,14 @@ After that Enter:
   and an arm it refuses to take hold of stays limp.
 * **At the end of the run,** Enter at the last question opens the gripper all the way, with
   whatever it holds in your hand. 3 seconds later the arm folds and the gripper closes again. Take
-  your hands away in those seconds. A Ctrl-C or `q` holds it where it is, and none of this has met
-  an arm yet.
+  your hands away in those seconds. A Ctrl-C or `q` in them, or in the fold, holds it where it is.
+  One at the question itself does not: the gripper stays shut, and the arm still folds 3 seconds
+  later.
+
+On an arm, [E119](e119/) shows the take-hold under a person's hand, the gripper opened on Enter and
+the fold 3 seconds later, and [E175](e175/) a `q` at the question and a Ctrl-C in the fold it
+started. No log shows a press in the 3 seconds, the gripper closing again, or an arm Roboglot
+refused to take hold of.
 
 ### When the arm does not fold
 
@@ -304,7 +311,7 @@ a new arm takes the name, free it:
    into this arm's servos, after which Roboglot reads the arm as calibrated.
 2. Run `roboglot robot remove arm-01 --yes`.
 3. Rename `~/.roboglot/memory/arm-01.jsonl`, or the new arm's pilot is told the old one's history.
-4. Calibrate with every joint taken into the fold, add the robot and record its rest pose.
+4. Then calibrate with every joint taken into the fold, add the robot and record its rest pose.
 
 ### What each folder holds
 
@@ -405,13 +412,14 @@ before the pilot's first call, at connect or on the rest move. The other 213 fil
 an arm by then.
 
 Later runs of more of them on `arm-01`, on the lab's install, are what
-[ADR-0055](../../adr/0055-a-pilot-can-play-a-part.md) answers.
+[ADR-0055](../../adr/0055-a-pilot-can-play-a-part.md) answers. Every example with a log of a run
+since is in the table at the top of this page.
 
 ## The files added for Roboglot 0.30.0
 
 `e166` to `e207`, and the task file `e126` never had, came on 2 November 2026, once an arm had
 arrived to run them on and the releases since 0.19.0 had changed what there was to try. Most are
-about safety.
+about safety. The ones that have run on an arm since have a log, which the table ticks.
 
 * **`e166`** cuts the servo supply mid-move. It comes before any line that moves a joint on
   purpose, because the switch is the one stop that works in every case.
@@ -451,11 +459,10 @@ hands, a hazard at a time.
 `--lock-glotfile`, the brake after the budget, a false note in a robot's memory, the sign of `e122`
 handed over as a task picture, and the one to read before `e145`.
 
-That one is `e196`, and it has run on `lerobot:mock` and not on the arm. Over MCP a `stop` sent
-beside a running `move_joints` ends it where it is, and the call that asked for the move comes back
-saying so ([guides/mcp.md](../../guides/mcp.md)). A chat still takes its time to send one, so in a
-chat the power switch is the stop, and in a terminal `roboglot drive`'s Enter ends the move
-(`e186`).
+That one is `e196`: over MCP a `stop` sent beside a running `move_joints` ends it where it is, and
+the call that asked for the move comes back saying so ([guides/mcp.md](../../guides/mcp.md)). It
+has run on `lerobot:mock` and not on the arm. A chat still takes its time to send one, so in a chat
+the power switch is the stop, and in a terminal `roboglot drive`'s Enter ends the move (`e186`).
 
 `e126` flies a stand-in for an LLM, `e126/monkey.py`, which answers every turn with a random call:
 verbs the run offered and verbs it did not, joints that do not exist, angles past every travel, NaN
@@ -469,8 +476,8 @@ and that arguments that were no object ended the run. Neither does now.
 
 ### How they were checked
 
-On 0.30.0 from PyPI. That says the commands are right and the lines they quote are real. It says
-nothing about the arm.
+On 0.30.0 from PyPI. These checks say the commands are right and the lines they quote are real.
+They say nothing about the arm.
 
 * **Every line of the run sheet,** old and new, ran to the refusal it should reach against a
   registry whose port does not exist, so none is refused for a flag, an LLM or a file.
@@ -503,7 +510,7 @@ command, so they cost no key.
   usable.
 
 **How they were checked,** on the commit that became 0.30.3. Nothing any of them says about a hand
-on the arm has met a hand.
+on the arm had met a hand by then.
 
 * `e208` to `e214` and `e217` to `e219` ran on `lerobot:mock` or the real backend over a stand-in
   arm, in a real Windows console with the presses made as the sheet says, and what the sheet quotes
