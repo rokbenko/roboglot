@@ -24,8 +24,8 @@ A robot sends a legacy advertisement, which holds 31 bytes, and fills it exactly
 | 18 | the head of a Service Data structure: its length, its type `0x21`, and the passport's own 128-bit UUID |
 | 10 | the beacon: a version byte, `0x01`, then a byte of flags, then the 8-byte beacon id |
 
-The flags say how to reach the robot: `LAN`, look it up on the local network; `LINK`, it accepts a
-Bluetooth link now; `BUSY`, it is at a limit on links or sessions. There
+The flags say how to reach the robot. `LAN` is by looking it up on the local network, `LINK` over a
+Bluetooth link, which it accepts now, and `BUSY` means it is at a limit on links or sessions. There
 is no name in the advert, no transmit power, no owner and no part of any key. The UUID is not one
 the Bluetooth SIG assigned: it is a version 5 UUID that the specification fixes, which sits outside
 the range the SIG reserves ([naming.md](naming.md)).
@@ -34,10 +34,11 @@ the range the SIG reserves ([naming.md](naming.md)).
 
 The **beacon id** is 8 random bytes, drawn fresh and derived from no key. Every 15 minutes, or what
 `radio.rotate_min` says in `robot.yaml`, the robot draws a new one, but not while a Bluetooth link,
-a talk session or a meeting is open: then it tries again every 30 seconds until nothing is. Anybody
-can open a link and keep it talking, so after an hour of that the robot closes its links, says bye
-to whoever is left, and only then draws the new one, and the robots near it say hello again.
-The advert, the robot's LAN record and the beacon its `hello` carries all change together.
+a talk session or a meeting is open. Then it tries again every 30 seconds until nothing is.
+
+Anybody can open a link and keep it talking. So after an hour of that the robot closes its links,
+says bye to whoever is left, and only then draws the new one, and the robots near it say hello
+again. The advert, the robot's LAN record and the beacon its `hello` carries all change together.
 
 A listener who wrote an id down an hour ago cannot match it to the robot by the id alone
 ([privacy.md](privacy.md#tracking)). Robots that meet again know each other by the keys in their
@@ -108,17 +109,18 @@ on the port its passport and its inbox answer on. Its TXT record:
 
 Every pair stays under 200 bytes, a reader never trusts the instance name, and a `v=1` record, the
 0.1 shape, is ignored. The record puts the fixed short id beside the current beacon id, so anybody
-on the LAN can tie the two together ([privacy.md](privacy.md#tracking)). A `hello` that arrives over
-the LAN is answered `403`, "this robot has not heard you by radio", unless the beacon it carries was
-heard over the radio in the last 8 seconds and, when that robot has a LAN record, the `hello` comes
-from an address the record names: the LAN carries talk, and the radio decides who is near.
-In Roboglot a Jetson announces this record, and on the sim board a folder stands in for it.
+on the LAN can tie the two together ([privacy.md](privacy.md#tracking)). In Roboglot a Jetson
+announces this record, and on the sim board a folder stands in for it.
+
+A `hello` that arrives over the LAN is answered `403`, "this robot has not heard you by radio",
+unless the beacon it carries was heard over the radio in the last 8 seconds and, when that robot has
+a LAN record, the `hello` comes from an address the record names. The LAN carries talk, and the
+radio decides who is near.
 
 ### The Bluetooth link
 
-With no shared network, the robot that dials connects to the other's GATT service, and the messages
-that would go over HTTP go in frames, in datagrams of 20 to 512 bytes as the connection allows. The
-link
+With no shared network, the robot that dials connects to the other's GATT service. The messages that
+would go over HTTP go in frames, in datagrams of 20 to 512 bytes as the connection allows. The link
 closes if the answer names another beacon id than the advert did. A message is at most 16,384 bytes,
 carried strictly in order, and a robot accepts at most 4 links, closes one that brings no `hello`
 within 30 seconds, and takes at most 20 requests every 10 seconds on each. The frames and every

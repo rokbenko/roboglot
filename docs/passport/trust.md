@@ -66,9 +66,10 @@ days unless `--days` says otherwise, and never past the 400 a reader accepts.
 The signature is over the passport's exact bytes, a compact JWS
 ([RFC 7515](https://www.rfc-editor.org/rfc/rfc7515)) with `alg` `Ed25519` and `typ`
 `robot-passport+jws`, so nothing is canonicalised. A signature embedded in the JSON it signs needs
-both sides to agree on one way to write that JSON, which is where signature bugs live; here the bytes
-travel unchanged, in a file, a cache or a `hello`. That is also why a reader refuses a duplicate
-member: two parsers that pick different duplicates would read two documents under one signature.
+both sides to agree on one way to write that JSON, which is where signature bugs live. Here the
+bytes travel unchanged, in a file, a cache or a `hello`. That is also why a reader refuses a
+duplicate member: two parsers that pick different duplicates would read two documents under one
+signature.
 
 ## The owner key, sealed on the robot
 
@@ -107,13 +108,16 @@ refusal is written down for a person, and nothing it said reaches a brain.
 When a robot meets another for the first time, a person can **pin** its robot key or its owner's
 key, so the next meeting starts at known. That is how SSH treats a server's host key, for the same
 reason: no authority everyone trusts exists, and first contact approved by a person is the best
-anchor there is. `roboglot onboard pin` pins a robot this one met, by the start of its short id, the
-name it was met under or its `did:key`, and `--owner` pins the owner key that signed it. A robot's
-pin names the owner key that signed it then: whoever holds a robot key could otherwise sign its
-passport with a key of their own and stay known past the day its owner's signature ran out. Pins
-live in `robot.yaml` under `trust.pins`, edited as text so your comments survive, and
-`roboglot onboard forget` removes one ([roboglot.md](roboglot.md#pinning)). A change to the pins reaches
-every open session at its next word.
+anchor there is.
+
+`roboglot onboard pin` pins a robot this one met, by the start of its short id, the name it was met
+under or its `did:key`, and `--owner` pins the owner key that signed it. Pins live in `robot.yaml`
+under `trust.pins`, edited as text so your comments survive, and `roboglot onboard forget` removes
+one ([roboglot.md](roboglot.md#pinning)). A change to the pins reaches every open session at its
+next word.
+
+A robot's pin names the owner key that signed it then. Whoever holds a robot key could otherwise
+sign its passport with a key of their own and stay known past the day its owner's signature ran out.
 
 ## The tiers
 

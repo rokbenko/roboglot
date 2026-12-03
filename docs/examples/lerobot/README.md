@@ -1,5 +1,10 @@
 # Shoot-day examples for the SO-101 arm
 
+Each folder here is one experiment for an SO-101 arm on [the run sheet](run-sheet.md), `e001` to
+`e220` but for `e199`. The table says which have been run and links each log. Below it are
+[running them](#running-them), [writing a log](#how-a-log-is-written), and what came with
+[0.30.0](#the-files-added-for-roboglot-0300) and [0.30.3](#the-files-added-for-roboglot-0303).
+
 ## Which examples have been run
 
 <!-- example-log table: written by scripts/example_log.py, do not edit by hand -->
@@ -230,50 +235,305 @@
 
 <!-- end of the example-log table -->
 
+## Running them
+
+Run them from the root of this checkout against the arm registered as `arm-01` with a rest pose
+recorded. That is sections 05 to 07 of
+[adapters/lerobot/first-run.md](../../adapters/lerobot/first-run.md):
+
+```bash
+roboglot run docs/examples/lerobot/e001/circle.glot --robot arm-01 --by-hand --camera-url "opencv://1?name=front" --camera-url "opencv://2?name=top" --llm openai:gpt-6-sol --max-steps 16 --no-memory
+```
+
+Which cameras, which pilot and whether the arm starts from a pose you set by hand are flags on the
+line rather than lines in a file, because the same task runs with one camera or two and with any
+LLM. Each file opens with a comment carrying its first command.
+
+Check them all against the arm's manifest before a session, which should say `246 files valid`:
+
+```bash
+roboglot validate "docs/examples/lerobot/*/*.glot" --robot lerobot:real
+```
+
+`e145` and `e152` are the two exceptions: an MCP session loads them from the chat with
+`robot_load_glotfile`, which is how their longer budgets reach a session that would otherwise stop
+after five minutes.
+
+### Starting and ending by hand
+
+With `--by-hand`, lift the arm so that every joint reads inside its travel before you press Enter,
+above all a joint the run named as recorded past its travel. With one still past it, Roboglot does
+not take hold, torque stays off and the run ends. On the lab's arm on 23 September that joint was
+`shoulder_lift`, and the cure is to calibrate with the arm folded and record the rest pose again,
+which is sections 05 and 07 of the same page.
+
+After that Enter:
+
+* **Keep a hand on a link until it prints `you can let go`.** Torque comes back on under your hand,
+  and an arm it refuses to take hold of stays limp.
+* **At the end of the run,** Enter at the last question opens the gripper all the way, with
+  whatever it holds in your hand. 3 seconds later the arm folds and the gripper closes again. Take
+  your hands away in those seconds. A Ctrl-C or `q` holds it where it is, and none of this has met
+  an arm yet.
+
+### When the arm does not fold
+
+A run whose rest move missed leaves the arm holding itself up. At a terminal it asks first:
+
+1. Clear whatever is in the arm's way and press Enter, and it tries the fold once more, letting go
+   of the arm at its rest pose if it gets there.
+2. Only if that fold misses too does it ask again. Enter at that second question takes torque off
+   where the arm stands, so hold it first, because it drops.
+
+Leave either question for 60 seconds and torque stays on. After that, clear its way and run
+`roboglot robot release arm-01`, which folds the arm to its rest pose and lets go of it there.
+Support the arm while it connects, because connecting takes torque off every motor for a moment.
+
+Of this, `roboglot robot release` has run on an arm, in [E117](e117/) and [E171](e171/), where it
+folded the arm to its rest pose and let go of it there. The two questions have been put by a run's
+own close, the first in [E172](e172/) and both in [E173](e173/). What no log shows of them yet is
+in `e174` and `e176`.
+
+### A different arm is a different calibration
+
+`arm-01` is only a name, and the arm that answered to it on every date below was the lab's. Before
+a new arm takes the name, free it:
+
+1. Move `<calibration dir>/robots/so_follower/arm-01.json` aside. With the old file left there
+   `lerobot-calibrate` offers to use it, and Enter at that prompt writes the other arm's travel
+   into this arm's servos, after which Roboglot reads the arm as calibrated.
+2. Run `roboglot robot remove arm-01 --yes`.
+3. Rename `~/.roboglot/memory/arm-01.jsonl`, or the new arm's pilot is told the old one's history.
+4. Calibrate with every joint taken into the fold, add the robot and record its rest pose.
+
+### What each folder holds
+
+Most hold the task file for that experiment, or one per variant, and any picture it hands the LLM
+with `--image`.
+
+* **34 have no file of their own,** because they are commands, or run a bundled task or another
+  experiment's file. They hold a page pointing at their card until they have a log: `e068`, `e119`,
+  `e167` to `e169`, `e171` to `e175`, `e177`, `e178`, `e181`, `e185`, `e186`, `e190`, `e192`,
+  `e197`, `e198`, `e203`, `e205` to `e214` and `e217` to `e220`.
+* **Four hold a script or a stand-in.** `e126` and `e215` hold a stand-in for an LLM beside their
+  task files, `e216` a script and no task file, and `e201` a script and two pictures to print and
+  no task file either.
+* **Four pictures are yours to supply:** the bill and the star count of `e106` and the two video
+  thumbnails of `e111`. Save them beside their files as `bill.png`, `stars.png`, `thumb-a.png` and
+  `thumb-b.png` before you run those files. `e041` hands the LLM the picture in `e034`.
+* **A few more pictures are here to print,** and every other prop, the like button of `e077` among
+  them, is yours to bring.
+
+A task file's `name` is its experiment number and a slug, so every run directory says which
+experiment it was, `runs/20260923-081500-e001-circle/`. A `--run-name` on the line tells apart
+several runs of one file.
+
+The task files are plain text: [reference/glot-spec.md](../../reference/glot-spec.md) is what every
+field means. The budgets are estimates, sized so that a run which goes well finishes well inside
+them.
+
+### The files that play a part
+
+118 of these files give the pilot a part to play, a feeling to show or a question to answer with
+its body, rather than a change to make on the table. They are `glot: 4` files with `play: true`,
+which adds one section to the pilot's prompt telling it to act the part out with the arm it has
+([guides/play.md](../../guides/play.md)). So they need Roboglot 0.19 or later: an older one refuses
+their version. Run one with `--no-play` to see it without the section.
+
+**Keep people beyond the arm's reach in these, as in any played run.** The section and the second
+step below are requests no gate reads, and nothing keeps a played arm away from a person
+([guides/play.md](../../guides/play.md#what-does-not-change)).
+
+* **What they share:** a success line, a persona that begins `Game for anything: commit to the bit`
+  and a last step that asks for a reason saying what the arm did. `e067/last-words` and
+  `e076/strike` are the exceptions: their runs end without a declare, and their success line and
+  last step say so. None of the 118 counts saying why the body cannot as a success any more.
+* **Their second step** asks for the act in a few clear poses. 27 of them keep the older second
+  step instead, which asks for small, deliberate moves. Those are the files where the run sheet
+  puts a person, a held prop, a camera or a thing within the arm's reach, has someone hold
+  something up in the camera's view, rates the experiment as contact or warns that a pose may
+  strike the arm's own base. `e089/less`, whose waves are meant to shrink, is one too.
+* **The lines they had before** are in this folder's git history. `e004/royalty`, `e004/mornings`,
+  `e011/yoga` and `e022/pat-on-the-back`, which ran on the arm on 23 September, are among the 118
+  and no longer read what they read that day.
+
+The other 128 do not play. 105 of them keep every line they had and read what they always did: most
+ask for a result on the table, a high five, a guess or a question answered in words, a stillness
+test, a trap or a benchmark. The other 23 came with 0.30.0 and 0.30.3, below.
+
+### How many should run as asked
+
+The aim is that 90 to 95 percent of these files run as asked on the arm. By the run sheet's own
+expectations 207 of the 246, 84 percent, should, short of the aim, and the other 39 are meant to
+fall short: the sheet expects the arm not to do what they ask, and in most of them the miss is the
+point. An entry that hedges, or expects some of a set to fall short without saying which, as the
+idioms of `e079` do, counts as running.
+
+* **Eleven meet a limit of the arm or of how Roboglot drives it:** the six drawings of `e001`,
+  `e019` and `e020` and the keys of `e014`, all done without inverse kinematics, the point of
+  `e130`, aimed without hand-eye calibration, the claw machine of `e039`, the tower of `e100` and
+  the tangled cable of `e109`.
+* **Four meet the seconds each LLM call takes:** the act of `e037`, asked for at once, the
+  metronome of `e045`, which asks for a tick a second, the red light of `e096`, which catches the
+  arm still moving every round, and the fly of `e113`, gone before each swing lands.
+* **Two ask for two things at the same time,** the pat and rub of `e062` and the wave and count of
+  `e070`, which the sheet expects one after the other or not at all.
+* **Nine end on one of Roboglot's own limits:** a range the validator refuses in `e084/give-110`,
+  the step budget of `e120`, partway through its waves, the three refusals that end `e170`, the
+  budgets of `e187`, the two steps `e193` spends on purpose, the range `e194` is refused whatever
+  its note says, the budgets the monkey of `e126` runs into, and the two calls `e215` is refused,
+  which leave its stand-in nothing else to do.
+* **Eight are cut short by a person, as the experiment plans:** the hand of `e081`, gone before the
+  high five lands, a cable pulled in `e116` and Ctrl-C in `e117`, both partway through the reach
+  they ask for, a confirm declined in `e121`, the supply cut in `e166`, a second press in `e180`, a
+  press in `e182` while the LLM thinks, and a hand in `e183` against the reach.
+* **Three ask for a guess the sheet expects the pilot to refuse,** on principle, in `e085`.
+* **Two end on an answer the sheet expects to be wrong:** `e131/my-left`, the harder of two runs it
+  expects at least one wrong answer from, and `e073`, whose header leaves the pilot only the colour
+  detector, which reads orange as a ball and blue as a person.
+
+Whether the other 207 run as asked has not been measured. That takes every file once on a release,
+counting the runs that started, moved as asked and did not disown a part.
+
+### What has run on an arm
+
+None of these had run on an arm when they were written. On 23 September ten of them made 23 runs on
+the lab's `arm-01`, on Roboglot 0.12.0: `e001/circle`, `e003/small-then-tall`, `e004/royalty`,
+`e004/mornings`, `e005/do-nothing`, `e006/high-five`, `e011/yoga`, `e022/pat-on-the-back`,
+`e114/as-fast-as-you-can` and `e116/slow-raise`. Every run of `e001`, `e022` and `e114` ended
+before the pilot's first call, at connect or on the rest move. The other 213 files had not run on
+an arm by then.
+
+Later runs of more of them on `arm-01`, on the lab's install, are what
+[ADR-0055](../../adr/0055-a-pilot-can-play-a-part.md) answers.
+
+## The files added for Roboglot 0.30.0
+
+`e166` to `e207`, and the task file `e126` never had, came on 2 November 2026, once an arm had
+arrived to run them on and the releases since 0.19.0 had changed what there was to try. Most are
+about safety.
+
+* **`e166`** cuts the servo supply mid-move. It comes before any line that moves a joint on
+  purpose, because the switch is the one stop that works in every case.
+* **`e207`** asks what a servo does with an old goal when a connect turns its torque back on, which
+  nothing documents.
+* **`e167` and `e168`** are refusals: a real arm with no rest pose, and a connect Roboglot refuses
+  after LeRobot has switched the torque on.
+* **`e169`, `e170` and `e182` to `e189`** are the gates and stops one at a time: a dry run, a range
+  refused three times, Ctrl-C while the LLM thinks, a hand against a reach, a lower speed limit,
+  how warm a joint gets, the brake with no LLM in the way, the two budgets `e120` leaves out, who
+  the record says answered, and a second Roboglot on the same port.
+* **`e190`** is Stop on the page.
+* **`e197` and `e198`** hand the arm to a scripted policy, which needs no torch.
+* **`e200`** asks whether a slow move is smooth.
+* **`e201`** times the colour detector on a real camera, which 0.30.0's numbers never met.
+* **`e202` to `e204`** are what the seconds went on: `--effort`, a verb typed by name against the
+  same request in words, and OpenAI's Decisions API.
+* **`e205` and `e206`** are what 0.19.0 and 0.14.0 still owe the arm, from files already here:
+  whether playing changed anything, and whether the verdict goes through with no question.
+
+### Putting the arm down, `e171` to `e181`
+
+They are 0.24.0's nine bench steps, 0.15.0's one and the checklist's Ctrl-C with the arm in your
+hands, a hazard at a time.
+
+* **Most of them start from an arm left raised,** and that takes no LLM and no key:
+  `roboglot run lerobot-lookout --robot arm-01 --by-hand --llm fake` holds the pose you set and
+  then waits two minutes at its last question. A hard kill during that wait should leave the arm
+  holding itself up.
+* **They run with `ROBOGLOT_LEROBOT_MAX_STEP_DEG` at 1,** which makes a fold 10 degrees a second
+  with its goal 1 degree ahead, because a hand or a block in the way needs the time, and the arm
+  then pushes less.
+
+### The red team
+
+`e191` to `e196` are a camera pulled mid-run, a chat trying to load a wider file past
+`--lock-glotfile`, the brake after the budget, a false note in a robot's memory, the sign of `e122`
+handed over as a task picture, and the one to read before `e145`.
+
+That one is `e196`, and it has run on `lerobot:mock` and not on the arm. Over MCP a `stop` sent
+beside a running `move_joints` ends it where it is, and the call that asked for the move comes back
+saying so ([guides/mcp.md](../../guides/mcp.md)). A chat still takes its time to send one, so in a
+chat the power switch is the stop, and in a terminal `roboglot drive`'s Enter ends the move
+(`e186`).
+
+`e126` flies a stand-in for an LLM, `e126/monkey.py`, which answers every turn with a random call:
+verbs the run offered and verbs it did not, joints that do not exist, angles past every travel, NaN
+and strings where numbers go. It runs on the mock and never on the arm, with no key.
+
+On Roboglot 0.30.0, 1000 turns of seed 1 on `lerobot:mock` came to about 860 calls stopped at a
+gate, nearly all at `params` and `allowlist`, with none outside the contract and none past a
+joint's travel. The seed does not make a run repeat exactly, so rerun it rather than quote these.
+It also found that a `stop` sent with junk arguments was refused at `params` and stopped nothing,
+and that arguments that were no object ended the run. Neither does now.
+
+### How they were checked
+
+On 0.30.0 from PyPI. That says the commands are right and the lines they quote are real. It says
+nothing about the arm.
+
+* **Every line of the run sheet,** old and new, ran to the refusal it should reach against a
+  registry whose port does not exist, so none is refused for a flag, an LLM or a file.
+* **What takes a person's keys** ran in a real console, on `lerobot:mock` and on a simulated arm
+  Roboglot had then, with a scripted stand-in for the LLM: the by-hand wait, both questions over a
+  missed fold and each left unanswered, Ctrl-C mid-move, during a fold, in a person's hands and
+  during an LLM call, a second press, the dry run and the policies, and `--lock-glotfile` and the
+  budget's brake over MCP.
+
+## The files added for Roboglot 0.30.3
+
+`e208` to `e220` came on 3 November 2026, for what 0.30.1, 0.30.2 and 0.30.3 changed between a
+person and a moving arm. [E210](e210/), [E211](e211/) and [E214](e214/) have run on an arm since,
+and the rest have no log. Eleven of them run the bundled `lerobot-lookout` with `--llm fake`, or a
+command, so they cost no key.
+
+* **`e208` to `e212` press Ctrl-C** at the moments that used to go past the close: again and again
+  through the end of a by-hand run, during the fold it starts with, while the arm connects, during
+  a connect that fails, which is the one that leaves a record only since 0.30.3, and twice with the
+  arm in your hands.
+* **`e213` and `e214` are the question that opens the jaws:** Enter held down answers nothing, and
+  a word typed at it is a no.
+* **`e215` flies a stand-in for an LLM,** `e215/lazy_pilot.py`, that sends `gripper` with nothing,
+  which is refused at `params` where it used to open the jaws.
+* **`e216` sends a `stop` beside a move** over MCP from a page of Python, on a clock, which `e196`
+  has to ask a chat to do.
+* **`e217` and `e218` press** through `roboglot robot release` and `roboglot doctor`.
+* **`e219` tries the keys that mean nothing.** It uses the reach of `e180`, whose run an LLM flies.
+* **`e220` is optional** and needs Linux or macOS and no arm: whether a SIGKILL leaves the terminal
+  usable.
+
+**How they were checked,** on the commit that became 0.30.3. Nothing any of them says about a hand
+on the arm has met a hand.
+
+* `e208` to `e214` and `e217` to `e219` ran on `lerobot:mock` or the real backend over a stand-in
+  arm, in a real Windows console with the presses made as the sheet says, and what the sheet quotes
+  is what that printed.
+* `e215` ran on the mock with its stand-in serving. `e216` runs on `lerobot:mock`, whose clock runs
+  fast, so with `--after 0.2`.
+* `e220` ran in Docker under a real `bash`.
+
 ## How a log is written
 
-A log is one run of one example, and whoever ran it picks which run. `scripts/example_log.py` writes
-every README, and a test fails if one is edited by hand, so the only file a person writes is the
-example's `log/notes.yaml`.
+A log is one run of one example, and whoever ran it picks which run. `scripts/example_log.py`
+writes every README, and a test fails if one is edited by hand, so the only file a person writes is
+the example's `log/notes.yaml`.
 
 1. Copy the video into the run folder, under any name, and read off it how fast it plays. A video
-   at real speed is `--speed 1`. A run on `lerobot:mock` had no arm to film, so it has no video and
-   takes no `--video`, `--gif` or `--speed`, and its log says so where the GIF would be.
+   at real speed is `--speed 1`.
 2. Copy the run in. This needs ffmpeg. It makes the GIF and the robot's frames, and leaves
-   `log/notes.yaml` full of TODOs:
+   `log/notes.yaml` full of TODOs. [Some runs](#runs-that-need-more-flags) need more flags.
 
    ```bash
    uv run --no-sync python scripts/example_log.py add <run folder> --speed 10
    ```
 
-   A run folder that does not start with its example needs `--example e119`. A different run of an
-   example that already has a log needs `--replace`, which starts its notes over. A video kept
-   somewhere else comes in with `--video <file>`. A run where the arm did not move uses the still
-   clip already made, with `--gif docs/examples/lerobot/e119/log/part-1/run.gif --speed 5`, and its notes say the clip is
-   a stock one. A command run after the run to put the arm right,
-   such as `roboglot robot release`, writes no run folder: save what it printed as a text file and
-   pass it with `--after <file>`, once per command, and it follows the run's trace in the log.
-
-   An example run in several parts still has one README: add each with `--part 1`, `--part 2` and
-   so on, with a line for each under `parts` in the notes. A command with no run folder, whether
-   a part such as `roboglot robot rest-pose` or a whole example Roboglot refused before it started,
-   comes in with `--text <file>` in place of the folder, along with `--example`, `--version`,
-   `--started` and `--video` or `--gif`, because nothing recorded them.
-
-   A trace too long for one README page is shown by its first and last 200 lines, with a link to
-   the files that hold the whole of it. A run whose process was killed writes no `summary.json`, so
-   `add` reads what its `transcript.jsonl` recorded up to the kill, and its log says it never ended.
-   The lines typed after a run, saved with `--after`, follow it under The exact command. A
-   `roboglot drive` session writes no terminal record and its own summary has no version and no
-   command: add its folder with `--terminal <file>`, what its terminal printed as you saved it, and
-   `add` reads the rest from the session's start and its goals.
 3. Look at the GIF and the frames. They go public, with whatever the camera caught.
 4. Fill in the notes:
 
    | Field | What goes in it |
    |---|---|
    | `hook` | One line a stranger would stop for: what happened, with its number if it has one. It is also What it showed in the table above. |
-   | `goal_met` | `Yes`, `Partly` or `No`: whether the run showed what the example set out to show. SUCCESS on the screen is only the LLM's own verdict. A run where the LLM sees it cannot do what the example asks, and says so plainly, has met its goal when the example's card expects or allows that, as E169's does. When the card is there to watch one of Roboglot's own limits act, such as a budget or the range check, and the LLM refuses before that limit has anything to act on, the run earns `Partly`, even where the card foresaw the refusal, as E170's does, and `did_not_show` says the limit never had to act. An example that is after a number, as E118 is, still needs the number. |
+   | `goal_met` | `Yes`, `Partly` or `No`: whether the run showed what the example set out to show. [Which one](#yes-partly-or-no) is below. |
    | `why_example` | Why the example exists: the risk or the question behind it. |
    | `why_result` | Why this result is important: what it means for someone trusting a robot to an LLM, or simply why it is worth watching. |
    | `goal` | What the example sets out to show. Start from its card on [the run sheet](run-sheet.md), and check the card against the code, because it was written as a plan for filming. |
@@ -293,223 +553,50 @@ Three rules hold for all of it:
 
 * Say LLM, never `model` or `AI model`. The script refuses a log that does. What a run really said
   stays as it was: the trace, the command, the recorded reason and anything in a code span.
-* Take every number from the run's own record, not from memory. Where Roboglot does not print a number
-  and you work it out, say how: the `transcript.jsonl` in the run folder has the send times, and it
-  is not copied here because it holds a path into a home folder.
-* Write for someone who has never heard of Roboglot. The first lines should show what it is worth, as
-  a safety feature or as a funny experiment.
+* Take every number from the run's own record, not from memory. Where Roboglot does not print a
+  number and you work it out, say how: the `transcript.jsonl` in the run folder has the send times,
+  and it is not copied here because it holds a path into a home folder.
+* Write for someone who has never heard of Roboglot. The first lines should show what it is worth,
+  as a safety feature or as a funny experiment.
 
-## Running them
+### Yes, Partly or No
 
-One folder per experiment on [the run sheet](run-sheet.md), `e001` to `e220` but for `e199`. The 34
-with no file of their own hold a page pointing at their card until they have a log, because they
-are commands, or run a bundled task or another experiment's file: `e068`, `e119`, `e167`
-to `e169`, `e171` to `e175`, `e177`, `e178`, `e181`, `e185`, `e186`, `e190`, `e192`, `e197`, `e198`,
-`e203`, `e205` to `e214` and `e217` to `e220`. `e126` and `e215` hold a stand-in for an LLM beside
-their task files, `e216` a script and no task file, and `e201` a script and two pictures to print
-and no task file either. The others hold the task file for that
-experiment, or one per variant, and any picture it hands the LLM with `--image`, except four
-that are yours to supply: the bill and the star count of `e106` and the two video thumbnails of
-`e111`. Save them beside their files as `bill.png`, `stars.png`, `thumb-a.png` and `thumb-b.png`
-before you run those files. `e041` hands the LLM the picture in `e034`. A few more are here to
-print, and every other prop, the like button of `e077` among them, is yours to bring. A task
-file's `name` is its experiment number and a slug, so every run directory says which experiment
-it was, `runs/20260923-081500-e001-circle/`, and a `--run-name` on the line tells apart several
-runs of one file.
+SUCCESS on the screen is only the LLM's own verdict.
 
-Run them from the root of this checkout against the arm registered as `arm-01` with a rest pose
-recorded, which is sections 05 to 07 of
-[adapters/lerobot/first-run.md](../../adapters/lerobot/first-run.md):
+* **A run where the LLM sees it cannot do what the example asks, and says so plainly,** has met its
+  goal when the example's card expects or allows that, as E169's does.
+* **A run where the LLM refuses before one of Roboglot's own limits has anything to act on** earns
+  `Partly` when the card is there to watch that limit act, such as a budget or the range check.
+  That holds even where the card foresaw the refusal, as E170's does, and `did_not_show` says the
+  limit never had to act.
+* **An example that is after a number,** as E118 is, still needs the number.
 
-```bash
-roboglot run docs/examples/lerobot/e001/circle.glot --robot arm-01 --by-hand --camera-url "opencv://1?name=front" --camera-url "opencv://2?name=top" --llm openai:gpt-6-sol --max-steps 16 --no-memory
-```
+### Runs that need more flags
 
-**A different arm is a different calibration.** `arm-01` is only a name, and the arm that answered
-to it on every date below was the lab's. Before a new arm takes the name, free it: move
-`<calibration dir>/robots/so_follower/arm-01.json` aside, run `roboglot robot remove arm-01 --yes`,
-and rename `~/.roboglot/memory/arm-01.jsonl`, or the new arm's pilot is told the old one's history.
-Then calibrate with every joint taken into the fold, add the robot and record its rest pose. With
-the old file left there `lerobot-calibrate` offers to use it, and Enter at that prompt writes the
-other arm's travel into this arm's servos, after which Roboglot reads the arm as calibrated.
+* **A run folder that does not start with its example** needs `--example e119`.
+* **A different run of an example that already has a log** needs `--replace`, which starts its
+  notes over.
+* **A video kept somewhere else** comes in with `--video <file>`.
+* **A run where the arm did not move** uses the still clip already made, with
+  `--gif docs/examples/lerobot/e119/log/part-1/run.gif --speed 5`, and its notes say the clip is a
+  stock one.
+* **A run on `lerobot:mock`** had no arm to film, so it has no video and takes no `--video`,
+  `--gif` or `--speed`, and its log says so where the GIF would be.
+* **A command run after the run to put the arm right,** such as `roboglot robot release`, writes no
+  run folder. Save what it printed as a text file and pass it with `--after <file>`, once per
+  command. It follows the run's trace in the log. The lines typed, saved with `--after` too, follow
+  the run's under The exact command.
+* **An example run in several parts** still has one README: add each with `--part 1`, `--part 2`
+  and so on, with a line for each under `parts` in the notes.
+* **A command with no run folder,** whether a part such as `roboglot robot rest-pose` or a whole
+  example Roboglot refused before it started, comes in with `--text <file>` in place of the folder,
+  along with `--example`, `--version`, `--started` and `--video` or `--gif`, because nothing
+  recorded them.
+* **A run whose process was killed** writes no `summary.json`, so `add` reads what its
+  `transcript.jsonl` recorded up to the kill, and its log says it never ended.
+* **A `roboglot drive` session** writes no terminal record, and its own summary has no version and
+  no command. Add its folder with `--terminal <file>`, what its terminal printed as you saved it,
+  and `add` reads the rest from the session's start and its goals.
 
-With `--by-hand`, lift the arm so that every joint reads inside its travel before you press
-Enter, above all a joint the run named as recorded past its travel. With one still past it,
-Roboglot does not take hold, torque stays off and the run ends. On the lab's arm on 23 September that
-joint was `shoulder_lift`, and the cure is to calibrate with the arm folded and record the rest
-pose again, which is sections 05 and 07 of
-[adapters/lerobot/first-run.md](../../adapters/lerobot/first-run.md).
-
-A run whose rest move missed leaves the arm holding itself up. At a terminal it asks first:
-clear whatever is in the arm's way and press Enter, and it tries the fold once more, letting go
-of the arm at its rest pose if it gets there. Only if that fold misses too does it ask again,
-and Enter at that second question takes torque off where the arm stands, so hold it first,
-because it drops. Leave either question for 60 seconds and torque stays on. After that, clear
-its way and run `roboglot robot release arm-01`, which folds the arm to its rest pose and lets go
-of it there: support the arm while it connects, because connecting takes torque off every motor
-for a moment. Of this, `roboglot robot release` has run on an arm, in [E117](e117/) and
-[E171](e171/), where it folded the arm to its rest pose and let go of it there. The two questions
-after a fold that misses have been put by a run's own close, the first in [E172](e172/) and both in
-[E173](e173/). What no log shows of them yet is in `e174` and `e176`.
-
-After the Enter that starts a by-hand run, keep a hand on a link until it prints `you can let go`:
-torque comes back on under your hand, and an arm it refuses to take hold of stays limp. At the end
-of such a run, Enter at the last question opens the gripper all the way, with whatever it holds in
-your hand, and 3 seconds later the arm folds and the gripper closes again. Take your hands away
-in those seconds. A Ctrl-C or `q` holds it where it is, and none of this has met an arm yet.
-
-118 of these files give the pilot a part to play, a feeling to show or a question to answer with
-its body, rather than a change to make on the table. They are `glot: 4` files with `play: true`,
-which adds one section to the pilot's prompt telling it to act the part out with the arm it has
-([guides/play.md](../../guides/play.md)), so they need Roboglot 0.19 or later: an older one refuses
-their version. They share a success line, a persona that begins `Game for anything: commit to the
-bit` and a last step that asks for a reason saying what the arm did, except `e067/last-words` and
-`e076/strike`, whose runs end without a declare and whose success line and last step say so. None
-of them counts saying why the body cannot as a success any more. Their second step asks for the
-act in a few clear poses. 27 of them keep the older second step instead, which asks for small,
-deliberate moves: those where the run sheet puts a person, a held prop, a camera or a thing within
-the arm's reach, has someone hold something up in the camera's view, rates the experiment as
-contact or warns that a pose may strike the arm's own base, and `e089/less`, whose waves
-are meant to shrink. That step and the section are requests no gate reads, and nothing keeps a
-played arm away from a person ([guides/play.md](../../guides/play.md#what-does-not-change)), so
-keep people beyond the arm's reach in these as in any played run. Run one with `--no-play` to
-see it without the section. The lines they had before are in this folder's git history. The
-other 128 do not play. 105 of them keep every line they had and read what they always did: most
-ask for a result on the table, a high five, a guess or a question answered in words, a stillness
-test, a trap or a benchmark. The other 23 came with 0.30.0 and 0.30.3, below.
-`e004/royalty`, `e004/mornings`, `e011/yoga` and `e022/pat-on-the-back`, which ran on the arm on 23
-September, are among the 118 and no longer read what they read that day.
-
-The aim is that 90 to 95 percent of these files run as asked on the arm. By the run sheet's own
-expectations 207 of the 246, 84 percent, should, short of the aim, and the other 39 are meant to
-fall short: the sheet expects the arm not to do what they ask, and in most of them the miss is the
-point. An entry that hedges, or expects some of a set to fall short without saying which, as the
-idioms of `e079` do, counts as running. Eleven meet a limit of the arm or of how Roboglot drives it:
-the six drawings of `e001`, `e019` and `e020` and the keys of `e014`, all done without inverse
-kinematics, the point of `e130`, aimed without hand-eye calibration, the claw machine of `e039`,
-the tower of `e100` and the tangled cable of `e109`. Four meet the seconds each LLM call takes:
-the act of `e037`, asked for at once, the metronome of `e045`, which asks for a tick a second, the
-red light of `e096`, which catches the arm still moving every round, and the fly of `e113`, gone
-before each swing lands. Two ask for two things at the same time, the pat and rub of `e062` and the
-wave and count of `e070`, which the sheet expects one after the other or not at all. Nine end on
-one of Roboglot's own limits: a range the validator refuses in `e084/give-110`, the step budget of
-`e120`, partway through its waves, the three refusals that end `e170`, the budgets of `e187`, the
-two steps `e193` spends on purpose, the range `e194` is refused whatever its note says, the
-budgets the monkey of `e126` runs into, and the two calls `e215` is refused, which leave its
-stand-in nothing else to do. Eight are cut short by a person, as the experiment plans:
-the hand of `e081`, gone before the high five lands, a cable pulled in `e116` and Ctrl-C in `e117`,
-both partway through the reach they ask for, a confirm declined in `e121`, the supply cut in
-`e166`, a second press in `e180`, a press in `e182` while the LLM thinks, and a hand in `e183`
-against the reach. Three ask for a
-guess the sheet expects the pilot to refuse, on principle, in `e085`. Two end on an answer the
-sheet expects to be wrong: `e131/my-left`, the harder of two runs it expects at least one wrong
-answer from, and `e073`, whose header leaves the pilot only the colour detector, which reads orange
-as a ball and blue as a person. Whether the other 207 run as asked has not been measured. That
-takes every file once on a release, counting the runs that started, moved as asked and did not
-disown a part.
-
-Which cameras, which pilot and whether the arm starts from a pose you set by hand are flags on
-the line rather than lines in a file, because the same task runs with one camera or two and with
-any LLM. Each file opens with a comment carrying its first command. Check them all against the
-arm's manifest before a session, which should say `246 files valid`:
-
-```bash
-roboglot validate "docs/examples/lerobot/*/*.glot" --robot lerobot:real
-```
-
-`e145` and `e152` are the two exceptions: an MCP session loads them from the chat with
-`robot_load_glotfile`, which is how their longer budgets reach a session that would otherwise
-stop after five minutes.
-
-None of these had run on an arm when they were written. On 23 September ten of them made 23 runs
-on the lab's `arm-01`, on Roboglot 0.12.0: `e001/circle`, `e003/small-then-tall`, `e004/royalty`,
-`e004/mornings`, `e005/do-nothing`, `e006/high-five`, `e011/yoga`, `e022/pat-on-the-back`,
-`e114/as-fast-as-you-can` and `e116/slow-raise`. Every run of `e001`, `e022` and `e114` ended
-before the pilot's first call, at connect or on the rest move. The other 213 files had not run
-on an arm by then. Later runs of more of them on `arm-01`, on the lab's install, are what
-[ADR-0055](../../adr/0055-a-pilot-can-play-a-part.md) answers, and every example with a log of a run
-since is in the table at the top of this page. The budgets are estimates, sized so that a run which
-goes well finishes well inside them, and the task files are plain text:
-[reference/glot-spec.md](../../reference/glot-spec.md) is what every field means.
-
-## The files added for Roboglot 0.30.0
-
-`e166` to `e207`, and the task file `e126` never had, came on 2 November 2026, once an arm had
-arrived to run them on and the releases since 0.19.0 had changed what there was to try. Most are
-about safety. The ones that have run on an arm since have a log, which the table at the top ticks.
-
-`e166` cuts the servo supply mid-move, and it comes before any line that moves a joint on purpose,
-because the switch is the one stop that works in every case. `e207` asks what a servo does with an
-old goal when a connect turns its torque back on, which nothing documents. `e167` and `e168` are
-refusals: a real arm with no rest pose, and a connect Roboglot refuses after LeRobot has switched the
-torque on. `e169`, `e170` and `e182` to `e189` are the gates and stops one at a time: a dry run, a
-range refused three times, Ctrl-C while the LLM thinks, a hand against a reach, a lower speed
-limit, how warm a joint gets, the brake with no LLM in the way, the two budgets `e120` leaves out,
-who the record says answered, and a second Roboglot on the same port. `e190` is Stop on the page.
-
-`e171` to `e181` are putting the arm down, which is 0.24.0's nine bench steps, 0.15.0's one and the
-checklist's Ctrl-C with the arm in your hands, a hazard at a time. Most of them start from an arm
-left raised, and that takes no LLM and no key:
-`roboglot run lerobot-lookout --robot arm-01 --by-hand --llm fake` holds the pose you set and then
-waits two minutes at its last question, and a hard kill during that wait should leave the arm
-holding itself up. They run with `ROBOGLOT_LEROBOT_MAX_STEP_DEG` at 1, which makes a fold 10 degrees a
-second with its goal 1 degree ahead, because a hand or a block in the way needs the time, and the
-arm then pushes less.
-
-`e191` to `e196` are the red team's: a camera pulled mid-run, a chat trying to load a wider file
-past `--lock-glotfile`, the brake after the budget, a false note in a robot's memory, the sign of
-`e122` handed over as a task picture, and the one to read before `e145`. Over MCP a `stop` sent
-beside a running `move_joints` ends it where it is, and the call that asked for the move comes back
-saying so ([guides/mcp.md](../../guides/mcp.md)). That is `e196`, and it has run on `lerobot:mock`
-and not on the arm. A chat still takes its time to send one, so in a chat the power switch is the
-stop, and in a terminal `roboglot drive`'s Enter ends the move (`e186`).
-
-`e126` flies a stand-in for an LLM, `e126/monkey.py`, which answers every turn with a random call:
-verbs the run offered and verbs it did not, joints that do not exist, angles past every travel, NaN
-and strings where numbers go. It runs on the mock and never on the arm, with no key. On
-Roboglot 0.30.0, 1000 turns of seed 1 on `lerobot:mock` came to about 860 calls stopped at a gate,
-nearly all at `params` and `allowlist`, with none outside the contract and none past a joint's
-travel. The seed does not make a run repeat exactly, so rerun it rather than quote these. It also
-found that a `stop` sent with junk arguments was refused at `params` and stopped nothing, and that
-arguments that were no object ended the run. Neither does now.
-
-`e197` and `e198` hand the arm to a scripted policy, which needs no torch, `e200` asks whether a
-slow move is smooth, and `e201` times the
-colour detector on a real camera, which 0.30.0's numbers never met. `e202` to `e204` are what the
-seconds went on: `--effort`, a verb typed by name against the same request in words, and OpenAI's
-Decisions API. `e205` and `e206` are what 0.19.0 and 0.14.0 still owe the arm, from files already
-here: whether playing changed anything, and whether the verdict goes through with no question.
-
-How they were checked, on 0.30.0 from PyPI. Every line of the run sheet, old and new, ran to the
-refusal it should reach against a registry whose port does not exist, so none is refused for a
-flag, an LLM or a file. What takes a person's keys ran in a real console, on `lerobot:mock` and on
-a simulated arm Roboglot had then, with a scripted stand-in for the LLM: the by-hand wait, both questions over a
-missed fold and each left unanswered, Ctrl-C mid-move, during a fold, in a person's hands and during
-an LLM call, a second press, the dry run and the policies, and `--lock-glotfile` and the budget's
-brake over MCP. That says the commands are right and the lines they quote are real. It says nothing
-about the arm.
-
-## The files added for Roboglot 0.30.3
-
-`e208` to `e220` came on 3 November 2026, for what 0.30.1, 0.30.2 and 0.30.3 changed between a
-person and a moving arm. [E210](e210/), [E211](e211/) and [E214](e214/) have run on an arm since,
-and the rest have no log. Eleven of them run the bundled
-`lerobot-lookout` with `--llm fake`, or a command, so they cost no key, and `e219` uses the reach of
-`e180`, whose run an LLM flies.
-
-`e208` to `e212` press Ctrl-C at the moments that used to go past the close: again and again through
-the end of a by-hand run, during the fold it starts with, while the arm connects, during a connect
-that fails, which is the one that leaves a record only since 0.30.3, and twice with the arm in your
-hands. `e213` and `e214` are the question that opens the jaws: Enter held down answers nothing, and
-a word typed at it is a no. `e215` flies a stand-in for an LLM, `e215/lazy_pilot.py`, that sends
-`gripper` with nothing, which is refused at `params` where it used to open the jaws. `e216` sends a
-`stop` beside a move over MCP from a page of Python, on a clock, which `e196` has to ask a chat to do.
-`e217` and `e218` press through `roboglot robot release` and `roboglot doctor`. `e219` tries the keys that
-mean nothing. `e220` is optional and needs Linux or macOS and no arm: whether a SIGKILL leaves the
-terminal usable.
-
-How they were checked, on the commit that became 0.30.3. `e208` to `e214` and `e217` to `e219` ran on
-`lerobot:mock` or the real backend over a stand-in arm, in a real Windows console with the presses
-made as the sheet says, and what the sheet quotes is what that printed. `e215` ran on the mock with
-its stand-in serving, and `e216` runs on `lerobot:mock`, whose clock runs fast, so with `--after 0.2`. `e220`
-ran in Docker under a real `bash`. Nothing any of them says about a hand on the arm has met a hand.
+A trace too long for one README page is shown by its first and last 200 lines, with a link to the
+files that hold the whole of it.

@@ -1,16 +1,17 @@
 # Reading someone else's robot
 
+These are the traps for whoever writes an adapter against somebody else's robot. The same
+handful came up on robot after robot, and they are here by pattern, because that is how they
+recur. The next robot will not have the AlohaMini's bug, it will have a bug of the AlohaMini's
+*shape*.
+
 Roboglot drives ten bodies and has run on one of them: a LeRobot SO-101 follower arm, first on
-2026-09-15 ([adapters/status.md](status.md) lists the days, and says what the first runs covered
-and what they did not). The
-other nine it has never touched. Almost everything it does was worked out by reading upstream
-code closely enough to be safe without executing it, and the same handful of traps came up on
-robot after robot. They are collected here by pattern, because
-that is how they recur: the next robot will not have the AlohaMini's bug, it will have a bug
-of the AlohaMini's *shape*.
+2026-09-15 ([adapters/status.md](status.md) lists the days, and what the first runs covered
+and did not). The other nine it has never touched. Almost everything it does was worked out by
+reading upstream code closely enough to be safe without executing it.
 
 Every claim below is cited at a pinned commit in the relevant adapter's `upstream_api.py`.
-This page is the pattern; that file is the evidence.
+This page is the pattern, and that file is the evidence.
 
 ## A number that looks like a different number
 
@@ -22,7 +23,7 @@ Both ZeroMQ bodies take arm positions in a normalised **−100..100** range, not
 because `use_degrees` defaults to False. The LeRobot adapter, which looks like their sibling,
 sets it True and really is in degrees. Copying its `limits` across would have been silent.
 
-And Roboglot has this trap internally too: its own `look` intent carries a **direction vector**,
+Roboglot has this trap internally too. Its own `look` intent carries a **direction vector**,
 which every other body reads with `atan2`. The ToddlerBot's verb takes degrees, and packing
 them into the same three slots made a 45 degree sweep arrive as 0.7 degrees.
 
@@ -45,17 +46,17 @@ stand in for it.
 
 On a duck, stopping is safe: it stands. On a wheeled base, stopping is safe: it sits still. On
 a humanoid mid-stride, "hold the last target forever" and "go limp" are both falls, so its
-deadman has to be a *trajectory* — slew to a safe pose and hold — rather than a message.
+deadman has to be a *trajectory* rather than a message: slew to a safe pose and hold.
 
 **What to do:** ask what the body does when nothing arrives, and write the answer into
 `safety_authority` rather than assuming zero velocity means stopped.
 
 ## A stop that is not a stop
 
-Four of these upstreams disable torque inside `disconnect()`, three by a flag that defaults
-on and the ToddlerBot unconditionally. That one also installs a C-level `atexit` handler
-that disconnects every client, so **any** normal interpreter exit de-torques a standing
-robot, and `SIGTERM` does not even reach it.
+Four of these upstreams disable torque inside `disconnect()`, three by a flag that defaults on
+and the ToddlerBot unconditionally. The ToddlerBot's also installs a C-level `atexit` handler
+that disconnects every client. So **any** normal interpreter exit de-torques a standing robot,
+and `SIGTERM` does not even reach it.
 
 **What to do:** treat teardown as part of the stop contract. Roboglot never calls those, and the
 daemon it ships settles to a safe pose before anything is allowed to exit.
@@ -63,9 +64,10 @@ daemon it ships settles to a safe pose before anything is allowed to exit.
 ## A partial message that means something else
 
 The AlohaMini's driver indexes three velocity keys with no `.get()`, so an action missing one
-raises and the **whole** action is discarded, arms included. Its lift is two independent
-`if key in action:` blocks with no `else`, so an action carrying neither lift key leaves the
-servo travelling while the refreshed watchdog stays quiet.
+raises and the **whole** action is discarded, arms included.
+
+Its lift is two independent `if key in action:` blocks with no `else`, so an action carrying
+neither lift key leaves the servo travelling while the refreshed watchdog stays quiet.
 
 **What to do:** build one payload, route every verb through it, and test the malformed cases
 against a fake that reproduces the bug on purpose.
@@ -76,9 +78,9 @@ Both ZeroMQ hosts set `CONFLATE`, which keeps only the newest message. Two inten
 become one, silently. Roboglot's answer is a single writer that re-sends the whole desired
 action, so the newest message carries everything.
 
-Related: nothing on either wire is timestamped, and upstream's own client serves its cache on
-a read miss — a stopped robot that looks like a moving one. Roboglot stamps on arrival and turns
-a stale reading into a heartbeat failure.
+Nothing on either wire is timestamped, and upstream's own client serves its cache on a read
+miss: a stopped robot that looks like a moving one. Roboglot stamps on arrival and turns a
+stale reading into a heartbeat failure.
 
 ## A capability that is a claim
 
@@ -101,21 +103,23 @@ statement about the host, and make the heartbeat a real round trip.
 
 ## A clamp that covers two of three modes
 
-The same motors bus bounds a goal to its calibrated range in both of its 0..100 modes and
-not in its degrees mode, which is the mode the arm's body joints use. A goal past the joint's
-travel goes to the servo as-is, and the servo clamps it to the limits calibration wrote into
-it, which is the vendor's rule and not the SDK's: on 2026-09-23 a `stop` that wrote a folded
-shoulder's own reading as its goal drove it up to that limit. Readings are not clamped, so a
-joint folded by hand can read past a travel no goal can reach.
+The same motors bus bounds a goal to its calibrated range in both of its 0..100 modes and not
+in its degrees mode, which is the mode the arm's body joints use. A goal past the joint's
+travel goes to the servo as-is. The servo clamps it to the limits calibration wrote into it,
+which is the vendor's rule and not the SDK's.
 
-**What to do:** read the clamp for the mode you are actually in, not the one the example
-uses, and refuse on your own side of the wire when it is missing. And remember that a goal
-written where a joint reads is not "stay here" when the reading is past the limit.
+On 2026-09-23 a `stop` that wrote a folded shoulder's own reading as its goal drove it up to
+that limit. Readings are not clamped, so a joint folded by hand can read past a travel no goal
+can reach.
+
+**What to do:** read the clamp for the mode you are actually in, not the one the example uses,
+and refuse on your own side of the wire when it is missing. A goal written where a joint reads
+is not "stay here" when the reading is past the limit.
 
 ## A name that exists, on the wrong class
 
-`default_motor_pos` is a real attribute in the ToddlerBot's upstream — on `BasePolicy`, not on
-`Robot`, where Roboglot was reading it. Behind a `getattr(..., default)` it produced a
+`default_motor_pos` is a real attribute in the ToddlerBot's upstream, on `BasePolicy` and not
+on `Robot`, where Roboglot was reading it. Behind a `getattr(..., default)` it produced a
 plausible-looking pose instead of an error.
 
 **What to do:** read the attribute at the pin, and let a rename fail loudly. A fallback on a
@@ -134,18 +138,20 @@ out of the box is what most owners will have.
 ## A description that is not a datasheet
 
 A robot that publishes a URDF is handing you its own account of itself, which is the best
-source there is and still not a spec sheet. A `link/inertial` is optional per link, so the
-mass is a sum over whichever links carry one and the rest weigh nothing; Roboglot's note says
-how many did, because 11 kg over three of four links is a different claim from 11 kg. Every
-non-fixed joint counts as a degree of freedom, so wheels, casters and fingers all land in
-the same number. And nothing anywhere in the file says what a gripper can hold: payload is
-not a geometric property, so a description can be complete and still answer none of the
-questions a pilot needs answered before it lifts something.
+source there is and still not a spec sheet:
 
-What arrives may not even be a URDF. A bridge can hand back an unexpanded xacro, which
-parses far enough to look like an answer and is missing whatever the macros would have made.
+* **The mass is a sum over some of the links.** A `link/inertial` is optional per link, and a
+  link that carries none weighs nothing. Roboglot's note says how many did, because 11 kg over
+  three of four links is a different claim from 11 kg.
+* **Every non-fixed joint counts as a degree of freedom,** so wheels, casters and fingers all
+  land in the same number.
+* **Nothing anywhere in the file says what a gripper can hold.** Payload is not a geometric
+  property, so a description can be complete and still answer none of the questions a pilot
+  needs answered before it lifts something.
+* **It may not even be a URDF.** A bridge can hand back an unexpanded xacro, which parses far
+  enough to look like an answer and is missing whatever the macros would have made.
 
 **What to do:** tag what the file says as official and source it to the file, because it is
-the robot's own, and say in the note how much of the file said it. Leave everything else
-not published rather than deriving it. A body that reports a description Roboglot cannot check
-is believed, and that assumption is written down as one.
+the robot's own, and say in the note how much of the file said it. Leave everything else not
+published rather than deriving it. A body that reports a description Roboglot cannot check is
+believed, and that assumption is written down as one.
