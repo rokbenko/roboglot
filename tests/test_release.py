@@ -45,6 +45,7 @@ from roboglot.release import (
     release_where_it_stands,
     settle_missed_fold,
 )
+from tests.support import UNTIL_WITHIN_S, until_async
 
 MISSED = RestResult("stalled", "elbow_flex is at 61 with a goal of 20, and it has stopped moving")
 
@@ -748,6 +749,126 @@ async def test_a_release_pressed_twice_that_goes_on_is_never_said_unsent(
         assert settled.said == RELEASE_INTERRUPTED, settled.said
     finally:
         go_on.set()
+
+
+HELD_DOWN = 8
+"""Presses of a Ctrl-C held down, one on each turn of the loop: twice the four that ended every
+wait there was."""
+
+
+async def test_a_fold_that_stops_a_moment_after_fast_presses_is_said_to_have_stopped(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Each press ended the wait it landed in, so four quick ones, or a Ctrl-C held down, ended
+    all of them, and a fold that honoured its cancel and took a moment to unwind, as a call on the
+    arm's bus does, was said to have gone on: keep clear, and cut its power. Only the waits' bound
+    ends them now. The bound here is one the test never reaches, and the fold unwinds when the
+    test says so, once every press has landed."""
+    monkeypatch.setattr("roboglot.release.STOPPED_FOLD_S", 3 * UNTIL_WITHIN_S)
+    folding, unwound = asyncio.Event(), asyncio.Event()
+    ended: list[str] = []
+    stops: list[str] = []
+
+    async def fold() -> RestResult:
+        folding.set()
+        try:
+            await asyncio.Event().wait()
+        finally:
+            while not unwound.is_set():  # outwaits the cancel, as the arm's bus does a call's
+                with contextlib.suppress(asyncio.CancelledError):
+                    await unwound.wait()
+            ended.append("fold")
+        raise AssertionError("unreachable")
+
+    async def stop() -> None:
+        stops.append("stop after the fold" if ended else "stop over a fold still going")
+
+    settling = asyncio.create_task(
+        settle_missed_fold(Arm(), _Watching(True), MISSED, fold=fold, stop=stop)
+    )
+    try:
+        await asyncio.wait_for(folding.wait(), UNTIL_WITHIN_S)
+        for _ in range(HELD_DOWN):
+            settling.cancel()
+            await asyncio.sleep(0)
+        assert not settling.done() and stops == [], "the presses ended the wait for the fold"
+    finally:
+        unwound.set()
+    settled = await asyncio.wait_for(settling, UNTIL_WITHIN_S)
+    assert settled.said == FOLD_STOPPED, settled.said
+    assert settled.how == "kept" and settled.reason == FOLD_INTERRUPTED
+    assert stops == ["stop after the fold"]
+
+
+async def test_presses_tell_a_fold_that_lost_its_cancel_again_before_the_bound_is_up(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The second telling never waited for the bound where somebody went on pressing, and it must
+    not start to: a fold that lost its first cancel goes on moving the arm until it is told again.
+    The bound is one the test never reaches, so only the presses can have told it."""
+    monkeypatch.setattr("roboglot.release.STOPPED_FOLD_S", 3 * UNTIL_WITHIN_S)
+    timeline: list[str] = []
+    folding, ended = asyncio.Event(), asyncio.Event()
+
+    async def stop() -> None:
+        timeline.append("stop")
+
+    fold = _fold_that_swallows(timeline, folding, ended, cancels=1)
+    settling = asyncio.create_task(
+        settle_missed_fold(Arm(), _Watching(True), MISSED, fold=fold, stop=stop)
+    )
+    try:
+        await asyncio.wait_for(folding.wait(), UNTIL_WITHIN_S)
+        for _ in range(HELD_DOWN):
+            settling.cancel()
+            await asyncio.sleep(0)
+        # not `wait_for`, whose own cancel would count as one more press and be waited out
+        await asyncio.wait({settling}, timeout=UNTIL_WITHIN_S)
+        assert settling.done(), "it was not told again until the bound was up"
+    finally:
+        ended.set()
+    settled = settling.result()
+    assert settled.said == FOLD_STOPPED, settled.said
+    assert timeline[-1] == "stop", f"goals went out after the stop: {timeline}"
+
+
+async def test_a_fold_that_goes_on_under_a_ctrl_c_held_down_is_said_to_once_the_bound_is_up(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The waits are still bounded, however long the presses go on: one on every turn of the loop
+    until it is over, and a fold that catches every cancel, told twice and no more."""
+    monkeypatch.setattr("roboglot.release.STOPPED_FOLD_S", SHORT_STOPPED_FOLD_S)
+    folding, ended = asyncio.Event(), asyncio.Event()
+    told: list[float] = []
+    now = asyncio.get_running_loop().time
+
+    async def fold() -> RestResult:
+        folding.set()
+        while not ended.is_set():
+            try:
+                await ended.wait()
+            except asyncio.CancelledError:
+                told.append(now())
+        return RestResult("arrived", "moved to the rest pose")
+
+    racing = asyncio.create_task(fold_unless_stopped(fold, _Watching(True).stopped))
+    try:
+        await asyncio.wait_for(folding.wait(), UNTIL_WITHIN_S)
+        pressed_at = now()
+        while not racing.done():
+            racing.cancel()
+            await asyncio.sleep(0)
+            assert now() - pressed_at < UNTIL_WITHIN_S, "the presses kept the wait going"
+        waited = now() - pressed_at
+        with pytest.raises(asyncio.CancelledError) as cancelled:
+            racing.result()
+        await until_async(lambda: len(told) == 2, what="it is told twice")
+    finally:
+        ended.set()
+    assert fold_went_on(cancelled.value), "a fold still going was not said to have gone on"
+    # both read off the loop's own clock, the one the waits are bounded by, so no tick is owed
+    assert waited >= 2 * SHORT_STOPPED_FOLD_S, "the presses cut the waits short"
+    assert len(told) == 2, "and no more"
 
 
 def _full_disk_on(stage: str) -> Any:

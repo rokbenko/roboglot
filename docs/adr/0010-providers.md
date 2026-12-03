@@ -39,6 +39,19 @@ own SDK reads, `ANTHROPIC_CUSTOM_HEADERS` and `ANTHROPIC_AUTH_TOKEN` among them 
 release, go where that SDK points by itself, Anthropic's API, `ANTHROPIC_BASE_URL` or a profile's
 address, which is the same rule.
 
+**Amended 2026-12-03:** the Anthropic and Gemini clients are handed what they used to find for
+themselves. The floors are `anthropic` 2.0 and `google-genai` 3.0. Anthropic's client gets one
+credential, `--api-key`, `ANTHROPIC_API_KEY` or `ANTHROPIC_AUTH_TOKEN`, and an address, `--base-url`,
+`ANTHROPIC_BASE_URL` or Anthropic's own, and with no credential in any of them it is left to look for
+a profile and that profile's address. Two variables that each hold a credential are refused.
+`ANTHROPIC_CUSTOM_HEADERS` follows the SDK's own address, as the rule above says of OpenAI's, and
+beside another `--base-url` it is refused rather than omitted: only `--llm anthropic` is built on
+that SDK, so whoever set both for one run meant something, and is told how to say it. Gemini's gets
+the key, the address, `v1beta` and the choice of the Gemini API over Vertex, because 3.0 moved its
+default to `v1`, which by its changelog does not serve some previews, and a timeout, because it
+has none of its own. Neither follows a redirect. No vendor was asked anything for this: it was
+tested through the real libraries against stand-ins on 127.0.0.1.
+
 **Amended 2026-10-26 by [ADR-0063](0063-the-pilots-prompt-is-cached-up-to-where-the-next-request-still-matches.md):** the Anthropic request marks blocks for
 the prompt cache. Its system prompt goes as one text block marked `cache_control`, and at
 most two blocks of its history are marked where the loop foresees the next call still

@@ -69,13 +69,13 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-anthropic = ["anthropic>=1.0,<2"]
+anthropic = ["anthropic>=2.0,<3"]
 # The floor is 1.66 because that is the release the Responses API arrived in, and
 # `providers/openai.py` opens there for the LLMs the catalogue marks. On 1.65 the
 # client carries no `responses` at all, so the old `>=1.50` allowed an install that
 # could only fail at the first call on those LLMs.
 openai = ["openai>=1.66,<4"]
-gemini = ["google-genai>=1.0,<3"]
+gemini = ["google-genai>=3.0,<4"]
 # Nine vendors, one wheel. Each speaks OpenAI's API at its own address, so the extra exists
 # to name the install a reader of `roboglot doctor` or a ProviderNotInstalled actually wants,
 # not because there is a second package to fetch (see EXTRA_FOR in agent/providers/factory.py).
@@ -104,7 +104,7 @@ decision = ["typesafe-sdk>=0.7,<1"]
 # The one decision LLM that runs in this process rather than behind a server: no port, no key,
 # and no request leaving the machine. It pulls torch and transformers, so it is out of `all`.
 laya = ["laya>=0.3,<1"]
-all = ["anthropic>=1.0,<2", "openai>=1.66,<4", "google-genai>=1.0,<3"]
+all = ["anthropic>=2.0,<3", "openai>=1.66,<4", "google-genai>=3.0,<4"]
 # ultralytics brings `opencv-python`, the build that wants a display's libraries, and a headless
 # Linux box has none. The core's own headless wheel used to answer `import cv2` there, so the wheel
 # comes with this extra now that the core has no use for it.
@@ -340,6 +340,8 @@ files = [
     "adapters",
     "bridge",
     "docs/assets",
+    "scripts/docs_blocks.py",
+    "scripts/adapters_docs.py",
     "scripts/models_docs.py",
     "scripts/connect_docs.py",
     "scripts/bodies_docs.py",

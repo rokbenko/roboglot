@@ -1,5 +1,5 @@
-"""Render the tables in `docs/models/` from the code that decides what Roboglot takes, or check
-that the pages still hold what the code says.
+"""Render the tables in `docs/models/`, and the README's two of the same rows, from the code that
+decides what Roboglot takes, or check that the pages still hold what the code says.
 
 Every table on those pages that names a model, a vendor, a flag, a key or a rate sits between two
 markers this script owns, and the rows between them are the catalogues rendered:
@@ -21,9 +21,11 @@ from __future__ import annotations
 import importlib
 import re
 import sys
-from collections.abc import Callable, Sequence
-from pathlib import Path
+from collections.abc import Sequence
 
+from docs_blocks import Block, Script, anywhere, table
+
+from roboglot.adapters.catalogue import ARM_BENCH, MARK
 from roboglot.adapters.policies import FAMILIES, NOT_SERVED, PolicyFamily
 from roboglot.agent.decision.catalogue import (
     DECISIONS_API,
@@ -47,9 +49,6 @@ from roboglot.agent.providers.catalogue import (
 from roboglot.agent.providers.factory import EXTRA_FOR, KEY_ENV, OPENAI_COMPATIBLE
 from roboglot.agent.providers.local import PRESETS as LOCAL_PRESETS
 from roboglot.agent.providers.openai import BASE_URL_ENV, DEFAULT_BASE_URL
-
-REPO = Path(__file__).resolve().parents[1]
-DOCS = REPO / "docs"
 
 #: Who makes or runs each thing a page names, as a reader would say it. A name the code adds
 #: and this table does not know is an error rather than a blank cell, so a new vendor cannot
@@ -103,6 +102,36 @@ COMPANIES: dict[str, str] = {
     "decision:laya": "Laya",
 }
 
+#: What the README's table of pilots calls each one a person picks: the LLM's name where its vendor
+#: is known by it, and the server's where the LLM is one's own.
+PILOTS: dict[str, str] = {
+    "anthropic": "Claude",
+    "openai": "OpenAI",
+    "gemini": "Gemini",
+    "grok": "Grok",
+    "mistral": "Mistral",
+    "deepseek": "DeepSeek",
+    "cohere": "Cohere",
+    "qwen": "Qwen",
+    "kimi": "Kimi",
+    "glm": "GLM",
+    "meta": "Meta",
+    "openrouter": "OpenRouter",
+    "ollama": "Ollama (local)",
+    "vllm": "vLLM (local)",
+    "llamacpp": "llama.cpp (local)",
+    "lmstudio": "LM Studio (local)",
+    "local": "any OpenAI compatible server",
+}
+
+#: What a local server's line adds to its name, where a line without it would not show how the
+#: server is used: the id of an LLM it serves, or the address a preset has none of.
+LOCAL_ARGS = {
+    "ollama": ":qwen3:8b",
+    "vllm": ":Qwen/Qwen3-8B",
+    "local": " --base-url http://host:8000/v1",
+}
+
 #: The vendors whose own SDK picks the address, which Roboglot leaves alone.
 SDK_ADDRESS = ("anthropic", "gemini")
 
@@ -152,17 +181,6 @@ def company(name: str) -> str:
         raise SystemExit(
             f"scripts/models_docs.py has no company for {name!r}: add it to COMPANIES"
         ) from None
-
-
-def cell(text: str) -> str:
-    """A table cell: a pipe escaped, so `off|shadow|on` cannot split a row."""
-    return text.replace("|", "\\|")
-
-
-def table(header: Sequence[str], rows: Sequence[Sequence[str]]) -> str:
-    lines = ["| " + " | ".join(header) + " |", "|" + "---|" * len(header)]
-    lines += ["| " + " | ".join(cell(c) for c in row) + " |" for row in rows]
-    return "\n".join(lines)
 
 
 def rate(value: float | None) -> str:
@@ -375,6 +393,89 @@ def roles() -> str:
     return table(("Role", "Named with", "Required", "What Roboglot names", "Page"), rows)
 
 
+def _listed(parts: Sequence[str], word: str = "and") -> str:
+    """`a`, `a and b`, or `a, b and c`."""
+    return f" {word} ".join(part for part in (", ".join(parts[:-1]), parts[-1]) if part)
+
+
+def _flown() -> str:
+    """The LLMs that have piloted a real robot, each with the first day it did."""
+    first: dict[str, str] = {}
+    for day in ARM_BENCH:
+        for runs in day.runs:
+            for pilot in runs.pilots:
+                first.setdefault(pilot, day.day)
+    said = _listed([f"`{pilot}` first on {day}" for pilot, day in first.items()])
+    have = "LLM has" if len(first) == 1 else "LLMs have"
+    text = f"{MARK['verified']} {number_word(len(first))} {have} flown the SO-101 arm, {said}"
+    if not any(pilot.startswith("openrouter:") for pilot in first):
+        text += ". No OpenRouter LLM has answered a real Roboglot request"
+    return text
+
+
+def readme_roles() -> str:
+    """The same three roles as a front page says them: what each does, and how far it has got."""
+    ids = sum(len(llms_for(name)) for name in CLOUD_NAMES)
+    vlas = sum(1 for family in FAMILIES if family.takes_words)
+    servers = _listed([company(name) for name in LOCAL_NAMES if LOCAL_PRESETS[name]], "or")
+    rows = [
+        [
+            "**Pilot LLM**, required",
+            "`--llm VENDOR[:LLM]`",
+            "reads the robot's manifest, plans, calls its verbs one turn at a time and judges the "
+            "result",
+            f"{ids} LLM ids from {number_word(len(CLOUD_NAMES))} cloud vendors, more through "
+            f"OpenRouter, and any LLM your own {servers} serves",
+            _flown(),
+        ],
+        [
+            "**Decision LLM**, optional",
+            "`--decision-llm NAME[:LLM]`",
+            "answers the turns that are a choice among calls the body already has, with a "
+            "probability, and writes nothing",
+            f"{number_word(len(PRESET_NAMES))} decision LLMs, hosted or your own",
+            f"{MARK['bound']} stand-ins only. None has answered a real robot",
+        ],
+        [
+            "**Learned policy**, the SO-101 arm only",
+            "`--policy-url`, to `roboglot policy serve` or to an endpoint as `hf:NAME`",
+            "drives the arm for one `manipulate` or `pick` segment, at the arm's rate, with every "
+            "goal held to its travel",
+            f"{number_word(len(FAMILIES))} LeRobot policy types from the Hub, {number_word(vlas)} "
+            f"of them VLAs: {_listed([family.label for family in FAMILIES])}",
+            f"{MARK['bound']} a trained ACT from the Hub has answered Roboglot's own client from a "
+            "laptop's CPU, and none has driven the real arm",
+        ],
+    ]
+    header = ("Role", "Named with", "What it does", "What Roboglot names", "How far it has got")
+    return table(header, rows)
+
+
+def readme_pilots() -> str:
+    """One row per pilot with a line that runs it as it stands, the cloud's first, then the
+    scripted one that needs no key, then your own servers, the one with no preset last."""
+
+    def row(name: str, key: str) -> list[str]:
+        if name not in PILOTS:
+            raise SystemExit(
+                f"scripts/models_docs.py has no pilot called {name!r}: add it to PILOTS"
+            )
+        extra = EXTRA_FOR[name]
+        run = f'uvx --from "roboglot[microduck,{extra}]" roboglot run hello-world --llm {name}'
+        return [PILOTS[name], f"`roboglot[{extra}]`", key, f"`{run}{LOCAL_ARGS.get(name, '')}`"]
+
+    scripted = '`uvx --from "roboglot[microduck]" roboglot run hello-world --llm fake`'
+    rows = [
+        *(row(name, key_cell(name)) for name in CLOUD_NAMES),
+        ["fake (scripted)", "none", "none", scripted],
+        *(
+            row(name, f"`{KEY_ENV[name]}`, or none")
+            for name in sorted(LOCAL_NAMES, key=lambda name: LOCAL_PRESETS[name] is None)
+        ),
+    ]
+    return table(("Provider", "Extra", "Key", "Run"), rows)
+
+
 def _code(text: str) -> str:
     """A need as a page writes it: a `--pin REPO@REVISION` and a config key set as code."""
     text = re.sub(r"(--pin [\w./-]+@REVISION)", r"`\1`", text)
@@ -485,93 +586,34 @@ def vendor_roles() -> str:
     return table(header, rows)
 
 
-#: Every block, by the name its markers carry: what renders it and the file it is rendered
-#: from, which the start marker names so a reader of the page knows where to change a row.
-BLOCKS: dict[str, tuple[str, Callable[[], str]]] = {
-    "roles": ("roboglot/agent/providers/catalogue.py and roboglot/adapters/policies.py", roles),
-    "pilot-vendors": ("roboglot/agent/providers/factory.py", pilot_vendors),
-    "pilot-local": ("roboglot/agent/providers/local.py", pilot_local),
-    "pilot-ids": ("roboglot/agent/providers/catalogue.py", pilot_ids),
-    "decision-rows": ("roboglot/agent/decision/catalogue.py", decision_rows),
-    "policy-served": ("roboglot/adapters/policies.py", policy_served),
-    "policy-refused": ("roboglot/adapters/policies.py", policy_refused),
-    "vendor-roles": ("the three catalogues", vendor_roles),
-}
+_PILOTS = "roboglot/agent/providers/catalogue.py"
+_POLICIES = "roboglot/adapters/policies.py"
 
-#: Which blocks each page under `docs/` carries, once each, in this order.
-PAGES: dict[str, tuple[str, ...]] = {
-    "models/README.md": ("roles",),
-    "models/pilot-llms.md": ("pilot-vendors", "pilot-local", "pilot-ids"),
-    "models/decision-llms.md": ("decision-rows",),
-    "models/vlas.md": ("policy-served", "policy-refused"),
-    "models/vendors.md": ("vendor-roles",),
-}
-
-_START = re.compile(r"^<!-- generated: ([a-z0-9-]+)\b[^\n]*-->$", re.M)
-"""A block's start, with or without the sentence the script writes after its name, so a new
-block can be added to a page as `<!-- generated: NAME -->` and an end marker, and filled."""
-_END = re.compile(r"^<!-- end generated: ([a-z0-9-]+) -->$", re.M)
-
-
-def start_marker(name: str) -> str:
-    source = BLOCKS[name][0]
-    return (
-        f"<!-- generated: {name}, by scripts/models_docs.py from {source}. Change a row there "
-        "and run the script, not this table. -->"
-    )
-
-
-def rewrite(text: str, page: str) -> str:
-    """`text` with every block `page` carries rendered afresh between its markers.
-
-    Refused rather than guessed: a block this script does not know, one the page should carry
-    and does not, one that appears twice or out of order, and one with no end marker."""
-    text = text.replace("\r\n", "\n")
-    wanted = PAGES[page]
-    found = _START.findall(text)
-    if unknown := sorted(set(found) - set(BLOCKS)):
-        raise ValueError(f"docs/{page} has blocks this script does not render: {unknown}")
-    if tuple(found) != wanted:
-        raise ValueError(f"docs/{page} carries the blocks {found}, and should carry {list(wanted)}")
-    for name in wanted:
-        start = next(m for m in _START.finditer(text) if m.group(1) == name)
-        end = next((m for m in _END.finditer(text, start.end()) if m.group(1) == name), None)
-        if end is None:
-            raise ValueError(f"docs/{page}'s block {name} has no end marker")
-        body = BLOCKS[name][1]()
-        text = (
-            text[: start.start()]
-            + start_marker(name)
-            + "\n\n"
-            + body
-            + "\n\n"
-            + text[end.start() :]
-        )
-    return text
-
-
-def main(argv: Sequence[str]) -> int:
-    check = "--check" in argv
-    stale = []
-    for page in PAGES:
-        path = DOCS / page
-        with open(path, encoding="utf-8", newline="") as f:
-            old = f.read()
-        new = rewrite(old, page)
-        if old.replace("\r\n", "\n") == new:
-            continue
-        stale.append(page)
-        if not check:
-            with open(path, "w", encoding="utf-8", newline="") as f:
-                f.write(new)
-    if stale and check:
-        print("stale pages in docs/: " + ", ".join(stale))
-        print("run: uv run --no-sync python scripts/models_docs.py")
-        return 1
-    for page in stale:
-        print(f"rewrote docs/{page}")
-    return 0
-
+SCRIPT = Script(
+    "models_docs",
+    blocks={
+        "roles": Block(f"{_PILOTS} and {_POLICIES}", anywhere(roles)),
+        "pilot-vendors": Block("roboglot/agent/providers/factory.py", anywhere(pilot_vendors)),
+        "pilot-local": Block("roboglot/agent/providers/local.py", anywhere(pilot_local)),
+        "pilot-ids": Block(_PILOTS, anywhere(pilot_ids)),
+        "decision-rows": Block("roboglot/agent/decision/catalogue.py", anywhere(decision_rows)),
+        "policy-served": Block(_POLICIES, anywhere(policy_served)),
+        "policy-refused": Block(_POLICIES, anywhere(policy_refused)),
+        "vendor-roles": Block("the three catalogues", anywhere(vendor_roles)),
+        "readme-roles": Block("the three catalogues and ARM_BENCH", anywhere(readme_roles)),
+        "readme-pilots": Block(
+            "roboglot/agent/providers/factory.py and local.py", anywhere(readme_pilots)
+        ),
+    },
+    pages={
+        "README.md": ("readme-roles", "readme-pilots"),
+        "docs/models/README.md": ("roles",),
+        "docs/models/pilot-llms.md": ("pilot-vendors", "pilot-local", "pilot-ids"),
+        "docs/models/decision-llms.md": ("decision-rows",),
+        "docs/models/vlas.md": ("policy-served", "policy-refused"),
+        "docs/models/vendors.md": ("vendor-roles",),
+    },
+)
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
+    sys.exit(SCRIPT.main(sys.argv[1:]))
