@@ -1378,8 +1378,8 @@ is sure to land before the queue runs out.
 
 - **A token, always.** With no `--token-file` the server writes one to `~/.roboglot/policy.token`
   the first time, readable by you alone where the OS allows, and reads it after that. The
-  client reads `--policy-token`, then `ROBOGLOT_POLICY_TOKEN`, then that file. It rides in one
-  header, never in a URL, and is compared in constant time. Both ends refuse a token shorter
+  client reads `--policy-token`, then `ROBOGLOT_POLICY_TOKEN`, then that file, which it reads for
+  a server at `127.0.0.1` or `::1` and for no other. It rides in one header, never in a URL, and is compared in constant time. Both ends refuse a token shorter
   than 16 characters, or with a space or a line break inside it, and say where it came from
   without quoting it: `openssl rand -hex 32` makes one.
 - **Loopback, unless you say otherwise.** The server binds `127.0.0.1`, or `::1` when told, and
@@ -1450,6 +1450,10 @@ a Hub token that has been granted its gated tokenizer.
 
 Loading one reads before it builds, and refuses rather than guesses:
 
+- **The revision.** The checkpoint is named at a whole commit, or at a tag the Hub says is one, and
+  a branch or a pull request is refused before anything is fetched. With `HF_HUB_OFFLINE` set
+  nothing is fetched and the Hub cannot be asked, so the name given is served from the commit the
+  Hub's cache on that machine holds for it, which the record says, and `main` is still refused.
 - **The JSON first.** `config.json` and both processor JSONs are fetched at the revision named,
   and nothing else of the repository. A policy type other than those six is refused, so is a
   feature that is neither the state, an image nor the action, and so is a processor step named
@@ -3376,6 +3380,7 @@ worst: Roboglot's own token on the server is the lock, whatever the proxy in fro
 | `HF_TOKEN, then HUGGING_FACE_HUB_TOKEN, then the file HF_TOKEN_PATH names, $HF_HOME/token by default` | where the account's token is found, as huggingface_hub finds it, and nothing more: no OIDC exchange, no Colab vault, and never `HF_ENDPOINT`, since no variable moves where Roboglot sends it |
 | `GET https://huggingface.co/api/whoami-v2` | the account a token belongs to, which is the namespace an endpoint is created in unless one is named. It is rate limited on purpose, so `up` asks it once |
 | `GET https://huggingface.co/api/models/{repo}/revision/{revision}` | whether a checkpoint or a `--pin` is gated or private, which `up` refuses without a `--hub-token-from` before anything is created |
+| `GET https://huggingface.co/api/models/{repo}/refs` | which of a repository's names are tags: a checkpoint or a `--pin` at a branch is refused before anything is created, and a whole commit asks nothing. Read on 2026-12-03 from what huggingface_hub 1.33.0 asks and reads, in its wheel, and not from the Hub's own answer |
 | `GET https://huggingface.co/{repo}/raw/{revision}/config.json` | the checkpoint's config, read and checked as the server would check it on a GPU, before an endpoint exists to fail on it |
 | `GET https://pypi.org/pypi/{project}/{version}/json: urls[].upload_time_iso_8601` | a Roboglot that is not a release on PyPI is refused, and the container's `--exclude-newer` is set an hour after the release's last file |
 | `uvx --exclude-newer: an RFC 3339 timestamp, compared with each file's upload time` | every start of an endpoint, the first and one a month later from zero, resolves the same torch and transformers |
