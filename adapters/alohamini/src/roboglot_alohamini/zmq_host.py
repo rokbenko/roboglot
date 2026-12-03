@@ -31,10 +31,13 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import logging
 import math
+import re
 import threading
 import time
 from collections.abc import AsyncIterator
+from dataclasses import dataclass
 from io import BytesIO
 from typing import Any, Protocol
 from urllib.parse import parse_qs, urlsplit
@@ -49,6 +52,8 @@ from roboglot.transport.base import (
     Intent,
     RobotState,
     TransportError,
+    check_frame_pixels,
+    frame_header_guard,
 )
 from roboglot_alohamini import upstream_api as up
 from roboglot_alohamini.verbs import (
@@ -61,6 +66,8 @@ from roboglot_alohamini.verbs import (
     joints_for,
     model_from_keys,
 )
+
+log = logging.getLogger(__name__)
 
 DEFAULT_HOST = "127.0.0.1"
 CMD_PORT = int(up.PORT_ZMQ_CMD.name)
@@ -76,8 +83,12 @@ POLL_MS = 200
 CONNECT_TIMEOUT_S = 5.0
 CALL_TIMEOUT_S = 3.0
 STOP_REPEATS = 3
-"""`stop_base` writes with num_retry=0 and shares a bus with the lift, so one lost serial
-packet loses the stop. Saying it more than once is cheap."""
+"""How many times a stop sends its payload, one after the other. `stop_base` writes with
+num_retry=0 and shares a bus with the lift, so one lost serial packet loses the stop, but the
+three leave within one host cycle on a socket that keeps only the newest message, into the host's,
+which does the same (`up.CMD_SOCKET_CONFLATE`): as a rule the host takes one and makes one write of
+it. If that packet is lost, what stops the base and the lift is the host's own watchdog, a second
+after the last command it took (`WATCHDOG_MS`), if its loop still runs."""
 HOLD_READ_S = 0.2
 """How long a stop looks for a reading from after it began, once the wheels and the lift are
 stopped: a request and its reply, where the host answers one request a cycle at 30 Hz. The arm
@@ -87,6 +98,28 @@ HOLD_READ_ANSWERS = 2
 """Which answer after the stop a hold is built from. The host reads its motors once a cycle and
 answers from that, and can stick in between, so the first answer can hold a reading from before the
 stop, with the servo gone on since. The second's motors were read after the first went out."""
+CAMERAS_AT_MOST = 5
+"""The camera positions upstream's config declares (`up.CAMERAS_CONFIG`), every one enabled. Each
+is a name and a JPEG in a reply (`up.OBSERVATION_MULTIPART`)."""
+CAMERA_MAX_PIXELS = 1920 * 1080
+"""The largest frame one of them is taken to send: a 1080p webcam, the largest a USB webcam
+commonly gives, as the LeRobot adapter bounds a policy's camera. The host's config sets each
+camera's size in Python on the robot, and nothing on the wire says what it is."""
+OBSERVATION_MAX_BYTES = CAMERAS_AT_MOST * CAMERA_MAX_PIXELS * 3 + (1 << 20)
+"""The largest reply the host may send, 32,152,576 bytes: every camera's JPEG at the raw size of
+its frame, three bytes a pixel, and a megabyte for the token, the state as JSON and the names,
+which take a few kilobytes. The host's JPEG at quality 70 stays under that raw size even for a
+frame of noise, the worst picture for JPEG, so no reply of the world comes near it. A frame past it
+is refused before any of it is read, and a reply whose frames come to more before it is parsed
+(`_PyZmqLink`), and the host is said to be refused rather than silent (`_refused`)."""
+_SMALLER = "Make its cameras fewer or smaller on the robot, then connect again."
+"""What can be done about a host whose observations are refused (`_refused`): its cameras are
+configured on the robot, and the link that refused one stays closed."""
+CAMERA_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
+"""A camera's name as Roboglot repeats it, to the manifest and so to the system prompt: the slug
+rule of `roboglot.adapters.manifest`, capitals allowed, since a name is its owner's config key and
+is repeated as it is. Upstream's own fit it (`forward` and `wrist_right`, `up.CAMERAS_CONFIG`).
+Anything else, a newline among it, is left out, and so is a name past `CAMERAS_AT_MOST`."""
 
 VEL_KEYS = ("x.vel", "y.vel", "theta.vel")
 LIFT_HEIGHT_KEY = "lift_axis.height_mm"
@@ -114,15 +147,32 @@ class _PyZmqLink:
     def __init__(self) -> None:
         try:
             import zmq
+            from zmq.utils.monitor import recv_monitor_message
         except ImportError as e:  # pragma: no cover - exercised by tests/test_extras_absent
             raise AdapterNotInstalled("alohamini", "roboglot[alohamini]") from e
         self._zmq = zmq
+        self._event = recv_monitor_message
         self._ctx: Any = None
         self._cmd: Any = None
         self._obs: Any = None
+        self._watch: Any = None
+        self._up = False
+        self._closed = False
+        """Whether libzmq closed the link on a frame past the bound (`_watched`)."""
+        self._too_large = False
+        """Whether `answer` refused a reply whose frames came to more than the bound."""
+
+    @property
+    def refused(self) -> bool:
+        """Whether a reply past `OBSERVATION_MAX_BYTES` was refused, after which nothing more is
+        asked of the host or read from its observation port, so that nothing more comes from a
+        host that is still answering."""
+        return self._closed or self._too_large
 
     def open(self, host: str, cmd_port: int, obs_port: int) -> None:
         zmq = self._zmq
+        # this link's, where the last one's outlived its close
+        self._up = self._closed = self._too_large = False
         self._ctx = zmq.Context()
         # LINGER 0 at creation, not only on the close() path. A context that is garbage
         # collected with a socket still holding a message to a peer that has gone calls
@@ -136,28 +186,119 @@ class _PyZmqLink:
         self._obs.setsockopt(zmq.LINGER, 0)
         self._obs.setsockopt(zmq.SNDHWM, 3)  # upstream's observation_request_window
         self._obs.setsockopt(zmq.RCVHWM, 3)
+        # Refused by libzmq from its header, before any of it is read. Without it each reply was
+        # taken whole however large, three of them at a time. libzmq holds each frame of a reply
+        # to it, and not their sum, which `answer` holds; it closes the link on such a frame and
+        # never opens it again, and says so only to a monitor (`_watched`).
+        self._obs.setsockopt(zmq.MAXMSGSIZE, OBSERVATION_MAX_BYTES)
+        self._watch = self._obs.get_monitor_socket(
+            zmq.EVENT_HANDSHAKE_SUCCEEDED | zmq.EVENT_DISCONNECTED | zmq.EVENT_CONNECT_RETRIED
+        )
+        self._watch.setsockopt(zmq.LINGER, 0)
         self._obs.connect(f"tcp://{host}:{obs_port}")
 
     def send(self, text: str) -> None:
         self._cmd.send_string(text, flags=self._zmq.NOBLOCK)
 
     def request(self, token: bytes, timeout_ms: int) -> list[bytes] | None:
-        self._obs.send(token, flags=self._zmq.NOBLOCK)
+        self._watched()
+        if self.refused:
+            return None  # nothing more is asked of a host whose reply was refused
+        try:
+            self._obs.send(token, flags=self._zmq.NOBLOCK)
+        except self._zmq.Again:
+            # a link libzmq closed on a reply past the bound has no peer to send to: what says
+            # so may have come since it was read above
+            self._watched()
+            if self.refused:
+                return None
+            raise
         return self.answer(timeout_ms)
 
     def answer(self, timeout_ms: int) -> list[bytes] | None:
+        parts: list[bytes] | None = None
         if self._obs.poll(timeout_ms):
-            parts: list[bytes] = self._obs.recv_multipart()
-            return parts
-        return None
+            parts = self._obs.recv_multipart()
+        self._watched()
+        if parts is not None and sum(map(len, parts)) > OBSERVATION_MAX_BYTES:
+            # every frame within the bound, which is all libzmq holds them to, and more together:
+            # refused before anything reads it, as libzmq refuses a frame past it
+            self._too_large = True
+        return None if self.refused else parts
+
+    def _watched(self) -> None:
+        """Read what the observation link has done since it was last asked, in the thread that
+        receives on it. A link libzmq closed on a frame past the bound is closed after its
+        handshake with nothing after it, where one the host closed is tried again at once
+        (`EVENT_CONNECT_RETRIED`), so the one is told from the other."""
+        zmq = self._zmq
+        while self._watch.poll(0):
+            event = self._event(self._watch)["event"]
+            if event == zmq.EVENT_HANDSHAKE_SUCCEEDED:
+                self._up, self._closed = True, False
+            elif event == zmq.EVENT_DISCONNECTED:
+                self._closed, self._up = self._up, False
+                if self._closed:
+                    # a link it goes on to try says so a moment later: waited for as long as it
+                    # waits before the try, or a host that has just exited reads as one refused
+                    self._watch.poll(self._obs.getsockopt(zmq.RECONNECT_IVL))
+            elif event == zmq.EVENT_CONNECT_RETRIED:
+                self._closed = False
 
     def close(self) -> None:
-        for sock in (self._cmd, self._obs):
+        if self._obs is not None and self._watch is not None:
+            self._obs.disable_monitor()
+        for sock in (self._cmd, self._obs, self._watch):
             if sock is not None:
                 sock.close(linger=0)
         if self._ctx is not None:
             self._ctx.term()
-        self._cmd = self._obs = self._ctx = None
+        self._cmd = self._obs = self._watch = self._ctx = None
+
+
+@dataclass(frozen=True)
+class _Reply:
+    """A reply as the worker that received it read it: the token it answers, its state parsed, the
+    cameras it names that Roboglot repeats, each one's JPEG by that name, and how many names it left
+    out (`CAMERA_NAME`)."""
+
+    token: bytes
+    observation: dict[str, Any]
+    frames: dict[str, bytes]
+    cameras: tuple[str, ...]
+    left_out: int
+
+
+def _read(parts: list[bytes] | None) -> _Reply | None:
+    """What a reply says, read in the worker that received it, or None for no reply or one that
+    does not decode: the state is JSON as long as a host makes it, and parsed on the event loop it
+    held every other task for as long as that took. Nothing here keeps anything, which the loop
+    does (`AlohaMiniZmq._took`).
+
+    The cameras are the host's `_images` list, or with none the names of the frames it sent, as
+    they always were, of which only those `CAMERA_NAME` takes are kept, `CAMERAS_AT_MOST` at most:
+    the names reach the system prompt, and any count, length or character a host wrote went
+    there."""
+    if not parts or len(parts) < 2:
+        return None
+    try:
+        observation = dict(json.loads(parts[1]))
+    except (ValueError, TypeError):
+        return None
+    if observation.get("_image_encoding") not in (None, "jpeg"):
+        raise TransportError(
+            f"alohamini: this host encodes images as "
+            f"{observation.get('_image_encoding')!r}, which Roboglot does not read"
+        )
+    sent: dict[str, bytes] = {}
+    for i in range(2, len(parts) - 1, 2):
+        sent[parts[i].decode("utf-8", "replace")] = parts[i + 1]
+    listed = observation.get("_images")
+    named: list[object] = list(listed) if isinstance(listed, list) and listed else list(sent)
+    cameras = [n for n in named if isinstance(n, str) and CAMERA_NAME.fullmatch(n)]
+    cameras = cameras[:CAMERAS_AT_MOST]
+    frames = {name: sent[name] for name in cameras if name in sent}
+    return _Reply(parts[0], observation, frames, tuple(cameras), len(named) - len(cameras))
 
 
 def split_address(address: str | None) -> tuple[str, int, int]:
@@ -221,6 +362,8 @@ class AlohaMiniZmq:
         reads `stop_error` after a close, and a run, a goal, a team member and drive say this."""
         self.camera_available = False
         self.cameras: tuple[str, ...] = ()
+        self._left_out = 0
+        """How many camera names the last reply left out (`_read`), so it is warned of once."""
         self.arms_available = True
         self.arm_torque = False
         self.calibrated: bool | None = None
@@ -253,14 +396,16 @@ class AlohaMiniZmq:
         with self._lock:
             self._require_link().send(json.dumps(payload))
 
-    def _request_locked(self, timeout_ms: int) -> list[bytes] | None:
+    def _request_locked(self, timeout_ms: int) -> _Reply | None:
         with self._lock:
             self._token += 1
-            return self._require_link().request(str(self._token).encode("ascii"), timeout_ms)
+            parts = self._require_link().request(str(self._token).encode("ascii"), timeout_ms)
+        return _read(parts)
 
-    def _answer_locked(self, timeout_ms: int) -> list[bytes] | None:
+    def _answer_locked(self, timeout_ms: int) -> _Reply | None:
         with self._lock:
-            return self._require_link().answer(timeout_ms)
+            parts = self._require_link().answer(timeout_ms)
+        return _read(parts)
 
     def _open_locked(self) -> None:
         with self._lock:
@@ -298,37 +443,35 @@ class AlohaMiniZmq:
         than it says."""
         took = self._took(await self._call(self._request_locked, timeout_ms))
         while took and self._answered < self._token:
-            parts = await self._call(self._answer_locked, 0)
-            if not parts:
+            reply = await self._call(self._answer_locked, 0)
+            if reply is None:
                 break
-            self._took(parts)
+            self._took(reply)
         return took
 
-    def _took(self, parts: list[bytes] | None) -> bool:
-        """Keep what a reply says. True only where it decoded."""
-        if not parts or len(parts) < 2:
+    def _took(self, reply: _Reply | None) -> bool:
+        """Keep what a reply says (`_read`). True only where it decoded."""
+        if reply is None:
             return False
-        try:
-            observation = dict(json.loads(parts[1]))
-        except (ValueError, TypeError):
-            return False
-        if observation.get("_image_encoding") not in (None, "jpeg"):
-            raise TransportError(
-                f"alohamini: this host encodes images as "
-                f"{observation.get('_image_encoding')!r}, which Roboglot does not read"
-            )
-        names = [str(n) for n in (observation.get("_images") or [])]
-        frames: dict[str, bytes] = {}
-        for i in range(2, len(parts) - 1, 2):
-            frames[parts[i].decode("utf-8", "replace")] = parts[i + 1]
+        observation = reply.observation
         self._state = {
             k: float(v)
             for k, v in observation.items()
             if isinstance(v, (int, float)) and not isinstance(v, bool)
         }
-        self._frames = frames
-        self.cameras = tuple(names or frames)
+        self._frames = reply.frames
+        self.cameras = reply.cameras
         self.camera_available = bool(self.cameras)
+        if reply.left_out != self._left_out:  # once for each change, not once a reply
+            self._left_out = reply.left_out
+            if reply.left_out:
+                log.warning(
+                    "alohamini: left out %d camera name(s) the host sent: Roboglot repeats a "
+                    "camera's name only as letters, digits, '_' and '-', 64 at most, and takes "
+                    "%d cameras at most",
+                    reply.left_out,
+                    CAMERAS_AT_MOST,
+                )
         self.robot_model = model_from_keys(self._state)
         self.arms_available = any(k.startswith("arm_") for k in self._state)
         # Roboglot's own host wrapper says both, as JSON booleans, and a stock host says neither:
@@ -342,8 +485,8 @@ class AlohaMiniZmq:
         else:
             self.calibrated = None
         self._rx_at = time.monotonic()
-        if parts[0].isdigit():
-            self._answered = max(self._answered, int(parts[0]))
+        if reply.token.isdigit():
+            self._answered = max(self._answered, int(reply.token))
         self.sequence += 1
         return True
 
@@ -351,6 +494,19 @@ class AlohaMiniZmq:
         if self._rx_at is None:
             return float("inf")
         return (time.monotonic() - self._rx_at) * 1000.0
+
+    def _refused(self) -> str | None:
+        """What to say where no answer comes because the host's are refused rather than missing: it
+        sent one past `OBSERVATION_MAX_BYTES`, which the link refused unread
+        (`_PyZmqLink.refused`). None while nothing was refused, and then a host that answers
+        nothing is said to be silent, as it always was."""
+        if getattr(self._link, "refused", False) is not True:
+            return None
+        return (
+            "The host's observations are refused: it sent one larger than the "
+            f"{OBSERVATION_MAX_BYTES:,} bytes Roboglot reads, and nothing more is read from its "
+            "observation port."
+        )
 
     # ── protocol ────────────────────────────────────────────────────────────────────
 
@@ -370,6 +526,11 @@ class AlohaMiniZmq:
         while time.monotonic() < deadline:
             if await self._pump(POLL_MS):
                 return
+            if (refused := self._refused()) is not None:
+                raise TransportError(
+                    f"alohamini: no observation from tcp://{self.host}:{self.obs_port}. "
+                    f"{refused} {_SMALLER}"
+                )
         raise TransportError(
             f"alohamini: no observation from tcp://{self.host}:{self.obs_port} in "
             f"{self.connect_timeout_s:.0f}s. Is the host running on the robot? It exits by "
@@ -400,11 +561,14 @@ class AlohaMiniZmq:
             if not raw:
                 continue
             try:
-                img = Image.open(BytesIO(raw), formats=["JPEG"])
-                img.load()
-            except (ValueError, OSError, UnidentifiedImageError, Image.DecompressionBombError):
+                with frame_header_guard(raw), Image.open(BytesIO(raw), formats=["JPEG"]) as img:
+                    # the header alone is read so far, and a JPEG of a few hundred bytes can
+                    # claim a frame of hundreds of megabytes: one past the shared bound is no frame
+                    check_frame_pixels(*img.size)
+                    return img.convert("RGB")
+            except (ValueError, OSError, UnidentifiedImageError):
+                # FrameTooLarge is a ValueError, and the guard makes Pillow's own refusal one
                 return None
-            return img.convert("RGB")
         return None
 
     async def get_state(self) -> RobotState:
@@ -417,6 +581,8 @@ class AlohaMiniZmq:
             for j in joints_for(self.robot_model)
             if f"{j}.pos" in self._state
         }
+        # there only while the host's observations are refused, for `host_fresh` to say so
+        refused = {"observations_refused": why} if (why := self._refused()) is not None else {}
         return RobotState(
             t=time.monotonic(),
             policy="idle",
@@ -445,6 +611,7 @@ class AlohaMiniZmq:
                 "stale_ms": round(self._stale_ms(), 1),
                 "stale_limit_ms": self.stale_limit_ms,
                 "host": f"tcp://{self.host}:{self.cmd_port}",
+                **refused,
             },
         )
 
@@ -622,11 +789,12 @@ class AlohaMiniZmq:
             await self._reading_from_now_on()  # asked after the stop went: what does it say now
         if (stale := self._stale_ms()) > self.stale_limit_ms:
             heard = "since it connected" if self._rx_at is None else f"for {stale:.0f} ms"
+            why = "" if (refused := self._refused()) is None else f"{refused} "
             self.stop_unconfirmed = True  # it went out; only whether the host read it is unknown
             self.stop_error = (
                 f"no observation has come from the host {heard}, past its "
                 f"{self.stale_limit_ms:.0f} ms watchdog window, so this stop is not known to have "
-                f"reached it. {self._watchdog()}"
+                f"reached it. {why}{self._watchdog()}"
             )
 
     def _watchdog(self) -> str:
@@ -647,9 +815,14 @@ class AlohaMiniZmq:
         await self._pump(POLL_MS)
         stale = self._stale_ms()
         if stale > self.stale_limit_ms:
-            raise HeartbeatError(
+            said = (
                 f"alohamini: no fresh observation for {stale:.0f} ms (limit "
-                f"{self.stale_limit_ms:.0f}). The host has stopped answering; it exits by "
+                f"{self.stale_limit_ms:.0f}). "
+            )
+            if (refused := self._refused()) is not None:
+                raise HeartbeatError(f"{said}{refused} {_SMALLER}")
+            raise HeartbeatError(
+                f"{said}The host has stopped answering; it exits by "
                 "itself after about 100 minutes, and also on an over-current trip."
             )
 
