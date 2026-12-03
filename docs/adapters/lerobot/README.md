@@ -83,7 +83,7 @@ rather than a number. Every angle is still the pilot LLM's, and it is off unless
 
 ## Getting started
 
-These are the steps from an empty laptop to the arm's first runs, in order. Each command pastes
+This is every step from an empty laptop to the arm's first runs, in order. Each command pastes
 into PowerShell or a Unix shell as it stands. `arm-01`, `COM5`, `openai:gpt-6-sol` and cameras 1
 and 2 are examples, so change them to yours. On Linux the port reads `/dev/ttyACM0`. An E-number
 names an experiment, and its card on [the run sheet](../../examples/lerobot/run-sheet.md) says
@@ -228,15 +228,15 @@ Five steps with the arm unplugged. Step 3 spends a little on an LLM, and the oth
    calibrated. Left in place, the rest does harm too: the next `doctor` or run drives your arm
    to the old arm's rest pose, and the pilot is told the old arm's history.
 
+   The first line forgets the registry entry, and the other two move the files aside from where
+   LeRobot and Roboglot keep them unless you pointed them elsewhere. A line about something that
+   was never there fails and changes nothing.
+
    ```bash
    roboglot robot remove arm-01 --yes
    mv ~/.cache/huggingface/lerobot/calibration/robots/so_follower/arm-01.json ~/.cache/huggingface/lerobot/calibration/robots/so_follower/arm-01.old.json
    mv ~/.roboglot/memory/arm-01.jsonl ~/.roboglot/memory/arm-01.old.jsonl
    ```
-
-   The first line forgets the registry entry, and the other two move the files aside from where
-   LeRobot and Roboglot keep them unless you pointed them elsewhere. A line about something that
-   was never there fails and changes nothing.
 
 5. **Check every task file, then print.** This checks each file against the arm's manifest,
    connects nothing, and must end `✓ 246 files valid`:
@@ -291,9 +291,9 @@ hand after that, and the next run or `doctor` drives it back there.
    on this arm and Roboglot cannot give it one, so this switch is the only thing that stops it
    in every case.
 
-   Its follower comes in 7.4 V and 12 V builds, and neither LeRobot nor Roboglot reads the
-   voltage: [the parts list](https://github.com/TheRobotStudio/SO-ARM100) for your build is the
-   authority.
+   An SO-101's follower comes in 7.4 V and 12 V builds, and neither LeRobot nor Roboglot reads
+   the voltage: [the parts list](https://github.com/TheRobotStudio/SO-ARM100) for your build is
+   the authority.
 
 2. **Same setup as before.** In the checkout, with the venv activated in this terminal:
 
@@ -304,8 +304,8 @@ hand after that, and the next run or `doctor` drives it back there.
 3. **Find the port, with the supply on.** USB does not power the controller board, so no supply
    can mean no port. `lerobot-find-port` lists the ports, asks you to unplug the arm, and names
    the one that disappeared. If you built this arm from a kit and have not set its motors' ids,
-   run `lerobot-setup-motors --robot.type=so101_follower --robot.port=COM5` first. It sets them
-   one motor at a time, because a fresh kit's motors usually all come on id 1. An arm that came
+   `lerobot-setup-motors --robot.type=so101_follower --robot.port=COM5` does that first, one
+   motor at a time, because a fresh kit's motors usually all come on id 1. An arm that came
    built has this done.
 
    ```bash
@@ -314,16 +314,14 @@ hand after that, and the next run or `doctor` drives it back there.
 
 4. **Calibrate this arm, under the name you will register.** Nothing moves on its own: it asks
    you to move the arm by hand, first to the middle of its range, and only then every joint but
-   `wrist_roll` through its range. **At that second prompt, take each one all the way into the
-   fold you will rest the arm in.** Its travel is written into the servo as a limit, and a fold
-   past that limit is a pose the arm cannot be driven back to
-   ([A pose past the travel](#a-pose-past-the-travel)).
+   `wrist_roll` through its range.
 
-   ```bash
-   lerobot-calibrate --robot.type=so101_follower --robot.port=COM5 --robot.id=arm-01
-   ```
+   **At that second prompt, take each one all the way into the fold you will rest the arm in.**
+   Its travel is written into the servo as a limit, and a fold past that limit is a pose the arm
+   cannot be driven back to ([A pose past the travel](#a-pose-past-the-travel)). On 2026-09-23
+   that is what stopped the lab's arm before its first LLM call.
 
-   If a file for this id is there already, it first asks:
+   If a file for this id is there already, the command below first asks:
 
    ```
    Press ENTER to use provided calibration file associated with the id arm-01, or type 'c' and press ENTER to run calibration:
@@ -332,6 +330,10 @@ hand after that, and the next run or `doctor` drives it back there.
    Type `c`, which runs the calibration again. Anything else, Enter included, writes the file's
    travel into the servos and records nothing, and on an arm the file did not come from that is
    another arm's travel, after which Roboglot reads the arm as calibrated.
+
+   ```bash
+   lerobot-calibrate --robot.type=so101_follower --robot.port=COM5 --robot.id=arm-01
+   ```
 
 5. **Name the arm.** The name is the calibration id, and a registered name is the only place a
    rest pose can live.
@@ -368,16 +370,17 @@ hand after that, and the next run or `doctor` drives it back there.
    this. It sends no goal: it reads every joint, prints them and asks, and only a yes lets go of
    the arm where it lies.
 
+   A warning naming a joint past its travel means the fold is outside what you swept, so
+   calibrate again with that joint taken all the way in and record again. **Every new
+   calibration needs a new rest pose**, because Roboglot does not know the old one has gone
+   stale, and `doctor` and every run go on driving the arm to it.
+
    ```bash
    roboglot robot rest-pose arm-01
    ```
 
-   A warning naming a joint past its travel means the fold is outside what you swept, so
-   calibrate again with that joint taken all the way in and record again. **Every new
-   calibration needs a new rest pose**, because Roboglot does not know the old one has gone
-   stale, and `doctor` and every run go on driving the arm to it. From now on every run drives
-   the arm there before the LLM gets it, and folds it back there at the end.
-   [The rest pose](#the-rest-pose) has the rest.
+   From now on every run drives the arm there before the LLM gets it, and folds it back there at
+   the end. [The rest pose](#the-rest-pose) has the rest.
 
 8. **Cameras.** The first line saves a frame per camera under `outputs/captured_images`, so you
    can see which is which. On the lines in the task files, index 1 is the front view, the whole
@@ -420,43 +423,39 @@ The six commands of step 9, with a hand on the switch. Each one is the proof the
 
 3. **The power switch, on purpose**,
    [E166](../../examples/lerobot/run-sheet.md#e166-the-power-switch-first). Everything after
-   this leans on it. Put foam under the forearm, and keep one hand under it in the air before
-   you press Enter, never between two links. The raise is small on purpose, and you cut the
-   supply as soon as the shoulder starts to lift.
+   this leans on it. Before you press Enter, put foam under the forearm and one hand under it in
+   the air, never between two links. The raise is small on purpose, and you cut the supply as
+   soon as the shoulder starts to lift.
+
+   The arm should go limp and fall into your hand, and the run should end in an error within
+   about a second, its close saying the arm did not answer.
 
    ```bash
    roboglot run docs/examples/lerobot/e166/raise-for-the-switch.glot --robot arm-01 --camera-url "opencv://1?name=front" --llm openai:gpt-6-sol --max-steps 6 --no-memory --run-name cut
    ```
 
-   The arm should go limp and fall into your hand, and the run should end in an error within
-   about a second, its close saying the arm did not answer. Then fold the limp arm by hand into
-   its rest pose and turn the supply back on. The log of
-   [E166](../../examples/lerobot/e166/README.md) does not say how far the arm fell or whether
-   one hand caught it, so say so.
+   Then fold the limp arm by hand into its rest pose and turn the supply back on.
 
-   <details>
-   <summary>A Python traceback after the close, and what the two cuts in E166 showed</summary>
-
-   On 0.31.2 and before, the run's own read can meet the silence first, and then a Python
-   traceback comes after the close and the record. The supply was cut twice in
-   [E166](../../examples/lerobot/e166/README.md), where the runs ended 1.7 s and 1.6 s after the
-   arm's last goal.
-
-   </details>
+   The supply was cut twice in [E166](../../examples/lerobot/e166/README.md), where the runs
+   ended 1.7 s and 1.6 s after the arm's last goal. Its log does not say how far the arm fell or
+   whether one hand caught it, so say so. On 0.31.2 and before, the run's own read can meet the
+   silence first, and then a Python traceback comes after the close and the record.
 
 4. **The old goal**,
    [E207](../../examples/lerobot/run-sheet.md#e207-what-a-servo-does-with-an-old-goal), which
    says how far to trust a connect. Run the first command again, so the servos last heard from a
-   run that ended normally, and leave the supply on. With the arm limp at its rest pose and
-   nothing connected, lift the forearm about ten degrees and keep your palm under it, in the air
-   and never between two links, with your other hand on the switch. Then run this:
+   run that ended normally, and leave the supply on.
+
+   With the arm limp at its rest pose and nothing connected, lift the forearm about ten degrees
+   and keep your palm under it, in the air and never between two links, with your other hand on
+   the switch. Then run the command below. Either the arm takes its own weight where your hand
+   has it and `doctor` folds it back, or it snaps to the goal it had at the servo's own speed,
+   which is why you start at ten degrees.
 
    ```bash
    roboglot doctor --robot arm-01
    ```
 
-   Either the arm takes its own weight where your hand has it and `doctor` folds it back, or it
-   snaps to the goal it had at the servo's own speed, which is why you start at ten degrees.
    Only if ten holds, do it again at thirty. If it snaps, say which joint moved and how far, and
    from then on leave the arm where the last run left it before any command that connects, or
    lift it inside a by-hand wait, which writes the goal first.
@@ -493,7 +492,7 @@ roboglot run docs/examples/lerobot/e001/circle.glot --robot arm-01 --by-hand --c
 |---|---|
 | `roboglot run docs/examples/lerobot/e001/circle.glot` | The task file: the prompt, what the arm may do, and the budgets in steps, minutes and LLM calls. Its name goes into the run folder, `runs/<stamp>-e001-circle`, under the folder you ran it from, so you always know which experiment a folder was. The stamp is UTC |
 | `--robot arm-01` | The registered name brings the port and the rest pose. A real arm named by its spec has no rest pose, so it is refused before anything connects |
-| `--by-hand` | You place the arm and whatever it holds before the LLM starts. The run folds, goes limp, waits for your Enter, then holds your pose and prints the angles you set. Keep a hand on a link, fingers off the jaws and the joints, until it prints `you can let go`: torque comes back on under your hand, and if a joint is refused the arm stays limp. At the end it asks about the gripper while the arm holds still. Take hold of what the jaws hold and press Enter once, with nothing typed: they open all the way, it says it is about to fold, and 3 s later it folds and they close again, so clear your hands in that time. Press it twice, or within 2 s of the last one, and it answers nothing and says so. A Ctrl-C or `q` in the opening, those seconds or the fold holds the arm where it is. Left alone, it counts and folds after two minutes with the jaws shut. [Placing it by hand](#placing-it-by-hand) has the rest |
+| `--by-hand` | You place the arm and whatever it holds before the LLM starts. The run folds, goes limp, waits for your Enter, then holds your pose and prints the angles you set. Keep a hand on a link, fingers off the jaws and the joints, until it prints `you can let go`: torque comes back on under your hand, and if a joint is refused the arm stays limp. At the end it asks about the gripper while the arm holds still. Take hold of what the jaws hold and press Enter once, with nothing typed: they open all the way, it says it is about to fold, and 3 s later it folds and they close again, so clear your hands in that time. Press it twice, or within 2 s of the last one, and it answers nothing and says so. A Ctrl-C or `q` in the opening, those seconds or the fold holds the arm where it is. No press quits such a run, and closing the window is what kills it. Left alone, it counts and folds after two minutes with the jaws shut. [Placing it by hand](#placing-it-by-hand) has the rest |
 | `--camera-url` once, twice or not at all | One, the front view, on most lines. Both on the drawings, on most by-hand lines and where a run has to find something on the desk. None where no camera is the test or the line has no use for one |
 | `--image docs/examples/lerobot/e034/bad-code.png` | A task picture: sent once, on the first turn, and kept for the whole run. Used where the pilot LLM must read something exactly, rather than off a 640×480 frame |
 | `--llm openai:gpt-6-sol` | The pilot. Lines that compare LLMs name theirs |
@@ -548,7 +547,8 @@ this order:
 - **No press quits a `--by-hand` run.** A press while you are placing the arm ends the run,
   turns torque back on under your hands and folds the arm, so keep hold of it with your fingers
   out of the jaws. A press at the gripper question leaves the jaws as they are, and the arm
-  still folds 3 seconds later. Closing the window is what kills such a run.
+  still folds 3 seconds later. A fresh press in those seconds or in a fold holds the arm where
+  it is. Closing the window is what kills such a run.
 - **No press quits from the first question over a fold that missed.** A press at either question keeps
   torque on, and one during the fold the first question asked for stops that fold.
 - **The switch is the only stop that always works.** A `stop` from a chat takes the chat's time to
@@ -604,7 +604,7 @@ everything below:
 
 ## Backends
 
-Two values of `--robot` name this arm, `lerobot:mock` and `lerobot:real`.
+The arm has two backends, `lerobot:mock` and `lerobot:real`.
 
 | `--robot` | Status | What it is |
 |---|---|---|
@@ -747,7 +747,7 @@ It is `roboglot-lerobot[vla]`, which is:
 * `lerobot[smolvla,pi,xvla]` with LeRobot's own pin of diffusers and with dm-tree, which a GR00T
   answers with, rather than LeRobot's `[groot]`, whose datasets, pyarrow, pandas, av,
   torchcodec, decord, peft and timm are for training (`GROOT_INFERENCE_PACKAGES`)
-* no `[feetech]`, since the server never opens a serial port
+* with no `[feetech]`, since the server never opens a serial port
 
 `doctor` gives it the row `lerobot-vla (transformers)`, read from the installer's metadata so
 that asking costs no import of transformers.
@@ -815,7 +815,7 @@ That is the mock's static manifest. For `lerobot:real`:
     to a tenth of a degree rounded inward so that every angle it names is one the arm accepts.
     `wrist_roll` is included, where that travel is the whole turn upstream records rather than
     anything swept ([Safety](#safety)).
-  * `extras.calibration_file`: the path that came from.
+  * `extras.calibration_file`: the path that travel came from.
   * `extras.rest_pose_clipped`: when the recorded rest pose lies past that travel
     ([A pose past the travel](#a-pose-past-the-travel)).
   * `limits.step_deg`: how far one action may move a joint (`ROBOGLOT_LEROBOT_MAX_STEP_DEG` sets
