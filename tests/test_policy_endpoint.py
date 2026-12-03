@@ -427,7 +427,9 @@ def test_the_question_says_whose_account_what_where_and_what_it_bills() -> None:
         "This starts a Hugging Face Inference Endpoint on rok's account: arm, serving "
         f"{ACT} on nvidia-l4 x1 in aws us-east-1. It bills $0.80 an hour while it runs "
         "(Hugging Face's price, read just now), scales to zero after 15 minutes with no "
-        "request, and bills nothing then or while paused. Start it?"
+        "request, and bills nothing then or while paused. Its address is what keeps it to you: "
+        "any Hugging Face account that knows the address can wake it and keep it billing, and "
+        "the records of a run on it carry the address. Start it?"
     )
     resumed = E.confirmation(record, compute, doing="resume")
     assert resumed.startswith("This resumes a Hugging Face") and resumed.endswith("Resume it?")
@@ -707,6 +709,23 @@ def test_pause_and_quote_scrubs_the_records_token_whoever_calls_it(hf: FakeAPI) 
     lines, bill = E.pause_and_quote(E.HFEndpoints(ACCOUNT_TOKEN), record)
     assert lines == ["argv: --token <token>"], lines
     assert bill == "so it was paused, and bills nothing now"
+
+
+def test_the_pause_goes_out_before_the_log_is_read(
+    hf: FakeAPI, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The log was read first, a request that may take its whole timeout while the endpoint bills,
+    and a Ctrl-C during it meant no pause went out at all."""
+    record = _record()
+    api = _created(hf, record)
+
+    def interrupted(self: E.HFEndpoints, *args: Any, **kw: Any) -> list[str]:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(E.HFEndpoints, "logs", interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        E.pause_and_quote(api, record)
+    assert hf.endpoints[("rok", "arm")].state == "paused"
 
 
 def test_no_token_is_in_the_repr_of_a_record_or_of_what_a_run_reaches() -> None:

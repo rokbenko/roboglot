@@ -90,11 +90,11 @@ maker put it. Forward the shim's socket over ssh, `ssh -L 9870:<socket> <huebot>
 ### `hello`
 
 ```json
-{"jsonrpc": "2.0", "id": 1, "method": "hello", "params": {"api_version": 41}}
-{"jsonrpc": "2.0", "id": 1, "result": {"api_version": 41, "daemon_version": "0.1.0", "revision": null}}
+{"jsonrpc": "2.0", "id": 1, "method": "hello", "params": {"api_version": 50}}
+{"jsonrpc": "2.0", "id": 1, "result": {"api_version": 50, "daemon_version": "0.1.0", "revision": null}}
 ```
 
-`api_version` has to be an integer. Answer 41, the version Roboglot read. A shim on any version
+`api_version` has to be an integer. Answer 50, the version Roboglot read. A shim on any version
 from 23 up is served, with a warning in the log, in `roboglot doctor` and in every state, and one
 below 23, or one whose answer names no integer version, is refused. `daemon_version` and
 `revision` are the shim's own build and commit, or `null`, and `roboglot doctor` prints them.
@@ -329,7 +329,7 @@ Nothing here has been run against Huebot's shim.
 
 | Thing | Value | Used for |
 |---|---|---|
-| API version | `41` | `hello`: the version Roboglot read, and the one it sends. A shim on any other version from the floor up is served, with a warning in the log, in `doctor` and in `extras.shim` |
+| API version | `50` | `hello`: the version Roboglot read, and the one it sends. A shim on any other version from the floor up is served, with a warning in the log, in `doctor` and in `extras.shim` |
 | API floor | `23` | the oldest protocol Roboglot has read end to end. A `hello` answered below it, or with no integer version, is refused at connect |
 | `No daemon refuses a call because this number differs` | upstream's rule for two peers on different versions: what refuses instead is the call, `METHOD_NOT_FOUND` naming a method a release does not have, `INVALID_PARAMS` naming a member it does not know | why Roboglot serves a shim on a version it has not read. A verb whose call is refused either way fails naming the call and both versions |
 | Framing | `NDJSON: one JSON-RPC 2.0 object per line` | the wire. No one line ends the link: one Roboglot cannot read is skipped, and only the shim closing the socket, or the socket failing, ends it |

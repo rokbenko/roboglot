@@ -413,6 +413,12 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   on something that gives, or one that has stopped is not on its way, and the move ends as it
   did: within its time on the stall rule, and past it as the budget ended it, saying the time ran
   out. What changes for you: a slow arm arrives where it used to fail.
+- **`roboglot list-adapters` says which days an SO-101 has run, and on what.** Its note on
+  `lerobot:real` named 2026-09-15 and 2026-09-23 and said LeRobot 0.7.0's bus had not met the arm,
+  which has run on it since 2026-11-10. It now gives the number of days on record, the first and the
+  last, and the Roboglot and LeRobot releases of the last. The note is made from a table in the
+  package, `ARM_BENCH`, which a test holds equal to the logs under `docs/examples/lerobot/`, and
+  `scripts/hardware_docs.py` writes the same days into the pages that list them.
 - **`find-and-kick` tells the pilot to check a kick with a fresh frame or a person's word.** Its
   strategy said the kick's result tells you whether the ball moved and by how much, which only a
   simulator's ever did. It says now that the result says the kick was sent, not whether the ball
@@ -496,6 +502,10 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
 
 ### Fixed
 
+- **The Memory screen reads a robot's memory only when it may have changed.** It started a whole
+  `roboglot memory show` each time it was drawn, any widget's change included. It reads when the screen
+  is opened, when another robot is picked, when a note is kept or the notes are cleared, once a run
+  on the page has gone further, and after a reading that failed.
 - **The page's Stop stays over a screen that fails.** The floating Stop was drawn after the
   screen, and a screen that stops on an error ends the page's script there, so the Stop went from
   that tab while a run went on. Setup, the screen a phone opens on, Robots and Memory all stop on
@@ -942,6 +952,19 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   as an answer holds. A note keeps at most 8 tags of at most 32 characters each now, cut as the
   text is, the first in sort order where there are more, and a refresh keeps the note's own tags
   before any new one. A note with a handful of short tags is stored as it was.
+- **`roboglot policy endpoint up` says what keeps an endpoint, and its bill, to you.** It asked for
+  a yes to a GPU that scales to zero and bills nothing then, and did not say that any Hugging Face
+  account that knows the endpoint's address can wake it and keep it billing, nor that the records of
+  a run on it carry the address. The question says both now, and so do the policies guide, with what
+  to do before a record is shared, and SECURITY.md.
+- **Ctrl-C while `roboglot policy endpoint up` creates, resumes or wakes an endpoint names the
+  command that stops its bill.** Only the wait for the endpoint to serve did. A Ctrl-C in the request
+  before it, or as the server was asked what it serves, ended the command without a word of an
+  endpoint that may be billing. It says which endpoint that is, how long it bills with no request
+  and `roboglot policy endpoint pause NAME`.
+- **An endpoint that fails is paused before its log is read.** The log came first, a request that may
+  take 30 s while the endpoint bills, and a Ctrl-C during it left the endpoint unpaused with nothing
+  said. The pause goes out first, and a Ctrl-C meanwhile says how to make sure of it.
 - **A local YOLO no longer holds up the run while it looks.** `--detector yolo` ran each forward
   pass on the event loop, so while a frame was in the network `go_to` could neither re-send its
   twist nor zero it once its deadman window had passed, and the body kept walking on its last
@@ -1145,6 +1168,11 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   terminal how. The line speaks only of the stops sent since the service's stop came, the last
   one winning, in the run's record's own words. Where the run had not ended, the robot is as it
   left it: an arm keeps its torque on and holds where it stood.
+- **The onboard service's close looks at a worker thread that got an ended one's id.** The close
+  names a call still running on a thread pool of a library's, and ends the process in its place.
+  It told the workers there were before the service started from the later ones by their thread
+  ids, and the system gives an ended thread's id to a new one. A call still running on such a
+  worker was not named, and the process waited on it.
 - **`roboglot onboard stop` says the run stopped only once it has.** It printed `stopped the
   run in hand` as soon as the service had passed the stop on, so a run whose stop had not
   landed, or whose teardown was still sending, read as stopped. The service waits now, 5 s at
@@ -2046,6 +2074,24 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   `--extra-body={...}`, and a value that is not one JSON object replaced whole. A body with no
   such key reads as it was typed. The refusal of a value that is not JSON no longer quotes its
   first 60 characters: it says what is wrong, at which column, and how many characters arrived.
+- **The page draws what a command, a file or a server said as text, never as Markdown.** An image
+  link in a Markdown box is fetched by the browser that shows it, from whatever address it names.
+  The refusal of an uploaded task file, which quotes the file, its name, what `roboglot memory` and
+  `roboglot robot` printed for the Memory and Robots screens, a line sent to a chat and the name of a
+  Hugging Face endpoint were still drawn as Markdown. Each reads as its own characters now, under a
+  box that says only how it went.
+- **The browser `roboglot ui` opens is given the page's token by a private file, never on its command
+  line.** The address it was opened at carried the token, and on Linux a browser is started with
+  that address as an argument, which every user of the machine can read. The browser is opened at
+  `ui-open.html` in the Roboglot home now, which only its owner can read and which sends it on to the
+  page. Where that file cannot be written, `roboglot ui` says so and opens nothing. The address it
+  prints is the same.
+- **The page puts no password from an address on the command line of what it starts.** A password
+  typed in a URL option, such as `--camera-url http://user:pw@cam.local/snapshot.jpg`, went onto the
+  command line of the run, the check or the `roboglot robot add` the page started, which every user of
+  a Linux machine can read, and onto the command the page keeps for the job. The address goes
+  through the child's environment now, and the command line shows it with `***`, as the run's
+  record does. What the child does with the address is the same.
 - **The page hands an extra body to its runs through their environment, never their command
   line.** An extra request body chosen on the page went onto the command line of the run it
   started, which every user of a Linux machine can read for as long as the run lasts, onto the
@@ -2056,7 +2102,7 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   words `roboglot run` uses for `--extra-body`, whichever pilot the run has.
 - **An address in the run's record, in doctor and in the refusals and lines named here shows no
   credential.** The record and doctor kept an address's user name, which is often a token, and
-  wrote down whole a URL flag typed without its scheme, as in `--address rok:pw@duck.local:9870`,
+  wrote down whole a URL flag typed without its scheme, as in `--address user:pw@duck.local:9870`,
   one the parser cannot read, such as one with a stray `[`, and one whose password holds an
   unencoded `#`, `?` or `/`, as an IP camera's often does, where the parser then reads a port that
   is not a number. The
@@ -2193,6 +2239,20 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   written a byte of the token to the journal. `--token` still works, and warns. An empty token,
   from the flag or the variable, is no token: it was kept as an empty one, which a handshake that
   sent no token matched.
+- **A learned policy is served at a commit or a tag, and a branch is refused.** `--policy REPO@main`
+  was served at whatever had been pushed to `main` last, and a Hugging Face Endpoint fetched it again
+  each time it woke, so the policy that drives the arm could change between two runs, although the
+  help and the refusals said a commit or a tag, and every `--pin` was held to one. The checkpoint is
+  held as a pin is, before any of it is fetched, by `roboglot policy serve` and `policy check`, and
+  `roboglot policy endpoint up` holds it and every `--pin` before anything is created. A short commit
+  is refused too: give all 40 characters. A tag needs the Hub in reach, or `HF_HUB_OFFLINE` set, which serves it from
+  the machine's own cache as before.
+- **The token of this machine's own policy server goes to no other machine.** With no
+  `--policy-token` and no `ROBOGLOT_POLICY_TOKEN`, a run or `roboglot policy check` given an `https://`
+  server elsewhere sent it the token `roboglot policy serve` had written to
+  `~/.roboglot/policy.token` for the client beside it. The file is read for `127.0.0.1` and `::1`
+  alone now, and a server elsewhere with no token given is refused before anything connects, saying
+  where to put its own.
 - **Roboglot says when a ToddlerBot it reached over the network checks no token.** The daemon's
   handshake said nothing about it, so a client that sent a token connected to a daemon that checked
   none exactly as to one that had. The handshake says whether a token is checked (`auth`), and

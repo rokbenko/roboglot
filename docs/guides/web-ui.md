@@ -2,7 +2,8 @@
 
 `roboglot ui` serves a page in your browser for what `roboglot run` and `roboglot drive` do. You choose
 a robot and its pilot, turn any of their options on or off, then give the robot one goal or chat
-with it goal after goal, answer its questions and stop it. It works from a phone too.
+with it goal after goal, answer its questions and stop it. It is made for a phone's browser too,
+though nobody has tried it on a phone yet ([On your phone](#on-your-phone)).
 
 The page is a front for the CLI, not a second Roboglot. Every goal it starts is `roboglot run` and
 every chat is `roboglot drive`, each in a process of its own, so the flags, the refusals, the `.env`
@@ -43,8 +44,9 @@ Stop in the page is not an emergency stop. Ctrl-C here stops the page and its ru
 ```
 
 The page asks every visitor for its token, this computer's own browser too, and the address
-`roboglot ui` prints and opens carries it. Streamlit's own `URL:` line does not: opened as it is, it
-shows only the refusal.
+`roboglot ui` prints carries it. Streamlit's own `URL:` line does not: opened as it is, it shows only
+the refusal. The browser `roboglot ui` opens is given the token by `ui-open.html` in the Roboglot home,
+a file only you can read that sends it on to the page, so the token is on no command line.
 
 The folder you start it in is the page's working folder, shown in its sidebar. Runs start there,
 read its `.env` and write their run directories under its `runs/`, as they would from a terminal
@@ -215,7 +217,10 @@ address, cameras and token already stored. An address or cameras set on Setup wi
 ones for its runs and for its check alike, and a check is held as the body it opens, so a check of
 a robot a run holds is refused as busy. The Robots screen registers one from the page, its
 token passed by the name of the variable that holds it (`--token-env`), so it is never on a command
-line. [Registered robots and teams](registry.md) has the rest.
+line. Nor is a password typed in an address, such as a camera's: a run, a check and a registration
+each get the address through their environment, and their command line shows `***` in the
+password's place, as the **Same as** lines do. [Registered robots and teams](registry.md) has the
+rest.
 
 ## On your phone
 
@@ -271,8 +276,9 @@ at the bottom right of every screen, on every open tab and phone, within a secon
 starting from any of them. The question a run puts has two large buttons, under the question
 and the pilot's doubt. They, the status line above them, the run's steps and the frame's
 caption beside them, a chat's earlier lines and the reason a run ended on are shown as plain
-text, never as Markdown, and so is what a saved run or a robot's check shows. In a chat, sending `stop`
-brakes as the button does, and a line holds at most 5459 characters.
+text, never as Markdown, and so is what a saved run or a robot's check shows, what a command the
+page ran printed, and the refusal of a task file you uploaded. In a chat, sending `stop` brakes as
+the button does, and a line holds at most 5459 characters.
 
 **Locking the phone** leaves the run going, under its own limits on steps and minutes. Unlock it
 and the page finds the run again, its questions and its Stop with it.
@@ -353,7 +359,9 @@ page in your browser that points a name of its own at it
   Recording an arm's rest pose and releasing an arm need somebody at the arm, so the screen gives
   the terminal command for each.
 - **Memory** is what a robot remembers between runs: read it, add a note, or clear it after a
-  second click.
+  second click. It is read when you open the screen, and again when you pick another robot, add or
+  clear notes, or do anything there after a run on the page has gone further. For a note a run at a
+  terminal kept meanwhile, open the screen again.
 - **Policies** starts a policy server on this computer, `scripted:sweep` by default, which needs no
   GPU. **Fly the arm with it** sets Setup to fly the arm with that server, and **Check it** asks it
   what it serves. Hugging Face endpoints this computer started are listed, paused and deleted

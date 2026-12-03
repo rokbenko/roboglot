@@ -1,0 +1,13 @@
+# What the New issue page offers beside the forms in this folder. A blank issue arrives without the
+# version, the command and the robot, which are what the first reply asks for.
+blank_issues_enabled: false
+contact_links:
+  - name: A vulnerability
+    url: https://github.com/rokbenko/roboglot/security/advisories/new
+    about: Report it in private, never as an issue. SECURITY.md says what counts as one.
+  - name: A question
+    url: https://github.com/rokbenko/roboglot/discussions/categories/q-a
+    about: How to do something, or why Roboglot did what it did.
+  - name: An idea
+    url: https://github.com/rokbenko/roboglot/discussions/categories/ideas
+    about: Something Roboglot should do, or a robot it should know. A new verb has a form of its own.

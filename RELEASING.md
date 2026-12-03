@@ -29,8 +29,8 @@ program relies on without reading Roboglot's source.
   `run_counters` reads back from them, which `roboglot log` and people's own scripts read.
 - **The wire protocols that carry a version of their own:** the policy server's
   `roboglot-policy`, the Jetson host daemon's `roboglot-jetson-hostd`, and the bridges that run on
-  the Open Duck Mini and the ToddlerBot, `roboglot-open-duck-bridge` and
-  `roboglot-toddlerbot-bridge`.
+  the Open Duck Mini, the ToddlerBot and a MOSS rover, `roboglot-open-duck-bridge`,
+  `roboglot-toddlerbot-bridge` and `roboglot-moss-bridge`.
 - **Packaging:** the extras' names, which adapters exist, the Python versions Roboglot supports,
   and the windows that tie the eleven packages together.
 - **Safety behaviour:** what the executor refuses, what it asks a person to confirm, and what it
@@ -296,8 +296,10 @@ v=0.16.1 last=0.16.0 out="$(mktemp -d)"
    gh run watch -R rokbenko/roboglot
    ```
 
-   Every job of `main`'s run has to pass: the six test jobs, `packaging`, `ui`, `onboard`,
-   `policy` and `workflows`. A red one stops the release here, with nothing tagged.
+   Every job of `main`'s run has to pass: the six test jobs, `packaging`, `ui`, the two `onboard`
+   jobs, `policy` and `workflows`. So does the `rosarm contract` workflow's run, which a push to
+   `main` starts when it moves anything under `adapters/rosarm/`, as a release's versions do. A red
+   one stops the release here, with nothing tagged.
 
    **A patch cut from the last tag** skips those four commands, because `main` carries work the
    patch leaves out and its merge would carry that work too. It pushes the release branch

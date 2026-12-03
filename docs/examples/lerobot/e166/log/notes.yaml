@@ -41,7 +41,7 @@ showed:
   - >
     Every `stop` Roboglot sent after the cut was refused, `the hold did not reach the arm`, and the fold
     failed too, `the arm did not reach its rest pose`. Nothing asked the person anything, and both runs
-    closed with `roboglot cannot tell whether the arm is holding itself up`, telling them to hold it and
+    closed with `Roboglot cannot tell whether the arm is holding itself up`, telling them to hold it and
     cut its power.
 did_not_show:
   - >

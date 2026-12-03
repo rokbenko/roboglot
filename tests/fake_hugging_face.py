@@ -407,6 +407,9 @@ class FakeAPI:
     account: str = ACCOUNT
     account_type: str = "user"
     models: dict[str, dict[str, Any] | None] = field(default_factory=dict)
+    refs: dict[str, Any] = field(default_factory=dict)
+    """What the Hub answers for a repository's branches and tags, the branch `main` and no tag
+    unless told."""
     configs: dict[str, Any] = field(default_factory=dict)
     releases: dict[str, list[str]] | None = None
     quota: int | None = 1
@@ -551,6 +554,10 @@ class FakeAPI:
                 return _json_reply(200, {"type": self.account_type, "name": self.account})
             if path[:2] == ["api", "models"] and len(path) == 6 and path[4] == "revision":
                 return self._model(f"{path[2]}/{path[3]}", path[5])
+            if path[:2] == ["api", "models"] and len(path) == 5 and path[4] == "refs":
+                branch = {"name": "main", "ref": "refs/heads/main", "targetCommit": "0" * 40}
+                none = {"branches": [branch], "converts": [], "tags": []}
+                return _json_reply(200, self.refs.get(f"{path[2]}/{path[3]}", none))
             if len(path) == 5 and path[2] == "raw":
                 return self._raw(f"{path[0]}/{path[1]}", path[4])
             if path[:3] == ["v2", "provider", "quotas"] and len(path) == 4:

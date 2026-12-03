@@ -15,6 +15,7 @@ from __future__ import annotations
 import asyncio
 import functools
 import itertools
+import re
 import time
 from functools import partial
 from pathlib import Path
@@ -875,3 +876,16 @@ async def test_stand_up_reads_the_robot_before_it_asks_it_to_drive(
     result = await _stand_up_on(robot)
     assert summary in result.summary, result.summary
     assert not robot.intents_of("enable"), "it asked a robot it should not have"
+
+
+def test_the_page_asks_the_maker_for_the_version_roboglot_sends() -> None:
+    """The page is what the shim is written from, and it went on asking for API 41 after the pin
+    moved to 50, so a shim written to it would have been warned about on every connect."""
+    docs = Path(__file__).resolve().parents[1] / "docs" / "adapters" / "huebot"
+    page = (docs / "README.md").read_text(encoding="utf-8")
+    version = up.API_VERSION.name
+    assert set(re.findall(r'"api_version": (\d+)', page)) == {version}
+    assert f"Answer {version}, the version Roboglot read" in page
+    assert f"| API version | `{version}` |" in page
+    checklist = (docs / "hardware-checklist.md").read_text(encoding="utf-8")
+    assert f"on an API version other than {version}\n" in checklist

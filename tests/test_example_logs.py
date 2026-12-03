@@ -213,7 +213,8 @@ def test_every_log_and_the_table_say_llm_and_never_the_other_word() -> None:
     for readme in readmes:
         found = script.NOT_THE_WORD.search(script.our_words(readme.read_text(encoding="utf-8")))
         assert found is None, f"{readme} says {found.group() if found else ''}"
-    fixed = (script.LOG, script.FILM, script.ENDED, script.COMMAND, script.NOTES)
+    films = (script.FILM, script.FILM_BEFORE_THE_RENAME)
+    fixed = (script.LOG, *films, script.ENDED, script.COMMAND, script.NOTES)
     for written in (*fixed, script.render_table(script.EXAMPLES)):
         assert script.NOT_THE_WORD.search(script.our_words(written)) is None
 
@@ -722,6 +723,21 @@ def test_the_gif_says_how_fast_it_plays(tmp_path: Path) -> None:
     text = script.render_log(root, _experiment(root, "E001"))
     assert "Filmed with an external camera. The GIF plays at 10x speed." in text
     assert "(log/run.gif)" in text
+
+
+def test_a_film_that_shows_the_earlier_name_says_so_and_no_other_does(tmp_path: Path) -> None:
+    """Five films show a command typed before the project took its name, and the trace under each
+    spells it the way it is typed now, so a reader comparing the two was left to wonder which was
+    wrong. The flag is in `media.json`, since only somebody who watched the film knows."""
+    root = _tree(tmp_path / "examples")
+    _logged(root, "e001", GOOD)
+    media = root / "e001" / "log" / "media.json"
+    said = script.FILM_BEFORE_THE_RENAME.strip()
+    assert said not in script.render_log(root, _experiment(root, "E001"))
+    flagged = {**json.loads(media.read_text(encoding="utf-8")), "shows_earlier_name": True}
+    media.write_text(json.dumps(flagged), encoding="utf-8")
+    text = script.render_log(root, _experiment(root, "E001"))
+    assert f"The GIF plays at 10x speed.\n\n{said}\n" in text
 
 
 def test_a_run_that_went_wrong_still_gets_a_whole_log(tmp_path: Path) -> None:
