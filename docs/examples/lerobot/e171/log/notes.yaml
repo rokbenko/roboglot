@@ -1,7 +1,7 @@
 hook: A hard kill left the arm holding itself up. `roboglot robot release` then folded it to its rest pose and only let go once it was there.
 goal_met: "Yes"
 why_example: >
-  When a roboglot run is killed, nothing is left to put the arm down. The SO-101's servos hold their
+  When a Roboglot run is killed, nothing is left to put the arm down. The SO-101's servos hold their
   last goal under torque until something cuts the torque or the power, so a raised arm stays raised.
   `roboglot robot release` is the way back, and how it lets go matters: before 0.24.0 it took torque
   off wherever the arm stood, so a raised arm fell. Since 0.24.0 it folds the arm to its rest pose

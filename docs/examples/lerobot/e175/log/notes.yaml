@@ -22,11 +22,11 @@ expected: >
   this during `roboglot robot release`'s fold, after a run left the arm raised, at E171's slow step.
 showed:
   - >
-    The fold that was stopped was the run's own, not the release's. The video's caption names `roboglot
-    robot release arm-01` as both hands type, at the moment the run's record has a `q` end its wait to
-    hand the arm back: the command went into the run's own terminal, and its first letter, `q`, is a
-    run's stop key, `kill switch: 'q' pressed`. It ended that wait and started the run's fold, and the
-    command itself never ran.
+    The fold that was stopped was the run's own, not the release's. The video's caption names the
+    release of `arm-01` as both hands type, at the moment the run's record has a `q` end its wait to
+    hand the arm back: the command went into the run's own terminal, and the first letter of the
+    command, as it was spelled then, was a `q`, which is a run's stop key, `kill switch: 'q' pressed`.
+    It ended that wait and started the run's fold, and the command itself never ran.
   - >
     With no LLM and no key, `--llm fake` flew the task's scripted pilot. Roboglot was `connected in 3.30
     s`, the arm was lifted by hand into a raised pose leaning forward over the desk, `holding the pose

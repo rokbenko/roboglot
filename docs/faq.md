@@ -308,8 +308,8 @@ cache rate the vendor does not publish is charged at the full input rate, becaus
 you act on should overstate rather than understate. An LLM Roboglot has no published rate for
 records `cost_usd: null` and prints `cost unpriced` instead of a zero, since a number that
 could not be computed must never read as a number that came out to nothing, and the run says
-so once on stderr with the flag that fixes it. That is four ids today, all of them Cohere's,
-the Command A family and North Mini Code, for which Cohere publish no per-token rate at all.
+so once on stderr with the flag that fixes it. That is three ids today, all of them Cohere's,
+the Command A family, for which Cohere publish no per-token rate at all.
 On OpenRouter a turn is costed at what OpenRouter says it billed, its `usage.cost`, which
 already knows which endpoint served the call and at what tier, and that call's `llm` record
 says `billed: true`. The fee OpenRouter charges when you buy credits is outside every run.
@@ -370,11 +370,12 @@ adds no login or accounts, so access is mostly whatever your OS and network enfo
 it, so the real gate there is SSH's authentication (and your Wi-Fi's), not Roboglot's;
 `roboglot announce`/`discover` do broadcast a robot's identity, unauthenticated, to anyone on
 the LAN ([guides/lan.md](guides/lan.md)), though that's identity only, not a way to drive it. The
-two exceptions are the daemons Roboglot itself ships, for the Open Duck Mini and the ToddlerBot:
+three exceptions are daemons Roboglot itself ships, for the Open Duck Mini, the ToddlerBot and MOSS:
 each binds loopback, and if a token is configured it checks one with `hmac.compare_digest`
 before accepting a
-handshake (`--token`, or `ROBOGLOT_DUCK_TOKEN` for the duck and `ROBOGLOT_TODDLERBOT_TOKEN` for the
-ToddlerBot). The duck's camera server has no authentication at
+handshake, or any request on MOSS (`--token`, or `ROBOGLOT_DUCK_TOKEN` for the duck,
+`ROBOGLOT_TODDLERBOT_TOKEN` for the ToddlerBot and `ROBOGLOT_MOSS_TOKEN` for the rover). MOSS's own
+cockpit asks for none. The duck's camera server has no authentication at
 all, so tunnel it. The daemon Roboglot ships for a Jetson cannot move a robot at all. It binds
 loopback too, and with a token set (`--token`, `--token-file` or `ROBOGLOT_HOST_TOKEN`) it checks
 it on every request the same way, because what it serves is a camera and a GPU. A gamepad
