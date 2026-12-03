@@ -383,6 +383,13 @@ v=0.16.1 last=0.16.0 out="$(mktemp -d)"
    gh run watch -R rokbenko/roboglot
    ```
 
+   Nothing starts the `rosarm contract` workflow there, since it runs on `main` and on pull requests
+   alone. Start it by hand on the branch, and wait for it as well:
+
+   ```bash
+   gh workflow run rosarm-contract.yml -R rokbenko/roboglot --ref release/$v
+   ```
+
    Step 9 then tags the release commit, and the branch merges into `main` only at step 18.
 9. **Tag the merge commit**, or on a patch cut from the last tag, the release commit. Either is
    the commit checked out after step 8.
