@@ -14,7 +14,7 @@ Three documents cover this arm:
   camera query keys, and the full table of what Roboglot refuses and why.
 
 > [!NOTE]
-> An SO-101 has been down this path, so you are the second person on it rather than the first.
+> An SO-101 has been down this path on the days listed below, so you are not the first on it.
 > Write down what differs from the accounts below. [What to report](#14-what-to-report) still
 > matters most, whether or not the arm waves.
 
@@ -383,10 +383,12 @@ when you are sure, because it is the only answer that is not a guess.
 - **If no port appears at all,** suspect the cable or the barrel jack before you go looking for
   a driver. USB does not power the controller board.
 
-Then calibrate. Nothing moves on its own here, but the arm is limp throughout, because the tool
-takes torque off the moment it connects. **Fold it low, or have a hand on it, before you run
-the command.** The tool asks *you* to move each joint through its range. **When it does, take
-each one all the way into the fold you will rest the arm in.**
+Then calibrate. Nothing drives the arm here, but it goes limp, and an arm that is up falls.
+**Fold it low, or have a hand on it, before you run the command.** The tool takes torque off
+for a moment as it connects. It takes it off again, and leaves it off, as the calibration
+starts. If it asks about an old file first, that is when you answer. The tool asks *you* to
+move each joint through its range. **When it does, take each one all the way into the fold you
+will rest the arm in.**
 
 ```bash
 lerobot-calibrate --robot.type=so101_follower --robot.port=COM5 --robot.id=arm-01
@@ -489,7 +491,8 @@ and `roboglot robot show arm-01` prints everything in it.
 > [!IMPORTANT]
 > The name you register is the manifest id, and the manifest id is the calibration id Roboglot
 > looks for. If you registered a name other than `arm-01`, calibrate that name instead, or
-> `doctor` will report an arm with no calibration file and refuse to drive it.
+> `doctor` will report an arm with no calibration file and refuse to drive it. It takes torque
+> off where the arm stands before it says so, so keep hold of the arm.
 
 Then prove the name resolves to the same arm. Support it again, because this connects too:
 
@@ -618,8 +621,8 @@ about 20 degrees past the floor of that joint's travel, and the rest move could 
 
 #### What a run then does with it
 
-It folds the arm to the pose before the pilot starts and again at the end, and lets go only
-where the arm got there.
+It folds the arm to the pose before the pilot starts and again at the end. It lets go only
+where the arm got there, or where you [press Enter to drop it](#when-the-fold-misses).
 
 | When | What happens |
 |---|---|
@@ -805,9 +808,12 @@ it would serve has a way out already:
 
 #### What the rest move sends
 
-- **Only the five body joints are ever driven.** The gripper is recorded and printed, and it is
-  never commanded, for the same reason `stop` leaves it alone. Re-sending it would open a hand
-  that is holding something.
+- **Only the five body joints are ever driven by it.** The gripper is recorded and printed, and
+  the rest move never commands it, for the same reason `stop` leaves it alone. Re-sending it
+  would open a hand that is holding something.
+- **The gripper closes afterwards in two cases,** once the fold has put the arm down, so keep
+  your hands out of its jaws. `roboglot robot release` closes it, and so does a `--by-hand` run
+  that opened it at the end.
 - **The pose is sent clipped into the travel, joint by joint.** Every joint inside its travel
   is at rest within 5 degrees of the angle you recorded. Where a joint of the pose lies past
   its travel, the goal is the edge of the travel. That joint is at rest anywhere from 5 degrees
@@ -909,9 +915,10 @@ Taking torque off is the one call in Roboglot that de-energises a robot, and it 
 
 - **At the rest pose only.** `--by-hand` uses this one, and so does `roboglot robot release`
   once it has folded the arm to the pose.
-- **Wherever the arm stands.** `roboglot robot release` opens this one only on Enter at a
-  question that says the arm will drop. The question comes after two folds missed or, for an
-  arm with no rest pose to fold to, before it connects.
+- **Wherever the arm stands.** This one opens only on Enter at a question that says the arm
+  will drop. A run and `roboglot robot release` put it after two folds missed. For an arm with
+  no rest pose to fold to, `robot release` puts it before it connects, and `doctor` before it
+  lets go of the port.
 
 </details>
 
@@ -994,10 +1001,13 @@ already between the jaws with the `gripper` verb. From that moment the arm repor
 ##### Ctrl-C while the arm is in your hands
 
 > [!CAUTION]
-> Ctrl-C does not leave the arm limp. Torque comes back on where you are holding it, and the
-> arm travels to its rest pose. Keep hold of it and keep your fingers clear of the jaws until
-> it has stopped. [Section 11](#ctrl-c-in-a-hand-placed-run) has this in full, and what happens
-> instead with a joint outside its travel.
+> **The arm moves.** Torque comes back on where you are holding it, the arm travels to its rest
+> pose, and only there does torque drop. Keep hold of it and keep your fingers clear of the
+> jaws until it has stopped.
+>
+> **With a joint outside its travel the arm stays limp instead,** a fold you never lifted it
+> out of included. Roboglot tells you it did not take hold, names the joint, and leaves the arm
+> as it is. [Section 11](#ctrl-c-in-a-hand-placed-run) has both in full.
 
 ##### What `--by-hand` refuses
 
@@ -1050,8 +1060,13 @@ once with `--llm fake`. The scripted pilot is enough here, because there is noth
 improvise.
 
 > [!CAUTION]
-> The task moves no joint, but the run does. It folds the arm to its rest pose at the start and
-> again at the end. Support the arm while it connects, then keep your hands out of its way.
+> The task moves no joint, but the run does. It folds the arm to its rest pose as soon as it
+> has connected, and again at the end. Start with the arm lying in the fold you recorded, and
+> keep your hands out of its way.
+>
+> If it is holding itself up somewhere else,
+> [put it down first](#put-the-arm-down-with-robot-release). Connecting drops it for a moment,
+> and a run does not wait for your hands to come away before it folds, as `robot release` does.
 
 ```bash
 roboglot run lerobot-lookout --robot arm-01 --llm fake
@@ -1181,8 +1196,9 @@ roboglot robot edit arm-01 --camera-url "opencv://1"
 ✓ updated arm-01: camera-url
 ```
 
-Every `--camera-url` on that command replaces the whole stored set, the way `--address` already
-does. `roboglot robot edit arm-01 --clear camera-url` takes it away again.
+Every `--camera-url` on that command replaces the whole stored set, so it says where the
+cameras are today, the way `--address` already does.
+`roboglot robot edit arm-01 --clear camera-url` takes it away again.
 
 > [!TIP]
 > Aim the webcam now at wherever you will actually stand, and pass `--fov-deg` for your lens
@@ -1328,11 +1344,13 @@ roboglot run --goal "open the gripper fully, then close it on nothing, then stop
   --robot arm-01 --llm openai --max-steps 4
 ```
 
-Roboglot assumes 100 is open and 0 is closed. **If yours runs the other way, stop here and say
-so in an issue,** because everything Roboglot believes about holding something rests on it.
-That is an assumption about how your arm was assembled and calibrated rather than a
-fact about the model. The bench arm agreed, but that is one arm. Commanded 100 it reported 98
-and stood open, and closed it settled at 3 with the jaws almost touching.
+Roboglot assumes 100 is open and 0 is closed. That is an assumption about how your arm was
+assembled and calibrated rather than a fact about the model. The bench arm agreed, but that is
+one arm. Commanded 100 it reported 98 and stood open, and closed it settled at 3 with the jaws
+almost touching.
+
+**If yours runs the other way, stop here and say so in an issue,** because everything Roboglot
+believes about holding something rests on it.
 
 **2. One joint, small, in the middle of its range.**
 
@@ -1423,8 +1441,8 @@ window, is what kills it.
 | While the arm connects | The fold the run starts with does not start |
 | During that fold | It stops, and the arm is held where it is |
 | During the placement wait, with the arm limp in your hands | The run is recorded as aborted before the pilot has had a turn, and **the arm moves**, as below |
-| A second time, at the question about what is in the gripper | Roboglot skips the gripper. The jaws stay where they are and the arm still parks at its rest pose, as below |
-| In the 3 seconds before the last fold, or during it | The arm is held where it is, with nothing released. `q` does the same |
+| At the question about what is in the gripper, whether it is your first press or a later one | Roboglot skips the gripper. The jaws stay where they are and **the arm still folds to its rest pose**, as below. `q` does the same |
+| While the gripper opens, in the 3 seconds before the last fold, or during it | The arm is held where it is, with nothing released. `q` does the same |
 
 **During the placement wait, keep hold of the arm until it has stopped, and keep your fingers
 out of the jaws.** The teardown begins with a `stop`, which on a released arm means taking hold
@@ -1439,10 +1457,12 @@ that Roboglot did not take hold, and which joint reads where. The last line says
 read. Either the arm is limp in your hands, or it is limp at its rest pose, where the joint
 outside its travel is a fold you never lifted it out of.
 
-**At the end, when Roboglot asks you to take whatever is in the gripper,** a second Ctrl-C
-means skip the gripper rather than abandon the run. The log says
+**At the end, when Roboglot asks you to take whatever is in the gripper,** a Ctrl-C means skip
+the gripper rather than abandon the run. That is so for the first one of the run, and for a
+second one after a Ctrl-C that ended it. The log says
 `the gripper was left as it is, and the arm still folds up`, and the transport still closes
-properly. The arm still gives you 3 seconds before it folds.
+properly. The arm still gives you 3 seconds before it folds, so take your hands away. Another
+press in them holds it where it is.
 
 <details>
 <summary>Why a second Ctrl-C does not quit there</summary>
@@ -1687,8 +1707,10 @@ so much as allows it is refused on `lerobot:real`, for
 
 ### 13. When it will not work
 
-Find the line you see, and the row says what it means and what to do. The arm is not touched by
-anything in the first group, because these all happen before or during connect.
+Find the line you see, and the row says what it means and what to do. Everything in the first
+group happens before or during connect, so no goal has been sent to the arm. Connecting
+switches its torque off and on, though, and some of these leave it limp. Hold it where the row
+says so.
 
 | What you see | What it means | What to do |
 |---|---|---|
@@ -1702,8 +1724,8 @@ anything in the first group, because these all happen before or during connect.
 | `connect failed 3 times: ... Missing motor IDs:` with every motor listed | no servo answered at all, which is what a servo supply switched off looks like, as after a power cut, or a cable out between the board and the first servo. So no joint is named | check that the servo supply is on, then the arm's cables, then run again |
 | `connect stopped after attempt <k> of 3, because a stop was asked for` | you pressed Ctrl-C while the connect was failing, so it was not tried again. The attempt's own failure follows | nothing for the stop. Read the failure as the rows above, and keep a hand under the arm if the message says some motors may be left with torque on |
 | `connect failed: a LeRobot call (connect) has not come back within 30 s; ...` and `keep a hand under the arm` | the connect ran past its deadline, and it may have stopped anywhere in the torque writes. It is not tried again | keep a hand under the arm, check the USB cable and that nothing else has the port, then run again |
-| `the arm is not calibrated` | the motors do not match a calibration | run `lerobot-calibrate` under the id Roboglot will use |
-| `the arm reports no calibration file` | there is no file for this id | the same fix, and check the path `doctor` prints |
+| `the arm is not calibrated` | the motors do not match a calibration. Roboglot has taken torque off every motor where the arm stood, before it printed this, so nothing holds it up | **hold the arm, and put it down.** Where the message says some joints may still hold, or that it cannot tell, cut its power too. Then run `lerobot-calibrate` under the id Roboglot will use |
+| `the arm reports no calibration file` | there is no file for this id. Roboglot has let go of the arm here too | **hold the arm, and put it down,** as in the row above. Then the same fix, and check the path `doctor` prints |
 | `--camera-url ... did not open` | wrong index, or it will not open under this backend | try another index, add `?backend=msmf`, or drop a pinned size. The arm was not touched |
 | `it has no ?name= and 2 cameras were given` | several `--camera-url` and one of them is unnamed | name every url, `opencv://1?name=top --camera-url opencv://2?name=side`. Nothing was opened |
 
@@ -1719,7 +1741,7 @@ And once it is running:
 | the run ends saying the arm did not answer, and closes on `Roboglot cannot tell whether the arm is holding itself up (...)` when the close could not read it either | the heartbeat's round trip failed. The close's line means Roboglot cannot say whether the arm is held up or limp. Seen once with nothing unplugged, on 2026-09-15 in a dry run, and on purpose since, with the cable out ([E116](../../examples/lerobot/e116/README.md)) and the supply off ([E166](../../examples/lerobot/e166/README.md)). One other cause was found later, and not on an arm: the event loop's thread busy past the deadline while the arm answered in time, which 0.15.0 fixed. It is not known to be what happened that day | hold the arm and cut its power, then check the cable, the power or a tripped servo. Do not reconnect without holding it, because connecting takes torque off every motor for a moment |
 | `arm-01 (lerobot:real) has no rest pose recorded, so at the end of a run, a dry one included, there is nothing to fold it to ...` | no rest pose is recorded, and a run, a dry run included, refuses a real arm without one before anything connects. A bare `--robot lerobot:real` is refused the same way, since it has no name to keep a pose under | `roboglot robot rest-pose arm-01`, with the arm folded by hand first, and if you ran it by its spec, register it before that ([section 06](#name-it)) |
 | `arm-01 has no rest pose recorded, so torque was left on rather than let go of where the arm stands` when `doctor` ends | no rest pose is recorded, so `doctor` kept the arm powered where it stands rather than let it fall, which 0.23 and before let go of there | hold the arm and press Enter at doctor's question, or cut its power, then fold it by hand and `roboglot robot rest-pose arm-01` |
-| `the arm is not at its rest pose (...), so torque was left on` | it could not get home: something is in the way, or a servo tripped. The run itself says `the arm did not reach its rest pose`, and at a terminal it asked you first to clear the way for a second fold | clear whatever stopped it, then run `roboglot robot release arm-01`, which folds the arm to its rest pose and lets go of it there. Support the arm while it connects, because connecting takes torque off every motor for a moment, and take your hands away as soon as it prints where the arm is, because the fold follows at once. `roboglot doctor --robot arm-01` tries the fold again too, and gives your hands 3 seconds to come away first, and the power switch is for when neither can reach the arm. It stays energised until you do one of them. If you calibrated again since you recorded the pose, record it again: the old angles name a different shape now |
+| `the arm is not at its rest pose (...), so torque was left on` | it could not get home: something is in the way, or a servo tripped. The run itself says `the arm did not reach its rest pose`, and at a terminal it asked you first to clear the way for a second fold | clear whatever stopped it, then run `roboglot robot release arm-01`, which folds the arm to its rest pose and lets go of it there. Support the arm while it connects, because connecting takes torque off every motor for a moment, and take your hands away as soon as it prints where the arm is, because the fold follows 3 seconds later. `roboglot doctor --robot arm-01` tries the fold again too, and gives your hands the same 3 seconds to come away first, and the power switch is for when neither can reach the arm. It stays energised until you do one of them. If you calibrated again since you recorded the pose, record it again: the old angles name a different shape now |
 | `torque still reads on for <joints>: cut the power` | `roboglot robot release` sent the release and those motors kept their torque | hold the arm and cut its power. The motors not named are limp, and the line after it says what the close did: kept torque, or took it off at the rest pose |
 | `torque stays on and nothing was released: ...` | the fold `roboglot robot release` made missed, and a question about it ended without an Enter, so the arm is holding itself up where its fold stopped | clear its way and run it again, or hold the arm and cut its power |
 | `... is recorded at ... in the rest pose and this calibration lets its servo be driven to ... and no further` | the fold you recorded lies past the travel your calibration recorded. The arm parks at the edge of the travel and is let go of there, and the run carries on | nothing needs doing today. To make the fold itself reachable, calibrate again, typing `c` at the tool's first prompt, with every joint taken all the way into it, then record the pose again |
@@ -2030,7 +2052,8 @@ It serves until Ctrl+C, and prints three things:
 - Its rate.
 
 **In the first terminal, point a run at it.** This one uses the scripted pilot, with memory off
-so that it leaves no note behind. Support the arm while it connects:
+so that it leaves no note behind. Start with the arm lying in its fold and keep your hands out
+of its way, because this run folds it at both ends too:
 
 ```bash
 roboglot run --goal "hold the arm where it is" --robot arm-01 --policy-url http://127.0.0.1:9875 --llm fake --no-memory
@@ -2595,9 +2618,10 @@ up recorded differently from every other joint.
 
 > [!CAUTION]
 > **Fold the arm low, or have a hand on it, before you run the second one.** Power goes on
-> before both, and the arm is limp for the whole of the second. `lerobot-calibrate` drops
-> torque the moment it connects, because `configure()` runs `configure_motors()` inside
-> `torque_disabled()`. The procedure then keeps torque off while you sweep each joint by hand.
+> before both. `lerobot-calibrate` drops torque for a moment as it connects, because
+> `configure()` runs `configure_motors()` inside `torque_disabled()`. It drops it again as the
+> calibration starts, which is when you have answered about an old file if there is one, and
+> keeps it off while you sweep each joint by hand.
 
 ```bash
 lerobot-find-port
@@ -2634,9 +2658,10 @@ connects, reads, and moves nothing.
 > true, and a retried connect drops it again ([section 06](#06-first-contact)). Over MCP the
 > `connect attempt 1 of 3 failed on ...` line goes to the server's log.
 >
-> **Support it at the end too, for now.** Until [section 07](#07-record-the-rest-pose) has
-> recorded a rest pose there is nothing for Roboglot to put the arm back to, so LeRobot's
-> `disconnect()` disables torque where the arm stands, a `doctor` probe included.
+> **At the end it stays powered where it stands, unless you take it.** Until
+> [M07](#m07-record-the-rest-pose) has recorded a rest pose there is nothing for Roboglot to
+> put the arm back to. So `doctor` asks first whether to drop it into your hands. Hold it and
+> press Enter, and it is limp for you to fold. Leave it, and it goes on holding itself up.
 
 ```bash
 roboglot doctor --robot lerobot:real --address COM5
@@ -2646,7 +2671,7 @@ roboglot doctor --robot lerobot:real --address COM5
 temperature down. It is the baseline for every reading Claude will show you later in a session.
 
 Then register the arm under the id you calibrated, and check that the address comes back out of
-the registry. Support the arm for the second command:
+the registry. Support the arm for the second command, which connects and asks as the first did:
 
 ```bash
 roboglot robot add arm-01 lerobot:real --address COM5
@@ -2675,8 +2700,10 @@ restart an application to test.
 ### M07. Record the rest pose
 
 You type this once at a terminal, and every session afterwards inherits the pose. It is not an
-MCP command. Fold the arm low by hand first, while nothing has connected to it and it is limp.
-Use the venv you built, by absolute path:
+MCP command. Fold the arm low by hand first, while nothing is connected to it and it is limp.
+One that `doctor` kept powered in [M06](#m06-first-contact) is still holding itself up. Hold it
+and cut its power, then power it again, and it comes back limp. Use the venv you built, by
+absolute path:
 
 ```bash
 D:\Development\lerobot-test\.venv\Scripts\roboglot.exe robot rest-pose arm-01
@@ -2871,8 +2898,10 @@ relative one resolves against a working directory nobody chose.
 
 On an arm that is already energised it re-sends the present position as the goal of every body
 joint inside its travel, so the arm holds where it is. It does not energise a limp arm. Writing
-a goal to a servo whose torque is off changes nothing. The only thing in Roboglot that turns
-torque back on is the hand-off in [section 07](#or-start-from-a-pose-you-set-by-hand), which
+a goal to a servo whose torque is off changes nothing.
+
+Two things turn torque on. Connecting does, as a session starts. Over an arm that is already
+connected, only the hand-off in [section 07](#or-start-from-a-pose-you-set-by-hand) does, which
 belongs to `roboglot run` and has no MCP equivalent.
 
 </details>
@@ -3012,9 +3041,10 @@ and moves again when you quit the client.
 
 **`--no-log`, or `ROBOGLOT_LOG=0` in the environment, turns the log off.** That is both these
 stderr lines and the block that rides back on `robot_run_verb`, `robot_observe`, `robot_say`
-and `robot_assess_task`. The other five tools never reach the arm, so there is nothing behind
-them to show. On a `roboglot run` that flag decides only what you watch, because the run
-directory gets its log either way. Here there is no run directory, so it is the whole record.
+and `robot_assess_task`. The other five tools carry no log. Only `robot_list` among them
+reaches the arm, to read it for its health row, and none of them sends it anything. On a
+`roboglot run` that flag decides only what you watch, because the run directory gets its log
+either way. Here there is no run directory, so it is the whole record.
 
 > [!IMPORTANT]
 > **If you want the record, keep the chat.** This is the one place where MCP gives you less
@@ -3180,8 +3210,14 @@ that comes back reads, on the mock arm again:
 
 You see what Claude would do before the arm does any of it. **`--dry-run` is a flag on the
 server, not something you ask for in the chat,** so turning a rehearsal on means starting the
-server again. Support the arm while it connects, because a rehearsal connects for real. In
-Claude Code that is a remove and an add, then `/mcp` to reconnect, or a fresh session:
+server again.
+
+**Keep your hands clear while the open session closes,** because it folds the arm as it does.
+The rehearsal then connects for real, which drops torque for a moment, and it does not fold the
+arm. If the arm is not lying in its fold by then, support it while the rehearsal connects.
+
+In Claude Code the restart is a remove and an add, then `/mcp` to reconnect, or a fresh
+session:
 
 ```bash
 claude mcp remove arm
@@ -3508,12 +3544,14 @@ has no terminal of its own.
 - **Cut power.** It is still the only thing that works in every case, including the one where
   the process holding the goal has died. **It is also what you reach for during a move.** The
   arm falls when you do.
-- **Ask for `robot_run_verb(verb="stop")`** between verbs. The arm holds where it is rather
-  than sagging, and it answers `stopped (velocity zeroed)` on the mock. An LLM can rarely call
-  it mid-move, because it is still waiting for that `move_joints` tool call to return. Only a
-  client that runs two calls at once can send it. A `move_joints`, a `gripper` or a `place`
-  already in flight then ends at its next tick rather than sending another goal over the hold,
-  and comes back saying `a stop was sent while it ran`.
+- **Ask for `robot_run_verb(verb="stop")`** between verbs. It re-sends the present position as
+  the goal of every body joint inside its travel, so the arm holds where it is rather than
+  sagging. It answers `stopped (velocity zeroed)` on the mock.
+
+  An LLM can rarely call it mid-move, because it is still waiting for that `move_joints` tool
+  call to return. Only a client that runs two calls at once can send it. A `move_joints`, a
+  `gripper` or a `place` already in flight then ends at its next tick rather than sending
+  another goal over the hold, and comes back saying `a stop was sent while it ran`.
 - **End the session.** A client disconnect, stdin closing, or quitting the client unwinds the
   server, which stops, parks and disconnects every robot it holds. The ordinary end leaves the
   arm limp at the rest pose, and a rest pose your arm does not hold by itself is a falling arm.
@@ -3523,8 +3561,10 @@ has no terminal of its own.
 
 > [!WARNING]
 > A hard kill runs none of the teardown, so the arm holds its last goal under torque until a
-> loaded joint overheats and goes slack. Do not leave it there. Take the arm's weight, then put
-> it down in one of [the three ways in M00](#a-hard-kill-parks-nothing).
+> loaded joint overheats and goes slack. Do not leave it there. Take the arm's weight, then run
+> `roboglot robot release arm-01` at a terminal, and take your hands away as soon as it prints
+> where the arm is. Or keep hold of it and cut its supply. [M00](#a-hard-kill-parks-nothing)
+> has the third way, and what counts as a hard kill.
 
 **`--yes` changes nothing on a bare real arm.** `pick` and `manipulate` are the only
 confirm-class verbs on the LeRobot arm, and a real SO-101 with no policy server named does not
@@ -3601,11 +3641,11 @@ minutes](#the-clock-the-verdict-and-the-record). The `done` line of every call c
 #### Then type a sentence
 
 > [!CAUTION]
-> **Keep the sweep clear and your hands out of it.** No joint goes outside its calibrated range
-> and nothing moves faster than the step cap, but force is not capped. `stop` asked for in the
-> chat is your brake between verbs. It does not interrupt a move already running, and it is
-> refused once the 40 steps or the five minutes are gone. The last resort is to hold the arm
-> and cut its power.
+> **Keep the sweep clear, your hands out of it and one on the power switch.** No joint goes
+> outside its calibrated range and nothing moves faster than the step cap, but force is not
+> capped. `stop` asked for in the chat is your brake between verbs. It does not interrupt a
+> move already running, and it is refused once the 40 steps or the five minutes are gone. The
+> last resort is to hold the arm and cut its power.
 
 This works:
 
@@ -3681,7 +3721,7 @@ terminal you are watching.
 | a team `.glot` refused as not available over MCP | an MCP session is one pilot, and a team has one LLM per robot rather than one for all of them | run that file with `roboglot run` from a terminal, which is what the refusal tells you |
 | `file not found (also not a bundled starter task)` for a file that is plainly there | a relative path resolved against the server's working directory, which you did not choose | pass an absolute path. Bundled names like `lerobot-lookout` resolve by name and need none |
 | tools, verbs or a camera that do not match what you changed a minute ago | a running server keeps the tools and the contract it started with | restart it: `/mcp` in Claude Code, or a new session. In Desktop, restart the app |
-| a summary you cannot act on | the log in a result is capped at thirty lines, and the whole block goes to stderr | read the server's log, which is the last paragraph here |
+| a summary you cannot act on | the log in a result is capped at thirty lines, and the whole block goes to stderr | read the server's log ([Where the logs are](#where-the-logs-are)) |
 
 #### When the budget runs out
 
