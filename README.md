@@ -609,15 +609,15 @@ And the same shape with two robots, from the `team.jsonl` of a `team-hello` run:
 
 ## Which robots work
 
-Ten robots have an adapter. **Exactly one of the ten has driven the real robot, an SO-101 arm, first on 2026-09-15.** For the other nine the honest question is still how much of the path to a first run is tested, which is what the marks below say:
+Ten robots have an adapter. **Exactly one of the ten has driven the real robot, an SO-101 arm, first on 2026-09-15.** For the other nine the honest question is still how much of the path to a first run is tested, which the marks below say:
 
 - ✅ has run a whole task on its [mock](#no-robot-yet-try-it-in-60-seconds), which stands in for the whole robot.
-- 🧪 is code that reaches a real robot and has never met one. It has run against a **fake**, which stands in for what Roboglot's real connection talks to.
+- 🧪 is code that reaches a real robot and has never met one. It has run against a **fake**, which stands in for what Roboglot's real connection talks to. After the mark, **daemon** says everything except the robot is exercised, and **names** that the names Roboglot uses were read from upstream source.
 - 🤖 has moved the real robot, on a day that is written down.
 - 📄 is described and not driven.
 
 <details>
-<summary>The four marks in full, and what <b>names</b> and <b>daemon</b> say after 🧪</summary>
+<summary>The four marks in full</summary>
 
 <!-- generated: tiers, by scripts/adapters_docs.py from roboglot/adapters/catalogue.py. Change a row there and run the script, not this table. -->
 
@@ -634,7 +634,7 @@ Ten robots have an adapter. **Exactly one of the ten has driven the real robot, 
 
 ### The ten robots
 
-Each has two rows, its mock and the real one. Its name links to its own page, and [Installation](#installation) has the extra that brings it. `roboglot list-adapters` prints all ten whatever you installed, and marks the ones this machine cannot run, whether the adapter is missing or the library its real backend needs.
+Each has two rows, its mock and the real one. Its name links to its page, and [Installation](#installation) has the extra that brings it. `roboglot list-adapters` prints all ten whatever you installed, and marks the ones this machine cannot run, whether the adapter is missing or the library its real backend needs.
 
 | Robot | `--robot` | The body | How far it has got |
 |---|---|---|---|
@@ -683,7 +683,7 @@ An SO-101 has run Roboglot on 8 days on record: 2026-09-15 on 0.9.0, 2026-09-23 
 - **19 of the 26 runs never moved the arm at a pilot's request.**
 - **Of what Roboglot changed in answer**, an arm has since folded to a rest pose it could reach and been placed by hand ([E119](docs/examples/lerobot/e119/README.md)), and a release has folded it before letting go ([E171](docs/examples/lerobot/e171/README.md)). The second fold after a miss and a connect tried again have run ([E172](docs/examples/lerobot/e172/README.md)), and so have both questions about a missed fold ([E173](docs/examples/lerobot/e173/README.md)). A fold past the travel has not run on an arm yet.
 
-**Nobody has yet measured** what a joint reads after ten minutes of work, whether a verb's stall is caught on purpose, or whether 5° an action felt right in the room. Nor whether the band that infers `holding` from a gripper stopping short is right for anything thicker than the thin pen that left the jaws below it in [E119](docs/examples/lerobot/e119/README.md).
+**Nobody has yet measured** what a joint reads after ten minutes of work, whether a verb's stall is caught on purpose, or whether 5° an action felt right in the room. Nor whether the band that infers `holding` from a gripper stopping short is right. A thin pen left the jaws below it in [E119](docs/examples/lerobot/e119/README.md), and anything thicker is unmeasured.
 
 <details>
 <summary>Both days in detail: the setup, the poses, the runs that aborted</summary>
@@ -713,13 +713,13 @@ An SO-101 has run Roboglot on 8 days on record: 2026-09-15 on 0.9.0, 2026-09-23 
 
 **If you own one of these, the Open Duck Mini is where help is worth the most.** It is a body a stranger can build from scratch, and the duck itself is the only part left untested. [docs/adapters/open_duck/hardware-checklist.md](docs/adapters/open_duck/hardware-checklist.md) is the order to try it in, feet off the ground until step 10.
 
-**If you own an SO-101, the [Quickstart](#quickstart-a-lerobot-so-101-arm) is the path,** from an empty laptop to the arm waving, because LeRobot is a `pip install` and Roboglot ships no daemon for the arm. It is the one path here somebody has walked to the end, on the machine that wrote it. For someone who already drives this arm, [docs/adapters/lerobot/README.md](docs/adapters/lerobot/README.md) says what Roboglot adds, what it deliberately does not touch, and what to do when it refuses.
+**If you own an SO-101, the [Quickstart](#quickstart-a-lerobot-so-101-arm) is the path,** from an empty laptop to the arm waving, because LeRobot is a `pip install` and Roboglot ships no daemon for the arm. It is the one path here somebody has walked to the end, on the machine that wrote it, though [without two of its steps](#from-the-terminal). For someone who already drives this arm, [docs/adapters/lerobot/README.md](docs/adapters/lerobot/README.md) says what Roboglot adds, what it deliberately does not touch, and what to do when it refuses.
 
 <br>
 
 ## Which models work
 
-Twelve cloud vendors work over their APIs, and so does any LLM you serve on your own machine. A run has up to three models in it, and only the first is required:
+Twelve cloud vendors work over their APIs, and LLMs work on your own machine too. A run has up to three models in it, and only the first is required:
 
 - **A pilot LLM** plans, calls the robot's verbs and judges the result. Two have flown a real robot, both OpenAI's and both on the SO-101 arm.
 - **A decision LLM**, optional, sits in front of the pilot and answers the turns that are a choice. None has answered a real robot.
@@ -744,7 +744,7 @@ Twelve cloud vendors work over their APIs, and so does any LLM you serve on your
 
 ### Pilot LLMs
 
-Install the vendor's extra, set its key and name it with `--llm`. For Claude those are `roboglot[anthropic]`, `ANTHROPIC_API_KEY` and `--llm anthropic`. An LLM on your own machine needs no key, as with `--llm ollama`. Over MCP `roboglot serve-mcp` selects no LLM, because the chat client's own is the pilot ([docs/guides/mcp.md](docs/guides/mcp.md)).
+Install the vendor's extra, set its key and name it with `--llm`. For Claude those are `roboglot[anthropic]`, `ANTHROPIC_API_KEY` and `--llm anthropic`. An LLM on your own machine, such as `--llm ollama`, takes `roboglot[openai]` and no key. Over MCP `roboglot serve-mcp` selects no LLM, because the chat client's own is the pilot ([docs/guides/mcp.md](docs/guides/mcp.md)).
 
 <details>
 <summary>Every provider: its extra, its key and the line that runs it</summary>
@@ -795,22 +795,22 @@ Local setup, tool calling flags per server and what to expect from small LLMs: [
 
 ### Decision LLMs
 
-An LLM is the pilot on every run but a scripted one. `--decision-llm` puts a second kind of LLM in front of it, and it is off unless you name one. Try one in shadow first, where it is asked every turn and changes nothing, and the run's record says what it would have answered:
+An LLM is the pilot on every run but a scripted one. `--decision-llm` puts a second kind of LLM in front of it, off unless you name one. Try one in shadow first, where it is asked every turn and changes nothing, and the run's record says what it would have answered:
 
 ```bash
 roboglot run arm-grip-check --robot lerobot:mock --llm openai --decision-llm jev --decision-mode shadow
 ```
 
 - **What it does.** It writes no text. It scores a fixed set of options against a state and returns one, with a probability for each. So with `--decision-mode on` it answers the turns that are a choice among calls the robot already has, and can no more write a joint angle than a thermometer can. Every pose, every sentence and every feasibility verdict stays the pilot's, and it cannot end a run. It is sent text only, unless a run passes `--decision-frames`.
-- **What it is not.** It is **not** a pilot LLM and cannot pilot a robot on its own, so it is not in the pilots' table and `--llm` does not take one.
-- **Which there are.** Seven. `jev`, TypeSafe's, was the first of them, and it and `openai`, OpenAI's Decisions API, are hosted by their makers. `kev`, `openjev` and `opendecision` are open servers you run yourself, `local` is any other server that speaks the same wire format, and `laya` is a checkpoint loaded into Roboglot's own process.
-- **How far it has got.** It is new, and its client is tested against a stub. It has never been run against any decision LLM's real API or checkpoint, hosted or self-hosted, and never on hardware. Of the four confidence floors it gates on, two are numbers TypeSafe publish and two are Roboglot's own, all four shaped around Jev and inherited unmeasured by every other one.
+- **It is not a pilot LLM** and cannot pilot a robot on its own, so it is not in the pilots' table and `--llm` does not take one.
+- **Which there are.** Seven. `jev`, TypeSafe's, was the first, and it and `openai`, OpenAI's Decisions API, are hosted by their makers. `kev`, `openjev` and `opendecision` are open servers you run yourself, `local` is any other server that speaks the same wire format, and `laya` is a checkpoint loaded into Roboglot's own process.
+- **How far it has got.** It is new. Roboglot's client for it is tested against a stub, and has never run against any decision LLM's real API or checkpoint, hosted or self-hosted, nor on hardware. Of the four confidence floors it gates on, two are numbers TypeSafe publish and two are Roboglot's own, all four shaped around Jev and inherited unmeasured by every other one.
 
 Each has a page of its own ([docs/guides/decision-llms/README.md](docs/guides/decision-llms/README.md)), and each one's key, extra, address and rate are in [docs/models/decision-llms.md](docs/models/decision-llms.md).
 
 ### Learned policies and VLAs
 
-On the SO-101 arm a learned policy from Hugging Face's Hub can drive the arm for one short segment at a time. A VLA is a policy that is told the subtask in words. Roboglot's own policy server, `roboglot policy serve`, runs it in a process of its own and never in the one that owns the arm's serial bus. That is on the laptop, on a GPU you rent and tunnel to, or on a Hugging Face Inference Endpoint, a GPU that Roboglot starts for you and Hugging Face bills by the hour.
+On the SO-101 arm a learned policy from Hugging Face's Hub can drive one short segment at a time. A VLA is a policy that is told the subtask in words. Roboglot's own policy server, `roboglot policy serve`, runs it in a process of its own and never in the one that owns the arm's serial bus. That is on the laptop, on a GPU you rent and tunnel to, or on a Hugging Face Inference Endpoint, a GPU that Roboglot starts for you and Hugging Face bills by the hour.
 
 ```bash
 uv pip install "roboglot[lerobot-vla]"                                      # where the policy runs, Python 3.12
@@ -834,7 +834,7 @@ What each family needs, its licence, where it runs and what is not served and wh
 
 ## Status
 
-Version 0.34, one real arm and mocks for the rest. No team, no learned policy and no decision LLM has run on hardware, no local LLM on this machine, and nothing of Robot Passport on a Jetson. In the table ✅ says what is built and tested, and 🧪 how much of it has met the real thing.
+Version 0.34, one real arm and mocks for the rest. No team, no learned policy and no decision LLM has run on hardware, no local LLM on this project's machine, and nothing of Robot Passport on a Jetson. In the table ✅ says what is built and tested, and 🧪 how much has met the real thing.
 
 <details>
 <summary>Every piece, and how far each has actually been exercised</summary>
@@ -865,7 +865,7 @@ Version 0.34, one real arm and mocks for the rest. No team, no learned policy an
 <details>
 <summary>What the tests of driving by hand and of a learned policy cover</summary>
 
-- **Driving by hand.** The tests cover the exact and fast lanes, the presets on every shipped body, the brake, a newer command ending the one moving, and the keyboard through prompt_toolkit's own pipe input. They also cover goals: held to the session's contract, flown with run's flags and putting their questions to the person driving. The real session ran from PowerShell and no other shell. A VLA session has flown only the LeRobot mock's scripted policy.
+- **Driving by hand.** The tests cover the exact and fast lanes, the presets on every shipped body, the brake, a newer command ending the one moving, and the keyboard through prompt_toolkit's own pipe input. Goals too: held to the session's contract, flown with run's flags and putting their questions to the person driving. The real session ran from PowerShell and no other shell. A VLA session has flown only the LeRobot mock's scripted policy.
 - **A learned policy.** A CI job on Python 3.12 serves a tiny random ACT and a tiny random X-VLA through the real server to the real client. The trained ACT proves the plumbing and nothing about the task.
   * SmolVLA loaded on that laptop and took minutes a chunk on its CPU, so it wants a GPU.
   * pi05, pi0, GR00T N1.7 and a trained X-VLA have not run in the server, and FLUX 3 Action is not served at all.
@@ -883,9 +883,9 @@ Everything Roboglot assumes about each robot's API, and how sure we are: [docs/a
 You need Python 3.11 or newer and [`uv`](https://docs.astral.sh/uv/), on Windows, macOS or Linux. No GPU needed: Roboglot's core touches none. A body and a brain are one install, here a Microduck and Claude:
 
 - **Into your environment:** `uv pip install "roboglot[microduck,anthropic]"`
-- **Or installing nothing at all:** `uvx --from "roboglot[microduck,anthropic]" roboglot run ...`
+- **Or installing nothing:** `uvx --from "roboglot[microduck,anthropic]" roboglot run ...`
 
-**`uv pip install roboglot` installs no robot.** It brings the core: the loop, the executor and the contract. Each of the ten bodies is its own package on PyPI (`roboglot-microduck`, `roboglot-lerobot` and eight more) that the extra of the same name pulls in, so the only robot code on your machine is the robot you own. `roboglot[robots]` is all of them. Until one is installed, every command that needs a body refuses and says what to install. With several installed, [Configuration](#configuration) says which one a command means.
+**`uv pip install roboglot` installs no robot.** It brings the core: the loop, the executor and the contract. Each of the ten bodies is its own package on PyPI (`roboglot-microduck`, `roboglot-lerobot` and eight more) that the extra of the same name pulls in, so the only robot code on your machine is the robot you own. `roboglot[robots]` is all of them. Until one is installed, every command that needs a body refuses and says what to install. Which one a command means when you name none is in [Configuration](#configuration).
 
 <details>
 <summary>The ten bodies, with the extra and the package of each</summary>
@@ -909,7 +909,7 @@ You need Python 3.11 or newer and [`uv`](https://docs.astral.sh/uv/), on Windows
 
 </details>
 
-The extras are independent and they compose. One line for each thing you may want:
+The extras are independent and they compose. One line for each:
 
 ```bash
 uvx roboglot --version                                   # the core on its own: the loop, the executor, the contract
@@ -923,14 +923,14 @@ uv pip install "roboglot[anthropic]"                     # the brain: or openai,
 git clone https://github.com/rokbenko/roboglot && cd roboglot && uv sync   # contributors: the core and all ten adapters, editable
 ```
 
-**The arm needs Python 3.12 or newer.** `roboglot[lerobot]` installs anywhere and reaches a real arm only there, because LeRobot itself does. Below that floor the marker resolves to no SDK and you are left with `lerobot:mock`, so check with `roboglot doctor` rather than the install output.
+**The arm needs Python 3.12 or newer.** `roboglot[lerobot]` installs anywhere and reaches a real arm only there, because LeRobot itself does. Below that the extra brings no SDK and you are left with `lerobot:mock`, so check with `roboglot doctor` rather than the install output.
 
 <details>
 <summary>The other extras: the policy server, YOLO, LAN, decision LLMs, onboard</summary>
 
 - `roboglot[lerobot-vla]` belongs wherever the policy runs rather than in the process that drives the arm ([Learned policies and VLAs](#learned-policies-and-vlas)).
 - `roboglot[yolo]` is the other detector, and `roboglot[lan]` is LAN discovery.
-- `roboglot[decision]` is the System One client for an optional [decision LLM](#decision-llms), and `roboglot[laya]` is the one that runs in this process instead of behind a server. Neither is part of `roboglot[all]`, deliberately, because a stepper nobody asked for should never be installed by asking for everything. `--decision-llm openai` needs neither, because its client is the `openai` SDK the pilot already uses.
+- `roboglot[decision]` is the System One client for an optional [decision LLM](#decision-llms), and `roboglot[laya]` is the one that runs in this process instead of behind a server. Neither is part of `roboglot[all]`, deliberately, because one nobody asked for should never be installed by asking for everything. `--decision-llm openai` needs neither, because its client is the `openai` SDK the pilot already uses.
 - `roboglot[onboard]` goes on a robot's own computer ([what it brings](#putting-a-passport-on-a-robot)), and on a laptop for the `sim` board and its demo. It is not part of `roboglot[all]` either.
 
 </details>
@@ -1014,7 +1014,7 @@ Cloud or local, same command. [Pilot LLMs](#pilot-llms), in the section on model
 | `roboglot discover` | The Roboglot robots answering on the LAN, and the [robot passports](#how-robots-find-each-other) beside them, browsed at once (zeroconf, needs `roboglot[lan]`). `--timeout` seconds to listen, `--json` one object per robot, a passport's carrying `"kind": "passport"`. See [docs/guides/lan.md](docs/guides/lan.md) |
 | `roboglot announce --robot <adapter>:<backend>` | Advertise a robot's identity on the LAN (a static manifest, no robot connection). `--name` sets the manifest id, `--for` seconds to stay announced, default until Ctrl+C |
 | `roboglot onboard` and `roboglot onboard sign\|status\|preflight\|show\|goal\|stop\|met\|pin\|forget\|serve\|demo\|uninstall` | Robot Passport on the robot's own computer. Bare, it is the wizard that makes the keys and signs the passport, and `--board jetson\|generic\|sim` names the computer. See [Putting a passport on a robot](#putting-a-passport-on-a-robot) and [Robot Passport in Roboglot](#robot-passport-in-roboglot) |
-| `roboglot passport check SOURCE` | Read a robot's passport the way another robot reads it, on any computer. `--json` for a script. See [Robot Passport in Roboglot](#robot-passport-in-roboglot) |
+| `roboglot passport check SOURCE` | Read a robot's passport the way another robot reads it, on any computer and under the same [fetch rules](#how-robots-find-each-other). `--json` for a script. See [Robot Passport in Roboglot](#robot-passport-in-roboglot) |
 | `roboglot memory show\|add\|clear` | [What one robot remembers](#what-it-remembers) between runs. `--robot` picks the body by spec or by registered name, `--raw` prints the file, `--memory-dir` points elsewhere, `clear --yes` skips the prompt. See [docs/guides/memory.md](docs/guides/memory.md) |
 | `roboglot map` | Where one robot is, its places with how far and which way, and its map as it has seen it, as the `map` verb says it. It connects to the robot, with no camera, and nothing moves: `--robot`, and `--map-address` for a real duck's `mapd`. `--cells` sets how wide the map is drawn, `--watch` draws it again every second until Ctrl+C, and `--wipe` forgets the map, asked at the terminal and refused without one. See [docs/guides/places.md](docs/guides/places.md) |
 | `roboglot places list\|add\|rm` | The spots one robot keeps under names. `add NAME` marks the spot the robot stands on, from its own reading and never from coordinates, with `--note` for what is there. `list` shows each place with the frame it was marked in, and `rm NAME` forgets one. `list` and `rm` read the file and connect nothing. See [docs/guides/places.md](docs/guides/places.md) |
@@ -1245,9 +1245,9 @@ claude mcp add roboglot -- uvx --from "roboglot[microduck]" roboglot serve-mcp -
 
 Then, in Claude Code or Claude Desktop: *"List the duck's verbs, then walk forward for a second, kick and quack."* The LLM you are chatting with is the pilot.
 
-- **It judges the task first,** as the pilot of [every run](#example) does, against the datasheet in its `robot_list` row. `robot_run_verb` refuses anything that moves the body until it has.
+- **It judges the task first,** as the pilot of [every run](#example) does, against the datasheet in the robot's `robot_list` row. `robot_run_verb` refuses anything that moves the body until it has.
 - **It has a budget.** Without a `.glot` loaded the session runs on a default of 40 verb steps and five minutes. Load one with `robot_load_glotfile`, or start with `--glotfile`, and its allowlist and budgets apply instead.
-- **It can drive several robots.** Pass `--robots duck=microduck:mock,arm=lerobot:mock`, or `--team NAME` for a stored team, with one executor, budget and heartbeat per robot. That is one LLM driving each of them in turn. For robots that pilot themselves and divide the work use [team mode](#team-mode) instead (`roboglot run <task> --team NAME`).
+- **It can drive several robots.** Pass `--robots duck=microduck:mock,arm=lerobot:mock`, or `--team NAME` for a stored team, with one executor, budget and heartbeat per robot. That is one LLM driving each in turn. For robots that pilot themselves and divide the work use [team mode](#team-mode) instead (`roboglot run <task> --team NAME`).
 
 Config for both clients, the nine `robot_*` tools, and a two minute script: [docs/guides/mcp.md](docs/guides/mcp.md).
 
@@ -1259,7 +1259,7 @@ roboglot drive --robot microduck:mock
 
 A prompt, `drive> `, takes one command at a time. An empty Enter, `stop`, `halt`, `brake` or `q` brakes at once, and a command that moves the body ends whatever is still moving it.
 
-- **A line that names a call** runs without an LLM being asked: `sit`, `kick left`, `say good morning`, `move(vx=0.2)`, `move(vx=0.2, duration_s=2)`, or a preset walk scaled to the body's own clamps, `forward` or `turn left`. Your command is the verdict for its own call.
+- **A line that names a call** runs without an LLM being asked: `sit`, `kick left`, `say good morning`, `move(vx=0.2)`, `move(vx=0.2, duration_s=2)`, or a preset walk scaled to the body's own clamps, `forward` or `turn left`. No pilot judges it first: your command is the verdict for its own call.
 - **Anything else is a goal** for the pilot (`--llm`, or the robot's own if it is registered with one), flown as a run of its own. It takes the flags `roboglot run` takes for one, given once for the session, `--controller vla`, `--policy-url` and `--memory` among them, and asks you what a run asks at its terminal.
 - **With `--decision-llm`**, a line no verb names is first put to that decision LLM as one closed question, which asks you before anything moves when it is unsure.
 
@@ -1282,17 +1282,17 @@ roboglot ui
 
 - **Setup** is where you choose a robot and its pilot, with every option of both commands under them. It shows the command to type at a terminal for the same run.
 - **Goal** gives the robot one goal, and **Chat** goal after goal. Each goal is `roboglot run` and each chat is `roboglot drive`, the CLI's own commands in processes of their own.
-- **Questions and Stop.** The robot's questions come with a Yes and a No, and a Stop floats over every screen while anything runs.
+- **Questions** come with a Yes and a No, and a Stop floats over every screen while anything runs.
 - **Runs, Robots, Memory and Policies** are the run folders, the registry, what each robot remembers and the policy servers.
 
 **From a phone on the same Wi-Fi**, start it with `roboglot ui --bind 0.0.0.0` and scan the QR code it prints. Without `--bind` it listens on this computer alone. Every address it prints carries the page's token, which the page asks every visitor for, this computer's own browser too, because a Yes clicked in it counts as a person's. The guide, with the phone's steps and what the page does not do yet: [docs/guides/web-ui.md](docs/guides/web-ui.md).
 
 ### What it remembers
 
-A run does not start from nothing. Each robot has a small memory, one JSONL file under `~/.roboglot/memory/`, and the newest of it goes into the system prompt at the next run.
+A run does not start from nothing. Each robot has a small memory, one JSONL file under `~/.roboglot/memory/`.
 
-- **What it holds.** The notes the pilot saved with the `remember` tool, which costs no step, and one line per earlier run that Roboglot writes itself (outcome, reason, the last few verb results). The scripted pilot never writes a note, so with `--llm fake` only run outcomes accumulate.
-- **Whose it is.** A file is keyed `adapter:backend`, so the mock and a real duck keep separate ones. Once you have registered a robot with `roboglot robot add` it is keyed by its name, so two ducks of one kind keep separate ones too. In a team the same rule applies, so two members of one kind share a file unless you have registered them.
+- **What it holds.** The notes the pilot saved with the `remember` tool, which costs no step, and one line per earlier run that Roboglot writes itself (outcome, reason, the last few verb results). The newest of both go into the system prompt at the next run. The scripted pilot never writes a note, so with `--llm fake` only run outcomes accumulate.
+- **Whose it is.** A file is keyed `adapter:backend`, so the mock and a real duck keep separate ones. Once you have registered a robot with `roboglot robot add` it is keyed by its name, so two ducks of one kind do too. In a team the same rule applies, so two members of one kind share a file unless you have registered them.
 - **How to manage it.** `roboglot memory show`, `add` and `clear`, and `--no-memory` runs fresh. Over MCP the same file sits behind `robot_recall` and `robot_remember`.
 - **What it is *not*.** A learning loop, a search index or a way to share between bodies. It has no embedding, and the executor never trusts any of it. What one member of a team needs another to know *during* a run it says with `tell` rather than writing it down.
 
@@ -1332,7 +1332,7 @@ Details: [docs/guides/memory.md](docs/guides/memory.md).
 
 ## Connect any robot
 
-Any robot with a way in can join, as an **adapter** that answers one question: what is this body and what can it do? Everything else (the loop, the executor, the contract, the MCP server) is shared ([ADR-0017](docs/adr/0017-robot-adapters-and-manifest.md)). The addresses of the ten, and what to do before the first connect, are the table in [Configuration](#configuration).
+Any robot with a way in can join, as an **adapter** that answers one question: what is this body and what can it do? Everything else (the loop, the executor, the contract, the MCP server) is shared ([ADR-0017](docs/adr/0017-robot-adapters-and-manifest.md)). The addresses of the ten, and what comes before the first connect, are in [Configuration](#configuration).
 
 ```bash
 uvx roboglot list-adapters                                                          # the ten, installed here or not
@@ -1349,7 +1349,7 @@ uvx --from "roboglot[microduck,lerobot]" roboglot serve-mcp --robots duck=microd
 - the limits its verbs clamp to, and who stops it when Roboglot goes quiet
 - a **datasheet** of what it weighs, can carry and can reach, with a confidence and a source on every number
 
-**There are three ways in:** the robot's own SDK, the protocol its host already speaks, or a small daemon Roboglot puts on the robot when its runtime has no network API at all.
+**Three ways in:** the robot's own SDK, the protocol its host already speaks, or a small daemon Roboglot puts on the robot when its runtime has no network API.
 
 <details>
 <summary>How each of the ten is reached, why, and what its extra brings</summary>
@@ -1384,7 +1384,7 @@ It announces itself through the `roboglot.adapters` entry point group, one line 
 
 ## Team mode
 
-Several robots can work one task together, 2 to 8 of them, the same bodies or different ones. Each has an LLM of its own as its pilot, and the pilots divide the work by talking to each other over a bus.
+Several robots can work one task together, 2 to 8 of them, the same bodies or different ones. Each has an LLM of its own as its pilot, and the pilots divide the work by talking over a bus.
 
 ```bash
 uvx --from "roboglot[microduck,lerobot]" roboglot run team-hello --llm fake             # the bundled demo: a duck and an arm, no key and no registry
@@ -1393,7 +1393,7 @@ uvx --from "roboglot[microduck,lerobot,anthropic]" roboglot run <task> --team pa
 
 - **They know each other.** Each pilot's prompt carries every peer's datasheet, so the work is divided on data rather than on guesses.
 - **They talk.** A `tell` tool sends a message that reaches the addressee in its next observation. It moves nothing and costs no step.
-- **Each is a whole pilot.** It has its own executor, allowlist, budgets, heartbeat, memory and feasibility verdict, and all of them run at once, on wall clock, on any backend. Nothing about a member is a special case, so what a team can do is what one pilot can do times the number of bodies. A team of N costs N budgets and N times the tokens.
+- **Each is a whole pilot.** It has its own executor, allowlist, budgets, heartbeat, memory and feasibility verdict, and all run at once, on wall clock, on any backend. Nothing about a member is a special case, so what a team can do is what one pilot can do times the number of bodies. A team of N costs N budgets and N times the tokens, with one LLM call per member per turn.
 - **Each answers for its own body.** It is handed the part of the contract that body can answer for, so an arm in a walking team is not turned away at the door for having no legs. What the task *requires* is still checked against every body together before anything connects.
 - **They finish together.** Each one declares for itself, and the team succeeds only when all of them did. One Ctrl+C reaches every executor.
 
