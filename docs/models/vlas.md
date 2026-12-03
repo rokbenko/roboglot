@@ -1,12 +1,16 @@
 # VLAs and the other learned policies
 
 A learned policy is the third model a run can have, and only the SO-101 arm takes one. When the
-pilot calls `manipulate` or `pick`, the arm is handed to the policy for one short segment: the
-policy reads the arm and its cameras many times a second and answers with a goal for every
-motor, and Roboglot paces those goals on the arm's clock and holds each one to the arm's rules
-before it is sent. A VLA, a vision-language-action model, is a policy told the subtask in words,
-which is what `manipulate` hands it. ACT is a policy that is told nothing: it learns one task
-from your own demonstrations.
+pilot calls `manipulate` or `pick`, the arm is handed to the policy for one short segment. This
+page says which policies Roboglot serves, where they run and what each way costs.
+
+* **What the policy does.** It reads the arm and its cameras many times a second, and answers with
+  a goal for every motor.
+* **What Roboglot does.** It paces those goals on the arm's clock, and holds each one to the arm's
+  rules before it is sent.
+* **A VLA,** a vision-language-action model, is a policy told the subtask in words, which is what
+  `manipulate` hands it.
+* **ACT** is a policy that is told nothing: it learns one task from your own demonstrations.
 
 > [!WARNING]
 > **No learned policy has driven a real arm through Roboglot.** The test suite runs every segment
@@ -16,16 +20,21 @@ from your own demonstrations.
 
 ## Why Hugging Face
 
-There is no vendor that serves many VLAs per call, the way OpenRouter serves many
-LLMs behind one key. On 2026-10-25 Hugging Face's serverless Inference Providers served no
-robotics model at all, NVIDIA hosted no inference API for GR00T, Physical Intelligence's Pi API
-was a beta behind a waitlist with no public protocol, and the Gemini Robotics VLA was offered to
-partners only. What does play that part for open VLAs is Hugging Face's LeRobot and its Hub: one
-library and one checkpoint format for many policy families, NVIDIA's GR00T and Physical
-Intelligence's pi0 among them, and hundreds of fine-tunes for the SO-101 on the Hub. Roboglot's
-policy server is LeRobot behind Roboglot's own checks, so a family it has read is served from any
-Hub repository at a revision, and a Hugging Face Inference Endpoint can run that server on a GPU
-Hugging Face rents by the hour. Why it is shaped this way is
+No vendor serves many VLAs per call, the way OpenRouter serves many LLMs behind one key. On
+2026-10-25:
+
+* Hugging Face's serverless Inference Providers served no robotics model at all, and NVIDIA hosted
+  no inference API for GR00T.
+* Physical Intelligence's Pi API was a beta behind a waitlist with no public protocol.
+* The Gemini Robotics VLA was offered to partners only.
+
+For open VLAs, Hugging Face's LeRobot and its Hub play that part. They are one library and one
+checkpoint format for many policy families, NVIDIA's GR00T and Physical Intelligence's pi0 among
+them, with hundreds of fine-tunes for the SO-101 on the Hub.
+
+Roboglot's policy server is LeRobot behind Roboglot's own checks, so a family it has read is
+served from any Hub repository at a revision. A Hugging Face Inference Endpoint can run that
+server on a GPU Hugging Face rents by the hour. Why it is shaped this way is
 [ADR-0060](../adr/0060-hugging-face-serves-many-vlas.md) and
 [ADR-0061](../adr/0061-a-hugging-face-endpoint-is-a-rented-gpu-roboglot-starts.md).
 
@@ -47,13 +56,17 @@ and `--json` for a script.
 
 <!-- end generated: policy-served -->
 
-Each is a LeRobot policy type, read at LeRobot 0.7.0 before Roboglot serves it: its processors,
-its loader, how it pads a camera it is not given and how it turns its answer into goals for the
-arm's joints. A checkpoint of any other type is refused before a byte of its weights is fetched,
-and so is one of these types whose own settings would not answer in the arm's joints, such as an
-X-VLA in an end-effector mode or a GR00T that decodes an end effector's pose. No Roboglot command
-loads a checkpoint in the process that owns the arm's serial bus: the server runs in a process of
-its own, and the arm checks at connect that the policy fits it before any motor is energised.
+Each is a LeRobot policy type.
+
+* **Read before it is served,** at LeRobot 0.7.0: its processors, its loader, how it pads a camera
+  it is not given and how it turns its answer into goals for the arm's joints.
+* **Refused before a byte of its weights is fetched:** a checkpoint of any other type. So is one
+  of these types whose own settings would not answer in the arm's joints, such as an X-VLA in an
+  end-effector mode or a GR00T that decodes an end effector's pose.
+* **Kept away from the arm's process.** No Roboglot command loads a checkpoint in the process that
+  owns the arm's serial bus: the server runs in a process of its own. The arm checks at connect
+  that the policy fits it, before any motor is energised.
+
 What each family needs, what it refuses and why, and its licence in full are in
 [guides/policies.md](../guides/policies.md#the-policies).
 
@@ -73,19 +86,25 @@ What each family needs, what it refuses and why, and its licence in full are in
 
 ## Where it runs
 
+The server runs in one of three places:
+
 | Where | Start it with | Reach it with | What it costs | How far it has got |
 |---|---|---|---|---|
 | The laptop beside the arm | `roboglot policy serve --policy OWNER/NAME@REVISION` | `--policy-url http://127.0.0.1:9875` | nothing | an ACT answered on a laptop's CPU, but no policy has driven the arm from one |
 | A GPU you rent anywhere | the same command there, and `ssh -L 9875:127.0.0.1:9875` from the laptop | `--policy-url http://127.0.0.1:9875` | that GPU's rate | no round trip through one has been timed |
 | A Hugging Face Inference Endpoint | `roboglot policy endpoint up NAME --policy OWNER/NAME@REVISION` | `--policy-url hf:NAME` | from $0.80 an hour on an L4 in us-east-1, Hugging Face's price on 2026-10-25, and nothing while paused | Roboglot has never created one: it has run against stand-ins only |
 
-The endpoint is the closest thing there is to a vendor serving the policy for you: one command
-starts Roboglot's own server on a GPU Hugging Face runs, asks before it bills, waits until it
-serves and pauses it if it fails, and `roboglot policy endpoint pause NAME` stops the bill. Your
-Hugging Face token goes to Hugging Face's own API and to the endpoint's own address and nowhere
-else, and the server's own token goes to Hugging Face once, as the endpoint's secret, and
-otherwise stays on this machine. How each is set up is in
-[guides/policies.md](../guides/policies.md#on-a-hugging-face-endpoint).
+The endpoint is the closest thing there is to a vendor serving the policy for you.
+
+* **One command** starts Roboglot's own server on a GPU Hugging Face runs. It asks before it
+  bills, waits until it serves, and pauses it if it fails.
+* **`roboglot policy endpoint pause NAME`** stops the bill.
+* **Your Hugging Face token** goes to Hugging Face's own API and to the endpoint's own address,
+  and nowhere else.
+* **The server's own token** goes to Hugging Face once, as the endpoint's secret, and otherwise
+  stays on this machine.
+
+How each is set up is in [guides/policies.md](../guides/policies.md#on-a-hugging-face-endpoint).
 
 ## Not served, and why
 
@@ -109,11 +128,19 @@ otherwise stays on this machine. How each is set up is in
 
 ## What has run, and what has not
 
-A tiny random ACT and a tiny random X-VLA run through the real server and client in CI, offline.
-A trained ACT from the Hub, `natsuki0000/act-so101-bluecap`, served on a laptop's CPU, answered
-Roboglot's own client on 2026-09-28 over `roboglot serve-mcp`, and on 2026-09-29 under OpenAI's
-`gpt-6-sol` in a `roboglot run --goal`. `lerobot/smolvla_base` loaded on that laptop and
-took minutes a chunk. No trained pi05, pi0, X-VLA or GR00T checkpoint has been loaded, benched
-or served, no round trip through a rented GPU has been timed, no Hugging Face Endpoint has been
-created, and no policy has driven the real arm. The run that would settle the arm's part is an
-item in [PLAN.md](../../PLAN.md).
+What has run:
+
+* **In CI, offline,** a tiny random ACT and a tiny random X-VLA go through the real server and
+  client.
+* **On a laptop's CPU,** a trained ACT from the Hub, `natsuki0000/act-so101-bluecap`, answered
+  Roboglot's own client. That was on 2026-09-28 over `roboglot serve-mcp`, and on 2026-09-29 under
+  OpenAI's `gpt-6-sol` in a `roboglot run --goal`.
+* **On that laptop,** `lerobot/smolvla_base` loaded and took minutes a chunk.
+
+What has not:
+
+* So far no policy has driven the real arm. The run that would settle that is an item in
+  [PLAN.md](../../PLAN.md).
+* No trained pi05, pi0, X-VLA or GR00T checkpoint has been loaded, benched or served.
+* No round trip through a rented GPU has been timed, and no Hugging Face Endpoint has been
+  created.
