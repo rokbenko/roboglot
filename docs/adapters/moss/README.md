@@ -3,26 +3,20 @@
 A small tracked rover that picks up litter: two tracks, a bin on top, and an arm derived from
 the SO-101 with a parallel gripper widened to 90 mm, which drops what it picks into the bin. It
 is mostly 3D printed and built by its owner from a bill of materials, by Laurent Genoud (Show
-Robotics, Thailand). The maker's own word on where it stands, in the README at the pin: "The
-physical rover drives and demonstrates pick-and-drop motions. Autonomous litter picking and the
-full field test are not yet demonstrated."
+Robotics, Thailand). The maker's own word on where it stands, in the README at
+[the pin](#upstream-api): "The physical rover drives and demonstrates pick-and-drop motions.
+Autonomous litter picking and the full field test are not yet demonstrated."
 
 **Roboglot has never driven a MOSS rover.** The `cockpit` backend is exercised against a fake of
 MOSS's cockpit and against Roboglot's own bridge in `--fake`, both over loopback, and by hand
 against MOSS's own cockpit in its `--demo` mode, on Windows and on Linux
-([below](#the-check-against-mosss-own-cockpit)). Nothing here has run on a rover. What it can do
-is under [The manifest](#the-manifest) and [Its own verbs](#its-own-verbs).
+([below](#the-check-against-mosss-own-cockpit)). Nothing here has run on a rover.
 
 **Upstream** is [metrox-eth/moss](https://github.com/metrox-eth/moss). Its code is Apache-2.0,
 its hardware designs CC BY-NC-SA 4.0 from 1 November 2026, where copies given out before then
-keep the CERN-OHL-S-2.0 they came with, and its documentation CC BY 4.0. What was read of it is
-under [Upstream API](#upstream-api).
+keep the CERN-OHL-S-2.0 they came with, and its documentation CC BY 4.0.
 
-**What you need.** `roboglot[moss]`, Roboglot's own adapter package, which needs no robot
-library. That is all the mock needs. A real rover needs its cockpit, Roboglot's bridge and the
-tunnel up ([Before it will answer](#before-it-will-answer)).
-
-**The shortest way to try it** is the first two commands.
+**To try it,** the first two commands need no rover.
 
 ```bash
 uv pip install 'roboglot[moss]'     # Roboglot's own adapter package, which needs no robot library
@@ -36,8 +30,6 @@ roboglot run moss-lookout --robot moss:cockpit --address http://127.0.0.1:8904
 
 ## Backends
 
-`moss:mock` runs every verb offline, and `moss:cockpit` is the real rover.
-
 | `--robot` | What it is | Status |
 |---|---|---|
 | `moss:mock` | the rover in memory: the tracks with their power floor and full power pivots, the ramp, the planner, the explorer, the arm cycle, the litter mission and the idle stop, with a synthetic nose and wrist camera | ✅ every verb runs offline in the test suite |
@@ -49,16 +41,11 @@ rover without a bridge, an arm or a mission is offered:
 after the base stack, as on the rover, so its cockpit shows moss-arm, and with no bridge it is
 refused as the rover is.
 
-It reads `stack`, `bridge`, `arm`, `mission`, `camera` and `stamps`, and three keys with a
-value:
-
-* **`wall`** is a wall at that x, which stalls the tracks.
-* **`idle`** is the idle stop's limit in seconds.
-* **`litter`** is how many pieces of litter to lay out ahead.
+It reads `stack`, `bridge`, `arm`, `mission`, `camera`, `stamps`, `wall` (a wall at that x,
+which stalls the tracks), `idle` (the idle stop's limit in seconds) and `litter` (how many
+pieces of litter to lay out ahead).
 
 ## How Roboglot reaches it
-
-Roboglot speaks to the rover over two HTTP surfaces: MOSS's own cockpit, and Roboglot's bridge.
 
 ```
 laptop: Roboglot, moss:cockpit                 the rover, with MOSS's own .venv
@@ -89,8 +76,6 @@ library and installs anywhere Roboglot does.
 
 ## What this robot cannot do
 
-It is a rover on two tracks with an arm, and it cannot:
-
 - **Slide sideways.** It runs on two tracks, so `max_vy` is 0 and `vy` is dropped.
 - **Turn slowly on the spot.** MOSS's base adapter raises any moving track below 20% to 20%, and
   sends every turn on the spot at 100% on both tracks, whatever the turn rate asked. An arc whose
@@ -116,17 +101,15 @@ Its datasheet, which the pilot is shown and told to judge a task against before 
 
 And its notes:
 
-* **Speed:** 0.32 m/s at full power, measured by its maker.
-* **Battery:** a 3S battery whose BMS cuts at 10.2 V, under the launcher's own floor of 10.8 V.
-* **Jaws:** they open to 90 mm.
-* **The maker's own warning:** a prototype with a lithium battery and no certified protection:
+* **0.32 m/s at full power,** measured by its maker.
+* **A 3S battery** whose BMS cuts at 10.2 V, under the launcher's own floor of 10.8 V.
+* **Jaws** that open to 90 mm.
+* **The maker's own warning,** a prototype with a lithium battery and no certified protection:
   "Put it on blocks for the first run".
-* **Where it stands:** built for streets and beaches, with neither autonomous picking nor a
-  field test demonstrated yet.
+* **Built for streets and beaches,** with neither autonomous picking nor a field test
+  demonstrated yet.
 
 ## The manifest
-
-The manifest says what Roboglot may ask of the rover and what it holds the rover to.
 
 | Field | Value |
 |---|---|
@@ -246,23 +229,21 @@ so it needs a `.glot` that allows it
 
 ### How `go_to_place` walks
 
-It walks to a place `mark_place` kept, by the planner.
-
-* **Its goals** are `drive_to`'s goals, at most 2 m each along the straight line to the place,
-  and never a twist while one is out, since every message on the pad's topic cancels the
-  planner's goal.
+* **Its goals** are `drive_to`'s, at most 2 m each along the straight line to the place, and
+  never a twist while one is out, since every message on the pad's topic cancels the planner's
+  goal.
 * **Before each goal** it hears a stop and reads the run's `abort_when` rules and the planner's
   gates that can change on the way (`cockpit_fresh`, `pose_fresh`, `battery_ok`, `not_stalled`)
   again, and each goal gets only what is left of `timeout_s`.
 * **It does not turn to face** the way the place faced, since the rover's pivots run at full
   power and its odometry under-reads them, and says so when asked.
-* **What it says** is what the planner said and how far the odometry puts the rover from the
-  place, and when it ends short, why and after how many goals.
+* **It says** what the planner said and how far the odometry puts the rover from the place, and
+  when it ends short, why and after how many goals.
 
 ### Over MCP
 
-* **A long verb** that runs for minutes, `explore` among them, may outlast the client's own
-  timeout for one tool call, and `collect_litter` does not run there at all.
+* **A verb that runs for minutes,** `explore` among them, may outlast the client's own timeout
+  for one tool call, and `collect_litter` does not run there at all.
 * **So may `stop`** at its worst. Its own timeout is 72 s, the bridge's worst case with every
   RPC on the rover answering at its timeout and Roboglot's wait beyond it, and a client's own
   limit for a tool call, often about 60 s, can fire first.
@@ -271,8 +252,6 @@ It walks to a place `mark_place` kept, by the planner.
   confirmed, at most 4 s after it went out.
 
 ## The stop contract
-
-The table gives, for each thing that can move, what `stop` does and what a dropped link does.
 
 | What is moving | Roboglot's `stop` | A dropped link, with the bridge | Without the bridge |
 |---|---|---|---|
@@ -298,8 +277,10 @@ The table gives, for each thing that can move, what `stop` does and what a dropp
   pick of the mission's in play, that is all, with no reads and no watch. The `stop` verb sends
   it, and so does the end of every run, a run refused before it moved anything among them, and
   of every MCP session.
-* **On `moss-litter`** that ends the mission whoever started it, and that is by plan: the
-  mission runs again once the owner restarts the stack.
+* **On `moss-litter` every such stop ends the mission** whoever started it, by plan: the mission
+  runs again once the owner restarts the stack.
+* **How long a stop takes** is the firmware's own ramp, which the bridge reads from the stack
+  and reports: with MOSS's launcher, 5 ms per percent, half a second from full power.
 
 ### A stop is for the run Roboglot connected to
 
@@ -316,14 +297,13 @@ The table gives, for each thing that can move, what `stop` does and what a dropp
 * **A stop that names no run** stops whatever runs. A session kept on a run that has gone halts
   nothing of the new one when it drops, and its close note says the stack restarted.
 
-### What `close()` halts
+### `close()` halts what its session started, and nothing else
 
-* **`close()` halts what its session started, and nothing else.** After `collect_litter` it is
-  the whole stop. Otherwise it cancels the session's own arm cycle by its id, through the
-  bridge's `/arm/cancel`, zeroes a twist of its own that the bridge may still be repeating, and
-  sends the soft stop for a goal or an exploration it started. A session that started nothing
-  sends nothing when it closes, and one that sent no stop either, `roboglot doctor` among them,
-  leaves no close note.
+* **After `collect_litter`** it is the whole stop. Otherwise it cancels the session's own arm
+  cycle by its id, through the bridge's `/arm/cancel`, zeroes a twist of its own that the bridge
+  may still be repeating, and sends the soft stop for a goal or an exploration it started. A
+  session that started nothing sends nothing when it closes, and one that sent no stop either,
+  `roboglot doctor` among them, leaves no close note.
 * **`close()` never sends a go limp call**, and **Roboglot never posts `/cmd/stack`**, whose
   stop ends every dimOS run and turns the arm's torque off. A test reads the package's source to
   prove no code path can send either.
@@ -357,13 +337,13 @@ a test with a mission slow to stop proves that too.
   for again and ended, for one the mission's last tick started after the first look, and the arm
   is cancelled and read once more, no sooner than half a second after the first cancel.
 * **The watch** starts after a stop whose cancel found a trajectory executing, or that ended a
-  cycle of Roboglot's or a pick of the mission's.
-* **The bridge then watches the arm** for `ARM_GUARD_S`, 12 s from the stop's last cancel, since
-  a pick its looks did not find sends its trajectory within the maker's script's startup, which
-  Roboglot bounds at 10 s (`ARM_PLAY_STARTUP`), and a trajectory once sent lands within one
-  RPC's timeout, 2 s. Joints that move inside the window are cancelled again, and the arm is
-  called held only once it has passed. Until then the stop says the arm read still, the verbs
-  and the close say the bridge still watches it, and a cycle is refused.
+  cycle of Roboglot's or a pick of the mission's: the bridge then watches the arm for
+  `ARM_GUARD_S`, 12 s from the stop's last cancel, since a pick its looks did not find sends its
+  trajectory within the maker's script's startup, which Roboglot bounds at 10 s
+  (`ARM_PLAY_STARTUP`), and a trajectory once sent lands within one RPC's timeout, 2 s.
+* **Joints that move inside the window** are cancelled again, and the arm is called held only
+  once it has passed. Until then the stop says the arm read still, the verbs and the close say
+  the bridge still watches it, and a cycle is refused.
 * **No watch** follows a routine stop whose cancel found nothing executing, a verb's own at its
   end among them, so the cycle after it runs.
 
@@ -416,8 +396,6 @@ a test with a mission slow to stop proves that too.
   waits: one left open longer than about two thirds of the cockpit's idle limit lets a stack the
   idle stop counts be ended under it, the arm's torque with it. Stow the arm before you leave a
   prompt open.
-* **How long a stop takes** is the firmware's own ramp, which the bridge reads from the stack
-  and reports: with MOSS's launcher, 5 ms per percent, half a second from full power.
 
 ## Motion on a base that pivots only at full power
 
@@ -446,8 +424,6 @@ real, and every rule is the maker's own.
 
 ## Units
 
-These are the units Roboglot uses for the rover.
-
 - `vx` is m/s and `wz` rad/s, `+x` forward and `+wz` a turn to the left, as MOSS's own
   `twist_to_tracks` mixes them. `vy` is dropped.
 - The pose is the lidar odometry's, in the frame the stack started in, with `yaw` in radians.
@@ -462,10 +438,10 @@ These are the units Roboglot uses for the rover.
 The nose camera is primary, for detection and steering, and the wrist camera is the extra view
 `wrist`.
 
-**With the bridge,** both cameras come through `GET /frame`.
+**With the bridge,** both cameras come through `GET /frame`: the first image that reached the
+bridge after the request did, with its own stamp on the rover's clock at least 10 ms after the
+request too.
 
-* **The first image that reached the bridge after the request did,** with its own stamp on the
-  rover's clock at least 10 ms after the request too.
 * **So `frame_taken_at`** is the moment the request went out, a true lower bound, and
   `frame_period_s` is the stack's 5 fps, or the time the last fetch that brought a frame took
   when that is longer.
@@ -485,8 +461,9 @@ lens is declared and `--fov-deg` says it.
 
 ## Before it will answer
 
-To reach a real rover, start its stack and the arm's coordinator on the rover, then Roboglot's
-bridge, then open a tunnel from the laptop.
+**Nothing authenticates MOSS's cockpit.** It binds `0.0.0.0` on port 8904, and anything that
+reaches that port reads the rover and commands it. The header it asks for stops a cross site
+form, not a stranger. Reach it through the tunnel, or keep the rover on a network you trust.
 
 **On the rover,** in the MOSS checkout, MOSS's launcher runs its gates, the stack and the
 cockpit, and the arm's coordinator runs on its own, as MOSS's own docs/litter.md starts it.
@@ -508,10 +485,6 @@ takes the base stack's navigation from the bridge (`GET /nav`), off the same cha
 cockpit's own reads, and `drive_to` stops an exploration the cockpit cannot see before it sends
 its goal. Without the bridge, a cockpit that shows moss-arm is refused at connect.
 
-**Nothing authenticates MOSS's cockpit.** It binds `0.0.0.0` on port 8904, and anything that
-reaches that port reads the rover and commands it. The header it asks for stops a cross site
-form, not a stranger. Reach it through the tunnel, or keep the rover on a network you trust.
-
 Then start Roboglot's bridge, which [`bridge/moss/README.md`](../../../bridge/moss/README.md)
 installs as a service with its token. On the laptop, read the token once and open one tunnel for
 both:
@@ -525,8 +498,7 @@ ssh -L 8904:127.0.0.1:8904 -L 9876:127.0.0.1:9876 <rover>
   it. A bridge on another port goes in the address as `?bridge=PORT`.
 * **The token** comes from `--token` or `ROBOGLOT_MOSS_TOKEN`, never from the address, which is
   printed and lands in transcripts.
-* **No `--camera-url`.** Roboglot takes none here, since both cameras come from the rover
-  itself.
+* **Roboglot takes no `--camera-url` here,** since both cameras come from the rover itself.
 
 ## The check against MOSS's own cockpit
 
@@ -550,9 +522,8 @@ it.
 * **The demo answers commands with code of its own** rather than the live cockpit's, so the
   check proved the HTTP side, the header, the framing and the refusals, and not the live
   cockpit's goal deferral while exploring.
-* **One thing the maker may want to know:** the 500s left no line in the cockpit's log, because
-  its handler logs failures through `log_error`, which the standard library sends through
-  `log_message`, and the cockpit silences `log_message`.
+* **The 500s left no line in the cockpit's log:** the end of [the part for the
+  maker](#what-the-cockpit-would-need-to-answer-to-retire-roboglots-bridge) says why.
 
 The same day the same copy ran on Linux, in a `python:3.12-slim` container, Python 3.12.15 with
 numpy 2.5.4 the only package added, its port published on the laptop's loopback, and Roboglot's
@@ -568,8 +539,6 @@ past it needs a live cockpit, since a `--demo` one is refused on purpose, before
 asked.
 
 ## Upstream API
-
-What Roboglot spells of MOSS and dimOS was read from their code at two pinned commits.
 
 * **MOSS** was read on **2026-12-03**, pinned at
   [`e6c46cf`](https://github.com/metrox-eth/moss/tree/e6c46cf6a50f047e56420feb861a8e11794131b0)

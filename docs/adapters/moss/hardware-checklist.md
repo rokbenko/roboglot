@@ -16,8 +16,6 @@ Read [the adapter's page](README.md) first, the stop contract above all.
 
 ## Before you power anything
 
-Do these three things first.
-
 - **Put the rover on blocks** so both tracks turn freely, and clear the arm's whole sweep. The
   maker's cycle moves the arm out over the front and back over the bin, and nothing checks the
   scene on the way.
@@ -46,20 +44,14 @@ ssh -L 8904:127.0.0.1:8904 -L 9876:127.0.0.1:9876 <rover>
 
 1. **The cockpit answers, and Roboglot connects.**
 
-   **Do.** Run `doctor`:
-
    ```bash
    roboglot doctor --robot moss:cockpit --address http://127.0.0.1:8904
    ```
 
-   **Expect.** `doctor` connects, `list-verbs` does not. Read back which verbs exist, the stack
-   it found and whether the bridge was counted. It starts nothing, so its close sends no stop,
-   and on `moss-litter` the mission runs on.
-
-   **If it refuses,** the refusal names its fix.
-2. **The bridge's own word.**
-
-   **Do.** Through the same tunnel:
+   `doctor` connects, `list-verbs` does not. Read back which verbs exist, the stack it found and
+   whether the bridge was counted. A refusal names its fix. It starts nothing, so its close sends
+   no stop, and on `moss-litter` the mission runs on.
+2. **The bridge's own word.** Through the same tunnel:
 
    ```bash
    curl -s -H "X-Roboglot-Token: $ROBOGLOT_MOSS_TOKEN" http://127.0.0.1:9876/hello
@@ -71,28 +63,25 @@ ssh -L 8904:127.0.0.1:8904 -L 9876:127.0.0.1:9876 <rover>
    * `track_m` is your rover's track width.
    * `cameras.nose.heard` is true.
    * `fov_deg` is null unless the stack publishes `camera_info`.
-   * On `moss-litter`, `mission.pick_cmd_refused` is null.
-
-   **If `mission.pick_cmd_refused` is not null,** a sentence there says the stack's
-   `MOSS_PICK_CMD` is one the bridge will not look for the mission's picks by, and why.
+   * On `moss-litter`, `mission.pick_cmd_refused` is null: a sentence there says the stack's
+     `MOSS_PICK_CMD` is one the bridge will not look for the mission's picks by, and why.
 
 ## Talking to it, still on blocks
 
-There is no command that runs one verb. There are two ways in:
+There is no command that runs one verb. Either:
 
-* **An MCP client:** `roboglot serve-mcp --robot moss:cockpit --address http://127.0.0.1:8904`,
-  then `robot_run_verb`, with `--yes` for a verb of the `confirm` class. These steps assume it.
-* **An LLM** given a goal narrow enough to reach one verb.
+* **drive Roboglot from an MCP client** (`roboglot serve-mcp --robot moss:cockpit --address
+  http://127.0.0.1:8904`, then `robot_run_verb`, with `--yes` for a verb of the `confirm` class),
+  which is what these steps assume,
+* **or give an LLM a goal** narrow enough to reach one verb.
 
 3. **`moss-lookout`, which moves nothing.**
-
-   **Do.**
 
    ```bash
    roboglot run moss-lookout --robot moss:cockpit --address http://127.0.0.1:8904 --llm fake
    ```
 
-   **Expect.** It should say what the nose camera sees and stop.
+   It should say what the nose camera sees and stop.
 4. **A soft stop mid goal.**
 
    **Do.** `drive_to` with `x_m` 0.5. On blocks the tracks turn and the rover goes nowhere, so
@@ -103,42 +92,32 @@ There is no command that runs one verb. There are two ways in:
 5. **Kill Roboglot mid `move`.**
 
    **Do.** `move` with `vx` 0.1 for ten seconds, then kill the Roboglot process outright
-   (`kill -9`, or End task), so no clean stop goes out.
+   (`kill -9`, or End task), so no clean stop goes out. Watch which way the tracks turn first: a
+   positive `vx` is forward.
 
    **Expect.** The bridge's own deadman stops the tracks 0.3 s after the last twist, plus the
-   ramp.
+   ramp. If they keep turning, stop here.
 
-   **If they keep turning,** stop here. Watch which way they turn first: a positive `vx` is
-   forward. If they turn the way that drives the rover backwards, as the maker's own rover did,
-   the stack needs `MOSS_TRACK_SIGN=-1` in its `robot.env`, and every twist Roboglot sends drives
-   the other way until it has it.
+   **If they turn the way that drives the rover backwards,** as the maker's own rover did, the
+   stack needs `MOSS_TRACK_SIGN=-1` in its `robot.env`, and every twist Roboglot sends drives the
+   other way until it has it.
 
 ## On the floor
 
 > [!WARNING]
 > Tracks down, and a hand on the emergency stop for every step that moves the base.
 
-6. **`search_scan` through a full circle, on tape.**
-
-   **Do.** Mark the floor at the rover's nose and count the steps it takes to come round.
-
-   **Why.** Each step is pulses of a full power turn, and how far one pulse turns the rover
-   nobody has measured: this is the number most worth sending back.
-7. **`drive_to` 0.5 m forward.**
-
-   **Expect.** The planner's own `goal_reached` ends it.
-
-   **Do.** Measure where the rover actually stopped.
-8. **`explore` for one minute,** in a room.
-
-   **Expect.** The launcher keeps the explorer within 4 m of where exploring started unless you
-   set `MOSS_EXPLORE_RADIUS_M`.
-9. **Kill Roboglot mid `explore`.**
-
-   **Expect.** The bridge halts the exploration three missed keepalives after the last one,
-   within three seconds, since every keepalive declares the bridge's own 1 s cap:
-   `stop_explore_cmd`, `stop_movement` and a zero. A Roboglot alive but wedged sends no keepalive
-   either, and is halted the same way.
+6. **`search_scan` through a full circle, on tape.** Mark the floor at the rover's nose and count
+   the steps it takes to come round. Each step is pulses of a full power turn, and how far one
+   pulse turns the rover nobody has measured: this is the number most worth sending back.
+7. **`drive_to` 0.5 m forward.** The planner's own `goal_reached` ends it. Measure where the
+   rover actually stopped.
+8. **`explore` for one minute,** in a room. The launcher keeps the explorer within 4 m of where
+   exploring started unless you set `MOSS_EXPLORE_RADIUS_M`.
+9. **Kill Roboglot mid `explore`.** The bridge halts the exploration three missed keepalives
+   after the last one, within three seconds, since every keepalive declares the bridge's own 1 s
+   cap: `stop_explore_cmd`, `stop_movement` and a zero. A Roboglot alive but wedged sends no
+   keepalive either, and is halted the same way.
 
    **Without the bridge** nothing would, and the explorer would go on to its radius.
 
@@ -154,9 +133,7 @@ There is no command that runs one verb. There are two ways in:
 
     **Do.** Then the real arm, the rover back on blocks, its sweep clear and a hand ready under
     it. While the real arm's cycle starts, read `/arm` every second or so, as step 2 reads
-    `/hello`.
-
-    **Expect.** The job's `elapsed_s` at the first read whose `state` is `running` is about how
+    `/hello`: the job's `elapsed_s` at the first read whose `state` is `running` is about how
     long the maker's script took to start, which the bridge's watch after a stop takes to be 10 s
     at most (`ARM_PLAY_STARTUP`).
 11. **Stop it mid cycle.**
@@ -168,14 +145,11 @@ There is no command that runs one verb. There are two ways in:
     refuses a cycle meanwhile, so `stow_arm` after that brings it home along the cycle's own
     return.
 
-    **No watch.** A stop whose cancel finds nothing executing, the end of a `move` among them,
-    starts no watch: `pick_and_drop` right after a `move` runs.
-12. **Kill Roboglot mid cycle.**
-
-    **Expect.** The bridge cancels the cycle that session started three missed keepalives later,
-    and the arm holds.
-
-    **Do.** Then `stow_arm` from a fresh session, or support the arm and stop its run.
+    A stop whose cancel finds nothing executing, the end of a `move` among them, starts no watch:
+    `pick_and_drop` right after a `move` runs.
+12. **Kill Roboglot mid cycle.** The bridge cancels the cycle that session started three missed
+    keepalives later, and the arm holds. Then `stow_arm` from a fresh session, or support the arm
+    and stop its run.
 
 ## The litter mission, last
 
@@ -202,8 +176,7 @@ There is no command that runs one verb. There are two ways in:
 * **Step 10:** how long the maker's script took to start.
 * **Steps 11 and 12:** whether the arm held.
 * **Step 13:** whether the mission's stop was confirmed.
-* **Anything else:** anything that made the rover or the arm move in a way this page did not
-  predict.
+* **Anything** that made the rover or the arm move in a way this page did not predict.
 
 The adapter page's "How to help" says where that goes.
 
@@ -214,5 +187,5 @@ The adapter page's "How to help" says where that goes.
   session.
 * **The steps you drove from an MCP client** have neither, and there the record is the chat
   itself.
-* **What is hidden.** The value of `--token` is replaced in that first line, and the bridge's
-  token never goes in an address, so neither is in what you send.
+* **The value of `--token`** is replaced in that first line, and the bridge's token never goes in
+  an address, so neither is in what you send.

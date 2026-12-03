@@ -4,18 +4,16 @@ This adapter drives any wheeled base that takes a `geometry_msgs/msg/Twist` (a s
 and is reachable through `rosbridge_server`. It is the first robot in Roboglot that is not a
 specific product, and Roboglot talks to it with
 [roslibpy](https://github.com/gramaziokohler/roslibpy) over a WebSocket. It can move and stop
-the base, report its state, map and go to places and, given an image topic, use a camera
-([the verbs](#the-manifest)). The `ws` backend has **never been run against a bridge by us**.
+the base, report its state, map and go to places and, given an image topic, use a camera. The
+`ws` backend has **never been run against a bridge by us**.
 
-**What you need.** The rosbridge extra, which is two packages: `roboglot-rosbridge`, Roboglot's
-own adapter, and roslibpy, which only the `ws` backend imports. A bare `uv pip install roboglot`
-carries no robot at all, so `mock` needs the extra as much as `ws` does.
-`uv pip install roboglot-rosbridge` is the adapter without roslibpy, which is enough for `mock`
-and for reading the manifest.
+**The extra is two packages:** `roboglot-rosbridge`, Roboglot's own adapter, and roslibpy, which
+only the `ws` backend imports. A bare `uv pip install roboglot` carries no robot at all, so
+`mock` needs the extra as much as `ws` does. `uv pip install roboglot-rosbridge` is the adapter
+without roslibpy, which is enough for `mock` and for reading the manifest.
 
-**The shortest way to try it.** The first two lines run on the mock. The second exits 1, because
-the task requires quack and this base does not provide it. The last two install the extra and
-check a real bridge.
+**To try it,** the first two lines run on the mock. The last two install the extra and check a
+real bridge.
 
 ```bash
 uvx --from "roboglot[rosbridge]" roboglot list-verbs --robot rosbridge:mock
@@ -24,8 +22,8 @@ uv pip install "roboglot[rosbridge]"
 roboglot doctor --robot rosbridge:ws --address "ws://robot.local:9090?cmd_vel=/cmd_vel&odom=/odom&image=/camera/image/compressed"
 ```
 
-**How to connect the real one.** The address carries everything: host, port, `ws` or `wss`, and
-the topics as query parameters.
+**The address carries everything:** host, port, `ws` or `wss`, and the topics as query
+parameters.
 
 * **`cmd_vel` and `odom`** default to `/cmd_vel` and `/odom`.
 * **`image`** is optional, and it turns the camera verbs on.
@@ -36,16 +34,14 @@ the topics as query parameters.
 **Nothing authenticates this wire.** Roboglot sends a rosbridge server no credential, so the
 server it drives a base through authenticates nobody, and `ws://` is plain text. Anything that
 reaches its port, 9090 by default, can publish the same Twist, read the camera and the robot's
-description, and on an industrial arm's bridge send a trajectory goal. What to do about it:
+description, and on an industrial arm's bridge send a trajectory goal.
 
-* **Keep the port local.** Keep it to the robot's own loopback and reach it through an ssh
-  tunnel (`ssh -L 9090:127.0.0.1:9090 robot.local`, then `ws://127.0.0.1:9090`).
+* **Keep the port to the robot's own loopback** and reach it through an ssh tunnel
+  (`ssh -L 9090:127.0.0.1:9090 robot.local`, then `ws://127.0.0.1:9090`).
 * **Where it must listen on a network,** put it behind `wss://`, which the address takes, with
   authentication of your own in front of it, such as a VPN that only your machines can join.
 
 ## Backends
-
-Two backends: the mock needs no robot, and `ws` talks to a real bridge.
 
 | `--robot` | Status | What it is |
 |---|---|---|
@@ -54,8 +50,8 @@ Two backends: the mock needs no robot, and `ws` talks to a real bridge.
 
 ## The manifest
 
-The manifest is small and honest: one intent (`twist`), odometry and, optionally, a compressed
-image topic.
+The manifest is small and honest: one intent (`twist`), odometry, optionally a compressed image
+topic, and therefore these verbs.
 
 * **Always there:** `move`, `stop`, `report_state`, and the place verbs `map`, `mark_place`,
   `forget_place` and `go_to_place` on its `/odom`.
@@ -63,7 +59,7 @@ image topic.
 * **Its own:** `introspect`, which asks the bridge what the body under it actually is. Every
   other verb is a core verb: the adapter mostly says what it has, and adds the one thing that
   asks.
-* **Not there:** no `say`, no `gaze`, no `kick`.
+* **No** `say`, no `gaze`, no `kick`.
 
 ```json
 {
@@ -80,9 +76,9 @@ image topic.
 ```
 
 The `blurb` and the `datasheet` are left out above. The blurb is one fixed line on either
-backend. The sheet is not a constant here
-([how it is read](#what-the-bridge-tells-us-about-the-body)): on `mock` it reads 11 kg over
-three link inertials and two moving joints, read from the canned URDF the mock serves.
+backend. The sheet is [not a constant here](#what-the-bridge-tells-us-about-the-body): on `mock`
+it reads 11 kg over three link inertials and two moving joints, read from the canned URDF the
+mock serves.
 
 The `limits` are what `move`, `go_to` and the turn used by `search_scan` clamp to. They are
 Roboglot's caution, not the base's capability. A manifest can lower them, but not raise them
@@ -94,9 +90,8 @@ past `move`'s own schema bounds (±0.3 m/s, ±0.2 m/s, ±1.5 rad/s), which rejec
 side weighs, how far it reaches or what it can climb. So this is the one adapter in Roboglot
 whose datasheet is not a constant: it is whatever the bridge answered.
 
-**What it asks.** At `connect()`, and again whenever the pilot calls `introspect`, Roboglot asks
-for three things, under one deadline of `timeout_s` so a silent bridge costs that much and no
-more:
+At `connect()`, and again whenever the pilot calls `introspect`, Roboglot asks for three things,
+under one deadline of `timeout_s` so a silent bridge costs that much and no more:
 
 1. the topic list, from `/rosapi/topics`;
 2. the robot's description, from the `robot_description` parameter through `/rosapi/get_param`,
@@ -158,11 +153,11 @@ to close. So the link is read before every publish.
   handed to the queue, and a stop says it was not sent: `stop could not be delivered, so the
   body may still be moving: rosbridge at ws://robot.local:9090 is not connected, so the zero
   Twist was not sent, and the base, which has no deadman, keeps the last Twist that reached it`.
-* **Elsewhere.** Every core verb that ends on a stop says the same of its own, and so does an
-  abort. A zero that `close()` could not send is said by the run after its close (`close_note`).
-* **What it cannot see.** A socket that reads up is no proof that a message arrived. A link that
-  dropped between the read and the publish is not seen, and roslibpy's own reconnect, which
-  would send what it held, is not reproduced by the tests here.
+* **Every core verb that ends on a stop** says the same of its own, and so does an abort. A zero
+  that `close()` could not send is said by the run after its close (`close_note`).
+* **A socket that reads up** is no proof that a message arrived. A link that dropped between the
+  read and the publish is not seen, and roslibpy's own reconnect, which would send what it held,
+  is not reproduced by the tests here.
 
 ### What the heartbeat can know
 
@@ -174,49 +169,49 @@ one is a slow link.
 * **A sign of life** is any message on a topic it subscribes, `/odom` or the camera's, or any
   answer from the bridge, a failed one included, as a bridge gives while its `rosapi` node
   restarts.
-* **A window.** A stream is judged by its pace now, the slowest of its last five gaps and no
-  slower than half a hertz, and is given five of that pace, a second at least and ten at most:
-  its window. A pause the link came back from, a Wi-Fi hiccup or a stalled process, widens
-  nothing once five fresh gaps have come.
-* **After a long gap.** Messages that the gap held and that come back to back once it ends, a
-  hundredth of a second apart or less, are not its pace, and set nothing. The gap that held them
-  is the pace until the stream's own gaps come again.
-* **In batches.** Nor are the gaps inside a later batch, when a driver sends its messages back
-  to back a second or more after the last ones, closer than half its pace between batches. Once
-  two batches have been seen apart, the pace is read between them, the last message of one to
-  the first of the next. So a base whose `/odom` comes in a batch every two seconds keeps its
-  heartbeat, and a stop just after a batch listens for the next.
-* **First messages.** A stream's first messages pace it by their own gaps, however close
-  together they came, so a stream that dies in its first burst is judged as any is. But while
-  everything has come in that first burst it is given two seconds at least, the slowest pace
-  taken, since a driver that batches has shown no gap between its batches yet.
-* **A fast first burst.** One that went on for a fifth of a second is a stream that fast and not
-  a batch. So after a pause its own gaps are its pace again once five have come, and so are
-  messages that keep coming back to back for a whole second.
-* **A slow stream.** A stream is not judged before its pace is known, so a base whose `/odom`
-  comes once every two seconds is not quiet between its first messages.
-* **`rosapi`.** A beat past that window is silent whether the bridge has `rosapi` or not. The
+* **A stream** is judged by its pace now, the slowest of its last five gaps and no slower than
+  half a hertz, and is given five of that pace, a second at least and ten at most: its window. A
+  pause the link came back from, a Wi-Fi hiccup or a stalled process, widens nothing once five
+  fresh gaps have come.
+* **Messages that a long gap held** and that come back to back once it ends, a hundredth of a
+  second apart or less, are not its pace, and set nothing. The gap that held them is the pace
+  until the stream's own gaps come again.
+* **The gaps inside a later batch** are not its pace either: a batch from a driver that sends
+  its messages back to back a second or more after the last ones, closer than half its pace
+  between batches. Once two batches have been seen apart, the pace is read between them, the
+  last message of one to the first of the next. So a base whose `/odom` comes in a batch every
+  two seconds keeps its heartbeat, and a stop just after a batch listens for the next.
+* **A stream's first messages** pace it by their own gaps, however close together they came, so
+  a stream that dies in its first burst is judged as any is. But while everything has come in
+  that first burst it is given two seconds at least, the slowest pace taken, since a driver that
+  batches has shown no gap between its batches yet.
+* **A first burst that went on for a fifth of a second** is a stream that fast and not a batch.
+  So after a pause its own gaps are its pace again once five have come, and so are messages that
+  keep coming back to back for a whole second.
+* **A stream is not judged before its pace is known,** so a base whose `/odom` comes once every
+  two seconds is not quiet between its first messages.
+* **A beat past a stream's window** is silent whether the bridge has `rosapi` or not. The
   heartbeat asks the bridge for its topic list in the background, and the answer is a sign of
   life when it comes, but no beat waits for it. So a link that is gone is noticed as soon with
   `rosapi` as without.
-* **A quiet stream over a link that answers.** A base whose `/odom` went quiet while its bridge
-  runs on (see [the stop](#what-a-stop-can-tell-of-a-quiet-link), below) keeps its run only
+* **A stream that stopped over a link that still answers,** such as the `/odom` of a base whose
+  bridge runs on (see [the stop](#what-a-stop-can-tell-of-a-quiet-link)), keeps its run only
   while the bridge answers each ask before the next beat, within half a second. An answer later
   than that leaves the next beat silent too, and the run ends at that second silent beat, within
-  the window and two beats of the last sign of life, as on a link that is gone (2 s at 10 Hz, 11
-  s at the slowest pace, in [the table](#how-long-a-dead-link-goes-unnoticed)).
-* **No stream.** Where no stream vouches, as on a base that publishes no `/odom`, or publishes
-  it on a topic the address does not name, the heartbeat asks for the topic list on a bridge
-  that answered at connect, once the last sign of life is a second old. It counts a beat silent
-  only once that request has gone two seconds unanswered, and then asks again, so one lost
-  answer is not a link gone.
-* **No answer at connect.** On a bridge that gave no answer at connect, and with no stream whose
-  pace is known, nothing watches the link but the socket's own state.
-* **What it says.** Two silent beats in a row fail it, in words such as `reads connected, but
-  nothing has come over it for 2.0 s, on /odom, longer than the 1.0 s its streams are given, 2
-  beats in a row, so the link may be gone`, or, with no stream, `reads connected, but the bridge
-  did not answer a request for its topic list (/rosapi/topics) within 2 s, 2 beats in a row, so
-  the link may be gone`.
+  the window and two beats of the last sign of life: 2 s at 10 Hz, 11 s at the slowest pace, as
+  on a link that is gone.
+* **Where no stream vouches,** as on a base that publishes no `/odom`, or publishes it on a
+  topic the address does not name, the heartbeat asks for the topic list on a bridge that
+  answered at connect, once the last sign of life is a second old. It counts a beat silent only
+  once that request has gone two seconds unanswered, and then asks again, so one lost answer is
+  not a link gone.
+* **On a bridge that gave no answer at connect,** and with no stream whose pace is known,
+  nothing watches the link but the socket's own state.
+* **Two silent beats in a row** fail it, in words such as `reads connected, but nothing has come
+  over it for 2.0 s, on /odom, longer than the 1.0 s its streams are given, 2 beats in a row, so
+  the link may be gone`, or, with no stream, `reads connected, but the bridge did not answer a
+  request for its topic list (/rosapi/topics) within 2 s, 2 beats in a row, so the link may be
+  gone`.
 
 ### What a stop can tell of a quiet link
 
@@ -262,10 +257,10 @@ for by its link, as before.
 
 **While `/odom` has brought only its first burst,** the same holds, however lately: nothing has
 said when its next message is due, and its driver may have died with that burst. The stop
-listens for `/odom` alone for two seconds, as long as the heartbeat gives it, so a driver that
-batches confirms its own stop with its next batch. With only the camera or the bridge heard, the
-stop is not known to have reached the base: `but /odom has brought one burst of messages and
-nothing for 0.5 s since`.
+listens for `/odom` alone for two seconds at least, as long as the heartbeat gives it, so a
+driver that batches confirms its own stop with its next batch. With only the camera or the
+bridge heard, the stop is not known to have reached the base: `but /odom has brought one burst
+of messages and nothing for 0.5 s since`.
 
 **What listening costs.** On a live link it ends with the next message or the answer, and at
 worst, on a stream at the slowest pace taken, a stop's answer comes four seconds after its zero,
@@ -297,44 +292,44 @@ The command topic is held against the topic list the bridge gives, each time one
 connect, before anything is published, whenever `introspect` reads the bridge again, and when a
 move would be refused.
 
-* **Not a Twist.** A topic the list does not name, or names as another type, is not driven:
-  `move` is refused with what the bridge listed, for instance `the bridge lists /cmd_vel as
+* **A topic the list does not name,** or names as another type, is not driven: `move` is refused
+  with what the bridge listed, for instance `the bridge lists /cmd_vel as
   geometry_msgs/msg/TwistStamped, and Roboglot publishes only geometry_msgs/msg/Twist, so it
   sends no Twist there (the Twist topics it lists: none)`, and the datasheet says the same. A
   base driver that comes up after the connect is driven once the bridge lists its topic.
-* **After a send.** roslibpy advertises the topic as a Twist on the first publish, so after
-  Roboglot has sent on it the list shows Roboglot's own, and a topic that went is seen as gone
-  only while Roboglot has sent nothing on it.
-* **Several Twist topics.** Where the list names more than one, the datasheet says which one is
-  driven: `Roboglot drives /cmd_vel, the topic the address names; the bridge lists 1 more Twist
-  topic it does not drive: /cmd_vel_nav`.
-* **No `rosapi`.** A bridge with no `rosapi` gives no list, and the topic is driven as before.
-* **Not proof.** Being listed is no proof that a base subscribes.
+* **roslibpy advertises the topic** as a Twist on the first publish, so after Roboglot has sent
+  on it the list shows Roboglot's own, and a topic that went is seen as gone only while Roboglot
+  has sent nothing on it.
+* **Where the list names more than one Twist topic,** the datasheet says which one is driven:
+  `Roboglot drives /cmd_vel, the topic the address names; the bridge lists 1 more Twist topic it
+  does not drive: /cmd_vel_nav`.
+* **A bridge with no `rosapi`** gives no list, and the topic is driven as before.
+* **Being listed** is no proof that a base subscribes.
 
 ### A camera that goes quiet
 
-* **Too old.** Each image is dated by its arrival, as nothing on the wire says how long it was
-  on the way, and one older than four of the stream's own periods, two seconds at least, is not
-  handed out, the rule the Microduck keeps for the same hazard. `observe`, `go_to` and
-  `search_scan` say why: `the newest image on /cam/compressed is 3.1 s old, older than the 2.0 s
-  Roboglot steers on`.
-* **Too large.** Any node can publish on the image topic, so an image whose header claims more
-  pixels than an 8K frame's is refused before it is decoded, as a frame a camera URL answers
-  with is, and the same verbs say so: `the newest image on /cam/compressed claims 5761x5761
-  pixels, more than the 33,177,600 Roboglot decodes from a camera`.
+* **Each image is dated by its arrival,** as nothing on the wire says how long it was on the
+  way, and one older than four of the stream's own periods, two seconds at least, is not handed
+  out, the rule the Microduck keeps for the same hazard. `observe`, `go_to` and `search_scan`
+  say why: `the newest image on /cam/compressed is 3.1 s old, older than the 2.0 s Roboglot
+  steers on`.
+* **Any node can publish on the image topic,** so an image whose header claims more pixels than
+  an 8K frame's is refused before it is decoded, as a frame a camera URL answers with is, and
+  the same verbs say so: `the newest image on /cam/compressed claims 5761x5761 pixels, more than
+  the 33,177,600 Roboglot decodes from a camera`.
 
 ### How `go_to_place` walks
 
 `go_to_place` walks on `/odom`, every message taken into the reading as it arrives, so the
 stream's own period sizes the walk's windows however seldom Roboglot reads it.
 
-* **Dating.** A message is dated by its header stamp, or by its arrival while the stack has
-  stamped none. Once one is stamped, an unstamped message is another clock's and no reading, and
-  the same stamp again is the same reading.
-* **Stopping.** With no deadman, a twist left standing would drive the base on, so a walk whose
-  reading stops moving on sends a zero Twist within a reading's freshness, and ends once no new
-  reading has come for five of the stream's periods, a second at least.
-* **Frame.** Its frame lasts one connection, as `/odom`'s origin is wherever the stack started.
+* **A message is dated** by its header stamp, or by its arrival while the stack has stamped
+  none. Once one is stamped, an unstamped message is another clock's and no reading, and the
+  same stamp again is the same reading.
+* **With no deadman,** a twist left standing would drive the base on, so a walk whose reading
+  stops moving on sends a zero Twist within a reading's freshness, and ends once no new reading
+  has come for five of the stream's periods, a second at least.
+* **Its frame** lasts one connection, as `/odom`'s origin is wherever the stack started.
 
 ## Upstream API
 

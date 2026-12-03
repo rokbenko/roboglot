@@ -32,12 +32,11 @@ The family's own calls, why it never powers an arm, parks none, asks before ever
 a bridge that cannot cancel in time, are
 [ADR-0078](../../adr/0078-an-industrial-arm-is-moved-one-confirmed-goal-at-a-time.md).
 
-**What you need.** The extra is three packages: `roboglot-rosarm`, `roboglot-rosbridge`, whose
-binding and refs this family uses, and roslibpy, through the rosbridge package's own extra. The
-mock imports no roslibpy.
+**The extra is three packages:** `roboglot-rosarm`, `roboglot-rosbridge`, whose binding and refs
+this family uses, and roslibpy, through the rosbridge package's own extra. The mock imports no
+roslibpy.
 
-**The shortest way to try it.** These install the extra and run the lookout on the mock and on a
-registered MotoMini.
+**To try it.** The lookout reads the arm back and moves nothing.
 
 ```bash
 uv pip install "roboglot[rosarm]"
@@ -47,23 +46,22 @@ roboglot robot add cell-1 rosarm:mock --robot-type yaskawa-motomini
 roboglot run rosarm-lookout --robot cell-1 --llm fake
 ```
 
-The lookout reads the arm back and moves nothing. On the UR5e, the arm nobody named, it ends:
+On the UR5e, the arm nobody named, it ends:
 
 ```text
 │ shoulder_pan_joint 0, shoulder_lift_joint 0, elbow_joint 0, wrist_1_joint 0, wrist_2_joint 0, wrist_3_joint 0; no   │
 │ move running; the driver says program running, safety mode NORMAL                                                   │
 ```
 
-On the MotoMini registered as `cell-1` it ends:
+and on the MotoMini registered as `cell-1`:
 
 ```text
 │ joint_1 0, joint_2 2, joint_3 20, joint_4 0, joint_5 90, joint_6 0; no move running; the driver │
 │ says motion possible                                                                            │
 ```
 
-**How to connect the real one.** Nobody can yet. `roboglot robot add` refuses the real backend at
-the door, in the words `make()` refuses it with, so no `robots.json` holds a robot that cannot
-run. The address it would take is under [The address](#the-address).
+**No real arm connects yet.** `roboglot robot add` refuses the real backend at the door, in the
+words `make()` refuses it with, so no `robots.json` holds a robot that cannot run:
 
 ```text
 $ roboglot robot add cell-2 rosarm:ws --robot-type ur5e --address ws://127.0.0.1:9090
@@ -73,8 +71,6 @@ rehearses it (docs/adapters/rosarm/README.md#status)
 ```
 
 ## Backends
-
-`rosarm:mock` is rehearsed, and `rosarm:ws` is only described.
 
 | `--robot` | Tier | What it is |
 |---|---|---|
@@ -87,17 +83,14 @@ hardware checklist for that run is owed by whoever names the date, so there is n
 
 ## The four arms
 
-The figures and the names come from two places.
-
 * **The figures,** mass, payload, reach, are the body files' (`roboglot/adapters/bodies/`), which
   the described row reads too, so `described:ur5e` and `rosarm:mock` say the same 20.6 kg, 6
   joints, 5 kg and 0.85 m of a UR5e.
 * **What a driver answers to** is a record in
   [`adapters/rosarm/src/roboglot_rosarm/bodies.py`](../../../adapters/rosarm/src/roboglot_rosarm/bodies.py),
   every value a stock bringup's default read in the driver's own files.
-* **What the address sets** is the action, the readings topic and a prefix for every joint's name,
-  and it turns the status read off. The joint names themselves and the status topics are the
-  record's.
+* **The address sets** the action, the readings topic and a prefix for every joint's name, and
+  turns the status read off. The joint names themselves and the status topics are the record's.
 
 | `--robot-type` | Driver | Action | Joints | Readings | What Roboglot reads of the driver | `can_move` means |
 |---|---|---|---|---|---|---|
@@ -125,8 +118,6 @@ as the SO-101's `not_hot` believes a backend with no thermometer.
 
 ## What the bridge must run
 
-Four things must be true of the bridge.
-
 - **rosbridge_suite 2.0.0 or later**, which has actions. Humble releases 2.0.8 and Jazzy 2.7.1; a
   bridge from before 2.0.0 answers no goal at all.
 - **`send_action_goals_in_new_thread:=true`.** Without it the bridge runs each goal to its end on
@@ -152,7 +143,7 @@ Four things must be true of the bridge.
 
 ## The address
 
-Every key after the host defaults from the body record.
+Every key defaults from the body record:
 
 ```
 ws://HOST:9090?action=/scaled_joint_trajectory_controller/follow_joint_trajectory&joint_states=/joint_states&prefix=&urdf_param=/robot_state_publisher:robot_description&urdf_topic=/robot_description&bridge_node=/rosbridge_websocket&status=on
@@ -169,16 +160,16 @@ ws://HOST:9090?action=/scaled_joint_trajectory_controller/follow_joint_trajector
 **Nothing authenticates this wire.** Roboglot sends the bridge no credential, so the bridge it
 drives an arm through authenticates nobody, and `ws://` is plain text: anything that reaches its
 port can send the arm a trajectory goal or cancel one, with no confirmation asked of anyone, and
-read its joints and its description, as Roboglot does. What to do about it:
+read its joints and its description, as Roboglot does.
 
-* **Keep the port local.** Keep it to the cell's own computer and reach it through an ssh tunnel
+* **Keep the port to the cell's own computer** and reach it through an ssh tunnel
   (`ssh -L 9090:127.0.0.1:9090 cell.local`, then `ws://127.0.0.1:9090`).
 * **Where it must listen on the cell's network,** put it behind `wss://`, which the address takes,
   with authentication of your own in front of it, such as a VPN that only your machines can join.
 
 ### What connect checks
 
-At connect each check is a refusal that says what it found:
+Each check is a refusal that says what it found:
 
 * the thread parameter,
 * the action among `/rosapi/action_servers`,
@@ -221,13 +212,11 @@ would replace either.
 
 ## Verbs
 
-The arm offers three verbs, and the table gives the reason for the rest.
-
 | Verb | Offered | Why |
 |---|---|---|
 | `report_state` | yes, the family's own | every joint in degrees to a tenth, whether a move is running, what the driver says about itself, how old the oldest of the joints' latest readings is, what the readings are on this body, and that it holds nothing |
 | `stop` | yes, core | cancels the running goal and waits a bounded time for its CANCELED result; never gated |
-| `move_joints` | yes, the family's own, confirmed by a person every time: who may answer is in the warning at the top and in item 6 below | the SO-101's parameters exactly, `positions` in degrees by joint name and `duration_s` |
+| `move_joints` | yes, the family's own, confirmed every time: by a person, or a script answering `roboglot run` on stdin, and on `rosarm:mock` alone by `--yes` too (item 6 below) | the SO-101's parameters exactly, `positions` in degrees by joint name and `duration_s` |
 | `gripper`, `place`, `pick`, `manipulate` | no | no gripper or tool is fitted: what goes on its flange is the integrator's choice, and Roboglot drives none |
 | a rest pose | no | Roboglot parks an industrial arm nowhere: its controller and its brakes hold it where it stops, and a move nobody asked for at the end of a run is the hazard, not the cure |
 | a hand-off | no | hand guiding a cobot is a mode on its own pendant |
@@ -296,8 +285,6 @@ How `move_joints` works underneath:
 
 ## Stop, the watchdog, and Roboglot going quiet
 
-Roboglot cancels a goal on `stop`, but cannot end a move once it has gone quiet.
-
 - **`stop`** cancels the running goal and waits up to 2 s for it to end CANCELED, and up to 8 s
   when the goal has not started yet, since the bridge holds that cancel until it has the goal.
   * On a JointTrajectoryController the arm then holds where it is. On MotoROS2 the motion is held
@@ -337,8 +324,6 @@ Roboglot cancels a goal on `stop`, but cannot end a move once it has gone quiet.
   itself and turn them on. A person confirms every move first for this reason among others.
 
 ## Units and limits
-
-Moves are held to the arm's own travel and to a speed ceiling.
 
 - **Degrees to the pilot, radians on the wire.** What goes on the wire and comes off it is
   converted in the transport.
@@ -389,7 +374,8 @@ with its line. Nothing has been run against a controller.
 * MotoROS2 0.2.1 at `41ac074`, its interfaces at `b91a194`, the MotoMini's description at
   `a77f186`
 * industrial_msgs at `d547cdc`
-* JointState and JointTrajectory are read at rosbridge's own pin of ros2/common_interfaces
+
+JointState and JointTrajectory are read at rosbridge's own pin of ros2/common_interfaces.
 
 **Read on 2026-11-09,** where an action's server publishes its goals' statuses: rcl at `18d96c9`
 and rclcpp at `35b821a`, both on jazzy.
@@ -532,9 +518,9 @@ with the rest of that adapter's refs
 * **`tests/test_rosarm_transport.py`** holds the refusals at connect, the goal's shape and the
   ways a result is read.
 
-**The contract job.** `tests/test_rosarm_contract.py` holds the transport to the real thing
-instead, in a job of its own in CI, `rosarm contract` (`.github/workflows/rosarm-contract.yml`),
-in the official `ros:jazzy` and `ros:humble` images. The job runs:
+`tests/test_rosarm_contract.py` holds the transport to the real thing instead, in a job of its own
+in CI, `rosarm contract` (`.github/workflows/rosarm-contract.yml`), in the official `ros:jazzy`
+and `ros:humble` images. The job runs:
 
 * rosbridge_server and rosapi as each distribution releases them,
 * roslibpy as `uv.lock` pins it,
@@ -555,8 +541,8 @@ On both distributions, with each arm's names on the stand-in, it shows:
 It is what found that a bridge that has just started holds its first goal back about two seconds,
 which a move is now timed around.
 
-It runs when the arm's code, the binding under it, `uv.lock` or the job itself changes, and on
-demand, and anywhere with Docker, from the repository's root:
+The job runs when the arm's code, the binding under it, `uv.lock` or the job itself changes, and
+on demand, and anywhere with Docker, from the repository's root:
 
 ```bash
 docker run --rm -v "$PWD":/repo:ro -w /repo ros:jazzy bash tests/rosarm_contract/run.sh
