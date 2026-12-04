@@ -1,5 +1,5 @@
 version = 1
-revision = 3
+revision = 5
 requires-python = ">=3.11"
 resolution-markers = [
     "python_full_version >= '3.15' and platform_python_implementation == 'PyPy' and sys_platform == 'win32'",
@@ -2181,7 +2181,7 @@ wheels = [
 
 [[package]]
 name = "laya"
-version = "0.5.4"
+version = "0.5.6"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "cryptography" },
@@ -2193,9 +2193,9 @@ dependencies = [
     { name = "transformers" },
     { name = "vegaml" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/79/ee/6578d5a375e76eeeccef3e31a79e387c1e5d2b07a831a2e360882fe3eae2/laya-0.5.4.tar.gz", hash = "sha256:81b3f7b40085d9226197b80bf45ebfee49844d1ac6bbd990c0ced17a4c54c0eb", size = 1496411, upload-time = "2026-11-25T09:57:16.08Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/8b/ab/107e5ede3fd8b1af39bb3cbcb878f63d770fa87257e3eeb5d1d70ddde370/laya-0.5.6.tar.gz", hash = "sha256:81548e2aae5d3241e0fde149d0ed600391ba67963580dff41fc3ddda555f3308", size = 1497374, upload-time = "2026-11-27T14:15:11.611Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/02/ee/d0cec267b149994a46e51140a4f61ad7756c9d40027767d99bffba70b16b/laya-0.5.4-py3-none-any.whl", hash = "sha256:06006922e867e8862cd2edecf072f01f488e2555f79f8b1ed9c54d2eaf3e0345", size = 511321, upload-time = "2026-11-25T09:57:14.325Z" },
+    { url = "https://files.pythonhosted.org/packages/ba/61/e4698b39dfed9ff187e2f7022640be5a15e7cab255642493cb1fe6410dc3/laya-0.5.6-py3-none-any.whl", hash = "sha256:afe35961bfabb03debb3d332f90891086d29d3a32c677c95be0ab364d380ee80", size = 511597, upload-time = "2026-11-27T14:15:09.925Z" },
 ]
 
 [[package]]
