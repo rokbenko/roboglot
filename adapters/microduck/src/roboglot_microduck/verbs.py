@@ -38,8 +38,10 @@ MICRODUCK_HEAD = HeadSpec(
     # About 0.3 s for the head to get there, and 0.1 s more because mediad's PNG carries no
     # capture time, so a frame is taken for after the move only once its request is.
     settle_s=0.4,
-    # Sent again as often as the transport holds a gaze (`GAZE_HOLD_S`), half of robotd's wait
-    # before it counts the duck still and glances (`up.IDLE_HEAD`).
+    # Sent again at half of robotd's wait before it counts the duck still and glances
+    # (`up.IDLE_HEAD`), as the transport holds a gaze (`GAZE_HOLD_S`). Against a robotd whose own
+    # drivers take the head a second after a client's last word on it, the transport's hold of each
+    # look goes out in between (`SHARED_GAZE_HOLD_S`).
     hold_s=up.IDLE_AFTER_S / 2,
     idle_after_s=up.IDLE_AFTER_S,
     source=(
@@ -122,6 +124,26 @@ def _unread(state: RobotState) -> str | None:
     return str(unread) if unread else None
 
 
+def _driven(body: Body, state: RobotState) -> str | None:
+    """Why nothing that moves the robot is sent while one of its own drivers has it, or None when
+    none has. Only `jsonrpc` says, in `own_driver`: robotd's autonomous mode, its soccer and its
+    laser tracking each drive the duck with no client, or over them (`up.STATE_AUTONOMOUS`,
+    `up.STATE_SOCCER`, `up.STATE_LASER`), and the label goes on saying `walk` while they do.
+
+    It is read after being held, which comes before everything, and before a fall and a posture.
+    A duck in autonomous mode gets itself up, sits itself down and stands itself up again, so
+    `run stand_up first` or `run stand first` would send a pilot into the middle of that. Every
+    verb that moves the robot is refused on it and not only a walk: `sit_toggle` cannot be aimed
+    while the duck's own brain sends it as well, and a kick or a scoop would go out from wherever
+    the dot, the ball or its own mind had taken the duck. A `stop` is refused by nothing, and what
+    only speaks goes on."""
+    driver = state.extras.get("own_driver")
+    if not isinstance(driver, dict):
+        return None
+    noun = body.words.noun
+    return f"{driver['what']}, so Roboglot sends nothing that moves {noun}. {driver['end']}"
+
+
 def _walk_held(state: RobotState) -> str | None:
     """Why a walk is held back for a verb that is still running, or None when none is.
 
@@ -159,6 +181,8 @@ def _not_fallen(body: Body, state: RobotState) -> str | None:
         # The flag nobody can read may be the one saying somebody holds it, which `_held` reads
         # only from a boolean. `gaze` and `watch` stand on this, and turned the head on one.
         return f"{unread}, so Roboglot cannot tell whether somebody is holding {noun}"
+    if (driven := _driven(body, state)) is not None:
+        return driven
     return f"{noun} has fallen; run stand_up first" if state.fallen else None
 
 
@@ -175,6 +199,9 @@ def _standing(body: Body, state: RobotState) -> str | None:
         return f"nothing is reporting posture, so Roboglot cannot tell whether {noun} is standing"
     if (held := _held(body, state)) is not None:
         return held
+    # a flag nobody can read may say that somebody holds it, which the posture below quotes
+    if _unread(state) is None and (driven := _driven(body, state)) is not None:
+        return driven
     if state.fallen or state.posture == "fallen":
         return f"{noun} has fallen; run stand_up first"
     if state.posture == "sitting":
@@ -267,21 +294,36 @@ STAND_UP_POLL_S = 0.25
 """How often `stand_up` reads the duck while it waits for it to stand."""
 
 STAND_UP_WAIT_S = 10.0
-"""How long `stand_up` waits for the duck to read as standing after its request: inside the verb's
-own 15 s timeout, and well past the about 2.1 s robotd's own answer to a fall takes by default
-(`up.LIMP_FALL`). How long the policy then takes to get a duck up nobody has measured under
-Roboglot, which is why the verb reads the duck as it goes rather than once at a guessed moment."""
+"""How long `stand_up` waits for the duck to read as standing after its request, on a robot that
+does nothing of its own about a stand-up that stalls: well past the about 2.1 s robotd's own answer
+to a fall takes by default (`up.LIMP_FALL`). How long the policy then takes to get a duck up nobody
+has measured under Roboglot, which is why the verb reads the duck as it goes rather than once at a
+guessed moment. On a robotd that tries again by itself, from daemon-v0.21.0, the wait is as long as
+all of its tries can take (`GetUp.within_s`), since a duck judged in the middle of them may be up a
+second later."""
+
+STAND_UP_SLACK_S = 5.0
+"""How much longer than its wait `stand_up` may take before its own timeout ends it: the state it
+reads first, the request and the last reading, which robotd has the transport's two seconds each to
+answer and answers at once."""
+
+PARKED_LABEL = "held"
+"""What robotd calls a duck it has parked, as it does any duck that nothing drives
+(`up.STAND_UP_WATCH`, `up.POLICY_LABELS_NOT_DRIVEN`)."""
 
 
 def _upright(body: Body, state: RobotState) -> bool:
     """Whether a reading says the robot stands, and can be believed: something reports falls,
     nobody holds it, it has not fallen, and posture reads `standing`, which on `jsonrpc` is a
-    fresh frame whose label is `walk` or `stand` and whose walk nothing holds back."""
+    fresh frame whose label is `walk` or `stand` and whose walk nothing holds back. On a robotd
+    that tells a stand-up that worked by a measure of its own, that has to say so too
+    (`extras.upright`): a duck lying on its front is not `fallen`, and reads `walk`."""
     return (
         not _blind(state)
         and _held(body, state) is None
         and not state.fallen
         and state.posture == "standing"
+        and state.extras.get("upright") is not False
     )
 
 
@@ -305,15 +347,26 @@ async def _stand_up(body: Body, ctx: VerbContext, _: NoParams) -> VerbResult:
 
     After the request the duck is read every `STAND_UP_POLL_S`, and nothing more is sent. It is
     called upright the moment a reading says it stands (`_upright`), and the wait ends at once on
-    a duck somebody picks up or nothing reports on. It used to be read once, three seconds after
-    the request, and a duck still down then was told it may need a hand even while the policy was
-    getting it up. The wait is timed by the transport's clock, since a slow link stretches a read
-    and a count of polls would then run past what the verb said it waited. Only once
-    `STAND_UP_WAIT_S` has passed is a duck that never stood judged: one that the robot's own answer
+    a duck somebody picks up, one of its own drivers takes or nothing reports on. It used to be
+    read once, three seconds after the request, and a duck still down then was told it may need a
+    hand even while the policy was getting it up. The wait is timed by the transport's clock, since
+    a slow link stretches a read and a count of polls would then run past what the verb said it
+    waited. Only once it is over is a duck that never stood judged: one that the robot's own answer
     to a fall still has (`_answering_a_fall`) is told so, and to run the verb again in a moment,
     since robotd hands the duck back to its policy once it has posed it, and one still down is told
     it may need a hand. A safety flag that cannot be read ends it as well, before the request and
     after, since nothing then says whether legs that may be in somebody's hands are being driven.
+
+    How long the wait is depends on what the robot does of its own. A robotd from daemon-v0.21.0
+    gives the policy three seconds, and if the duck is not up poses it and hands it over again,
+    three times, and then parks it (`Body.get_up`, `up.STAND_UP_WATCH`). Ten seconds end in the
+    middle of that, where a duck the last try was getting up was told it may need a hand, and one
+    robotd had parked was told of a posture nobody could tell, and nothing of the hand it needed.
+    The wait there lasts as long as all of it can (`GetUp.within_s`, 16.5 s), and ends sooner on a
+    duck robotd has parked: one that every reading of a whole second calls `held`. A moment in
+    which nothing drives the duck is not that, and nor is the second robotd itself waits before it
+    hands back a duck somebody stood on its feet. A robotd from before this is waited for and
+    judged exactly as it was.
     """
     words = body.words
     state = await ctx.transport.get_state()
@@ -326,8 +379,12 @@ async def _stand_up(body: Body, ctx: VerbContext, _: NoParams) -> VerbResult:
         )
     if (unread := _unread(state)) is not None:
         return VerbResult.fail(f"cannot stand_up: {unread}, so Roboglot will not {words.ask}")
-    if state.posture == "standing":
+    if state.posture == "standing" and state.extras.get("upright") is not False:
         return VerbResult.success("already upright")
+    if (driven := _driven(body, state)) is not None:
+        # robotd's autod gets its duck up itself: it cuts the policy for two seconds, so that the
+        # duck settles, and gives it back, which a request in the middle of that would do too soon
+        return VerbResult.fail(f"cannot stand_up: {driven}")
     if state.posture == "sitting":
         return VerbResult.fail(f"{words.noun} is upright and seated: run stand")
     if (walk := _walk_held(state)) is not None:
@@ -337,7 +394,10 @@ async def _stand_up(body: Body, ctx: VerbContext, _: NoParams) -> VerbResult:
         return VerbResult.fail(words.no_pickup)
     if (fail := await send_or_fail(ctx, Intent.enable(True))) is not None:
         return fail
+    get_up = body.get_up if state.extras.get("retries_stand_up") is True else None
+    wait_s = STAND_UP_WAIT_S if get_up is None else get_up.within_s
     asked = ctx.transport.now()
+    held_since: float | None = None  # when the readings that say nothing drives the duck began
     while True:
         await ctx.transport.sleep(STAND_UP_POLL_S)
         if ctx.interrupted() == STOPPED:
@@ -353,15 +413,24 @@ async def _stand_up(body: Body, ctx: VerbContext, _: NoParams) -> VerbResult:
             return VerbResult.fail(f"{words.asked}, but {held}")
         if (unread := _unread(state)) is not None:
             return VerbResult.fail(f"{words.asked}, but {unread}")
+        if (driven := _driven(body, state)) is not None:
+            return VerbResult.fail(f"{words.asked}, but {driven}")
         if _upright(body, state):
             return VerbResult.success(f"upright after {waited:.1f} s", waited_s=round(waited, 2))
-        if waited >= STAND_UP_WAIT_S:
+        if state.policy != PARKED_LABEL:
+            held_since = None
+        elif held_since is None:
+            held_since = waited
+        elif get_up is not None and waited - held_since >= up.STAND_UP_RESUME_S:
+            return VerbResult.fail(get_up.parked.format(waited=f"{waited:.0f}"))
+        if waited >= wait_s:
             break
     if (fall := _answering_a_fall(body, state)) is not None:
         # Read before `fallen`, which a duck robotd is posing on the floor reads too. robotd has
         # not handed it back to the policy yet, so it is too soon to say whether it gets up.
-        return VerbResult.fail(words.fall.format(fall=fall, waited=f"{waited:.0f}"))
-    if state.fallen:
+        still = words.fall if get_up is None else get_up.still
+        return VerbResult.fail(still.format(fall=fall, waited=f"{waited:.0f}"))
+    if state.fallen or state.extras.get("upright") is False:
         return VerbResult.fail(words.down.format(waited=f"{waited:.0f}"))
     # Never standing by now, or the wait above would have said so.
     return VerbResult.fail(
@@ -453,7 +522,8 @@ def verbs_for(body: Body) -> dict[str, Verb]:
             words.stand_up_text,
             partial(_stand_up, body),
             NoParams,
-            timeout_s=15,
+            timeout_s=STAND_UP_SLACK_S
+            + (STAND_UP_WAIT_S if body.get_up is None else body.get_up.within_s),
         ),
         Verb(
             "quack",

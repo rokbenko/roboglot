@@ -7,8 +7,8 @@ sent since the robot state mapd computed it from, so it moves at robot.state's r
 mapd's, in a frame recognised again from one session to the next by its first stops
 (`fingerprint`), since nothing on the wire names a map.
 
-Every name it speaks was read from a branch and from no release (`mapd_upstream_api`), so all of it
-is UNVERIFIED until a release carries mapd and a robot has answered it.
+Every name it speaks was read on a branch, before a release had it (`mapd_upstream_api`), so all
+of it is UNVERIFIED until it is read at a release and a robot has answered it.
 """
 
 from __future__ import annotations

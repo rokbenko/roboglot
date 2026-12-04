@@ -324,6 +324,10 @@ class MicroduckAdapter:
         key = self.body.health_key
         if isinstance(hello := state.extras.get(key), dict):
             extras[key] = self.body.health_line(hello)
+        # One of the robot's own drivers, while it has it: a duck in autonomous mode is healthy and
+        # reads as standing, and is about to walk off as it pleases, so the gate has to say so.
+        if isinstance(driver := state.extras.get("own_driver"), dict):
+            extras["own_driver"] = f"{driver['what']}. {driver['end']}"
         return Health(ok=True, battery_percent=state.battery_percent, extras=extras)
 
     async def heartbeat(self) -> None:
@@ -585,7 +589,7 @@ def _upstream_rows() -> tuple[tuple[str, object, str, str], ...]:
             "mapd",
             mapd,
             "docs/adapters/microduck/README.md",
-            "a robot: it is on an upstream branch, in no robotd release",
+            "a robot: it was read on an upstream branch, and not at a release that carries it",
         ),
     )
 

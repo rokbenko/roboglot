@@ -37,27 +37,30 @@ have a log.
   "not fallen".
 - ⏸ **A Microduck.** Run `--robot microduck:jsonrpc` against a real `robotd` and work through
   [docs/adapters/microduck/hardware-checklist.md](docs/adapters/microduck/hardware-checklist.md).
-  The path is built and audited:
-  read at daemon-v0.18.8 on API v50, a `robotd` on any version from API v23 up served with a
-  warning when it is not v50 (the handshake used to refuse every release from daemon-v0.12.0 on),
-  posture failing closed on every label but `walk`, `stand` and `sit`, state actually subscribed
-  to, and frames from `mediad`'s `GET /frame` or its WebRTC track, since `robotd`'s socket
-  carries none. Between that read, on 2026-11-08, and the one before it, at daemon-v0.16.1, nothing
-  Roboglot sends or reads changed shape, and from daemon-v0.16.2 `robotd` goes limp by default when
-  it predicts a fall. 0.20.0's `watch` has never turned a real duck's head: there it needs `mediad`'s
-  `/frame`, since the WebRTC track says nothing of when a frame was taken, and the numbers its head
-  is held to are starting values to measure on the duck. 0.21.0's `stand_up` waits up to ten
-  seconds for the duck to stand, and how long the policy takes to get a real duck up is the number
-  to measure against it. Re-read `robotd` at the release the duck arrives on before its first walk.
-  0.27.0's `roboglot drive` has never driven a real duck: on one, the
-  milliseconds from a typed line to `robotd` taking its twist, an empty Enter stopping a walk,
-  and how far the preset walks and the 45 degree turn really carry it are the numbers to bring
-  back. 0.28.0 reads the duck's contact odometry as where it is, so `mark_place` and `go_to_place`
-  are offered on it, and reaches `mapd` at `--map-address` once a robotd release carries it
-  (UNVERIFIED): how close `go_to_place` brings the duck back to a place marked by odometry is the
-  number to bring back, and the checklist says how to read `mapd` off the robot and whether a head
-  turn alone is a keyframe. Pre-orders opened 2026-08-27, earliest arrivals estimated around
-  Christmas 2026 and later orders four to six months out.
+  The path is built and audited: read at daemon-v0.23.1 on API v68, a `robotd` on any version from
+  API v23 up served with a warning when it is not v68 (the handshake used to refuse every release
+  from daemon-v0.12.0 on), posture failing closed on every label but `walk`, `stand` and `sit`,
+  state actually subscribed to, and frames from `mediad`'s `GET /frame` or its WebRTC track, since
+  `robotd`'s socket carries none. Between that read, on 2026-12-03, and the first one at a release,
+  at daemon-v0.16.1, nothing Roboglot sends or reads changed shape, and what `robotd` does by itself
+  grew. From daemon-v0.16.2 it goes limp by default when it predicts a fall. From daemon-v0.19.0 it
+  can walk the duck to a laser dot, and from daemon-v0.21.0 play soccer with it or let it go about
+  by itself, which a `stop` does not end: every verb that moves such a duck is refused, and whether
+  a real one's frames say so is a thing to see. 0.20.0's `watch` has never turned a real duck's
+  head: there it needs `mediad`'s `/frame`, since the WebRTC track says nothing of when a frame was
+  taken, and the numbers its head is held to are starting values to measure on the duck. `stand_up`
+  waits up to ten seconds for the duck to stand, and 16.5 seconds where `robotd` tries again by
+  itself, from daemon-v0.21.0. How long the policy takes to get a real duck up is the number to
+  measure against it. Re-read `robotd` at the release the duck arrives on before its first walk.
+  0.27.0's `roboglot drive` has never driven a real duck: on one, the milliseconds from a typed line
+  to `robotd` taking its twist, an empty Enter stopping a walk, and how far the preset walks and the
+  45 degree turn really carry it are the numbers to bring back. 0.28.0 reads the duck's contact
+  odometry as where it is, so `mark_place` and `go_to_place` are offered on it, and reaches `mapd`,
+  in `robotd`'s releases from daemon-v0.21.0, at `--map-address` (UNVERIFIED, since it was read on a
+  branch): how close `go_to_place` brings the duck back to a place marked by odometry is the number
+  to bring back, and the checklist says how to read `mapd` off the robot and whether a head turn
+  alone is a keyframe. Pre-orders opened 2026-08-27, earliest arrivals estimated around Christmas
+  2026 and later orders four to six months out.
 - ⏸ **A ToddlerBot** on its safety stand, running `bridge/toddlerbot/roboglot_toddlerbot_bridge.py`
   through [docs/adapters/toddlerbot/hardware-checklist.md](docs/adapters/toddlerbot/hardware-checklist.md).
   What most needs a real robot: whether the safe-pose slew is safe from a crawl, what tilt really

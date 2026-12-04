@@ -5,43 +5,42 @@ Every constant is tagged VERIFIED (read from upstream source, link given) or UNV
 is the human-readable version of this file; `tests/test_upstream_api.py` proves that
 UNVERIFIED names are only reachable from the experimental transport.
 
-Pinned and read on 2026-11-08, at daemon-v0.18.8 (API 50), the newest release that day. The pin
+Pinned and read on 2026-12-03, at daemon-v0.23.1 (API 68), the newest release that day. The pin
 is a release rather than whatever `main` was on the day, because a robot runs a release.
 
-This is the fourth read. The first, on 2026-08-28, was against `main` with no pin, and in the
+This is the fifth read. The first, on 2026-08-28, was against `main` with no pin, and in the
 week after it upstream went from API 16 to 23 and `Skill` stopped being an enum, which a moving
 link could not show (ADR-0022). The second, on 2026-09-04, pinned `main` at bc41fb5 on API 23.
 Roboglot's handshake accepted that number and no other, so it refused every robotd release from
 daemon-v0.12.0 (API 27) on at connect. It now serves any number from API_FLOOR up and warns on
 every one but API_VERSION, which is upstream's own rule (VERSION_SKEW, ADR-0051): a robot
 Roboglot has not read is refused by the calls that changed, by name, rather than by its number.
-The third, on 2026-10-08, pinned daemon-v0.16.1 (d818af5) on API 41.
+The third, on 2026-10-08, pinned daemon-v0.16.1 (d818af5) on API 41, and the fourth, on
+2026-11-08, daemon-v0.18.8 (4a763dd) on API 50.
 
-What changed between the last two reads, for the names Roboglot actually uses, is the version
-number and doc comments. The nine bumps from 41 to 50 add or remove only calls Roboglot does not
-make: the vet book (`robot.vetbook`, `robot.vetbookNote`, `robot.vetbookTally`, `vetbook.share`),
-updates of the operating system (`os.*`), anonymous usage data (`telemetry.*`), an outcome in the
-update log, and `robot.remoteSessionActive`, which is gone. Every type Roboglot sends or reads,
-`hello`'s both ways, the intents' params, `LookResult`, `IntentResult`, `SubscribeResult`,
-robotd's own `RobotState` and the blocks in it, `HealthResult`, the sound tags and the error codes, reads the
-same at both pins but for two doc comments: `SubscribeResult.skills` lists the robot's emotions
-after its skills (SKILL_SOURCE), and a servo or the IMU board that goes quiet on a running robot
-is reported as degraded rather than unhealthy, with `healthy` false either way (ROBOT_HEALTH).
-Two error codes were added, both for calls Roboglot does not make. Upstream's own rule for the
-number is "A bump promises nothing in either direction" (above `API_VERSION` in `lib.rs`).
+Between the last two reads `duck-ipc-proto` only grew: no method, params member, result field,
+error code or socket path it had is gone or renamed. Most of the eighteen bumps from 50 to 68 add
+calls Roboglot does not make (laser tracking, soccer, the autonomous brain, NFC tags, the map,
+photos, the speaker's volume). What they add to the types Roboglot sends and reads is optional and
+left out of the wire while it is empty: who a client is, in `hello`'s params and beside the twist
+it sent (HELLO, ROBOT_STATE), a smoothing rate of its own for one `robot.head` (ROBOT_HEAD), an
+eighth sound (SOUND_TAGS), and in `robot.state` the blocks that say one of robotd's own drivers
+has the duck (STATE_AUTONOMOUS, STATE_SOCCER, STATE_LASER). Roboglot reads those where they are
+there, and a robotd that sends none is an older one, or one whose drivers are off.
 
-robotd has also changed what it does without changing a shape. From daemon-v0.16.2 `limp_fall`
-is on by default, so robotd takes a falling duck off its policy, poses it and hands it back
-(LIMP_FALL), a robot is seeded with the policy set `v8` (VELSTAND), and a gamepad's full stick
-asks for 0.4 m/s forward and 1.0 rad/s of turn (NO_TWIST_CLAMP). From daemon-v0.17.3 the idle
-look-around's timings are settings, and from daemon-v0.17.9 it takes the head over rather than
-adding to it (IDLE_HEAD). From daemon-v0.18.8 `robot.do` plays an emotion as well as a skill,
-and while one plays robotd holds the twist at zero and reports it so, which Roboglot cannot tell
-from a twist robotd did not take (MOVE_ECHO). The pad's mapping is a crate of its own, shared
-with a second pad daemon for a pad over UDP (PAD_DRIVES), every `GET /frame` counts as a photo
-in the robot's vet book (MEDIAD_FRAME_HTTP), and the beta's camera has a calibration
-(IMX219_FOV). A stock robot still walks and stands on one network, `velstand.onnx` (VELSTAND),
-and a pick-up detector still pauses the policy while somebody holds it (SAFETY_PICKED_UP).
+What robotd does has changed more than its shapes have. From daemon-v0.19.0 it can follow a laser
+dot, and from daemon-v0.21.0 play soccer by itself and let a brain of its own, `autod`, drive the
+duck. Each writes the legs' twist and the head beside its clients, and none makes way for
+Roboglot as a client waiting its turn would, so Roboglot sends nothing that moves a duck one of
+them has. A client's head command counts against the laser and the ball for a second and no
+longer (CLIENT_HEAD), which is how often a held gaze has to go out again. From daemon-v0.21.0
+robotd also keeps at a stand-up that stalls, three times over, and then parks the duck until
+somebody stands it on its feet (STAND_UP_WATCH). The walk a robot is seeded with went back to an
+older network (VELSTAND), a gamepad's full stick back asks for 0.3 m/s (NO_TWIST_CLAMP), and
+`mediad` listens on the robot's own loopback alone (MEDIAD_FRAME_HTTP). Before that, from
+daemon-v0.16.2 `limp_fall` is on by default (LIMP_FALL), from daemon-v0.17.9 the idle look-around
+takes the head over rather than adding to it (IDLE_HEAD), and from daemon-v0.18.8 `robot.do`
+plays an emotion as well as a skill, which robotd holds the twist at zero for (MOVE_ECHO).
 
 Nothing here has been run against a physical Microduck.
 """
@@ -51,11 +50,11 @@ from __future__ import annotations
 from roboglot.upstream import Status, UpstreamRef
 
 REPO = "https://github.com/pollen-robotics/microduck"
-PIN = "4a763dd893f3982c3a11c136468ccf5d26bcc28a"  # daemon-v0.18.8, 2026-11-06
-RELEASE = "daemon-v0.18.8"
+PIN = "93b26bbf2acf73babb53cd6b47e800d2661f54f4"  # daemon-v0.23.1, 2026-11-23
+RELEASE = "daemon-v0.23.1"
 """The tag the pin is. robotd answers hello with its crate's version as `daemon_version`, which
 is this without the `daemon-v` on a robot that runs the release."""
-READ_ON = "2026-11-08"
+READ_ON = "2026-12-03"
 
 
 def src(path: str, line: int | None = None) -> str:
@@ -78,16 +77,19 @@ __all__ = ["Status", "UpstreamRef"]  # re-exported: this file's own refs are the
 
 JSONRPC_VERSION = "2.0"
 API_VERSION = UpstreamRef(
-    "50",
+    "68",
     "VERIFIED",
-    src(_PROTO, 519),
+    src(_PROTO, 677),
     "duck-ipc-proto API_VERSION at the pin: the version Roboglot read, and the one it sends in "
-    "hello. It was 16 on 2026-08-28, 23 at the pin of 2026-09-04 and 41 at the pin of "
-    "2026-10-08, daemon-v0.16.1. A robotd on any version from API_FLOOR up is served, as "
-    "upstream's own clients serve one (VERSION_SKEW), and one on any version but this is warned "
-    "about: in the log, in doctor and in every state's extras.robotd. The version notes for v42 "
-    "to v50 (lib.rs:455-518) add or remove calls Roboglot does not make, and v48's changes what "
-    "robot.health says of a quiet servo, not its shape (ROBOT_HEALTH).",
+    "hello. It was 16 on 2026-08-28, 23 at the pin of 2026-09-04, 41 at the pin of 2026-10-08, "
+    "daemon-v0.16.1, and 50 at the pin of 2026-11-08, daemon-v0.18.8. A robotd on any version from "
+    "API_FLOOR up is served, as upstream's own clients serve one (VERSION_SKEW), and one on any "
+    "version but this is warned about: in the log, in doctor and in every state's extras.robotd. "
+    "The version notes for v51 to v68 (lib.rs:520-676) add calls Roboglot does not make, and "
+    "optional members to what it sends and reads: v52 laser tracking (STATE_LASER), v58 soccer "
+    "(STATE_SOCCER), v60 who sent the twist, a client's own name in hello, a smoothing rate for "
+    "one robot.head and the switch of the robot's own brain (ROBOT_STATE, HELLO, ROBOT_HEAD, "
+    "STATE_AUTONOMOUS), and v63 an eighth sound (SOUND_TAGS). Nothing it had is gone.",
 )
 API_FLOOR = UpstreamRef(
     "23",
@@ -96,9 +98,9 @@ API_FLOOR = UpstreamRef(
     "The oldest duck-ipc-proto Roboglot has read end to end. The read at bc41fb5 on "
     "2026-09-04 was on API 23, which is the version note this cites, and daemon-v0.11.0 was the "
     "first release on it. Everything Roboglot sends has the same shape there as at the pin, and so "
-    "does everything it reads but safety.picked_up and frames, which a robotd that old does not "
-    "report. A robotd below this is refused at connect, and so is a hello that names no version, "
-    "which is not a robotd Roboglot can check against anything.",
+    "does everything it reads but safety.picked_up, frames, autonomous, soccer and laser, which a "
+    "robotd that old does not report. A robotd below this is refused at connect, and so is a "
+    "hello that names no version, which is not a robotd Roboglot can check against anything.",
 )
 VERSION_SKEW = UpstreamRef(
     "No daemon refuses a call because this number differs",
@@ -106,8 +108,8 @@ VERSION_SKEW = UpstreamRef(
     src(_PROTO, 57),
     "Upstream's rule for two peers on different versions (lib.rs:51-82). 'A bump promises "
     "nothing in either direction', and no daemon refuses a peer over the number: robotd answers "
-    "hello without comparing (robotd/src/main.rs:5832), and robotctl warns once and carries on, "
-    "because 'a call that cannot be served will name itself' (robotctl/src/main.rs:1622-1623). "
+    "hello without comparing (robotd/src/main.rs:6506), and robotctl warns once and carries on, "
+    "because 'a call that cannot be served will name itself' (robotctl/src/main.rs:2097-2098). "
     "'What refuses instead' is the call: a method a release does not have is METHOD_NOT_FOUND "
     "naming it, and a params member it does not know is INVALID_PARAMS naming the member, since "
     "every params type denies unknown fields. A notification gets neither, because nothing "
@@ -118,58 +120,58 @@ VERSION_SKEW = UpstreamRef(
 FRAMING = UpstreamRef(
     "NDJSON: one JSON-RPC 2.0 object per line",
     "VERIFIED",
-    src(_ARCH_DOC, 229),
+    src(_ARCH_DOC, 234),
     "'Wire format: JSON-RPC 2.0, one object per line (NDJSON).'",
 )
 LINES_IN_ORDER = UpstreamRef(
     "robotd reads a connection's lines in order",
     "VERIFIED",
-    src("robotd/src/main.rs", 4591),
-    "One task per connection reads its lines one at a time (robotd/src/main.rs:4585-4752). A "
-    "notification such as robot.move is applied as it is read, before the next line is "
-    "(main.rs:4712-4719), and a request is answered before the line after it is read "
-    "(main.rs:4746-4750). So an answer to any call Roboglot wrote after a robot.move says robotd "
-    "has read and stored that twist, which is when MOVE_ECHO can first show it. State frames "
-    "reach the connection from a broadcast the control loop publishes into, decimated to the "
-    "rate asked for (main.rs:4657-4669), so one built just before the twist was stored can still "
-    "go out after that answer, and none built after it can be held back past the next. The same "
-    "task writes the frames and the answers, a line at a time, and writes a request's answer "
-    "straight after it handles the request, so every frame written before the answer to a "
-    "robot.stop was built before the stop zeroed the twist (MOVE_ECHO), and the twists before "
-    "the stop show in those frames or in none.",
+    src("robotd/src/main.rs", 5132),
+    "One task per connection reads its lines one at a time (robotd/src/main.rs:5126-5310). A "
+    "robot.move is stored as it is read, before the next line is (main.rs:5261-5268), as every "
+    "other notification is applied (main.rs:5270-5277), and a request is answered before the "
+    "line after it is read (main.rs:5304-5308). So an answer to any call Roboglot wrote after a "
+    "robot.move says robotd has read and stored that twist, which is when MOVE_ECHO can first "
+    "show it. State frames reach the connection from a broadcast the control loop publishes into, "
+    "decimated to the rate asked for (main.rs:5201-5213), so one built just before the twist was "
+    "stored can still go out after that answer, and none built after it can be held back past "
+    "the next. The same task writes the frames and the answers, a line at a time, and writes a "
+    "request's answer straight after it handles the request, so every frame written before the "
+    "answer to a robot.stop was built before the stop zeroed the twist (MOVE_ECHO), and the "
+    "twists before the stop show in those frames or in none.",
 )
 OTHER_DAEMONS_ANSWER_HELLO = UpstreamRef(
     "updaterd answers hello too",
     "VERIFIED",
-    src("updater/src/ipc.rs", 568),
+    src("updater/src/ipc.rs", 590),
     "updaterd shares duck-ipc-proto with robotd and answers hello with its own API_VERSION, "
-    "release and revision (updater/src/ipc.rs:568-579), and every robot.* call, robot.subscribe "
+    "release and revision (updater/src/ipc.rs:590-601), and every robot.* call, robot.subscribe "
     "among them, with METHOD_NOT_FOUND 'robot.* is served by robotd, not updaterd', because "
-    "'Reaching this means a client aimed the wrong socket' (ipc.rs:866-906). So a hello that "
+    "'Reaching this means a client aimed the wrong socket' (ipc.rs:888-933). So a hello that "
     "passes does not say which daemon answered it, and a robot.subscribe that is "
     "METHOD_NOT_FOUND, a call every robotd from API_FLOOR up has, says it was not robotd.",
 )
 RUNTIME_DIR_ENV = UpstreamRef(
     "DUCK_RUNTIME_DIR",
     "VERIFIED",
-    src(_PROTO, 608),
+    src(_PROTO, 782),
     "Moves runtime_root(), the directory each daemon publishes /run/<service>/identity.json under "
-    "(lib.rs:596-617), and nothing else: 'Not a configuration knob for a robot — nothing on the "
+    "(lib.rs:770-791), and nothing else: 'Not a configuration knob for a robot — nothing on the "
     "board sets it', it exists for upstream's tests and for a daemon run by hand. robotd's socket "
-    "is a literal --socket default, SOCKET_ROBOTD (robotd/src/main.rs:247), which it does not "
+    "is a literal --socket default, SOCKET_ROBOTD (robotd/src/main.rs:363), which it does not "
     "move, and scripts/duck-sim names each simulated robotd's socket itself. Roboglot does not read "
     "it: with no --address, it connects to SOCKET_ROBOTD.",
 )
 
-SOCKET_ROBOTD = UpstreamRef("/run/robotd.sock", "VERIFIED", src(_PROTO, 576))
-SOCKET_CONFIGD = UpstreamRef("/run/configd.sock", "VERIFIED", src(_PROTO, 577))
-SOCKET_UPDATERD = UpstreamRef("/run/updaterd.sock", "VERIFIED", src(_PROTO, 552))
-SOCKET_PADD = UpstreamRef("/run/padd/pad.sock", "VERIFIED", src(_PROTO, 584), "pad.input only")
-SOCKET_TOFD = UpstreamRef("/run/tofd/tof.sock", "VERIFIED", src(_PROTO, 589), "tof.stream only")
+SOCKET_ROBOTD = UpstreamRef("/run/robotd.sock", "VERIFIED", src(_PROTO, 734))
+SOCKET_CONFIGD = UpstreamRef("/run/configd.sock", "VERIFIED", src(_PROTO, 735))
+SOCKET_UPDATERD = UpstreamRef("/run/updaterd.sock", "VERIFIED", src(_PROTO, 710))
+SOCKET_PADD = UpstreamRef("/run/padd/pad.sock", "VERIFIED", src(_PROTO, 742), "pad.input only")
+SOCKET_TOFD = UpstreamRef("/run/tofd/tof.sock", "VERIFIED", src(_PROTO, 747), "tof.stream only")
 SOCKET_MEDIA = UpstreamRef(
     "/run/mediad/media.sock",
     "VERIFIED",
-    src(_PROTO, 593),
+    src(_PROTO, 755),
     "mediad's own socket, for media.frame only, and local-only: 'a raw camera frame is for a "
     "recorder or perception process on the robot, not a multi-megabyte WebRTC control reply'.",
 )
@@ -179,51 +181,68 @@ SOCKET_MEDIA = UpstreamRef(
 HELLO = UpstreamRef(
     "hello",
     "VERIFIED",
-    src(_PROTO, 669),
-    "params {api_version}; result {api_version, daemon_version, revision}. The last two are "
-    "always on the wire and may be null: revision is null 'for a build that did not come from "
-    "CI'.",
+    src(_PROTO, 843),
+    "params {api_version, client?}; result {api_version, daemon_version, revision}. The last two "
+    "are always on the wire and may be null: revision is null 'for a build that did not come from "
+    "CI'. client is a name the caller gives itself, from v60 (lib.rs:2842-2844), which robotd "
+    "remembers for the connection and reports beside the twist it sent (ROBOT_STATE): padd and "
+    "autod give one. A robotd before v60 refuses a hello that carries it (lib.rs:605-606), and "
+    "Roboglot sends none, so a twist of its own is one robotd names nobody for.",
 )
 ROBOT_MOVE = UpstreamRef(
     "robot.move",
     "VERIFIED",
-    src(_PROTO, 721),
+    src(_PROTO, 915),
     "NOTIFICATION (no id). params {vx, vy, vyaw} m/s, rad/s, trunk frame; x fwd, y left, +vyaw left. "
     "Continuous: robotd's deadman zeroes velocity when these stop arriving.",
 )
 ROBOT_STOP = UpstreamRef(
-    "robot.stop", "VERIFIED", src(_PROTO, 728), "request; zero velocity, NOT limp"
+    "robot.stop",
+    "VERIFIED",
+    src(_PROTO, 922),
+    "request; zero velocity, NOT limp. robotd never refuses it (robotd/src/main.rs:6426-6429): "
+    "it zeroes the one twist its clients share, and that is all it does, so it does not end what "
+    "one of robotd's own drivers is doing. Laser tracking and soccer put a twist of their own in "
+    "place of a zero one on the same tick (STATE_LASER, STATE_SOCCER), and autod sends its next "
+    "one within a tick of its own, 50 a second (STATE_AUTONOMOUS).",
 )
 ROBOT_HEAD = UpstreamRef(
     "robot.head",
     "VERIFIED",
-    src(_PROTO, 723),
-    "NOTIFICATION {neck_pitch, head_pitch, head_yaw, head_roll} rad, HEAD_PARAMS, in joint "
-    "space. robotd stores it as it arrives, from any client, in the one head slot robot.look "
-    "writes too (robotd/src/main.rs:4767-4768), and robot.state.head reports that slot smoothed "
-    "toward each new value a little every control tick (main.rs:3399-3400 and :4117). While the "
-    "idle look-around runs it takes the head over: the slot's head is scaled down as the "
-    "look-around fades in, and its glances are added (main.rs:3444-3445). While an emotion "
-    "plays it has the head as it has the twist (main.rs:2632-2636, robotd/src/emotion.rs:77-80), "
-    "so robot.state.head shows the emotion's. Roboglot sends it for one thing, to hold a gaze: the "
-    "head a robot.look answered with, sent again every GAZE_HOLD_S (IDLE_HEAD).",
+    src(_PROTO, 917),
+    "NOTIFICATION {neck_pitch, head_pitch, head_yaw, head_roll} rad, HEAD_PARAMS, in joint space, "
+    "and from v60 alpha, a smoothing rate for that one target, which Roboglot does not send and a "
+    "robotd before v60 refuses (lib.rs:2889-2897 and :605-606). robotd stores it as it arrives, "
+    "from any client, in the one head slot robot.look writes too (robotd/src/main.rs:5325-5330), "
+    "and robot.state.head reports that slot smoothed toward each new value a little every control "
+    "tick (main.rs:3870-3873 and :4619). While the idle look-around runs it takes the head over: "
+    "the slot's head is scaled down as the look-around fades in, and its glances are added "
+    "(main.rs:3916-3917). While an emotion plays it has the head as it has the twist "
+    "(main.rs:2977-2986, robotd/src/emotion.rs:77-80), so robot.state.head shows the emotion's, as "
+    "it shows the laser's or the ball's while one of those has the head (CLIENT_HEAD). And any "
+    "program on the robot may write the slot: from daemon-v0.22.0 the photo sequence an NFC tag "
+    "starts points the head, with nothing in the state to name it (nfc/src/photo.rs:15-18). "
+    "Roboglot sends it for one thing, to hold a gaze: the head a robot.look answered with, sent "
+    "again every GAZE_HOLD_S, and every SHARED_GAZE_HOLD_S to a robotd whose own drivers contest "
+    "the head (IDLE_HEAD, CLIENT_HEAD).",
 )
 ROBOT_LOOK = UpstreamRef(
     "robot.look",
     "VERIFIED",
-    src(_PROTO, 726),
+    src(_PROTO, 920),
     "request {x, y, z, neck_pitch} trunk-frame point -> {head, clamped}. LookResult.head is "
     "'What was handed to the same path robot.head feeds — resend these to hold the gaze' "
-    "(lib.rs:2476), which since daemon-v0.16.1 matters: see IDLE_HEAD.",
+    "(lib.rs:2920), which since daemon-v0.16.1 matters: see IDLE_HEAD. The head it answers with "
+    "carries no alpha, which robotd leaves out when nobody set one (robotd/src/main.rs:6009-6022).",
 )
 #: HeadParams: the four head joints robot.head takes and LookResult.head answers with, in the
-#: order robot.state.head carries them (lib.rs:2449-2454). The type defaults a member it is not
-#: sent to 0, and denies one it does not know.
+#: order robot.state.head carries them (lib.rs:2884-2898). The type defaults a joint it is not
+#: sent to 0, and denies a member it does not know, alpha among them before v60 (ROBOT_HEAD).
 HEAD_PARAMS = ("neck_pitch", "head_pitch", "head_yaw", "head_roll")
 ROBOT_DO = UpstreamRef(
     "robot.do",
     "VERIFIED",
-    src(_PROTO, 777),
+    src(_PROTO, 971),
     "request {skill} -> IntentResult {accepted, reason?}. Answered on accept/refuse, not on "
     "completion: 'a refusal names the scripted move already holding the robot'. From "
     "daemon-v0.18.8 it plays an emotion as well as a skill (SKILLS, MOVE_ECHO).",
@@ -231,13 +250,13 @@ ROBOT_DO = UpstreamRef(
 ROBOT_POSE = UpstreamRef(
     "robot.pose",
     "VERIFIED",
-    src(_PROTO, 782),
+    src(_PROTO, 976),
     "NOTIFICATION {z, roll, pitch, active} standing body pose offsets",
 )
 ROBOT_ENABLE = UpstreamRef(
     "robot.enable",
     "VERIFIED",
-    src(_PROTO, 730),
+    src(_PROTO, 924),
     "request {on, toggle?} -> {accepted, reason?}; `toggle` is #[serde(default)], so sending "
     "{on} alone is valid. This is POLICY execution, not a flag: upstream says it 'can bring a "
     "limp robot up as a side effect of being asked to drive', so treat it as motion.",
@@ -245,22 +264,22 @@ ROBOT_ENABLE = UpstreamRef(
 ROBOT_INIT = UpstreamRef(
     "robot.init",
     "VERIFIED",
-    src(_PROTO, 748),
+    src(_PROTO, 942),
     "power the joints and ramp to the home pose; MOVES EVERY JOINT. Roboglot never sends this.",
 )
 ROBOT_RELAX = UpstreamRef(
     "robot.relax",
     "VERIFIED",
-    src(_PROTO, 754),
+    src(_PROTO, 948),
     "torque off — the robot collapses. Roboglot never sends this.",
 )
 ROBOT_SOUND = UpstreamRef(
-    "robot.sound", "VERIFIED", src(_PROTO, 796), "request {tag, hold?}; tags only, no TTS"
+    "robot.sound", "VERIFIED", src(_PROTO, 990), "request {tag, hold?}; tags only, no TTS"
 )
 ROBOT_SUBSCRIBE = UpstreamRef(
     "robot.subscribe",
     "VERIFIED",
-    src(_PROTO, 966),
+    src(_PROTO, 1227),
     "request {hz?} -> SubscribeResult, then robot.state notifications. State is NOT pushed "
     "until this is sent. The answer also carries what is constant for the process: "
     "{accepted, walk?, stand?, unavailable?, sitstand?, ground_pick?, skills[]}.",
@@ -268,32 +287,119 @@ ROBOT_SUBSCRIBE = UpstreamRef(
 ROBOT_STATE = UpstreamRef(
     "robot.state",
     "VERIFIED",
-    src(_PROTO, 4260),
-    "notification {t, move{requested,applied,limited_by}, head[4], policy, "
-    "safety{fallen,limp,gravity,gain?,picked_up}, loop{hz,missed}, joints, targets, "
-    "velocities?, currents_ma?, odom, theremin?, chorale?, t_ns, imu?, frames?, skeleton?}. "
-    "head is the head robotd commands this tick: the slot robot.look and robot.head write, "
-    "smoothed, and taken over by the idle look-around while it runs (ROBOT_HEAD).",
+    src(_PROTO, 5218),
+    "notification {t, move{requested,applied,source?,limited_by?}, head[4], policy, "
+    "safety{fallen,limp,gravity,gain?,picked_up}, loop{hz,missed}, joints, targets, velocities?, "
+    "currents_ma?, impact_guard?, odom, theremin?, laser?, soccer?, autonomous?, chorale?, t_ns, "
+    "imu?, frames?, skeleton?, hearing?}. head is the head robotd commands this tick: the slot "
+    "robot.look and robot.head write, smoothed, and taken over by the idle look-around while it "
+    "runs (ROBOT_HEAD). move.source, from v60, is the name the client gave itself whose robot.move "
+    "is in the slot, and absent when it gave none (lib.rs:5474-5478). impact_guard, from v53, is "
+    "read off the servos only while somebody subscribes, one more bus transaction a tick on servos "
+    "that have the guard (robotd/src/main.rs:4598-4610).",
 )
+STATE_AUTONOMOUS = UpstreamRef(
+    "robot.state.autonomous",
+    "VERIFIED",
+    src(_PROTO, 5301),
+    "True while 'The duck on its own is switched on', and absent while it is off, from v60 "
+    "(lib.rs:5301-5304), which first shipped in daemon-v0.21.0, on API 61. The switch is robotd's, "
+    "robot.autonomous. It is off by default and begins each boot as [autonomous] enabled says "
+    "(robotd-params/src/lib.rs:377, robotd/src/main.rs:1345-1347), and `robotctl autonomous "
+    "on|off`, an NFC tag and a phone move it until the next (docs/design/autonomous.md:26-38). "
+    "While it is on, the robot's own brain, autod, drives the duck as any client does "
+    "(docs/design/architecture.md:90): it sends robot.move and robot.head on every tick of its "
+    "own, 50 a second, zeros included while it stands (autod/src/main.rs:61 and :1089-1106), sits "
+    "the duck down and stands it up, turns laser tracking and soccer on, and cuts the policy and "
+    "gives it back to get the duck up after a fall (autod/src/main.rs:921-996). 'There is no "
+    "arbitration inside robotd: every intent slot is last-writer-wins' "
+    "(docs/design/autonomous.md:105), and autod stands aside for two drivers alone, a pad that is "
+    "in use, which it knows by a move.source of 'padd', and a ball game somebody else started "
+    "(autod/src/main.rs:876-914). A walk of Roboglot's would take turns on the legs with autod's, "
+    "ten twists a second against fifty. So while it is true Roboglot sends nothing that moves the "
+    "duck, ends what it was doing, and says what switches it off. It does not switch it off "
+    "itself: whoever switched it on is the one to. robotd switches laser tracking and a ball game "
+    "off with it (robotd/src/main.rs:6131-6147). This, STATE_SOCCER and STATE_LASER are read off "
+    "every frame, and which of the three has the duck is extras.own_driver.",
+)
+STATE_SOCCER = UpstreamRef(
+    "robot.state.soccer",
+    "VERIFIED",
+    src(_PROTO, 5300),
+    "What soccer mode is doing, absent while it is off, from v58 (lib.rs:5298-5300), which first "
+    "shipped in daemon-v0.21.0, on API 61. 'Soccer mode itself moves nothing: it is what a pad "
+    "daemon reads' (lib.rs:1056-1057). Its autonomous is true while the robot plays by itself "
+    "(lib.rs:3439-3441), and then robotd's own loop turns the duck until the camera finds a purple "
+    "ball, walks it there, lines a foot up and kicks (robotd/src/soccer.rs:16-25), sharing the "
+    "robot as laser tracking does (robotd/src/main.rs:2900-2961; STATE_LASER). It asks for a twist "
+    "with no ball in sight too, so it has the legs whenever no client's twist is fresh and moving, "
+    "and it queues its kick then (main.rs:2962-2972). `robotctl soccer on|auto|off`, an NFC tag, a "
+    "phone and the pad switch it (docs/robot/cheatsheet.md:1068-1086). Roboglot takes the duck for "
+    "robotd's while autonomous is true, and a game played by hand, on the pad, for no driver at "
+    "all.",
+)
+STATE_LASER = UpstreamRef(
+    "robot.state.laser",
+    "VERIFIED",
+    src(_PROTO, 5297),
+    "What laser tracking sees and does, absent while it is off, from v52 (lib.rs:5294-5297), which "
+    "first shipped in daemon-v0.19.0, on API 53. It follows a red dot on the floor with the head "
+    "and walks to it, and 'It shares the robot with every other driver rather than taking it: a "
+    "client stick that is deflected wins over the dot, and with no dot in sight the robot does "
+    "what it was asked to' (lib.rs:1011-1013). In the control loop that is: on every tick the "
+    "dot's twist takes the place of the clients' unless theirs is younger than the deadman and not "
+    "zero, and the dot's head the place of theirs unless theirs is younger than CLIENT_HEAD_S and "
+    "not centred (robotd/src/main.rs:2872-2897). The block says which of the two it took on that "
+    "tick: head, 'The head is following the dot this tick', and walk, the legs "
+    "(duck-ipc-proto/src/lib.rs:3315-3321), which is true of a duck parked on the dot as well, "
+    "whose twist is zero. So a stop does not end it, and nor does a walk of Roboglot's, which only "
+    "goes first while it lasts. It is off by default (robotd-params/src/lib.rs:1371), and "
+    "`robotctl laser-track on|off`, an NFC tag and a phone switch it "
+    "(docs/robot/cheatsheet.md:1026-1037). Roboglot takes the duck for the laser's while either is "
+    "true, and not for as long as tracking is on: with no dot it asks for nothing, 'so it can be "
+    "left on while driving'.",
+)
+CLIENT_HEAD = UpstreamRef(
+    "a client's head command outranks robotd's own drivers for a second",
+    "VERIFIED",
+    src("robotd/src/main.rs", 117),
+    "LASER_CLIENT_HEAD, 'How recently a client must have sent a non-zero head pose for it to win "
+    "over laser tracking', is one second, since 'robot.look sets it once and it stays. A client "
+    "that set one a minute ago is not steering the head now, and the dot should have it' "
+    "(robotd/src/main.rs:112-117). Laser tracking and autonomous soccer both go by it, and a head "
+    "with every joint within 0.001 rad of the middle is nobody's however fresh it is "
+    "(main.rs:2877-2878 and :2944-2945). So one robot.look holds the head against a dot for a "
+    "second, and a gaze holds it for as long as each re-send lands within a second of the one "
+    "before. Roboglot sends a held gaze every SHARED_GAZE_HOLD_S, half of that, to a robotd from "
+    "CLIENT_HEAD_SINCE_API up, the version that brought laser tracking, and every GAZE_HOLD_S, as "
+    "before, to one older. A head held straight ahead cannot be kept from the dot that way, and "
+    "Roboglot lets go of it once the state says the dot or the ball has it (STATE_LASER, "
+    "STATE_SOCCER).",
+)
+#: How old a client's head command may grow before robotd's laser tracking and autonomous soccer
+#: take the head over it (CLIENT_HEAD), and the API version laser tracking came with: 52, which
+#: first shipped in daemon-v0.19.0 on 53 (STATE_LASER). Nothing contests the head of one older.
+CLIENT_HEAD_S = 1.0
+CLIENT_HEAD_SINCE_API = 52
 STATE_ODOM = UpstreamRef(
     "robot.state.odom",
     "VERIFIED",
-    src(_PROTO, 4461),
+    src(_PROTO, 5463),
     "{position: [x, y, z] in metres, z the trunk's height above the ground plane; yaw in "
-    "radians} (lib.rs:4461-4466). 'The contact-odometry estimate: trunk pose in the world frame "
+    "radians} (lib.rs:5463-5468). 'The contact-odometry estimate: trunk pose in the world frame "
     "the IMU chose at boot. There is no magnetometer and no absolute reference', the frame being "
-    "'wherever the robot was when it came up' (lib.rs:4456-4459). The field is `default` "
-    "(lib.rs:4318-4322), so a robotd from before the estimator sends no key, which Roboglot reads "
+    "'wherever the robot was when it came up' (lib.rs:5458-5461). The field is `default` "
+    "(lib.rs:5285-5289), so a robotd from before the estimator sends no key, which Roboglot reads "
     "as no odometry. Roboglot reads it as a pose whose frame lasts one connection and begins again "
     "when the duck is picked up, falls or rides a fall down (roboglot.space.odometry).",
 )
 STATE_T_NS = UpstreamRef(
     "robot.state.t_ns",
     "VERIFIED",
-    src(_PROTO, 4331),
+    src(_PROTO, 5309),
     "CLOCK_MONOTONIC at the tick in nanoseconds, 'the same clock as TofFrame::t_ns, so a mapper "
     "can put a state sample and a depth frame on one axis'; zero from a daemon predating it, "
-    "where 't is still the loop's own elapsed time' (lib.rs:4331-4335). Roboglot times odometry by "
+    "where 't is still the loop's own elapsed time' (lib.rs:5309-5313). Roboglot times odometry by "
     "it, and by t on a robotd that sends no t_ns.",
 )
 TOF_FOV = UpstreamRef(
@@ -307,7 +413,7 @@ TOF_FOV = UpstreamRef(
 )
 TOF_FOV_DEG = 45.0
 """TOF_FOV, as a number."""
-#: The order robot.state.joints is indexed in, JOINT_NAMES (lib.rs:628-644): the left leg, the
+#: The order robot.state.joints is indexed in, JOINT_NAMES (lib.rs:802-818): the left leg, the
 #: neck, head and mouth, then the right leg.
 JOINT_NAMES = (
     "left_hip_yaw",
@@ -329,49 +435,60 @@ JOINT_NAMES = (
 MOVE_ECHO = UpstreamRef(
     "robot.state.move.requested",
     "VERIFIED",
-    src("robotd/src/main.rs", 4113),
+    src("robotd/src/main.rs", 4614),
     "The twist robotd was last asked for, as it was asked. robot.move stores [vx, vy, vyaw] "
-    "untouched (robotd/src/main.rs:4764) and every state frame reports it as requested, beside "
+    "untouched (robotd/src/main.rs:5262) and every state frame reports it as requested, beside "
     "applied, the twist the control loop hands its controller: the one asked for, or zero once the "
     "deadman finds it stale, smoothed toward each new value and held at zero through robotd's "
-    "limp-fall sequence (main.rs:3385-3398, :3437-3438). robotd's own test holds requested to what "
-    "was asked: 'what the client asked for must survive to the stream' (main.rs:7940), so the "
-    "deadman does not zero it. robot.stop does, and is answered at once (main.rs:5752-5755, "
-    "robotd/src/intents.rs:327-330). So does an emotion, new in daemon-v0.18.8: while robot.do "
+    "limp-fall sequence (main.rs:3856-3869, :3909-3910). robotd's own test holds requested to what "
+    "was asked: 'what the client asked for must survive to the stream' (main.rs:8982), so the "
+    "deadman does not zero it. robot.stop does, and is answered at once (main.rs:6426-6429, "
+    "robotd/src/intents.rs:380-383). So does an emotion, new in daemon-v0.18.8: while robot.do "
     "plays one, robotd puts a zero twist in place of the one asked for on every tick of it, and "
-    "requested reports that zero (robotd/src/emotion.rs:12-17 and :77-78, main.rs:2631-2635). "
-    "robot.move is a notification, so robotd answers nothing when it cannot parse one, and this "
-    "is the only place Roboglot can see whether a twist was taken. Once the state has gone a few "
-    "frames without showing one it sent, counted over the walks of a verb up to each stop, "
-    "Roboglot sends no robot.move until the verb that sent it ends. An emotion that plays while a "
-    "verb walks, one a stock pad's Y or bumpers start among them (PAD_DRIVES), ends the walk "
-    "that way, since nothing in the state says an emotion is playing, and the verb says robotd "
-    "has not taken its twist. When the frame it quotes said a zero twist, the only one an "
-    "emotion leaves, on a robotd that names daemon-v0.18.8 or later in its hello "
-    "(EMOTIONS_SINCE), it names an emotion as one cause beside a twist robotd could not parse "
-    "and another client's, and says robotd logs 'emotion started' as one begins (main.rs:2820). "
-    "The API version cannot say which robotd that is: daemon-v0.18.6 and daemon-v0.18.7 report "
-    "API 50 too, and play no emotion.",
+    "requested reports that zero (robotd/src/emotion.rs:12-17 and :77-78, main.rs:2977-2986). And "
+    "from daemon-v0.19.0 one of robotd's own drivers puts its own twist there, on every tick it "
+    "has the legs (STATE_LASER, STATE_SOCCER), which the same frame says, so Roboglot reads who "
+    "has the duck before it judges a twist: without that, a twist no client sent read as another "
+    "client's. robot.move is a notification, so robotd answers nothing when it cannot parse one, "
+    "and this is the only place Roboglot can see whether a twist was taken. Once the state has "
+    "gone a few frames without showing one it sent, counted over the walks of a verb up to each "
+    "stop, Roboglot sends no robot.move until the verb that sent it ends. An emotion that plays "
+    "while a verb walks, one a stock pad's Y or bumpers start among them (PAD_DRIVES), ends the "
+    "walk that way, since nothing in the state says an emotion is playing, and the verb says "
+    "robotd has not taken its twist. When the frame it quotes said a zero twist, the only one an "
+    "emotion leaves, on a robotd that names daemon-v0.18.8 or later in its hello (EMOTIONS_SINCE), "
+    "it names an emotion as one cause beside a twist robotd could not parse and another client's, "
+    "and says robotd logs 'emotion started' as one begins (main.rs:3175). The API version cannot "
+    "say which robotd that is: daemon-v0.18.6 and daemon-v0.18.7 report API 50 too, and play no "
+    "emotion.",
 )
 ROBOT_HEALTH = UpstreamRef(
     "robot.health",
     "VERIFIED",
-    src(_PROTO, 3940),
-    "request -> {healthy, degraded?, reason?, battery{volts,percent}?, motors?, cpu_temp_c?, "
-    "cpu_throttle?, control_loop?, bus, imu?}. Roboglot reads healthy, reason and battery. "
-    "degraded is 'Only meaningful when healthy is false' (lib.rs:3942-3952), and from v48 a "
-    "servo or the IMU board that goes quiet on a running robot is degraded, naming what went "
+    src(_PROTO, 4886),
+    "request -> {healthy, degraded?, reason?, battery{volts,percent}?, goal_pwm?, motors?, "
+    "cpu_temp_c?, cpu_throttle?, control_loop?, bus, imu?}. Roboglot reads healthy, reason and "
+    "battery. degraded is 'Only meaningful when healthy is false' (lib.rs:4888-4898), and from v48 "
+    "a servo or the IMU board that goes quiet on a running robot is degraded, naming what went "
     "silent, where it was unhealthy (lib.rs:495-502). healthy is false either way, so Roboglot's "
     "heartbeat stops a verb on both, as it did.",
 )
-ROBOT_MODE = UpstreamRef("robot.mode", "VERIFIED", src(_PROTO, 833), "request -> {mode}")
+ROBOT_MODE = UpstreamRef(
+    "robot.mode",
+    "VERIFIED",
+    src(_PROTO, 1089),
+    "request -> {mode, soccer?, autonomous?, laser?, theremin?, flashlight?}, the switches from "
+    "v58, v60 and v67, each absent while it is off (lib.rs:3645-3669). Documented, not called: the "
+    "state frames Roboglot reads say what the first three do (STATE_AUTONOMOUS, STATE_SOCCER, "
+    "STATE_LASER), and this would say only that they are on.",
+)
 ROBOT_SET_MODE = UpstreamRef(
-    "robot.setMode", "VERIFIED", src(_PROTO, 841), "request {mode: 'walk'|'roller'}"
+    "robot.setMode", "VERIFIED", src(_PROTO, 1097), "request {mode: 'walk'|'roller'}"
 )
 ROBOT_POLICIES = UpstreamRef(
     "robot.policies",
     "VERIFIED",
-    src(_PROTO, 847),
+    src(_PROTO, 1103),
     "request -> PoliciesResult {mode, enabled, slots, skills, homed?, sitting?}: what each "
     "policy slot runs, whether the duck has reached its home pose, and whether it is 'parked in "
     "its seat'. Documented, not called. The policy label on every robot.state frame already "
@@ -383,55 +500,59 @@ ROBOT_POLICIES = UpstreamRef(
 TOF_STREAM = UpstreamRef(
     "tof.stream",
     "VERIFIED",
-    src(_PROTO, 1061),
+    src(_PROTO, 1322),
     "on tofd socket; then tof.frame notifications (8x8)",
 )
-TOF_FRAME = UpstreamRef("tof.frame", "VERIFIED", src(_PROTO, 1078))
+TOF_FRAME = UpstreamRef("tof.frame", "VERIFIED", src(_PROTO, 1339))
 PAD_INPUT = UpstreamRef(
     "pad.input",
     "VERIFIED",
-    src(_PROTO, 1045),
+    src(_PROTO, 1306),
     "The raw input stream of the pad padd drives from, which padd answers itself on SOCKET_PADD. "
     "It exists because 'padd polls the last known stick value and keeps sending it at 50 Hz', so "
     "a radio that stops delivering reports still looks like a live driver to robotd, and only "
-    "this stream shows the gap (lib.rs:1033-1044). It is a tap and ranks nothing: what the pad "
+    "this stream shows the gap (lib.rs:1294-1305). It is a tap and ranks nothing: what the pad "
     "asks for reaches robotd as robot.move and robot.do, the calls any client makes (PAD_DRIVES).",
 )
 PAD_DRIVES = UpstreamRef(
     "padd drives while a pad is connected",
     "VERIFIED",
     src("pad-map/src/continuous.rs", 22),
-    "From the moment a gamepad connects ('pad connected — driving', padd/src/main.rs:444), padd "
-    "sends robot.move on every tick its sticks ask for motion, fifty a second (lib.rs:1040-1041), "
+    "From the moment a gamepad connects ('pad connected — driving', padd/src/main.rs:513), padd "
+    "sends robot.move on every tick its sticks ask for motion, fifty a second (lib.rs:1301-1302), "
     "and re-sends an unchanged stop every HEARTBEAT, 100 ms, while they do not: 'without it "
     "robotd's twist would age past the deadman while a pad sat connected and idle' "
-    "(pad-map/src/continuous.rs:7-22, padd/src/main.rs:511-516). What a pad asks for is worked "
+    "(pad-map/src/continuous.rs:7-22, padd/src/main.rs:615-620). What a pad asks for is worked "
     "out in pad-map since daemon-v0.17.0, a crate netpadd runs too, which drives robotd from a "
-    "pad over UDP in padd's place when [netpad] enabled says so (padd/src/main.rs:157-160, "
+    "pad over UDP in padd's place when [netpad] enabled says so (padd/src/main.rs:181-184, "
     "pad-map/src/loss.rs:8-11). robotd keeps one twist and ranks no client above another: "
-    "robot.move sets it whoever sent it (robotd/src/main.rs:4761-4765), and a continuous intent "
-    "is 'last-writer-wins' (lib.rs:710-715, robotd/src/intents.rs:7-10). So a pad does not "
+    "robot.move sets it whoever sent it (robotd/src/main.rs:5261-5262), and a continuous intent "
+    "is 'last-writer-wins' (lib.rs:904-909, robotd/src/intents.rs:7-10). So a pad does not "
     "out-rank Roboglot. While its sticks are still, its stops and Roboglot's re-sent twist land in "
     "turn, ten a second each, and robot.state.move.requested shows whichever came last "
     "(MOVE_ECHO). A stick that asks for motion is sent more often than Roboglot re-sends, so the "
     "pad's twist is the one robotd holds most of the time. The buttons are robot.do requests, "
     "and a pad nobody has configured runs sit_toggle on A, the ground pick on B and the emotions "
-    "excited, yes and no on Y and the two bumpers (robotd-params/src/lib.rs:387-391 and "
-    ":419-424). With the pad gone, padd sends nothing, and after PAD_LOST_SIT, 1 s, it asks "
+    "excited, yes and no on Y and the two bumpers (robotd-params/src/lib.rs:423-427 and "
+    ":455-460). With the pad gone, padd sends nothing, and after PAD_LOST_SIT, 1 s, it asks "
     "robotd to sit a robot that is not sitting already, and asks again every 100 ms for 5 s more "
-    "while robotd refuses (pad-map/src/loss.rs:17-28, padd/src/main.rs:388-427 and :543-550).",
+    "while robotd refuses (pad-map/src/loss.rs:17-28, padd/src/main.rs:451-495 and :649-656). "
+    "All of that is a duck whose own brain is off. From daemon-v0.21.0, while robot.autonomous is "
+    "on, 'A pad that is merely connected sends nothing': it drives from a touch until 30 s after "
+    "the last one, and one that goes while it is not driving sits nobody down "
+    "(pad-map/src/engage.rs:1-12; STATE_AUTONOMOUS).",
 )
 
 SKILLS = UpstreamRef(
     "ground_pick | kick_left | kick_right | sit_toggle | roulade",
     "VERIFIED",
-    src(_PROTO, 2655),
+    src(_PROTO, 3581),
     "`pub type Skill = String`: 'A name, not an enumeration.' These five are still the skills a "
     "stock robot answers to, but a robot's skills are config now, so an unknown one is refused "
     "with the list it does know. From daemon-v0.18.8 robot.do plays an emotion too, a head, "
     "body and beak timeline with a sound, and a release ships thirteen: angry, curious, defiant, "
     "devastated, excited, impatient, laugh, mmh, mock, no, sad, yes and yes_fast "
-    "(robotd/emotions/, robotd/src/emotion.rs:1-10, robotd/src/main.rs:5333-5346). Roboglot sends "
+    "(robotd/emotions/, robotd/src/emotion.rs:1-10, robotd/src/main.rs:5941-5954). Roboglot sends "
     "none of them. SKILL_SOURCE is where a client learns the real list.",
 )
 #: The release robot.do first plays an emotion in, daemon-v0.18.8 (SKILLS): robotd/src/emotion.rs
@@ -442,19 +563,21 @@ EMOTIONS_SINCE = (0, 18, 8)
 SKILL_SOURCE = UpstreamRef(
     "robot.subscribe -> SubscribeResult.skills",
     "VERIFIED",
-    src(_PROTO, 3284),
+    src(_PROTO, 4230),
     "'The configurable one-shot skills this robot has, in priority order, and the names "
     "robot.do answers to. A list rather than a field per skill, because which skills a robot "
     "has is now config: a client learns them here instead of assuming five. The emotions in "
-    "`[emotions] dir` come last.' (lib.rs:3284-3289). robotd lists the release's own emotions "
+    "`[emotions] dir` come last.' (lib.rs:4230-4235). robotd lists the release's own emotions "
     "there as well as the ones in that directory (robotd/src/emotion.rs:7-10, "
-    "robotd/src/main.rs:5732-5739).",
+    "robotd/src/main.rs:6406-6413).",
 )
 SOUND_TAGS = UpstreamRef(
     "alarm | greet | inquire | peck | chirp | coo | wheee",
     "VERIFIED",
-    src(_PROTO, 2487),
-    "SoundTag enum, snake_case on the wire",
+    src(_PROTO, 2931),
+    "SoundTag enum, snake_case on the wire. These seven are the ones every robotd Roboglot serves "
+    "has. From v63 there is an eighth, bwep, 'A tiny cute retch' (lib.rs:2946-2947), which an "
+    "older robotd refuses as unknown and Roboglot does not send.",
 )
 SOUND_TAG_LIST = ("alarm", "greet", "inquire", "peck", "chirp", "coo", "wheee")
 
@@ -467,10 +590,10 @@ ERR_PERMISSION_DENIED = 14
 DEADMAN = UpstreamRef(
     "robotd intent deadman",
     "VERIFIED",
-    src(_ROBOTD_DOC, 561),
+    src(_ROBOTD_DOC, 608),
     "'if intents stop arriving, the velocity goes to zero. Stop is not limp'. robotd zeroes a "
     "twist older than [safety] deadman_ms, 'Intent age past which the velocity is zeroed', 500 ms "
-    "by default (robotd-params/src/lib.rs:2444-2445 and :2536). Our walk verb re-sends robot.move "
+    "by default (robotd-params/src/lib.rs:2893-2894 and :2998). Our walk verb re-sends robot.move "
     "at 10 Hz, so robotd's twist never grows that old while a verb walks, and the deadman stops "
     "the legs only once Roboglot's twists stop arriving: a link that drops, a process that dies. A "
     "connected pad's stops reach robotd sooner than that (PAD_DRIVES).",
@@ -485,28 +608,29 @@ PAD_LOST_SIT_S = 1.0
 NO_TWIST_CLAMP = UpstreamRef(
     "robotd clamps no twist",
     "VERIFIED",
-    src("robotd/src/main.rs", 4327),
+    src("robotd/src/main.rs", 4868),
     "What limits a tick, robot.state's move.limited_by, is the deadman, a joint target past the "
-    "actuator's travel, or one that is not finite, and nothing else (robotd/src/main.rs:"
-    "4327-4333). While the walking policy drives, the twist robot.move last asked for reaches "
-    "its observation as it was asked, smoothed toward each new value, until the deadman zeroes "
-    "a stale one (main.rs:3388-3398, duck-control/src/obs.rs:210-215), an emotion plays "
-    "(MOVE_ECHO), or a client holds the body-pose mode, robot.pose with active true, in which "
-    "the controller zeroes it (robotd/src/control.rs:528-530 and :639-641). The controller "
-    "zeroes its own copy (control.rs:626), so robot.state's move.requested and move.applied "
-    "(main.rs:4113-4114) never show that zero. From daemon-v0.18.6 the smoothing can be held to "
-    "an acceleration too, [policy] accel_vx, accel_vy and accel_vyaw, and only the roller's "
-    "forward and back has one by default: 'walking never asked for a limit' (main.rs:1897-1910, "
-    "robotd-params/src/lib.rs:2419-2426). padd sends a zero twist with every pose in its own "
-    "body-pose mode (pad-map/src/mapper.rs:520-521), which move.requested does show, as it shows "
-    "a pad's stops (PAD_DRIVES). And the policy 'only follows commands inside the range it was "
+    "actuator's travel, or one that is not finite, and nothing else "
+    "(robotd/src/main.rs:4868-4875). While the walking policy drives, the twist robot.move last "
+    "asked for reaches its observation as it was asked, smoothed toward each new value, until the "
+    "deadman zeroes a stale one (main.rs:3859-3869, duck-control/src/obs.rs:210-215), an emotion "
+    "or one of robotd's own drivers puts its own in its place (MOVE_ECHO), or a client holds the "
+    "body-pose mode, robot.pose with active true, in which the controller zeroes it "
+    "(robotd/src/control.rs:528-530 and :639-641). The controller zeroes its own copy "
+    "(control.rs:626), so robot.state's move.requested and move.applied (main.rs:4614-4615) never "
+    "show that zero. From daemon-v0.18.6 the smoothing can be held to an acceleration too, "
+    "[policy] accel_vx, accel_vy and accel_vyaw, and only the roller's forward and back has one by "
+    "default: 'walking never asked for a limit' (main.rs:2059-2072, "
+    "robotd-params/src/lib.rs:2868-2875). padd sends a zero twist with every pose in its own "
+    "body-pose mode (pad-map/src/mapper.rs:710-711), which move.requested does show, as it shows a "
+    "pad's stops (PAD_DRIVES). And the policy 'only follows commands inside the range it was "
     "trained on — asking for more than that is asking, not getting' "
-    "(robotd-params/src/lib.rs:254-255). [pad_drive], what a gamepad's full stick asks for, is "
+    "(robotd-params/src/lib.rs:266-267). [pad_drive], what a gamepad's full stick asks for, is "
     "'what the *pad* asks for, not a limit on the robot. A robot.move from anywhere else is not "
-    "bounded by it' (lib.rs:253-254): 0.4 m/s forward and back, 0.3 m/s sideways and 1.0 rad/s "
-    "of turn, since v8's velstand 'tracks yaw commands' and that is 'what that policy follows "
-    "well on the robot' (lib.rs:274-284). It has been that since daemon-v0.16.2, and was 0.3 m/s "
-    "forward and back and 1.5 rad/s of turn to daemon-v0.16.1. The Microduck's speed caps are "
+    "bounded by it' (lib.rs:265-266): 0.4 m/s forward, 0.3 m/s back and sideways and 1.0 rad/s of "
+    "turn, which 'still feel right on the robot' on the velstand it went back to (lib.rs:286-298; "
+    "VELSTAND). Back was 0.4 m/s too from daemon-v0.16.2 to daemon-v0.18.8, and to daemon-v0.16.1 "
+    "it was 0.3 m/s forward and back and 1.5 rad/s of turn. The Microduck's speed caps are "
     "Roboglot's own: its manifest's limits, 0.3 m/s forward, 0.2 m/s sideways and 1.0 rad/s of "
     "turn, the turn the pad asks for, which every verb that walks is clamped to "
     "(roboglot.verbs.core.speed_limits).",
@@ -514,7 +638,7 @@ NO_TWIST_CLAMP = UpstreamRef(
 STATE_NEEDS_SUBSCRIBE = UpstreamRef(
     "robot.state is not pushed until robot.subscribe",
     "VERIFIED",
-    src(_ROBOTD_DOC, 758),
+    src(_ROBOTD_DOC, 816),
     "'robot.subscribe turns a connection into a stream; the loop publishes into a bounded "
     "broadcast and never waits on a subscriber, so a slow client gets a gap rather than "
     "applying backpressure.' A connection that never subscribes learns nothing about the "
@@ -523,59 +647,108 @@ STATE_NEEDS_SUBSCRIBE = UpstreamRef(
 FALLEN_IS_A_REPORT = UpstreamRef(
     "safety.fallen gates nothing upstream",
     "VERIFIED",
-    src(_ROBOTD_DOC, 566),
-    "'The fall verdict is a report, not a rule. It is computed every tick — projected gravity "
-    "in the trunk frame, debounced 0.2 s', and it 'gates nothing'. robotd's one answer to a fall "
-    "is limp_fall, on by default at the pin as it has been since daemon-v0.16.2 "
-    "(robotd-params/src/lib.rs:2539): robotd poses a duck it catches falling and hands it back "
-    "to the policy (LIMP_FALL), while the verdict still gates nothing. With it off, as it was by "
-    "default from daemon-v0.13.0 to daemon-v0.16.1 (VELSTAND says why), 'a fall changes "
-    "nothing: the policy keeps driving and the humans stay in charge' (lib.rs:2460-2461). "
-    "Refusing to walk a fallen robot is Roboglot's own decision, so Roboglot must actually be "
-    "reading the frame to make it.",
+    src(_ROBOTD_DOC, 613),
+    "'The fall verdict is a report, not a rule. It is computed every tick — projected gravity in "
+    "the trunk frame, debounced 0.2 s', and it 'gates nothing'. robotd's one answer to a fall is "
+    "limp_fall, on by default at the pin as it has been since daemon-v0.16.2 "
+    "(robotd-params/src/lib.rs:3001): robotd poses a duck it catches falling and hands it back to "
+    "the policy (LIMP_FALL), while the verdict still gates nothing. With it off, as it was by "
+    "default from daemon-v0.13.0 to daemon-v0.16.1 (VELSTAND says why), 'a fall changes nothing: "
+    "the policy keeps driving and the humans stay in charge' (lib.rs:2909-2910). Refusing to walk "
+    "a fallen robot is Roboglot's own decision, so Roboglot must actually be reading the frame to "
+    "make it. The verdict is not the opposite of up: it is gravity past fall_gravity_z, -0.5, so a "
+    "trunk more than 60 degrees over, held for 0.2 s, and one sample nearer upright than that "
+    "clears it (duck-control/src/safety.rs:309-319, robotd-params/src/lib.rs:2996-2997). A duck "
+    "its limp-fall sequence left on its front lies at about 58 degrees, 'a hair short of "
+    "fall_gravity_z, so not fallen' (robotd-design.md:640-641), with the policy driving it, which "
+    "is why stand_up goes by robotd's own measure of up where robotd has one (STAND_UP_WATCH).",
 )
 LIMP_FALL = UpstreamRef(
     "robotd's limp-fall sequence",
     "VERIFIED",
-    src("robotd/src/main.rs", 3219),
+    src("robotd/src/main.rs", 3583),
     "[safety] limp_fall, 'The only thing the daemon does about a fall' "
-    "(robotd-params/src/lib.rs:2457). On by default at the pin (lib.rs:2539), as it has been "
-    "since daemon-v0.16.2, and off by default at daemon-v0.16.1 (lib.rs:2048 there). "
-    "daemon-v0.11.0 and daemon-v0.12.0 had it on by default too, handing the duck back to the "
-    "standing network (lib.rs:1576 at daemon-v0.11.0, :1666 at daemon-v0.12.0), and "
-    "daemon-v0.13.0 turned it off as velstand became the default walk (lib.rs:1771 there). On, "
-    "robotd takes a duck off its policy once fresh readings from a ready IMU predict a fall "
-    "while the walking or standing network drives it, unless the duck is already down, and "
-    "never during a skill, a ground pick, a sit or the rise from one (robotd/src/main.rs:"
-    "3249-3286, robotd/src/control.rs:376-386), so it catches no fall during Roboglot's kick or "
-    "grab. It holds the twist at zero until it hands the duck back (main.rs:3385-3391). It lets "
-    "the duck land limp, each tick labelled limp_fall with safety.limp true, until it has landed "
-    "or limp_fall_max_ms, 1.5 s, has passed, then ramps it to the standing pose over "
-    "limp_fall_pose_ms, 0.6 s, labelled limp_pose (main.rs:3288-3335, :3816-3837 and :4124, "
-    "lib.rs:2547-2548). Then it hands the duck back to the policy, where 'with nobody driving "
-    "the standing network is what command magnitude selects — which is the stand-up. A client "
-    "that *is* driving gets its walk back' (main.rs:3327-3329). With no standing network loaded, "
-    "as on a stock robot, 'the hand-back is to velstand at zero command, which stands still' "
-    "(lib.rs:2453-2455), and that velstand gets the duck up from there is upstream's word on v8 "
-    "(VELSTAND). It drops the sequence only when something else takes the robot: the policy "
-    "disabled, the torque off or the joints ramping home, the shutdown sit, or the power off "
-    "(main.rs:3232-3247). Roboglot sends no walk meanwhile: both "
-    "labels and safety.limp read as not standing, as safety.fallen does, and a verb that was "
-    "walking is held until it ends. stand_up says so of a duck robotd still has in the sequence "
-    "when its wait for the duck to stand is over, ten seconds after its request. With these "
-    "defaults the sequence is over within about 2.1 s, so that is a fall robotd caught in the "
-    "wait's last two seconds or so, and a duck it had when stand_up was asked is back with the "
-    "policy well before then. Whether the policy then gets the duck up is the policy's to say "
-    "(VELSTAND), and nobody has seen it under Roboglot.",
+    "(robotd-params/src/lib.rs:2906). On by default at the pin (lib.rs:3001), as it has been since "
+    "daemon-v0.16.2, and off by default at daemon-v0.16.1 (lib.rs:2048 there). daemon-v0.11.0 and "
+    "daemon-v0.12.0 had it on by default too, handing the duck back to the standing network "
+    "(lib.rs:1576 at daemon-v0.11.0, :1666 at daemon-v0.12.0), and daemon-v0.13.0 turned it off as "
+    "velstand became the default walk (lib.rs:1771 there). On, robotd takes a duck off its policy "
+    "once fresh readings from a ready IMU predict a fall while the walking or standing network "
+    "drives it, unless the duck is already down, and never during a skill, a ground pick, a sit or "
+    "the rise from one (robotd/src/main.rs:3613-3650, robotd/src/control.rs:376-386), so it "
+    "catches no fall during Roboglot's kick or grab. It holds the twist at zero until it hands the "
+    "duck back (main.rs:3856-3862). It lets the duck land limp, each tick labelled limp_fall with "
+    "safety.limp true, until it has landed or limp_fall_max_ms, 1.5 s, has passed, then ramps it "
+    "to the standing pose over limp_fall_pose_ms, 0.6 s, labelled limp_pose (main.rs:3652-3699, "
+    ":4299-4320 and :4626, lib.rs:3009-3010). Then it hands the duck back to the policy, where "
+    "'with nobody driving the standing network is what command magnitude selects — which is the "
+    "stand-up. A client that *is* driving gets its walk back' (main.rs:3691-3693). With no "
+    "standing network loaded, as on a stock robot, 'the hand-back is to velstand at zero command, "
+    "which stands still' (lib.rs:2902-2904), and whether velstand gets the duck up from there is "
+    "upstream's word and nobody else's (VELSTAND). It drops the sequence only when something else "
+    "takes the robot: the policy disabled, the torque off or the joints ramping home, the shutdown "
+    "sit, or the power off (main.rs:3596-3611). Roboglot sends no walk meanwhile: both labels and "
+    "safety.limp read as not standing, as safety.fallen does, and a verb that was walking is held "
+    "until it ends. With these defaults the sequence is over within about 2.1 s, and to "
+    "daemon-v0.20.1 that is the end of robotd's answer: the policy gets the duck up or it does "
+    "not. A duck robotd still has in the sequence when stand_up's wait is over, ten seconds there, "
+    "is one it caught falling in the wait's last two seconds or so, and stand_up says so. From "
+    "daemon-v0.21.0 robotd goes through the second half again for a stand-up that stalls, and "
+    "limp_pose says that as well (STAND_UP_WATCH).",
 )
 #: The labels of the two halves of robotd's limp-fall sequence, the limp and the pose
 #: (LIMP_FALL). robotd gives every tick of the sequence one of them, whether or not its fall
 #: verdict says the duck is down, and safety.limp is true on the first half's ticks and no others.
+#: From daemon-v0.21.0 limp_pose is also the pose between two of its tries at a stand-up
+#: (STAND_UP_WATCH).
 LIMP_FALL_LABELS = ("limp_fall", "limp_pose")
+STAND_UP_WATCH = UpstreamRef(
+    "robotd's stalled stand-up: tried again, then parked",
+    "VERIFIED",
+    src("robotd-params/src/lib.rs", 3013),
+    "New in daemon-v0.21.0, with [safety] limp_fall on. 'From the back, the stand-up sometimes "
+    "gets half-way and stays there: the policy holds a pose it never gets out of' "
+    "(robotd/src/main.rs:234-245). So whenever the policy takes the duck, after a fall robotd "
+    "caught or from an enable on the floor, robotd gives it limp_fall_standup_ms, 3 s, to have it "
+    "up, and if it is not, ramps the duck back to the standing pose, labelled limp_pose, and hands "
+    "it over again, limp_fall_standup_retries times in a row, 3 by default (main.rs:3702-3756 and "
+    ":4234-4242, robotd-params/src/lib.rs:2945-2954 and :3012-3013). Up is its own measure and not "
+    "the fall verdict (FALLEN_IS_A_REPORT): gravity's z in the trunk frame at limp_fall_tilt_z, "
+    "-0.90, or below, about 26 degrees of tilt, for limp_fall_arm_ms, 0.2 s, 'so a robot rocking "
+    "through vertical on its way up is not called standing' (main.rs:242-243 and :278-298, "
+    "robotd-params/src/lib.rs:3002 and :3006). Out of tries, it parks the duck: the same ramp, "
+    "then stiff at the home pose with no policy driving, every tick labelled held, 'until it has "
+    "been upright and still for limp_fall_standup_resume_ms (1 s), which is somebody standing it "
+    "on its feet and letting go' (main.rs:3757-3806 and :4207-4208, "
+    "docs/design/robotd-design.md:653-662). The policy is still enabled then, so robot.enable {on: "
+    "true} changes nothing for a parked duck (main.rs:3782-3788): nothing but a hand does, or the "
+    "policy switched off and on, which Roboglot does not do. Nothing in the state names the watch, "
+    "so stand_up reads what it does: it waits as long as the tries can take by these defaults, "
+    "calls the duck up by the gravity in the frames, and takes a held that stays for robotd having "
+    "given up. No call reports the settings, so a robotd given more tries, or longer ones, can "
+    "still be at it when the wait is over, and the duck is then said to be posed again or to be "
+    "still down.",
+)
+#: The release robotd first tries a stand-up again in, and parks the duck it could not get up
+#: (STAND_UP_WATCH). Not at daemon-v0.20.1, and no API version says it, since nothing of it is on
+#: the wire.
+STAND_UP_WATCH_SINCE = (0, 21, 0)
+#: The watch in numbers, and the limp-fall sequence a fall goes through before it, at the defaults
+#: (robotd-params/src/lib.rs:3002-3014): the longest limp and the ramp to the standing pose
+#: (LIMP_FALL), how long the policy has for each try, how many more there are after the first, how
+#: long a parked duck has to stand before robotd hands it back, and robotd's measure of up,
+#: gravity's z in the trunk frame and for how long.
+LIMP_FALL_MAX_S = 1.5
+LIMP_FALL_POSE_S = 0.6
+STAND_UP_TRY_S = 3.0
+STAND_UP_RETRIES = 3
+STAND_UP_RESUME_S = 1.0
+UPRIGHT_GRAVITY_Z = -0.90
+UPRIGHT_FOR_S = 0.2
 SAFETY_PICKED_UP = UpstreamRef(
     "safety.picked_up",
     "VERIFIED",
-    src(_PROTO, 4504),
+    src(_PROTO, 5511),
     "'Somebody is holding the robot: the pick-up detector ([pickup]) has paused the policy and "
     "the legs hold the pause pose until it is put back down', and while it is true the policy "
     "label reads held. 'Absent from a robotd that predates the detector, which reads as never "
@@ -589,11 +762,11 @@ SAFETY_PICKED_UP = UpstreamRef(
 STATE_FRAMES = UpstreamRef(
     "RobotState.frames",
     "VERIFIED",
-    src(_PROTO, 4344),
+    src(_PROTO, 5322),
     "{camera, tof, head_imu?}: where the camera and the ToF sensor are in the trunk frame at "
     "this tick's measured head joints, 'from the same head FK robot.look uses'. A pose is "
     "{pos} in metres and {quat} scalar-first [w, x, y, z], and camera is the OpenCV camera "
-    "frame, '+x right, +y down, +z along the optical axis' (lib.rs:4363-4374). On the stream "
+    "frame, '+x right, +y down, +z along the optical axis' (lib.rs:5365-5376). On the stream "
     "since API 24, which first shipped in daemon-v0.12.0 on API 27. Roboglot turns camera's "
     "optical axis, quat applied to [0, 0, 1], into extras.head_yaw_deg and head_pitch_deg, "
     "where the camera points from the trunk, positive left and up: the convention Roboglot's "
@@ -618,45 +791,45 @@ HEAD_YAW_SIGN = UpstreamRef(
 IDLE_HEAD = UpstreamRef(
     "robotd's idle look-around",
     "VERIFIED",
-    src("robotd-params/src/lib.rs", 1097),
-    "New in daemon-v0.16.1, the first release with it, on API 41; daemon-v0.16.0, on API 39, "
-    "has none, and the commit that brought it to upstream's main was still on API 39. robotd "
-    "counts the duck still once the look-around is on in the robot's mode, which by default it "
-    "is when walking and is not on the roller (robotd-params/src/lib.rs:1031-1033 and "
-    ":1138-1140), the policy has the robot, nothing asks it to move, nobody has commanded the "
-    "head for IDLE_AFTER (2 s), and it is not falling, held, singing or running a skill "
-    "(robotd/src/main.rs:3409-3422), and once it has counted it still for IDLE_AFTER more "
+    src("robotd-params/src/lib.rs", 1133),
+    "New in daemon-v0.16.1, the first release with it, on API 41; daemon-v0.16.0, on API 39, has "
+    "none, and the commit that brought it to upstream's main was still on API 39. robotd counts "
+    "the duck still once the look-around is on in the robot's mode, which by default it is when "
+    "walking and is not on the roller (robotd-params/src/lib.rs:1067-1069 and :1174-1176), the "
+    "policy has the robot, nothing asks it to move, nobody has commanded the head for IDLE_AFTER "
+    "(2 s), and it is not falling, held, singing or running a skill "
+    "(robotd/src/main.rs:3881-3894), and once it has counted it still for IDLE_AFTER more "
     "(robotd/src/idle_head.rs:118-125), so no sooner than twice IDLE_AFTER after the last head "
     "command, it takes the head over. 'It looks around the straight head, not wherever the head "
     "was last left': it eases the commanded head back to the middle as it fades in and hands it "
     "back as it fades out, both over FADE (1.5 s), 'so nothing jumps' (idle_head.rs:21-25, "
-    "robotd/src/main.rs:3444-3445). Around the middle it glances up to 0.6 rad of yaw and 0.2 "
-    "rad of pitch, with small shifts and a slow drift on top, leans the neck up to 0.15 rad, now "
-    "and then tilts the head 0.3 rad, and once it has been idle 45 s now and then yawns, the head "
-    "tipping back (robotd-params/src/lib.rs:1097-1125). IDLE_AFTER and FADE are [idle] after_s "
-    "and fade_s from daemon-v0.17.3, read here at their defaults, and the head is taken over "
-    "rather than added to from daemon-v0.17.9. A robot.look or robot.head from anyone resets the "
-    "wait, 'so a client steering the head is never fought' (robotd/src/intents.rs:253-254), and "
-    "only for as long as it keeps steering. So Roboglot holds a gaze: after a robot.look it sends "
-    "LookResult.head again as robot.head every GAZE_HOLD_S, half of IDLE_AFTER, until a stop, "
-    "the next look, another client steering the head, a link that fails or the end of the "
-    "connection. And go_to and search_scan wait FADE after centring the head, since a glance "
-    "that was under way when the look arrived takes that long to fade out, and on mediad's "
-    "/frame they steer only on a frame taken after the wait (MEDIA_FRAME_ON_REQUEST). No call "
-    "reports [idle]'s after_s, fade_s or enabled, so Roboglot takes the defaults read here for "
-    "every robotd from IDLE_HEAD_SINCE_API up, in whichever mode. A robot retuned to glance "
-    "sooner or to fade for longer is not one Roboglot can see: its gaze hold can then let go, "
-    "taking a glance for another client's head, and go_to and search_scan can steer on a frame "
-    "a glance is still fading out of. On one with the look-around off, or one that glances no "
-    "sooner and fades no longer, Roboglot only waits longer than it needs, so a robot Roboglot "
-    "drives should keep after_s at IDLE_AFTER or more and fade_s at FADE or less, or set enabled "
-    "false.",
+    "robotd/src/main.rs:3916-3917). Around the middle it glances up to 0.6 rad of yaw and 0.2 rad "
+    "of pitch, with small shifts and a slow drift on top, leans the neck up to 0.15 rad, now and "
+    "then tilts the head 0.3 rad, and once it has been idle 45 s now and then yawns, the head "
+    "tipping back (robotd-params/src/lib.rs:1133-1161). IDLE_AFTER and FADE are [idle] after_s and "
+    "fade_s from daemon-v0.17.3, read here at their defaults, and the head is taken over rather "
+    "than added to from daemon-v0.17.9. A robot.look or robot.head from anyone resets the wait, "
+    "'so a client steering the head is never fought' (robotd/src/intents.rs:275-276), and only for "
+    "as long as it keeps steering. So Roboglot holds a gaze: after a robot.look it sends "
+    "LookResult.head again as robot.head every GAZE_HOLD_S, half of IDLE_AFTER, or sooner to a "
+    "robotd whose own drivers contest the head (CLIENT_HEAD), until a stop, the next look, one of "
+    "those drivers or another client steering the head, a link that fails or the end of the "
+    "connection. And go_to and search_scan wait FADE after centring the head, since a glance that "
+    "was under way when the look arrived takes that long to fade out, and on mediad's /frame they "
+    "steer only on a frame taken after the wait (MEDIA_FRAME_ON_REQUEST). No call reports [idle]'s "
+    "after_s, fade_s or enabled, so Roboglot takes the defaults read here for every robotd from "
+    "IDLE_HEAD_SINCE_API up, in whichever mode. A robot retuned to glance sooner or to fade for "
+    "longer is not one Roboglot can see: its gaze hold can then let go, taking a glance for "
+    "another client's head, and go_to and search_scan can steer on a frame a glance is still "
+    "fading out of. On one with the look-around off, or one that glances no sooner and fades no "
+    "longer, Roboglot only waits longer than it needs, so a robot Roboglot drives should keep "
+    "after_s at IDLE_AFTER or more and fade_s at FADE or less, or set enabled false.",
 )
 #: The idle look-around in numbers (IDLE_HEAD): robotd counts the duck still only once nobody
-#: has commanded the head for IDLE_AFTER (robotd/src/main.rs:3420), starts the look-around once
+#: has commanded the head for IDLE_AFTER (robotd/src/main.rs:3892), starts the look-around once
 #: it has counted it still for IDLE_AFTER more (robotd/src/idle_head.rs:118-125), and fades it
 #: in or out over FADE (:127). Both are [idle] settings, after_s and fade_s, and these are their
-#: defaults (robotd-params/src/lib.rs:1097-1098). No call reports either, so Roboglot takes these
+#: defaults (robotd-params/src/lib.rs:1133-1134). No call reports either, so Roboglot takes these
 #: for every robot's, a retuned one's included (IDLE_HEAD says what that costs).
 IDLE_AFTER_S = 2.0
 IDLE_FADE_S = 1.5
@@ -667,23 +840,27 @@ IDLE_HEAD_SINCE_API = 41
 VELSTAND = UpstreamRef(
     "velstand.onnx",
     "VERIFIED",
-    src("robotd-params/src/lib.rs", 2336),
+    src("robotd-params/src/lib.rs", 2785),
     "The walk a stock robotd loads at the pin: 'The velstand gait (set v5) walks on a twist and "
     "stands still at zero command, so no standing network is loaded by default', and "
-    "alpha_walking.onnx and alpha_stand.onnx 'stay in the set for a board that loads them back "
-    "by hand' (robotd-params/src/lib.rs:2331-2334). Its subscribe answer names it in `walk`. "
-    "limp_fall's stand-up hands the duck to the standing network, which is why limp_fall was "
-    "'Off by default since the velstand gait became the default walk' from daemon-v0.13.0 to "
+    "alpha_walking.onnx and alpha_stand.onnx 'stay in the set for a board that loads them back by "
+    "hand' (robotd-params/src/lib.rs:2780-2783). Its subscribe answer names it in `walk`. "
+    "limp_fall's stand-up hands the duck to the standing network, which is why limp_fall was 'Off "
+    "by default since the velstand gait became the default walk' from daemon-v0.13.0 to "
     "daemon-v0.16.1 (lib.rs:1971 at daemon-v0.16.1). It is on from daemon-v0.16.2, and with no "
     "standing network loaded 'the hand-back is to velstand at zero command, which stands still' "
-    "(lib.rs:2453-2455; LIMP_FALL). robotd seeds a robot with the policy set v8, as every "
-    "release has since daemon-v0.16.2, where daemon-v0.16.1 seeded v7 (scripts/"
-    "seed-policies.sh:51 at each), and moves a board on an older official set up to it on "
-    "update. v8 changes no policy but velstand.onnx, and its manifest says that 'From v8 it gets "
-    "up from a fall smoothly and reliably instead of violently or getting stuck on its back, and "
-    "yaw commands are tracked (turning in place and while walking now reaches the commanded "
-    "rate)' (the set's manifest.json, at pollen-robotics/microduck-policies on Hugging Face). "
-    "That is upstream's word on its model, and nobody has seen it on a duck under Roboglot.",
+    "(lib.rs:2902-2904; LIMP_FALL). Which velstand that is has gone back one. robotd seeds a robot "
+    "with the policy set v10 from daemon-v0.21.0 (scripts/seed-policies.sh:51), v9 from "
+    "daemon-v0.19.0 and v8 from daemon-v0.16.2 to daemon-v0.18.8, where daemon-v0.16.1 seeded v7, "
+    "and it moves a board on an older official set up on update. v9 is v7 again, since 'v8's "
+    "velstand turned out worse than v7's on the robot' (upstream's commit b390136), and v10 "
+    "changes the roller alone (740bb23). So what v8's manifest said of its own network, that it "
+    "gets up from a fall reliably and tracks the yaw it is asked for, is said of none a robot is "
+    "seeded with now: the velstand entry of v10's manifest.json is v7's word for word and names "
+    "neither (pollen-robotics/microduck-policies on Hugging Face). What upstream says of a "
+    "stand-up now is robotd's own: 'from the back the policy sometimes gets half-way and holds a "
+    "pose it never gets out of' (docs/design/robotd-design.md:653-654; STAND_UP_WATCH). Nobody has "
+    "seen either network under Roboglot.",
 )
 
 # ── what robot.state.policy can say ─────────────────────────────────────────────────────
@@ -705,18 +882,20 @@ POLICY_LABELS_DRIVEN = UpstreamRef(
     "cannot be found (control.rs:605-609). Whether the duck is seated is the controller's seat "
     "latch: 'sit' while it holds the seat, 'rise' on the way up, and walk or stand once it is "
     "up (control.rs:627-648). The label names a role and not a file: 'Two releases with "
-    "different gaits both report walk' (robotd-design.md:767-768). An emotion reports no label "
+    "different gaits both report walk' (robotd-design.md:825-826). An emotion reports no label "
     "of its own: the policy goes on driving under it (robotd/src/emotion.rs:12-17).",
 )
 POLICY_LABELS_NOT_DRIVEN = UpstreamRef(
     "held, homing, rest, limp_fall, limp_pose",
     "VERIFIED",
-    src("robotd/src/main.rs", 3807),
+    src("robotd/src/main.rs", 4290),
     "The labels of a tick no network drove, from the match that picks policy_label every tick: "
     "limp_fall and limp_pose for the two halves of the limp-fall sequence, rest for the end of "
     "a shutdown, held while the pick-up detector pauses the policy (SAFETY_PICKED_UP), when "
     "inference fails, or when nothing is driving, and homing while the joints ramp to the home "
-    "pose.",
+    "pose. From daemon-v0.21.0 limp_pose is also the pose between two tries at a stand-up, and a "
+    "duck robotd parked after the last of them is one nothing is driving, so it reads held "
+    "(robotd/src/main.rs:4207-4208 and :4370; STAND_UP_WATCH).",
 )
 
 #: The labels of the two networks that drive a duck on its feet: what Roboglot reads as standing.
@@ -739,13 +918,13 @@ NOT_STANDING_LABELS = {
 UNWIND_SUFFIX = ":unwind"
 #: The labels of a tick robotd does not count the duck still on, whatever else holds, so that
 #: its idle look-around cannot be waiting out IDLE_AFTER through one (IDLE_HEAD). limp_fall and
-#: limp_pose are the two halves of the limp-fall sequence (robotd/src/main.rs:3825 and :3836),
-#: which robotd's still excludes (main.rs:3416), and ground_pick, rise and skill are a scripted
+#: limp_pose are the two halves of the limp-fall sequence (robotd/src/main.rs:4308 and :4319),
+#: which robotd's still excludes (main.rs:3888), and ground_pick, rise and skill are a scripted
 #: move under way, which the controller counts as busy (robotd/src/control.rs:382-386) and still
-#: excludes too (main.rs:3422), as it does a configured skill reporting its own name, and that
+#: excludes too (main.rs:3894), as it does a configured skill reporting its own name, and that
 #: name with UNWIND_SUFFIX. held is not one of them: robotd also labels held a tick on which its
-#: policy failed while it went on driving (main.rs:3873). A frame whose safety.picked_up or
-#: safety.limp is true comes from a tick robotd did not count still on either (main.rs:4124-4127).
+#: policy failed while it went on driving (main.rs:4356). A frame whose safety.picked_up or
+#: safety.limp is true comes from a tick robotd did not count still on either (main.rs:4626-4629).
 NOT_STILL_LABELS = ("limp_fall", "limp_pose", "ground_pick", "rise", "skill")
 
 # ── where a frame comes from ────────────────────────────────────────────────────────────
@@ -760,20 +939,24 @@ NOT_STILL_LABELS = ("limp_fall", "limp_pose", "ground_pick", "rise", "skill")
 MEDIAD_FRAME_HTTP = UpstreamRef(
     "GET :8080/frame",
     "VERIFIED",
-    src("mediad/src/web.rs", 97),
+    src("mediad/src/web.rs", 98),
     "mediad's console port answers GET /frame with one upright PNG per request, encoded from the "
-    "whole picture on the robot, 'No downscale' (mediad/src/snapshot.rs:94), uncached "
-    "(Cache-Control no-store) and at most four at a time. When it cannot hand one out, four "
-    "being encoded already, no frame from its capture, or none within the 3 s it waits for one "
-    "(snapshot.rs:9), it answers 503 'Camera snapshot unavailable; retry when capture is "
-    "running.' (mediad/src/web.rs:102-136). The port is 8080 on every address by default "
-    "(mediad/src/main.rs:32 and :79), with no authentication. New since bc41fb5, where the port "
-    "served the console page alone: it first shipped in daemon-v0.13.0. From daemon-v0.17.3 "
-    "mediad counts every PNG it serves as a photo taken, which it adds to the robot's vet book "
-    "once a minute (mediad/src/web.rs:119-122, mediad/src/vetbook.rs:1-5 and :20-23), so each "
-    "frame Roboglot pulls is one more photo in a book its owner can publish. When --camera-url's "
-    "path is MEDIAD_FRAME_PATH, Roboglot pulls it at a rate of its own, lower than any other "
-    "camera's, waits through a 503 at connect, takes the lens from the first frame's shape "
+    "whole picture on the robot, 'No downscale' (mediad/src/snapshot.rs:95), uncached "
+    "(Cache-Control no-store) and at most four at a time. When it cannot hand one out, four being "
+    "encoded already, no frame from its capture, or none within the 3 s it waits for one "
+    "(snapshot.rs:9), it answers 503 'Camera snapshot unavailable; retry when capture is running.' "
+    "(mediad/src/web.rs:103-137). The port is 8080, with no authentication, and from "
+    "daemon-v0.19.0 it and the WebRTC signalling beside it listen on the robot's own loopback "
+    "alone, 127.0.0.1 (mediad/src/main.rs:28 and :75, mediad/src/web.rs:3-4), where they listened "
+    "on every address before. The unit that starts mediad asks for no other "
+    "(mediad/systemd/mediad.service:45), so either is reached through an ssh forward, as "
+    "Roboglot's pages have always said to. The route is new since bc41fb5, where the port served "
+    "the console page alone: it first shipped in daemon-v0.13.0. From daemon-v0.17.3 mediad counts "
+    "every PNG it serves as a photo taken, which it adds to the robot's vet book once a minute "
+    "(mediad/src/web.rs:120-123, mediad/src/vetbook.rs:1-5 and :20-23), so each frame Roboglot "
+    "pulls is one more photo in a book its owner can publish. When --camera-url's path is "
+    "MEDIAD_FRAME_PATH, Roboglot pulls it at a rate of its own, lower than any other camera's, "
+    "waits through a 503 at connect, takes the lens from the first frame's shape "
     "(ALPHA_UPRIGHT_FOV, BETA_UPRIGHT_FOV), and records whether the route has answered as "
     "extras.robotd.mediad_frame.",
 )
@@ -783,14 +966,14 @@ MEDIAD_FRAME_PATH = "/frame"
 MEDIA_FRAME_ON_REQUEST = UpstreamRef(
     "a frame asked for is taken after it is asked for",
     "VERIFIED",
-    src("mediad/src/pipeline.rs", 275),
+    src("mediad/src/pipeline.rs", 276),
     "mediad's capture branch copies a frame out only for a reader that has asked for one, and 'A "
     "reader waits for the next frame rather than taking the last one. The demand has to be "
-    "answered by a capture that happens *after* it' (mediad/src/pipeline.rs:265-284), stamped "
-    "captured_at at 'the moment the buffer existed' (pipeline.rs:1158-1160). GET /frame asks "
+    "answered by a capture that happens *after* it' (mediad/src/pipeline.rs:266-285), stamped "
+    "captured_at at 'the moment the buffer existed' (pipeline.rs:1159-1161). GET /frame asks "
     "for its picture that way, through media.frame on SOCKET_MEDIA, once the request has reached "
-    "it (mediad/src/web.rs:102-113, mediad/src/snapshot.rs:8-49, mediad/src/frame.rs:9 and "
-    ":195), so the PNG it answers with was taken after Roboglot sent the request. The PNG carries "
+    "it (mediad/src/web.rs:103-114, mediad/src/snapshot.rs:8-50, mediad/src/frame.rs:9 and "
+    ":318), so the PNG it answers with was taken after Roboglot sent the request. The PNG carries "
     "no captured_at, so Roboglot stamps each /frame with the moment its request went out, which "
     "the picture is no older than: how old a frame is, and whether it was taken after a move "
     "go_to or search_scan made had settled, are both counted from then, which errs toward older "
@@ -799,7 +982,7 @@ MEDIA_FRAME_ON_REQUEST = UpstreamRef(
 MEDIA_FRAME = UpstreamRef(
     "media.frame",
     "VERIFIED",
-    src(_PROTO, 675),
+    src(_PROTO, 849),
     "On SOCKET_MEDIA: 'One raw camera frame. mediad answers the JSON-RPC header, followed "
     "immediately by the bytes named in that header', the header being {width, height, format, "
     "bytes, captured_at_unix_us, rotate} with format UYVY. 'Deliberately not a Call', so it "
@@ -818,7 +1001,7 @@ MEDIA_VIDEO = UpstreamRef(
     "is 'Degrees clockwise the camera is mounted from upright', and intrinsics, absent rather "
     "than null 'when the geometry is unknown', are 'For the frame as it is sent': 'A consumer "
     "that rotates the image has to rotate these too — cx and cy swap, and so do fx and fy' "
-    "(mediad/src/camera.rs:90-93). The swap is of the axes they lie along: a quarter turn "
+    "(mediad/src/camera.rs:92-96). The swap is of the axes they lie along: a quarter turn "
     "clockwise sends the principal point, as it sends every pixel, from (cx, cy) to "
     "(height-1-cy, cx), not to (cy, cx). "
     "Roboglot's WebRTC camera asks once, which is the one line it "
@@ -830,32 +1013,31 @@ CAMERA_MOUNT = UpstreamRef(
     "an alpha's camera is mounted a quarter turn off upright, a beta's upright",
     "VERIFIED",
     src("robotd-params/src/board.rs", 100),
-    "camera_mount_degrees is 90 on the Zero 3W, the alpha board, whose 'IMX219 sits a quarter "
-    "turn off', and 0 on the beta, whose 'GC2093 sits the right way up', and on the beta's main "
-    "board with its V1.0 face board, a board new since daemon-v0.16.1, and mediad tells every "
-    "consumer that angle as media.video's rotate (robotd-params/src/board.rs:95-105). Nothing on "
-    "the robot turns the pixels, 'Nothing converts and nothing rotates' "
-    "(mediad/src/pipeline.rs:28), since a videoflip cost the encoder its zero-copy path, so the "
-    "WebRTC track off an alpha is sideways and the consumer turns it. Upstream's uyvy crate, "
-    "which mediad turns its PNGs and its duck detector's input with, turns a frame clockwise by "
-    "rotate: 'A quarter turn clockwise sends source (x, y) to upright (h-1-y, x)' "
-    "(uyvy/src/lib.rs:56-80). Roboglot's WebRTC camera turns each frame the same way. A mediad "
-    "started with --flip-in-pipeline turns the pixels in its pipeline as well and still reports "
-    "the mount as rotate and the size the camera takes as media.video's width and height "
-    "(mediad/src/main.rs:571-608 and :628-629), so a frame that comes in tall where those "
-    "describe a wide one is one the pipeline turned, and Roboglot hands it out as it came rather "
-    "than turn it onto its side again.",
+    "camera_mount_degrees is 90 on the Zero 3W, the alpha board, whose 'IMX219 sits a quarter turn "
+    "off', and 0 on the beta, whose 'GC2093 sits the right way up', and on the beta's main board "
+    "with its V1.0 face board, a board new since daemon-v0.16.1, and mediad tells every consumer "
+    "that angle as media.video's rotate (robotd-params/src/board.rs:95-105). Nothing on the robot "
+    "turns the pixels, 'Nothing converts and nothing rotates' (mediad/src/pipeline.rs:28-34), "
+    "since a videoflip cost the encoder its zero-copy path, so the WebRTC track off an alpha is "
+    "sideways and the consumer turns it. Upstream's uyvy crate, which mediad turns its PNGs and "
+    "its duck detector's input with, turns a frame clockwise by rotate: 'A quarter turn clockwise "
+    "sends source (x, y) to upright (h-1-y, x)' (uyvy/src/lib.rs:58-82). Roboglot's WebRTC camera "
+    "turns each frame the same way. A mediad started with --flip-in-pipeline turns the pixels in "
+    "its pipeline as well and still reports the mount as rotate and the size the camera takes as "
+    "media.video's width and height (mediad/src/main.rs:573-623 and :643-644), so a frame that "
+    "comes in tall where those describe a wide one is one the pipeline turned, and Roboglot hands "
+    "it out as it came rather than turn it onto its side again.",
 )
 ALPHA_INTRINSICS = UpstreamRef(
     "the alpha family's camera calibration",
     "VERIFIED",
-    src("robotd-params/src/lib.rs", 859),
+    src("robotd-params/src/lib.rs", 895),
     "CameraIntrinsics::alpha(), 'the head camera module and M12 lens every alpha unit carries — "
     "one part across the family, so one solve is every unit's calibration', solved on a 1280 by "
-    "720 frame 'as mediad sends it (unrotated)' (robotd-params/src/lib.rs:848-875), its numbers "
+    "720 frame 'as mediad sends it (unrotated)' (robotd-params/src/lib.rs:884-911), its numbers "
     "ALPHA_SOLVE. mediad sends it as media.video's intrinsics, scaled to the stream and "
     "with source family, unless the robot carries a solve of its own "
-    "(mediad/src/camera.rs:221-234). Turned upright, an alpha frame is as wide as the rows it "
+    "(mediad/src/camera.rs:224-237). Turned upright, an alpha frame is as wide as the rows it "
     "was sent with, across fy, so its lens is 2*atan(360/fy) on the solve's own frame: 37.4 "
     "degrees. Its principal point is not the frame's centre: turned upright it sits at "
     "720-1-cy, about 115 pixels left of the centre, and Roboglot's detectors take a bearing from "
@@ -883,7 +1065,7 @@ IMX219_FOV = UpstreamRef(
     "as the ISP scales the frame to whatever [media] quality asks for' (mediad/src/camera.rs:"
     "16-18). The beta's GC2093 had none at daemon-v0.16.1, since 'nobody has measured this lens "
     "yet', and from daemon-v0.18.0 it has a solve of its own, CameraIntrinsics::beta, '~85° "
-    "across the 16:9 frame', its numbers BETA_SOLVE (robotd-params/src/lib.rs:830-846), and an "
+    "across the 16:9 frame', its numbers BETA_SOLVE (robotd-params/src/lib.rs:866-882), and an "
     "hfov_deg of 85.2 (sensor.rs:131-132 and :152-153), which mediad sends as media.video's "
     "intrinsics. IMX219_FOV_DEG is the IMX219's number, and GC2093_FOV_DEG the GC2093's.",
 )
@@ -894,7 +1076,7 @@ IMX219_FOV_DEG = 62.0
 GC2093_FOV_DEG = 85.2
 #: CameraIntrinsics::beta() (IMX219_FOV): the frame it was solved on, its focal lengths and its
 #: principal point, in pixels of that frame as mediad sends it, which on a beta is upright
-#: (robotd-params/src/lib.rs:830-846).
+#: (robotd-params/src/lib.rs:866-882).
 BETA_SOLVE = {
     "width": 1280,
     "height": 720,
@@ -904,7 +1086,7 @@ BETA_SOLVE = {
     "cy": 363.60566030048255,
 }
 #: The same solve's distortion, k1, k2, p1, p2 and k3 in OpenCV's order
-#: (robotd-params/src/lib.rs:838-844), which Roboglot's detectors do not correct for
+#: (robotd-params/src/lib.rs:874-880), which Roboglot's detectors do not correct for
 #: (BETA_UPRIGHT_FOV).
 BETA_DISTORTION = (
     -0.368607360841971,
@@ -916,13 +1098,13 @@ BETA_DISTORTION = (
 FEATURE_STREAM = UpstreamRef(
     "media.detections",
     "VERIFIED",
-    src("mediad/src/main.rs", 690),
+    src("mediad/src/main.rs", 705),
     "mediad's duck detector, pushed as a notification {width, height, took_ms, "
     "boxes[{x0,y0,x1,y1,score}]} (mediad/src/detect.rs:332) on each WebRTC peer's control "
     "datachannel and nowhere else: 'Detections go to the peer as notifications, on the same "
     "channel the console already reads robot.state from'. It finds ducks, not balls. Off by "
     "default, and two looks a second when on: '2 Hz is a thermal number, not a taste' "
-    "(robotd-params/src/lib.rs:912-938, [duck_detector]). Roboglot's WebRTC camera keeps the "
+    "(robotd-params/src/lib.rs:948-974, [duck_detector]). Roboglot's WebRTC camera keeps the "
     "newest one and steers on none of them.",
 )
 
@@ -950,25 +1132,26 @@ STAND_UP_RPC = UpstreamRef(
     "stand_up asks robotd's policy to drive (robot.enable), which upstream does not promise "
     "gets a fallen duck up",
     "UNVERIFIED",
-    src("robotd-params/src/lib.rs", 2453),
-    "No such RPC. robot.enable {on: true} is policy execution, which 'can bring a limp robot up "
-    "as a side effect of being asked to drive', and robot.init, the call upstream names for "
-    "bringing up a duck that is on its feet, moves every joint and is never sent. On a robot "
-    "whose policy is enabled already, as it is when the duck fell while the policy drove it, "
-    "robot.enable {on: true} only sets the flag again (robotd/src/main.rs:5760-5769, "
-    "robotd/src/intents.rs:494-496), so what stand_up learns comes from reading the duck as it "
-    "waits, every quarter second for up to ten seconds. robotd's own stand-up after a fall is "
-    "the end of limp_fall, on by default at the pin as it has been since daemon-v0.16.2 "
-    "(robotd-params/src/lib.rs:2539): robotd hands a duck it caught falling back to velstand "
-    "once it has posed it (LIMP_FALL), which upstream says gets up from a fall from v8 on "
-    "(VELSTAND). On daemon-v0.16.1 it is off, and 'With it off, a fall changes nothing: the "
-    "policy keeps driving and the humans stay in charge' (lib.rs:2460-2461). Whether velstand "
-    "gets a duck off the floor has not been seen under Roboglot on either release. A duck robotd "
-    "still has in that sequence when stand_up's wait is over is told so, and to run stand_up "
-    "again in a moment. The sequence is over within about 2.1 s by default, so that is a fall "
-    "robotd caught late in the wait, and a duck it had when stand_up was asked is judged like "
-    "any other: upright as soon as it reads standing, and told it may need a hand only if it is "
-    "still down when the wait is over.",
+    src("robotd-params/src/lib.rs", 2902),
+    "No such RPC. robot.enable {on: true} is policy execution, which 'can bring a limp robot up as "
+    "a side effect of being asked to drive', and robot.init, the call upstream names for bringing "
+    "up a duck that is on its feet, moves every joint and is never sent. On a robot whose policy "
+    "is enabled already, as it is when the duck fell while the policy drove it, robot.enable {on: "
+    "true} only sets the flag again (robotd/src/main.rs:6434-6443, robotd/src/intents.rs:548-550), "
+    "so what stand_up learns comes from reading the duck as it waits, every quarter second. "
+    "robotd's own stand-up after a fall is the end of limp_fall, on by default at the pin as it "
+    "has been since daemon-v0.16.2 (robotd-params/src/lib.rs:3001): robotd hands a duck it caught "
+    "falling back to velstand once it has posed it (LIMP_FALL). On daemon-v0.16.1 it is off, and "
+    "'With it off, a fall changes nothing: the policy keeps driving and the humans stay in charge' "
+    "(lib.rs:2909-2910). Whether velstand gets a duck off the floor has not been seen under "
+    "Roboglot on any release, and nor has anything below. To a robotd before daemon-v0.21.0 "
+    "stand_up waits up to ten seconds, calls the duck upright as soon as it reads standing, tells "
+    "one robotd still has in its sequence so and to run stand_up again in a moment, and says one "
+    "still down may need a hand. From daemon-v0.21.0 robotd keeps at a stand-up and then parks the "
+    "duck (STAND_UP_WATCH), so stand_up waits for as long as all of its tries can take by its "
+    "defaults, 16.5 s after the request, calls the duck upright once every frame of a fifth of a "
+    "second has shown it up by robotd's own measure, and ends sooner, saying that a hand is needed, "
+    "once every reading of a whole second has been held, which is a duck robotd has parked.",
 )
 ALPHA_UPRIGHT_FOV = UpstreamRef(
     "a tall /frame is assumed to be an alpha's IMX219, 62 degrees from top to bottom",
@@ -986,7 +1169,7 @@ ALPHA_UPRIGHT_FOV = UpstreamRef(
     "one, which is taken for an alpha's and is wrong there. And upstream's scripts/duck-sim "
     "renders its twin's camera "
     "rolled like an alpha's, at MuJoCo's 45 "
-    "degrees across the frame as sent (mediad/src/main.rs:246-249, mediad/src/camera.rs:236-256), "
+    "degrees across the frame as sent (mediad/src/main.rs:242-245, mediad/src/camera.rs:239-259), "
     "so a tall /frame from a twin is 45 degrees wide and this is wrong there. The first frame of "
     "a working /frame camera, when taller than wide, sets the manifest's camera_fov_deg from it "
     "and names this assumption beside it, so detections through it say they are uncalibrated "
@@ -1001,14 +1184,14 @@ BETA_UPRIGHT_FOV = UpstreamRef(
     "Roboglot's own reading of mediad's GET /frame (MEDIAD_FRAME_HTTP), whose PNG carries no lens, "
     "beside ALPHA_UPRIGHT_FOV. On a stock robot only a beta's camera gives a picture wider than "
     "tall. Its GC2093 sits upright (CAMERA_MOUNT), so every frame media.frame hands the route "
-    "carries a rotate of 0 (mediad/src/main.rs:250-252 and :478, mediad/src/frame.rs:215-222), "
-    "and the PNG is that frame unturned and scaled by nothing (mediad/src/snapshot.rs:83-99, "
-    "uyvy/src/lib.rs:180-185). The frame is the size [media] quality names, 1280 by 720 by "
-    "default and 16:9 at every size (robotd-params/src/lib.rs:476-478 and :522-530), scaled by "
+    "carries a rotate of 0 (mediad/src/main.rs:246-248 and :474, mediad/src/frame.rs:338-345), "
+    "and the PNG is that frame unturned and scaled by nothing (mediad/src/snapshot.rs:84-100, "
+    "uyvy/src/lib.rs:182-187). The frame is the size [media] quality names, 1280 by 720 by "
+    "default and 16:9 at every size (robotd-params/src/lib.rs:512-514 and :558-566), scaled by "
     "the ISP from the sensor's only mode, 1920 by 1080 (mediad/src/sensor.rs:126, "
-    "mediad/src/pipeline.rs:1662-1665). The beta's solve was made on the 1280 by 720 frame as "
+    "mediad/src/pipeline.rs:1663-1666). The beta's solve was made on the 1280 by 720 frame as "
     "mediad sends it, which upstream calls a scaled readout of the sensor's only mode, 'so the "
-    "same field at any size `mediad` streams' (robotd-params/src/lib.rs:826-827), its numbers "
+    "same field at any size `mediad` streams' (robotd-params/src/lib.rs:862-863), its numbers "
     "BETA_SOLVE, and mediad's hfov_deg of 85.2 is 2*atan(640/fx) on it (sensor.rs:151-152): the "
     "field the solve's focal length gives across the frame's width, the same at any size. So a "
     "first frame that is 16:9 and wider than tall is taken for a beta's and measured through "
@@ -1025,9 +1208,9 @@ BETA_UPRIGHT_FOV = UpstreamRef(
     "too, and so does a 16:9 camera of your own served at /frame, which Roboglot reads as "
     "mediad's, and upstream's scripts/duck-sim twin with --rotate 0 or a declared beta board, "
     "whose frame is then not turned and is MuJoCo's 45 degrees from top to bottom, 72.7 across "
-    "(mediad/src/main.rs:246-252, mediad/src/camera.rs:236-256), and this is wrong for each of "
+    "(mediad/src/main.rs:242-248, mediad/src/camera.rs:239-259), and this is wrong for each of "
     "them. mediad's own test pattern, which a beta board with no camera serves at 256 by 144 "
-    "(robotd-params/src/lib.rs:740-742), is 16:9 too and is taken for a beta's. The first frame "
+    "(robotd-params/src/lib.rs:776-778), is 16:9 too and is taken for a beta's. The first frame "
     "of a working /frame camera, when 16:9 and wider than tall, sets the manifest's "
     "camera_fov_deg to GC2093_FOV_DEG and names this assumption beside it, so detections through "
     "it say they are uncalibrated and the log says to pass --fov-deg, which overrides it on "

@@ -1059,6 +1059,44 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   made while another waited on a slow detector, a board's for one, handed the first its own
   picture under the first's summary and detections, or left the first words with no picture.
   Each call returns what its own `observe` captured.
+- **A Microduck that drives itself is sent nothing that moves it, and the refusal says what has
+  it.** From `daemon-v0.19.0` robotd can walk the duck to a laser dot, and from `daemon-v0.21.0`
+  play soccer with it or let it go about as it likes, its autonomous mode, and its policy label goes
+  on saying `walk` while it does. Roboglot read none of it, so such a duck took every verb: a walk
+  whose twists took turns on the legs with robotd's own and ended some frames later blaming another
+  client, a kick from wherever the ball had the duck, a `stand_up` in the middle of the duck's own
+  way of getting up. While one of the three has the duck, every verb that moves it is refused now,
+  in words that name which it is and the command on the robot that ends it. A walk one of them takes
+  over ends at its next twist and says the same, a `go_to` that was waiting for a frame included,
+  and `robot.move` and `robot.look` are refused to a caller that checked nothing. A `stop` is never
+  refused and goes out whatever has the duck. It ends none of the three, and the refusals say that
+  too. `extras.own_driver` says which has the duck, and `roboglot doctor` prints it under health.
+  Laser tracking with no dot in sight and soccer played by hand refuse nothing, a robotd from before
+  them is driven as it was, and a Huebot whose shim sends the same fields is read the same way. This
+  was read in robotd's source at `daemon-v0.23.1`, and nothing of it has run on a duck.
+- **A `gaze` is kept from a laser dot or a ball for as long as it is held.** robotd gives the head to
+  either once a client's last word on it is a second old, and a held gaze went out once a second, so
+  the head went over to the dot whenever the link was a moment late. It goes out twice a second to a
+  robotd from API 52 up, the version that brought laser tracking, and once a second to an older one,
+  as it did. It is let go of, and sends the head nothing more, once one of the duck's own drivers has
+  it, which `extras.gaze_released` names, where the hold pulled the head back against it. This too is
+  read in the source, and has not run on a duck.
+- **`stand_up` waits for as long as a newer robotd keeps at it, and says when the duck is parked.**
+  From `daemon-v0.21.0` robotd tries a stand-up that stalls again, three times over, and then parks
+  the duck until somebody stands it on its feet. `stand_up` gave up after ten seconds, in the middle
+  of that: a duck the last try was getting up was said to need a hand, and a parked one was said to
+  be down or to have a posture nobody could tell, and never that only a hand would do. On such a
+  robotd it waits for as long as all of the tries can take by robotd's defaults, 16.5 s, ends as soon
+  as the duck is up by robotd's own measure, and ends on a parked duck a second after it was parked,
+  saying that somebody has to stand it on its feet and let go, and that asking again changes nothing.
+  A duck lying on its front, which robotd does not call fallen, was said to be `already upright`, and
+  the request goes out for it now. A robotd from before that release and a Huebot are waited for and
+  judged as they were. How long robotd's tries take on a real duck has not been seen.
+- **The Microduck's protocol is read at `daemon-v0.23.1`, API 68.** It was read at `daemon-v0.18.8`,
+  API 50. A robotd on any version from API 23 up is driven as before, and every version other than
+  the one read is warned about, in the log, in `roboglot doctor` and in `extras.robotd`, so a robot
+  still on API 50 is now, and one on API 68 no longer is. Huebot's pages, which still asked its shim
+  to answer `hello` with 41, ask for the version Roboglot read.
 - **A Microduck's WebRTC camera converts only the frame it hands out.** Every frame off a
   `webrtc://` track was converted to a picture as it arrived, on the event loop that the heartbeat,
   the twists and the stop share, though only the newest is ever handed out, and a backlog on the

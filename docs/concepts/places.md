@@ -13,7 +13,7 @@ A body's transport carries a reading, its `spatial` source, for the life of one 
 
 | Body | Reading | Its frame |
 |---|---|---|
-| Microduck over `robotd` (`jsonrpc`), with `mapd` beside it | the duck's own map, `mapd`: its newest pose carried on by robotd's odometry since (UNVERIFIED: `mapd` is in no release yet) | the map's own, known again in a later session by its first stops after its origin, until a wipe or a map with fewer stops |
+| Microduck over `robotd` (`jsonrpc`), with `mapd` beside it | the duck's own map, `mapd`: its newest pose carried on by robotd's odometry since (UNVERIFIED: `mapd` was read on a branch, and not since `daemon-v0.21.0` first released it) | the map's own, known again in a later session by its first stops after its origin, until a wipe or a map with fewer stops |
 | Microduck over `robotd` (`jsonrpc`) | contact odometry, `robot.state.odom`, which every robotd Roboglot serves has sent since before the release Roboglot reads | one connection, and it can [begin again](#how-far-to-trust-odometry) within it |
 | Microduck `mock` | the mock's scripted pose | the mock's own, for as long as it runs |
 | MOSS (`cockpit`, `mock`) | the cockpit's pose, the stack's odometry, dated on the rover's clock | the stack's run, `odom:moss:<run_id>`, over every connection to it, and begun again by nothing else; its own `go_to_place` drives by the planner |
@@ -204,8 +204,8 @@ since. A note saved before places, or where the robot did not know, reads as it 
 
 ## What Roboglot does not do
 
-- **Make a map.** That is the robot's own work: a Microduck's `mapd`, when a robotd release
-  carries it.
+- **Make a map.** That is the robot's own work: a Microduck's `mapd`, on a robot whose release
+  carries it, `daemon-v0.21.0` or later, and whose `[map] enabled` is set.
 - **Share a frame between robots.** Two robots that have just met share no frame of reference
   ([ADR-0020](../adr/0020-heterogeneous-teams.md)), so their places stay their own.
 

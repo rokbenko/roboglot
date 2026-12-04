@@ -74,8 +74,8 @@ Feetech serial bus, and nothing of upstream's copied.
 The protocol is Roboglot's own, NDJSON JSON-RPC 2.0 over TCP, with methods `duck.hello`,
 `duck.command`, `duck.stop`, `duck.state`, `duck.health`, `duck.sound` and `duck.antennas`.
 It is deliberately not the Microduck's `robot.move` and `robot.health`: those are a different
-robot's `duck-ipc-proto` API v50, and reusing the words would make a transcript ambiguous
-about which robot moved.
+robot's `duck-ipc-proto`, and reusing the words would make a transcript ambiguous about which
+robot moved.
 
 Every flag, the token, the ports, `--fake`, and how to get these files onto a Pi at all:
 [`bridge/open_duck/README.md`](../../../bridge/open_duck/README.md). The order to bring a real

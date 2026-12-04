@@ -251,7 +251,7 @@ def test_the_microduck_page_lists_every_microduck_upstream_ref() -> None:
 
 def test_the_microduck_page_lists_every_mapd_ref() -> None:
     """`mapd`, the duck's onboard map, is a third upstream on the same page: a branch Roboglot read
-    and no release carries, every row of it an assumption, so every row is said."""
+    before a release carried it, every row of it an assumption, so every row is said."""
     from roboglot_microduck import mapd_upstream_api as mapd
 
     doc = _as_rendered(
@@ -269,7 +269,8 @@ def test_the_microduck_page_says_which_read_it_is() -> None:
     The guard above holds the page to every name in `upstream_api.py`, and the names barely move
     between releases, so a page still describing an older read passes it: this one carried
     `bc41fb5` and API v23 until the re-read at daemon-v0.16.1. The pin, the release, the day and
-    the links are what a re-pin changes."""
+    the links are what a re-pin changes. The FAQ says the release and the version too, to whoever
+    asks whether Roboglot drives the duck they have."""
     doc = (REPO / "docs" / "adapters" / "microduck" / "README.md").read_text(encoding="utf-8")
     section = doc.split("\n## Upstream API\n", 1)[1].split("\n## ", 1)[0]
     # the read line itself, since the prose below it names the previous read's commit and day
@@ -278,6 +279,11 @@ def test_the_microduck_page_says_which_read_it_is() -> None:
     assert f"(`{up.RELEASE}`" in section and f"**API v{up.API_VERSION.name}**" in section
     linked = set(re.findall(r"github\.com/pollen-robotics/microduck/(?:blob|tree)/(\w+)", doc))
     assert linked == {up.PIN}, f"the page links the robot's repository at {sorted(linked)}"
+    faq = " ".join((REPO / "docs" / "faq.md").read_text(encoding="utf-8").split())
+    version = up.API_VERSION.name
+    said = f"Roboglot read it at {up.RELEASE}, API v{version}, and serves a robot on any version "
+    said += f"from API v{up.API_FLOOR.name} up, with a warning when it is not v{version}"
+    assert said in faq, f"docs/faq.md does not say {said!r}"
 
 
 def test_the_microduck_page_says_which_training_read_it_is() -> None:
@@ -423,12 +429,16 @@ def test_the_microduck_page_states_the_gaze_hold_the_transport_keeps() -> None:
     """The page says how often a held gaze goes out again, against how long robotd waits before
     it glances, and how long `go_to` and `search_scan` wait for a glance to fade. Each is a number
     in the code, and the page is where somebody watching a real head reads whether what it does
-    is Roboglot's or robotd's."""
-    from roboglot_microduck.transports.jsonrpc_unix import GAZE_HOLD_S
+    is Roboglot's or robotd's. From API 52 robotd's own drivers take the head from a client a second
+    after its last word on it, so the page gives the shorter wait Roboglot keeps there too."""
+    from roboglot_microduck.transports.jsonrpc_unix import GAZE_HOLD_S, SHARED_GAZE_HOLD_S
 
     page = (REPO / "docs" / "adapters" / "microduck" / "README.md").read_text(encoding="utf-8")
     page = " ".join(page.split())
+    shared = f"every {SHARED_GAZE_HOLD_S:g} s (`SHARED_GAZE_HOLD_S`) to a robotd from API"
+    assert SHARED_GAZE_HOLD_S == up.CLIENT_HEAD_S / 2
     for said in (
+        f"{shared} v{up.CLIENT_HEAD_SINCE_API} up",
         f"goes out again every {GAZE_HOLD_S:g} s (`GAZE_HOLD_S`, half of robotd's "
         f"{up.IDLE_AFTER_S:g} s wait",
         f"wait {up.IDLE_FADE_S:g} s after centring the head",
@@ -524,19 +534,102 @@ def test_the_microduck_pages_say_what_stops_a_walk_and_when() -> None:
 
 
 def test_the_microduck_page_names_each_field_it_reads_that_the_floor_lacks() -> None:
-    """Roboglot reads two of the fields robotd added after `up.API_FLOOR`: `safety.picked_up`, for
-    whether somebody holds the duck, and `frames`, for where the camera points. The page said it
-    read one, `safety.picked_up`, a sentence written before the gaze hold began reading `frames`,
-    so a reader learned that only pick-up detection rests on a field a robotd at the floor lacks,
-    when `extras.head_yaw_deg` and `head_pitch_deg` do too. The fields are the refs' own names,
-    and the floor's ref names both."""
-    fields = (up.SAFETY_PICKED_UP.name, up.STATE_FRAMES.name.rsplit(".", 1)[1])
+    """Roboglot reads five of the fields robotd added after `up.API_FLOOR`: `safety.picked_up`, for
+    whether somebody holds the duck, `frames`, for where the camera points, and `autonomous`,
+    `soccer` and `laser`, for which of its own drivers has the duck. The page said it read one,
+    `safety.picked_up`, a sentence written before the gaze hold began reading `frames`, so a reader
+    learned that only pick-up detection rests on a field a robotd at the floor lacks, when
+    `extras.head_yaw_deg` and `head_pitch_deg` do too. The fields are the refs' own names, and the
+    floor's ref names each."""
+    drivers = (up.STATE_AUTONOMOUS, up.STATE_SOCCER, up.STATE_LASER)
+    later = (up.STATE_FRAMES, *drivers)
+    fields = (up.SAFETY_PICKED_UP.name, *(ref.name.rsplit(".", 1)[1] for ref in later))
     page = _microduck_page("README.md")
     intro = page.split(" ## Upstream API ", 1)[1].split(" ### ", 1)[0]
     said = f"of which Roboglot reads {_NUMBER_WORDS[len(fields)]}: `{fields[0]}`"
     assert said in intro, f"the Microduck page's Upstream API section does not say {said!r}"
-    assert f"and `{fields[1]}`, where the camera points" in intro
+    assert f"`{fields[1]}`, where the camera points" in intro
+    named = f"and `{fields[2]}`, `{fields[3]}` and `{fields[4]}`, which of the robot's own drivers"
+    assert named in intro, f"the Microduck page's Upstream API section does not say {named!r}"
     assert all(field in up.API_FLOOR.note for field in fields), up.API_FLOOR.note
+
+
+def test_the_microduck_pages_say_what_ends_each_driver_of_the_ducks_own() -> None:
+    """No `stop` ends a duck that follows a dot, plays soccer by itself or is in autonomous mode, so
+    what does is the one thing a person beside it has to be able to look up. It is a command on the
+    robot, and a refusal names it: each is on the checklist that has them off before anything moves
+    and on the safety page, spelled as the refusal spells it, and the Microduck page's row for the
+    driver gives all the command takes."""
+    from roboglot_microduck.body import MICRODUCK
+
+    page = _as_rendered(_microduck_page("README.md"))
+    checklist = _microduck_page("hardware-checklist.md")
+    safety = (REPO / "docs" / "concepts" / "safety.md").read_text(encoding="utf-8")
+    safety = " ".join(safety.split())
+    switches = {"autonomous": "autonomous", "soccer": "soccer", "laser": "laser-track"}
+    assert switches.keys() == MICRODUCK.words.own_drivers.keys()
+    for name, switch in switches.items():
+        off = f"`robotctl {switch} off`"
+        assert off in MICRODUCK.words.own_drivers[name].end, name
+        assert off in checklist, f"the hardware checklist does not say {off}"
+        assert off in safety, f"docs/concepts/safety.md does not say {off}"
+        row = page.split(f"| `robot.state.{name}` |", 1)[1].split(" | `robot.state.", 1)[0]
+        assert f"`robotctl {switch} on|" in row, f"the page's row for {name} gives no command"
+
+
+def test_the_microduck_pages_say_how_long_stand_up_waits() -> None:
+    """`stand_up` waits ten seconds on a robotd that does nothing about a stand-up that stalls, and
+    as long as all of robotd's own tries can take on one that does, which the page and the
+    checklist give somebody timing a duck on a mat. Both are numbers in the code, the second worked
+    out from robotd's defaults (`up.STAND_UP_WATCH`)."""
+    from roboglot_microduck.body import MICRODUCK
+    from roboglot_microduck.verbs import STAND_UP_WAIT_S
+
+    get_up = MICRODUCK.get_up
+    assert get_up is not None
+    release = "daemon-v" + ".".join(str(part) for part in get_up.since)
+    waits = _NUMBER_WORDS[round(STAND_UP_WAIT_S)]
+    page, checklist = _microduck_page("README.md"), _microduck_page("hardware-checklist.md")
+    for said in (
+        f"names `{release}` or later in its `hello`, the wait is as long as all of that can take "
+        f"by its defaults, {get_up.within_s:g} s after the request",
+        f"{waits} seconds after the request, or {get_up.within_s:g} s on a robotd that tries a "
+        "stand-up again by itself",
+        f"robotd gives it {up.STAND_UP_TRY_S:g} s to have it up",
+        f"to the standing pose over {up.LIMP_FALL_POSE_S:g} s, labelled `limp_pose`",
+        f"gravity's z in the trunk frame at {up.UPRIGHT_GRAVITY_Z:.2f} or below",
+    ):
+        assert said in page, f"the Microduck page does not say {said!r}"
+    assert get_up.within_s == 16.5, "the checklist says it in words"
+    said = f"against the {waits} seconds `stand_up` waits for it to read as standing, or the "
+    said += f"sixteen and a half it waits on `{release}` or later"
+    assert said in checklist, f"the hardware checklist does not say {said!r}"
+
+
+def test_the_huebot_pages_name_the_read_the_protocol_is_from() -> None:
+    """Huebot's module imports robotd's protocol from the Microduck's by name, so a re-pin moves
+    both (ADR-0075), and nothing moved Huebot's pages with them. They went on asking the shim to
+    answer `hello` with 41 after the read that made it 50, while Roboglot's own warning to a shim
+    that did as they said asked it for 50. The example, the table, the checklist's number, the
+    release the shapes are from and the commit they are linked at are the module's."""
+    pages = REPO / "docs" / "adapters" / "huebot"
+    page = " ".join((pages / "README.md").read_text(encoding="utf-8").split())
+    checklist = " ".join((pages / "hardware-checklist.md").read_text(encoding="utf-8").split())
+    version, tree = up.API_VERSION.name, f"{up.REPO}/tree/{up.PIN}"
+    for said in (
+        f"in the shapes robotd uses at `{up.RELEASE}`",
+        f'"method": "hello", "params": {{"api_version": {version}}}',
+        f'"result": {{"api_version": {version}, "daemon_version"',
+        f"Answer {version}, the version Roboglot read.",
+        f"The protocol was read on {up.READ_ON}, in the Microduck's own source, pinned at "
+        f"[`{up.PIN[:7]}`]({tree}) (`{up.RELEASE}`), **API v{version}**",
+        f"| API version | `{version}` |",
+    ):
+        assert said in page, f"the Huebot page does not say {said!r}"
+    linked = set(re.findall(r"github\.com/pollen-robotics/microduck/(?:blob|tree)/(\w+)", page))
+    assert linked == {up.PIN}, f"the page links the Microduck's repository at {sorted(linked)}"
+    said = f"A shim on an API version other than {version} "
+    assert said in checklist, f"Huebot's checklist does not say {said!r}"
 
 
 #: What the pages said about a real Microduck before Roboglot read robotd again at daemon-v0.16.1,

@@ -88,7 +88,7 @@ Upstream's `manifest.json` lists every policy with its kind (perpetual, scripted
 and its command encoding.
 
 On the robot, `robotd` checks the shape at load and points at policies by slot in `robotd.toml`
-(`[policy] walk = ...`). At daemon-v0.18.8 the slots are `walk`, `stand`, `sitstand`,
+(`[policy] walk = ...`). At daemon-v0.23.1 the slots are `walk`, `stand`, `sitstand`,
 `ground_pick`, `kick_left`, `kick_right` and `roulade`. Roller mode puts the roller and its
 crouch in `walk` and `ground_pick`.
 
