@@ -354,6 +354,7 @@ files = [
     "scripts/upstream_drift.py",
     "scripts/changelog_lock.py",
     "scripts/check_dist.py",
+    "scripts/public_surface.py",
 ]
 ignore_missing_imports = true
 warn_unused_ignores = false
