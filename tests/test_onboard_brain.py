@@ -21,6 +21,7 @@ import pytest
 
 from roboglot.onboard import brain, config, control
 from roboglot.onboard.brain import COOLDOWN_S, LINGER_S, RunSlot
+from tests.support import HANG_S
 
 #: The most any test here waits on a thread, a run or a condition: an outcome, never a timing.
 WAIT_S = 10.0
@@ -515,25 +516,33 @@ def test_a_client_that_says_hello_slowly_is_cut_off_and_a_goals_reads_wait(
 ) -> None:
     """A client without the token held a slot for as long as it sent a byte every few seconds,
     and eight of them locked the owner out of stop and status. And a goal's reads kept the
-    hello's five seconds, so any LLM turn longer than that ended the goal."""
+    hello's five seconds, so any LLM turn longer than that ended the goal. The client here goes on
+    sending until it is cut off, so a server that counts each read by itself never cuts it."""
     import socket
-    import time
 
     monkeypatch.setattr(control, "HELLO_S", 0.5)
     server = control.ControlServer(lambda op, conn: {"ev": "ok"}, hello={"robot": "r"})
     server.start(tmp_path / "control.json")
     try:
-        slow = socket.create_connection(("127.0.0.1", server.port), timeout=5)
-        started = time.monotonic()
-        slow.sendall(b"{")
-        time.sleep(0.3)
-        with contextlib.suppress(OSError):
-            slow.sendall(b'"')  # still a byte inside every per-read timeout
+        slow = socket.create_connection(("127.0.0.1", server.port), timeout=HANG_S)
+        slow.sendall(b'{"')
+        cut_off = threading.Event()
+
+        def a_byte_at_a_time() -> None:
+            with contextlib.suppress(OSError):
+                while not cut_off.wait(0.1):
+                    slow.sendall(b"x")  # a byte inside every per-read timeout
+
+        sending = threading.Thread(target=a_byte_at_a_time, daemon=True)
+        sending.start()
         try:
-            data = slow.recv(100)
-        except OSError:
+            data = slow.recv(100)  # a timeout here is a client that was never cut off
+        except ConnectionError:
             data = b""
-        assert data == b"" and time.monotonic() - started < 3
+        finally:
+            cut_off.set()
+            sending.join(HANG_S)
+        assert data == b""
         slow.close()
         with control.connect(tmp_path / "control.json") as conn:
             assert conn.sock.gettimeout() is None

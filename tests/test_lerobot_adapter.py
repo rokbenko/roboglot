@@ -150,6 +150,7 @@ from roboglot_lerobot.verbs import (
     unlifted_from_rest,
     worth_saying,
 )
+from tests.support import HANG_S, LOOP_TURNS, executor_for, until_async
 
 ARM_VERBS = {
     "observe",
@@ -241,8 +242,7 @@ def test_registry_from_the_manifest_has_joints_not_legs() -> None:
     assert "positions" in schema["properties"] and "duration_s" in schema["properties"]
 
 
-def _executor(adapter: LeRobotAdapter, manifest: Any, **kwargs: Any) -> Executor:
-    return Executor(registry_from_manifest(manifest, adapter), adapter, manifest=manifest, **kwargs)
+_executor = functools.partial(executor_for, with_manifest=True)
 
 
 async def _sent_there(adapter: Any, goals: dict[str, float]) -> None:
@@ -2112,11 +2112,12 @@ async def test_a_call_still_out_wedges_and_says_which_call_and_its_budget(how: s
     """The other side of the same deadline: a call still out when it fires, or when the verb
     that made it is cancelled, wedges the transport exactly as before, and a timeout names the
     call and its budget, where it used to be a TimeoutError with nothing in it."""
-    release = threading.Event()
+    on_bus, release = threading.Event(), threading.Event()
     transport = LeRobotReal("COM5", robot=FakeArm(), timeout_s=0.1)
 
     def sync_read() -> None:
-        release.wait(5.0)
+        on_bus.set()
+        release.wait(HANG_S)
 
     try:
         if how == "the deadline":
@@ -2125,8 +2126,8 @@ async def test_a_call_still_out_wedges_and_says_which_call_and_its_budget(how: s
             said = str(raised.value)
             assert said.startswith("a LeRobot call (sync_read) has not come back within 0.1 s")
         else:
-            task = asyncio.create_task(transport._call(sync_read, deadline_s=5.0))
-            await asyncio.sleep(0.05)
+            task = asyncio.create_task(transport._call(sync_read, deadline_s=2 * HANG_S))
+            await _until(on_bus.is_set)
             task.cancel()
             with pytest.raises(asyncio.CancelledError):
                 await task
@@ -2841,8 +2842,6 @@ async def test_real_backend_without_the_extra_names_it() -> None:
 async def test_a_caller_already_queued_on_the_lock_is_refused_when_the_call_ahead_wedges() -> None:
     """The wedge is checked inside the lock as well as before it: the lock's release is what
     wakes the next caller, and that is exactly the moment a second thread must not start."""
-    import threading
-
     release = threading.Event()
     arm = FakeArm()
     transport = LeRobotReal("COM5", robot=arm, timeout_s=0.2)
@@ -2852,7 +2851,7 @@ async def test_a_caller_already_queued_on_the_lock_is_refused_when_the_call_ahea
 
     def block() -> None:
         entered.append("blocker")
-        release.wait(5.0)
+        release.wait(HANG_S)
 
     def second() -> None:
         entered.append("second")
@@ -2862,9 +2861,10 @@ async def test_a_caller_already_queued_on_the_lock_is_refused_when_the_call_ahea
             await transport._call(block, deadline_s=0.2)
 
     async def queued() -> None:
-        await asyncio.sleep(0.05)  # parked on the lock while `block` holds it
+        # parked on the lock while `block` holds it, and for longer than `block` is waited for
+        await asyncio.sleep(0)
         with pytest.raises(TransportError, match="one owner"):
-            await transport._call(second, deadline_s=1.0)
+            await transport._call(second, deadline_s=HANG_S)
 
     try:
         await asyncio.gather(first(), queued())
@@ -2876,15 +2876,18 @@ async def test_a_caller_already_queued_on_the_lock_is_refused_when_the_call_ahea
 async def test_a_cancelled_call_keeps_the_bus_until_it_comes_back() -> None:
     """Never two talkers on one bus. What lands behind a cancelled call waits for it, and goes out
     once it is back, as it would have behind that call on the lock."""
-    import threading
-
-    release = threading.Event()
+    on_bus, release = threading.Event(), threading.Event()
     arm = FakeArm()
-    transport = LeRobotReal("COM5", robot=arm, timeout_s=5.0)
+    transport = LeRobotReal("COM5", robot=arm, timeout_s=HANG_S)
     adapter = LeRobotAdapter(transport)
     await adapter.connect()
-    task = asyncio.create_task(transport._call(lambda: release.wait(5.0), deadline_s=5.0))
-    await asyncio.sleep(0.05)
+
+    def answers_late() -> None:
+        on_bus.set()
+        release.wait(HANG_S)
+
+    task = asyncio.create_task(transport._call(answers_late, deadline_s=2 * HANG_S))
+    await _until(on_bus.is_set)
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await task
@@ -2903,16 +2906,20 @@ async def test_a_cancelled_call_keeps_the_bus_until_it_comes_back() -> None:
 
 
 async def test_a_cancelled_call_past_its_deadline_is_a_bus_that_stopped_answering() -> None:
-    import threading
-
-    release = threading.Event()
+    """The call behind it has a minute of its own to wait, so what refuses it is the cancelled
+    call's deadline."""
+    on_bus, release = threading.Event(), threading.Event()
     arm = FakeArm()
-    timeout_s = 0.2
-    transport = LeRobotReal("COM5", robot=arm, timeout_s=timeout_s)
+    transport = LeRobotReal("COM5", robot=arm, timeout_s=HANG_S)
     adapter = LeRobotAdapter(transport)
     await adapter.connect()
-    task = asyncio.create_task(transport._call(lambda: release.wait(5.0)))
-    await asyncio.sleep(0.05)
+
+    def never_answers() -> None:
+        on_bus.set()
+        release.wait(2 * HANG_S)
+
+    task = asyncio.create_task(transport._call(never_answers, deadline_s=2.0))
+    await _until(on_bus.is_set)
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await task
@@ -6963,13 +6970,14 @@ async def test_a_call_that_waited_behind_another_quotes_its_own_words_not_an_ear
     await transport.connect()
     transport.stop_error = earlier
     transport.timeout_s = 0.2
-    free = threading.Event()
+    on_bus, free = threading.Event(), threading.Event()
 
     def sync_read() -> None:
-        free.wait(5.0)
+        on_bus.set()
+        free.wait(HANG_S)
 
-    ahead = asyncio.create_task(transport._call(sync_read, deadline_s=5.0))
-    await asyncio.sleep(0.05)  # it has the bus
+    ahead = asyncio.create_task(transport._call(sync_read, deadline_s=2 * HANG_S))
+    await _until(on_bus.is_set)  # it has the bus
     try:
         if where == "the release":
             ended: Any = await transport.let_go(anywhere=True)
@@ -7329,14 +7337,6 @@ def _lost_write(register: str, motor_id: int, value: int, result: str) -> Connec
         return _torque_failed(bool(value), motors, 1, result)
     return ConnectionError(
         f"Failed to write {value} to '{register}' of motor ID {motor_id} after 1 tries. {result}"
-    )
-
-
-def _lost_read(register: str, motor_id: int, tries: int, result: str) -> ConnectionError:
-    """`SerialMotorsBus.read`'s own sentence for a read that got no good reply (motors_bus.py
-    lines 1134 to 1137)."""
-    return ConnectionError(
-        f"Failed to read '{register}' from motor ID {motor_id} after {tries} tries. {result}"
     )
 
 
@@ -8026,15 +8026,20 @@ async def test_a_port_close_that_ran_out_of_time_waiting_for_the_bus_never_runs(
     transport = LeRobotReal("COM7", robot=arm, timeout_s=2.0)
     await transport.connect()
     transport.port_close_deadline_s = 0.1
+    on_bus, answered = threading.Event(), threading.Event()
 
     def a_packet() -> None:
-        time.sleep(0.4)
+        on_bus.set()
+        answered.wait(HANG_S)
 
-    other = asyncio.ensure_future(transport._call(a_packet))
-    await asyncio.sleep(0.05)  # the packet holds the lock
-    await transport._close_port()
-    assert ("bus.disconnect", False) not in arm.calls, "the close ran after all"
+    other = asyncio.ensure_future(transport._call(a_packet, deadline_s=2 * HANG_S))
+    await _until(on_bus.is_set)  # the packet holds the lock
+    try:
+        await transport._close_port()
+    finally:
+        answered.set()
     await other
+    assert ("bus.disconnect", False) not in arm.calls, "the close ran after all"
     assert arm.is_connected
 
     await transport._close_port()  # with the bus free, it closes
@@ -8346,16 +8351,7 @@ async def _segment(
     return arm, transport, adapter, ex
 
 
-async def _until(ready: Any) -> None:
-    """Turn the event loop until `ready()` says so, or fail in a few seconds of the wall's."""
-
-    async def turning() -> None:
-        while True:
-            if ready():
-                return
-            await asyncio.sleep(0.001)
-
-    await asyncio.wait_for(turning(), 10.0)
+_until = functools.partial(until_async, every_s=0.001)
 
 
 REGISTER_TICKS = math.ceil(REGISTER_PERIOD_S * POLICY_HZ)
@@ -8876,6 +8872,16 @@ async def _close_after(first: asyncio.Task[Any], adapter: LeRobotAdapter) -> Non
     await adapter.close()
 
 
+async def _settled_after(moment: float) -> None:
+    """Done some turns of the loop after `moment` on its clock. The loop runs its timers in the
+    order they fall due, so what a deadline before `moment` ended is done before this however late
+    the machine lets the two of them run, and a figure read off the clock cannot say that."""
+    loop = asyncio.get_running_loop()
+    await asyncio.sleep(max(0.0, moment - loop.time()))
+    for _ in range(10 * LOOP_TURNS):  # an executor and a transport unwind in between
+        await asyncio.sleep(0)
+
+
 async def test_a_press_on_a_read_the_arm_never_answers_is_refused_at_its_deadline() -> None:
     """Waiting is for an arm that answers. One that died under a cancelled move is what it would
     have been had nothing cancelled it, by the same deadline, and the stop says it did not go."""
@@ -8896,11 +8902,12 @@ async def test_a_press_on_a_read_the_arm_never_answers_is_refused_at_its_deadlin
         await _until(lambda: len(arm.actions) >= sent + 2)
         stall["next"] = True
         await _until(on_bus.is_set)
-        out = loop.time()
+        late = asyncio.create_task(_settled_after(loop.time() + timeout_s + timeout_s / 3))
         ex.abort.set()
         with pytest.raises(Aborted):
             await running
-        assert loop.time() - out < timeout_s + timeout_s / 3, "the stop waited past the deadline"
+        assert not late.done(), "the stop waited past the deadline"
+        await late
         assert transport.stop_error is not None and "has not come back" in transport.stop_error
     finally:
         answer.set()
@@ -9348,13 +9355,15 @@ async def test_a_segment_s_read_that_never_comes_back_fails_the_beat_at_its_own_
         await _until(lambda: policy.n >= 2)
         stall["next"] = True
         await _until(on_bus.is_set)
-        out = loop.time()
+        # past the read's deadline, and short of a whole timeout from when the beat lands
+        late = asyncio.create_task(_settled_after(loop.time() + timeout_s + timeout_s / 3))
         stopping = asyncio.create_task(adapter.stop())
         await _until(lambda: transport._wedged is not None)
         await asyncio.sleep(timeout_s / 2)
         with pytest.raises(HeartbeatError, match="has not come back"):
-            await asyncio.wait_for(adapter.heartbeat(), 10.0)
-        assert loop.time() - out < timeout_s + timeout_s / 3, "the beat waited past the deadline"
+            await asyncio.wait_for(adapter.heartbeat(), HANG_S)
+        assert not late.done(), "the beat waited past the deadline"
+        await late
         await stopping
         assert transport.stop_error is not None and "has not come back" in transport.stop_error
     finally:

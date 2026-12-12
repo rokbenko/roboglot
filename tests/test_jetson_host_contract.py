@@ -23,7 +23,6 @@ import io
 import platform
 import socket
 import sys
-import time
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
@@ -48,7 +47,7 @@ from tests.jetson_fixtures import (
     ZRAM_SWAPS,
     tegra_tree,
 )
-from tests.support import load_script
+from tests.support import HANG_S, load_script, until
 
 REPO = Path(__file__).resolve().parents[1]
 HOSTD = REPO / "bridge" / "jetson" / "roboglot_jetson_hostd.py"
@@ -165,13 +164,19 @@ def board(hostd: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) ->
     )
     # The daemon's own table with only the programs swapped: the names it answers under, the
     # arguments and whether it reads one line are all the daemon's, so a change to any of them
-    # reaches doctor here. The timeouts only grow, for a loaded CI machine starting Python.
+    # reaches doctor here. The timeouts only grow, for a loaded machine starting Python twice, the
+    # client's own wait for the whole dump among them.
+    monkeypatch.setattr(host, "BOARD_TIMEOUT_S", 3 * HANG_S)
     scripts = {"nvpmodel": nvpmodel, "tegrastats": tegrastats}
     monkeypatch.setattr(
         hostd,
         "COMMANDS",
         {
-            name: ((sys.executable, str(scripts[argv[0]]), *argv[1:]), max(timeout_s, 10.0), first)
+            name: (
+                (sys.executable, str(scripts[argv[0]]), *argv[1:]),
+                max(timeout_s, HANG_S),
+                first,
+            )
             for name, (argv, timeout_s, first) in hostd.COMMANDS.items()
         },
     )
@@ -187,10 +192,11 @@ def board(hostd: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) ->
     daemon.start()
     server = hostd.serve(daemon, "127.0.0.1", 0)
     try:
-        end = time.monotonic() + 10
-        while daemon.store.get()[0] is None:
-            assert time.monotonic() < end, "the daemon's fake camera captured nothing"
-            time.sleep(0.02)
+        until(
+            lambda: daemon.store.get()[0] is not None,
+            HANG_S,
+            what="the daemon's fake camera captured nothing",
+        )
         yield Board(hostd, daemon, int(server.server_address[1]))
     finally:
         server.shutdown()

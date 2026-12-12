@@ -36,13 +36,15 @@ from roboglot_xlerobot.zmq_host import (
     split_address,
 )
 from tests.fake_xlerobot_host import FakeXLerobotHost
-from tests.support import until_async
+from tests.support import HANG_S, until_async
 
 pytest.importorskip("zmq", reason="the xlerobot zmq backend needs roboglot[xlerobot]")
 
 
 # Wait for the fake's own loop to catch up, without sleeping a fixed amount.
-_until = partial(until_async, within_s=3.0, what="the fake host never reached the expected state")
+_until = partial(
+    until_async, within_s=HANG_S, what="the fake host never reached the expected state"
+)
 
 
 A_MINUTE_MS = 60_000.0
@@ -199,7 +201,9 @@ async def test_an_unknown_joint_is_refused_as_data_not_raised() -> None:
 
 async def test_two_intents_in_one_host_cycle_both_land_despite_conflate() -> None:
     """CONFLATE keeps only the newest message, so a client that sent one message per intent
-    would silently lose the first. This client re-sends the whole desired action instead."""
+    would silently lose the first. This client re-sends the whole desired action instead, so the
+    last action the host reads is whole by itself, whether or not libzmq had the two in time to
+    make one of them."""
     with FakeXLerobotHost() as host:
         link = await _connected(host)
         host.stop()  # nothing is reading now, so the next two sends conflate into one
@@ -209,11 +213,16 @@ async def test_two_intents_in_one_host_cycle_both_land_despite_conflate() -> Non
         )
         assert (await link.send_intent(close_left)).accepted
         assert (await link.send_intent(Intent.move(vx=0.25))).accepted
-        await asyncio.sleep(0.05)
-        host.pump(publish=False)
-        assert len(host.actions) == 1, "conflation should have collapsed the two sends into one"
-        assert host.state["left_arm_gripper.pos"] == pytest.approx(0.0), "the gripper was not lost"
-        assert host.state["x.vel"] == pytest.approx(0.25), "the drive command arrived too"
+        read = len(host.actions)
+
+        def driven() -> bool:
+            host.pump(publish=False)
+            return host.state["x.vel"] == pytest.approx(0.25)
+
+        await until_async(driven, HANG_S, what="the drive command never arrived")
+        assert len(host.actions) - read in (1, 2), host.actions
+        newest = host.actions[-1]
+        assert newest["left_arm_gripper.pos"] == pytest.approx(0.0), "the gripper was lost"
         await link.close()
 
 

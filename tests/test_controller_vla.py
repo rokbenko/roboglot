@@ -614,7 +614,7 @@ ARM_NAME = "arm"
 
 
 @pytest.fixture(autouse=True)
-def _arm_with_a_rest_pose(_registry_in_tmp: None) -> None:
+def _arm_with_a_rest_pose(_home_in_tmp: Path) -> None:
     """A real arm with no rest pose is refused a run before anything connects (ADR-0058), so the
     arm every command here names is registered with the mock's own, at a port nothing here
     opens: each command stops at a refusal or at the policy server, or runs on the fake arm a

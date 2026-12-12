@@ -18,7 +18,9 @@ from __future__ import annotations
 import asyncio
 import importlib.util
 import io
+import os
 import socket
+import subprocess
 import sys
 import threading
 import time
@@ -31,10 +33,26 @@ if TYPE_CHECKING:
 
     from roboglot.safety import Executor
 
+REAL_HOME = Path.home()
+"""The home of whoever runs the suite, read when the conftest imports this and before its
+`_home_in_tmp` moves every test's."""
+
+XDG_FOLDERS = ("XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME")
+"""The variables that name one folder of a home outright, wherever the home is."""
+
+_REAL_HOME_VARIABLES = {
+    name: os.environ[name] for name in ("HOME", "USERPROFILE", *XDG_FOLDERS) if name in os.environ
+}
+
 UNTIL_WITHIN_S = 10.0
 """How long `until` waits by default: a bound that ends a test whose condition never comes, not
 a figure any test checks. A loaded machine that is slow to get there is slow here too, never
 wrong, which a fixed sleep cannot say."""
+
+HANG_S = 60.0
+"""How long a test waits for something that has to come and that the machine alone can hold up: a
+thread's start, a reply over loopback, a task's end. It ends a test that hangs, far past what the
+busiest machine took, and no test checks it."""
 
 UNTIL_EVERY_S = 0.01
 """How often `until` looks by default: the interval most of the copies it replaced used."""
@@ -238,6 +256,24 @@ def unused_port() -> int:
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
         return int(probe.getsockname()[1])
+
+
+def git_ls_files(root: Path, *args: str) -> list[str]:
+    """The paths `git ls-files` names in `root`, in order, each once.
+
+    Git runs with the real home, which it only reads. Its settings are there: the checkouts its
+    owner calls safe, without which one owned by another user is refused, and the files they have
+    it ignore everywhere, without which an editor's leavings would read as the project's. What
+    git refuses raises `CalledProcessError`.
+    """
+    listed = subprocess.run(
+        ["git", "ls-files", "-z", *args],
+        cwd=root,
+        capture_output=True,
+        check=True,
+        env={**os.environ, **_REAL_HOME_VARIABLES},
+    )
+    return sorted({path for path in listed.stdout.decode("utf-8").split("\0") if path})
 
 
 def one_line(text: str) -> str:

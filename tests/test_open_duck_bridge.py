@@ -39,6 +39,7 @@ from roboglot_open_duck.bridge import (
     parse_address,
 )
 from roboglot_open_duck.verbs import HEAD_YAW_RANGE
+from tests.support import HANG_S
 
 GLOT = parse_glot_text(
     "---\nglot: 1\nname: t\ndescription: d\nrequires: [move]\nverbs:\n"
@@ -650,10 +651,10 @@ async def test_a_line_the_client_cannot_read_does_not_end_the_link() -> None:
     ):
         t._reader.feed_data(line)
     t._reader.feed_data(b'{"id": 7, "result": "still here"}\n')
-    assert await asyncio.wait_for(answer, 2.0) == "still here"
+    assert await asyncio.wait_for(answer, HANG_S) == "still here"
     assert t._last_state is None
     t._reader.feed_eof()
-    await asyncio.wait_for(pump, 2.0)
+    await asyncio.wait_for(pump, HANG_S)
 
 
 async def test_an_error_that_is_no_object_still_answers_its_request() -> None:
@@ -666,9 +667,9 @@ async def test_an_error_that_is_no_object_still_answers_its_request() -> None:
     pump = asyncio.create_task(t._read_loop())
     t._reader.feed_data(b'{"id": 3, "error": "the bus is down"}\n')
     with pytest.raises(TransportError, match="the bus is down"):
-        await asyncio.wait_for(answer, 2.0)
+        await asyncio.wait_for(answer, HANG_S)
     t._reader.feed_eof()
-    await asyncio.wait_for(pump, 2.0)
+    await asyncio.wait_for(pump, HANG_S)
 
 
 async def test_a_link_that_fails_tells_whoever_is_waiting_at_once() -> None:
@@ -683,9 +684,9 @@ async def test_a_link_that_fails_tells_whoever_is_waiting_at_once() -> None:
     t._reader = Reset()  # type: ignore[assignment]
     answer = asyncio.get_running_loop().create_future()
     t._pending[7] = answer
-    await asyncio.wait_for(t._read_loop(), 2.0)
+    await asyncio.wait_for(t._read_loop(), HANG_S)
     with pytest.raises(TransportError, match="the link to the bridge failed"):
-        await asyncio.wait_for(answer, 2.0)
+        await asyncio.wait_for(answer, HANG_S)
     with pytest.raises(TransportError, match="closed the connection"):
         await t.notify(COMMAND, {"vx": 0.0})
 
@@ -702,9 +703,9 @@ async def test_any_other_error_from_the_reader_ends_the_link_as_a_reset_does() -
     t._reader = Odd()  # type: ignore[assignment]
     answer = asyncio.get_running_loop().create_future()
     t._pending[7] = answer
-    await asyncio.wait_for(t._read_loop(), 2.0)
+    await asyncio.wait_for(t._read_loop(), HANG_S)
     with pytest.raises(TransportError, match="RuntimeError: the reader broke"):
-        await asyncio.wait_for(answer, 2.0)
+        await asyncio.wait_for(answer, HANG_S)
     assert t._closed
 
 

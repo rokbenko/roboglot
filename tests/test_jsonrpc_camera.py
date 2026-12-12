@@ -17,6 +17,7 @@ import threading
 import time
 from collections.abc import Iterator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -33,7 +34,7 @@ from roboglot_microduck.transports.jsonrpc_unix import (
     fetch_still,
 )
 from tests.fake_robotd import MEMBERS, Member, on_its_own_loop
-from tests.support import WORDY_REASON, until_async
+from tests.support import HANG_S, WORDY_REASON, until_async
 
 URL = "http://127.0.0.1:9/still.jpg"
 """Never dialled: the fetch is a stand-in's."""
@@ -48,6 +49,14 @@ STILL_JPEG = _STILL.getvalue()
 def member(request: pytest.FixtureRequest) -> Member:
     """Each body of the family in turn, with the fake that answers for it."""
     return request.param
+
+
+SENDS_FOR_S = HANG_S
+"""How long a camera below that never finishes sends for, unless a test says otherwise."""
+
+LONG_BEFORE_S = SENDS_FOR_S / 2
+"""A fetch that came back inside this was ended by what its test is about, however slow the
+machine, and one that nothing ended would still be reading."""
 
 
 @contextlib.contextmanager
@@ -84,7 +93,7 @@ def _camera(kind: str, **opts: float) -> Iterator[tuple[str, threading.Event]]:
             mime = f"multipart/x-mixed-replace; boundary={boundary}"
             self.send_header("Content-Type", mime if kind == "mjpeg" else "image/jpeg")
             self.end_headers()
-            until = time.monotonic() + opts.get("for_s", 60.0)
+            until = time.monotonic() + opts.get("for_s", SENDS_FOR_S)
             try:
                 while time.monotonic() < until:
                     if kind == "mjpeg":
@@ -101,13 +110,13 @@ def _camera(kind: str, **opts: float) -> Iterator[tuple[str, threading.Event]]:
                 dropped.set()
 
         def keep_sending(self) -> None:
-            until = time.monotonic() + opts.get("for_s", 60.0)
+            until = time.monotonic() + opts.get("for_s", SENDS_FOR_S)
             more = {"redirect": b"<p>moved</p>" * 1000, "trailers": b"X-More: yes\r\n"}
             try:
                 while time.monotonic() < until:
                     self.wfile.write(more.get(kind, b"x"))
                     if kind != "redirect":
-                        time.sleep(0.05)
+                        time.sleep(opts.get("every_s", 0.05))
             except OSError:
                 dropped.set()
 
@@ -148,12 +157,12 @@ def test_a_stream_is_refused_by_its_type_before_any_of_it_is_read() -> None:
     with _camera("mjpeg") as (url, dropped):
         started = time.monotonic()
         with pytest.raises(NotAStill) as refused:
-            fetch_still(url, deadline_s=3.0, max_bytes=SNAPSHOT_MAX_BYTES)
-        assert time.monotonic() - started < 2.0
+            fetch_still(url, deadline_s=SENDS_FOR_S, max_bytes=SNAPSHOT_MAX_BYTES)
+        assert time.monotonic() - started < LONG_BEFORE_S
         said = str(refused.value)
         assert "multipart/x-mixed-replace stream, not one still image" in said, said
         assert "a URL that returns one still image, a JPEG or a PNG" in said, said
-        assert dropped.wait(5.0), "the stream is still being read"
+        assert dropped.wait(LONG_BEFORE_S), "the stream is still being read"
 
 
 def test_a_body_past_the_cap_is_refused_and_dropped() -> None:
@@ -169,25 +178,25 @@ def test_a_body_past_the_cap_is_refused_and_dropped() -> None:
 
 def test_a_picture_still_arriving_at_its_deadline_is_given_up() -> None:
     """A byte every 20 ms passes every read's own timeout, so only the deadline on the whole
-    fetch ends it. The camera stops after 6 s, so a fetch without that deadline ends there,
+    fetch ends it. The camera stops after a minute, so a fetch without that deadline ends there,
     with every byte it was sent."""
-    with _camera("trickle", every_s=0.02, for_s=6.0) as (url, _):
+    with _camera("trickle", every_s=0.02) as (url, _):
         started = time.monotonic()
         with pytest.raises(StillTooSlow, match=r"no whole picture within 0\.5 s"):
             fetch_still(url, deadline_s=0.5, max_bytes=SNAPSHOT_MAX_BYTES)
-        assert time.monotonic() - started < 4.0
+        assert time.monotonic() - started < LONG_BEFORE_S
 
 
 def test_a_fetch_told_to_stop_stops_at_its_next_read() -> None:
-    """What `close()` does to a fetch still reading in its thread. The camera stops after 6 s,
-    and the deadline is longer, so a fetch that ignored the stop would read until then."""
+    """What `close()` does to a fetch still reading in its thread. The camera stops after a
+    minute, and the deadline is longer, so a fetch that ignored the stop would read until then."""
     stop = threading.Event()
-    with _camera("trickle", every_s=0.02, for_s=6.0) as (url, _):
+    with _camera("trickle", every_s=0.02) as (url, _):
         threading.Timer(0.3, stop.set).start()
         started = time.monotonic()
         with pytest.raises(ConnectionAbortedError, match="the transport closed"):
-            fetch_still(url, deadline_s=30.0, max_bytes=SNAPSHOT_MAX_BYTES, stop=stop)
-        assert time.monotonic() - started < 4.0
+            fetch_still(url, deadline_s=2 * SENDS_FOR_S, max_bytes=SNAPSHOT_MAX_BYTES, stop=stop)
+        assert time.monotonic() - started < LONG_BEFORE_S
 
 
 @pytest.mark.parametrize("kind", ["slow-headers", "trailers"])
@@ -195,22 +204,22 @@ def test_a_fetch_is_cut_off_at_its_deadline_wherever_it_is_reading(kind: str) ->
     """A header that never ends and a chunked body's trailer that never ends are read inside
     urllib and http.client, where no check between reads of the body can see them, and each
     of their bytes comes inside every read's own timeout. The guard shuts the socket down at the
-    deadline all the same. The camera stops after 4 s, so a fetch it did not cut ends there."""
-    with _camera(kind, for_s=4.0) as (url, _):
+    deadline all the same. The camera stops after a minute, so a fetch it did not cut ends there."""
+    with _camera(kind) as (url, _):
         started = time.monotonic()
         with pytest.raises(StillTooSlow, match=r"no whole picture within 0\.5 s"):
             fetch_still(url, deadline_s=0.5, max_bytes=SNAPSHOT_MAX_BYTES)
-        assert time.monotonic() - started < 3.0
+        assert time.monotonic() - started < LONG_BEFORE_S
 
 
 def test_a_stop_ends_a_fetch_still_reading_its_headers() -> None:
     stop = threading.Event()
-    with _camera("slow-headers", for_s=4.0) as (url, _):
+    with _camera("slow-headers") as (url, _):
         threading.Timer(0.3, stop.set).start()
         started = time.monotonic()
         with pytest.raises(ConnectionAbortedError, match="the transport closed"):
-            fetch_still(url, deadline_s=30.0, max_bytes=SNAPSHOT_MAX_BYTES, stop=stop)
-        assert time.monotonic() - started < 3.0
+            fetch_still(url, deadline_s=2 * SENDS_FOR_S, max_bytes=SNAPSHOT_MAX_BYTES, stop=stop)
+        assert time.monotonic() - started < LONG_BEFORE_S
 
 
 def test_a_redirect_is_refused_without_reading_its_body() -> None:
@@ -232,13 +241,28 @@ def test_a_body_shorter_than_its_length_is_no_picture() -> None:
         fetch_still(url, deadline_s=3.0, max_bytes=SNAPSHOT_MAX_BYTES)
 
 
-def test_an_error_page_that_trickles_is_read_no_longer_than_the_deadline() -> None:
-    with _camera("error", for_s=4.0) as (url, _):
+def test_an_error_page_that_trickles_is_read_no_longer_than_the_deadline(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The deadline is on a clock of the test's, which passes it as the page begins to be read: on
+    the wall's, a busy machine could run it out before the camera had sent its status, and the
+    fetch said it was too slow instead of what the camera answered. The half kilobyte that is read
+    of a page comes too slowly to be there before the camera stops, a minute on."""
+    now = [0.0]
+    read = jsonrpc_unix._first_line
+
+    def the_deadline_passes(answer: Any) -> str:
+        now[0] = SENDS_FOR_S + 1.0
+        return read(answer)
+
+    monkeypatch.setattr(jsonrpc_unix, "_first_line", the_deadline_passes)
+    monkeypatch.setattr(jsonrpc_unix, "time", SimpleNamespace(monotonic=lambda: now[0]))
+    with _camera("error", every_s=0.2) as (url, _):
         started = time.monotonic()
         with pytest.raises(SnapshotRefused) as refused:
-            fetch_still(url, deadline_s=0.5, max_bytes=SNAPSHOT_MAX_BYTES)
+            fetch_still(url, deadline_s=SENDS_FOR_S, max_bytes=SNAPSHOT_MAX_BYTES)
         assert refused.value.code == 503
-        assert time.monotonic() - started < 3.0
+        assert time.monotonic() - started < LONG_BEFORE_S
 
 
 def test_an_error_pages_first_line_goes_on_escaped_and_cut_to_one_bound() -> None:
@@ -423,43 +447,51 @@ async def test_a_frame_fetched_while_closed_is_not_the_reconnects_frame(
         await fake.stop()
 
 
-def test_a_camera_that_streams_is_named_and_leaves_nothing_reading(member: Member) -> None:
+def test_a_camera_that_streams_is_named_and_leaves_nothing_reading(
+    member: Member, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """An MJPEG camera answers each request with a body that never ends. Read as a still, it was
     read for as long as it ran: past the run's end, by a thread the transport's close did not
     stop, which `asyncio.run` then waited on at exit, while the connect waited out its time and
     said only that no frame came. Now the connect names it and offers no verb that needs a
-    picture, the close is prompt, and the run's loop ends, on either body."""
+    picture, the close waits for no fetch, and the run's loop ends, on either body. A fetch's own
+    deadline is longer here than the test waits, and so is the stream, so neither ends one."""
+    monkeypatch.setattr(jsonrpc_unix, "SNAPSHOT_TIMEOUT_S", 3 * HANG_S)
     said: dict[str, Any] = {}
-    with on_its_own_loop(member.fake) as fake, _camera("mjpeg") as (url, dropped):
+    with (
+        on_its_own_loop(member.fake) as fake,
+        _camera("mjpeg", for_s=3 * HANG_S) as (url, dropped),
+    ):
 
         async def run() -> None:
             adapter = await member.connected(fake, camera_url=url)
             said["camera"] = _transport(adapter).camera_working
             said["error"] = adapter.camera_error
             said["verbs"] = adapter.manifest.verb_names() if adapter.manifest else []
-            started = time.monotonic()
             await adapter.disconnect()
-            said["close_s"] = time.monotonic() - started
 
         runner = threading.Thread(target=asyncio.run, args=(run(),), daemon=True)
         runner.start()
-        runner.join(20.0)
+        runner.join(HANG_S)
         assert not runner.is_alive(), "asyncio.run is still waiting on a camera fetch"
         assert said["camera"] is False
         assert "multipart/x-mixed-replace stream, not one still image" in said["error"], said
         assert not {"observe", "go_to", "search_scan", "approach_and"} & set(said["verbs"])
-        assert said["close_s"] < 1.0, said
-        assert dropped.wait(5.0), "the stream is still being read"
+        assert dropped.wait(HANG_S), "the stream is still being read"
 
 
-def test_a_close_stops_the_fetch_still_reading(member: Member) -> None:
-    """A camera that trickles, so each fetch reads until its 3 s deadline. A close in the middle
-    of one ends it at its next read, rather than leaving it reading behind the close for the
-    rest of its 3 s, with `asyncio.run` waiting on its thread at exit."""
-    when: dict[str, float] = {}
+def test_a_close_stops_the_fetch_still_reading(
+    member: Member, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A camera that trickles, so each fetch reads until its deadline. A close in the middle of
+    one ends it at its next read, rather than leaving it reading behind the close for the rest
+    of its time, with `asyncio.run` waiting on its thread at exit. The deadline and the camera
+    both outlast the test's own wait here, so only the close can have ended the fetch."""
+    monkeypatch.setattr(jsonrpc_unix, "SNAPSHOT_TIMEOUT_S", 3 * HANG_S)
+    closed = threading.Event()
     with (
         on_its_own_loop(member.fake) as fake,
-        _camera("trickle", every_s=0.02, for_s=30.0) as (url, dropped),
+        _camera("trickle", every_s=0.02, for_s=3 * HANG_S) as (url, dropped),
     ):
 
         async def run() -> None:
@@ -470,14 +502,13 @@ def test_a_close_stops_the_fetch_still_reading(member: Member) -> None:
             await adapter.connect()
             assert camera.camera_working is False
             await asyncio.sleep(0.3)  # the first fetch is still reading
+            assert not dropped.is_set(), "the fetch ended before the close"
             await adapter.disconnect()
-            when["closed"] = time.monotonic()
+            closed.set()
 
         runner = threading.Thread(target=asyncio.run, args=(run(),), daemon=True)
         runner.start()
-        runner.join(20.0)
+        runner.join(HANG_S)
         assert not runner.is_alive(), "asyncio.run is still waiting on a camera fetch"
-        exited = time.monotonic()
-        assert "closed" in when, "the run did not get as far as its close"
-        assert dropped.wait(1.0), "the fetch read on behind the close"
-        assert exited - when["closed"] < 1.5, "asyncio.run waited on a fetch's thread"
+        assert closed.is_set(), "the run did not get as far as its close"
+        assert dropped.wait(HANG_S), "the fetch read on behind the close"

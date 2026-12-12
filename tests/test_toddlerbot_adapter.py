@@ -9,6 +9,8 @@ so rather than letting an LLM thrash a fallen robot against the floor.
 
 from __future__ import annotations
 
+from functools import partial
+
 import pytest
 from typer.testing import CliRunner
 
@@ -40,6 +42,7 @@ from roboglot_toddlerbot.bridge import KEEPALIVE_S, ToddlerBotBridge
 from roboglot_toddlerbot.mock import ToddlerBotMock
 from roboglot_toddlerbot.verbs import MOTIONS, SHIPPED_MOTIONS, neck_limits
 from tests.fake_jetson_hostd import FakeHostd
+from tests.support import executor_for, verb_column
 from tests.test_toddlerbot_daemon import _FakeDaemon
 
 runner = CliRunner()
@@ -50,35 +53,13 @@ runner = CliRunner()
 WIDE = {"COLUMNS": "200"}
 
 
-def _verb_column(output: str) -> set[str]:
-    """The names in the rendered table's first column.
-
-    Searching the whole output is wrong: `approach_and`'s own description names `kick` and
-    `grab` as example follow-up verbs, so a substring check finds verbs that are not there.
-    """
-    names = {
-        line.split(chr(9474))[1].strip()
-        for line in output.splitlines()
-        if line.count(chr(9474)) > 2
-    }
-    assert not any(chr(8230) in n for n in names), f"rendered too narrow, names elided: {names}"
-    return names
-
-
 #: Verbs other robots have and this body has not, at this pin.
 ABSENT = {"say", "quack", "express", "play_sound", "wake_up", "sit", "kick", "grab", "stand_up"}
 
 GLOT = load_glot("toddlerbot-lookout")
 
 
-def _executor(adapter: ToddlerBotAdapter, manifest: object) -> Executor:
-    return Executor(
-        registry_from_manifest(manifest, adapter),  # type: ignore[arg-type]
-        adapter,
-        contract=None,
-        detector=ColorBlobDetector(),
-        confirm=allow_all,
-    )
+_executor = partial(executor_for, seeing=True, contract=None, confirm=allow_all)
 
 
 # ── the manifest ────────────────────────────────────────────────────────────────────────
@@ -485,7 +466,7 @@ def test_a_kicking_task_is_refused_against_this_body_with_the_validators_words()
 def test_list_verbs_shows_the_real_set() -> None:
     result = runner.invoke(env=WIDE, app=app, args=["list-verbs", "--robot", "toddlerbot:mock"])
     assert result.exit_code == 0
-    names = _verb_column(result.output)
+    names = verb_column(result.output)
     assert {"look", "stand", "perform", "observe"} <= names, names
     assert not names & {"kick", "quack", "say", "relax", "stand_up", "sit_toggle"}, names
 

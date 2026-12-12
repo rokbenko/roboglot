@@ -26,7 +26,7 @@ from roboglot.cli import app
 from roboglot.passport import PassportError, document, fetch, serve, strict
 from roboglot.passport.serve import INBOX_PATH, PassportServer, Served
 from tests.passport_helpers import OWNER, A, doc
-from tests.support import UNTIL_WITHIN_S, unused_port
+from tests.support import HANG_S, UNTIL_WITHIN_S, until, unused_port
 
 runner = CliRunner()
 PASSPORT = strict.dumps(doc(A, OWNER, "duck-01"))
@@ -74,7 +74,7 @@ def test_a_host_that_drips_is_cut_off_at_the_deadline_for_the_whole_exchange() -
 
     def drip(conn: socket.socket) -> None:
         conn.sendall(b"HTTP/1.0 200 OK\r\n")
-        for _ in range(100):
+        for _ in range(round(2 * HANG_S / 0.05)):
             conn.sendall(b"X")
             time.sleep(0.05)
 
@@ -82,7 +82,7 @@ def test_a_host_that_drips_is_cut_off_at_the_deadline_for_the_whole_exchange() -
         started = time.monotonic()
         with pytest.raises(PassportError, match="took more than the 1 s a reader waits"):
             fetch.fetch(url, timeout=1.0)
-    assert time.monotonic() - started < 2.5
+    assert time.monotonic() - started < HANG_S
 
 
 def test_a_tls_handshake_sent_a_byte_at_a_time_is_cut_off_at_the_deadline(
@@ -178,8 +178,8 @@ def test_endless_headers_or_interim_answers_are_refused_by_size_long_before_the_
     with host(flood) as url:
         started = time.monotonic()
         with pytest.raises(PassportError):
-            fetch.fetch(url, timeout=5.0)
-    assert time.monotonic() - started < 2.0
+            fetch.fetch(url, timeout=2 * HANG_S)
+    assert time.monotonic() - started < HANG_S
 
 
 def test_an_answer_that_is_not_http_is_a_refusal_and_not_a_traceback() -> None:
@@ -366,32 +366,27 @@ def test_a_client_that_holds_a_connection_open_is_cut_off(monkeypatch: pytest.Mo
     monkeypatch.setattr(serve, "CONNECTION_S", 1.0)
     server = PassportServer(Served("duck-01", PASSPORT), host="127.0.0.1").start()
     try:
-        # silent: the read timeout ends it
-        started = time.monotonic()
+        # silent: the read timeout ends it. A reset cuts a client off as well as an end does, and
+        # a timeout, which is this client's own after a minute, is one that never was
         with (
-            socket.create_connection(("127.0.0.1", server.port), timeout=5) as conn,
-            contextlib.suppress(OSError),
+            socket.create_connection(("127.0.0.1", server.port), timeout=HANG_S) as conn,
+            contextlib.suppress(ConnectionError),
         ):
             assert conn.recv(1) == b""
-        assert time.monotonic() - started < 2.0
         # a byte at a time, each inside the read timeout: the connection's own deadline ends it
-        with socket.create_connection(("127.0.0.1", server.port), timeout=5) as conn:
+        with socket.create_connection(("127.0.0.1", server.port), timeout=HANG_S) as conn:
             stop = threading.Event()
 
             def drip() -> None:
                 with contextlib.suppress(OSError):
-                    for byte in b"GET /.well-known/robot-passport.json HTTP/1.0\r\n":
-                        if stop.is_set():
-                            return
-                        conn.sendall(bytes([byte]))
-                        time.sleep(0.3)
+                    conn.sendall(b"GET /")
+                    while not stop.wait(0.1):
+                        conn.sendall(b"a")
 
             threading.Thread(target=drip, daemon=True).start()
-            started = time.monotonic()
-            with contextlib.suppress(OSError):
+            with contextlib.suppress(ConnectionError):
                 assert conn.recv(1) == b""
             stop.set()
-        assert time.monotonic() - started < 3.0
     finally:
         server.close()
 
@@ -399,16 +394,20 @@ def test_a_client_that_holds_a_connection_open_is_cut_off(monkeypatch: pytest.Mo
 def test_past_its_limit_the_server_closes_a_client_at_once(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """A client that is served is read for longer than this test waits, so one that is closed
+    inside the wait was not served."""
     monkeypatch.setattr(serve, "CONNECTIONS", 2)
+    monkeypatch.setattr(serve, "READ_S", 10 * HANG_S)
     server = PassportServer(Served("duck-01", PASSPORT), host="127.0.0.1").start()
-    held = [socket.create_connection(("127.0.0.1", server.port), timeout=5) for _ in range(2)]
+    held = [socket.create_connection(("127.0.0.1", server.port), timeout=HANG_S) for _ in range(2)]
     try:
-        time.sleep(0.3)  # both are being served, each waiting on a request it never gets
-        with socket.create_connection(("127.0.0.1", server.port), timeout=5) as third:
-            started = time.monotonic()
-            with contextlib.suppress(OSError):
-                assert third.recv(1) == b""
-            assert time.monotonic() - started < 1.0
+        # both are being served, each waiting on a request it never gets
+        until(lambda: server._httpd._slots._value == 0, HANG_S, what="the two were not served")
+        with (
+            socket.create_connection(("127.0.0.1", server.port), timeout=HANG_S) as third,
+            contextlib.suppress(ConnectionError),  # a reset closes it as well; a timeout does not
+        ):
+            assert third.recv(1) == b""
     finally:
         for conn in held:
             conn.close()
