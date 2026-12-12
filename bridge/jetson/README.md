@@ -228,7 +228,7 @@ The header names both:
 │ robot     microduck:mock                                                                │
 │ detector  color_blob on this machine                                                    │
 │ host      127.0.0.1:19874  daemon 0.1.0  camera as an extra view, tegra                 │
-└─ Ctrl-C or q stops the robot. Ctrl-C twice quits at once. ──────────────────────────────┘
+└─ Ctrl-C stops the robot. Ctrl-C twice quits at once. ───────────────────────────────────┘
 ```
 
 That was the Microduck's mock, with `--no-memory`, against this daemon started with

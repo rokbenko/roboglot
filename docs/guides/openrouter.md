@@ -96,9 +96,9 @@ The run is refused when that list:
 
 ```
 $ roboglot run hello-world --llm openrouter:qwen/qwen3.8-flsh --robot microduck:mock
-✗ error: openrouter: 'qwen/qwen3.8-flsh' from --llm is not on OpenRouter's LLM list. Nearest on
-the list: qwen/qwen3.8-flash, qwen/qwen3.7-flash, qwen/qwen3.6-flash. See `roboglot list-models --llm
-openrouter` for the ids Roboglot carries.
+✗ error: openrouter: 'qwen/qwen3.8-flsh' from --llm is not on OpenRouter's LLM list. Nearest on the
+         list: qwen/qwen3.8-flash, qwen/qwen3.7-flash, qwen/qwen3.6-flash. See `roboglot
+         list-models --llm openrouter` for the ids Roboglot carries.
 ```
 
 That one ran against OpenRouter's real list, with no key, on 2026-10-06. An id with a suffix needs
@@ -108,10 +108,10 @@ the vendor is left off:
 ```
 $ roboglot run hello-world --llm google/gemma-4-31b-it:free --robot microduck:mock
 ✗ error: unknown provider 'google/gemma-4-31b-it' in 'google/gemma-4-31b-it:free' from --llm. It
-reads as an OpenRouter id: --llm openrouter:google/gemma-4-31b-it:free. Pass a vendor, or a vendor
-and an LLM: --llm anthropic, --llm anthropic:claude-opus-5-5. Vendors: fake, anthropic, openai,
-gemini, grok, mistral, deepseek, cohere, qwen, kimi, glm, meta, openrouter, local, ollama, vllm,
-llamacpp, lmstudio.
+         reads as an OpenRouter id: --llm openrouter:google/gemma-4-31b-it:free. Pass a vendor, or
+         a vendor and an LLM: --llm anthropic, --llm anthropic:claude-opus-5-5. Vendors: fake,
+         anthropic, openai, gemini, grok, mistral, deepseek, cohere, qwen, kimi, glm, meta,
+         openrouter, local, ollama, vllm, llamacpp, lmstudio.
 ```
 
 ### Refused before a key is read
@@ -131,10 +131,10 @@ llamacpp, lmstudio.
 ```
 $ roboglot run hello-world --llm openrouter:~anthropic/claude-opus-latest --robot microduck:mock
 ✗ error: openrouter: '~anthropic/claude-opus-latest' from --llm is refused: a `~` alias always
-resolves to the newest LLM of its family, so the LLM that answers could change under a run that
-names it. Roboglot lists openai/gpt-6-sol, openai/gpt-6-luna, anthropic/claude-sonnet-5.5,
-anthropic/claude-opus-5.5, anthropic/claude-fable-5.2, google/gemini-4-hydrogen, x-ai/grok-4.7. See
-`roboglot list-models --llm openrouter`.
+         resolves to the newest LLM of its family, so the LLM that answers could change under a run
+         that names it. Roboglot lists openai/gpt-6-sol, openai/gpt-6-luna,
+         anthropic/claude-sonnet-5.5, anthropic/claude-opus-5.5, anthropic/claude-fable-5.2,
+         google/gemini-4-hydrogen, x-ai/grok-4.7. See `roboglot list-models --llm openrouter`.
 ```
 
 ### Free LLMs

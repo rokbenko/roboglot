@@ -381,12 +381,12 @@ What checks a v3 file against what:
 ```console
 $ roboglot validate stack-blocks.glot
 roboglot validate
-+----------------------------------------------------+
-| file              | name         | verbs | result  |
-|-------------------+--------------+-------+---------|
-| stack-blocks.glot | stack-blocks |     3 | + valid |
-+----------------------------------------------------+
-+ 1 file valid
+┌───────────────────┬──────────────┬───────┬─────────┐
+│ file              │ name         │ verbs │ result  │
+├───────────────────┼──────────────┼───────┼─────────┤
+│ stack-blocks.glot │ stack-blocks │     3 │ ✓ valid │
+└───────────────────┴──────────────┴───────┴─────────┘
+✓ 1 file valid
 ```
 
 `roboglot run stack-blocks.glot --controller vla --policy-url ...` hands the policy these three
@@ -454,10 +454,10 @@ You are a T-rex. Show me.
 ```console
 $ roboglot validate t-rex.glot
 roboglot validate
-+--------------------------------------+
-| file       | name  | verbs | result  |
-|------------+-------+-------+---------|
-| t-rex.glot | t-rex |     4 | + valid |
-+--------------------------------------+
-+ 1 file valid
+┌────────────┬───────┬───────┬─────────┐
+│ file       │ name  │ verbs │ result  │
+├────────────┼───────┼───────┼─────────┤
+│ t-rex.glot │ t-rex │     4 │ ✓ valid │
+└────────────┴───────┴───────┴─────────┘
+✓ 1 file valid
 ```

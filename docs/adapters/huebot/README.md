@@ -1,16 +1,20 @@
 # Huebot
 
 A 25 cm biped from Leif Rydenfalk, in Shenzhen ([ce-net.com/huebot](https://ce-net.com/huebot)),
-installed with `roboglot[huebot]`: fifteen servos, an Arduino UNO Q for a brain, and behaviour code of
-its own (needs, an LED face, coming to your hand). It does not run the Microduck runtime, its maker
-wrote on 2026-10-15, and its own API is closed, so the maker is writing a shim for the robot that
-is to answer the same calls the Microduck's `robotd` answers, the same way. `huebot:jsonrpc`
-speaks that to it, and `huebot:mock` is the core's scripted body.
+with fifteen servos, an Arduino UNO Q for a brain, and
+[behaviour code of its own](#huebots-own-behaviours). It does not run the Microduck runtime, and
+its own API is closed, so its maker is writing a shim for the robot, a program that is to answer
+the same calls the Microduck's `robotd` answers, the same way. **Roboglot has never run on a
+Huebot, and nobody has seen the shim.**
 
-**Roboglot has never run on a Huebot, and nobody has seen the shim.** Everything below is what
-Roboglot sends and reads, and what the shim is asked to answer for that to work. Every backend's
-row is in [adapters/status.md](../status.md), and the order to try a real one in is
-[adapters/huebot/hardware-checklist.md](hardware-checklist.md).
+This page is what Roboglot sends and reads, and
+[what the shim is asked to answer](#what-huebots-shim-must-answer) for that to work.
+
+* **`huebot:jsonrpc`** speaks robotd's protocol to the shim, and **`huebot:mock`** is the core's
+  scripted body. Both come with `roboglot[huebot]`.
+* **Huebot does not run the Microduck runtime,** its maker wrote on 2026-10-15.
+* **Every backend's row** is in [adapters/status.md](../status.md), and the order to try a real one
+  in is [adapters/huebot/hardware-checklist.md](hardware-checklist.md).
 
 ```bash
 uv pip install 'roboglot[huebot]'      # Roboglot's own adapter package, and no robot library
@@ -29,32 +33,46 @@ roboglot doctor --robot huebot:jsonrpc --address tcp://127.0.0.1:9870
 | `huebot:mock` | the core's scripted body, with Huebot's manifest and verbs | ✅ every verb runs offline in the test suite |
 | `huebot:jsonrpc` | the robot, over the shim its maker is writing for it | 🧪 robotd's method names, VERIFIED at the Microduck's pin, exercised against a fake shim over loopback, **never run against Huebot's shim** |
 
+### What it shares with the Microduck
+
 Huebot is a body of the Microduck's family
-([ADR-0075](../../adr/0075-an-adapter-is-a-family-a-body-file-and-a-binding.md)): its package is one
-record, [`body.py`](../../../adapters/huebot/src/roboglot_huebot/body.py), over the verbs and the
-transport in `roboglot-microduck`, which `roboglot[huebot]` installs with it. So it has the protocol,
-the version gate, the check that the robot took each twist, the posture allowlist, the hold on a
-walk once the robot stops standing, the heartbeat and the reliance on the robot's own deadman, and a
-fix to any of them is a fix for both robots. It leaves out what the shim does not answer yet,
-`robot.look`, so there is no `gaze` and no `watch`, and the Microduck's camera, which comes from a
-daemon Huebot does not run, so a `--camera-url` ending in `/frame` is a snapshot server like any
-other here. It has no `grab` either, until Huebot's maker says what `ground_pick` does on Huebot.
+([ADR-0075](../../adr/0075-an-adapter-is-a-family-a-body-file-and-a-binding.md)). Its package is
+one record, [`body.py`](../../../adapters/huebot/src/roboglot_huebot/body.py), over the verbs and
+the transport in `roboglot-microduck`, which `roboglot[huebot]` installs with it.
+
+* **It has** the protocol, the version gate, the check that the robot took each twist, the posture
+  allowlist, the hold on a walk once the robot stops standing, the heartbeat and the reliance on
+  the robot's own deadman. A fix to any of them is a fix for both robots.
+* **It has no `gaze` and no `watch`,** since the shim does not answer `robot.look` yet, and
+  [no `grab`](#robotsubscribe-then-robotstate) either.
+* **It has not the Microduck's camera,** which comes from a daemon Huebot does not run. So a
+  `--camera-url` ending in `/frame` is a snapshot server like any other here.
 
 ## What Huebot's shim must answer
 
 This is what Roboglot needs from the shim, call by call, in the shapes robotd uses at
-`daemon-v0.24.2`, where Roboglot read them. Its maker named six calls: `hello`, `robot.move`,
-`robot.stop`, `robot.head`, `robot.state` and `robot.health`. Roboglot also needs four more,
-`robot.subscribe`, `robot.do`, `robot.sound` and `robot.enable`, and does not send
-`robot.head` yet. A call the shim does not answer fails the verb that sent it, by name, and a
-missing `robot.subscribe` fails the connect.
+`daemon-v0.24.2`, where Roboglot read them. The maker named six calls, and Roboglot needs four
+more.
+
+| Call | What it is | Named by the maker |
+|---|---|---|
+| [`hello`](#hello) | a request: which version the shim speaks | yes |
+| [`robot.subscribe`](#robotsubscribe-then-robotstate) | a request: start the state. Without it the connect fails | no |
+| [`robot.state`](#robotsubscribe-then-robotstate) | the shim's own notification, ten times a second | yes |
+| [`robot.move`](#robotmove-and-the-deadman) | a notification: the twist to walk at | yes |
+| [`robot.stop`](#robotstop-and-robothealth) | a request: stop | yes |
+| [`robot.health`](#robotstop-and-robothealth) | a request: the heartbeat | yes |
+| [`robot.do`, `robot.sound`, `robot.enable`](#robotdo-robotsound-and-robotenable) | requests: a skill, a sound, drive again | no |
+| [`robot.head`](#not-needed-yet) | not sent yet | yes |
+
+A call the shim does not answer fails the verb that sent it, by name.
 
 ### How Roboglot reaches it
 
 The protocol has no authentication: whoever can open the socket can drive the robot. So the shim
-listens where only the robot itself can reach it, on a unix socket or on a port of the robot's
-own loopback, `127.0.0.1`, and never on an address of the local network. Roboglot reaches it
-through an ssh forward, which carries the account and the key that ssh already checks:
+listens where only the robot itself can reach it, on a unix socket or on a port of the robot's own
+loopback, `127.0.0.1`, and never on an address of the local network. Roboglot reaches it through an
+ssh forward, which carries the account and the key that ssh already checks:
 
 ```bash
 ssh -L 9870:/path/to/the/shim.sock <user>@<huebot>     # a unix socket on the robot
@@ -62,8 +80,8 @@ ssh -L 9870:127.0.0.1:<port> <user>@<huebot>          # or a port on the robot's
 roboglot doctor --robot huebot:jsonrpc --address tcp://127.0.0.1:9870
 ```
 
-Roboglot has no default address for the shim. Without `--address` it refuses as the robot is
-built, before anything is opened or a run directory written, and says what to do:
+Roboglot has no default address for the shim. Without `--address` it refuses as the robot is built,
+before anything is opened or a run directory written, and says what to do:
 
 ```text
 huebot:jsonrpc needs --address: Roboglot knows no default for Huebot's shim, which is wherever its
@@ -73,19 +91,19 @@ maker put it. Forward the shim's socket over ssh, `ssh -L 9870:<socket> <huebot>
 
 ### The wire
 
-- JSON-RPC 2.0, one object per line (NDJSON), each line ending in a newline. A line may be up to
-  1 MiB.
-- A request carries an integer `id`, and its answer echoes it with a `result`, or with an
-  `error` of `{code, message}`. A notification carries no `id`, and nothing answers it.
-- A method the shim does not have is `METHOD_NOT_FOUND`, -32601, and a params member it does
-  not take is `INVALID_PARAMS`, -32602, with the member named in the message.
-- Read each connection's lines in order. Apply a `robot.move` as it is read, before the next
-  line, answer a request before reading the line after it, and write the `robot.state` frames
-  on the same connection. Roboglot's check that a twist was taken counts on that order: an answer
-  to anything it sent after a twist says the shim has read the twist.
-- Answer every request within 2 s, the deadline Roboglot gives each one (`request_timeout_s`).
-  A call with no answer by then fails, and a `robot.health` that late fails the heartbeat,
-  which ends the run.
+- JSON-RPC 2.0, one object per line (NDJSON), each line ending in a newline. A line may be up to 1
+  MiB.
+- **A request** carries an integer `id`, and its answer echoes it with a `result`, or with an
+  `error` of `{code, message}`. **A notification** carries no `id`, and nothing answers it.
+- **What the shim does not know.** A method it does not have is `METHOD_NOT_FOUND`, -32601. A
+  params member it does not take is `INVALID_PARAMS`, -32602, with the member named in the message.
+- **The order.** Read each connection's lines in order. Apply a `robot.move` as it is read, before
+  the next line, answer a request before reading the line after it, and write the `robot.state`
+  frames on the same connection. Roboglot's check that a twist was taken counts on that order: an
+  answer to anything it sent after a twist says the shim has read the twist.
+- **The deadline.** Answer every request within 2 s, the deadline Roboglot gives each one
+  (`request_timeout_s`). A call with no answer by then fails, and a `robot.health` that late fails
+  the heartbeat, which ends the run.
 
 ### `hello`
 
@@ -94,10 +112,11 @@ maker put it. Forward the shim's socket over ssh, `ssh -L 9870:<socket> <huebot>
 {"jsonrpc": "2.0", "id": 1, "result": {"api_version": 75, "daemon_version": "0.1.0", "revision": null}}
 ```
 
-`api_version` has to be an integer. Answer 75, the version Roboglot read. A shim on any version
-from 23 up is served, with a warning in the log, in `roboglot doctor` and in every state, and one
-below 23, or one whose answer names no integer version, is refused. `daemon_version` and
-`revision` are the shim's own build and commit, or `null`, and `roboglot doctor` prints them.
+- **`api_version`** has to be an integer. Answer 75, the version Roboglot read. A shim on any
+  version from 23 up is served, with a warning in the log, in `roboglot doctor` and in every state.
+  One below 23, or one whose answer names no integer version, is refused.
+- **`daemon_version` and `revision`** are the shim's own build and commit, or `null`, and
+  `roboglot doctor` prints them.
 
 ### `robot.subscribe`, then `robot.state`
 
@@ -118,14 +137,15 @@ listed there:
 | `sit`, `stand` | `robot.do {skill: "sit_toggle"}` | `sit_toggle` |
 | `kick` | `robot.do {skill: "kick_left"}` or `"kick_right"` | both `kick_left` and `kick_right` |
 
-robotd keeps `sit_toggle` out of this list, since it is not a configurable skill there. The shim
-should list it if Huebot has it, or Roboglot offers neither `sit` nor `stand`. An answer with no
-`skills` lists none. Roboglot reads nothing else in the answer, and shows the whole of it to the pilot
-in `extras.subscribed`.
+- **List `sit_toggle`** if Huebot has it, or Roboglot offers neither `sit` nor `stand`. robotd
+  keeps it out of this list, since it is not a configurable skill there.
+- **An answer with no `skills`** lists none. Roboglot reads nothing else in the answer, and shows
+  the whole of it to the pilot in `extras.subscribed`.
+- **`grab` is not offered at all,** whatever the shim lists. It sends `ground_pick`, and it waits
+  for Huebot's maker to say what `ground_pick` does on Huebot and how the state reports that the
+  robot holds something.
 
-`grab` is not offered at all, whatever the shim lists. It sends `ground_pick`, and it waits for
-Huebot's maker to say what `ground_pick` does on Huebot and how the state reports that the robot
-holds something.
+#### The state frame
 
 From then on the shim sends a `robot.state` notification at the rate asked for, 10 a second, on
 that connection, until it closes. A frame older than 1 s is not believed, and the robot reads as
@@ -145,53 +165,76 @@ that connection, until it closes. A frame older than 1 s is not believed, and th
 }
 ```
 
-- `safety.fallen`, a JSON boolean, `true` or `false`, in every frame. A frame with no `safety`
-  block, or one without `fallen`, reads as `unknown`, and nothing walks: `fallen: false` from a
-  frame that does not say is not a fact about the robot.
-- `safety.picked_up`, a JSON boolean, true while somebody holds the robot, in every frame.
-  Roboglot reads it before `fallen`, since a robot held at an angle reads as fallen, and sends
-  nothing that moves the robot while it is true. A shim that leaves it out cannot tell Roboglot
-  that somebody is holding Huebot: walks then go out to a robot in somebody's hands, `stand_up`
-  refuses, and `roboglot doctor` warns.
-- `safety.limp`, a JSON boolean, true while the gains are dropped so the robot yields. It reads
-  as `unknown`.
-- `policy`, a string. `walk` or `stand` while the robot is on its feet and takes a twist, and
-  `sit` while it is seated. Every other label reads as `unknown`, and nothing walks: a skill's
-  own name while the skill runs, `held`, `homing`, anything that drives the legs other than
-  Roboglot's twists ([Huebot's own behaviours](#huebots-own-behaviours)), or anything Roboglot has
-  not read. Only these three are read as a posture.
-- `move.requested`, `[vx, vy, vyaw]`, exactly as the newest `robot.move` asked for it, unrounded.
-  `robot.stop` zeroes it, and the deadman does not. `robot.move` is a notification, so this is
-  the only place Roboglot can see that a twist was taken. A twist the state has not shown three
-  frames after it went out, 0.3 s at 10 a second, is judged on the frames that follow the shim's
-  answer to a call Roboglot made after it, and once those do not show it either, Roboglot holds the
-  walk back and the verb fails.
-- `head`, four numbers in radians, `[neck_pitch, head_pitch, head_yaw, head_roll]`: the head as
+- **`safety.fallen`,** in every frame. A frame with no `safety` block, or one without `fallen`,
+  reads as `unknown`, and nothing walks: `fallen: false` from a frame that does not say is not a
+  fact about the robot.
+- **`safety.picked_up`,** true while somebody holds the robot, in every frame. Roboglot reads it
+  before `fallen`, since a robot held at an angle reads as fallen, and sends nothing that moves the
+  robot while it is true. **A shim that leaves it out cannot tell Roboglot that somebody is holding
+  Huebot:** walks then go out to a robot in somebody's hands, `stand_up` refuses, and
+  `roboglot doctor` warns.
+- **`safety.limp`,** true while the gains are dropped so the robot yields. It reads as `unknown`.
+- **`policy`,** a string and the robot's posture, [below](#which-policy-to-send).
+- **`move.requested`,** `[vx, vy, vyaw]`, how Roboglot sees that a twist was taken,
+  [below](#how-the-state-shows-a-twist-was-taken).
+- **`head`,** four numbers in radians, `[neck_pitch, head_pitch, head_yaw, head_roll]`: the head as
   it is commanded. This release does not read it, and the gaze a later one adds will.
-- `joints`, fifteen numbers in radians, as measured, in the Microduck's order: `left_hip_yaw`,
+- **`joints`,** fifteen numbers in radians, as measured, in the Microduck's order: `left_hip_yaw`,
   `left_hip_roll`, `left_hip_pitch`, `left_knee`, `left_ankle`, `neck_pitch`, `head_pitch`,
   `head_yaw`, `head_roll`, `mouth`, `right_hip_yaw`, `right_hip_roll`, `right_hip_pitch`,
-  `right_knee`, `right_ankle`. So `head_yaw` is at index 7, and it is positive when the head
-  looks left. Roboglot reads that one joint, as `extras.head_yaw_deg`, and steers on none.
-
-The three `safety` flags have to be JSON booleans, `true` or `false`. Roboglot reads `null` in any of
-them exactly as the key being absent, as not reported: a null `fallen` stops every walk, a null
-`picked_up` makes `stand_up` refuse and `roboglot doctor` warn, and a null `limp` is not limp.
-Anything else in a flag, a number, a string, an object or a list, is a flag Roboglot cannot read: the
-robot reads as `unknown`, `posture_reason` and `extras.safety_unread` quote the value, and every
-walk and every `stand_up` is refused until the frames say `true`, `false` or `null` again.
-
-A frame may also say that Huebot is driving itself, the way robotd's does from API v60:
-`"autonomous": true` for as long as behaviours of its own drive it, and no such key, or `false`,
-while none does. Roboglot then refuses every verb that moves Huebot and says why, that its own
-behaviours are on and whom to ask, and ends a walk under way at its next twist. `soccer` with
-`"autonomous": true` in it, and `laser` or `follow` with `"walk": true` or `"head": true`, are read
-the same way, since robotd has those three drivers as well. Any other value in one of them, a word
-or a number, may be a driver, so Roboglot takes it for one and quotes it. All of it is optional: a
-shim that sends none of them is read as before.
+  `right_knee`, `right_ankle`. So `head_yaw` is at index 7, and it is positive when the head looks
+  left. Roboglot reads that one joint, as `extras.head_yaw_deg`, and steers on none.
 
 robotd's frame carries more than this, and Roboglot passes `odom` and `loop` on to the pilot when
-they are there. Nothing else in a frame is read.
+they are there. Nothing else in a frame is read, but for
+[the drivers below](#a-robot-that-drives-itself).
+
+#### The three safety flags are JSON booleans
+
+Each has to be `true` or `false`.
+
+- **`null`** in any of them reads exactly as the key being absent, as not reported. A null `fallen`
+  stops every walk, a null `picked_up` makes `stand_up` refuse and `roboglot doctor` warn, and a
+  null `limp` is not limp.
+- **Anything else,** a number, a string, an object or a list, is a flag Roboglot cannot read. The
+  robot reads as `unknown`, `posture_reason` and `extras.safety_unread` quote the value, and every
+  walk and every `stand_up` is refused until the frames say `true`, `false` or `null` again.
+
+#### Which `policy` to send
+
+| `policy` | When |
+|---|---|
+| `walk` or `stand` | while the robot is on its feet and takes a twist |
+| `sit` | while it is seated |
+| anything else | a skill's own name while the skill runs, `held`, `homing`, or anything that drives the legs other than Roboglot's twists ([Huebot's own behaviours](#huebots-own-behaviours)) |
+
+Only `walk`, `stand` and `sit` are read as a posture. Every other label reads as `unknown`, and
+nothing walks, a label Roboglot has not read included.
+
+#### How the state shows a twist was taken
+
+`robot.move` is a notification, so `move.requested` is the only place Roboglot can see that a twist
+was taken. It has to be exactly as the newest `robot.move` asked for it, unrounded. `robot.stop`
+zeroes it, and the deadman does not.
+
+A twist the state has not shown three frames after it went out, 0.3 s at 10 a second, is judged on
+the frames that follow the shim's answer to a call Roboglot made after it. Once those do not show
+it either, Roboglot holds the walk back and the verb fails.
+
+#### A robot that drives itself
+
+A frame may also say that Huebot is driving itself, the way robotd's does from API v60. All of it
+is optional, and a shim that sends none of it is read as before.
+
+- **`"autonomous": true`** for as long as behaviours of its own drive it, and no such key, or
+  `false`, while none does.
+- **`soccer` with `"autonomous": true` in it, and `laser` or `follow` with `"walk": true` or
+  `"head": true`,** are read the same way, since robotd has those three drivers as well.
+- **Any other value** in one of them, a word or a number, may be a driver, so Roboglot takes it for
+  one and quotes it.
+
+Roboglot then refuses every verb that moves Huebot and says why, that its own behaviours are on and
+whom to ask, and ends a walk under way at its next twist.
 
 ### `robot.move`, and the deadman
 
@@ -199,18 +242,19 @@ they are there. Nothing else in a frame is read.
 {"jsonrpc": "2.0", "method": "robot.move", "params": {"vx": 0.1, "vy": 0.0, "vyaw": 0.0}}
 ```
 
-A notification: metres a second forward and to the left, and radians a second of turn, positive
-to the left, in the trunk's frame. Roboglot sends one every 100 ms for as long as a verb walks, and
+A notification: metres a second forward and to the left, and radians a second of turn, positive to
+the left, in the trunk's frame. Roboglot sends one every 100 ms for as long as a verb walks, and
 never more than 0.15 m/s forward, 0.1 m/s sideways or 0.75 rad/s of turn.
 
 **The deadman is the shim's.** Once no `robot.move` has arrived for 500 ms, robotd's default, the
 robot stops. Roboglot relies on that and nothing else when the link goes: a tunnel pulled out, a
-laptop shut, a process killed. When Roboglot holds a walk back it sends nothing in its place, not even
-a zero, and a `robot.stop` it cannot deliver leaves the deadman to stop the robot. Step 3 of the
-[hardware checklist](hardware-checklist.md) tests it, on a stand, before anything walks on the
-floor. The manifest claims it once a Huebot has passed that step: until then `huebot:jsonrpc`
-describes its `safety_authority` as `native: none` with no deadman, and Roboglot relies on the shim's
-deadman all the same, since nothing else stops a walk whose link died.
+laptop shut, a process killed. When Roboglot holds a walk back it sends nothing in its place, not
+even a zero, and a `robot.stop` it cannot deliver leaves the deadman to stop the robot.
+
+Step 3 of the [hardware checklist](hardware-checklist.md) tests it, on a stand, before anything
+walks on the floor. The manifest claims it once a Huebot has passed that step. Until then
+`huebot:jsonrpc` describes its `safety_authority` as `native: none` with no deadman, and Roboglot
+relies on the shim's all the same, since nothing else stops a walk whose link died.
 
 ### `robot.stop` and `robot.health`
 
@@ -221,16 +265,23 @@ deadman all the same, since nothing else stops a walk whose link died.
 {"jsonrpc": "2.0", "id": 4, "result": {"healthy": true, "reason": null, "battery": {"percent": 80}}}
 ```
 
-- `robot.stop` takes no params. It zeroes the velocity at once, and is not a limp. It zeroes
-  `move.requested` too, and is answered before the shim writes another state frame, so that the
-  frames before the answer are the ones built before the stop. Roboglot ends every walk and every
-  run with one, and sends one when the pilot asks or the heartbeat fails.
-- `robot.health` takes no params, and Roboglot asks it twice a second as its heartbeat. An answer
-  of `healthy: false` ends the run, with `reason` as the reason, and so does no answer within
-  2 s: either fails the heartbeat, which sends a stop and ends the run. `battery` is optional.
-  When it is there it is an object whose `percent` is a number from 0 to 100, `{"percent": 80}`,
-  which a task can end a run on, and anything else there reads as no battery. Roboglot also asks
-  it as each walk starts, since its answer says the shim has read the walk's first twist.
+**`robot.stop`** takes no params.
+
+- It zeroes the velocity at once, and is not a limp.
+- It zeroes `move.requested` too, and is answered before the shim writes another state frame, so
+  that the frames before the answer are the ones built before the stop.
+- Roboglot ends every walk and every run with one, and sends one when the pilot asks or the
+  heartbeat fails.
+
+**`robot.health`** takes no params, and Roboglot asks it twice a second as its heartbeat.
+
+- An answer of `healthy: false`, with `reason` as the reason, fails it, and so does no answer
+  within 2 s. Either sends a stop and ends the run.
+- **`battery`** is optional. When it is there it is an object whose `percent` is a number from 0 to
+  100, `{"percent": 80}`, which a task can end a run on, and anything else there reads as no
+  battery.
+- **As each walk starts** Roboglot also asks it, since its answer says the shim has read the walk's
+  first twist.
 
 ### `robot.do`, `robot.sound` and `robot.enable`
 
@@ -243,20 +294,25 @@ deadman all the same, since nothing else stops a walk whose link died.
 {"jsonrpc": "2.0", "id": 7, "result": {"accepted": true}}
 ```
 
-- `robot.do` runs one of the skills the subscribe answer listed, and is answered when the skill
-  is accepted or refused, not when it ends. Roboglot sends no `robot.do` for a name that list did
-  not carry. While a skill runs, `policy` names it, or says anything but `walk`, `stand` and
-  `sit`, since a robot reading `walk` mid-kick would be sent walks.
-- `robot.sound` plays one of seven tags, `alarm`, `greet`, `inquire`, `peck`, `chirp`, `coo` or
-  `wheee`. `quack` and `say` map their text to a tag, and the text never goes on the wire.
-- `robot.enable` asks the robot to drive again, and `stand_up` is the one verb that sends it, to a
-  robot that is down and that nobody holds. On robotd it is policy execution, which can bring a
-  limp robot up as a side effect of being asked to drive, so Roboglot treats it as motion. After
-  it, Roboglot reads the state every 0.25 s, sending nothing more, and calls the robot upright the
-  first time `policy` reads `walk` or `stand`, with `fallen` false and nobody holding it. The wait
-  ends at once if somebody picks the robot up, nothing reports on it, or a `safety` flag stops
-  being one Roboglot can read. After 10 s without any of that, it says the robot may need a hand. A
-  refusal is a `stand_up` that failed.
+**`robot.do`** runs one of the skills the subscribe answer listed, and is answered when the skill
+is accepted or refused, not when it ends. Roboglot sends no `robot.do` for a name that list did not
+carry. While a skill runs, `policy` names it, or says anything but `walk`, `stand` and `sit`, since
+a robot reading `walk` mid-kick would be sent walks.
+
+**`robot.sound`** plays one of seven tags, `alarm`, `greet`, `inquire`, `peck`, `chirp`, `coo` or
+`wheee`. `quack` and `say` map their text to a tag, and the text never goes on the wire.
+
+**`robot.enable`** asks the robot to drive again, and `stand_up` is the one verb that sends it, to
+a robot that is down and that nobody holds. On robotd it is policy execution, which can bring a
+limp robot up as a side effect of being asked to drive, so Roboglot treats it as motion.
+
+- **After it,** Roboglot reads the state every 0.25 s, sending nothing more. It calls the robot
+  upright the first time `policy` reads `walk` or `stand`, with `fallen` false and nobody holding
+  it.
+- **The wait ends at once** if somebody picks the robot up, nothing reports on it, or a `safety`
+  flag stops being one Roboglot can read.
+- **After 10 s without any of that,** it says the robot may need a hand. A refusal is a `stand_up`
+  that failed.
 
 ### A boolean `accepted`
 
@@ -268,20 +324,21 @@ answers to `robot.stop` and `robot.subscribe` too, and the shim may as well.
 ### Huebot's own behaviours
 
 Huebot runs behaviour code of its own, the maker wrote on 2026-10-15: needs, an LED face, coming to
-your hand. That code can move the robot without Roboglot, and nothing Roboglot reads tells that motion
-from its own, so Roboglot assumes the code is off while the shim is driven, an assumption with a
-[row of its own below](#unverified-huebots-side-and-what-we-do), and the
-[hardware checklist](hardware-checklist.md) switches it off before its step 1. If any of it can
-still move the robot, the shim is asked for two things:
+your hand. That code can move the robot without Roboglot, and nothing Roboglot reads tells that
+motion from its own. So Roboglot assumes the code is off while the shim is driven, an assumption
+with a [row of its own below](#unverified-huebots-side-and-what-we-do), and the
+[hardware checklist](hardware-checklist.md) switches it off before its step 1.
 
-- While anything but Roboglot's twists drives the legs, the frame's `policy` names something other
-  than `walk` or `stand`, the behaviour's own name for example. Roboglot then reads posture as
-  `unknown` and sends nothing that moves the robot, as it does while a skill runs. A frame that says
-  `"autonomous": true` does as much, whatever the label is, and Roboglot can then tell the pilot
-  what has the robot rather than that its posture is unknown.
-- `robot.stop` stops whatever is moving the robot, the behaviour code included, and not only the
-  twist Roboglot sent. robotd's own does less: it zeroes the twist its clients share, and a driver
-  of its own goes on.
+If any of it can still move the robot, the shim is asked for two things:
+
+- **A `policy` other than `walk` or `stand`** while anything but Roboglot's twists drives the legs,
+  the behaviour's own name for example. Roboglot then reads posture as `unknown` and sends nothing
+  that moves the robot, as it does while a skill runs. A frame that says `"autonomous": true` does
+  as much, whatever the label is, and Roboglot can then tell the pilot what has the robot rather
+  than that its posture is unknown.
+- **A `robot.stop` that stops whatever is moving the robot,** the behaviour code included, and not
+  only the twist Roboglot sent. robotd's own does less: it zeroes the twist its clients share, and
+  a driver of its own goes on.
 
 Two questions for the maker, which nothing Roboglot can read answers:
 
@@ -292,11 +349,13 @@ Two questions for the maker, which nothing Roboglot can read answers:
 
 ### Not needed yet
 
-`robot.look`, which points the head at a point and answers with the head joints it chose, and
-`robot.head`, which a held gaze sends again. Roboglot sends neither to Huebot. Its maker says
-`robot.look` is not on Huebot's side yet, so a look is refused inside Roboglot before anything is
-written, and `gaze` and `watch` are not offered. A later release adds them once the maker says
-`robot.look` answers on Huebot.
+Roboglot sends neither of these to Huebot:
+
+- **`robot.look`,** which points the head at a point and answers with the head joints it chose. Its
+  maker says it is not on Huebot's side yet. So a look is refused inside Roboglot before anything
+  is written, and `gaze` and `watch` are not offered. A later release adds them once the maker says
+  `robot.look` answers on Huebot.
+- **`robot.head`,** which a held gaze sends again.
 
 Roboglot never sends `robot.init`, which moves every joint to its home pose, or `robot.relax`,
 which drops the torque.
@@ -304,22 +363,25 @@ which drops the torque.
 ### The camera
 
 The shim's socket carries no picture. Roboglot takes one from `--camera-url`: any HTTP address that
-answers each request with one still image, a JPEG or a PNG, pulled five times a second. An address
-that answers with a stream instead, MJPEG or anything else whose type is `multipart/*`, is refused
-before Roboglot reads any of it, naming the type, and so is a redirect, naming where it points, since
-Roboglot follows none. One picture may be at most 8 MB and has to arrive whole within 3 s of its
-request, headers and all. A frame older than 2 s is not handed out. Without a frame at connect,
-`observe`, `go_to`, `search_scan` and `approach_and` are not offered, and the manifest lists no
-camera. How a frame gets off Huebot's IMX219 is the maker's to say, and the same forward reaches it:
+answers each request with one still image, a JPEG or a PNG, pulled five times a second.
+
+- **One picture** may be at most 8 MB and has to arrive whole within 3 s of its request, headers
+  and all. A frame older than 2 s is not handed out.
+- **A stream,** MJPEG or anything else whose type is `multipart/*`, is refused before Roboglot
+  reads any of it, naming the type. So is a redirect, naming where it points, since Roboglot
+  follows none.
+- **Without a frame at connect,** `observe`, `go_to`, `search_scan` and `approach_and` are not
+  offered, and the manifest lists no camera.
+- **The lens.** Nothing publishes its field of view, so the detector measures through a guess and
+  says so, and `--fov-deg` gives it the real one.
+
+How a frame gets off Huebot's IMX219 is the maker's to say, and the same forward reaches it:
 
 ```bash
 ssh -L 8080:127.0.0.1:<port> <user>@<huebot>
 roboglot doctor --robot huebot:jsonrpc --address tcp://127.0.0.1:9870 \
   --camera-url http://127.0.0.1:8080/<path>
 ```
-
-Nothing publishes the lens's field of view, so the detector measures through a guess and says
-so, and `--fov-deg` gives it the real one.
 
 ## Upstream API
 
@@ -329,13 +391,14 @@ The protocol was read on 2026-12-12, in the Microduck's own source, pinned at
 at. Every name Roboglot spells lives in
 [`adapters/huebot/src/roboglot_huebot/upstream_api.py`](../../../adapters/huebot/src/roboglot_huebot/upstream_api.py),
 which imports the protocol's from the Microduck's by name, so a re-pin of the one moves the other.
-
-Huebot's side is the maker's word: an email to Rok Benko of 2026-10-15, which is not public,
-and the maker's page, [ce-net.com/huebot](https://ce-net.com/huebot), read on 2026-10-20. The
-maker's public code, [walking-robot-kit](https://github.com/Leif-Rydenfalk/walking-robot-kit),
-Apache-2.0 and CC BY-SA 4.0, is the kit's electronics, firmware and control software, whose Rust
-daemon serves an HTTP control page on port 8938 with no JSON-RPC, and Roboglot does not speak it.
 Nothing here has been run against Huebot's shim.
+
+Huebot's side is the maker's word: an email to Rok Benko of 2026-10-15, which is not public, and
+the maker's page, [ce-net.com/huebot](https://ce-net.com/huebot), read on 2026-10-20.
+
+The maker's public code, [walking-robot-kit](https://github.com/Leif-Rydenfalk/walking-robot-kit),
+Apache-2.0 and CC BY-SA 4.0, is the kit's electronics, firmware and control software. Its Rust
+daemon serves an HTTP control page on port 8938 with no JSON-RPC, and Roboglot does not speak it.
 
 ### VERIFIED (robotd's protocol, read at the pin)
 
@@ -348,7 +411,7 @@ Nothing here has been run against Huebot's shim.
 | `robotd reads a connection's lines in order` | a notification is applied as it is read, a request is answered before the next line is read, and the frames and the answers go out on the same connection, a line at a time | when the shim can have read a twist: only the frames read after it answered a call Roboglot made after the twist count against it, and none read after it answered a stop |
 | `hello` | params `{api_version}` → `{api_version, daemon_version, revision}`, the last two possibly `null` | connect |
 | `robot.move` | **notification** `{vx, vy, vyaw}` m/s, rad/s, trunk frame, x forward, y left, +vyaw left | `move`, `go_to`, `search_scan`, re-sent every 100 ms. Never sent while posture is not `standing`, nor while the state says a driver of the robot's own has it, nor once the state has not shown one it was sent. Once the robot stops standing while a verb walks, a driver of its own takes it, or the shim stops showing its twists, `robot.move` is held back for every verb that has walked until each ends, and `extras.move_hold` says why |
-| `robot.state.move.requested` | the twist the robot was last asked for, as it was asked, which `robot.stop` zeroes and the deadman does not | the only place Roboglot can see a `robot.move` was taken. Three frames after the shim answered a later call, 0.3 s at the 10 Hz Roboglot subscribes at, without it, and the walk is held back. `extras.move_echo` keeps the last verdict, and `search_scan` counts the turns it says it made by the ones the state showed |
+| `robot.state.move.requested` | the twist the robot was last asked for, as it was asked, which `robot.stop` zeroes and the deadman does not | [how Roboglot sees that a `robot.move` was taken](#how-the-state-shows-a-twist-was-taken). `extras.move_echo` keeps the last verdict, and `search_scan` counts the turns it says it made by the ones the state showed |
 | `robot.stop` | request; zero velocity, *not* limp. robotd refuses none, and ends nothing one of its own drivers is doing | `stop`, every walk's end and every run's. It goes out whatever has the robot, and Huebot's shim is asked for one that stops its behaviours too ([Huebot's own behaviours](#huebots-own-behaviours)) |
 | `robot.do` | request `{skill}` → `{accepted, reason?}`, answered on accept or refusal rather than on completion | `kick`, `sit` and `stand`, only for skills the subscribe answer listed |
 | `ground_pick \| kick_left \| kick_right \| sit_toggle \| roulade` | the names a stock Microduck answers to. A robot's skills are config, and an unknown one is refused | the names Roboglot's verbs send: `sit_toggle` for `sit` and `stand`, and `kick_left` and `kick_right` for `kick`. Nothing sends `ground_pick` or `roulade` |
@@ -357,7 +420,7 @@ Nothing here has been run against Huebot's shim.
 | `robot.enable` | request `{on, toggle?}` → `{accepted, reason?}`. Policy execution, **not a flag**: it "can bring a limp robot up as a side effect of being asked to drive" | `stand_up` |
 | `robot.init` / `robot.relax` | power the joints and ramp to the home pose, moving every joint / torque **off**, and the robot collapses | **never sent by Roboglot** |
 | `robot.subscribe` → `robot.state` | request `{hz?}`, then notifications `{t, move{requested,applied,limited_by}, head[4], policy, safety{fallen,limp,gravity,gain?,picked_up}, loop{hz,missed}, joints, targets, laser?, soccer?, follow?, autonomous?, ...}` | state, at 10 Hz |
-| `robot.state.autonomous` | true while the robot is switched to driving itself, from API v60, and absent while it is not | every verb that moves Huebot is refused while a frame says so, naming its own behaviours, and a walk under way ends at its next twist. `extras.own_driver` says which driver has the robot and what ends it |
+| `robot.state.autonomous` | true while the robot is switched to driving itself, from API v60, and absent while it is not | every verb that moves Huebot [is refused](#a-robot-that-drives-itself) while a frame says so. `extras.own_driver` says which driver has the robot and what ends it |
 | `robot.state.soccer` | what soccer mode is doing, from API v58. Its `autonomous` is true while the robot plays by itself | the same, while its `autonomous` is true |
 | `robot.state.laser` | what laser tracking does, from API v52. Its `walk` and `head` say which of the two is following the dot | the same, while either is true |
 | `robot.state.follow` | what the follower does, from API v71. Its `walk` and `head` say which of the two is following the duck or the person it sees | the same, while either is true |
@@ -399,16 +462,21 @@ And what it cannot do whatever the task says, in the words the pilot is shown:
 - carry or push anything: its maker's page lists no arms
 - climb or descend a step
 
-The pilot is also told that the speed caps are Roboglot's own clamp and not a measured maximum, that
-its maker said on 2026-10-15 that it stands and steps and that the walk's balance is still being
-tuned, and that its head turns on four servos, none of which Roboglot turns. It is told that it has a
-speaker and a 13 by 8 LED face, that `quack` and `say` send `robot.sound`, which its maker has not
-named among the shim's calls, that Roboglot does not drive the face, and that its 8 by 8
-time-of-flight sensor is not read. The maker's page lists the battery as coming. A figure nobody
-published is listed as not published, and the pilot is told to answer `uncertain` and name it,
-rather than guess, where a task turns on it. A `.glot` file can correct any of it for the build in
-front of you ([reference/glot-spec.md](../../reference/glot-spec.md)).
+The pilot is also told:
 
-The maker's page also lists an Arduino UNO Q with a Huebot hat board, an IMX219 camera behind an M12
-lens, a VL53L8CX time-of-flight sensor, an electret microphone, and a kit at $449, every order of
-which it says ships before Christmas.
+- that the speed caps are Roboglot's own clamp and not a measured maximum
+- that its maker said on 2026-10-15 that it stands and steps and that the walk's balance is still
+  being tuned
+- that its head turns on four servos, none of which Roboglot turns
+- that it has a speaker, and that `quack` and `say` send `robot.sound`, which its maker has not
+  named among the shim's calls
+- that it has a 13 by 8 LED face, which Roboglot does not drive, and an 8 by 8 time-of-flight
+  sensor, which is not read.
+
+A figure nobody published is listed as not published, and the pilot is told to answer `uncertain`
+and name it, rather than guess, where a task turns on it. A `.glot` file can correct any of it for
+the build in front of you ([reference/glot-spec.md](../../reference/glot-spec.md)).
+
+The maker's page also lists an Arduino UNO Q with a Huebot hat board, an IMX219 camera behind an
+M12 lens, a VL53L8CX time-of-flight sensor, an electret microphone, and a kit at $449, every order
+of which it says ships before Christmas. It lists the battery as coming.

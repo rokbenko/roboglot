@@ -69,9 +69,9 @@ MAX_WZ = 1.30
 WATCHDOG_MS = 1000
 """The host's own window (`upstream_api.WATCHDOG_TIMEOUT_MS`)."""
 HEARTBEAT_HZ = 10.0
-"""Ten times the watchdog floor, and a third of the host's loop. It matters for the lift,
-which runs one proportional step per received command: a slow heartbeat would move it in
-coarse bursts between corrections."""
+"""Ten times the watchdog floor, and a fifth of the host's loop, or a third of an older one's. It
+matters for the lift, which runs one proportional step per received command: a slow heartbeat
+would move it in coarse bursts between corrections."""
 
 BLURB = (
     "a two-armed robot on a wheeled base, with a motorised lift that raises both arms from "
@@ -181,7 +181,8 @@ def alohamini_manifest(
         verbs=verbs,
         preconditions=preconditions,
         # The host's 1 s watchdog is real, but stop_motion is the base and the lift and NOT
-        # the arms, so the scope goes in extras rather than letting the flag imply more.
+        # the arms, so the scope goes in extras rather than letting the flag imply more. A newer
+        # host's sends the arms to where they read as well, which holds none that has no torque.
         safety_authority=SafetyAuthority(native="none", deadman=True, heartbeat_hz=HEARTBEAT_HZ),
         frame=Frame(
             reference="base",

@@ -158,8 +158,8 @@ roboglot doctor
 Two rows decide whether a serial port can be opened at all:
 
 ```
-- lerobot                    not installed (roboglot[lerobot])
-- lerobot (feetech bus)      not installed (roboglot[lerobot])
+· lerobot                           not installed (roboglot[lerobot])
+· lerobot (feetech bus)             not installed (roboglot[lerobot])
 ```
 
 Both have to be green or the port will not open.
@@ -684,17 +684,18 @@ Here are both questions, with Enter at each:
 
 ```
 the arm did not reach its rest pose (shoulder_pan stopped 30 deg short), so it is holding itself up
-where it stopped. Clear whatever is in its way and keep your hands out of its path, then press
-Enter and it tries the fold once more. Leave it, and after 60 s it stays that way
+  where it stopped. Clear whatever is in its way and keep your hands out of its path, then press
+  Enter and it tries the fold once more. Leave it, and after 60 s it stays that way
 ·  release refold: Enter, to fold it once more
 ·  note    moving to the rest pose
 ·  note    the arm did not reach its rest pose: shoulder_pan stopped 30 deg short
 the arm did not reach its rest pose the second time either (shoulder_pan stopped 30 deg short), so
-it is holding itself up where it stopped. Pressing Enter now takes torque off where it stands, and
-the arm will drop: hold it first, or it can be damaged. Leave it, and after 60 s torque stays on
+  it is holding itself up where it stopped. Pressing Enter now takes torque off where it stands,
+  and the arm will drop: hold it first, or it can be damaged. Leave it, and after 60 s torque stays
+  on
 ·  release released: torque is off where the arm stands
 torque is off where the arm stands: the arm is in your hands, so put it down before you let go of
-it
+  it
 ·  note    the arm is limp and in your hands (torque was taken off where it stood, because you asked for it): put it down before you let go of it, because nothing is holding it up
 ```
 
@@ -708,7 +709,7 @@ like:
 
 ```
 the arm reached its rest pose this time, so it is let go of there when the run disconnects from it,
-as at the end of every run that folds
+  as at the end of every run that folds
 ```
 
 #### Put the arm down with `robot release`
@@ -729,8 +730,8 @@ somewhere to go:
 
 ```
 ⚠ connecting takes torque off every motor for a moment, because LeRobot configures them with it
-off, and the arm then folds to its rest pose, closes its gripper and is let go of there: support it
-while it connects, then take your hands away when it says so, before it folds
+  off, and the arm then folds to its rest pose, closes its gripper and is let go of there: support
+  it while it connects, then take your hands away when it says so, before it folds
 fold arm-01 to its rest pose, close its gripper and release torque there? [y/N]: y
 arm-01 (lerobot:mock) is at
 shoulder_pan   0.0
@@ -948,16 +949,16 @@ This is everything Roboglot says, in the order it says it. The arm was placed at
 
 ```
 the arm is yours: torque is off at its rest pose, so lift it, put whatever it needs in
-the gripper, close the gripper on that, hold it where you want the run to start, and
-press Enter
+  the gripper, close the gripper on that, hold it where you want the run to start, and
+  press Enter
 holding the pose you set, you can let go. It is at elbow_flex 40, gripper 35,
-shoulder_lift -20, shoulder_pan 0, wrist_flex 15, wrist_roll 0
+  shoulder_lift -20, shoulder_pan 0, wrist_flex 15, wrist_roll 0
 the run is over and the arm is holding where it ended. Take hold of whatever is in the
-gripper and press Enter: the gripper opens all the way, and 3 s later the arm folds up
-and the gripper closes again, so take your hands away as soon as it is open. Leave it
-and the arm folds up with the gripper shut
+  gripper and press Enter: the gripper opens all the way, and 3 s later the arm folds up
+  and the gripper closes again, so take your hands away as soon as it is open. Leave it
+  and the arm folds up with the gripper shut
 folding the arm to its rest pose in 3 s: take your hands away from it now. Ctrl-C or q
-stops it before it moves
+  stops it before it moves
 closing the gripper: keep your hands out of its jaws
 ```
 
@@ -1022,15 +1023,15 @@ directory behind:
 ✗ error: --by-hand is one person placing one arm, and this run has several robots
   drop --team and --robots
 ✗ error: --by-hand and --dry-run ask for opposite things: one takes torque off the arm,
-the other moves nothing
+         the other moves nothing
   rehearse the task with --dry-run, then run it again with --by-hand
 ✗ error: --by-hand waits for you to press Enter, and there is no terminal to ask on
   run it from a terminal, or drop the flag and start from the rest pose
 ✗ error: microduck:mock is not a body a person places by hand: only the LeRobot arm is
   roboglot list-adapters
 ✗ error: arm-bare (lerobot:real) has no rest pose recorded, so at the end of a run, a dry one
-included, there is nothing to fold it to, and it would be left holding itself up wherever it
-stopped
+         included, there is nothing to fold it to, and it would be left holding itself up wherever
+         it stopped
   roboglot robot rest-pose arm-bare
 ```
 
@@ -1111,23 +1112,23 @@ The whole of it, on the mock arm, with the arm placed at `shoulder_lift` -20, `e
 ·  note    already at the rest pose
 ·  hand    released: torque is off at the rest pose
 the arm is yours: torque is off at its rest pose, so lift it, put whatever it needs in
-the gripper, close the gripper on that, hold it where you want the run to start, and
-press Enter
+  the gripper, close the gripper on that, hold it where you want the run to start, and
+  press Enter
 ·  hand    held: holding the pose you set (elbow_flex 40, gripper 35, shoulder_lift -20, shoulder_pan 0, wrist_flex 15, wrist_roll 0)
 holding the pose you set, you can let go. It is at elbow_flex 40, gripper 35,
-shoulder_lift -20, shoulder_pan 0, wrist_flex 15, wrist_roll 0
+  shoulder_lift -20, shoulder_pan 0, wrist_flex 15, wrist_roll 0
 ▶  verb    report_state()
 ✓  result  report_state ok: shoulder_pan 0, shoulder_lift -20, elbow_flex 40, wrist_flex 15, wrist_roll 0, gripper 35; torque on; hottest shoulder_pan 30°C; holding nothing (0.0 s, 0 intents)
 the run is over and the arm is holding where it ended. Take hold of whatever is in the
-gripper and press Enter: the gripper opens all the way, and 3 s later the arm folds up
-and the gripper closes again, so take your hands away as soon as it is open. Leave it
-and the arm folds up with the gripper shut
+  gripper and press Enter: the gripper opens all the way, and 3 s later the arm folds up
+  and the gripper closes again, so take your hands away as soon as it is open. Leave it
+  and the arm folds up with the gripper shut
 →  send    stop
 →  send    gripper x12 over 1.1 s (open true)
 ·  hand    unloaded: the gripper is open
-·  note    folding the arm to its rest pose in 3 s: take your hands away from it now. Ctrl-C or q stops it before it moves
 folding the arm to its rest pose in 3 s: take your hands away from it now. Ctrl-C or q
-stops it before it moves
+  stops it before it moves
+·  note    folding the arm to its rest pose in 3 s: take your hands away from it now. Ctrl-C or q stops it before it moves
 ·  note    moving to the rest pose
 ·  note    at the rest pose
 closing the gripper: keep your hands out of its jaws
@@ -1279,8 +1280,9 @@ This is what a skipped verb looks like, quoted from the checklist's own narrower
 whose goal was to roll the wrist ten degrees rather than to wave:
 
 ```
-[dry-run] would run move_joints({'positions': {'wrist_roll': 10.0}, 'duration_s': 2.0})
-[dry-run] move_joints not sent
+⚠  gate    dry_run: skipped would run move_joints, sent nothing (positions={'wrist_roll': 10.0},
+           duration_s=2)
+✓  result  move_joints ok: [dry-run] move_joints not sent (0.0 s, 0 intents)
 ```
 
 A wave is several of those in a row, alternating about a neutral pose. Read three things off
@@ -1312,7 +1314,7 @@ it, so there is no honest way to do both:
 
 ```
 ✗ error: --by-hand and --dry-run ask for opposite things: one takes torque off the arm,
-the other moves nothing
+         the other moves nothing
   rehearse the task with --dry-run, then run it again with --by-hand
 ```
 
@@ -1530,7 +1532,7 @@ you answer. The question carries the LLM's reason, here one of the kind an LLM g
 
 ```
 The pilot is not sure this robot can do the task: The task turns on how wide the gripper
-opens, which its datasheet does not publish.
+  opens, which its datasheet does not publish.
 Go ahead anyway? [y/N]:
 ```
 
@@ -1624,7 +1626,7 @@ the last step of a long run. The log counts the pictures in the request line, so
 at a glance that they are still going:
 
 ```
-llm>    step 0: 1 messages (1 with image, 1 task picture) to fake scripted:goal
+   llm>    step 0: 1 messages (1 with image, 1 task picture) to fake scripted:goal
 ```
 
 **Where the copies are kept.** The run keeps what the LLM was actually sent rather than the
@@ -2084,7 +2086,7 @@ anything that would answer for you:
 ```
 $ roboglot run --goal "swing the wrist" --robot arm-01 --policy-url http://127.0.0.1:9875 --controller vla --yes --no-memory
 ✗ error: --controller vla leaves the verdict on the task to a person who watched the arm, and --yes
-answers every question without asking anybody
+         answers every question without asking anybody
   drop --yes: a vla run asks you before its first segment and after its last
 ```
 
@@ -2380,8 +2382,8 @@ the pilot in the same line, `roboglot[lerobot,anthropic]` or whichever vendor it
 is no pilot to install here. Two rows still decide whether a serial port can be opened at all:
 
 ```
-- lerobot                    not installed (roboglot[lerobot])
-- lerobot (feetech bus)      not installed (roboglot[lerobot])
+· lerobot                           not installed (roboglot[lerobot])
+· lerobot (feetech bus)             not installed (roboglot[lerobot])
 ```
 
 Both have to be green, and that is what a missing install looks like.

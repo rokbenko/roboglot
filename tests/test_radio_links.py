@@ -95,14 +95,19 @@ async def test_a_link_opens_naming_both_robots_and_the_smaller_datagram() -> Non
 
 
 async def test_requests_go_both_ways_at_once_and_each_gets_its_own_answer() -> None:
+    """As many requests each way as a link takes into its inbox at once, and no more: one past
+    `inflight` is answered 503 whenever the inbox's thread has not answered an earlier one yet,
+    which a loaded machine makes likely (`test_a_full_inbox_answers_503_and_a_failing_one_500`).
+    Each is given `HANG_S`: how soon its answer comes is the machine's, and not what this checks."""
     central, peripheral, _, _ = await linked()
-    asks = [central.request(f"c{i}".encode(), Media.JOSE, timeout=2) for i in range(6)]
-    asks += [peripheral.request(f"p{i}".encode(), Media.JSON, timeout=2) for i in range(6)]
+    n = FAST.inflight
+    asks = [central.request(f"c{i}".encode(), Media.JOSE, timeout=HANG_S) for i in range(n)]
+    asks += [peripheral.request(f"p{i}".encode(), Media.JSON, timeout=HANG_S) for i in range(n)]
     answers = await asyncio.gather(*asks)
-    assert [a[1] for a in answers[:6]] == [f"echo:c{i}".encode() for i in range(6)]
-    assert [a[1] for a in answers[6:]] == [f"echo:p{i}".encode() for i in range(6)]
+    assert [a[1] for a in answers[:n]] == [f"echo:c{i}".encode() for i in range(n)]
+    assert [a[1] for a in answers[n:]] == [f"echo:p{i}".encode() for i in range(n)]
     assert {a[0] for a in answers} == {200}
-    assert [a[2] for a in answers] == [Media.JOSE] * 6 + [Media.JSON] * 6
+    assert [a[2] for a in answers] == [Media.JOSE] * n + [Media.JSON] * n
 
 
 async def test_the_largest_hello_crosses_the_smallest_link_whole() -> None:
@@ -235,12 +240,14 @@ async def test_two_centrals_overhearing_each_other_never_take_each_others_answer
     first = await Link.open(c1, me=A, expect=B, inbox=None, policy=FAST)
     second = await Link.open(c2, me="0001020304050608", expect=B, inbox=None, policy=FAST)
     await asyncio.gather(*accepts)
+    # no more on each link than its inbox takes at once, or one may be answered 503 (as above)
+    n = FAST.inflight
     answers = await asyncio.gather(
-        *[first.request(f"{i}".encode(), Media.JOSE, timeout=2) for i in range(5)],
-        *[second.request(f"{i}".encode(), Media.JOSE, timeout=2) for i in range(5)],
+        *[first.request(f"{i}".encode(), Media.JOSE, timeout=HANG_S) for i in range(n)],
+        *[second.request(f"{i}".encode(), Media.JOSE, timeout=HANG_S) for i in range(n)],
     )
-    assert [a[1] for a in answers[:5]] == [f"one:{i}".encode() for i in range(5)]
-    assert [a[1] for a in answers[5:]] == [f"two:{i}".encode() for i in range(5)]
+    assert [a[1] for a in answers[:n]] == [f"one:{i}".encode() for i in range(n)]
+    assert [a[1] for a in answers[n:]] == [f"two:{i}".encode() for i in range(n)]
     assert first.foreign > 0 and second.foreign > 0
 
 
