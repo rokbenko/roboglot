@@ -1253,6 +1253,12 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   from a meeting: roboglot onboard stop ends it`, and `roboglot onboard stop` ends the waiting
   goal before it starts. What a run does as it ends changes nothing of a run that came after
   it.
+- **An onboard service says once that it stops a meeting its robots left.** Twenty seconds
+  after the last robot a meeting met had left, every tick of `roboglot onboard serve`, four a
+  second, told the meeting to stop again and put `the meeting is stopping: the robots it met all
+  left` in the journal again, for as long as the meeting took to end and on after it had ended,
+  so a service left running filled its journal with the line. The meeting is told once, and a
+  meeting that has ended is not told at all.
 - **Talk starts once when a passport is signed while it is off.** `roboglot onboard sign` tells
   the running service to read its files again, and the service also looks at them every two
   seconds; with talk off, both could start it at once, and the robot then ran two passport
