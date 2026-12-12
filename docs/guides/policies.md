@@ -615,7 +615,7 @@ from them.
 * **Relative actions.** A pi05 that learned them is served a whole chunk at a time, made
   absolute against the state it was predicted from. LeRobot 0.7.0's own loop does that now,
   where 0.6.1's made each action absolute against its own tick's state (`VLA_PIPELINE` in [the
-  policies' table](../adapters/lerobot/README.md#the-policies-upstream-lerobot-070)).
+  policies' table](../adapters/lerobot/README.md#the-policies-upstream-lerobot-071)).
 
 ### Pi0, and why not Pi0-FAST
 
@@ -630,7 +630,7 @@ PaliGemma's tokenizer, where pi05's write the arm's state into the prompt.
 * **A camera it is not given** is padded.
 * **Its weights.** Its own loader hands back a random network when they do not load, as pi05's
   does, so the server loads them itself, strictly (`PI0_FROM_PRETRAINED` in [the policies'
-  table](../adapters/lerobot/README.md#the-policies-upstream-lerobot-070)).
+  table](../adapters/lerobot/README.md#the-policies-upstream-lerobot-071)).
 
 **Pi0 has not run anywhere.** Its checks were written against two SO-101 fine-tunes on the Hub
 on 2026-10-25:
@@ -644,19 +644,21 @@ one's `model.safetensors` was 8.89 GB that day, and the tokenizer files the serv
 beside it 21.9 MB.
 
 **Pi0-FAST is refused.** `pi0_fast` turns its answer into actions with the FAST tokenizer. Its
-policy loads that tokenizer with `trust_remote_code=True`, hard-wired where no override reaches
-(`PI0_FAST_REMOTE_CODE`), so serving one would run the Python its tokenizer's repository brings
-with it. The server refuses the type on its `config.json`, before anything else of the
+policy loads that tokenizer where no override reaches, trusting its code, hard-wired until
+LeRobot 0.7.1 and with the policy config's consent since (`PI0_FAST_REMOTE_CODE`), so serving
+one would run the Python its tokenizer's repository brings with it, or fail without that
+consent. The server refuses the type on its `config.json`, before anything else of the
 checkpoint is fetched.
 
 Here is an SO-101 fine-tune on the Hub, checked in LeRobot 0.6.1's environment on 2026-10-25,
-with its 2,120-byte `config.json` the one file fetched:
+with its 2,120-byte `config.json` the one file fetched, and the refusal in the words Roboglot
+prints now:
 
 ```
 ✗ error: kominetti/pi0fast-so101-pickup-place-v2@2d74f0b0cb9cc7b2cc96330293c4b6c4daa7d349 is a
-'pi0_fast' policy, which turns its answer into actions with the FAST tokenizer's own Python code
-from the Hub, loaded with trust_remote_code=True inside the policy, and Roboglot runs no code a
-repository brings with it: serve a pi0 or pi05 instead (upstream_api.PI0_FAST_REMOTE_CODE)
+         'pi0_fast' policy, which turns its answer into actions with the FAST tokenizer's own Python
+         code from the Hub, and Roboglot runs no code a repository brings with it: serve a pi0 or
+         pi05 instead (upstream_api.PI0_FAST_REMOTE_CODE)
 ```
 
 What would change that is LeRobot loading the FAST tokenizer without its repository's code,
@@ -679,7 +681,7 @@ which [PLAN.md](../../PLAN.md) carries.
 * **A camera it is not given** is padded, and its own loader is strict.
 
 Refused before a pin or a weight (`XVLA_ACTION_MODES` and `XVLA_LIBERO_ROTATION` in [the
-policies' table](../adapters/lerobot/README.md#the-policies-upstream-lerobot-070)):
+policies' table](../adapters/lerobot/README.md#the-policies-upstream-lerobot-071)):
 
 * `ee6d`, the default mode, and `agibot_ee6d`, which are an end effector's pose
 * `joint`, `franka_joint7` and `so101_bimanual`, which are other robots' joints
@@ -731,7 +733,7 @@ is 'ee6d', which is not this arm's joints, and Roboglot serves an X-VLA in 'auto
 * A config that names no base is refused, since LeRobot would fill in its own at no revision.
 * The base's own `config.json` is read before any weight. LeRobot builds the backbone from a
   config it carries only while the base names Cosmos-Reason2-2B as its backbone, and fetches any
-  other trusting its repository's code.
+  other at no revision, which LeRobot 0.7.0 loads trusting its repository's code.
 * The rest of the base is fetched at the commit that read found, so a tag that moves in between
   cannot hand the build a `config.json` nobody read.
 * A checkpoint whose own `config.json` says `use_flash_attention: true` is refused: serve a copy
@@ -741,7 +743,7 @@ is 'ee6d', which is not this arm's joints, and Roboglot serves an X-VLA in 'auto
 * LeRobot loads Cosmos's tokenizer with `trust_remote_code=True`, hard-wired, and the pin leaves
   it nothing of the repository's own to trust: no `.py` is fetched, and a directory whose
   configs map a class to code is refused (`GROOT_BASE_MODEL` and `GROOT_VLM_PROCESSOR` in [the
-  policies' table](../adapters/lerobot/README.md#the-policies-upstream-lerobot-070)).
+  policies' table](../adapters/lerobot/README.md#the-policies-upstream-lerobot-071)).
 
 **Joints, and nothing else.** A GR00T decodes its answer group by group, each unnormalised by
 its own statistics. The SO-101 fine-tunes on the Hub come in two kinds, and both are served:
