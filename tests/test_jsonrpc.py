@@ -19,6 +19,7 @@ import asyncio
 import contextlib
 import http.server
 import io
+import itertools
 import json
 import logging
 import math
@@ -27,32 +28,37 @@ import sys
 import threading
 import time
 import urllib.error
-from collections.abc import Callable, Coroutine
+from collections.abc import AsyncIterator, Callable, Coroutine, Iterator
 from functools import partial
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 from PIL import Image
 
 from roboglot.glotfile.parser import parse_glot_text
+from roboglot.passport_courtesy import Courtesy
 from roboglot.perception import ASSUMED_LENS
 from roboglot.perception.base import Detection
-from roboglot.safety import Executor
+from roboglot.safety import WHILE_PAUSED, Aborted, Executor, Heartbeat
 from roboglot.space.places import PlaceBook, PlaceStore
 from roboglot.transport.base import (
     HeartbeatError,
     Intent,
+    RobotState,
     TransportError,
     spatial_of,
     twist_shown_since_of,
 )
 from roboglot.transport.mock import MockTransport
 from roboglot.verbs.core import MOVE_RESEND_S, TICK_S, TURN_RATE, SearchScanParams, scan_steps
-from roboglot.verbs.registry import STOP_ENDED, VerbRegistry
+from roboglot.verbs.registry import STOP_ENDED, NoParams, Verb, VerbContext, VerbRegistry
 from roboglot_huebot.body import HUEBOT
 from roboglot_microduck import MicroduckAdapter
 from roboglot_microduck import upstream_api as up
+from roboglot_microduck.body import MICRODUCK
+from roboglot_microduck.drivers import AS_ASKED, Driver
 from roboglot_microduck.transports import jsonrpc_unix
 from roboglot_microduck.transports.jsonrpc_unix import (
     CAMERA_FPS,
@@ -61,7 +67,9 @@ from roboglot_microduck.transports.jsonrpc_unix import (
     MEDIAD_FRAME_FPS,
     MOVE_ECHO_FRAMES,
     READER_LIMIT,
+    SHARED_GAZE_HOLD_S,
     STATE_HZ,
+    STOP_SHOWN_FRAMES,
     JsonRpcUnixTransport,
     camera_stale_after_s,
     default_address,
@@ -69,6 +77,13 @@ from roboglot_microduck.transports.jsonrpc_unix import (
     parse_address,
     release_key,
     state_stale_after_s,
+)
+from roboglot_microduck.verbs import (
+    STAND_UP_POLL_S,
+    STAND_UP_WAIT_S,
+    _fitted,
+    implementations_for,
+    verbs_for,
 )
 from roboglot_microduck.webrtc import WebRtcCamera
 from tests.fake_robotd import (
@@ -82,10 +97,15 @@ from tests.fake_robotd import (
     PARAMS,
     STOCK_POLICIES,
     STOCK_SKILLS,
+    THEIR_TWIST,
     UPRIGHT,
+    Chase,
     FakeRobotd,
     Member,
+    driven_by,
+    in_no_time,
     on_its_own_loop,
+    serving,
 )
 from tests.support import (
     WORDY_REASON,
@@ -176,6 +196,85 @@ def _move_calls(fake: FakeRobotd) -> int:
 
 def _heads(fake: FakeRobotd) -> int:
     return sum(1 for n in fake.notifications if n["method"] == up.ROBOT_HEAD.name)
+
+
+#: The calls that move a joint, every one of which Roboglot sends for some verb.
+MOVING_CALLS = {
+    up.ROBOT_MOVE.name,
+    up.ROBOT_HEAD.name,
+    up.ROBOT_LOOK.name,
+    up.ROBOT_DO.name,
+    up.ROBOT_ENABLE.name,
+}
+
+
+def _drives_itself(fake: FakeRobotd) -> None:
+    """Switch the robot to driving itself, and let its brain write the legs and the head once."""
+    fake.autonomous = True
+    fake.autod([0.1, 0.0, 0.2], [0.0, 0.0, 0.4, 0.0])
+
+
+def _plays_by_itself(fake: FakeRobotd) -> None:
+    fake.soccer = Chase(head=[0.0, 0.2, 0.3, 0.0], twist=[0.0, 0.0, 0.5])
+
+
+def _follows_a_dot(fake: FakeRobotd) -> None:
+    fake.laser = Chase(head=[0.0, 0.2, 0.3, 0.0], twist=[0.1, 0.0, 0.0])
+
+
+def _on_its_own_no_more(fake: FakeRobotd) -> None:
+    """Every driver of the robot's own off again."""
+    fake.autonomous, fake.laser, fake.soccer = False, None, None
+
+
+#: What puts each of the robot's own drivers on it, by the key its state frame says so under.
+DRIVERS = {"autonomous": _drives_itself, "soccer": _plays_by_itself, "laser": _follows_a_dot}
+
+#: What a refusal has to say while one has the robot, on each body: what has it, and what a person
+#: beside it does about that, since nothing Roboglot sends ends one.
+SAYS = {
+    ("microduck", "autonomous"): ("robotd's autonomous mode is on", "`robotctl autonomous off`"),
+    ("microduck", "soccer"): ("robotd is playing soccer by itself", "`robotctl soccer off`"),
+    ("microduck", "laser"): ("robotd's laser tracking has the duck", "`robotctl laser-track off`"),
+    ("huebot", "autonomous"): ("Huebot's own behaviours are on", "Ask whoever is with Huebot"),
+    ("huebot", "soccer"): ("it is playing soccer by itself", "Ask whoever is with Huebot"),
+    ("huebot", "laser"): ("laser tracking has it", "Ask whoever is with Huebot"),
+}
+
+#: The two that robotd's own loop puts a client's moving twist before: "a client stick that is
+#: deflected wins over the dot", and soccer shares the duck the same way (`up.STATE_LASER`,
+#: `up.STATE_SOCCER`). Autonomous mode is a client like any other, and of a Huebot's three nobody
+#: has said that its shim puts anything before them.
+GIVE_WAY = ("soccer", "laser")
+
+#: Each robot of the family and each driver of its own that gives way to nothing Roboglot sends.
+TO_NOTHING = [
+    pytest.param(member, driver, id=f"{member.body.name}-{driver}")
+    for member in MEMBERS
+    for driver in DRIVERS
+    if member.body.name != "microduck" or driver not in GIVE_WAY
+]
+
+
+async def _frames(t: JsonRpcUnixTransport, check: Callable[[dict[str, Any]], bool]) -> None:
+    """Wait until the newest frame the transport has read is one `check` accepts."""
+    await until_async(lambda: check(t._last_state or {}), 30.0, what="a frame that says so")
+
+
+async def _next_frames(t: JsonRpcUnixTransport, count: int) -> list[dict[str, Any]]:
+    """The next `count` frames the transport reads, in order."""
+    frames: list[dict[str, Any]] = []
+    while len(frames) < count:
+        read = t._frames_read
+        await until_async(lambda read=read: t._frames_read > read, 30.0, what="the next frame")
+        frames.append(dict(t._last_state or {}))
+    return frames
+
+
+def _legs(frame: dict[str, Any]) -> list[float]:
+    """The twist robotd went by on a frame's tick, whoever asked for it: `move.requested`, where one
+    of its own drivers puts its own (`up.MOVE_ECHO`)."""
+    return list(frame["move"]["requested"])
 
 
 async def test_handshake_and_intents(robotd: FakeRobotd) -> None:
@@ -285,10 +384,11 @@ async def test_the_version_roboglot_was_written_against_is_the_one_upstream_ship
     and so does the floor, the oldest read: 16 stays refused, and so does the version just
     below the floor, in words that name both numbers.
     """
-    # Named, not `>= 50`: a bump has to come past this line and past a fresh read of upstream,
+    # Named, not `>= 68`: a bump has to come past this line and past a fresh read of upstream,
     # rather than sailing through because the number only went up. 41 was daemon-v0.16.1's, read
-    # on 2026-10-08, and 50 is daemon-v0.18.8's, read on 2026-11-08.
-    assert CURRENT_API == 50, "re-read duck-ipc-proto at a new pin before changing this"
+    # on 2026-10-08, 50 was daemon-v0.18.8's, read on 2026-11-08, and 68 is daemon-v0.23.1's, read
+    # on 2026-12-03.
+    assert CURRENT_API == 68, "re-read duck-ipc-proto at a new pin before changing this"
     assert FLOOR == 23, "the floor is the oldest contract Roboglot has read end to end"
     for below in (16, FLOOR - 1):
         fake = member.fake(api_version=below)
@@ -891,7 +991,7 @@ async def _refused_then_read(member: Member, intent: Intent, line: dict[str, Any
     loop = asyncio.get_running_loop()
     assert isinstance(loop, SteppedLoop)
     t = JsonRpcUnixTransport("tcp://127.0.0.1:1", body=member.body)
-    t._move_refusal = lambda _task: None  # type: ignore[method-assign]
+    t._move_refusal = lambda *_: None  # type: ignore[method-assign]
     reader, writer, far = await stuck_link()
     t._reader, t._writer = reader, writer
     t._pump = asyncio.create_task(t._read_loop())
@@ -1513,6 +1613,443 @@ async def test_stand_up_stops_waiting_for_a_duck_somebody_picks_up(
         await t.close()
     finally:
         await fake.stop()
+
+
+#: A duck lying on its front, as gravity reads in its trunk: 58 degrees over, where robotd's limp
+#: fall leaves one, which is "a hair short of fall_gravity_z, so not fallen"
+#: (`up.FALLEN_IS_A_REPORT`).
+ON_ITS_FRONT = [math.sin(math.radians(58.0)), 0.0, -math.cos(math.radians(58.0))]
+#: What robotd makes of a duck as it tries a stand-up again, by the attributes of the fake: the
+#: policy at work on it, posing it between two tries, parked once it is out of tries, and up.
+TRYING = {"policy": "walk", "fallen": True}
+POSING = {"policy": "limp_pose", "fallen": True}
+PARKED = {"policy": "held", "fallen": True}
+UP = {"policy": "walk", "fallen": False}
+
+
+class _Tries:
+    """`stand_up`'s wait on a clock of its own, with what robotd makes of the duck by that clock:
+    `then` says what it is from each moment on, in seconds after the request. The wait goes on
+    after a change only once the transport has read it for as long as robotd wants a duck to be up
+    (`up.UPRIGHT_FOR_S`), and after any poll only with a frame young enough to be believed, so
+    nothing here hangs on how fast the machine is or on when it holds this process up."""
+
+    def __init__(
+        self, t: JsonRpcUnixTransport, fake: FakeRobotd, then: dict[float, dict[str, Any]]
+    ) -> None:
+        self.t, self.fake, self.now = t, fake, 0.0
+        self.then = sorted(then.items())
+        t.sleep = self.sleep  # type: ignore[method-assign]
+        t.now = lambda: self.now  # type: ignore[method-assign]
+
+    async def sleep(self, seconds: float) -> None:
+        self.now += seconds
+        changed = False
+        while self.then and self.then[0][0] <= self.now:
+            changed = True
+            for name, value in self.then.pop(0)[1].items():
+                setattr(self.fake, name, value)
+        if changed:
+            await self.seen()
+        await asyncio.sleep(0)
+        young = state_stale_after_s(self.t.state_hz) / 2
+        await until_async(
+            lambda: (self.t.state_age_s() or 0.0) < young, 30.0, what="a fresh frame did not come"
+        )
+
+    async def seen(self) -> None:
+        """Wait until the transport has read what the fake is now for `up.UPRIGHT_FOR_S`. A frame
+        from before the change may have been under way, so the second read from here is the first
+        sure to show it, and the span runs from when that one was taken, by the frames' own clock as
+        the transport's does."""
+        t, read = self.t, self.t._frames_read
+
+        def taken() -> float:
+            return (t._last_state or {})["t_ns"] / 1e9
+
+        await until_async(
+            lambda: t._frames_read >= read + 2, 30.0, what="a frame that shows it did not come"
+        )
+        first = taken()
+        await until_async(
+            lambda: taken() - first >= up.UPRIGHT_FOR_S,
+            30.0,
+            what="the frames after it did not come",
+        )
+
+
+async def _stands_up(
+    fake: FakeRobotd, registry: VerbRegistry, then: dict[float, dict[str, Any]]
+) -> tuple[Any, float, FakeRobotd]:
+    """`stand_up` on the duck `fake` is, which becomes what `then` says, and how long after its
+    request it ended, by the clock it waits on."""
+    await fake.start()
+    try:
+        t = JsonRpcUnixTransport(f"tcp://127.0.0.1:{fake.port}")
+        await t.connect()
+        clock = _Tries(t, fake, then)
+        result = await Executor(registry, t, contract=MOVERS.frontmatter).run_verb("stand_up", {})
+        await t.close()
+        return result, clock.now, fake
+    finally:
+        await fake.stop()
+
+
+@pytest.mark.parametrize(
+    ("then", "ended", "ok", "said"),
+    [
+        ({3.0: POSING, 4.0: TRYING, 12.0: UP}, 12.0, True, "upright after 12.0 s"),
+        ({13.75: POSING, 14.5: PARKED}, 15.5, False, "so the duck needs a hand"),
+        ({}, 16.5, False, "the duck is still down 16 s later"),
+        ({16.0: POSING}, 16.5, False, "It poses the duck again after each try at standing it up"),
+    ],
+    ids=["up-late", "parked", "down", "posing"],
+)
+async def test_stand_up_waits_out_robotds_own_tries_at_a_stand_up(
+    registry: VerbRegistry, then: dict[float, dict[str, Any]], ended: float, ok: bool, said: str
+) -> None:
+    """From daemon-v0.21.0 robotd gives the policy three seconds to get a duck up, poses it and
+    hands it over again, three times, and then parks it (`up.STAND_UP_WATCH`). `stand_up` gave up
+    ten seconds after its request, in the middle of that: a duck the last try was getting up was
+    told it may need a hand, and one robotd parked at fourteen seconds was never waited for, so
+    nobody was told that nothing but a hand would do. It waits for as long as all of the tries can
+    take, sixteen and a half seconds, and for no longer, ends as soon as the duck is up, and ends
+    on a duck robotd has parked a second after it was."""
+    result, waited, fake = await _stands_up(FakeRobotd(**TRYING), registry, then)
+    assert result.ok is ok and said in result.summary, result.summary
+    assert waited == ended, (waited, result.summary)
+    assert fake.methods().count(up.ROBOT_ENABLE.name) == 1, "it asks once, and waits"
+    sent = MOVING_CALLS & set(fake.methods())
+    assert sent == {up.ROBOT_ENABLE.name}, sent
+
+
+async def test_stand_up_says_at_once_that_robotd_has_parked_the_duck(
+    registry: VerbRegistry,
+) -> None:
+    """A duck robotd has parked has its policy enabled already, so `robot.enable` only sets the flag
+    again and nothing moves until somebody stands the duck on its feet (`up.STAND_UP_WATCH`).
+    `stand_up` asked, waited ten seconds and said of it that the duck was still down and robotd
+    does not promise to get it up, or that its posture was unknown, and a pilot that ran the verb
+    again got the same. A second of nothing driving it is enough, and the line says what robotd
+    did, what a person has to do, and that asking again does nothing."""
+    result, waited, fake = await _stands_up(FakeRobotd(**PARKED), registry, {})
+    said = result.summary
+    assert not result.ok and said.startswith("asked the policy to run, and 1 s later "), said
+    assert "tried to stand up and given up on" in said and "stand it on its feet" in said, said
+    assert "Asking again changes nothing" in said, said
+    assert waited == STAND_UP_POLL_S + up.STAND_UP_RESUME_S, waited
+    assert fake.methods().count(up.ROBOT_ENABLE.name) == 1
+
+
+async def test_a_moment_in_which_nothing_drives_the_duck_is_not_a_parked_one(
+    registry: VerbRegistry,
+) -> None:
+    """robotd hands a parked duck back once somebody has stood it on its feet and it has stood still
+    for a second (`up.STAND_UP_WATCH`). `stand_up` calls a duck parked only when a whole second of
+    readings said nothing else, and the wait goes on through less, however often less comes: each
+    time robotd parks the duck is a second of its own."""
+    then = {
+        **{1.0: POSING, 1.25: PARKED, 2.0: TRYING},
+        **{2.5: POSING, 2.75: PARKED, 3.5: UP},
+    }
+    result, waited, _ = await _stands_up(FakeRobotd(**TRYING), registry, then)
+    assert result.ok and result.summary == "upright after 3.5 s", result.summary
+    assert waited == 3.5
+
+
+def _becomes(fake: FakeRobotd, then: dict[float, dict[str, Any]]) -> None:
+    """What robotd makes of the duck from each moment on, by the attributes of the fake, in seconds
+    from now on a clock that skips ahead."""
+    loop = asyncio.get_running_loop()
+    for after, change in then.items():
+        loop.call_later(after, lambda change=change: vars(fake).update(change))
+
+
+@contextlib.asynccontextmanager
+async def _a_duck_to_stand_up(
+    fake: FakeRobotd, then: dict[float, dict[str, Any]]
+) -> AsyncIterator[tuple[MicroduckAdapter, Executor]]:
+    """`fake`, connected with a heartbeat as a run has one, about to be asked to stand up and
+    becoming what `then` says from here on."""
+    async with serving(fake) as duck:
+        adapter = await MEMBERS[0].connected(duck)
+        ex = _executor(adapter)
+        beat = Heartbeat(adapter, ex.abort, period_s=0.5)
+        beat.start()
+        _becomes(duck, then)
+        yield adapter, ex
+        await beat.stop()
+        await adapter.disconnect()
+
+
+#: What `stand_up` says of a duck robotd has parked, none of which is so of any other duck that
+#: nothing drives.
+OF_A_PARKED_DUCK = ("given up on", "hands it back to its policy", "Asking again changes nothing")
+
+
+@in_no_time
+async def test_a_policy_waiting_for_its_filter_is_not_said_to_be_a_parked_duck() -> None:
+    """A robotd that has only just come up drives nothing until its orientation filter has settled,
+    a few seconds of samples: "IMU converging (keep the robot still) - the policy starts when it is
+    ready" (robotd/src/main.rs:4125-4134). An enable ramps the joints home, labelled `homing`, and
+    every tick after that and before the filter is ready is `held` (main.rs:4201-4215, :4370). Then
+    the policy takes the duck and stands it up, with nobody's hand. `stand_up` gave such a duck a
+    second and said that robotd had given up on it and that a person should stand it on its feet,
+    which sent somebody's hands to a duck about to get up by itself. It waits, and says it is up."""
+    then = {
+        0.1: {"policy": "homing"},
+        2.1: {"policy": "held"},  # home, and the filter not ready yet
+        4.0: TRYING,  # ready: the policy has the duck
+        6.0: UP,
+    }
+    async with _a_duck_to_stand_up(FakeRobotd(policy="held"), then) as (_, ex):
+        stood = await ex.run_verb("stand_up", {})
+        assert stood.ok and stood.summary.startswith("upright after 6."), stood.summary
+
+
+@pytest.mark.parametrize("ready", [False, True], ids=["settling", "settled"])
+@in_no_time
+async def test_a_duck_at_home_is_parked_only_once_its_filter_has_settled(ready: bool) -> None:
+    """The same wait on joints that were home already, which robotd ramps nowhere: every tick from
+    before the request to the policy's first is `held`, as every tick of a parked duck is, for which
+    an enable changes nothing either. robotd's health says whether the filter is ready, and while it
+    is not a duck is waiting for that. With it ready, a `held` the request did nothing to is a duck
+    robotd has given up on, and it is told so after a second."""
+    duck = FakeRobotd(policy="held")
+    duck.imu = {"ready": ready, "stale_blocks": 0}
+    then = {3.0: {**TRYING, "imu": {"ready": True}}, 5.0: UP}
+    async with _a_duck_to_stand_up(duck, {} if ready else then) as (_, ex):
+        stood = await ex.run_verb("stand_up", {})
+        assert stood.ok is not ready, stood.summary
+        if ready:
+            assert all(words in stood.summary for words in OF_A_PARKED_DUCK), stood.summary
+            assert " 1 s later " in stood.summary, stood.summary
+
+
+@in_no_time
+async def test_a_policy_somebody_switched_off_is_not_said_to_be_a_parked_duck() -> None:
+    """A person with the gamepad switches the policy off with Start at any moment, and a duck
+    thrashing on the floor is when they do. robotd then holds it with nothing driving it
+    (`robot.enable {on: false}`, main.rs:6434-6461), which is not a duck it has given up on: that
+    one it poses first (main.rs:3757-3773). `stand_up` said it was, after a second, and that asking
+    again would change nothing, where asking again is what starts a policy that is off. It is waited
+    for like any duck that is still down, and asked again, it gets up."""
+    duck = FakeRobotd(**TRYING)
+    async with _a_duck_to_stand_up(duck, {1.0: {"policy": "held"}}) as (_, ex):
+        first = await ex.run_verb("stand_up", {})
+        assert not first.ok and "the duck is still down 16 s later" in first.summary, first.summary
+        assert not [words for words in OF_A_PARKED_DUCK if words in first.summary], first.summary
+        duck.on_enable = UP
+        again = await ex.run_verb("stand_up", {})
+        assert again.ok, again.summary
+
+
+@pytest.mark.parametrize(
+    ("runs", "parked_at"),
+    [
+        ([("held", 4, "limp_pose")] * 9, 1.25),
+        ([("walk", 1, None)] + [("held", 4, "limp_pose")] * 8, 1.5),
+        ([("held", 1, None)] * 9, 1.25),
+        ([("walk", 1, None)] + [("held", 2, "walk")] * 8, None),
+        ([("homing", 2, "held")] + [("held", 3, "homing")] * 8, None),
+        # parked, handed back and parked again between two readings: a second of its own each time
+        ([("held", 4, "limp_pose")] * 3 + [("held", 7, "limp_pose")] * 6, 2.0),
+    ],
+    ids=["posed", "posed-later", "there-already", "switched-off", "homed", "parked-twice"],
+)
+async def test_which_held_is_a_parked_duck(
+    runs: list[tuple[str, int, str | None]], parked_at: float | None
+) -> None:
+    """What each reading of `stand_up`'s wait says drove the tick, which run of that label it is and
+    what came before it, from the one the request went out on, and when in the wait the duck is
+    called parked: a second into a `held` that robotd posed the duck before, or that the request did
+    nothing to, and into no other."""
+    readings = [
+        RobotState(
+            policy=label,
+            posture="fallen",
+            fallen=True,
+            extras={
+                "retries_stand_up": True,
+                "upright": False,
+                "policy_run": {"number": number, "after": after},
+            },
+        )
+        for label, number, after in [runs[0], *runs]
+    ]
+    mock = MockTransport(states=readings)
+    ended = await verbs_for(MICRODUCK)["stand_up"].execute(VerbContext(transport=mock), NoParams())
+    assert not ended.ok
+    said = "given up on" in ended.summary
+    assert said is (parked_at is not None), ended.summary
+    if parked_at is not None:
+        assert mock.now() == pytest.approx(parked_at), ended.summary
+
+
+@pytest.mark.parametrize("driver", GIVE_WAY)
+@in_no_time
+async def test_a_duck_on_the_floor_with_its_policy_off_can_be_asked_up_past_a_dot(
+    driver: str,
+) -> None:
+    """Only autonomous mode gets its duck up by itself, which is why `stand_up` stays out of its
+    way. Laser tracking and soccer do not: with the policy off they ask for a twist nothing drives,
+    and wait for the policy. A duck on the floor with its policy off and either of them on is driven
+    by nobody, the enable is the one thing that gets it up, and `stand_up` refused to send it, in
+    words that had the robot walking after the ball. It asks, and says whose the duck is once it is
+    up."""
+    duck = FakeRobotd(policy="held", fallen=True)
+    setattr(duck, driver, Chase(head=[0.0, 0.2, 0.3, 0.0], twist=[0.0, 0.0, 0.0]))
+    duck.on_enable = UP
+    async with _a_duck_to_stand_up(duck, {}) as (_, ex):
+        stood = await ex.run_verb("stand_up", {})
+        assert stood.ok and stood.summary.startswith("upright after "), stood.summary
+        assert SAYS["microduck", driver][0] in stood.summary.partition(", and now ")[2]
+        assert duck.methods().count(up.ROBOT_ENABLE.name) == 1
+
+
+@in_no_time
+async def test_a_dot_seen_for_a_moment_does_not_end_the_wait_for_a_duck_getting_up() -> None:
+    """Laser tracking is meant to be left on, and a duck being worked upright sweeps its camera
+    across the room, so a red lamp can be its dot for a moment. robotd's own tries go on through it
+    (main.rs:3702-3714), and `stand_up`, which sends nothing more anyway, ended its wait at that
+    frame and answered that it had failed over a duck that was up a second later."""
+    duck = FakeRobotd(**TRYING)
+    duck.laser = Chase()  # on, with no dot in sight
+    dot = Chase(head=[0.0, 0.2, 0.3, 0.0], twist=[0.1, 0.0, 0.0])
+    then = {1.0: {"laser": dot}, 1.3: {"laser": Chase()}, 2.0: UP}
+    async with _a_duck_to_stand_up(duck, then) as (_, ex):
+        stood = await ex.run_verb("stand_up", {})
+        assert stood.ok and stood.summary.startswith("upright after 2."), stood.summary
+
+
+def test_a_duck_rocking_through_vertical_over_a_late_link_is_not_upright(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """robotd calls a duck up once it has been up for a fifth of a second by its own clock, "so a
+    robot rocking through vertical on its way up is not called standing" (main.rs:242-243). Roboglot
+    counted that fifth between the moments frames came. Here the duck is up in two frames a tenth of
+    a second apart and down in the one before, and the second of the two is held up on the way by as
+    long as a resent segment is: it was upright for as long as the next frame took to come. Every
+    frame carries when it was taken (`up.STATE_T_NS`), which odometry is timed by already. One that
+    does not is still timed by when it came, and nothing is measured across the two."""
+    now = 100.0
+    monkeypatch.setattr(jsonrpc_unix, "time", SimpleNamespace(monotonic=lambda: now))
+    fake = FakeRobotd(policy="walk")
+    period = 1.1 * up.UPRIGHT_FOR_S / 2  # two of them are the measure and a little more
+
+    def upright(late_s: float, *, robots: Callable[[int], bool]) -> list[bool | None]:
+        """What the transport makes of the duck at each of four frames, the third `late_s` late and
+        each with robotd's clock on it where `robots` says."""
+        nonlocal now
+        t = JsonRpcUnixTransport("tcp://127.0.0.1:1")
+        t.answered = {"api_version": CURRENT_API, "daemon_version": fake.daemon_version}
+        made = []
+        for tick, down in enumerate([True, False, False, False]):
+            fake.gravity = ON_ITS_FRONT if down else [0.0, 0.0, -1.0]
+            frame = fake.frame()["params"]
+            frame["t_ns"] = round((50.0 + tick * period) * 1e9)
+            if not robots(tick):
+                del frame["t_ns"], frame["t"]
+            now = 100.0 + tick * period + (late_s if tick == 2 else 0.0)
+            t._took_state(frame)
+            made.append(t._upright(frame))
+        return made
+
+    late = 0.95 * period  # it comes just before the next
+    assert upright(late, robots=lambda _: True) == [False, False, False, True]
+    assert upright(late, robots=lambda _: False) == [False, False, True, True]
+    assert upright(0.0, robots=lambda tick: tick != 2) == [False, False, False, False]
+
+
+async def test_a_duck_lying_just_short_of_fallen_is_not_upright(registry: VerbRegistry) -> None:
+    """robotd's `fallen` is a trunk more than 60 degrees over, and its own answer to a fall leaves a
+    duck on its front at 58, with the policy driving it and the label `walk`. `stand_up` read that
+    as standing, said `already upright` of a duck on the floor and asked for nothing. It goes by
+    robotd's own measure of up, on a robotd that has one, and asks, and calls the duck upright once
+    it is."""
+    fake = FakeRobotd(policy="walk")
+    fake.gravity = ON_ITS_FRONT
+    result, waited, _ = await _stands_up(fake, registry, {5.0: {"gravity": None}})
+    assert result.ok and result.summary == "upright after 5.0 s", result.summary
+    assert waited == 5.0
+    assert fake.methods().count(up.ROBOT_ENABLE.name) == 1, "a duck on the floor is asked for"
+
+    fake = FakeRobotd(policy="walk")
+    fake.gravity = ON_ITS_FRONT
+    result, waited, _ = await _stands_up(fake, registry, {})
+    assert not result.ok and "the duck is still down 16 s later" in result.summary, result.summary
+
+
+async def test_a_duck_rocking_through_vertical_is_not_upright(registry: VerbRegistry) -> None:
+    """A policy working a duck up rocks it, and a single frame on the way past vertical read as a
+    duck on its feet. robotd asks for a fifth of a second of it, "so a robot rocking through
+    vertical on its way up is not called standing" (`up.STAND_UP_WATCH`), and so does `stand_up`:
+    every frame of that long has to say so."""
+    fake = FakeRobotd(policy="walk")
+    fake.rocking = itertools.cycle([ON_ITS_FRONT, [0.0, 0.0, -1.0]])
+    result, waited, _ = await _stands_up(fake, registry, {4.0: {}, 8.0: {"rocking": None}})
+    assert result.ok and result.summary == "upright after 8.0 s", result.summary
+    assert waited == 8.0
+
+
+@pytest.mark.parametrize("release", ["0.18.8", "0.20.1", "0.21.0-rc.1", None])
+async def test_a_robotd_that_tries_no_stand_up_again_is_waited_for_as_it_was(
+    registry: VerbRegistry, release: str | None
+) -> None:
+    """Nothing before daemon-v0.21.0 tries a stand-up again or parks a duck, and nothing there says
+    when a duck is up but the label and `fallen`, so `stand_up` waits ten seconds, calls `held` a
+    posture nobody can tell, and takes a duck that reads as standing for one that stands, word for
+    word as it did. A robotd that names no release, as one whose own build cannot say, is taken for
+    one of them."""
+
+    def older(**duck: Any) -> FakeRobotd:
+        fake = FakeRobotd(api_version=50, **duck)
+        fake.daemon_version = release
+        return fake
+
+    result, waited, _ = await _stands_up(older(**TRYING), registry, {})
+    assert waited == STAND_UP_WAIT_S == 10.0
+    assert result.summary == (
+        "asked the policy to run, and the duck is still down 10 s later: robotd does not promise "
+        "to get a fallen duck up, so it may need a hand"
+    )
+    result, waited, _ = await _stands_up(older(policy="held"), registry, {})
+    assert waited == 10.0 and result.summary.startswith(
+        "asked the policy to run, and 10 s later posture is unknown (robotd reports policy 'held'"
+    ), result.summary
+    result, waited, _ = await _stands_up(older(policy="limp_pose"), registry, {})
+    assert waited == 10.0 and "once it has posed it, so run stand_up again" in result.summary
+    lying = older(policy="walk")
+    lying.gravity = ON_ITS_FRONT
+    result, _, _ = await _stands_up(lying, registry, {})
+    assert result.ok and result.summary == "already upright"
+
+
+async def test_stand_up_stops_waiting_for_a_duck_its_own_brain_takes(
+    registry: VerbRegistry,
+) -> None:
+    """Switched to driving itself while `stand_up` waits, the duck is autod's to get up, and what
+    became of it after that is nothing the request did. The wait ends there and says whose the duck
+    is, rather than run on and judge it."""
+    fake = FakeRobotd(**TRYING)
+    result, waited, _ = await _stands_up(fake, registry, {2.0: {"autonomous": True}})
+    said = result.summary
+    assert not result.ok and said.startswith("asked the policy to run, but robotd"), said
+    assert all(words in said for words in SAYS["microduck", "autonomous"]), said
+    assert waited == 2.0, waited
+
+
+def test_stand_up_has_the_time_its_wait_takes() -> None:
+    """The executor ends a verb at its own timeout, fifteen seconds for `stand_up` whatever it waits
+    for, so a wait of sixteen and a half would have ended as a timeout that says nothing of the
+    duck. Each body's timeout leaves its own wait the same five seconds it always had, and the wait
+    is what robotd's tries add up to, by its defaults: the fall it may be riding down, then four
+    times three seconds and a ramp."""
+    get_up = MICRODUCK.get_up
+    assert get_up is not None and get_up.since == (0, 21, 0)
+    assert get_up.within_s == 1.5 + 0.6 + 4 * (3.0 + 0.6) == 16.5
+    assert verbs_for(MICRODUCK)["stand_up"].timeout_s == 21.5
+    assert HUEBOT.get_up is None and verbs_for(HUEBOT)["stand_up"].timeout_s == 15.0
 
 
 async def test_stand_up_asks_nothing_of_a_duck_nobody_can_see(
@@ -2450,67 +2987,6 @@ async def test_a_verb_that_steers_stops_on_a_robotd_that_does_not_take_its_twist
     await t.close()
 
 
-class _DelayingLink:
-    """A slow link between Roboglot and the fake, as an ssh tunnel to a duck is: every byte each
-    way is held back `delay` seconds and passed on in the order it came, and nothing is lost.
-
-    The delay is read as each piece is passed on, so a test can connect over a quick link and
-    slow it afterwards, and nothing overtakes anything in either direction when it does."""
-
-    def __init__(self, port: int) -> None:
-        self.port = port
-        self.delay = 0.0
-        self.listen = 0
-        self._server: asyncio.AbstractServer | None = None
-        self._tasks: set[asyncio.Task[None]] = set()
-        self._writers: list[asyncio.StreamWriter] = []
-
-    async def start(self) -> None:
-        self._server = await asyncio.start_server(self._accept, "127.0.0.1", 0)
-        self.listen = self._server.sockets[0].getsockname()[1]
-
-    async def _accept(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
-        robot_reader, robot_writer = await asyncio.open_connection("127.0.0.1", self.port)
-        self._writers += [writer, robot_writer]
-        for source, sink in ((reader, robot_writer), (robot_reader, writer)):
-            task = asyncio.create_task(self._carry(source, sink))
-            self._tasks.add(task)
-
-    async def _carry(self, source: asyncio.StreamReader, sink: asyncio.StreamWriter) -> None:
-        held: asyncio.Queue[tuple[float, bytes]] = asyncio.Queue()
-
-        async def deliver() -> None:
-            while True:
-                came, piece = await held.get()
-                if not piece:
-                    sink.close()
-                    return
-                if (wait := came + self.delay - time.monotonic()) > 0:
-                    await asyncio.sleep(wait)
-                sink.write(piece)
-                await sink.drain()
-
-        delivering = asyncio.create_task(deliver())
-        self._tasks.add(delivering)
-        with contextlib.suppress(ConnectionError, OSError):
-            while piece := await source.read(65536):
-                held.put_nowait((time.monotonic(), piece))
-        held.put_nowait((time.monotonic(), b""))
-
-    async def stop(self) -> None:
-        for task in self._tasks:
-            task.cancel()
-        for task in self._tasks:
-            with contextlib.suppress(asyncio.CancelledError, Exception):
-                await task
-        for writer in self._writers:
-            writer.close()
-        if self._server is not None:
-            self._server.close()
-            with contextlib.suppress(TimeoutError):
-                await asyncio.wait_for(self._server.wait_closed(), timeout=2.0)
-
-
 #: One-way delays for the slow-link tests, in robotd's frame periods at the rate Roboglot
 #: subscribes at. The echo's verdict on a walk comes a round trip and `MOVE_ECHO_FRAMES` frame
 #: periods after its first twist, so over the first a verdict can land inside one of
@@ -2520,14 +2996,12 @@ class _DelayingLink:
 SLOW_LINKS = (1.0, 2.5, 4.0)
 
 
-def _through(port: int) -> JsonRpcUnixTransport:
-    """A transport to `port` on mediad's own `/frame`, whose camera hands out one picture as tall
+def _through(address: str) -> JsonRpcUnixTransport:
+    """A transport to `address` on mediad's own `/frame`, whose camera hands out one picture as tall
     as an alpha's upright 720p, so that Roboglot takes the lens it assumes for an alpha from it as
     a run does (`up.ALPHA_UPRIGHT_FOV`), at the rate any other camera is asked at, which keeps
     the looks between turns as short as a test wants them."""
-    t = JsonRpcUnixTransport(
-        f"tcp://127.0.0.1:{port}", camera_url="http://127.0.0.1:1/frame", camera_fps=CAMERA_FPS
-    )
+    t = JsonRpcUnixTransport(address, camera_url="http://127.0.0.1:1/frame", camera_fps=CAMERA_FPS)
     picture = Image.new("RGB", (9, 16))
 
     async def fetch() -> Image.Image:
@@ -2586,23 +3060,25 @@ async def _over_a_slow_link(
     over a quick one first, since the handshake is not what these tests are about, and return
     its result. The head's fade wait is left out for the same reason. The verb is handed the
     adapter, as a run hands it over, and not the transport inside it: `search_scan` reads which
-    turns robotd took off the object it is handed, and the adapter used to hide it."""
+    turns robotd took off the object it is handed, and the adapter used to hide it.
+
+    Only on a clock that skips ahead (`in_no_time`). These ran in the wall's seconds, over two
+    sockets, and on a busy runner a stop's answer, four periods there and four back, came after the
+    two seconds the transport waits for one: the scan ended on the stop, and the test failed on a
+    link that was slower than its own."""
     await fake.start()
-    link = _DelayingLink(fake.port)
-    await link.start()
-    t = _through(link.listen)
+    t = _through(fake.address)
     try:
         await t.connect()
         assert t.camera_working and t.camera_fov_deg is not None
         t.head_fade_s = 0.0
-        link.delay = periods / STATE_HZ
+        fake.delay = periods / STATE_HZ
         ex = Executor(
             registry, MicroduckAdapter(t), contract=MOVERS.frontmatter, detector=detector(t)
         )
         return await ex.run_verb(verb, params)
     finally:
         await t.close()
-        await link.stop()
         await fake.stop()
 
 
@@ -2612,6 +3088,7 @@ def _turn_ticks(step_deg: float) -> int:
 
 
 @pytest.mark.parametrize("periods", SLOW_LINKS)
+@in_no_time
 async def test_a_scan_over_a_slow_link_stops_when_robotd_takes_no_turn(
     registry: VerbRegistry, periods: float
 ) -> None:
@@ -2647,6 +3124,7 @@ async def test_a_scan_over_a_slow_link_stops_when_robotd_takes_no_turn(
 
 
 @pytest.mark.parametrize("periods", SLOW_LINKS)
+@in_no_time
 async def test_go_to_over_a_slow_link_stops_when_robotd_takes_no_twist(
     registry: VerbRegistry, periods: float
 ) -> None:
@@ -2667,6 +3145,7 @@ async def test_go_to_over_a_slow_link_stops_when_robotd_takes_no_twist(
 
 
 @pytest.mark.parametrize("periods", SLOW_LINKS)
+@in_no_time
 async def test_a_robotd_that_takes_every_twist_is_scanned_and_reached_over_a_slow_link(
     registry: VerbRegistry, periods: float
 ) -> None:
@@ -2860,6 +3339,1038 @@ async def test_a_walk_robotd_takes_is_shown_and_never_held(
     echo = t.move_echo
     assert echo is not None and echo["taken"] is True and echo["twist"] == [0.1, 0.0, 0.0]
     await t.close()
+
+
+# ── the robot's own drivers ──────────────────────────────────────────────────────────────
+
+#: Every verb of either body that needs no camera, for what a robot one of its own drivers has
+#: refuses and what it goes on taking.
+ALL_BUT_SEEING = parse_glot_text(
+    "---\nglot: 0\nname: t\ndescription: d\nverbs:\n"
+    "  allow: [walk, kick, grab, gaze, sit, stand, stand_up, quack]\n"
+    "success: [x]\n---\n# Task\nx\n"
+)
+
+
+@pytest.mark.parametrize(("member", "driver"), TO_NOTHING)
+async def test_a_robot_one_of_its_own_drivers_has_is_sent_nothing_that_moves_it(
+    member: Member, robot: FakeRobotd, driver: str
+) -> None:
+    """A robotd from daemon-v0.21.0 can let the duck do as it likes, and one from daemon-v0.19.0 and
+    after it can have it follow a laser dot or a ball (`up.STATE_AUTONOMOUS`, `up.STATE_LASER`,
+    `up.STATE_SOCCER`). Its frames say so in blocks Roboglot did not read, and the label goes on
+    saying `walk`, so a duck walking about by itself read as standing and took every verb: a walk
+    whose twists took turns on the legs with its own brain's, a kick from wherever it had wandered.
+    While a driver that gives way to nothing has the robot, every verb that moves it is refused
+    before anything goes out, in words that name what has it and what a person beside it can do,
+    and so are a move and a look from a caller that never checked. What only speaks goes on, and a
+    stop goes out whoever has the robot, since no robotd refuses one. Once the driver is off, the
+    robot walks for Roboglot again. On a Huebot all three are such drivers, since nobody has said
+    that its shim puts anything before one."""
+    adapter = await member.connected(robot)
+    t = _transport(adapter)
+    ex = executor_for(adapter, contract=ALL_BUT_SEEING.frontmatter, with_manifest=True)
+    assert (await t.get_state()).extras["own_driver"] is None
+    DRIVERS[driver](robot)
+    await _until(t, lambda s: driver in s)
+    whose, ends = SAYS[member.body.name, driver]
+
+    state = await t.get_state()
+    assert state.posture == "standing", "the label says walk, whoever drives the legs"
+    assert state.extras["own_driver"]["name"] == driver
+    for verb, params in (
+        ("walk", {"vx": 0.1, "duration_s": 0.2}),
+        ("kick", {"leg": "left"}),
+        ("grab", {}),
+        ("gaze", {"direction": "left"}),
+        ("sit", {}),
+        ("stand", {}),
+    ):
+        if verb != "walk" and verb not in member.body.verbs:
+            continue
+        result = await ex.run_verb(verb, params)
+        said = result.summary
+        assert not result.ok and said.startswith(f"cannot {verb}: "), (verb, said)
+        assert whose in said and ends in said, (verb, said)
+    unchecked = _Verb(t)  # a task of its own, as whoever sends one without the executor has
+    for intent in (Intent.move(0.1, 0.0, 0.0), Intent.look(1.0, 0.3, 0.0)):
+        ack = await unchecked.send(intent)
+        assert not ack.accepted, intent
+        if intent.kind == "move" or member.body.looks:
+            assert whose in (ack.reason or "") and ends in (ack.reason or ""), ack.reason
+    await unchecked.end()
+
+    assert (await ex.run_verb("quack", {"text": "hi"})).ok
+    await ex.run_verb("stop", {})
+    assert (await t.send_intent(Intent.stop())).accepted
+    await _landed(t)
+    assert robot.methods().count(up.ROBOT_STOP.name) == 2, "a stop goes out whoever has the robot"
+    assert not MOVING_CALLS & set(robot.methods()), robot.methods()
+
+    _on_its_own_no_more(robot)
+    await _until(t, lambda s: driver not in s)
+    assert (await t.get_state()).extras["own_driver"] is None
+    assert (await ex.run_verb("walk", {"vx": 0.1, "duration_s": 0.2})).ok
+    await adapter.disconnect()
+
+
+@pytest.mark.parametrize(("member", "driver"), TO_NOTHING)
+async def test_a_walk_ends_where_one_of_the_robots_own_drivers_takes_it(
+    member: Member, robot: FakeRobotd, driver: str
+) -> None:
+    """Somebody can switch the duck to driving itself in the middle of a walk of Roboglot's. The
+    walk went on sending its twists against the duck's own brain, and at best ended some frames
+    later saying that robotd had not taken them and another client might have the legs. It ends at
+    its first twist after the frame that says so, naming the driver and what ends it, its stop goes
+    out, and nothing more that moves the duck does until the driver is off, the next verb's twists
+    included."""
+    adapter = await member.connected(robot)
+    t = _transport(adapter)
+    ex = _executor(adapter)
+    whose, ends = SAYS[member.body.name, driver]
+    walking = asyncio.create_task(ex.run_verb("walk", {"vx": 0.1, "duration_s": 10.0}))
+    try:
+        await until_async(lambda: _moves(robot) >= 3, 30.0, what="the walk starting did not happen")
+        DRIVERS[driver](robot)
+        await _until(t, lambda s: driver in s)
+        await _landed(t)
+        taken_at = _moves(robot)
+        result = await _ended(walking, "the walk ending at the twist held back")
+    finally:
+        await _cancelled(walking)
+    said = result.summary
+    assert not result.ok and said.startswith("move refused: ") and whose in said, said
+    assert "until the verb that was moving it ends" in said and ends in said, said
+    assert up.ROBOT_STOP.name in robot.methods(), "the walk's own stop went out"
+
+    state = await t.get_state()
+    assert state.extras["move_hold"] is None, "the hold ended with the walk"
+    assert state.extras["own_driver"]["name"] == driver
+    again = await ex.run_verb("walk", {"vx": 0.1, "duration_s": 0.2})
+    assert not again.ok and again.summary.startswith("cannot walk: ") and whose in again.summary
+    await _landed(t)
+    assert _moves(robot) == taken_at, "a robot.move went out after robotd said whose the duck is"
+    assert (t.move_echo or {}).get("taken") is not False, "robotd took every twist it was sent"
+    await adapter.disconnect()
+
+
+@pytest.mark.parametrize("driver", GIVE_WAY)
+@in_no_time
+async def test_a_walk_goes_past_a_dot_or_a_ball_and_says_what_has_the_duck_after_it(
+    driver: str,
+) -> None:
+    """robotd gives a client's moving twist the legs over both, for as long as one younger than the
+    deadman keeps coming, and Roboglot's do, ten a second against half of one. So a walk is what
+    takes a duck away from where a dot or a ball is walking it, and it was refused with them, with
+    nothing left in its place: a stop is one of the zero twists both put their own in place of. It
+    goes out, every frame while it lasts goes by it, and it is the walk it says it was. Once it is
+    over the driver has the duck again, and its answer says that, off a frame from after its stop,
+    with what ends it and that `sit` halts the duck. Without the dot it says what it always did."""
+    async with serving(FakeRobotd()) as duck:
+        adapter = await MEMBERS[0].connected(duck)
+        t = _transport(adapter)
+        ex = _executor(adapter)
+        whose, ends = SAYS["microduck", driver]
+        went_by: list[list[float]] = []
+        took = t._took_state
+
+        def seen(params: Any) -> None:
+            went_by.append(_legs(params))
+            took(params)
+
+        async with driven_by(duck, driver):
+            await _frames(t, lambda s: driver in s)
+            t._took_state = seen  # type: ignore[method-assign]
+            walked = await ex.run_verb("walk", {"vx": -0.1, "duration_s": 1.0})
+            mine, theirs = went_by.count([-0.1, 0.0, 0.0]), went_by.count(THEIR_TWIST)
+            assert walked.ok and mine > theirs, (mine, theirs, walked.summary)
+            said = walked.summary
+            over, _, now = said.partition(", and now ")
+            assert over == "walked vx=-0.10 vy=0.00 wz=0.00 for 1.0s", said
+            assert whose in now and ends in now and "`sit` halts the duck's legs" in now, said
+            assert t.stop_error is None, "the walk's own stop is no brake that failed"
+            assert _legs(t._last_state or {}) == THEIR_TWIST, (
+                "and the frame it was read off says so"
+            )
+        await _frames(t, lambda s: driver not in s)
+        plain = await ex.run_verb("walk", {"vx": -0.1, "duration_s": 1.0})
+        assert plain.ok and plain.summary == over, plain.summary
+        await adapter.disconnect()
+
+
+@in_no_time
+async def test_a_walk_that_has_the_legs_is_not_ended_for_a_dot_that_has_the_head() -> None:
+    """A dot that shows while Roboglot walks takes the head and not the legs: the frame says `head`
+    and no `walk`, and goes by Roboglot's twist. The walk was ended for it, its stop zeroed the
+    twist, and that is what gave the dot the legs: the duck turned and walked to the dot for the
+    rest of the time it had been asked to walk away from it."""
+    async with serving(FakeRobotd()) as duck:
+        adapter = await MEMBERS[0].connected(duck)
+        t = _transport(adapter)
+        ex = _executor(adapter)
+        duck.laser = Chase()  # on, with no dot in sight
+        began = t.now()
+        walking = asyncio.create_task(ex.run_verb("walk", {"vx": -0.1, "duration_s": 2.0}))
+        await _frames(t, lambda s: _legs(s) == [-0.1, 0.0, 0.0])
+        async with driven_by(duck, "laser"):
+            await _frames(t, lambda s: bool(s["laser"].get("head")))
+            shown = dict(t._last_state or {})
+            assert "walk" not in shown["laser"] and _legs(shown) == [-0.1, 0.0, 0.0], shown
+            assert (await t.get_state()).extras["move_hold"] is None
+            walked = await walking
+        assert walked.ok and walked.summary.startswith("walked vx=-0.10 "), walked.summary
+        assert t.now() - began >= 2.0, "it ran to its end"
+        await adapter.disconnect()
+
+
+@in_no_time
+async def test_a_walk_of_nothing_does_not_go_past_a_dot() -> None:
+    """What robotd puts before the dot is a twist that moves, and one of zero asks for nothing, so a
+    `move` at no speed, which a pilot may ask for to stand still a while, would have answered that
+    it walked at 0.00 for a second over a duck the dot had walked off meanwhile."""
+    async with serving(FakeRobotd()) as duck:
+        adapter = await MEMBERS[0].connected(duck)
+        async with driven_by(duck, "laser"):
+            await _frames(_transport(adapter), lambda s: "laser" in s)
+            stood = await _executor(adapter).run_verb("walk", {"vx": 0.0, "duration_s": 1.0})
+            assert not stood.ok and "laser tracking has the duck" in stood.summary, stood.summary
+        assert up.ROBOT_MOVE.name not in duck.methods()
+        await adapter.disconnect()
+
+
+@pytest.mark.parametrize("driver", GIVE_WAY)
+@in_no_time
+async def test_a_duck_a_dot_or_a_ball_walks_can_be_sat_down_and_got_up(driver: str) -> None:
+    """The one thing Roboglot can send that halts such a duck and keeps it halted: robotd walks no
+    duck on its seat, whoever asks, starts no kick from it, and neither driver stands one up, as
+    autonomous mode does. `sit` was refused with everything else. `stand` goes out as well, and
+    says whose the duck is once it is on its feet, since it walks off then."""
+    async with serving(FakeRobotd()) as duck:
+        duck.sits = True
+        adapter = await MEMBERS[0].connected(duck)
+        t = _transport(adapter)
+        ex = _executor(adapter)
+        whose, ends = SAYS["microduck", driver]
+        async with driven_by(duck, driver):
+            await _frames(t, lambda s: driver in s)
+            sat = await ex.run_verb("sit", {})
+            assert sat.ok and sat.summary == "now sitting", sat.summary
+            assert (await t.get_state()).posture == "sitting"
+            stood = await ex.run_verb("stand", {})
+            assert stood.ok and stood.summary.startswith("now standing, and now "), stood.summary
+            assert whose in stood.summary and ends in stood.summary, stood.summary
+        assert [r["params"] for r in duck.requests if r["method"] == up.ROBOT_DO.name] == [
+            {"skill": "sit_toggle"}
+        ] * 2
+        await adapter.disconnect()
+
+
+@pytest.mark.parametrize("driver", GIVE_WAY)
+@in_no_time
+async def test_what_looks_first_or_goes_by_what_it_saw_is_refused_past_a_dot_or_a_ball(
+    driver: str,
+) -> None:
+    """Between two steps of these the head or the legs are the driver's: a bearing is off by what
+    the head was turned, a ball is no longer where it was seen, and a walk to a place goes by a
+    place the duck has been walked away from. Each is refused as it starts, in words that name what
+    has the duck, what halts it and what ends it, and nothing that moves the duck goes out. That is
+    every verb the duck has but the ones that do what they were asked (`drivers.AS_ASKED`) and the
+    ones that move nothing, so a verb added later is refused as well until somebody names it."""
+    async with serving(FakeRobotd()) as duck:
+        t = _seeing(duck)
+        adapter = MicroduckAdapter(t)
+        manifest = await adapter.connect()
+        ex = executor_for(adapter, with_manifest=True, detector=_BallAhead(distance_m=1.0))
+        whose, ends = SAYS["microduck", driver]
+        asks: dict[str, dict[str, Any]] = {
+            "go_to": {"target": "ball"},
+            "search_scan": {"target": "ball"},
+            "approach_and": {"target": "ball", "then": "kick"},
+            "go_to_place": {"name": "the mat"},
+            "gaze": {"direction": "left"},
+            "watch": {"target": "the ball"},
+            "kick": {"leg": "left"},
+            "grab": {},
+        }
+        assert set(asks) == set(manifest.verb_names()) - WHILE_PAUSED - AS_ASKED
+        async with driven_by(duck, driver):
+            await _frames(t, lambda s: driver in s)
+            for verb, params in asks.items():
+                said = (await ex.run_verb(verb, params)).summary
+                assert said.startswith(f"cannot {verb}: ") and whose in said, said
+                assert "nothing that looks first or goes by what it saw" in said, said
+                assert "`sit` halts the duck's legs" in said and ends in said, said
+            loose = _Verb(t)  # a call made outside any verb, which nobody can say what it goes by
+            for intent in (
+                Intent.move(0.1, 0.0, 0.0),
+                Intent.look(1.0, 0.3, 0.0),
+                Intent.do("kick_left"),
+                Intent.enable(True),
+                Intent(kind="pose", params={"pitch": 0.1}),
+            ):
+                ack = await loose.send(intent)
+                assert not ack.accepted and whose in (ack.reason or ""), (intent, ack.reason)
+            await loose.end()
+            assert not (MOVING_CALLS | {up.ROBOT_POSE.name}) & set(duck.methods()), duck.methods()
+        await adapter.disconnect()
+
+
+def test_every_verb_of_the_family_is_told_what_it_may_do_past_a_driver() -> None:
+    """The set of names is the one place that says which kind a verb is, so a name in it that no
+    body has would let nothing through, and a verb the core gains, or an adapter does, has to be of
+    the second kind without anybody remembering to say so."""
+
+    async def spin(ctx: Any, _: Any) -> Any:
+        raise AssertionError("never run")
+
+    known = {name for body in (MICRODUCK, HUEBOT) for name in implementations_for(body)}
+    assert known >= AS_ASKED, AS_ASKED - known
+    driven = RobotState(
+        posture="standing",
+        extras={"own_driver": _follows("laser"), "fall_detection": True},
+    )
+    for body in (MICRODUCK, HUEBOT):
+        for name, verb in implementations_for(body).items():
+            refused = [why for pre in verb.preconditions if (why := pre(driven)) is not None]
+            assert bool(refused) is (name not in AS_ASKED | WHILE_PAUSED), (body.name, name)
+    later = _fitted(MICRODUCK, Verb("spin", "Spin round.", spin))
+    assert [pre(driven) for pre in later.preconditions] != [None], "a verb nobody has named"
+
+
+def _follows(driver: str) -> dict[str, Any]:
+    """`extras.own_driver` while `driver` has the duck."""
+    words = MICRODUCK.words.own_drivers[driver]
+    return Driver(driver, words.what, words.past, words.end)._asdict()
+
+
+@pytest.mark.parametrize(
+    "verb", ["walk", "gaze", "kick", "sit", "stand_up", "pose"], ids=lambda verb: verb
+)
+@in_no_time
+async def test_nothing_moves_a_duck_a_driver_took_after_the_precondition_was_read(
+    verb: str,
+) -> None:
+    """A precondition is read once, and a driver can take the duck between that and the verb's one
+    call. The transport reads every frame, so by the time the call is about to be written it knows.
+    It refused a `robot.move` and a `robot.look` on it, whoever asked, and passed on a `robot.do`, a
+    `robot.enable` and a `robot.pose`: a kick, a seat and a policy given back went out to a duck
+    whose own brain had it, and answered that they had been done. One check is made for all of
+    them now. Autonomous mode is switched on here as the verb hands its intent over, and the intent
+    waits for a frame that says so."""
+    call = {
+        "walk": up.ROBOT_MOVE.name,
+        "gaze": up.ROBOT_LOOK.name,
+        "kick": up.ROBOT_DO.name,
+        "sit": up.ROBOT_DO.name,
+        "stand_up": up.ROBOT_ENABLE.name,
+        "pose": up.ROBOT_POSE.name,  # which no verb sends
+    }[verb]
+    async with serving(FakeRobotd(fallen=verb == "stand_up")) as duck:
+        adapter = await MEMBERS[0].connected(duck)
+        t = _transport(adapter)
+        send = t.send_intent
+
+        async def raced(intent: Intent) -> Any:
+            duck.autonomous = True
+            await _frames(t, lambda s: s.get("autonomous") is True)
+            return await send(intent)
+
+        t.send_intent = raced  # type: ignore[method-assign]
+        if verb == "pose":
+            ack = await asyncio.create_task(
+                t.send_intent(Intent(kind="pose", params={"pitch": 0.1}))
+            )
+            ok, said = ack.accepted, ack.reason or ""
+        else:
+            params = {"duration_s": 0.2} if verb == "walk" else {}
+            result = await _executor(adapter).run_verb(verb, params)
+            ok, said = result.ok, result.summary
+        assert not ok and "robotd's autonomous mode is on" in said, said
+        await _landed(t)
+        assert call not in duck.methods(), f"{call} went out, and {verb} answered {said!r}"
+        await adapter.disconnect()
+
+
+@in_no_time
+async def test_a_walk_a_driver_took_after_its_last_twist_says_so() -> None:
+    """A walk is ended by its next twist, and the last has none after it, and a nudge of a tenth of
+    a second is nothing but a last one. Switched to driving itself in the last slice of a walk, the
+    duck was said to have `walked ... for 0.5s`, with nothing said of what had it and went on
+    walking it. The walk's own stop says it, as any stop does, and a walk its stop did not end is
+    no walk that worked."""
+    async with serving(FakeRobotd()) as duck:
+        adapter = await MEMBERS[0].connected(duck)
+        t = _transport(adapter)
+        slices, sleep = 0, t.sleep
+
+        async def last_slice(seconds: float) -> None:
+            nonlocal slices
+            slices += 1
+            await sleep(seconds)
+            if slices == 5:  # half a second of a twist every tenth of one
+                duck.autonomous = True
+                await _frames(t, lambda s: s.get("autonomous") is True)
+
+        t.sleep = last_slice  # type: ignore[method-assign]
+        walked = await _executor(adapter).run_verb("walk", {"vx": 0.1, "duration_s": 0.5})
+        assert slices == 5 and not walked.ok, walked.summary
+        assert walked.summary.startswith(
+            "walked vx=0.10 vy=0.00 wz=0.00 for 0.5s. But move's stop went out, and the robot may "
+            "still be driving itself: robotd's autonomous mode is on"
+        ), walked.summary
+        assert walked.data["stop_driven_on"] is True, walked.data
+        await adapter.disconnect()
+
+
+# ── a stop that does not stop the robot ─────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize("driver", DRIVERS)
+@in_no_time
+async def test_a_stop_says_what_goes_on_driving_the_robot_and_what_ends_that(
+    member: Member, driver: str
+) -> None:
+    """`robot.stop` zeroes the twist robotd's clients share and ends none of the three
+    (`up.ROBOT_STOP`), and the frames Roboglot itself reads say which has the robot and go on
+    showing its twist. The stop answered `ok: stopped (velocity zeroed)` all the same, to a pilot,
+    to a person at `roboglot drive` and at the page, each of whom had nothing more to reach for.
+    It goes out as it did, and its answer is not ok and not `stopped`: it says that it went out,
+    what goes on driving the robot and what ends that. On a Huebot it says what the shim's frames
+    say and nothing of what a stop does there, which nobody has said. Once nothing has the robot
+    a stop stops it, and says so as it always did."""
+    async with serving(member.fake()) as robot:
+        adapter = await member.connected(robot)
+        t = _transport(adapter)
+        ex = _executor(adapter)
+        whose, ends = SAYS[member.body.name, driver]
+        async with driven_by(robot, driver):
+            await _frames(t, lambda s: driver in s)
+            stopped = await ex.run_verb("stop", {})
+            after = await _next_frames(t, 3)
+            assert all(_legs(f) == THEIR_TWIST for f in after), "the stand-in's driver walks on"
+            said = stopped.summary
+            assert not stopped.ok and "stopped" not in said, said
+            assert said.startswith(
+                "stop went out, and the robot may still be driving itself: "
+            ) and said.endswith(MEMBER_ENDS[member.body.name, driver]), said
+            assert whose in said and ends in said, said
+            assert stopped.data == {"stop_driven_on": True}, stopped.data
+            assert (await t.get_state()).extras["stop_error"] in said
+        assert up.ROBOT_STOP.name in robot.methods()
+        await _frames(t, lambda s: driver not in s)
+        again = await ex.run_verb("stop", {})
+        assert again.ok and again.summary == "stopped (velocity zeroed)", again.summary
+        assert t.stop_error is None and t.stop_driven_on is False
+        await adapter.disconnect()
+
+
+#: How each body's answer to a stop closes: what a person beside the robot does, after what still
+#: goes past the driver where something does.
+MEMBER_ENDS = {
+    ("microduck", "autonomous"): "`robotctl autonomous off` on it",
+    ("microduck", "soccer"): "or to press any button of its gamepad",
+    ("microduck", "laser"): "or to run `robotctl laser-track off` on it",
+    ("huebot", "autonomous"): "Ask whoever is with Huebot to switch its own behaviours off",
+    ("huebot", "soccer"): "Ask whoever is with Huebot to end the game",
+    ("huebot", "laser"): "to take the laser away or to switch the tracking off",
+}
+
+
+@in_no_time
+async def test_a_stop_beside_a_walk_past_a_dot_says_that_the_dot_has_the_legs_again() -> None:
+    """While a walk has the legs no frame says that the dot does, and the twist the stop zeroes is
+    all that keeps it from them: on the next tick the duck sets off after it. Read off the newest
+    frame there is as the stop is answered, the duck was stopped. The answer is read off the second
+    frame after it, the first that cannot be one built before robotd read the stop. The walk the
+    stop ended says where it ended, and what has the duck."""
+    async with serving(FakeRobotd()) as duck:
+        adapter = await MEMBERS[0].connected(duck)
+        t = _transport(adapter)
+        ex = _executor(adapter)
+        async with driven_by(duck, "laser"):
+            walking = asyncio.create_task(ex.run_verb("walk", {"vx": -0.1, "duration_s": 10.0}))
+            await _frames(t, lambda s: _legs(s) == [-0.1, 0.0, 0.0] and "walk" not in s["laser"])
+            duck.laser = Chase(twist=list(THEIR_TWIST))  # which has the head of it as well by then
+            await _frames(t, lambda s: not {"walk", "head"} & set(s["laser"]))
+            stopped = await ex.run_verb("stop", {})
+            assert not stopped.ok and "laser tracking has the duck" in stopped.summary, stopped
+            ended = await walking
+            assert not ended.ok and ended.data["ended_by"] == STOP_ENDED, ended
+            assert ended.summary.startswith("move: a stop was sent while it ran, so it stopped "), (
+                ended.summary
+            )
+            assert ", and now robotd's laser tracking has the duck" in ended.summary, ended.summary
+        await adapter.disconnect()
+
+
+@in_no_time
+async def test_a_stop_waits_for_a_frame_only_where_a_driver_is_on() -> None:
+    """What the answer waits for costs a stop two frames, and a duck none of its own drivers is on
+    has nothing to wait for: its stop ends as robotd answers it, as it did. Where one is on and no
+    frame comes to say who has the duck, a stop waits for as long as a frame is believed and leaves
+    it open, since a duck that a dot was on a second ago is not one to call stopped."""
+    async with serving(FakeRobotd()) as duck:
+        adapter = await MEMBERS[0].connected(duck)
+        t = _transport(adapter)
+        began, read = t.now(), t._frames_read
+        await t.stop()
+        assert t.now() == began and t._frames_read == read and t.stop_error is None
+
+        duck.laser = Chase()  # on, with no dot in sight
+        await _frames(t, lambda s: "laser" in s)
+        await t.stop()
+        assert t.stop_error is None, "and no dot has it"
+
+        assert duck._stream is not None
+        duck._stream.cancel()  # the last frame there will be
+        began = t.now()
+        await t.stop()
+        assert t.now() - began == pytest.approx(state_stale_after_s(STATE_HZ))
+        assert t.stop_driven_on and "none has come since the stop to say" in (t.stop_error or "")
+        await adapter.disconnect()
+
+
+@pytest.mark.parametrize("driver", DRIVERS)
+@in_no_time
+async def test_a_robot_met_is_not_promised_a_pause_the_duck_does_not_keep(driver: str) -> None:
+    """A robot met over Robot Passport asks this one to hold still. Roboglot runs `stop` for it, and
+    its answer goes to the other robot, which plans on it: on a duck that one of its own drivers
+    walks it was `ok: stopped, and holding still for 5 s`, over a duck walking on. The pause is
+    declined, as it is by a robot that could not stop. Only the handler's own coroutine is run here,
+    on the executor's loop, as the handler's thread has it run."""
+    async with serving(FakeRobotd()) as duck:
+        adapter = await MEMBERS[0].connected(duck)
+        t = _transport(adapter)
+        ex = _executor(adapter)
+        ex.open_to_peers = True
+        courtesy = Courtesy(ex, asyncio.get_running_loop())
+        async with driven_by(duck, driver):
+            await _frames(t, lambda s: driver in s)
+            answer = await courtesy._paused(5)
+            assert answer.result == "no" and answer.reason == "it could not stop", answer
+        await _frames(t, lambda s: driver not in s)
+        assert (await courtesy._paused(5)).result == "ok"
+        await adapter.disconnect()
+
+
+@pytest.mark.parametrize("stays", [True, False], ids=["stays", "goes-again"])
+@in_no_time
+async def test_go_to_says_the_body_stopped_only_where_it_did(stays: bool) -> None:
+    """`go_to` ends at the first twist refused, and said `so the body stopped` whatever the stop it
+    then sent had done: of a duck that a dot walked on as it spoke. It says that its walk ended
+    there, that its stop went out, and that the duck may still be driving itself, and the reason
+    once. Where the dot has gone by the time of the stop, the body did stop."""
+    async with serving(FakeRobotd()) as duck:
+        t = _seeing(duck)
+        adapter = MicroduckAdapter(t)
+        await adapter.connect()
+        ex = _executor(adapter, detector=_BallAhead(distance_m=1.0))
+        going = asyncio.create_task(ex.run_verb("go_to", {"target": "ball", "timeout_s": 30}))
+        await until_async(lambda: _moves(duck) >= 3, 30.0, what="go_to steering did not happen")
+        async with driven_by(duck, "laser"):
+            await _frames(t, lambda s: bool((s.get("laser") or {}).get("head")))
+            if not stays:
+                duck.laser = None
+                await _frames(t, lambda s: "laser" not in s)
+            ended = await going
+        said = ended.summary
+        refused = (
+            "robotd's laser tracking has the duck: its legs or its head are following a dot on the "
+            "floor. "
+        )
+        so = "its walk ended there" if stays else "the body stopped"
+        assert said.startswith(f"go_to: a twist was refused, so {so}: {refused}"), said
+        assert said.count("following a dot") == 1, said
+        told = "But go_to's stop went out, and the robot may still be driving itself, for the same"
+        assert (told in said) is stays and ("stop_driven_on" in ended.data) is stays, said
+        await adapter.disconnect()
+
+
+class _SeenOnce:
+    """A detector that sees nothing until `seen` is set, and then a ball in the middle of every
+    picture, as a ball beside the dot the head is following is in the middle of the picture."""
+
+    name = "seen_once"
+
+    def __init__(self) -> None:
+        self.seen = False
+
+    def detect(self, image: Image.Image) -> list[Detection]:
+        return _BallAhead(distance_m=1.0).detect(image) if self.seen else []
+
+
+@in_no_time
+async def test_a_scan_whose_look_was_refused_reports_no_bearing_off_the_driven_head() -> None:
+    """`search_scan` centres the head again after each of its turns, and reads the next picture's
+    bearings as the duck's. It threw that look's answer away, where the look it opens with ends it,
+    so once a dot had the head and the look was refused, a ball in the next picture ended the scan
+    as found, dead ahead, over a head turned 34 degrees, and nothing said that the dot had the duck.
+    The scan ends on it, with how far it had turned and what has the duck. The dot comes here after
+    the scan's first turn, with the duck standing."""
+    async with serving(FakeRobotd()) as duck:
+        t = _seeing(duck)
+        adapter = MicroduckAdapter(t)
+        await adapter.connect()
+        eye = _SeenOnce()
+        ex = _executor(adapter, detector=eye)
+        send, answers = t.send_intent, []
+
+        async def watched(intent: Intent) -> Any:
+            """Put the dot down as the scan is about to centre its head again after its first turn,
+            and go on once a frame has shown it."""
+            if intent.kind != "look":
+                return await send(intent)
+            if len(answers) == 1:
+                duck.laser = Chase(head=[0.0, 0.2, 0.6, 0.0], twist=[0.0, 0.0, 0.0])
+                await _frames(t, lambda s: bool((s.get("laser") or {}).get("head")))
+                eye.seen = True
+            answers.append(await send(intent))
+            return answers[-1]
+
+        t.send_intent = watched  # type: ignore[method-assign]
+        scanned = await ex.run_verb("search_scan", {"target": "ball", "max_steps": 3})
+        head = (await t.get_state()).extras["head_yaw_deg"]
+        assert len(answers) == 2 and head == pytest.approx(math.degrees(0.6), abs=1.0)
+        said = scanned.summary
+        assert not scanned.ok and said.startswith(
+            "search_scan: the look that centres the head was refused, so the scan stopped after 1 "
+            "of 3 turns "
+        ), said
+        assert "robotd's laser tracking has the duck" in said and scanned.data["steps"] == 1, said
+        await adapter.disconnect()
+
+
+async def test_a_go_to_waiting_with_the_duck_stopped_does_not_walk_on_from_a_dot(
+    registry: VerbRegistry, robotd: FakeRobotd
+) -> None:
+    """Laser tracking has the legs only while no client is asking for them, and a twist of zero asks
+    for nothing (`up.STATE_LASER`). `go_to` sends one when no frame comes for a while, so a dot that
+    shows then walks the duck off, and a frame that comes while it does would have had `go_to`
+    steer on from wherever the dot had taken the duck, with the dot taking the legs back at every
+    zero. The frame that says the dot has the duck holds `go_to` back though it sends nothing, and
+    it ends at its next twist, also once the dot has gone again."""
+    t = _seeing(robotd)
+    await t.connect()
+    seeing = asyncio.Event()
+    seeing.set()
+    see = t.get_frame
+
+    async def gated() -> Image.Image | None:
+        await seeing.wait()
+        return await see()
+
+    t.get_frame = gated  # type: ignore[method-assign]
+    ex = Executor(registry, t, contract=MOVERS.frontmatter, detector=_BallAhead(distance_m=1.0))
+    going = asyncio.create_task(ex.run_verb("go_to", {"target": "ball", "timeout_s": 30}))
+    try:
+        await until_async(lambda: _moves(robotd) >= 3, 30.0, what="go_to steering did not happen")
+        mark = len(robotd.notifications)
+        seeing.clear()
+        zero = {"vx": 0.0, "vy": 0.0, "vyaw": 0.0}
+        await until_async(
+            lambda: any(n["params"] == zero for n in robotd.notifications[mark:]),
+            30.0,
+            what="go_to's last re-send, a zero twist, did not happen",
+        )
+        await _landed(t)
+        stopped_at = _moves(robotd)
+        _follows_a_dot(robotd)
+        await _until(t, lambda s: (s.get("laser") or {}).get("walk") is True)
+        _on_its_own_no_more(robotd)  # the dot is gone before go_to's frame comes
+        await _until(t, lambda s: "laser" not in s)
+        state = await t.get_state()
+        assert not going.done() and state.posture == "unknown"
+        assert "laser tracking has the duck" in state.extras["move_hold"]
+        seeing.set()
+        result = await _ended(going, "go_to ending at the twist held back")
+    finally:
+        await _cancelled(going)
+    said = "go_to: a twist was refused, so the body stopped: robotd's laser tracking has the duck"
+    assert not result.ok and result.summary.startswith(said), result.summary
+    assert "`robotctl laser-track off`" in result.summary
+    await _landed(t)
+    assert _moves(robotd) == stopped_at, "a robot.move went out after the dot had the duck"
+    await t.close()
+
+
+async def test_stand_up_asks_nothing_of_a_duck_that_gets_up_by_itself(
+    registry: VerbRegistry, robotd: FakeRobotd
+) -> None:
+    """In autonomous mode a fallen duck is autod's to get up: it cuts the policy for two seconds so
+    that the duck settles, and gives it back for a second try (`up.STATE_AUTONOMOUS`). `stand_up`
+    sent its `robot.enable` into that, which gives the policy back while autod still waits with the
+    duck limp. It is refused with the mode named, where `has fallen; run stand_up first`, from the
+    verbs that need the duck upright, would send the pilot to it."""
+    robotd.fallen, robotd.autonomous = True, True
+    t = JsonRpcUnixTransport(f"tcp://127.0.0.1:{robotd.port}")
+    await t.connect()
+    ex = Executor(registry, t, contract=MOVERS.frontmatter)
+    for verb, params in (("stand_up", {}), ("walk", {"vx": 0.1}), ("gaze", {"direction": "left"})):
+        result = await ex.run_verb(verb, params)
+        said = result.summary
+        assert not result.ok and said.startswith(f"cannot {verb}: "), said
+        assert "robotd's autonomous mode is on" in said and "stand_up first" not in said, said
+    assert not MOVING_CALLS & set(robotd.methods()), robotd.methods()
+    await t.close()
+
+
+async def test_somebody_holding_the_duck_is_said_before_what_drives_it(
+    registry: VerbRegistry, robotd: FakeRobotd
+) -> None:
+    """The one thing a refusal may never leave out is that the legs are in somebody's hands, and
+    switching autonomous mode off is no answer to that."""
+    robotd.picked_up, robotd.policy, robotd.autonomous = True, "held", True
+    t = JsonRpcUnixTransport(f"tcp://127.0.0.1:{robotd.port}")
+    await t.connect()
+    ex = Executor(registry, t, contract=MOVERS.frontmatter)
+    for verb, params in (("walk", {"vx": 0.1}), ("gaze", {"direction": "left"}), ("stand_up", {})):
+        result = await ex.run_verb(verb, params)
+        assert not result.ok and "somebody is holding the duck" in result.summary, result.summary
+    ack = await t.send_intent(Intent.move(0.1, 0.0, 0.0))
+    assert not ack.accepted and "somebody is holding the duck" in (ack.reason or ""), ack.reason
+    assert (await t.get_state()).extras["own_driver"]["name"] == "autonomous", "and the state says"
+    await t.close()
+
+
+@pytest.mark.parametrize(
+    "state",
+    [
+        {"laser": {"camera": "looking at 1 Hz"}},
+        {"laser": {"camera": "looking at 15 Hz", "walk": False, "head": None}},
+        {"soccer": {"autonomous": False, "phase": "manual", "camera": "", "kicks": 0}},
+        {"autonomous": False, "laser": None, "soccer": None},
+    ],
+    ids=["no-dot", "dot-not-followed", "soccer-by-hand", "off-and-said"],
+)
+async def test_a_mode_that_moves_nothing_takes_nothing_from_roboglot(
+    registry: VerbRegistry, robotd: FakeRobotd, state: dict[str, Any]
+) -> None:
+    """Laser tracking is meant to be left on while somebody drives: with no dot in sight it asks for
+    nothing, and the duck does what it was asked to. Soccer by hand moves nothing either, the pad
+    does. Reading the mode for a driver would refuse every walk for as long as either is on, so only
+    the parts that say the robot is driving itself are read, and a duck with a mode on and nothing
+    driving it walks, looks and holds its gaze."""
+    robotd.extra_state = state
+    t = JsonRpcUnixTransport(f"tcp://127.0.0.1:{robotd.port}", gaze_hold_s=HOLD_S)
+    await t.connect()
+    t.head_fade_s = 0.0
+    assert (await t.get_state()).extras["own_driver"] is None
+    ex = Executor(registry, t, contract=GLOT.frontmatter)
+    looked = await ex.run_verb("gaze", {"direction": "left"})
+    assert looked.ok, looked.summary
+    walked = await ex.run_verb("walk", {"vx": 0.1, "duration_s": 0.2})
+    assert walked.ok, walked.summary
+    looked = await ex.run_verb("gaze", {"direction": "left"})  # the walk's stop ended the first
+    assert looked.ok, looked.summary
+    await until_async(
+        lambda: _heads(robotd) >= 3, 30.0, what="the gaze going out three more times did not happen"
+    )
+    assert t._gaze is not None and t.gaze_released is None
+    await t.close()
+
+
+@pytest.mark.parametrize(
+    ("state", "said"),
+    [
+        ({"autonomous": "on"}, 'autonomous is "on"'),
+        ({"autonomous": 1}, "autonomous is 1"),
+        ({"laser": True}, "laser is true"),
+        ({"laser": {"head": {"at": 1}}}, 'laser.head is {"at": 1}'),
+        ({"laser": {"walk": 1}}, "laser.walk is 1"),
+        ({"soccer": {"autonomous": "true"}}, 'soccer.autonomous is "true"'),
+        ({"soccer": ["a ball"] * 100}, 'soccer is ["a ball", '),
+    ],
+)
+async def test_a_driver_roboglot_cannot_read_moves_nothing(
+    member: Member, robot: FakeRobotd, state: dict[str, Any], said: str
+) -> None:
+    """A word where robotd writes true, or a block whose shape moved in a release Roboglot has not
+    read, may be the duck driving itself. Read for true it would have to be guessed, and for false
+    it was a duck nothing drives. It is neither: what moves the robot is refused, with the value
+    quoted, cut as every other value a frame carries is. A stop goes out, and its answer leaves open
+    what it ended, where it used to say that the robot had stopped."""
+    robot.extra_state = state
+    adapter = await member.connected(robot)
+    t = _transport(adapter)
+    whose = {"microduck": "robotd's state frame says ", "huebot": "the shim's state frame says "}
+    ex = _executor(adapter)
+    result = await ex.run_verb("walk", {"vx": 0.1, "duration_s": 0.2})
+    assert not result.ok and whose[member.body.name] + said in result.summary, result.summary
+    ack = await t.send_intent(Intent.move(0.1, 0.0, 0.0))
+    assert not ack.accepted and said in (ack.reason or ""), ack.reason
+    assert len(ack.reason or "") < 1000, len(ack.reason or "")
+    stopped = await ex.run_verb("stop", {})
+    assert not stopped.ok and said in stopped.summary, stopped.summary
+    assert "leaves it open whether" in stopped.summary and "stopped" not in stopped.summary
+    assert up.ROBOT_STOP.name in robot.methods()
+    assert not MOVING_CALLS & set(robot.methods()), robot.methods()
+    may = "may-drive-itself" in (await adapter.get_state()).summary()
+    assert may, "and the one line a pilot reads each step leaves it open as well"
+    await adapter.disconnect()
+
+
+@pytest.mark.parametrize(
+    ("state", "told"),
+    [
+        ({"laser": {"walk": True}}, "laser"),
+        ({"laser": {"walk": True, "head": 1}}, "laser"),
+        ({"laser": {"walk": True}, "soccer": {"autonomous": 1}}, "soccer?"),
+        ({"laser": {"head": True}, "autonomous": "on"}, "autonomous?"),
+        ({"laser": {"head": True}, "autonomous": True, "soccer": 1}, "autonomous"),
+    ],
+)
+def test_of_what_a_frame_says_the_driver_that_lets_the_least_through_is_told(
+    state: dict[str, Any], told: str
+) -> None:
+    """A dot lets a walk past and a value nobody can read lets nothing past, so a frame that says
+    both was told by the dot and took the walk. What lets the least through comes first. Another
+    value in the block of a dot that has the duck anyway says nothing more."""
+    driver = jsonrpc_unix._own_driver(state)
+    assert driver is not None
+    assert driver.name + ("" if driver.sure else "?") == told
+    assert driver.gives_way is (told == "laser")
+
+
+def test_doctor_says_when_one_of_the_robots_own_drivers_has_it() -> None:
+    """`doctor` is the checklist's go/no-go gate, and a duck in autonomous mode passed it: standing,
+    healthy, every row green, about to walk off as it pleased. The health block names the driver, as
+    a warning: the checklist says to abort on that row, which was drawn as plainly as the policy and
+    the posture above it. The line a pilot reads each step says it too, as it says a body nobody
+    sees fall: it was `posture=standing policy=walk` of a duck on its way out of the room."""
+    with on_its_own_loop(FakeRobotd) as fake:
+        from roboglot import doctor
+        from roboglot_microduck import describe
+
+        def rows() -> dict[str, Any]:
+            address = f"tcp://127.0.0.1:{fake.port}"
+            report = doctor.probe("microduck:jsonrpc", describe("jsonrpc"), address, None, None)
+            assert report.ok and report.error is None, report
+            return {row.what.strip(): row for row in report.rows}
+
+        assert "own_driver" not in rows(), "a duck nothing of its own drives has no such row"
+        fake.autonomous = True
+        row = rows()["own_driver"]
+        assert "robotd's autonomous mode is on" in row.value
+        assert "`robotctl autonomous off`" in row.value and row.state == "warn"
+    state = RobotState(posture="standing", policy="walk")
+    assert state.summary() == "posture=standing policy=walk"
+    state.extras["own_driver"] = _follows("laser")
+    assert state.summary() == (
+        "posture=standing policy=walk drives-itself=laser-more-in-extras.own_driver"
+    )
+
+
+@in_no_time
+async def test_a_second_call_waits_for_the_one_a_driver_that_came_and_went_held() -> None:
+    """Two calls at once from an MCP client. `go_to` waits for a picture while a dot takes the duck
+    and goes again, and a `walk` is asked for meanwhile, which would go past a dot. It is refused
+    with what the hold is for, since the duck reads as unknown for as long as a verb is held back, a
+    stop from beside ends the `go_to`, and the next walk goes out."""
+    async with serving(FakeRobotd()) as duck:
+        t = _seeing(duck)
+        adapter = MicroduckAdapter(t)
+        await adapter.connect()
+        seeing = asyncio.Event()
+        seeing.set()
+        see = t.get_frame
+
+        async def gated() -> Image.Image | None:
+            await seeing.wait()
+            return await see()
+
+        t.get_frame = gated  # type: ignore[method-assign]
+        ex = _executor(adapter, detector=_BallAhead(distance_m=1.0))
+        going = asyncio.create_task(ex.run_verb("go_to", {"target": "ball", "timeout_s": 60}))
+        await until_async(lambda: _moves(duck) >= 3, 30.0, what="go_to steering did not happen")
+        seeing.clear()
+        await _frames(t, lambda s: not any(_legs(s)))  # go_to's zero twist, with no picture
+        _follows_a_dot(duck)
+        await _frames(t, lambda s: "laser" in s)
+        _on_its_own_no_more(duck)
+        await _frames(t, lambda s: "laser" not in s)
+        await _landed(t)
+        sent = _moves(duck)
+        second = await ex.run_verb("walk", {"vx": 0.1, "duration_s": 0.2})
+        assert not second.ok and "laser tracking has the duck" in second.summary, second.summary
+        assert second.summary.endswith("wait for it to end"), second.summary
+        await _landed(t)
+        assert _moves(duck) == sent, "nothing went out for either"
+        assert (await ex.run_verb("stop", {})).ok, "and no dot has the duck by now"
+        seeing.set()
+        ended = await going
+        assert not ended.ok and "a stop was sent while it ran" in ended.summary, ended.summary
+        third = await ex.run_verb("walk", {"vx": 0.1, "duration_s": 0.2})
+        assert third.ok, third.summary
+        await adapter.disconnect()
+
+
+@pytest.mark.parametrize("leaves", [False, True], ids=["stays", "leaves"])
+@in_no_time
+async def test_a_driver_that_comes_before_the_first_twist_lets_none_out(leaves: bool) -> None:
+    """The driver takes the duck while `go_to` waits out its centring look, after its precondition,
+    and has it still at the first twist: none goes out. One that has gone by then is nothing to
+    hold, since nothing of the verb's had walked, and the walk starts on a picture taken after."""
+    async with serving(FakeRobotd()) as duck:
+        t = _seeing(duck)
+        adapter = MicroduckAdapter(t)
+        await adapter.connect()
+        ex = _executor(adapter, detector=_BallAhead(distance_m=1.0))
+        going = asyncio.create_task(ex.run_verb("go_to", {"target": "ball", "timeout_s": 4}))
+        await until_async(
+            lambda: up.ROBOT_LOOK.name in duck.methods(), 30.0, what="the look did not go out"
+        )
+        async with driven_by(duck, "laser"):
+            await _frames(t, lambda s: "laser" in s)
+            if leaves:
+                duck.laser = None
+                await until_async(lambda: _moves(duck) > 0, 30.0, what="no twist went out")
+                assert (await ex.run_verb("stop", {})).ok
+            result = await going
+        assert leaves or "laser tracking has the duck" in result.summary, result.summary
+        await _landed(t)
+        assert bool(_moves(duck)) is leaves
+        await adapter.disconnect()
+
+
+@in_no_time
+async def test_a_walk_a_driver_took_whose_stop_gets_no_answer_says_both() -> None:
+    """The pair: the duck is switched to driving itself, and the stop that follows the refused twist
+    is never answered. The result names the driver, and the stop that could not be delivered rather
+    than one that the duck took and drove on past."""
+    async with serving(FakeRobotd()) as duck:
+        adapter = await MEMBERS[0].connected(duck)
+        t = _transport(adapter)
+        ex = _executor(adapter)
+        walking = asyncio.create_task(ex.run_verb("walk", {"vx": 0.1, "duration_s": 10.0}))
+        await until_async(lambda: _moves(duck) >= 3, 30.0, what="the walk starting did not happen")
+        duck.unanswered = {up.ROBOT_STOP.name}
+        async with driven_by(duck, "autonomous"):
+            walked = await walking
+        assert not walked.ok and "autonomous mode is on" in walked.summary, walked.summary
+        assert "But move's stop could not be delivered" in walked.summary, walked.summary
+        assert t.stop_error and not t.stop_driven_on and "stop_driven_on" not in walked.data
+        await adapter.disconnect()
+
+
+@pytest.mark.parametrize("ending", ["abort", "cancel", "pause", "stop", "hang-up"])
+@in_no_time
+async def test_every_way_out_of_stand_ups_longer_wait_ends_it_at_once(ending: str) -> None:
+    """`stand_up`'s wait of sixteen and a half seconds, ended a moment after its request by a
+    heartbeat or a Ctrl-C (the run's abort), by a caller that goes away, by a pause granted to a
+    robot met, by a stop from beside it and by the link's end. Each ends it within a poll or two, a
+    stop has gone out where there is a link for one, and nothing is left running."""
+    async with serving(FakeRobotd(fallen=True)) as duck:
+        adapter = await MEMBERS[0].connected(duck)
+        ex = _executor(adapter)
+        clock = asyncio.get_running_loop()
+        standing = asyncio.create_task(ex.run_verb("stand_up", {}))
+        await until_async(
+            lambda: up.ROBOT_ENABLE.name in duck.methods(), 30.0, what="the request did not go out"
+        )
+        stops, began = duck.methods().count(up.ROBOT_STOP.name), clock.time()
+        if ending == "abort":
+            ex.abort.set()
+            with pytest.raises(Aborted):
+                await standing
+        elif ending == "cancel":
+            standing.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await standing
+        elif ending == "pause":
+            ex.pause_for(1.0)
+            assert not (await standing).ok
+        elif ending == "stop":
+            assert (await ex.run_verb("stop", {})).ok
+            assert "this stopped waiting for it to get up" in (await standing).summary
+        else:
+            duck.hang_up()
+            assert "nothing reports whether it is upright" in (await standing).summary
+        assert clock.time() - began <= 2 * STAND_UP_POLL_S, ending
+        if ending != "hang-up":
+            assert duck.methods().count(up.ROBOT_STOP.name) > stops
+        assert not ex._moving and not ex._leashes
+        await adapter.disconnect()
+
+
+@in_no_time
+async def test_a_driver_on_a_frame_with_no_safety_moves_nothing_and_is_said_by_the_stop(
+    member: Member,
+) -> None:
+    """A frame that says `autonomous` and carries no `safety` at all, or one that is null: every
+    verb that moves the body is refused as on a body nobody can see, a look as on a driven one, and
+    the stop goes out and says what the frame says has the robot. Once frames say both again and the
+    driver is off, it walks."""
+    async with serving(member.fake()) as robot:
+        adapter = await member.connected(robot)
+        t = _transport(adapter)
+        ex = _executor(adapter)
+        whose, _ = SAYS[member.body.name, "autonomous"]
+        robot.autonomous = True
+        for extra, dropped in (({}, {"safety"}), ({"safety": None}, set())):
+            robot.extra_state, robot.drop_state = extra, dropped
+            await _frames(
+                t, lambda s: s.get("autonomous") is True and not isinstance(s.get("safety"), dict)
+            )
+            for verb in ("walk", "kick", "sit", "stand_up"):
+                result = await ex.run_verb(verb, {})
+                assert not result.ok and "nothing is reporting" in result.summary, result.summary
+            ack = await asyncio.create_task(t.send_intent(Intent.look(1.0, 0.3, 0.0)))
+            assert not ack.accepted
+            stopped = await ex.run_verb("stop", {})
+            assert not stopped.ok and whose in stopped.summary, stopped.summary
+        assert not MOVING_CALLS & set(robot.methods()), robot.methods()
+        robot.extra_state, robot.drop_state, robot.autonomous = {}, set(), False
+        await _frames(t, lambda s: "autonomous" not in s and isinstance(s.get("safety"), dict))
+        assert (await ex.run_verb("walk", {"vx": 0.1, "duration_s": 0.2})).ok
+        await adapter.disconnect()
+
+
+@in_no_time
+async def test_a_gaze_and_a_walk_at_once_keep_their_own_from_a_dot_and_lose_it_to_a_brain() -> None:
+    """A gaze one call holds and a walk another makes, over a dot: the gaze keeps the head and the
+    walk the legs, so neither is the dot's and both go on. Autonomous mode then takes both: the walk
+    ends at its next twist, the gaze is let go of, and nothing goes out after."""
+    async with serving(FakeRobotd()) as duck:
+        adapter = await MEMBERS[0].connected(duck)
+        t = _transport(adapter)
+        ex = _executor(adapter)
+        assert (await ex.run_verb("gaze", {"direction": "left"})).ok
+        walking = asyncio.create_task(ex.run_verb("walk", {"vx": 0.1, "duration_s": 10.0}))
+        await until_async(lambda: _moves(duck) >= 3, 30.0, what="the walk starting did not happen")
+        _follows_a_dot(duck)
+        await _frames(t, lambda s: "laser" in s)
+        heads = _heads(duck)
+        await until_async(
+            lambda: _heads(duck) >= heads + 3, 30.0, what="the gaze going out again did not happen"
+        )
+        assert not walking.done() and t._gaze is not None
+        duck.laser, duck.autonomous = None, True
+        walked = await walking
+        assert "autonomous mode is on" in walked.summary, walked.summary
+        await until_async(lambda: t._gaze is None, 30.0, what="the hold letting go did not happen")
+        await _landed(t)
+        sent = len(duck.notifications)
+        await asyncio.sleep(3 * SHARED_GAZE_HOLD_S)
+        await _landed(t)
+        assert len(duck.notifications) == sent, duck.notifications[sent:]
+        await adapter.disconnect()
+
+
+@pytest.mark.parametrize(
+    "release", [None, "", "dev", 23, ["0.23.1"], "0.21", "v0.23.1", "0.20.99", "0.21.0-rc.2"]
+)
+@in_no_time
+async def test_a_release_that_cannot_be_told_is_an_older_one(release: Any) -> None:
+    """A `hello` that names no release, one that cannot be read and one from before: waited for and
+    judged as before, and nothing raises."""
+    duck = FakeRobotd()
+    duck.daemon_version = release
+    async with serving(duck):
+        adapter = await MEMBERS[0].connected(duck)
+        extras = (await adapter.get_state()).extras
+        assert extras["retries_stand_up"] is False and extras["upright"] is None
+        assert (await adapter.health()).ok
+        await adapter.disconnect()
 
 
 # ── a link that fails ────────────────────────────────────────────────────────────────────
@@ -3248,6 +4759,137 @@ async def test_a_gaze_is_sent_again_until_something_ends_it(
     await t.close()
 
 
+@pytest.mark.parametrize(
+    ("api", "every_s"),
+    [
+        (50, 1.0),  # daemon-v0.18.8, the pin before this one
+        (up.CLIENT_HEAD_SINCE_API - 1, 1.0),
+        (up.CLIENT_HEAD_SINCE_API, 0.5),
+        (CURRENT_API, 0.5),
+    ],
+)
+async def test_a_gaze_is_held_twice_as_often_against_a_robotd_whose_drivers_take_the_head(
+    api: int, every_s: float
+) -> None:
+    """From API 52 robotd's laser tracking, and soccer after it, take the head from a client whose
+    last word on it is a second old (`up.CLIENT_HEAD`), and the hold sent one a second, half of the
+    two seconds robotd waits before it glances. So a gaze was its own only until the next re-send
+    came a moment late. It goes out every half second there, and a robotd from before either
+    driver is sent it once a second, as it was, by the same transport connected again."""
+    fake = FakeRobotd(api_version=CURRENT_API)
+    await fake.start()
+    try:
+        t = JsonRpcUnixTransport(f"tcp://127.0.0.1:{fake.port}")
+        await t.connect()
+        assert t.gaze_hold_s == SHARED_GAZE_HOLD_S == 0.5
+        await t.close()
+        fake.api_version = api
+        await t.connect()
+        assert t.gaze_hold_s == every_s
+        assert (await t.send_intent(Intent.look(1.0, 0.3, 0.0))).accepted
+        assert (await t.get_state()).extras["gaze_hold"]["every_s"] == every_s
+        await t.close()
+
+        quicker = JsonRpcUnixTransport(f"tcp://127.0.0.1:{fake.port}", gaze_hold_s=HOLD_S)
+        await quicker.connect()
+        assert quicker.gaze_hold_s == HOLD_S, "a caller that asked for more often gets it"
+        await quicker.close()
+    finally:
+        await fake.stop()
+
+
+class _LateLink:
+    """A transport's socket with `fake` at the other end of it and no machine in between: each line
+    is in the fake's hands, in the order written, as long after it was written as the next of
+    `late_s`, on the loop's own clock."""
+
+    def __init__(self, fake: FakeRobotd, late_s: Iterator[float]) -> None:
+        self.fake, self.late_s = fake, late_s
+        self.landed: list[str] = []
+
+    def write(self, data: bytes) -> None:
+        line = json.loads(data)
+        asyncio.get_running_loop().call_later(next(self.late_s), self._land, line)
+
+    def _land(self, line: dict[str, Any]) -> None:
+        self.landed.append(line["method"])
+        self.fake._take(line["method"], line["params"])
+
+    async def drain(self) -> None:
+        return None
+
+    def close(self) -> None:
+        return None
+
+    async def wait_closed(self) -> None:
+        return None
+
+
+def test_a_held_gaze_keeps_the_head_from_a_dot_over_a_link_that_is_late(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """robotd gives the head to the dot it follows once a client's last head command is a second
+    old. The hold re-sent its gaze every second, so each one landed as the one before it ran out
+    and the head swung over to the dot whenever a link was a moment late: here every other
+    line is held up for nine tenths of the time between two. Half a second apart they still land
+    inside the second, and the head stays where the pilot pointed it for as long as somebody walks
+    the duck past the dot. Nothing here waits on the machine: the loop's clock, the transport's and
+    the fake's are the one the test moves, and the rule is the fake's own, robotd's
+    (`FakeRobotd._driven`)."""
+    with asyncio.Runner(loop_factory=SteppedLoop) as runner:
+        runner.run(_gaze_against_a_dot(monkeypatch))
+
+
+async def _gaze_against_a_dot(monkeypatch: pytest.MonkeyPatch) -> None:
+    loop = asyncio.get_running_loop()
+    assert isinstance(loop, SteppedLoop)
+    monkeypatch.setattr(jsonrpc_unix, "time", SimpleNamespace(monotonic=loop.time))
+    fake = FakeRobotd()
+    fake.clock = loop.time
+    t = JsonRpcUnixTransport("tcp://127.0.0.1:1")
+    answers = {
+        up.HELLO.name: {"api_version": CURRENT_API, "daemon_version": None, "revision": None},
+        up.ROBOT_SUBSCRIBE.name: {"accepted": True, "skills": STOCK_SKILLS},
+        up.ROBOT_STOP.name: {"accepted": True},
+    }
+
+    async def answered(method: str, _params: dict[str, Any] | None = None) -> Any:
+        return answers[method]
+
+    t.request = answered  # type: ignore[method-assign]
+    t._took_state(fake.frame()["params"])
+    await t._handshake()
+    link = _LateLink(fake, itertools.cycle((0.9 * SHARED_GAZE_HOLD_S, 0.0)))
+    t._writer = link  # type: ignore[assignment]
+
+    gaze = (0.0, 0.1, 0.5, 0.0)  # where the robot.look that has just landed turned the head
+    fake._head_to(list(gaze))
+    t._hold(gaze)
+    await loop.turns()  # the hold waits from now
+    _follows_a_dot(fake)
+    for _tick in range(100):  # ten seconds, with a frame every tenth of one
+        loop.now = round(loop.now + 0.1, 3)
+        await loop.turns()
+        # somebody walks the duck, so what is left for the dot to take is the head
+        fake._take(up.ROBOT_MOVE.name, {"vx": 0.1}, client="padd")
+        frame = fake.frame()["params"]
+        t._took_state(frame)
+        assert frame["head"] == pytest.approx(gaze), (loop.now, frame["laser"])
+    assert t._gaze is not None and t.gaze_released is None, t.gaze_released
+    assert link.landed.count(up.ROBOT_HEAD.name) >= 19, link.landed
+
+    stopping = asyncio.ensure_future(t.stop())  # which waits for the frames that say what it ended
+    for _frame in range(STOP_SHOWN_FRAMES):
+        await loop.turns()
+        t._took_state(fake.frame()["params"])
+    await stopping
+    loop.now += up.CLIENT_HEAD_S  # and once nothing holds it, the dot has the head in a second
+    await loop.turns()
+    fake._take(up.ROBOT_MOVE.name, {"vx": 0.1}, client="padd")
+    assert fake.frame()["params"]["laser"]["head"] is True
+    await t.close()
+
+
 async def test_a_later_look_replaces_the_held_gaze(robotd: FakeRobotd) -> None:
     """A hold that went on sending the head of the look before would pull the head back from
     the one after, so the old hold ends before the new look goes out, and every `robot.head`
@@ -3470,6 +5112,31 @@ async def test_a_head_somebody_else_steers_is_let_go_of(robotd: FakeRobotd) -> N
     assert released.startswith("overridden: robot.state.head went from"), released
     assert "another client is steering the head" in released
     await _nothing_more_goes_out(t, robotd)
+    await t.close()
+
+
+@pytest.mark.parametrize("driver", DRIVERS)
+async def test_a_gaze_is_let_go_of_once_one_of_the_robots_own_drivers_has_the_duck(
+    robotd: FakeRobotd, driver: str
+) -> None:
+    """A held gaze went out on against whatever had the duck. autod writes the head fifty times a
+    second, so the head twitched back to the gaze at every re-send, and a dot that walks the duck
+    off takes the head as soon as a re-send is late. The hold let go only where
+    `robot.state.head` moved off the gaze, and then said that another client was steering the head,
+    which sent whoever read it looking for a second program. It ends at the frame that says what
+    has the duck, says which that is, and sends the head nothing more."""
+    t = await _looked(robotd)
+    DRIVERS[driver](robotd)
+    await _until(t, lambda s: driver in s)
+    await _landed(t)
+    sent = _heads(robotd)
+    await until_async(lambda: t._gaze is None, 30.0, what="the hold letting go did not happen")
+    extras = (await t.get_state()).extras
+    assert extras["gaze_hold"] is None
+    released = extras["gaze_released"] or ""
+    assert released.startswith(f"overridden: {SAYS['microduck', driver][0]}"), released
+    await _nothing_more_goes_out(t, robotd)
+    assert _heads(robotd) == sent, "a robot.head went out after robotd said whose the duck is"
     await t.close()
 
 

@@ -43,6 +43,7 @@ from roboglot.safety import (
 )
 from roboglot.transport.base import (
     DEFAULT_CAMERA_NAME,
+    STOP_FATES,
     WENT_OUT,
     Ack,
     CameraFrame,
@@ -1389,37 +1390,41 @@ async def test_an_abort_whose_stop_did_not_land_does_not_say_a_stop_was_sent() -
 class _WentOutStop(MockTransport):
     """A body whose stop went out over a link that has given no sign of life since, and says so
     as the rosbridge, XLeRobot and AlohaMini transports do: why in `stop_error`, beside
-    `stop_unconfirmed`, without raising. One `held` waits for the test to let its stop answer
-    (`answer`), for a stop answered after the executor stopped waiting for it: when it ends is
-    the test's to say, not the machine's."""
+    `stop_unconfirmed`, without raising. With `flag` the other of `STOP_FATES`, one that took its
+    stop and goes on driving itself, as a Microduck's does. One `held` waits for the test to let
+    its stop answer (`answer`), for a stop answered after the executor stopped waiting for it: when
+    it ends is the test's to say, not the machine's."""
 
-    def __init__(self, *, held: bool = False) -> None:
+    def __init__(self, *, held: bool = False, flag: str = "stop_unconfirmed") -> None:
         super().__init__()
         self.held = held
+        self.flag = flag
         self.answer = asyncio.Event()
         self.stop_error: str | None = None
-        self.stop_unconfirmed = False
 
     async def stop(self) -> None:
         if self.held:
             await self.answer.wait()
         await super().stop()
-        self.stop_error, self.stop_unconfirmed = NOT_HEARD, True
+        self.stop_error = NOT_HEARD
+        setattr(self, self.flag, True)
 
 
-#: Why `_WentOutStop`'s stop is not known to have arrived, as its transport puts it.
+#: Why `_WentOutStop`'s stop is not known to have stopped the body, as its transport puts it.
 NOT_HEARD = "nothing has come over the link since its stop went out"
 
 
+@pytest.mark.parametrize("flag", STOP_FATES)
 @pytest.mark.parametrize("ending", ["timeout", "raised", "abort", "preempt", "pause", "cancelled"])
 async def test_an_owed_stop_that_went_out_unconfirmed_is_said_so_on_every_exit(
-    ending: str,
+    ending: str, flag: str
 ) -> None:
     """The executor read `stop_error` alone, so every exit said `the stop sent after it failed`
     of a stop that went out over a link gone quiet and is not known to have arrived, where the
     core `stop` verb says of the same stop that it went out. Each exit says it in the core's
     words now (`WENT_OUT`), once, and none calls it a stop that failed: the result or the
-    error the caller is handed, and the gate the record keeps."""
+    error the caller is handed, and the gate the record keeps. So is one the robot took and goes on
+    driving itself past (`DRIVEN_ON`), in the words for that."""
     started = asyncio.Event()
 
     async def waiting(ctx: VerbContext, _: NoParams) -> VerbResult:
@@ -1438,7 +1443,7 @@ async def test_an_owed_stop_that_went_out_unconfirmed_is_said_so_on_every_exit(
     seen: list[Any] = []
     ex = Executor(
         registry,
-        _WentOutStop(),
+        _WentOutStop(flag=flag),
         contract=glot("waiting, broken").frontmatter,
         event_log=EventLog(observers=[seen.append]),
     )
@@ -1472,8 +1477,23 @@ async def test_an_owed_stop_that_went_out_unconfirmed_is_said_so_on_every_exit(
     if ending in ("abort", "preempt", "pause", "cancelled"):
         assert reasons, f"the {ending} gate said nothing of the stop: {gates(seen)}"
     for text in texts:
-        assert text.count(f"{WENT_OUT}: {NOT_HEARD}") == 1, text
+        assert text.count(f"{STOP_FATES[flag]}: {NOT_HEARD}") == 1, text
         assert "failed" not in text, text
+
+
+async def test_a_rule_that_fires_mid_verb_says_what_became_of_its_stop(
+    registry: VerbRegistry,
+) -> None:
+    """A run's `abort_when` rule read in the middle of a walk sends a stop before it raises, and
+    said of every one its transport had a word against that it had failed, a stop the robot took and
+    drove on past among them."""
+    for flag, said in STOP_FATES.items():
+        contract = glot("walk", abort="battery below 15%").frontmatter
+        ex = Executor(registry, _WentOutStop(flag=flag), contract=contract)
+        with pytest.raises(Aborted) as aborted:
+            await ex.context().abort_when(RobotState(battery_percent=5))
+        told = str(aborted.value)
+        assert told.endswith(f"; the stop sent mid-verb {said}: {NOT_HEARD}"), told
 
 
 async def test_an_owed_stop_answered_after_it_was_waited_for_says_it_went_out() -> None:

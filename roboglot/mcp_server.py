@@ -80,14 +80,13 @@ from roboglot.safety import (
 from roboglot.space.places import PlaceStore
 from roboglot.space.pose import where_record
 from roboglot.transport.base import (
-    WENT_OUT,
     CameraFrame,
     RobotState,
     RobotTransport,
     TransportError,
     camera_names_of,
 )
-from roboglot.verbs.core import WentOut
+from roboglot.verbs.core import WentOut, stop_fate, stop_word
 from roboglot.verbs.places import view_record
 from roboglot.verbs.registry import (
     Verb,
@@ -668,8 +667,8 @@ class RobotSession:
 
         In a task of its own that asyncio's runner does not list (`_beyond_the_runner`), so the
         cancel of every task it sends at a second Ctrl-C does not cut the stop off on its way.
-        Read for its word as every stop is (`stop_error`, `stop_unconfirmed`), since most
-        transports say a stop that did not land there and raise nothing. One still out at the
+        Read for its word as every stop is (`stop_word`), since most transports say a stop that did
+        not stop the body in `stop_error` and raise nothing. One still out at the
         bound goes on by itself (`Executor._keep_going`). A stop that raised, or did not land,
         was dropped here without a word, and one that never answered held the close for good."""
         bound = self.executor._stop_wait_s()
@@ -691,7 +690,7 @@ class RobotSession:
             return f"{type(error).__name__}: {error}"
         word = stopping.result()
         if isinstance(word, WentOut):
-            return f"{WENT_OUT}: {word}"
+            return stop_fate(word)
         return word if isinstance(word, str) else None
 
     async def put_down(self, *, fold: bool = True) -> None:
@@ -1298,14 +1297,11 @@ async def _no_press() -> None:
 
 
 async def _a_stop_and_its_word(transport: Any) -> str | None:
-    """The transport's stop, and why it did not land, read as it ends, as every stop is
-    (`Executor._stop_and_its_word`): its `stop_error`, a `WentOut` beside `stop_unconfirmed`,
-    or None. Raw, not narrated, so the close's stop is the one line it always was."""
+    """The transport's stop, and what it says against it, read as it ends, as every stop is
+    (`Executor._stop_and_its_word`). Raw, not narrated, so the close's stop is the one line it
+    always was."""
     await transport.stop()
-    undelivered = getattr(transport, "stop_error", None)
-    if undelivered and getattr(transport, "stop_unconfirmed", False) is True:
-        return WentOut(undelivered)
-    return str(undelivered) if undelivered else None
+    return stop_word(transport)
 
 
 def _beyond_the_runner(task: asyncio.Future[Any]) -> asyncio.Future[Any]:

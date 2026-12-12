@@ -4,8 +4,8 @@ Huebot's own API is closed. Its maker, Leif Rydenfalk, wrote to Rok Benko on 202
 shim to run on the robot that answers the JSON-RPC the Microduck's `robotd` speaks, and named
 `hello`, `robot.move`, `robot.stop`, `robot.head`, `robot.state` and `robot.health`. So the
 protocol here is robotd's, read in the Microduck's own source at the pin the Microduck adapter
-reads it at, daemon-v0.18.8 (4a763dd), and every ref that says what that protocol is stays
-VERIFIED, as a fact about the protocol.
+reads it at (`RELEASE`, `PIN`), and every ref that says what that protocol is stays VERIFIED, as a
+fact about the protocol.
 
 Whether Huebot's shim answers it that way is another matter. Nobody has seen the shim, Huebot's own
 API is closed, and the maker's page publishes neither joint names nor a joint order, so every claim
@@ -72,7 +72,10 @@ from roboglot_microduck.upstream_api import (
     SOUND_TAG_LIST,
     SOUND_TAGS,
     STANDING_LABELS,
+    STATE_AUTONOMOUS,
+    STATE_LASER,
     STATE_NEEDS_SUBSCRIBE,
+    STATE_SOCCER,
     UNWIND_SUFFIX,
     VERSION_SKEW,
     src,
@@ -127,7 +130,10 @@ __all__ = [
     "SOUND_TAGS",
     "SOUND_TAG_LIST",
     "STANDING_LABELS",
+    "STATE_AUTONOMOUS",
+    "STATE_LASER",
     "STATE_NEEDS_SUBSCRIBE",
+    "STATE_SOCCER",
     "UNWIND_SUFFIX",
     "VERSION_SKEW",
     "Status",
@@ -215,7 +221,9 @@ SHIM_BEHAVIOURS = UpstreamRef(
     "while the shim is driven is the maker's to say. Roboglot assumes it is off, since nothing "
     "it reads tells that motion from its own. The shim is asked to report a policy label other "
     "than walk or stand while anything but Roboglot's twists drives the legs, which Roboglot reads "
-    "as unknown and sends nothing on, and to stop whatever moves the robot on robot.stop. The "
+    "as unknown and sends nothing on, and to stop whatever moves the robot on robot.stop. It may "
+    "say autonomous true as well, as a robotd from API 60 does while its duck drives itself "
+    "(STATE_AUTONOMOUS), and Roboglot then refuses every verb that moves Huebot by name. The "
     "hardware checklist switches the behaviours off, and sees that they are off, before its "
     "step 1.",
 )

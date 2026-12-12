@@ -50,8 +50,9 @@ from roboglot.safety import SafetyStop
 from roboglot.space.grid import OCCUPIED, UNKNOWN, OccupancyGrid, Plan, PlanStopped
 from roboglot.space.pose import Fix, Pose2D, wrap_angle
 from roboglot.space.source import SpatialError, SpatialSource
-from roboglot.transport.base import Intent, TransportError
+from roboglot.transport.base import STOP_FATES, Intent, TransportError
 from roboglot.verbs.core import (
+    BODY_STOPPED,
     HOLD_TTL_S,
     MAX_VX,
     TICK_S,
@@ -137,12 +138,12 @@ class Walked:
         return {**out, **self.data}
 
     def unstopped(self, verb: str, missed: _Unlanded | None) -> Walked:
-        """This walk's ending, or, where the stop it ended on did not reach the body (`missed`),
-        the same ending saying so in `verb`'s words (`_unstopped`)."""
+        """This walk's ending, or, where the stop it ended on is not known to have stopped the body
+        (`missed`), the same ending saying so in `verb`'s words (`_unstopped`)."""
         if missed is None:
             return self
         told = _unstopped(verb, missed, VerbResult.fail(self.said))
-        kept = ("stop_error", "stop_unconfirmed")
+        kept = ("stop_error", *STOP_FATES)
         data: dict[str, Any] = {key: told.data[key] for key in kept if key in told.data}
         return replace(self, said=told.summary, data={**self.data, **data})
 
@@ -804,14 +805,15 @@ async def navigate(
             unstopped = await _stop(ctx)
             return end.walked.unstopped(verb, unstopped)
     except _Refused as refused:
-        failed = await _stopped_by(ctx, verb, "the body stopped", refused)
+        failed = await _stopped_by(ctx, verb, BODY_STOPPED, refused)
         return walk.walked("body", failed.summary, **failed.data)
     except _Interrupted as told:
-        ended = await _ended_by(ctx, verb, told.why, "the body stopped")
+        ended = await _ended_by(ctx, verb, told.why, BODY_STOPPED)
         return walk.walked("interrupted", ended.summary, **ended.data)
     except _Unstopped as unstopped:
-        # a stop partway through the walk, to look or at the end of its way, that did not reach
-        # the body: the walk ends there, and sends nothing more over a link its stop did not cross
+        # a stop partway through the walk, to look or at the end of its way, that did not stop the
+        # body: the walk ends there, and sends nothing more over a link its stop did not cross, or
+        # to a robot that something of its own drives on from wherever the walk had it
         said = f"it walked {walk.metres:.1f} m toward {label} and ended its walk there"
         return walk.walked("unstopped", said).unstopped(verb, unstopped.missed)
     except SafetyStop:
