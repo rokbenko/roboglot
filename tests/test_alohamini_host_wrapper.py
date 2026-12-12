@@ -214,6 +214,30 @@ def test_installing_wraps_connect_and_observation_without_replacing_them() -> No
     assert obs[module.FIELD_TORQUE] is True
 
 
+def test_calibration_is_asked_of_the_motors_once_and_not_with_every_observation() -> None:
+    """Upstream's `is_calibrated` reads three registers of every motor, each in a call of its own
+    (feetech.py:228-266 at the pin), and the wrapper asked it with every observation: 54 reads of
+    the serial bus in each cycle of the host's loop, on a robot of eighteen motors. Once a cycle
+    that loop answers Roboglot, takes a command and looks at its watchdog, and a stop to a host from
+    upstream's main holds the lift a cycle at a time until it is still. What it says cannot change
+    while the host runs: calibrating is a program of its own."""
+    module = load_wrapper()
+    cls = _fresh_class()
+    asked: list[bool] = []
+
+    def is_calibrated(self: object) -> bool:
+        asked.append(True)
+        return len(asked) == 1  # the one answer there is stands
+
+    cls.is_calibrated = property(is_calibrated)  # type: ignore[attr-defined]
+    module.install(cls)
+    robot = cls()
+    robot.connect()
+    said = [robot.get_observation()[module.FIELD_CALIBRATED] for _ in range(5)]
+    assert said == [True] * 5
+    assert len(asked) == 1, "the motors were asked again"
+
+
 def test_installing_twice_does_not_stack_wrappers() -> None:
     module = load_wrapper()
     cls = _fresh_class()

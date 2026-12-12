@@ -32,8 +32,9 @@ def test_every_real_backend_of_the_ten_says_how_to_connect_it_and_no_mock_does()
 
 
 def test_the_alohamini_setup_names_the_commit_roboglot_read() -> None:
-    """Upstream's newer main refuses the stop Roboglot sends, so a robot set up at main is one
-    Roboglot cannot stop. The setup page said to install upstream on it and named no commit."""
+    """What a stop has to say depends on upstream's commit, and upstream's newest release is a host
+    Roboglot cannot read. The setup page said to install upstream on the robot and named no
+    commit."""
     from roboglot_alohamini import upstream_api as up
 
     zmq = BY_NAME["alohamini"].connect["zmq"]

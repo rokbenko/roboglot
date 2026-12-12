@@ -65,14 +65,19 @@ safe pose before anything is allowed to exit.
 
 ## A partial message that means something else
 
-The AlohaMini's driver indexes three velocity keys with no `.get()`, so an action missing one
-raises and the **whole** action is discarded, arms included.
+The AlohaMini's driver, as Roboglot first read it, indexes three velocity keys with no `.get()`,
+so an action missing one raises and the **whole** action is discarded, arms included.
 
 Its lift is two independent `if key in action:` blocks with no `else`, so an action carrying
 neither lift key leaves the servo travelling while the refreshed watchdog stays quiet.
 
+Then upstream checked its commands, and the opposite held: an action with one key **too many** is
+discarded whole, and the key that stopped the lift was it. A robot runs whichever its owner last
+pulled.
+
 **What to do:** build one payload, route every verb through it, and test the malformed cases
-against a fake that reproduces the bug on purpose.
+against a fake that reproduces the bug on purpose. When upstream moves, keep the old fake beside the
+new one, and look for what the robot says of itself that tells them apart.
 
 ## A transport that drops your older message
 

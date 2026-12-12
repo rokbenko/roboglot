@@ -20,12 +20,12 @@ in the sdist and never in the wheel. It is plain standard library plus whatever 
 already needed, and the two functions that do the work take any object with the right
 attributes, so they are tested with fakes and no robot.
 
-Requires upstream installed on the robot, at the commit Roboglot was read against. A host from
-upstream's main refuses every payload Roboglot sends without a lift height, its stop among them
+Requires upstream installed on the robot, at the commit Roboglot read. Roboglot speaks to a robot on
+an older one as well, back to ab4462b of 2026-07-24, and stops the lift of each as it takes it
 (docs/adapters/alohamini/README.md):
     git clone https://github.com/liyiteng/lerobot_alohamini
     cd lerobot_alohamini
-    git checkout ab4462b713aeb24d0473f1ec6c8812290ab19510
+    git checkout d78dd5c0ee563566266d118538f77ba5bbe5c7c9
     pip install -e ".[all]"
     python roboglot_alohamini_host.py --robot_model alohamini2
 """
@@ -76,7 +76,10 @@ def enable_arm_torque(robot: Any) -> bool:
 def annotate(observation: dict[str, Any], robot: Any, *, torque: bool) -> dict[str, Any]:
     """Add the three fields Roboglot looks for. Everything else is upstream's, untouched."""
     observation[FIELD_TORQUE] = bool(torque)
-    observation[FIELD_CALIBRATED] = bool(getattr(robot, "is_calibrated", False))
+    calibrated = getattr(robot, "_roboglot_calibrated", None)  # what it said before (`install`)
+    if calibrated is None:
+        calibrated = bool(getattr(robot, "is_calibrated", False))
+    observation[FIELD_CALIBRATED] = calibrated
     observation[FIELD_VERSION] = VERSION
     return observation
 
@@ -106,7 +109,13 @@ def install(robot_cls: Any) -> None:
 
     def get_observation(self: Any, *args: Any, **kwargs: Any) -> dict[str, Any]:
         observation = original_observation(self, *args, **kwargs)
-        return annotate(observation, self, torque=getattr(self, "_roboglot_torque", False))
+        annotate(observation, self, torque=getattr(self, "_roboglot_torque", False))
+        # Asked once, with the first observation, and said with every one after it. Upstream's
+        # `is_calibrated` reads three registers of every motor, each in a call of its own, and that
+        # was 54 reads of the serial bus in each cycle of a loop that answers Roboglot, takes its
+        # commands and looks at the watchdog once a cycle. It cannot change while the host runs.
+        self._roboglot_calibrated = observation[FIELD_CALIBRATED]
+        return observation
 
     robot_cls.connect = connect
     robot_cls.get_observation = get_observation
@@ -125,10 +134,10 @@ def main(argv: list[str] | None = None) -> int:
         # stderr rather than print: bridge code follows the same no-print rule as the package
         sys.stderr.write(
             "Roboglot's AlohaMini host needs upstream installed on this robot, at the commit\n"
-            "Roboglot was read against, since a host from upstream's main refuses Roboglot's "
-            "stop:\n  git clone https://github.com/liyiteng/lerobot_alohamini\n"
+            "Roboglot read:\n"
+            "  git clone https://github.com/liyiteng/lerobot_alohamini\n"
             "  cd lerobot_alohamini\n"
-            "  git checkout ab4462b713aeb24d0473f1ec6c8812290ab19510\n"
+            "  git checkout d78dd5c0ee563566266d118538f77ba5bbe5c7c9\n"
             '  pip install -e ".[all]"\n'
             f"({e})\n"
         )

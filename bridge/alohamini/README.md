@@ -27,22 +27,26 @@ Three things happen around it:
    it shares the left arm bus, so its zero goes out before either arm bus is energised. If that
    write fails, nothing is energised and the host stops with the error.
 3. **Every observation gains three fields** so Roboglot can tell this host from a stock one:
-   `roboglot_arm_torque`, `roboglot_calibrated` and `roboglot_host_version`.
+   `roboglot_arm_torque`, `roboglot_calibrated` and `roboglot_host_version`. Whether the robot is
+   calibrated is asked of its motors once, with the first: upstream's `is_calibrated` reads three
+   registers of every motor, which is 54 reads of the serial bus on a robot of eighteen.
 
 ## Running it
 
 It needs upstream installed on the robot, in upstream's own environment, at the commit Roboglot
-was read against:
+read:
 
 ```bash
 git clone https://github.com/liyiteng/lerobot_alohamini
 cd lerobot_alohamini
-git checkout ab4462b713aeb24d0473f1ec6c8812290ab19510
+git checkout d78dd5c0ee563566266d118538f77ba5bbe5c7c9
 pip install -e ".[all]"
 ```
 
-A host from upstream's `main` refuses every payload Roboglot sends without a lift height, its stop
-among them, which [the adapter's page](../../docs/adapters/alohamini/README.md) says more of.
+A robot on an older commit, back to `ab4462b` of 2026-07-24, works with Roboglot as well, and its
+lift is stopped by another message, which
+[the adapter's page](../../docs/adapters/alohamini/README.md) says more of. Neither has been run
+on a robot by us.
 
 Then, from that environment, with this file wherever you like:
 
@@ -72,5 +76,10 @@ Enabling torque makes the arms hold their last commanded position. If an arm is 
 awkward when you start this, it will stay there rather than sag, which is usually what you
 want and occasionally a surprise. Support anything heavy before you start it, and remember
 that upstream's `disconnect()` disables torque again, so a loaded arm falls when the host
-exits. The host also exits by itself after 6000 seconds and after twenty consecutive
-over-current reads.
+exits. The host also exits by itself after 6000 seconds and after an over-current that lasts.
+
+A second after the last command it took, upstream's host sends every arm joint to where it reads,
+the grippers among them. Roboglot sends commands only while a verb runs, so a hand it closed on
+something is not told to squeeze any more a second later. Let it hold nothing that matters until
+you have seen what it does then
+([the checklist](../../docs/adapters/alohamini/hardware-checklist.md), step 11).
