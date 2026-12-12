@@ -1269,7 +1269,7 @@ questions, and no two are interchangeable:
 > twenty.
 >
 > A `--goal "walk in a square"` run on `rosbridge:mock` with `--llm fake` records `elapsed_s`
-> 17.35, the seconds the mock's own clock counted, against a `wall_s` between 0.86 and 2.0 on
+> 14.98, the seconds the mock's own clock counted, against a `wall_s` between 0.86 and 2.0 on
 > three runs here. The mock's clock moves only when something sleeps on it. So `elapsed_s` came
 > out the same each time, while `wall_s` was whatever the machine took.
 

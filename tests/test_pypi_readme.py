@@ -24,6 +24,7 @@ from pathlib import Path
 import roboglot
 from hatch_build import absolutise, blob, pypi_readme, relative_links
 from tests.conftest import REPO
+from tests.support import load_script
 
 VERSION = roboglot.__version__
 BLOB = f"https://github.com/rokbenko/roboglot/blob/v{VERSION}/"
@@ -272,16 +273,8 @@ def test_the_example_gifs_the_hook_leaves_out_are_held_to_a_cap_of_their_own() -
     So the exclude has to reach every GIF under `docs/examples` and nothing else there. Short of
     one, a new example's log is refused by a hook it was never meant to meet; past the GIFs, a
     file no cap holds goes past the hook unweighed."""
-    import importlib.util
-
     maxkb, excluded = _hook_cap()
-    spec = importlib.util.spec_from_file_location(
-        "example_log", REPO / "scripts" / "example_log.py"
-    )
-    assert spec is not None and spec.loader is not None
-    script = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(script)
-    limit = script.GIF_LIMIT
+    limit = load_script(REPO / "scripts" / "example_log.py", "example_log").GIF_LIMIT
     assert limit > maxkb * 1024, (
         f"GIF_LIMIT is {limit} bytes, inside the hook's {maxkb} KB, so the examples' GIFs need "
         "no exception: drop them from the exclude in .pre-commit-config.yaml."

@@ -16,9 +16,14 @@ point.
 
 from __future__ import annotations
 
+import importlib
+import importlib.util
+import json
 import sys
+import threading
 import types
 from dataclasses import dataclass, field
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
 
@@ -191,3 +196,62 @@ def install(monkeypatch: Any, fake: FakeDecisionLLM) -> FakeDecisionLLM:
     module.APITimeoutError = APITimeoutError  # type: ignore[attr-defined]
     monkeypatch.setitem(sys.modules, "typesafe_sdk", module)
     return fake
+
+
+ZSTD_HERE = importlib.util.find_spec("compression") is not None and (
+    importlib.util.find_spec("compression.zstd") is not None
+)
+"""Whether this Python's standard library reads zstd, as 3.14's and newer do, which is also where
+the real SDK compresses a request of its own accord."""
+
+
+class SystemOneServer:
+    """A System One server over HTTP on 127.0.0.1, for the real SDK to talk to.
+
+    By default it reads a body sent with `Content-Encoding: zstd`, as a server for a client on
+    Python 3.14 or newer has to. With `reads_zstd=False` it is one that was never told: it answers
+    such a body 415 and reads the rest. It answers every request it reads with `answers`.
+    """
+
+    def __init__(self, answers: dict[str, Any], *, reads_zstd: bool = True) -> None:
+        self.answers = answers
+        self.reads_zstd = reads_zstd
+        self.requests: list[tuple[str, str | None, Any]] = []
+        """(path, content encoding, the body read, or None for one refused) per request."""
+        outer = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_POST(self) -> None:
+                raw = self.rfile.read(int(self.headers["Content-Length"]))
+                encoding = self.headers.get("Content-Encoding")
+                if encoding is not None and not (encoding == "zstd" and outer.reads_zstd):
+                    outer.requests.append((self.path, encoding, None))
+                    self._answer(415, {"error": f"this server reads no {encoding} body"})
+                    return
+                if encoding == "zstd":
+                    raw = importlib.import_module("compression.zstd").decompress(raw)
+                outer.requests.append((self.path, encoding, json.loads(raw)))
+                # `usage` is an object the SDK requires, and may be an empty one, never null
+                self._answer(200, {"model": "fake", "answers": outer.answers, "usage": {}})
+
+            def _answer(self, status: int, body: dict[str, Any]) -> None:
+                data = json.dumps(body).encode()
+                self.send_response(status)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+            def log_message(self, *_args: Any) -> None:
+                """Nothing on stderr: the requests are in `requests`."""
+
+        self._http = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.url = f"http://127.0.0.1:{self._http.server_address[1]}"
+
+    def __enter__(self) -> SystemOneServer:
+        threading.Thread(target=self._http.serve_forever, daemon=True).start()
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        self._http.shutdown()
+        self._http.server_close()

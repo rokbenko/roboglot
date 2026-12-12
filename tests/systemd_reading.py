@@ -29,10 +29,8 @@ faithful to systemd v250 and later (the Jetson images from JetPack 5 on, Raspber
   in `/`, and for an absolute path that is not `path_is_valid`), `config_parse_namespace_path_strv`
   (`ReadWritePaths=`: words with UNQUOTE alone, `-` and `+`, specifiers, `path_simplify_and_warn`,
   a bad one ignored);
-- `get_user_creds` (src/basic/user-util.c), how a service's `User=` becomes a uid: `root` and `0`
-  are uid 0 without asking the database, `nobody` and `65534` are 65534, a name `parse_uid` takes
-  (decimal, no sign, no leading zero, not 65535 or 4294967295) is that uid, and any other name is
-  looked up by name;
+- `parse_uid` (src/basic/user-util.c), which takes a `User=` of digits for a uid: decimal, no
+  sign, no leading zero, not 65535 or 4294967295;
 - glob(3) as `safe_glob` calls it (flags 0): a backslash makes the next character itself, and an
   unescaped `*`, `?` or `[` makes the name a pattern.
 
@@ -275,18 +273,6 @@ def valid_user_name_relaxed(name: str) -> bool:
     if name[0] == "-" and all(c in "0123456789" for c in name[1:]):
         return False
     return name not in (".", "..")
-
-
-def uid_for(name: str, by_name: dict[str, int]) -> int | None:
-    """`get_user_creds`: the uid a service with `User=name` runs as, None when it cannot start."""
-    if name in ("root", "0"):
-        return 0
-    if name in ("nobody", "65534"):
-        return 65534
-    numeric = parse_uid(name)
-    if numeric is not None:
-        return numeric if numeric in by_name.values() else None
-    return by_name.get(name)
 
 
 def glob_literal(pattern: str) -> str | None:

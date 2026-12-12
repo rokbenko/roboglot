@@ -42,33 +42,41 @@ says so, and, on Linux, that `--board generic` names a robot's own computer.
 
 ### What a computer needs
 
-Linux and Python 3.11 or newer. BlueZ 5.55 or newer, and 5.62 or newer for a link this robot dials to
-write more than 20 bytes at a time. A Bluetooth adapter that can scan, advertise and serve GATT. A
-clock no more than 300 seconds behind a passport's `issued` and not yet past its `expires`, which a
-computer with no clock battery has only once a network has set it. How fast it is does not matter: a
-passport is signatures and Bluetooth, and only an LLM run on the robot's own computer cares.
-`roboglot onboard preflight` checks all of it but Python, and the install refuses an older one.
+- Linux and Python 3.11 or newer.
+- BlueZ 5.55 or newer, and 5.62 or newer for a link this robot dials to write more than 20 bytes at a
+  time.
+- A Bluetooth adapter that can scan, advertise and serve GATT.
+- A clock no more than 300 seconds behind a passport's `issued` and not yet past its `expires`, which
+  a computer with no clock battery has only once a network has set it.
+
+How fast it is does not matter: a passport is signatures and Bluetooth, and only an LLM run on the
+robot's own computer cares. `roboglot onboard preflight` checks all of it but Python, and the install
+refuses an older one.
 
 ### The generic board
 
-It matches nothing, since nothing can tell a robot's computer from a desk's: `qcom,qcm6490` is a RUBIK
-Pi 3 and a Fairphone 5, and an x86 module and a laptop read alike. So it is never found by itself. It
-takes the computer's word for its name, `/proc/device-tree/model`, or else the maker and product in
-`/sys/class/dmi/id`, and never reads a serial. It refuses a computer whose firmware says it is a
-laptop, a tablet or the like, pointing at `--board sim`, and it leaves a Jetson to the Jetson board,
-so a Xavier stays refused. A desktop still passes, with its real name in the passport it signs:
-`board` is what the software found and the owner signed, and nothing attests it. Named once, it is
-kept in the robot's folder, so neither a later command nor the systemd unit needs the flag
+It matches nothing, since nothing can tell a robot's computer from a desk's: `qcom,qcm6490` is a
+RUBIK Pi 3 and a Fairphone 5, and an x86 module and a laptop read alike. So it is never found by
+itself. Named once, it is kept in the robot's folder, so neither a later command nor the systemd unit
+needs the flag
 ([ADR-0074](../adr/0074-a-computer-roboglot-cannot-recognise-is-named-and-says-what-it-calls-itself.md)).
+
+- **It takes the computer's word** for its name, `/proc/device-tree/model`, or else the maker and
+  product in `/sys/class/dmi/id`, and never reads a serial.
+- **It refuses a laptop, a tablet or the like,** by what its firmware says, pointing at
+  `--board sim`. It leaves a Jetson to the Jetson board, so a Xavier stays refused.
+- **A desktop still passes,** with its real name in the passport it signs: `board` is what the
+  software found and the owner signed, and nothing attests it.
 
 ### Another board
 
 A board is a small Python object with a name, a way to detect itself that returns its facts or
 nothing, a check of its radio, and which radio it uses, BlueZ or the sim. Its facts are a kind, a
-model, a system on chip and a release, and the release is shown in `status` and never signed. A
-package registers its board under the `roboglot.boards` entry-point group, the way an adapter
+model, a system on chip and a release, and the release is shown in `status` and never signed.
+
+A package registers its board under the `roboglot.boards` entry-point group, the way an adapter
 registers under `roboglot.adapters`, and may not call it `jetson`, `sim` or `generic`, which are
-Roboglot's own. A board that must never be guessed, the way `sim` must not, says so, and is then used
+Roboglot's own. A board that must never be guessed, the way `sim` must not, says so. It is then used
 only when `--board` names it, and Roboglot remembers the name unless it is `sim`.
 
 A board Roboglot would find by itself joins the table above once somebody has run it and written down
@@ -93,9 +101,11 @@ must be for each case, and a reader that matches every row reads passports the w
 <a id="an-esp32-planned"></a>
 
 Until 0.28.0 this page said any robot could carry a passport. It climbed a ladder from a sticker on a
-robot with no software to a robot that talks, and listed recipes for a Raspberry Pi, an ESP32, a ROS
-2 robot and an MQTT broker, translators from URDF, VDA 5050, the MassRobotics identity report and
-A2A, and a passport inside an A2A Agent Card. The planned ones were never built, and ADR-0073 dropped
-them with the rest of phase 7: a passport now lives on a robot that can run Roboglot itself, and a robot
-that cannot carries none. The page as it was is at the
-[v0.28.0 tag](https://github.com/rokbenko/roboglot/blob/v0.28.0/docs/passport/compatibility.md).
+robot with no software to a robot that talks. It listed recipes for a Raspberry Pi, an ESP32, a ROS 2
+robot and an MQTT broker, translators from URDF, VDA 5050, the MassRobotics identity report and A2A,
+and a passport inside an A2A Agent Card.
+
+The planned ones were never built, and ADR-0073 dropped them with the rest of phase 7. A passport now
+lives on a robot that can run Roboglot itself, and a robot that cannot carries none. The page as it
+was is at the [v0.28.0
+tag](https://github.com/rokbenko/roboglot/blob/v0.28.0/docs/passport/compatibility.md).

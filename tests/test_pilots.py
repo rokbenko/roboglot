@@ -34,7 +34,7 @@ from roboglot_lerobot.mock import REST
 from roboglot_lerobot.verbs import at_rest, rest_goal
 from roboglot_open_duck import OpenDuckAdapter
 from roboglot_open_duck.mock import OpenDuckMock
-from tests.support import until_async
+from tests.support import HANG_S, until_async
 
 MIXED = {
     "duck": RobotSpec("microduck", "mock", "duck"),
@@ -905,16 +905,19 @@ async def test_a_cancelled_team_records_every_member_rather_than_crashing(
     """The second Ctrl-C: `asyncio.run` cancels the task. A member that never returned a
     result used to leave a `KeyError` where the interrupt should have been."""
 
+    asked: list[None] = []
+
     class _Slow:
         name, llm_id, supports_vision = "slow", "none", False
 
         async def step(self, system: str, history: list[Exchange], tools: list[Any]) -> Any:
-            await asyncio.sleep(30)
+            asked.append(None)
+            await asyncio.Event().wait()
             raise AssertionError("never")
 
     roster = _roster()
     task = asyncio.ensure_future(_run(tmp_path, roster, providers={n: _Slow() for n in roster}))
-    await asyncio.sleep(0.4)
+    await until_async(lambda: len(asked) == len(roster), HANG_S, what="a member never took a turn")
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await task

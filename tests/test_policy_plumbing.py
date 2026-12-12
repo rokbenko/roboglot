@@ -87,7 +87,7 @@ def _register_arm(where: str | Path) -> str:
 
 
 @pytest.fixture
-def registered_arm(_registry_in_tmp: None) -> str:
+def registered_arm(_home_in_tmp: Path) -> str:
     """The arm, in the registry the suite gives every test of its own."""
     return _register_arm(os.environ["ROBOGLOT_REGISTRY_DIR"])
 
@@ -205,10 +205,8 @@ def test_an_address_the_client_refuses_is_refused_as_the_arm_is_built(
 
 
 def test_a_token_found_nowhere_is_refused_as_the_arm_is_built(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(wire, "DEFAULT_TOKEN_FILE", str(tmp_path / "none" / "policy.token"))
-    monkeypatch.setenv(wire.TOKEN_ENV, "")
     with pytest.raises(AdapterError, match=wire.TOKEN_ENV):
         make_adapter("lerobot:real", address="COM5", policy=PolicyChoice("http://127.0.0.1:9875"))
     monkeypatch.setenv(wire.TOKEN_ENV, TOKEN)

@@ -187,15 +187,127 @@ def test_after_a_kick_the_scripted_pilot_judges_the_ball_by_the_camera() -> None
     assert "camera saw the ball" in done.arguments["reason"]
 
 
+def _looked(
+    history: list[Exchange], found: list[dict[str, Any]], *, ok: bool = True
+) -> tuple[Observation, list[Exchange]]:
+    """`history` ending on the turn after a kick, that turn spent on one look around for the
+    ball, and the turn after the look, whose frame shows `found`."""
+    *before, now = history
+    chose = Exchange(
+        observation=now.observation,
+        decision=Decision(
+            tool_call=ToolCall(id="fake-2", name="search_scan", arguments={"target": "ball"})
+        ),
+    )
+    summary = "found ball" if ok else "ball not found after 8 steps"
+    took = {"verb": "search_scan", "ok": ok, "summary": summary, "data": {}}
+    after = _observation(detections=found, last_result=took)
+    return after, [*before, chose, Exchange(observation=after)]
+
+
 def test_a_kick_the_camera_cannot_judge_ends_the_run_saying_so() -> None:
-    """A ball gone from the frame after a kick may have gone far or nowhere the camera looks,
-    and a rule cannot tell which, so it says that rather than declaring the kick a success."""
+    """A ball gone from the frame after a kick may have gone far or nowhere the camera looks.
+    The rule used to end the run there. It looks around once first now, and a ball still unseen
+    after that ends the run saying the camera cannot tell, rather than declaring the kick a
+    success or looking for ever. A ball in view both
+    times that the camera gives no distance for cannot be judged either, and there is nothing to
+    look for, so that ends the run at once."""
     from roboglot.agent.providers.fake import find_and_kick_strategy
 
     gone, history = _kicked(_ball(0.22, 0.0), [])
-    call = find_and_kick_strategy(gone, 1, history)
+    assert find_and_kick_strategy(gone, 1, history).name == "search_scan"
+    for ok in (True, False):
+        still_gone, looked = _looked(history, [], ok=ok)
+        call = find_and_kick_strategy(still_gone, 2, looked)
+        assert call.name == "declare_failure"
+        assert call.arguments == {
+            "reason": "kicked, looked around once, and the camera cannot place the ball to tell"
+        }
+
+    unranged = {**_ball(0.22, 0.0), "est_distance_m": None}
+    blurred, history = _kicked(_ball(0.22, 0.0), [unranged])
+    call = find_and_kick_strategy(blurred, 1, history)
     assert call.name == "declare_failure"
-    assert "cannot place the ball" in call.arguments["reason"]
+    assert call.arguments == {"reason": "kicked, and the camera cannot place the ball to tell"}
+
+
+def test_a_kick_whose_ball_leaves_the_frame_looks_around_for_it_exactly_once() -> None:
+    """The frame after a kick is the rule's only judge, and a ball kicked hard may well leave it.
+    So the rule looks around for the ball, once and for the ball, before it judges the kick: not
+    zero times, which ended a run that may have kicked the ball well, and not again after a look
+    that found nothing, which would sweep until the budget ran out."""
+    from roboglot.agent.providers.fake import KICK_MOVED_M, find_and_kick_strategy
+
+    gone, history = _kicked(_ball(0.22, 0.0), [])
+    call = find_and_kick_strategy(gone, 1, history)
+    assert (call.name, call.arguments) == ("search_scan", {"target": "ball"})
+    for found in ([], [_ball(0.22 + 2 * KICK_MOVED_M, 0.0)]):
+        for ok in (True, False):
+            after, looked = _looked(history, found, ok=ok)
+            assert find_and_kick_strategy(after, 2, looked).name != "search_scan", (found, ok)
+
+
+def _posed(
+    theta: float | None,
+    balls: list[dict[str, Any]],
+    last_result: dict[str, Any] | None = None,
+) -> Observation:
+    """A frame showing `balls`, from a body whose heading is `theta`, or that reports no pose."""
+    seen = _observation(detections=balls, last_result=last_result)
+    if theta is not None:
+        seen.features["state"].update({"x": 0.0, "y": 0.0, "theta": theta})
+    return seen
+
+
+def _kicked_and_looked(
+    before: dict[str, Any], turned: float | None, found: dict[str, Any]
+) -> tuple[Observation, list[Exchange]]:
+    """A kick chosen facing heading 0 with `before` in view and taken, a frame after it with no
+    ball in it, a look around that turned the body `turned` radians to its left (None: a body
+    that reports no pose), and the frame after the look, showing `found`."""
+    start = None if turned is None else 0.0
+    chose = Exchange(
+        observation=_posed(start, [before]),
+        decision=Decision(tool_call=ToolCall(id="fake-1", name="kick", arguments={"leg": "right"})),
+    )
+    kicked = {"verb": "kick", "ok": True, "summary": "kicked with right leg", "data": {}}
+    looking = Exchange(
+        observation=_posed(start, [], kicked),
+        decision=Decision(
+            tool_call=ToolCall(id="fake-2", name="search_scan", arguments={"target": "ball"})
+        ),
+    )
+    took = {"verb": "search_scan", "ok": True, "summary": "found ball", "data": {}}
+    now = _posed(turned, [found], took)
+    return now, [chose, looking, Exchange(observation=now)]
+
+
+def test_a_ball_the_look_finds_is_judged_with_the_turn_the_look_took() -> None:
+    """A look around turns the body, so the bearing the camera gives after it is from another
+    heading than the one the kick was chosen on. Read as if from the same heading, a ball that
+    never moved reads as kicked a long way, and one kicked to where the look found it reads as
+    never moved. The rule takes the turn off where the body reports a heading, and where it
+    reports none goes by how much nearer or further the ball is, the least it can have moved,
+    rather than by a bearing from a heading nobody knows."""
+    import math
+
+    from roboglot.agent.providers.fake import find_and_kick_strategy
+
+    # the ball one metre ahead, never moved: after a look a sixth of a turn to the left, the
+    # camera puts it sixty degrees to the right
+    after, history = _kicked_and_looked(_ball(1.0, 0.0), math.radians(60), _ball(1.0, -60.0))
+    assert find_and_kick_strategy(after, 2, history).name == "walk_to"
+
+    # the ball kicked from one metre ahead to one metre to the left, where the look turned to
+    after, history = _kicked_and_looked(_ball(1.0, 0.0), math.radians(90), _ball(1.0, 0.0))
+    assert find_and_kick_strategy(after, 2, history).name == "quack"
+
+    # no heading: 0.1 m further is not a kick that moved the ball, whatever the bearings say,
+    # and 0.75 m further is
+    after, history = _kicked_and_looked(_ball(1.0, 30.0), None, _ball(1.1, -30.0))
+    assert find_and_kick_strategy(after, 2, history).name == "walk_to"
+    after, history = _kicked_and_looked(_ball(0.25, 0.0), None, _ball(1.0, 0.0))
+    assert find_and_kick_strategy(after, 2, history).name == "quack"
 
 
 def _pose_obs(x: float, y: float, theta: float) -> Observation:
@@ -259,6 +371,90 @@ def test_a_true_square_is_judged_where_its_fourth_corner_ends() -> None:
         theta = math.atan2(math.sin(theta + wz * seconds), math.cos(theta + wz * seconds))
     assert legs == 4, f"{legs} legs walked for one square"
     assert call.name == "declare_success", call.arguments
+
+
+async def test_a_square_walks_its_first_leg_as_asked_when_the_verdict_goes_first() -> None:
+    """Every run offers `assess_task` first, and the scripted pilot answers it as a rule. It
+    used to ask the square walker for its move on that turn too and send the verdict in its
+    place, so the walker noted a first leg that never went out, read on the next turn that the
+    body had done a seventh of what it was told when it had stood still, and walked its real
+    first leg the length of nearly two. On a body that does exactly what it is told, the first
+    leg is one side."""
+    import math
+
+    from roboglot.agent.providers.fake import SHAPE_SIDE_M, SHAPE_VX, square_strategy
+
+    pilot = FakeProvider(strategy=square_strategy(), llm_id="scripted:goal:square")
+    tools = [{"name": "assess_task"}, {"name": "move"}, {"name": "declare_success"}]
+    history: list[Exchange] = []
+    x = y = theta = 0.0
+    calls: list[ToolCall] = []
+    while not any(c.name == "move" and c.arguments["wz"] for c in calls) and len(calls) < 12:
+        history.append(Exchange(observation=_pose_obs(x, y, theta)))
+        call = (await pilot.step(SYSTEM, history, tools)).tool_calls[0]
+        history[-1] = Exchange(
+            observation=history[-1].observation, decision=Decision(tool_call=call)
+        )
+        calls.append(call)
+        if call.name == "move":
+            vx, wz, seconds = (call.arguments[k] for k in ("vx", "wz", "duration_s"))
+            x += vx * seconds * math.cos(theta)
+            y += vx * seconds * math.sin(theta)
+            theta += wz * seconds
+    assert calls[0].name == "assess_task"
+    assert calls[1].arguments == {
+        "vx": SHAPE_VX,
+        "wz": 0.0,
+        "duration_s": round(SHAPE_SIDE_M / SHAPE_VX, 2),
+    }
+    assert math.dist((x, y), (0.0, 0.0)) == pytest.approx(SHAPE_SIDE_M), "the first leg"
+
+
+def test_a_leg_a_hair_short_of_the_side_turns_rather_than_walk_again() -> None:
+    """A body that walks exactly what it is told ends a leg a rounding error short of the side.
+    The walker used to send one more of its shortest moves from there, and the leg came out a
+    fifth too long, while the reason still said every leg was one side. A leg nearer its end than
+    half of the shortest move ends there now, since one more move would leave it further off."""
+    from roboglot.agent.providers.fake import (
+        SHAPE_LEG_TOLERANCE_M,
+        SHAPE_MIN_MOVE_S,
+        SHAPE_SIDE_M,
+        SHAPE_VX,
+        SHAPE_WZ,
+        square_strategy,
+    )
+
+    assert SHAPE_LEG_TOLERANCE_M == SHAPE_VX * SHAPE_MIN_MOVE_S / 2
+    short = SHAPE_SIDE_M - 1e-12
+    first, then = _drive(square_strategy(), [(0.0, 0.0, 0.0), (short, 0.0, 0.0)])
+    assert first.name == "move" and first.arguments["vx"] > 0
+    assert then.name == "move", then
+    assert (then.arguments["vx"], then.arguments["wz"]) == (0.0, SHAPE_WZ), then.arguments
+
+    # and a leg short by more than that walks on
+    far = SHAPE_SIDE_M - 2 * SHAPE_LEG_TOLERANCE_M
+    _, then = _drive(square_strategy(), [(0.0, 0.0, 0.0), (far, 0.0, 0.0)])
+    assert then.arguments["vx"] > 0 and then.arguments["wz"] == 0.0, then.arguments
+
+
+def test_a_circle_a_hair_short_of_a_whole_turn_is_a_circle() -> None:
+    """The heading of a body that turns exactly as it is told comes round a rounding error short
+    of a whole turn, and the circle walker used to turn one more shortest move from there, past
+    the full circle by about twenty degrees. Nearer than half of the shortest move is a circle
+    now."""
+    import math
+
+    from roboglot.agent.providers.fake import SHAPE_CIRCLE_TOLERANCE, circle_strategy
+
+    whole = 2 * math.pi
+    headings = [0.0, 2.0, 4.0, whole - 1e-12]
+    done = _drive(circle_strategy(), [(0.0, 0.0, theta) for theta in headings])[-1]
+    assert done.name == "declare_success", done
+    assert "360 degrees" in done.arguments["reason"]
+
+    # and a circle short by more than that turns on
+    headings[-1] = whole - 2 * SHAPE_CIRCLE_TOLERANCE
+    assert _drive(circle_strategy(), [(0.0, 0.0, t) for t in headings])[-1].name == "move"
 
 
 def test_a_shape_walker_never_asks_for_a_turn_it_cannot_measure() -> None:
