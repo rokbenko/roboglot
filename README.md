@@ -184,7 +184,7 @@ uvx --from "roboglot[microduck,anthropic]" roboglot run microduck-lookout --llm 
 uvx --from "roboglot[microduck,openai]" roboglot run microduck-lookout --llm ollama:qwen3:8b   # a local LLM, no key
 ```
 
-- **The square.** A wheeled base's mock keeps a pose that follows what it is told to drive, so `run --goal "walk in a square" --robot rosbridge:mock` ends with `closed the square 0.33 m from where it started, after four 0.50 m legs with a 90 degree turn between each`.
+- **The square.** A wheeled base's mock keeps a pose that follows what it is told to drive, so `run --goal "walk in a square" --robot rosbridge:mock` ends with `closed the square 0.00 m from where it started, after four 0.50 m legs with a 90 degree turn between each`.
 - **The ball.** Seven of the other mocks draw an orange one for the detector to find.
 - **Why every line has `--from`.** It names a body, because Roboglot itself ships none ([Installation](#installation)).
 - **Where a key goes.** In the environment or in a `.env` file ([Configuration](#configuration)). `roboglot doctor` tells you what is missing.
