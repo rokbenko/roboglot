@@ -15,7 +15,7 @@ import socket
 import sys
 from collections.abc import Callable, Iterator
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
 import pytest
@@ -25,6 +25,10 @@ from roboglot.glotfile.parser import load_glot
 from roboglot.glotfile.schema import GlotFile
 from roboglot.transport.mock import MockTransport
 from roboglot.verbs.registry import VerbRegistry, default_registry
+from tests import support
+
+if TYPE_CHECKING:
+    from tests.fake_jetson_hostd import FakeHostd
 
 REPO = Path(__file__).resolve().parents[1]
 TASKS = REPO / "tasks"
@@ -64,6 +68,61 @@ def pytest_unconfigure(config: pytest.Config) -> None:
     sys.stdout.flush()
     sys.stderr.flush()
     faulthandler.dump_traceback_later(EXIT_GRACE_S, exit=True)
+
+
+REAL_ROBOGLOT = support.REAL_HOME / ".roboglot"
+"""The folder a person's own robots, keys and memory are in, which is not the suite's to touch."""
+
+_HOME_BEFORE = pytest.StashKey[dict[str, tuple[int, int]]]()
+_HOME_TOUCHED = pytest.StashKey[list[str]]()
+
+
+def files_under(folder: Path) -> dict[str, tuple[int, int]]:
+    """Every file and folder in `folder`, by its path from there: its size, and when it last
+    changed. A folder's own size is left at nothing, since systems count it differently."""
+    found = {}
+    for path in folder.rglob("*"):
+        with contextlib.suppress(OSError):  # gone since it was listed
+            stat = path.lstat()
+            size = 0 if path.is_dir() else stat.st_size
+            found[path.relative_to(folder).as_posix()] = (size, stat.st_mtime_ns)
+    return found
+
+
+def pytest_sessionstart(session: pytest.Session) -> None:
+    if not hasattr(session.config, "workerinput"):
+        session.config.stash[_HOME_BEFORE] = files_under(REAL_ROBOGLOT)
+
+
+def pytest_sessionfinish(session: pytest.Session) -> None:
+    """Fail a session that left a mark in the real `~/.roboglot`, whichever process of it did.
+
+    `_home_in_tmp` moves the home of every test, and of the processes a test starts, which are
+    given this one's environment. A process given one without the home in it, or a path worked
+    out before the fixture ran, would still find the real one. It is looked at once, in the
+    process that starts the workers. Somebody who uses Roboglot while the suite is going fails
+    the session too, which is noise, and the line it prints says so."""
+    before = session.config.stash.get(_HOME_BEFORE, None)
+    if before is None:
+        return
+    after = files_under(REAL_ROBOGLOT)
+    touched = sorted(
+        name for name in before.keys() | after.keys() if before.get(name) != after.get(name)
+    )
+    session.config.stash[_HOME_TOUCHED] = touched
+    if touched and session.exitstatus == pytest.ExitCode.OK:
+        session.exitstatus = pytest.ExitCode.TESTS_FAILED
+
+
+def pytest_terminal_summary(
+    terminalreporter: pytest.TerminalReporter, config: pytest.Config
+) -> None:
+    if touched := config.stash.get(_HOME_TOUCHED, []):
+        terminalreporter.section("the real home was touched", red=True)
+        terminalreporter.line(
+            f"{REAL_ROBOGLOT} changed while the suite ran: {', '.join(touched)}. A test reached "
+            "it round tests/conftest.py's _home_in_tmp, or Roboglot was used here meanwhile."
+        )
 
 
 SOCKETPAIR_ACCEPT_S = 5.0
@@ -122,8 +181,8 @@ def _scratch_dir(factory: pytest.TempPathFactory, name: str) -> Path:
     """A new directory of a test's own, without `factory.mktemp`.
 
     `mktemp` finds its next number by listing the whole base directory, which every earlier call
-    added to, so the fixtures below, asking five times per test, made each test slower than the
-    last. 8,000 tests that did nothing went from 2 minutes to over 45. These live in a folder of
+    added to, so the fixtures below, which asked five times per test, made each test slower than
+    the last. 8,000 tests that did nothing went from 2 minutes to over 45. These live in a folder of
     their own and take their number from a counter, so nothing here is ever listed. A test's own
     `tmp_path` still goes through `mktemp`, and with only those left in the base directory that
     stays cheap."""
@@ -142,54 +201,54 @@ def _no_llm_server_is_asked(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(doctor, "_probe_llms", lambda url, timeout_s=1.5: ("down", "not running"))
 
 
-@pytest.fixture(autouse=True)
-def _memory_in_tmp(
-    tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """A test run must never write the developer's real `~/.roboglot/memory`: every test that
-    runs the CLI with memory on (the default) gets a throwaway directory instead. Not inside
-    `tmp_path`: tests count the run directories they make there."""
-    monkeypatch.setenv(
-        "ROBOGLOT_MEMORY_DIR", str(_scratch_dir(tmp_path_factory, "roboglot-memory"))
-    )
+def _move_home(scratch: Path, patch: pytest.MonkeyPatch) -> Path:
+    """Point every road to a home folder under `scratch`, and give back the home it makes there.
+
+    The home itself moves by the variables Python and the libraries find it with, `HOME` on
+    POSIX and `USERPROFILE` on Windows, and what is kept under it moves along, the sim radio's
+    air and a policy server's token among them. The XDG variables would lead back out of it, so
+    they go.
+
+    Memory, the registry and a robot's onboard folder have a variable each, which a person may
+    have exported and a `.env` may set. They point beside the new home and not under it, so that
+    nothing prints their paths as `~/...`, and whatever writes there makes the folder. LeRobot
+    keeps an arm's calibration under the Hugging Face cache, where a person who has calibrated an
+    arm has that arm's file, so every step of that search moves too. A test that means to walk
+    one of these roads sets its own."""
+    home = scratch / "home"
+    home.mkdir()
+    patch.setenv("HOME", str(home))
+    patch.setenv("USERPROFILE", str(home))
+    for name in support.XDG_FOLDERS:
+        patch.delenv(name, raising=False)
+    patch.setenv("ROBOGLOT_MEMORY_DIR", str(scratch / "roboglot-memory"))
+    patch.setenv("ROBOGLOT_REGISTRY_DIR", str(scratch / "roboglot-registry"))
+    patch.setenv("ROBOGLOT_ONBOARD_DIR", str(scratch / "roboglot-onboard"))
+    cache = scratch / "hf-home"
+    patch.setenv("HF_HOME", str(cache))
+    patch.setenv("HF_LEROBOT_HOME", str(cache / "lerobot"))
+    patch.setenv("HF_LEROBOT_CALIBRATION", str(cache / "lerobot" / "calibration"))
+    return home
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _home_for_the_session(tmp_path_factory: pytest.TempPathFactory) -> Iterator[None]:
+    """A home for what runs outside any one test: a fixture a whole module shares is made before
+    the test's own home is, and a library it imports may read the home once and keep it."""
+    with pytest.MonkeyPatch.context() as patch:
+        _move_home(_scratch_dir(tmp_path_factory, "session"), patch)
+        yield
 
 
 @pytest.fixture(autouse=True)
-def _registry_in_tmp(
-    tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The same rule as memory, for the same reason: a test that registers a robot must never
-    write the developer's real `~/.roboglot/robots.json`, and a developer who has one must never
-    be running a different suite from CI because a team they made is lying there."""
-    monkeypatch.setenv(
-        "ROBOGLOT_REGISTRY_DIR", str(_scratch_dir(tmp_path_factory, "roboglot-registry"))
-    )
-
-
-@pytest.fixture(autouse=True)
-def _onboard_in_tmp(
-    tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The same rule again for `roboglot onboard`: a test never writes a robot's directory, its
-    keys above all, into the developer's real `~/.roboglot/onboard`."""
-    monkeypatch.setenv(
-        "ROBOGLOT_ONBOARD_DIR", str(_scratch_dir(tmp_path_factory, "roboglot-onboard"))
-    )
-
-
-@pytest.fixture(autouse=True)
-def _lerobot_calibration_in_tmp(
-    tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """LeRobot keeps an arm's calibration under the Hugging Face cache. A developer who has
-    calibrated an arm on this machine has
-    that arm's file there, so a test that went looking would read the lab arm's travel and
-    pass or fail on what one arm happened to record. Every step of the search points into a
-    throwaway directory instead, and a test that means to walk it sets its own."""
-    home = _scratch_dir(tmp_path_factory, "hf-home")
-    monkeypatch.setenv("HF_LEROBOT_CALIBRATION", str(home / "lerobot" / "calibration"))
-    monkeypatch.setenv("HF_LEROBOT_HOME", str(home / "lerobot"))
-    monkeypatch.setenv("HF_HOME", str(home))
+def _home_in_tmp(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A home of each test's own, so that nothing the suite runs reads or writes the real
+    `~/.roboglot`: not its memory, not the robots a person registered, not a robot's keys. A
+    person who has any of those runs the same suite as CI. One for each test, because one test's
+    memory must not reach the next, and not inside `tmp_path`, because tests count the run
+    directories they make there. `tests/test_suite_home.py` walks every road. Its value is the
+    home."""
+    return _move_home(_scratch_dir(tmp_path_factory, "test"), monkeypatch)
 
 
 @pytest.fixture(autouse=True)
@@ -327,10 +386,11 @@ def _no_host_override(monkeypatch: pytest.MonkeyPatch) -> None:
     """`ROBOGLOT_HOST` moves every local preset's LLM server to another machine, and the CLI
     loads a developer's `.env` in its root callback, so one line in an untracked file would
     point this suite's local-provider tests at a Jetson on somebody's desk. Its token rides
-    along for the same reason. Empty reads as unset, and unlike `delenv` it survives
-    `load_dotenv`. The tests that exercise them set them themselves."""
+    along for the same reason, and so does a policy server's. Empty reads as unset, and unlike
+    `delenv` it survives `load_dotenv`. The tests that exercise them set them themselves."""
     monkeypatch.setenv("ROBOGLOT_HOST", "")
     monkeypatch.setenv("ROBOGLOT_HOST_TOKEN", "")
+    monkeypatch.setenv("ROBOGLOT_POLICY_TOKEN", "")
 
 
 @pytest.fixture(autouse=True)
@@ -507,6 +567,16 @@ def mock_transport() -> MockTransport:
 
 
 @pytest.fixture
+def hostd() -> Iterator[FakeHostd]:
+    """A board's daemon on loopback, for the files whose Roboglot asks one. The daemon's own two
+    files have a `hostd` of theirs, which is the real script."""
+    from tests.fake_jetson_hostd import FakeHostd
+
+    with FakeHostd() as fake:
+        yield fake
+
+
+@pytest.fixture
 def hello_glot() -> GlotFile:
     return load_glot(str(TASKS / "hello-world.glot"))
 
@@ -567,6 +637,24 @@ REPO_RUNS = Path(__file__).resolve().parent.parent / "runs"
 """The `runs/` a person's own runs land in, which is not the suite's to write into."""
 
 
+_RUNS_LISTED: dict[Path, tuple[int, frozenset[str]]] = {}
+"""What `runs/` held when it was last listed, beside the time it had last changed by then."""
+
+
+def _runs_in(folder: Path) -> frozenset[str]:
+    """The names in `folder`, listed again only when its own time says an entry came or went: a
+    `stat` and no more where nothing did, however many runs a person keeps there."""
+    try:
+        changed = folder.stat().st_mtime_ns
+    except FileNotFoundError:
+        return frozenset()
+    listed = _RUNS_LISTED.get(folder)
+    if listed is None or listed[0] != changed:
+        listed = (changed, frozenset(p.name for p in folder.iterdir()))
+        _RUNS_LISTED[folder] = listed
+    return listed[1]
+
+
 @pytest.fixture(autouse=True)
 def _no_test_writes_into_the_checkout() -> Iterator[None]:
     """Fail the test that leaves a run directory in the checkout, and name it.
@@ -585,10 +673,9 @@ def _no_test_writes_into_the_checkout() -> Iterator[None]:
     directory before the run does anything. Somebody who starts a real run while the suite is
     going still fails a test here, which is noise, but their run is theirs and stays.
     """
-    before = {p.name for p in REPO_RUNS.iterdir()} if REPO_RUNS.is_dir() else set()
+    before = _runs_in(REPO_RUNS)
     yield
-    after = {p.name for p in REPO_RUNS.iterdir()} if REPO_RUNS.is_dir() else set()
-    leaked = sorted(after - before)
+    leaked = sorted(_runs_in(REPO_RUNS) - before)
     swept = [n for n in leaked if not (REPO_RUNS / n / "summary.json").exists()]
     for name in swept:
         shutil.rmtree(REPO_RUNS / name, ignore_errors=True)

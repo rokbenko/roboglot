@@ -45,7 +45,7 @@ from roboglot.release import (
     release_where_it_stands,
     settle_missed_fold,
 )
-from tests.support import UNTIL_WITHIN_S, until_async
+from tests.support import HANG_S, UNTIL_WITHIN_S, until_async
 
 MISSED = RestResult("stalled", "elbow_flex is at 61 with a goal of 20, and it has stopped moving")
 
@@ -555,7 +555,9 @@ async def test_a_release_that_will_not_stop_is_never_said_to_have_sent_nothing(
         await asyncio.sleep(FOLD_TICK_S)
 
     try:
-        settled = await asyncio.wait_for(release_where_it_stands(Stubborn(), stopped=stopped), 2.0)
+        settled = await asyncio.wait_for(
+            release_where_it_stands(Stubborn(), stopped=stopped), HANG_S
+        )
         assert settled.how == "interrupted" and settled.said == RELEASE_INTERRUPTED
     finally:
         let_go.set()
@@ -598,10 +600,10 @@ async def test_a_fold_cancelled_from_outside_that_goes_on_is_never_said_to_have_
         settle_missed_fold(Arm(), _Watching(True), MISSED, fold=fold, stop=stop)
     )
     try:
-        await asyncio.wait_for(folding.wait(), 2.0)
+        await asyncio.wait_for(folding.wait(), HANG_S)
         await asyncio.sleep(2 * FOLD_TICK_S)
         settling.cancel()
-        settled = await asyncio.wait_for(settling, 2.0)
+        settled = await asyncio.wait_for(settling, HANG_S)
         assert not ended.is_set(), "the stand-in fold ended, so this proves nothing"
         assert timeline.count("cancel caught") == 2, "it was told twice"
         assert settled.said == FOLD_WENT_ON, settled.said
@@ -629,9 +631,9 @@ async def test_a_release_cancelled_from_outside_that_goes_on_is_never_said_unsen
     arm = Stubborn()
     releasing = asyncio.create_task(release_where_it_stands(arm, stopped=_Watching(True).stopped))
     try:
-        await asyncio.wait_for(started.wait(), 2.0)
+        await asyncio.wait_for(started.wait(), HANG_S)
         releasing.cancel()
-        settled = await asyncio.wait_for(releasing, 2.0)
+        settled = await asyncio.wait_for(releasing, HANG_S)
         assert settled.said == RELEASE_INTERRUPTED, settled.said
     finally:
         go_on.set()
@@ -664,7 +666,7 @@ async def test_a_cancel_of_a_fold_says_whether_the_fold_went_on(
 
     running = asyncio.create_task(fold_unless_stopped(fold, nobody))
     try:
-        await asyncio.wait_for(folding.wait(), 2.0)
+        await asyncio.wait_for(folding.wait(), HANG_S)
         running.cancel()
         await asyncio.wait({running}, timeout=2.0)
         assert running.done()
@@ -713,10 +715,10 @@ async def test_a_fold_pressed_twice_that_goes_on_is_never_said_to_have_stopped(
         settle_missed_fold(Arm(), _Watching(True), MISSED, fold=fold, stop=stop)
     )
     try:
-        await asyncio.wait_for(folding.wait(), 2.0)
+        await asyncio.wait_for(folding.wait(), HANG_S)
         await asyncio.sleep(2 * FOLD_TICK_S)
         await _pressed_twice(settling)
-        settled = await asyncio.wait_for(settling, 2.0)
+        settled = await asyncio.wait_for(settling, HANG_S)
         assert not ended.is_set(), "the stand-in fold ended, so this proves nothing"
         assert timeline.count("cancel caught") == 2, "it was not told twice"
         assert settled.said == FOLD_WENT_ON, settled.said
@@ -743,9 +745,9 @@ async def test_a_release_pressed_twice_that_goes_on_is_never_said_unsent(
     arm = Stubborn()
     releasing = asyncio.create_task(release_where_it_stands(arm, stopped=_Watching(True).stopped))
     try:
-        await asyncio.wait_for(started.wait(), 2.0)
+        await asyncio.wait_for(started.wait(), HANG_S)
         await _pressed_twice(releasing)
-        settled = await asyncio.wait_for(releasing, 2.0)
+        settled = await asyncio.wait_for(releasing, HANG_S)
         assert settled.said == RELEASE_INTERRUPTED, settled.said
     finally:
         go_on.set()

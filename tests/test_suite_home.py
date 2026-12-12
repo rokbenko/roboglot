@@ -3,21 +3,16 @@
 Roboglot and the libraries it drives keep files under the home of whoever runs them: memory,
 the registry, a robot's onboard keys, the sim radio's air, the policy server's token, Hugging
 Face's token and caches. A test that reaches one of those writes, or reads, the contributor's
-own. The conftest moves some of them, one variable at a time, and the rest are reached through
-the home itself, which nothing moves yet.
+own. The conftest moves the home of every test (`_home_in_tmp`) and of what a whole module
+shares (`_home_for_the_session`).
 
 Each row below is one road, as a survey of the code's roads to the home found them, resolved
-the way the code resolves it, at the time a test would call it. The rows the conftest already
-redirects pass. The rows that go through the home itself are marked `xfail(strict=True)`: they
-fail today, which is the need this file proves, and they keep failing until an autouse fixture
-in `tests/conftest.py` moves `HOME` and `USERPROFILE` into the base temporary folder for every
-test. That fixture is not written yet. The day it lands, each of those rows passes, strict xfail
-turns the pass into a failure, and the mark comes off with it.
+the way the code resolves it, at the time a test would call it.
 
-Two roads are not rows. git reads `~/.gitconfig`, and a moved home must keep reading the real
-one (`GIT_CONFIG_GLOBAL`), or a checkout owned by another user reads as dubious, which is for
-the fixture to keep. `APPDATA`, `LOCALAPPDATA`, `platformdirs` and `click.get_app_dir` are read
-by nothing here.
+Two roads are not rows. git reads `~/.gitconfig` and the files it ignores everywhere, so the
+tests that ask it what is tracked hand it the real home (`support.git_ls_files`), which it only
+reads. `APPDATA`, `LOCALAPPDATA`, `platformdirs` and `click.get_app_dir` are read by nothing
+here.
 """
 
 from __future__ import annotations
@@ -28,16 +23,9 @@ from pathlib import Path
 
 import pytest
 
-REPO = Path(__file__).resolve().parents[1]
+from tests import conftest, support
 
-MOVED_IN_THE_SECOND_PART = pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "reached through the home, which no fixture moves yet: the autouse fixture in "
-        "tests/conftest.py that moves HOME and USERPROFILE for every test makes this pass, "
-        "and this mark goes with it"
-    ),
-)
+REPO = Path(__file__).resolve().parents[1]
 
 
 def _memory() -> Path:
@@ -103,9 +91,9 @@ def _expanded_home() -> Path:
 
 
 def _moss_runs() -> Path:
-    from tests.support import load_script
-
-    bridge = load_script(REPO / "bridge" / "moss" / "roboglot_moss_bridge.py", "moss_bridge_home")
+    bridge = support.load_script(
+        REPO / "bridge" / "moss" / "roboglot_moss_bridge.py", "moss_bridge_home"
+    )
     return Path(bridge.runs_dir())
 
 
@@ -115,33 +103,70 @@ def _duck_config() -> Path:
     return Path(os.path.expanduser("~/duck_config.json"))
 
 
-ROADS: list[tuple[str, Callable[[], Path], bool]] = [
-    # (the road, how the code resolves it, whether the conftest redirects it today)
-    ("memory", _memory, True),
-    ("registry", _registry, True),
-    ("onboard", _onboard, True),
-    ("hugging-face-token", _hugging_face_token, True),
-    ("lerobot-calibration", _lerobot_calibration, True),
-    ("sim-air", _sim_air, False),
-    ("policy-token", _policy_token, False),
-    ("ui-token-folder", _ui_token_folder, False),
-    ("moss-runs", _moss_runs, False),
-    ("duck-config", _duck_config, False),
-    ("home", _home, False),
-    ("expanded-home", _expanded_home, False),
-]
+ROADS: dict[str, Callable[[], Path]] = {
+    "memory": _memory,
+    "registry": _registry,
+    "onboard": _onboard,
+    "hugging-face-token": _hugging_face_token,
+    "lerobot-calibration": _lerobot_calibration,
+    "sim-air": _sim_air,
+    "policy-token": _policy_token,
+    "ui-token-folder": _ui_token_folder,
+    "moss-runs": _moss_runs,
+    "duck-config": _duck_config,
+    "home": _home,
+    "expanded-home": _expanded_home,
+}
+"""Each road, and how the code resolves it."""
 
 
-@pytest.mark.parametrize(
-    "resolve",
-    [
-        pytest.param(resolve, id=name, marks=() if redirected else MOVED_IN_THE_SECOND_PART)
-        for name, resolve, redirected in ROADS
-    ],
-)
+@pytest.mark.parametrize("road", list(ROADS))
 def test_the_road_ends_in_the_suites_scratch_folder(
-    resolve: Callable[[], Path], tmp_path_factory: pytest.TempPathFactory
+    road: str, tmp_path_factory: pytest.TempPathFactory
 ) -> None:
     base = tmp_path_factory.getbasetemp().resolve()
-    where = resolve().resolve()
+    where = ROADS[road]().resolve()
     assert where.is_relative_to(base), f"{where} is outside the suite's scratch folder {base}"
+
+
+@pytest.fixture(scope="module")
+def home_a_module_shares() -> Path:
+    return Path.home()
+
+
+def test_what_a_whole_module_shares_is_made_in_a_scratch_home_too(
+    home_a_module_shares: Path, _home_in_tmp: Path, tmp_path_factory: pytest.TempPathFactory
+) -> None:
+    """A fixture with a wider scope than a test's is made before the test's home is, so it needs
+    the session's, or it would be the one place left that finds the real one."""
+    base = tmp_path_factory.getbasetemp().resolve()
+    assert home_a_module_shares.resolve().is_relative_to(base)
+    assert home_a_module_shares != _home_in_tmp == Path.home(), "each test has one of its own"
+
+
+def test_the_home_the_session_is_checked_against_is_the_real_one(_home_in_tmp: Path) -> None:
+    """The check at the end of a session compares the real `~/.roboglot` with itself, so the path
+    has to have been read before any fixture moved the home."""
+    assert conftest.REAL_ROBOGLOT == support.REAL_HOME / ".roboglot"
+    assert support.REAL_HOME not in (_home_in_tmp, Path.home())
+
+
+def test_a_file_written_changed_or_removed_in_the_real_home_is_seen(tmp_path: Path) -> None:
+    """What the check at the end of a session goes by: a key made, a registry written over with as
+    many bytes, and a note deleted each read as a difference, and a folder nobody touched as
+    none. A home with no Roboglot in it, as on CI, reads as empty rather than as a failure."""
+    folder = tmp_path / ".roboglot"
+    assert conftest.files_under(folder) == {}
+    (folder / "onboard").mkdir(parents=True)
+    robots = folder / "robots.json"
+    robots.write_text("{}", encoding="utf-8")
+    os.utime(robots, ns=(1, 1))
+    first = conftest.files_under(folder)
+    assert set(first) == {"onboard", "robots.json"}
+    assert conftest.files_under(folder) == first
+    robots.write_text("[]", encoding="utf-8")
+    (folder / "onboard" / "key").write_text("k", encoding="utf-8")
+    second = conftest.files_under(folder)
+    assert second["robots.json"] != first["robots.json"] and "onboard/key" in second
+    robots.unlink()
+    assert "robots.json" not in conftest.files_under(folder)
