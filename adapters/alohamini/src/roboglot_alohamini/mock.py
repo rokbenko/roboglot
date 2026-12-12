@@ -1,7 +1,10 @@
 """A two-armed cart that does exactly what the test tells it to.
 
 `AlohaMiniMock` is a holonomic base, a vertical axis and two arms in memory. It reproduces the
-upstream behaviours that decide whether a stop is real:
+upstream behaviours that decide whether a stop is real, as the older of the two hosts Roboglot
+speaks to has them (`upstream_api`'s docstring): a stop clears its lift at once, where a host from
+upstream's main has its lift held at a height until it is still, and no other client ever has
+control of it. What each host is sent is the transport's, whose tests run against a twin of each:
 
 - **The lift latches.** Its velocity is a register, not a request. Nothing but an explicit zero
   clears it, so a command that says nothing about the lift leaves it travelling
@@ -10,7 +13,7 @@ upstream behaviours that decide whether a stop is real:
   descending at 1300, because upstream's zeroing write is commented out
   (`upstream_api.LIFT_HOME_LEAVES_FULL_SPEED_IN_THE_REGISTER`).
 - **The watchdog covers the base and the lift, never the arms**
-  (`upstream_api.STOP_MOTION_SKIPS_THE_ARMS`).
+  (`upstream_api.STOP_MOTION_SKIPS_THE_ARMS`, and `WATCHDOG_HOLDS_THE_ARMS` for the newer host's).
 - **The arms are limp unless a host wrapper enabled torque**
   (`upstream_api.ARM_TORQUE_IS_NEVER_ENABLED`). Build with `arm_torque=False` to get the robot
   upstream actually ships.

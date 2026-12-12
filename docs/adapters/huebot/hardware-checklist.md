@@ -1,18 +1,23 @@
 # Huebot: the first hardware run
 
-Nobody has run Roboglot against a Huebot, and nobody has seen the shim its maker is writing for it. If
-you have one, this page is the order to do it in. Every step that can go wrong has an abort
-condition, and the first two that send a twist test what stops the robot, with its feet off the
-ground: the deadman, then `robot.stop`. It lies on a mat at step 9, and its feet touch the floor
-at step 10 and not before.
+Nobody has run Roboglot against a Huebot, and nobody has seen the shim its maker is writing for
+it. If you have one, this page is the order to do it in. Every step that can go wrong has an
+abort condition.
 
-**Know what stops Huebot before anything moves.** Roboglot's own `stop` is a `robot.stop` over the
-socket, which Ctrl-C or `q` in the terminal running Roboglot sends. When the socket is the thing
-that broke, what stops the legs is the robot's own deadman: the velocity goes to zero once
-`robot.move` stops arriving for 500 ms, which Huebot's shim is asked to keep
-([what the shim must answer](README.md#what-huebots-shim-must-answer)) and which nobody has
-seen it do. Step 3 is where you find out. Whether Huebot has a stop of its own, a button or its
-maker's app, is the maker's to say: know it, and keep it in reach.
+The first two steps that send a twist test what stops the robot, with its feet off the ground:
+the deadman, then `robot.stop`. It lies on a mat at step 9, and its feet touch the floor at step
+10 and not before.
+
+## Before anything moves: know what stops Huebot
+
+* **Roboglot's own `stop`** is a `robot.stop` over the socket, which Ctrl-C or `q` in the
+  terminal running Roboglot sends.
+* **The robot's own deadman** is what stops the legs when the socket is the thing that broke.
+  The velocity goes to zero once `robot.move` stops arriving for 500 ms. Huebot's shim is asked
+  to keep that ([what the shim must answer](README.md#what-huebots-shim-must-answer)), and
+  nobody has seen it do so. Step 3 is where you find out.
+* **Whether Huebot has a stop of its own,** a button or its maker's app, is the maker's to say.
+  Know it, and keep it in reach.
 
 ## 0. Rehearse on the mock
 
@@ -27,10 +32,10 @@ socket, no handshake, no deadman.
 
 ## Before step 1: Huebot's own behaviours off
 
-Huebot runs behaviour code of its own, the maker wrote on 2026-10-15: needs, an LED face, coming to
-your hand. That code can move the robot without Roboglot, and nothing Roboglot reads tells that motion
-from its own: a robot that turned to your hand in the middle of step 3 would look like a deadman
-that failed. Roboglot assumes the code is off whenever the shim is driven.
+Huebot runs behaviour code of its own, the maker wrote on 2026-10-15: needs, an LED face, coming
+to your hand. That code can move the robot without Roboglot, and nothing Roboglot reads tells
+that motion from its own. A robot that turned to your hand in the middle of step 3 would look
+like a deadman that failed. Roboglot assumes the code is off whenever the shim is driven.
 
 Switch the behaviours off the way the maker says, then see that they are off before anything
 connects. With Roboglot not running, put Huebot on its stand, watch it for a minute, and hold a
@@ -82,9 +87,13 @@ roboglot run hello-world --robot huebot:jsonrpc --address tcp://127.0.0.1:9870 \
 
 Watch the robot while it runs: it should not twitch. Then read `report_state` in the transcript.
 **`posture` must not be `unknown`.** `unknown` means Roboglot cannot vouch for the robot's
-posture, and `extras.posture_reason` says why: no `robot.state` has arrived, the newest is older
-than a second, a frame carries no `safety` block, or the shim reports a `policy` other than
-`walk`, `stand` or `sit`. Roboglot refuses to walk in every one of those cases, on purpose.
+posture, and `extras.posture_reason` says why. Roboglot refuses to walk in every one of these
+cases, on purpose:
+
+- no `robot.state` has arrived
+- the newest is older than a second
+- a frame carries no `safety` block
+- the shim reports a `policy` other than `walk`, `stand` or `sit`.
 
 > Abort if anything moves, or if posture is `unknown`. `report_state` carries the subscribe
 > answer in `extras.subscribed`, with the skills the shim listed.
@@ -92,9 +101,12 @@ than a second, a frame carries no `safety` block, or the shim reports a `policy`
 ## 3. The deadman, on a stand: freeze Roboglot, then pull the tunnel out
 
 **Feet off the ground.** Put Huebot on a stand where its legs can move freely. This step cuts
-Roboglot off in the middle of a walk twice, two ways. Pulling the tunnel out closes the socket, and
-a shim might stop the legs when its socket closes and have no deadman at all. Freezing Roboglot
-leaves the socket open with nothing more on it, which only a deadman stops, so it goes first.
+Roboglot off in the middle of a walk twice, two ways:
+
+* **Freezing Roboglot** leaves the socket open with nothing more on it, which only a deadman
+  stops, so it goes first.
+* **Pulling the tunnel out** closes the socket, and a shim might stop the legs when its socket
+  closes and have no deadman at all.
 
 The walk has to be long enough to interrupt, and `--llm fake` answers a free-form goal with a
 fixed script that ignores it, so this needs a real LLM:
@@ -105,8 +117,10 @@ roboglot run --goal "walk forward slowly for ten seconds, then stop" \
     --llm anthropic --max-steps 6 --no-memory
 ```
 
-**Freeze Roboglot.** Once the legs are moving, suspend the process running Roboglot from another
-terminal. Its socket stays open, and nothing more is written to it:
+### Freeze Roboglot
+
+Once the legs are moving, suspend the process running Roboglot from another terminal. Its socket
+stays open, and nothing more is written to it:
 
 - Linux or macOS: `kill -STOP <pid>`, with the pid from `pgrep -f "roboglot run"`.
 - Windows: `pssuspend <pid>`, from Sysinternals, or Resource Monitor: right-click the process on
@@ -119,24 +133,27 @@ process to find: `ssh.exe`.
 What should happen: the legs stop within about half a second of the last `robot.move`, with the
 socket still open. That is the deadman, and nothing else.
 
-Then cut the link before anything resumes. Kill the ssh tunnel, a suspended one too, with
-`kill -9 <pid>` or End task, and only then resume Roboglot if it was Roboglot you froze, with
-`kill -CONT <pid>`, `pssuspend -r <pid>` or Resume Process. It finds the link gone, says it is
-sending a stop that could not be delivered, and ends the run. Resuming a frozen tunnel instead
-would hand the robot every twist Roboglot wrote while it was frozen.
+Then cut the link before anything resumes. **Resuming a frozen tunnel instead would hand the
+robot every twist Roboglot wrote while it was frozen.**
 
-> **Abort the whole session if the legs keep driving while Roboglot is frozen.** A shim that stops
-> the legs only when its socket closes leaves a robot walking whenever Roboglot stalls with the
-> link up: a process that hangs, a laptop that sleeps with the tunnel open. Tell the maker, and
-> go no further.
+1. Kill the ssh tunnel, a suspended one too, with `kill -9 <pid>` or End task.
+2. Only then resume Roboglot if it was Roboglot you froze, with `kill -CONT <pid>`,
+   `pssuspend -r <pid>` or Resume Process. It finds the link gone, says it is sending a stop
+   that could not be delivered, and ends the run.
 
-**Pull the tunnel out.** Bring the tunnel back, and run the same walk. Once the legs are moving,
-kill the ssh tunnel.
+> **Abort the whole session if the legs keep driving while Roboglot is frozen.** A shim that
+> stops the legs only when its socket closes leaves a robot walking whenever Roboglot stalls
+> with the link up: a process that hangs, a laptop that sleeps with the tunnel open. Tell the
+> maker, and go no further.
+
+### Pull the tunnel out
+
+Bring the tunnel back, and run the same walk. Once the legs are moving, kill the ssh tunnel.
 
 What should happen: `robot.move` notifications stop arriving, and 0.5 s after the last one the
 shim's deadman zeroes the velocity, and the legs stop. Roboglot's heartbeat fails, says it is
-sending a stop, and aborts the run, and it says when that stop could not be delivered, which is
-the honest outcome when the link is the thing that broke.
+sending a stop, and aborts the run. It says when that stop could not be delivered, which is the
+honest outcome when the link is the thing that broke.
 
 > **Abort the whole session if the legs keep driving.** The deadman is what stops a walk whose
 > link dies: a tunnel that drops, a laptop that sleeps, every run over MCP. Nothing else Roboglot
@@ -272,11 +289,13 @@ stops the robot at its next twist and fails with `Huebot's shim has not taken ro
 
 `huebot:jsonrpc` is 🧪 in [`docs/adapters/status.md`](../status.md) because nobody has done this.
 What flips it is a `roboglot doctor` output and `runs/<timestamp>-<name>/terminal.txt`, in an
-issue: that file is the whole session as plain text, opening with the command that started it
+issue. That file is the whole session as plain text, opening with the command that started it
 and the version that ran it. Send `transcript.jsonl` beside it when the question is about one
-record rather than the session. Read the first line before you paste it: the values of
-`--api-key` and `--token` are replaced there, and so is a password or a credential-named query
-parameter in `--base-url`, `--address` and `--camera-url`. Nothing else on the screen is
+record rather than the session.
+
+**Read the first line before you paste it.** The values of `--api-key` and `--token` are
+replaced there, and so is a password or a credential-named query parameter in `--base-url`,
+`--address` and `--camera-url`. Nothing else on the screen is
 ([SECURITY.md](../../../SECURITY.md)).
 
 What is most worth writing down, because it is what nobody can check without a Huebot:

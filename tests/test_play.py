@@ -651,7 +651,8 @@ def test_the_spec_shows_a_whole_v4_file_and_the_validate_it_passes(tmp_path: Pat
     result = runner.invoke(cli.app, ["validate", str(glot)])
     assert result.exit_code == 0, result.output
     assert "1 file valid" in result.output and "1 file valid" in section
-    quoted = re.search(r"\|\s*t-rex\.glot\s*\|\s*t-rex\s*\|\s*(\d+)\s*\|", section)
+    bar = r"[│|]"  # Rich's box line, or an ASCII bar where a stream cannot encode it
+    quoted = re.search(rf"{bar}\s*t-rex\.glot\s*{bar}\s*t-rex\s*{bar}\s*(\d+)\s*{bar}", section)
     assert quoted and int(quoted.group(1)) == len(fm.verbs.allow), "the verbs column it quotes"
     arm = runner.invoke(cli.app, ["validate", str(glot), "--robot", "lerobot:mock"])
     assert arm.exit_code == 0, arm.output

@@ -198,7 +198,7 @@ by you, for that call and the verbs it runs. It runs without a verdict, and the 
 as `roboglot log` replays the session above:
 
 ```
-!  gate    verdict: allowed a pipe named this call, which stands for the verdict for it alone
+⚠  gate    verdict: allowed a pipe named this call, which stands for the verdict for it alone
 ```
 
 Nothing is kept for the calls after it, so a goal's pilot still judges its own task before it
@@ -408,10 +408,10 @@ The goal waits for your answer, and the session goes on reading lines.
 The goal's own record has each question and your answer, as `roboglot log` replays it:
 
 ```
--  asked   confirm: run walk(vx=0.12, vy=0, wz=0, duration_s=2)? -> yes
-!  gate    confirm: allowed a human said yes
-!  asked   confirm: run walk(vx=0.12, vy=0, wz=0, duration_s=2)? -> no
-x  gate    confirm: denied a human said no
+·  asked   confirm: run walk(vx=0.12, vy=0, wz=0, duration_s=2)? -> yes
+⚠  gate    confirm: allowed a human said yes
+⚠  asked   confirm: run walk(vx=0.12, vy=0, wz=0, duration_s=2)? -> no
+✗  gate    confirm: denied a human said no
 ```
 
 ### A VLA pilot, a line at a time
@@ -435,8 +435,8 @@ through, as the fast lane.
 
 ```
 $ printf 'pick up the red cube\nquit\n' | roboglot --no-color drive --robot lerobot:mock --controller vla --policy-url http://127.0.0.1:8080
-x error: --controller vla asks a person whether the arm did the task, and there
-is no terminal to ask on
+✗ error: --controller vla asks a person whether the arm did the task, and there is no terminal to
+         ask on
   run it from a terminal, not through a pipe or a script
 ```
 

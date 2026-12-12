@@ -708,10 +708,7 @@ Installing again changes nothing there. `doctor`'s rows and the arm's own refusa
 Without the extra, on 3.12 or 3.13, every real-arm command ends the same way:
 
 ```
-+- x FAILURE ------------------------------------------------------------------+
-| lerobot:real at COM5: adapter 'lerobot' needs an extra: uv pip install       |
-| 'roboglot[lerobot]'                                                          |
-+------------------------------------------------------------------------------+
+✗ error: adapter 'lerobot' needs an extra: uv pip install 'roboglot[lerobot]'
 ```
 
 The policy server has an extra of its own, installed where a policy runs, on the laptop beside
@@ -1033,7 +1030,7 @@ against it, the allowlist as a weaker line, so a task that so much as **allows**
 refused before the arm is touched:
 
 ```
-x error: lerobot-lookout cannot run on lerobot:real: observe is not provided by arm-01
+✗ error: lerobot-lookout cannot run on lerobot:real: observe is not provided by arm-01
 ```
 
 That is why `lerobot-lookout` asks for `report_state` instead, and on an arm you have not driven
@@ -1069,14 +1066,16 @@ roboglot robot add arm-01 lerobot:real --address COM5 \
 `roboglot robot show arm-01` lists them back in the order they were given (the top of it):
 
 ```
-name       arm-01
-robot      lerobot:real
-body       lerobot-so101 (arm, mobility none) 5 verbs: report_state, stop, move_joints, gripper,
-           place
-address    COM5
-camera     opencv://1?name=top
-           opencv://2?name=side
-rest pose  -
+name         arm-01
+robot        lerobot:real
+body         lerobot-so101 (arm, mobility none) 5 verbs: report_state, stop, move_joints, gripper,
+             place
+address      COM5
+map address  -
+robot type   -
+camera       opencv://1?name=top
+             opencv://2?name=side
+rest pose    -
 ```
 
 The rules, all of them refusals:
@@ -1155,9 +1154,9 @@ as an arm without a pose is:
 
 ```
 $ roboglot run lerobot-lookout --robot lerobot:real --address COM5 --llm fake
-x error: lerobot:real names no registered arm, so it has no rest pose, and at the end of a run, a
-dry one included, there is nothing to fold it to, and it would be left holding itself up wherever
-it stopped
+✗ error: lerobot:real names no registered arm, so it has no rest pose, and at the end of a run, a
+         dry one included, there is nothing to fold it to, and it would be left holding itself up
+         wherever it stopped
   roboglot robot add NAME lerobot:real --address COM5, then roboglot robot rest-pose NAME
 ```
 
@@ -1273,8 +1272,9 @@ connects,** unless it lies in its fold. Read-only verbs do run, so `report_state
 servos and `observe` takes a frame. Every verb that would move something is printed and skipped:
 
 ```
-[dry-run] would run move_joints({'positions': {'wrist_roll': 10.0}, 'duration_s': 2.0})
-[dry-run] move_joints not sent
+⚠  gate    dry_run: skipped would run move_joints, sent nothing (positions={'wrist_roll': 10.0},
+           duration_s=2)
+✓  result  move_joints ok: [dry-run] move_joints not sent (0.0 s, 0 intents)
 ```
 
 This is worth doing on a real arm before the first real run.
@@ -2179,8 +2179,8 @@ whatever any rest pose says.
 
   ```
   ⚠ connecting takes torque off every motor for a moment, because LeRobot configures them with it
-  off: support the arm while it connects, then take your hands away when doctor says so, because it
-  folds the arm to its rest pose before it lets go
+    off: support the arm while it connects, then take your hands away when doctor says so, because it
+    folds the arm to its rest pose before it lets go
   ```
 
   Over an arm with no rest pose recorded the line ends instead on doctor keeping it powered
@@ -2328,9 +2328,9 @@ recorded:
 
 ```
 $ roboglot run lerobot-lookout --robot arm-01 --llm fake
-x error: arm-01 (lerobot:real) has no rest pose recorded, so at the end of a run, a dry one
-included, there is nothing to fold it to, and it would be left holding itself up wherever it
-stopped
+✗ error: arm-01 (lerobot:real) has no rest pose recorded, so at the end of a run, a dry one
+         included, there is nothing to fold it to, and it would be left holding itself up wherever
+         it stopped
   roboglot robot rest-pose arm-01
 ```
 
@@ -3076,8 +3076,8 @@ standing at 0, with `y` typed at the question:
 
 ```
 ⚠ connecting takes torque off every motor for a moment, because LeRobot configures them with it
-off, and the arm then folds to its rest pose, closes its gripper and is let go of there: support it
-while it connects, then take your hands away when it says so, before it folds
+  off, and the arm then folds to its rest pose, closes its gripper and is let go of there: support
+  it while it connects, then take your hands away when it says so, before it folds
 fold arm-01 to its rest pose, close its gripper and release torque there? [y/N]: y
 arm-01 (lerobot:mock) is at
 shoulder_pan   0.0
@@ -3166,7 +3166,7 @@ it is holding itself up where it stopped. Pressing Enter now takes torque off wh
 the arm will drop: hold it first, or it can be damaged. Leave it, and after 60 s torque stays on
 ✓ torque reads off on every joint of arm-01
 ⚠ the arm is limp and in your hands (torque was taken off where it stood, because you asked for
-it): put it down before you let go of it, because nothing is holding it up
+  it): put it down before you let go of it, because nothing is holding it up
 ```
 
 **Anything but Enter, at either one, is never a drop.** Each question waits 60 seconds
@@ -3197,8 +3197,8 @@ it was. Captured on `lerobot:mock` registered as `arm-02` with no rest pose, at 
 
 ```
 ⚠ connecting takes torque off every motor for a moment, because LeRobot configures them with it
-off, and with no rest pose recorded there is nothing to fold it to: you are asked before anything
-connects
+  off, and with no rest pose recorded there is nothing to fold it to: you are asked before anything
+  connects
 arm-02 has no rest pose recorded, so there is nothing to fold it to. Pressing Enter connects to it
 and takes torque off where it stands, and the arm will drop: hold it first, or it can be damaged.
 Leave it, and after 60 s nothing is connected
@@ -3256,7 +3256,7 @@ Captured on `lerobot:mock` registered as `arm-01`, its release made to keep `elb
 ✗ error: torque still reads on for elbow_flex: cut the power
   torque is off at the rest pose except on elbow_flex, which still read on
 ⚠ the arm lies at its rest pose, folded and let go of there because you asked for it, but
-elbow_flex still reads torque on: leave it where it rests, and cut its power to let go of it
+  elbow_flex still reads torque on: leave it where it rests, and cut its power to let go of it
 ```
 
 **Some motors held, with no rest pose.** Released where it stands after Enter, the arm is in
@@ -3265,8 +3265,8 @@ your hands with those joints energised, and the last two lines read instead:
 ```
   torque is off where the arm stands except on elbow_flex, which still read on
 ⚠ the arm is in your hands (torque was taken off where it stood, because you asked for it), but
-elbow_flex still reads torque on and holds: keep hold of the arm, put it down, and cut its power to
-let go of it
+  elbow_flex still reads torque on and holds: keep hold of the arm, put it down, and cut its power
+  to let go of it
 ```
 
 **Every motor held, away from the rest pose.** That is after both folds missed and Enter at the
@@ -3274,11 +3274,11 @@ second question, so nothing was released and torque is kept:
 
 ```
 ✗ error: torque still reads on for shoulder_pan, shoulder_lift, elbow_flex, wrist_flex, wrist_roll,
-gripper: cut the power
+         gripper: cut the power
   the arm still reports torque on, so it was not released
 ⚠ the arm is not at its rest pose (shoulder_pan is at 0 with a goal of 30; shoulder_pan stopped 30
-deg short) and the release did not take, so torque was left on and it is holding its pose: hold it
-and cut its power
+  deg short) and the release did not take, so torque was left on and it is holding its pose: hold
+  it and cut its power
 ```
 
 **Every motor held, at the rest pose.** The close lets go of it there, which sends the same
@@ -3314,12 +3314,12 @@ to stop answering once the release went out:
 
 ```
 ✗ error: torque was taken off and could not be read back: torque is off at the rest pose, and the
-torque register did not answer to confirm it (ConnectionError: the capture's stand-in for a
-register that did not answer)
+         torque register did not answer to confirm it (ConnectionError: the capture's stand-in for
+         a register that did not answer)
   hold the arm as though nothing holds it, and cut its power to be sure
 ⚠ the arm was folded to its rest pose and its release went out there, but nothing read its torque
-back, so it may still hold itself up in its fold, all of it or part of it: leave it where it rests,
-and cut its power to be sure
+  back, so it may still hold itself up in its fold, all of it or part of it: leave it where it
+  rests, and cut its power to be sure
 ```
 
 #### The same two questions at the end of a run
@@ -3530,6 +3530,7 @@ was not already at its pose it keeps torque instead, and says so on the same lin
 arm answered:
 
 ```
+robots (--robot NAME)
 ┌────────┬──────────────┬────────────────────────────────────────────┐
 │ name   │ robot        │ reachable                                  │
 ├────────┼──────────────┼────────────────────────────────────────────┤
@@ -3558,8 +3559,8 @@ $ roboglot robot rest-pose duck --yes
   a rest pose is for an arm: roboglot list-adapters
 
 $ roboglot robot rest-pose cart --yes     # xlerobot:mock, which HAS joints
-✗ error: cart (xlerobot:mock) has joints, and Roboglot does not drive it to a rest pose yet:
-only the LeRobot arm does today
+✗ error: cart (xlerobot:mock) has joints, and Roboglot does not drive it to a rest pose yet: only
+         the LeRobot arm does today
 ```
 
 ## When it will not work

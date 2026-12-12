@@ -82,7 +82,7 @@ not answer:
 
 ```
 ✗ error: --host 127.0.0.1:1 did not answer: 127.0.0.1:1 did not answer /hello within 2s: is
-the board up, and is roboglot-jetson-hostd running on it?
+         the board up, and is roboglot-jetson-hostd running on it?
   roboglot doctor --host 127.0.0.1:1 shows what the board says; drop --host to run without it
 ```
 
@@ -381,7 +381,7 @@ it:
 │ robot     microduck:mock                                                                │
 │ detector  color_blob on this machine                                                    │
 │ host      127.0.0.1:9874  daemon 0.1.0  camera as an extra view, detect, tegra          │
-└─ Ctrl-C or q stops the robot. Ctrl-C twice quits at once. ──────────────────────────────┘
+└─ Ctrl-C stops the robot. Ctrl-C twice quits at once. ───────────────────────────────────┘
 ```
 
 No LLM server was listening there, so that run stopped at its first LLM call with
@@ -408,7 +408,7 @@ roboglot run open-duck-lookout --robot open_duck:bridge --address tcp://127.0.0.
 │ robot     open_duck:bridge                                                              │
 │ detector  yolo@host  127.0.0.1:9874  yolov8n.pt on cuda                                 │
 │ host      127.0.0.1:9874  daemon 0.1.0  camera as an extra view, detect, tegra          │
-└─ Ctrl-C or q stops the robot. Ctrl-C twice quits at once. ──────────────────────────────┘
+└─ Ctrl-C stops the robot. Ctrl-C twice quits at once. ───────────────────────────────────┘
 ```
 
 That came from the same fake board with no duck at the address, so the run stopped at connect,
@@ -482,8 +482,8 @@ is read as the board.
 
 ```
 ⚠ validate does not ask the host 127.0.0.1 from robot tb (robots.json), so the board's camera
-is not counted: a run adds it to tb (toddlerbot:bridge), with the verbs a camera unlocks, when
-the board has one; roboglot doctor --host 127.0.0.1 shows whether it does
+  is not counted: a run adds it to tb (toddlerbot:bridge), with the verbs a camera unlocks,
+  when the board has one; roboglot doctor --host 127.0.0.1 shows whether it does
 ```
 
 If all you want from the board is its LLM, none of this is needed:
