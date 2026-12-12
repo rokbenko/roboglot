@@ -1365,7 +1365,7 @@ uvx --from "roboglot[microduck,lerobot]" roboglot serve-mcp --robots duck=microd
 | `roboglot[lerobot]` | LeRobot, the arm's own SDK | through that SDK |
 | `roboglot[rosbridge]` | roslibpy | through roslibpy |
 | `roboglot[rosarm]` | the rosbridge adapter it is built on, and roslibpy with it | the same way |
-| `roboglot[xlerobot]`, `roboglot[alohamini]` | a ZeroMQ client, because neither of those robots is an installable package | over the ZeroMQ host the robot already ships. The AlohaMini gets a host wrapper from Roboglot, because the one upstream ships leaves its arms limp |
+| `roboglot[xlerobot]`, `roboglot[alohamini]` | a ZeroMQ client, because neither of those robots publishes a package to an index | over the ZeroMQ host the robot already ships. The AlohaMini gets a host wrapper from Roboglot, because the one upstream ships leaves its arms limp |
 | `roboglot[open_duck]`, `roboglot[toddlerbot]` | no robot library at all | through a daemon Roboglot ships for the duck's Raspberry Pi and another for the ToddlerBot, since neither runtime has a network control API to talk to |
 | `roboglot[moss]` | no robot library at all | through its own cockpit over HTTP, which runs on the rover already. Roboglot's bridge, a file you copy beside it, does what the cockpit has no command for |
 | `roboglot[microduck]` | no robot library at all | through its `robotd`, which speaks JSON RPC 2.0 over a unix socket. Roboglot re-sends `robot.move` every 100 ms while walking on purpose, because the robot zeroes its velocity when those stop |

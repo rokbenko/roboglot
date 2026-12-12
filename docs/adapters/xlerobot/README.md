@@ -8,9 +8,9 @@ with both wheels and arms. Everything before it was one or the other.
 over loopback sockets and against nothing else.
 
 * **Upstream.** [Vector-Wangel/XLeRobot](https://github.com/Vector-Wangel/XLeRobot),
-  Apache-2.0. Read on **2026-09-04**, pinned at
-  [`3d14695`](https://github.com/Vector-Wangel/XLeRobot/tree/3d14695e40c9c68229c0aacffca6053c75cd3eb6)
-  (`main`, 2026-07-22). The repository has **zero git tags and zero releases**, so a commit
+  Apache-2.0. Read on **2026-12-12**, pinned at
+  [`7af6d56`](https://github.com/Vector-Wangel/XLeRobot/tree/7af6d56384391a04f5e9ec4978639eb59c0bf113)
+  (`main`, 2026-12-08). The repository has **zero git tags and zero releases**, so a commit
   hash is the only honest pin there is.
 * **Every name Roboglot spells** lives in
   [`adapters/xlerobot/src/roboglot_xlerobot/upstream_api.py`](../../../adapters/xlerobot/src/roboglot_xlerobot/upstream_api.py).
@@ -34,9 +34,9 @@ roboglot run xlerobot-lookout --robot xlerobot:zmq --address tcp://192.168.1.42:
 
 ## Why Roboglot does not import XLeRobot
 
-XLeRobot is **not an installable package**: no PyPI entry, no `pyproject.toml`, no `setup.py`,
-and it is absent from upstream `huggingface/lerobot`. Its documented install is copying files
-into an existing lerobot source tree, which is not a dependency Roboglot can express.
+XLeRobot is absent from upstream `huggingface/lerobot`, and its documented install is from a
+clone of its own repository, as **LeRobot plugins** that bring `lerobot[feetech]` with them. That
+is not a dependency Roboglot can express.
 
 It does, however, already ship a network API. So Roboglot speaks that wire directly, and
 `roboglot[xlerobot]` is `roboglot-xlerobot`, Roboglot's own Apache-2.0 adapter package, plus `pyzmq`
@@ -234,7 +234,7 @@ And what it cannot do whatever the task says, which is the half a refusal usuall
 
 A figure nobody published is listed as not published, and the pilot is told to answer `uncertain` and name it, rather than guess, where a task turns on it. A `.glot` file can correct any of it for the build in front of you ([reference/glot-spec.md](../../reference/glot-spec.md)).
 
-## VERIFIED (read from upstream source on 2026-09-04, at `3d14695`)
+## VERIFIED (read from upstream source on 2026-12-12, at `7af6d56`)
 
 | Thing | Value | Used for |
 |---|---|---|
@@ -263,7 +263,7 @@ A figure nobody published is listed as not published, and the pilot is told to a
 | Gripper units | `MotorNormMode.RANGE_0_100` | 0..100 whatever `use_degrees` says |
 | Speed tiers | `[{xy: 0.1, theta: 30}, {xy: 0.2, theta: 60}, {xy: 0.3, theta: 90}]` | the ceiling, and the slow tier to open at |
 | Wheel cap | `max_raw: int = 3000` | all three scale down proportionally past it |
-| Arm step clamp | `max_relative_target: int \| None = None` | there is none unless the owner sets one |
+| Arm step clamp | `max_relative_target: float \| dict[str, float] \| None = None` | there is none as upstream ships the host. One the owner sets moves a joint at most that far for each action, and `move_joints` and `gripper` send theirs once, so a joint further than that from its goal ends the verb short, and each later action, a drive's included, carries it on |
 | Camera config | `xlerobot_cameras_config` | every entry commented out: a stock cart is blind |
 | Device clash | `/dev/video2` | two commented entries name the same device |
 | Frame encoding | `cv2.IMWRITE_JPEG_QUALITY, 90` | base64 JPEG inside the same JSON object |

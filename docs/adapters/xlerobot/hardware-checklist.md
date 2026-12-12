@@ -62,7 +62,10 @@ There is no command that runs one verb. Either:
    own teleop opens at 0.1 m/s and Roboglot's shared default is 0.15, so ask for 0.1 explicitly.
 10. **Arms last, and one joint at a time.** `move_joints` values are a normalised −100..100
     range, **not degrees**: `use_degrees` is False upstream. A value read as degrees would be
-    a different pose entirely.
+    a different pose entirely. Leave `max_relative_target` unset in the host's config, as
+    upstream ships it: `move_joints` sends its goal once, so with a cap a joint further than
+    that from its goal stops short, then goes on by up to the cap with each later command, a
+    drive's included.
 
 ## The camera, if you have one
 

@@ -4,8 +4,9 @@ A small tracked rover that picks up litter: two tracks, a bin on top, and an arm
 the SO-101 with a parallel gripper widened to 90 mm, which drops what it picks into the bin. It
 is mostly 3D printed and built by its owner from a bill of materials, by Laurent Genoud (Show
 Robotics, Thailand). The maker's own word on where it stands, in the README at
-[the pin](#upstream-api): "The physical rover drives and demonstrates pick-and-drop motions.
-Autonomous litter picking and the full field test are not yet demonstrated."
+[the pin](#upstream-api): "The physical rover drives outdoors by gamepad and collects litter by
+VR teleoperation. In a supervised workshop trial it grasped and lifted a crumpled piece of
+paper. Autonomous outdoor collection is the next field milestone."
 
 **Roboglot has never driven a MOSS rover.** The `cockpit` backend is exercised against a fake of
 MOSS's cockpit and against Roboglot's own bridge in `--fake`, both over loopback, and by hand
@@ -96,7 +97,7 @@ Its datasheet, which the pilot is shown and told to judge a task against before 
 | Mass | 4.2 kg (official: the maker, in issue 2 of the MOSS repository, for the V0.3 prototype complete. The arm and gripper weigh 768 g on their own, and the V0.6 hull has not been weighed) |
 | Actuated joints | 6 (official: the MOSS BOM, five ST3215 servos on the arm and a CF35-12 on the gripper, with the two tracks on top of that) |
 | Manipulator | a gripper, one arm |
-| Terrain | a flat indoor floor, which is what has been demonstrated. Not rated for stairs, steps, kerbs or slopes |
+| Terrain | a flat indoor floor, Roboglot's cautious rating, though its maker drives it outdoors by gamepad. Not rated for stairs, steps, kerbs or slopes |
 | Not published | payload, reach, endurance, height. Of the battery bay the maker writes that it is "not a claim about battery capacity or runtime" |
 
 And its notes:
@@ -106,8 +107,8 @@ And its notes:
 * **Jaws** that open to 90 mm.
 * **The maker's own warning,** a prototype with a lithium battery and no certified protection:
   "Put it on blocks for the first run".
-* **Built for streets and beaches,** with neither autonomous picking nor a field test
-  demonstrated yet.
+* **Built for streets and beaches:** its maker drives it outdoors by gamepad and collects litter
+  by VR teleoperation, and no autonomous collection outdoors is demonstrated yet.
 
 ## The manifest
 
@@ -540,9 +541,9 @@ asked.
 
 ## Upstream API
 
-* **MOSS** was read on **2026-12-03**, pinned at
-  [`e6c46cf`](https://github.com/metrox-eth/moss/tree/e6c46cf6a50f047e56420feb861a8e11794131b0)
-  (`main`, 2026-11-25).
+* **MOSS** was read on **2026-12-12**, pinned at
+  [`36477d0`](https://github.com/metrox-eth/moss/tree/36477d076e90b16d63efb7d385741e7d9a813a04)
+  (`main`, 2026-12-05).
 * **MOSS's software** is `moss_dimos`, a blueprint package for dimOS, which is read at
   [`a7d19f7`](https://github.com/dimensionalOS/dimos/tree/a7d19f76158b01739b26e7a17390f89764aaef83),
   the commit MOSS's own Software.md installs.
@@ -555,7 +556,7 @@ asked.
   and a test scans the package for any other spelling. The bridge imports nothing of Roboglot,
   so it spells its own, and its tests pin them to those refs.
 
-### VERIFIED (read from upstream source at `e6c46cf` on 2026-12-03, and at dimOS `a7d19f7` on 2026-10-20)
+### VERIFIED (read from upstream source at `36477d0` on 2026-12-12, and at dimOS `a7d19f7` on 2026-10-20)
 
 | Thing | Value | Used for |
 |---|---|---|
@@ -672,7 +673,7 @@ asked.
 | Webcam stamp | `ts=time.time()` | the wrist's stamps, on the rover's clock |
 | Intrinsics | `CameraInfo.K` | the field of view, when `camera_info` is published |
 | Twist message | `geometry_msgs.Twist` | every twist channel |
-| Status line | `Autonomous litter picking and the full field test are not yet demonstrated` | the datasheet's last note |
+| Status line | `Autonomous outdoor collection is the next field milestone` | the datasheet's last note |
 | First run | `Put it on blocks for the first run` | the hardware checklist's first step |
 | Servos | `ST3215 12 V serial bus servo` | six actuated joints with the gripper's |
 | Battery bay | `not a claim about battery capacity or runtime` | why endurance stays not published |
