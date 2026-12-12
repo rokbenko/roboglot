@@ -56,7 +56,7 @@ from roboglot.passport.talk import MAX_HELLO_BYTES
 from roboglot.passport_talk import Heard, Talker
 from roboglot.passport_trust import judge
 from roboglot.radio.meet import MeetEvent
-from roboglot.transport.base import WENT_OUT
+from roboglot.transport.base import stop_fate_in
 
 #: How often the service looks at the clock for what is due: robots near and far, meetings, the
 #: run slot. The radio's tracker wants a few looks a second.
@@ -294,8 +294,8 @@ class _StopsHeard:
             self.ended = True
         if self.since_stop and event.kind == "intent" and event.data.get("intent") == "stop":
             reason = event.data.get("reason") or "no reason given"
-            if event.data.get("stop_unconfirmed"):
-                self.last = f"the stop it was sent {WENT_OUT}: {reason}"
+            if (went := stop_fate_in(event.data)) is not None:
+                self.last = f"the stop it was sent {went}: {reason}"
             elif event.data.get("accepted"):
                 self.last = TOOK
             else:

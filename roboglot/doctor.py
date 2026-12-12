@@ -1293,7 +1293,10 @@ def probe(
     why = "ok" if health.ok else str(health.reason or "not ok, and it did not say why")
     add(ProbeRow("health", why, "ok" if health.ok else "fail"))
     for key, value in (health.extras or {}).items():
-        add(ProbeRow(f"  {key}", "" if value is None else str(value)))
+        # a robot that drives itself is healthy, and nothing in the other rows says that it is about
+        # to walk off: the checklist aborts on this one, so it is drawn as what it is
+        state = "warn" if key == "own_driver" else "plain"
+        add(ProbeRow(f"  {key}", "" if value is None else str(value), state))
     gained = sorted(set(live.verb_names()) - set(static.verb_names()))
     lost = sorted(set(static.verb_names()) - set(live.verb_names()))
     add(ProbeRow("verbs", f"{len(live.verb_names())} of {len(static.verb_names())} described"))
@@ -1436,8 +1439,9 @@ def probe(
             report.advisories.append(str(warning))
     if told.get("places_by") == "mapd":
         report.advisories.append(
-            "places are by mapd's map, and what Roboglot reads of mapd was read from a branch in "
-            "no release (UNVERIFIED): watch a walk to a place before you trust one"
+            "places are by mapd's map, and what Roboglot reads of mapd was read on a branch, "
+            "before a release carried it (UNVERIFIED): watch a walk to a place before you trust "
+            "one"
         )
     elif told.get("places_by") == "odometry":
         report.advisories.append(
@@ -1463,7 +1467,7 @@ def probe(
     # case where the arm is left energised after a command somebody ran to be reassured, so it
     # cannot also be the case where the panel is green and the exit code is 0.
     # a map somebody named that did not answer as one fails the probe; one nobody named is
-    # only reported, since mapd is in no release yet
+    # only reported, since a robot runs mapd or does not, as its release and its settings have it
     mapd = told.get("mapd")
     mapd_ok = not isinstance(mapd, dict) or mapd.get("state") == "answered" or not mapd.get("given")
     if isinstance(mapd, dict):
