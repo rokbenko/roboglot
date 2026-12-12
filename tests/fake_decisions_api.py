@@ -2,15 +2,15 @@
 
 Installed into `sys.modules` as `openai`, it is the module `decisions_api.py` imports lazily and
 would otherwise find in whatever state a developer's machine happens to be in, and not at all
-on CI, which installs no provider SDK: two different suites. It stands in for exactly the things
-the backend touches -- the client class, the client's generic `post` and the headers it reads
-back, the `Omit` marker, the HTTP client the SDK is handed and the release it calls itself --
-and records what each was handed, so a test can say what the client was built with, which
+in CI's test jobs, which install no provider SDK: two different suites. It stands in for exactly
+the things the backend touches -- the client class, the client's generic `post` and the headers
+it reads back, the `Omit` marker, the HTTP client the SDK is handed and the release it calls
+itself -- and records what each was handed, so a test can say what the client was built with, which
 header was omitted and what went out in the body.
 
-Because CI runs this and never the SDK, the fake refuses every call to `post` that a release
-the extra allows would refuse, rather than taking whatever it is handed: otherwise a call the
-real client turns down passes every test on CI, and on a real run each stepper turn ends on
+Because the test jobs run this and never the SDK, the fake refuses every call to `post` that a
+release the extra allows would refuse, rather than taking whatever it is handed: otherwise a call
+the real client turns down passes every test there, and on a real run each stepper turn ends on
 `gate: error` while the run exits 0. And it carries the one piece of the SDK's own machinery the
 suite's guard reaches into (`BaseClient`, `base_module`), so the guard can be shown firing on a
 machine without the SDK.

@@ -4601,7 +4601,7 @@ requires-dist = [
     { name = "pydantic", specifier = ">=2.7,<3" },
     { name = "python-dotenv", specifier = ">=1.0" },
     { name = "pyyaml", specifier = ">=6.0" },
-    { name = "rich", specifier = ">=13.7" },
+    { name = "rich", specifier = ">=13.8" },
     { name = "roboglot-alohamini", marker = "extra == 'alohamini'", editable = "adapters/alohamini" },
     { name = "roboglot-alohamini", marker = "extra == 'robots'", editable = "adapters/alohamini" },
     { name = "roboglot-huebot", marker = "extra == 'huebot'", editable = "adapters/huebot" },
@@ -4626,7 +4626,7 @@ requires-dist = [
     { name = "roboglot-xlerobot", marker = "extra == 'xlerobot'", editable = "adapters/xlerobot" },
     { name = "segno", specifier = ">=1.6" },
     { name = "streamlit", marker = "extra == 'ui'", specifier = ">=1.61,<2" },
-    { name = "typer", specifier = ">=0.12" },
+    { name = "typer", specifier = ">=0.16" },
     { name = "typesafe-sdk", marker = "extra == 'decision'", specifier = ">=0.7,<1" },
     { name = "ultralytics", marker = "extra == 'yolo'", specifier = ">=8.2" },
     { name = "zeroconf", marker = "extra == 'lan'", specifier = ">=0.132" },
@@ -4636,11 +4636,11 @@ provides-extras = ["all", "alohamini", "anthropic", "cohere", "decision", "deeps
 
 [package.metadata.requires-dev]
 dev = [
-    { name = "hatchling", specifier = ">=1.25" },
+    { name = "hatchling", specifier = ">=1.27" },
     { name = "mypy", specifier = ">=1.10" },
     { name = "opencv-python-headless", specifier = ">=4.9" },
-    { name = "pytest", specifier = ">=8.2" },
-    { name = "pytest-asyncio", specifier = ">=0.23" },
+    { name = "pytest", specifier = ">=8.2.1" },
+    { name = "pytest-asyncio", specifier = ">=0.23.6" },
     { name = "pytest-cov", specifier = ">=7.1" },
     { name = "pytest-timeout", specifier = ">=2.4" },
     { name = "pytest-xdist", specifier = ">=3.5" },

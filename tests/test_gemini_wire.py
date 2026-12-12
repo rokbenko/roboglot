@@ -1,8 +1,8 @@
 """`--llm gemini` through the real `google-genai` library and a real `roboglot run`, against a
 stand-in.
 
-Skipped wherever the library is not installed, which includes CI's test jobs: nothing there
-installs a vendor's library. To run it, sync an environment with the extra and run pytest there:
+Skipped wherever the library is not installed, as in CI's test jobs. CI's `vendors` job installs it.
+To run it here, sync an environment with the extra and run pytest there:
 
     UV_PROJECT_ENVIRONMENT=<scratch> uv sync --frozen --extra gemini
 

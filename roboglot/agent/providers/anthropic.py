@@ -27,7 +27,7 @@ from __future__ import annotations
 import base64
 import os
 import re
-from typing import Any
+from typing import Any, TypedDict
 
 from roboglot.agent.providers.base import (
     NO_SDK_RETRIES,
@@ -311,7 +311,15 @@ def _set(name: str) -> str:
     return (os.environ.get(name) or "").strip()
 
 
-def _credential(api_key: str | None) -> dict[str, str]:
+class _Credential(TypedDict, total=False):
+    """The keywords `_credential` fills, by name, so that a type checker with the SDK installed
+    can match them against the client's own: a `dict[str, str]` could be any keyword at all."""
+
+    api_key: str
+    auth_token: str
+
+
+def _credential(api_key: str | None) -> _Credential:
     """The one credential the client is handed, under the keyword it takes it by, or nothing
     where neither `--api-key` nor a variable gives one, and the SDK then looks for a profile.
 
