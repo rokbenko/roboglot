@@ -47,9 +47,11 @@ from roboglot_microduck.body import (
     MICRODUCK,
     Body,
 )
+from roboglot_microduck.drivers import Driver
 from roboglot_microduck.verbs import (
     MICRODUCK_VERBS,
     conditions_for,
+    implementations_for,
     microduck_conditions,
     verbs_for,
 )
@@ -327,7 +329,7 @@ class MicroduckAdapter:
         # One of the robot's own drivers, while it has it: a duck in autonomous mode is healthy and
         # reads as standing, and is about to walk off as it pleases, so the gate has to say so.
         if isinstance(driver := state.extras.get("own_driver"), dict):
-            extras["own_driver"] = f"{driver['what']}. {driver['end']}"
+            extras["own_driver"] = Driver(**driver).said
         return Health(ok=True, battery_percent=state.battery_percent, extras=extras)
 
     async def heartbeat(self) -> None:
@@ -346,6 +348,19 @@ class MicroduckAdapter:
         """`jsonrpc` has recorded this since 0.6, but nothing could read it: `stop` in
         `verbs/core.py` looks for it on the object it was handed, which is this adapter."""
         return getattr(self.transport, "stop_error", None)
+
+    @property
+    def stop_driven_on(self) -> bool:
+        """Whether that stop reached the robot and one of its own drivers has it all the same, which
+        `stop_error` then names (`roboglot.transport.base.DRIVEN_ON`). Passed on for its reason."""
+        return getattr(self.transport, "stop_driven_on", False) is True
+
+    @property
+    def driver_on_its_feet(self) -> Driver | None:
+        """Which of the robot's own drivers has it on its feet now, on `jsonrpc`, which a verb that
+        went past one reads off the object it was handed once it is over (`drivers.as_asked`)."""
+        driver = getattr(self.transport, "driver_on_its_feet", None)
+        return driver if isinstance(driver, Driver) else None
 
     @property
     def camera_error(self) -> str | None:
@@ -461,7 +476,7 @@ class MicroduckAdapter:
         return conditions_for(self.body)
 
     def implementations(self) -> dict[str, Verb]:
-        return dict(verbs_for(self.body))
+        return dict(implementations_for(self.body))
 
 
 # ── what the factory calls (the same four names on every adapter package) ───────────────
@@ -482,7 +497,7 @@ def _refuse_map_address(backend: str, map_address: str | None) -> None:
 
 
 def implementations() -> dict[str, Verb]:
-    return dict(MICRODUCK_VERBS)
+    return dict(implementations_for(MICRODUCK))
 
 
 def conditions() -> dict[str, Precondition]:
@@ -554,6 +569,7 @@ __all__ = [
     "conditions_for",
     "describe",
     "implementations",
+    "implementations_for",
     "make",
     "make_for",
     "manifest_for",

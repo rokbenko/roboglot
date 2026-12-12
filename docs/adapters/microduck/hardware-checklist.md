@@ -40,8 +40,10 @@ robotd can have the duck follow a laser dot. From `daemon-v0.21.0` it can play s
 let it go about as it likes, its autonomous mode. All three are off by default. Each walks the
 duck on after a `stop` of Roboglot's, which zeroes only the twist robotd's clients share.
 
-Roboglot sends nothing that moves a duck one of them has, ends a walk one of them takes over, and
-says which it is and what ends it.
+Roboglot sends nothing that moves a duck in autonomous mode, and ends a walk that mode takes
+over. Past a dot or a ball, which robotd puts after a client's walk, it sends a `move`, a `sit`,
+which halts the duck, and `stand` and `stand_up`, and refuses the rest. Each refusal says which
+has the duck and what ends it, and so does a `stop` that did not end it.
 
 **On such a robot, see that all three are off before anything moves.**
 `ssh microduck@<duck> robotctl autonomous` says whether the duck is on its own. With its owner's
@@ -389,9 +391,10 @@ What is most worth writing down, because it is what nobody can check without a d
 - what a pad nobody touched did to Roboglot's walks in step 9: whether the duck walked on, slowed
   or stuttered, and how often a verb failed with `robotd has not taken robot.move`
 - on a duck whose owner lets you, on the stand, what happened when its autonomous mode was
-  switched on, or a laser dot was shown to it, in the middle of a Roboglot walk: whether the walk
-  ended naming the driver, how long that took, and that the legs went on after Roboglot's stop,
-  as robotd's source says they do
+  switched on in the middle of a Roboglot walk: whether the walk ended naming the driver, how
+  long that took, and that the legs went on after Roboglot's stop, as robotd's source says they
+  do. And when a laser dot was shown to it instead: whether the walk went on to its end, the dot
+  had the legs after it, and `sit` halted the duck
 
 **A fall**
 

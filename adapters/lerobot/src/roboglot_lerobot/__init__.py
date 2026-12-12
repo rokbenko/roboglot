@@ -5,7 +5,7 @@ An arm has no legs, no head and no voice, so its manifest lists none of that: `m
 gripper, `place`, and, when a policy is available, `pick` and `manipulate`, each one skill
 intent that the arm's own learned controller executes (the thesis, unchanged). Two backends:
 `mock` (the real backend's own code over an arm in memory with a scripted policy, offline)
-and `real` (LeRobot behind `roboglot[lerobot]`, Python 3.12 or newer, first driven on an arm
+and `real` (LeRobot behind `roboglot[lerobot]`, Python 3.12 or 3.13, first driven on an arm
 on 2026-09-15).
 """
 

@@ -12,18 +12,21 @@ apart in what a verb does. The names below the functions are the Microduck's.
 
 from __future__ import annotations
 
+import dataclasses
 import math
 from functools import cache, partial
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from roboglot.safety import WHILE_PAUSED
 from roboglot.transport.base import Intent, RobotState
-from roboglot.verbs.core import SayParams, _ended_by, _waited_out, send_or_fail
+from roboglot.verbs.core import CORE, SayParams, _ended_by, _waited_out, send_or_fail
 from roboglot.verbs.registry import STOPPED, NoParams, Precondition, Verb, VerbContext, VerbResult
 from roboglot.verbs.watch import HeadSpec, watch_verb
 from roboglot_microduck import upstream_api as up
 from roboglot_microduck.body import KICK_SKILLS, MICRODUCK, SIT_TOGGLE, Body
+from roboglot_microduck.drivers import AS_ASKED, Driver, as_asked
 
 MICRODUCK_HEAD = HeadSpec(
     # `gaze`'s own `left` and `right`, half the 90 its `bearing_deg` may ask for.
@@ -124,24 +127,41 @@ def _unread(state: RobotState) -> str | None:
     return str(unread) if unread else None
 
 
+def _own_driver(state: RobotState) -> Driver | None:
+    """Which of the robot's own drivers has it, as the state says, or None when none has. Only
+    `jsonrpc` says, in `own_driver`: robotd's autonomous mode, its soccer and its laser tracking
+    each drive the duck with no client, or beside them (`up.STATE_AUTONOMOUS`, `up.STATE_SOCCER`,
+    `up.STATE_LASER`), and the label goes on saying `walk` while they do."""
+    driver = state.extras.get("own_driver")
+    return Driver(**driver) if isinstance(driver, dict) else None
+
+
 def _driven(body: Body, state: RobotState) -> str | None:
-    """Why nothing that moves the robot is sent while one of its own drivers has it, or None when
-    none has. Only `jsonrpc` says, in `own_driver`: robotd's autonomous mode, its soccer and its
-    laser tracking each drive the duck with no client, or over them (`up.STATE_AUTONOMOUS`,
-    `up.STATE_SOCCER`, `up.STATE_LASER`), and the label goes on saying `walk` while they do.
+    """Why nothing that moves the robot is sent while a driver of its own that gives way to nothing
+    has it, or None when none has (`drivers`).
 
     It is read after being held, which comes before everything, and before a fall and a posture.
     A duck in autonomous mode gets itself up, sits itself down and stands itself up again, so
     `run stand_up first` or `run stand first` would send a pilot into the middle of that. Every
     verb that moves the robot is refused on it and not only a walk: `sit_toggle` cannot be aimed
     while the duck's own brain sends it as well, and a kick or a scoop would go out from wherever
-    the dot, the ball or its own mind had taken the duck. A `stop` is refused by nothing, and what
-    only speaks goes on."""
-    driver = state.extras.get("own_driver")
-    if not isinstance(driver, dict):
+    its own mind had taken the duck. A `stop` is refused by nothing, and what only speaks goes on.
+
+    A dot or a ball does none of that to the posture, so a duck one of them has is told by it like
+    any other, and what those two keep a verb from is asked after it (`_not_driven`)."""
+    driver = _own_driver(state)
+    if driver is None or driver.gives_way:
         return None
-    noun = body.words.noun
-    return f"{driver['what']}, so Roboglot sends nothing that moves {noun}. {driver['end']}"
+    return driver.refusal(body.words.noun)
+
+
+def _not_driven(body: Body, state: RobotState) -> str | None:
+    """Why a verb that looks first or goes by what it saw does not start while one of the robot's
+    own drivers has it, or None when none has. Every verb that moves the robot asks it but those
+    that do what they were asked, as it was asked (`drivers.AS_ASKED`), beside what the manifest
+    names for it and after that (`implementations_for`)."""
+    driver = _own_driver(state)
+    return None if driver is None else driver.refusal(body.words.noun)
 
 
 def _walk_held(state: RobotState) -> str | None:
@@ -311,6 +331,38 @@ PARKED_LABEL = "held"
 """What robotd calls a duck it has parked, as it does any duck that nothing drives
 (`up.STAND_UP_WATCH`, `up.POLICY_LABELS_NOT_DRIVEN`)."""
 
+POSED_LABEL = "limp_pose"
+"""What robotd calls a duck it is ramping to its standing pose, which it does to every duck it parks
+before it parks it (`up.STAND_UP_WATCH`)."""
+
+
+def _filter_settled(state: RobotState) -> bool:
+    """Whether the robot's orientation filter has settled, as far as its health says
+    (`up.ROBOT_HEALTH`), without which robotd starts no policy. One that does not say has."""
+    health = state.extras.get("health")
+    imu = health.get("imu") if isinstance(health, dict) else None
+    return not (isinstance(imu, dict) and imu.get("ready") is False)
+
+
+def _parked(state: RobotState, asked: RobotState) -> int | None:
+    """Which run of `held` a reading is in, where robotd has parked the duck in it, or None where it
+    has not: `asked` is the reading the request went out on.
+
+    robotd says `held` of every tick nothing drives, and a duck it has given up on is only one of
+    those. A policy somebody switched off is another, which is what Start on a gamepad does, and the
+    request itself starts it again. So is one that has not started yet, because the orientation
+    filter has not settled, and it starts by itself. What came before tells them apart. robotd ramps
+    a duck to its standing pose before it parks it, so a `held` that follows `limp_pose` is a parked
+    duck. And a parked duck's policy is enabled already, so the request changes nothing for it: a
+    `held` that was there at the request and goes on through it is a parked one as well, unless the
+    filter is what it waits for. Called parked after a second of any `held` there was, a duck about
+    to stand up by itself was one somebody should take hold of."""
+    run = state.extras.get("policy_run")
+    if state.policy != PARKED_LABEL or not isinstance(run, dict):
+        return None
+    goes_on = run == asked.extras.get("policy_run") and _filter_settled(state)
+    return run.get("number") if run.get("after") == POSED_LABEL or goes_on else None
+
 
 def _upright(body: Body, state: RobotState) -> bool:
     """Whether a reading says the robot stands, and can be believed: something reports falls,
@@ -347,9 +399,11 @@ async def _stand_up(body: Body, ctx: VerbContext, _: NoParams) -> VerbResult:
 
     After the request the duck is read every `STAND_UP_POLL_S`, and nothing more is sent. It is
     called upright the moment a reading says it stands (`_upright`), and the wait ends at once on
-    a duck somebody picks up, one of its own drivers takes or nothing reports on. It used to be
-    read once, three seconds after the request, and a duck still down then was told it may need a
-    hand even while the policy was getting it up. The wait is timed by the transport's clock, since
+    a duck somebody picks up, one that its own brain takes or one nothing reports on. A dot or a
+    ball gets no duck up and keeps none down, so neither is asked about here, before the request or
+    in the wait (`_driven`). It used to be read once, three seconds after the request, and a duck
+    still down then was told it may need a hand even while the policy was getting it up. The wait
+    is timed by the transport's clock, since
     a slow link stretches a read and a count of polls would then run past what the verb said it
     waited. Only once it is over is a duck that never stood judged: one that the robot's own answer
     to a fall still has (`_answering_a_fall`) is told so, and to run the verb again in a moment,
@@ -363,13 +417,13 @@ async def _stand_up(body: Body, ctx: VerbContext, _: NoParams) -> VerbResult:
     middle of that, where a duck the last try was getting up was told it may need a hand, and one
     robotd had parked was told of a posture nobody could tell, and nothing of the hand it needed.
     The wait there lasts as long as all of it can (`GetUp.within_s`, 16.5 s), and ends sooner on a
-    duck robotd has parked: one that every reading of a whole second calls `held`. A moment in
-    which nothing drives the duck is not that, and nor is the second robotd itself waits before it
-    hands back a duck somebody stood on its feet. A robotd from before this is waited for and
-    judged exactly as it was.
+    duck robotd has parked (`_parked`), once every reading of a whole second has said so, which is
+    also how long robotd itself waits before it hands back a duck somebody stood on its feet. A
+    duck nothing drives for any other reason is waited for like one that is still down. A robotd
+    from before this is waited for and judged exactly as it was.
     """
     words = body.words
-    state = await ctx.transport.get_state()
+    state = asked_on = await ctx.transport.get_state()
     if (held := _held(body, state)) is not None:
         return VerbResult.fail(f"cannot stand_up: {held}")
     if _blind(state):
@@ -397,7 +451,7 @@ async def _stand_up(body: Body, ctx: VerbContext, _: NoParams) -> VerbResult:
     get_up = body.get_up if state.extras.get("retries_stand_up") is True else None
     wait_s = STAND_UP_WAIT_S if get_up is None else get_up.within_s
     asked = ctx.transport.now()
-    held_since: float | None = None  # when the readings that say nothing drives the duck began
+    parked, since = None, 0.0  # the run of `held` robotd has the duck parked in, and since when
     while True:
         await ctx.transport.sleep(STAND_UP_POLL_S)
         if ctx.interrupted() == STOPPED:
@@ -417,12 +471,12 @@ async def _stand_up(body: Body, ctx: VerbContext, _: NoParams) -> VerbResult:
             return VerbResult.fail(f"{words.asked}, but {driven}")
         if _upright(body, state):
             return VerbResult.success(f"upright after {waited:.1f} s", waited_s=round(waited, 2))
-        if state.policy != PARKED_LABEL:
-            held_since = None
-        elif held_since is None:
-            held_since = waited
-        elif get_up is not None and waited - held_since >= up.STAND_UP_RESUME_S:
-            return VerbResult.fail(get_up.parked.format(waited=f"{waited:.0f}"))
+        if get_up is not None:
+            run = _parked(state, asked_on)
+            if run is None or run != parked:
+                parked, since = run, waited
+            elif waited - since >= up.STAND_UP_RESUME_S:
+                return VerbResult.fail(get_up.parked.format(waited=f"{waited:.0f}"))
         if waited >= wait_s:
             break
     if (fall := _answering_a_fall(body, state)) is not None:
@@ -492,6 +546,19 @@ async def gaze(ctx: VerbContext, p: GazeParams) -> VerbResult:
 _WATCH = watch_verb(MICRODUCK_HEAD)
 
 
+def _fitted(body: Body, verb: Verb) -> Verb:
+    """`verb` as this body runs it while one of its own drivers may have it, by the kind it is
+    (`drivers`): one that does what it was asked goes past a driver that gives way, one that moves
+    nothing goes on whatever has the robot, and any other, one added later among them, does not
+    start while a driver has it."""
+    if verb.name in AS_ASKED:
+        return as_asked(verb)
+    if verb.name in WHILE_PAUSED:
+        return verb
+    alone = partial(_not_driven, body)
+    return dataclasses.replace(verb, preconditions=[*verb.preconditions, alone])
+
+
 @cache
 def verbs_for(body: Body) -> dict[str, Verb]:
     """The family's verbs this body has, in the family's order, which is the order its manifest
@@ -547,11 +614,25 @@ def verbs_for(body: Body) -> dict[str, Verb]:
         # that can look through a decision LLM (`roboglot.verbs.watch.withdraw_watch`).
         _WATCH,
     )
-    return {verb.name: verb for verb in family if verb.name in body.verbs}
+    return {verb.name: _fitted(body, verb) for verb in family if verb.name in body.verbs}
+
+
+@cache
+def implementations_for(body: Body) -> dict[str, Verb]:
+    """What runs this body's verbs: the family's, and of the core's every one that moves the robot,
+    which run as they do on any body but for what one of the robot's own drivers leaves them
+    (`_fitted`). The core's others need nothing of it. One dict per body, shared: copy it to change
+    it."""
+    movers = {
+        name: _fitted(body, verb)
+        for name, verb in CORE.items()
+        if name not in WHILE_PAUSED and name not in body.verbs
+    }
+    return {**movers, **verbs_for(body)}
 
 
 MICRODUCK_VERBS: dict[str, Verb] = verbs_for(MICRODUCK)
 
-sit = partial(_sit, MICRODUCK)
-stand = partial(_stand, MICRODUCK)
-stand_up = partial(_stand_up, MICRODUCK)
+sit = MICRODUCK_VERBS["sit"].execute
+stand = MICRODUCK_VERBS["stand"].execute
+stand_up = MICRODUCK_VERBS["stand_up"].execute

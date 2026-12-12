@@ -30,7 +30,7 @@ from roboglot.safety import Executor, allow_all
 from roboglot.verbs.registry import registry_from_manifest
 from roboglot_open_duck import OpenDuckAdapter
 from roboglot_open_duck.bridge import PROTOCOL, PROTOCOL_VERSION, OpenDuckBridge
-from tests.support import load_script
+from tests.support import HANG_S, load_script, until_async
 
 REPO = Path(__file__).resolve().parents[1]
 DAEMON = REPO / "bridge" / "open_duck" / "roboglot_duck_bridge.py"
@@ -351,8 +351,11 @@ assert len(c.get_last_command()[0]) == 7
 
 
 async def test_the_real_daemon_and_the_real_client_agree(daemon: ModuleType) -> None:
+    """The daemon's clock stands still, so its deadman never zeroes a command the test has not
+    looked at yet, and the zero that ends a move is the client's own."""
     core = daemon.BridgeCore(
-        capabilities={"camera": False, "speaker": True, "antennas": True, "microphone": False}
+        now=lambda: 100.0,
+        capabilities={"camera": False, "speaker": True, "antennas": True, "microphone": False},
     )
     server = daemon.Server(core, "127.0.0.1", 0)
     server.start()
@@ -379,13 +382,15 @@ async def test_the_real_daemon_and_the_real_client_agree(daemon: ModuleType) -> 
         # the verb ends by stopping, so watch a single command instead of the whole verb
         from roboglot.transport.base import Intent
 
+        def forward() -> float:
+            return float(controller.get_last_command()[0][0])
+
         await adapter.send_intent(Intent.move(0.3, 0.0, 0.0))  # over this robot's limit
-        await asyncio.sleep(0.05)
-        assert controller.get_last_command()[0][0] == pytest.approx(daemon.VX[1])
+        await until_async(lambda: forward() != 0.0, HANG_S, what="the command never arrived")
+        assert forward() == pytest.approx(daemon.VX[1])
 
         assert (await ex.run_verb("move", {"vx": 0.1, "duration_s": 0.5})).ok
-        await asyncio.sleep(0.05)
-        assert controller.get_last_command()[0][0] == 0.0, "a move ends stopped, not coasting"
+        await until_async(lambda: forward() == 0.0, HANG_S, what="a move coasts and does not stop")
 
         assert (await ex.run_verb("say", {"text": "hello there!"})).ok
         assert core.sounds or controller.get_last_command()[1].B.triggered
@@ -1232,8 +1237,9 @@ async def test_a_second_move_right_after_a_stop_still_drives(daemon: ModuleType)
 
     A stop latch that went purely on elapsed time would swallow it and leave the duck
     under-rotating through the whole scan, which is why the bridge matches on the stop epoch
-    the client echoes rather than on the clock alone."""
-    core = daemon.BridgeCore(capabilities={"camera": False, "speaker": False})
+    the client echoes rather than on the clock alone. The daemon's clock stands still here, so
+    the latch never runs out and only the epoch can let the next move through."""
+    core = daemon.BridgeCore(now=lambda: 100.0, capabilities={"camera": False, "speaker": False})
     server = daemon.Server(core, "127.0.0.1", 0)
     server.start()
     controller = daemon.NetworkController(core, 20)
@@ -1241,15 +1247,19 @@ async def test_a_second_move_right_after_a_stop_still_drives(daemon: ModuleType)
         adapter = OpenDuckAdapter(OpenDuckBridge(f"tcp://127.0.0.1:{server.port}"))
         manifest = await adapter.connect()
         ex = Executor(registry_from_manifest(manifest, adapter), adapter, contract=GLOT.frontmatter)
+
+        def forward() -> float:
+            return float(controller.get_last_command()[0][0])
+
         assert (await ex.run_verb("move", {"vx": 0.1, "duration_s": 0.2})).ok
-        await asyncio.sleep(0.05)
-        assert controller.get_last_command()[0][0] == 0.0, "a move ends stopped"
+        await until_async(lambda: forward() == 0.0, HANG_S, what="a move did not end stopped")
 
         # immediately again, exactly as search_scan's next turn step would
-        moving = asyncio.create_task(ex.run_verb("move", {"vx": 0.12, "duration_s": 0.4}))
-        await asyncio.sleep(0.15)
-        assert controller.get_last_command()[0][0] == pytest.approx(0.12), (
-            "the stop latch must not swallow the next deliberate command"
+        moving = asyncio.create_task(ex.run_verb("move", {"vx": 0.12, "duration_s": 2.0}))
+        await until_async(
+            lambda: forward() == pytest.approx(0.12),
+            HANG_S,
+            what="the stop latch swallowed the next deliberate command: it was not obeyed",
         )
         assert (await moving).ok
         await adapter.disconnect()

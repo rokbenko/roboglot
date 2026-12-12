@@ -19,11 +19,14 @@ from pathlib import Path
 
 import pytest
 import yaml
+from packaging.requirements import Requirement
 
 import roboglot
+from roboglot.adapters.base import LEROBOT_PYTHONS, no_lerobot_here
 from roboglot.adapters.catalogue import ADAPTERS, BY_NAME, ENTRY_POINT_GROUP
 from roboglot.adapters.factory import adapter_names, info, is_installed
 from roboglot_lerobot import upstream_api
+from tests.support import load_script
 
 REPO = Path(__file__).resolve().parents[1]
 MEMBERS = sorted(p for p in (REPO / "adapters").glob("*/pyproject.toml"))
@@ -273,12 +276,7 @@ def test_set_version_starts_every_window_at_the_release_for_a_patch_and_for_a_mi
     floor to itself, `>=X.Y.Z,<X.Y+1`, and a minor moves the whole window, `>=X.Y.0,<X.Y+1`. It
     has to read the windows written before 0.16.1, from the minor alone, as well as the ones it
     writes, or the release after would leave every window where it was."""
-    spec = importlib.util.spec_from_file_location(
-        "set_version", REPO / "scripts" / "set_version.py"
-    )
-    assert spec and spec.loader
-    script = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(script)
+    script = load_script(REPO / "scripts" / "set_version.py", "set_version")
     kept = [REPO / "pyproject.toml", *MEMBERS, *script.version_files()]
     for path in kept:
         copy = tmp_path / path.relative_to(REPO)
@@ -345,6 +343,34 @@ def test_the_arms_extras_ask_for_the_release_upstream_api_read() -> None:
     assert lerobot["versions"] == [">=0.7.1"], lerobot
     (rustypot,) = [i for i in uv["ignore"] if i["dependency-name"] == "rustypot"]
     assert rustypot["versions"] == [">=1.14"], rustypot
+
+
+def test_the_arms_extras_bring_lerobot_on_the_pythons_roboglot_says_they_do() -> None:
+    """The markers decide where `roboglot[lerobot]` brings LeRobot, and `no_lerobot_here` is what
+    doctor and the arm's refusal say about it, in the core, which cannot read an adapter's
+    pyproject.toml once both are installed. A marker moved without the other would have doctor
+    send a person to a Python that installs nothing, so each is asked of every Python the packages
+    declare."""
+    declared = [
+        tuple(int(n) for n in found.groups())
+        for line in _toml(REPO / "pyproject.toml")["project"]["classifiers"]
+        if (found := re.fullmatch(r"Programming Language :: Python :: (\d+)\.(\d+)", line))
+    ]
+    assert set(LEROBOT_PYTHONS) < set(declared), declared
+    extras = _toml(REPO / "adapters" / "lerobot" / "pyproject.toml")["project"][
+        "optional-dependencies"
+    ]
+    for requirement in [*extras["sdk"], *extras["vla"]]:
+        marker = Requirement(requirement).marker
+        assert marker is not None, f"{requirement} is asked for on every Python"
+        for major, minor in declared:
+            version = f"{major}.{minor}"
+            brings = marker.evaluate({"python_version": version, "python_full_version": version})
+            assert brings is (no_lerobot_here((major, minor)) is None), (requirement, version)
+    assert no_lerobot_here((3, 14)) == (
+        "LeRobot has no build for Python 3.14: the real arm and its learned policies need "
+        "Python 3.12 or 3.13"
+    )
 
 
 def test_ci_serves_the_policies_on_the_lerobot_their_refs_read() -> None:

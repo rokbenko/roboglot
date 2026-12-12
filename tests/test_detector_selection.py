@@ -15,7 +15,6 @@ import asyncio
 import json
 import logging
 import sys
-from collections.abc import Iterator
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -49,12 +48,6 @@ runner = CliRunner()
 
 REAL = ("bridge", "real", "ws", "zmq", "jsonrpc")
 MOCKS = ("mock",)
-
-
-@pytest.fixture
-def hostd() -> Iterator[FakeHostd]:
-    with FakeHostd() as fake:
-        yield fake
 
 
 @pytest.fixture

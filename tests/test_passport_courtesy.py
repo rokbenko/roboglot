@@ -29,6 +29,7 @@ from roboglot.transport.base import Ack, Intent, RobotState
 from roboglot.transport.mock import MockTransport
 from roboglot.verbs.registry import Verb, VerbContext, VerbResult, default_registry
 from tests.passport_helpers import OWNER, OWNER_B, A, B, passport
+from tests.support import HANG_S, until, until_async
 
 DUCK, CART = A, B
 STEP = {"vx": 0.1, "duration_s": 0.1}
@@ -162,10 +163,11 @@ def test_a_pause_ends_a_verb_already_moving_the_body_and_nothing_follows_its_sto
     walking = asyncio.run_coroutine_threadsafe(
         executor.run_verb("move", {"vx": 0.2, "duration_s": 3.0}), loop
     )
-    time.sleep(0.4)  # the pilot's move is under way when a robot it met asks
+    # the pilot's move is under way when a robot it met asks
+    until(lambda: "move" in body.sent, HANG_S, what="the move never began")
     granted = Courtesy(executor, loop).decide("stranger", "pause", {"seconds": 5})
     assert granted == Decision("ok", "stopped, and holding still for 5 s")
-    walked = walking.result(5)
+    walked = walking.result(HANG_S)
     assert not walked.ok and "asked it to pause" in walked.summary
     first_stop = body.sent.index("STOP")
     assert "move" in body.sent[:first_stop]  # it was moving
@@ -191,17 +193,21 @@ def test_a_pause_ends_a_learned_verb_whatever_it_is_called(
     )
     executor.contract = contract("observe, stop, report_state")
     swaying = asyncio.run_coroutine_threadsafe(executor.run_verb("observe"), loop)
-    time.sleep(0.3)
+    until(lambda: "move" in body.sent, HANG_S, what="the policy never began")
     assert Courtesy(executor, loop).decide("known", "pause", {"seconds": 3}).result == "ok"
-    assert not swaying.result(5).ok
+    assert not swaying.result(HANG_S).ok
     first_stop = body.sent.index("STOP")
     assert "move" in body.sent[:first_stop] and set(body.sent[first_stop:]) == {"STOP"}
 
 
 def test_a_verb_admitted_just_before_a_pause_is_held_once_its_state_read_returns() -> None:
+    asked, report = threading.Event(), threading.Event()
+
     class SlowToReport(Body):
         async def get_state(self) -> RobotState:
-            await asyncio.sleep(0.3)  # the last await between the gates and the verb itself
+            if not asked.is_set():  # the last await between the gates and the verb itself
+                asked.set()
+                await until_async(report.is_set, HANG_S, what="the test never let it report")
             return await super().get_state()
 
     loop = asyncio.new_event_loop()
@@ -215,12 +221,17 @@ def test_a_verb_admitted_just_before_a_pause_is_held_once_its_state_read_returns
         walking = asyncio.run_coroutine_threadsafe(
             executor.run_verb("move", {"vx": 0.2, "duration_s": 1.0}), loop
         )
-        time.sleep(0.1)  # past the gates, waiting on the state read: nothing yet to end
-        assert Courtesy(executor, loop).decide("known", "pause", {"seconds": 3}).result == "ok"
+        # past the gates, waiting on the state read: nothing yet to end
+        assert asked.wait(HANG_S), "the verb never read the state"
+        # the longest pause there is, so it still holds as the read returns
+        asked_for = {"seconds": PAUSE_S["known"]}
+        assert Courtesy(executor, loop).decide("known", "pause", asked_for).result == "ok"
+        report.set()
         with pytest.raises(VerbNotAllowed, match="a pause this robot granted"):
-            walking.result(5)
+            walking.result(HANG_S)
         assert "move" not in body.sent
     finally:
+        report.set()
         loop.call_soon_threadsafe(loop.stop)
         thread.join(5)
 

@@ -33,6 +33,7 @@ from roboglot.safety import (
     AfterTheClose,
     KillSwitch,
 )
+from tests.support import HANG_S
 
 
 def switch() -> tuple[KillSwitch, list[str]]:
@@ -150,25 +151,21 @@ async def test_the_wait_ends_on_its_timeout() -> None:
     needs a real answer checks for a terminal before asking for one."""
     ks, _ = switch()
     started = time.perf_counter()
-    assert await ks.wait_for_enter(timeout_s=0.05) is False
-    elapsed = time.perf_counter() - started
-    assert waited(0.05) <= elapsed < 0.9, elapsed
+    assert await asyncio.wait_for(ks.wait_for_enter(timeout_s=0.05), HANG_S) is False
+    assert time.perf_counter() - started >= waited(0.05), "it ended before its timeout"
 
 
 async def test_until_abort_ends_the_wait_on_a_ctrl_c() -> None:
     """The wait before the first turn: the abort flag is clear when it starts, so watching it
-    is how Ctrl-C gets out of a wait for somebody who has walked away."""
+    is how Ctrl-C gets out of a wait for somebody who has walked away. The wait's own timeout is
+    an hour, so only the abort can end it."""
     ks, _ = switch()
     asyncio.get_running_loop().call_later(0.01, ks.abort.set)
-    started = time.perf_counter()
-    assert await ks.wait_for_enter(timeout_s=0.5) is False
-    assert time.perf_counter() - started < 0.4, "the abort did not end the wait"
+    assert await asyncio.wait_for(ks.wait_for_enter(timeout_s=3600), HANG_S) is False
 
     already, _ = switch()
     already.abort.set()
-    started = time.perf_counter()
-    assert await already.wait_for_enter(timeout_s=0.5) is False
-    assert time.perf_counter() - started < 0.2, "an abort already set did not end the wait"
+    assert await asyncio.wait_for(already.wait_for_enter(timeout_s=3600), HANG_S) is False
 
 
 async def test_the_hand_back_wait_ignores_a_stale_abort_but_not_a_fresh_press() -> None:
@@ -184,11 +181,11 @@ async def test_the_hand_back_wait_ignores_a_stale_abort_but_not_a_fresh_press() 
     assert await ks.wait_for_enter(timeout_s=0.05, until_abort=False) is False
     assert time.perf_counter() - started >= waited(0.05), "a stale abort ended the hand-back wait"
 
-    # the same switch, with the abort still set: a fresh press is what gets out of it
+    # the same switch, with the abort still set: a fresh press is what gets out of it, long
+    # before the timeout would
     asyncio.get_running_loop().call_later(0.01, ks._fire, "Ctrl-C")
-    started = time.perf_counter()
-    assert await ks.wait_for_enter(timeout_s=0.5, until_abort=False) is False
-    assert time.perf_counter() - started < 0.4, "a fresh Ctrl-C did not end the hand-back wait"
+    again = ks.wait_for_enter(timeout_s=3600, until_abort=False)
+    assert await asyncio.wait_for(again, HANG_S) is False
     assert ks.presses == 1
 
 

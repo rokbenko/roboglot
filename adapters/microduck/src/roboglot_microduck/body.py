@@ -31,13 +31,17 @@ KICK_SKILLS: dict[str, Literal["kick_left", "kick_right"]] = {
 class OwnDriver:
     """One of the robot's own drivers in this body's words: what drives it without any client, or
     beside them all (`upstream_api.STATE_AUTONOMOUS`, `STATE_SOCCER`, `STATE_LASER`). Each line that
-    says it has the body is built from these two, so a refusal, a verb cut short and a gaze let go
-    of name it alike."""
+    says it has the body is built from these (`drivers.Driver`), so a refusal, a verb cut short, a
+    stop that does not end it and a gaze let go of name it alike."""
 
     what: str
     """What has the body, and what it does with it: the clause a refusal opens with."""
     end: str
     """What ends it, for whoever the pilot can ask: the sentences a refusal closes with."""
+    past: str = ""
+    """What Roboglot can still do with a body it has, said before that, where the robot's software
+    puts what a client asks for before it. Empty where it does not, or where nobody has said that it
+    does, and then everything that moves the body is refused (`drivers`)."""
 
 
 @dataclass(frozen=True)
@@ -425,7 +429,8 @@ MICRODUCK = Body(
             "itself."
         ),
         # What ends each is what ends it at the pin, and no call of Roboglot's does: whoever
-        # switched one on is the one to switch it off.
+        # switched one on is the one to switch it off. What goes past the last two is what robotd's
+        # loop puts before them, a client's moving twist, and the seat neither of them leaves.
         own_drivers=MappingProxyType(
             {
                 "autonomous": OwnDriver(
@@ -435,7 +440,7 @@ MICRODUCK = Body(
                     ),
                     end=(
                         "A stop does not switch it off. Ask whoever is with the duck to run "
-                        "`robotctl autonomous off` on it, then try again"
+                        "`robotctl autonomous off` on it"
                     ),
                 ),
                 "soccer": OwnDriver(
@@ -443,10 +448,13 @@ MICRODUCK = Body(
                         "robotd is playing soccer by itself: it walks the duck after the ball, "
                         "turns its head and kicks"
                     ),
+                    past=(
+                        "A stop does not end the game. `sit` halts the duck's legs, and a `move` "
+                        "has them for as long as it lasts"
+                    ),
                     end=(
-                        "A stop does not end the game. Ask whoever is with the duck to run "
-                        "`robotctl soccer off` on it, or to press any button of its gamepad, then "
-                        "try again"
+                        "Ask whoever is with the duck to run `robotctl soccer off` on it, or to "
+                        "press any button of its gamepad"
                     ),
                 ),
                 "laser": OwnDriver(
@@ -454,9 +462,13 @@ MICRODUCK = Body(
                         "robotd's laser tracking has the duck: its legs or its head are following "
                         "a dot on the floor"
                     ),
+                    past=(
+                        "A stop does not end it. `sit` halts the duck's legs, and a `move` has "
+                        "them for as long as it lasts"
+                    ),
                     end=(
-                        "A stop does not end it. Ask whoever is with the duck to take the laser "
-                        "away, or to run `robotctl laser-track off` on it, then try again"
+                        "Ask whoever is with the duck to take the laser away, or to run `robotctl "
+                        "laser-track off` on it"
                     ),
                 ),
             }

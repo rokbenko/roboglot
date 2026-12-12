@@ -51,7 +51,7 @@ from roboglot.radio.links import (
     talk_inbox,
 )
 from roboglot.radio.loop import LoopThread
-from tests.support import until_async
+from tests.support import HANG_S, until_async
 
 A = "0001020304050607"  # dials, being the lower
 B = "08090a0b0c0d0e0f"
@@ -139,7 +139,7 @@ async def raw_peripheral(
     return raw, heard, task
 
 
-until = partial(until_async, within_s=2.0, every_s=0.005, what="the condition never came true")
+until = partial(until_async, within_s=HANG_S, every_s=0.005, what="the condition never came true")
 
 
 async def test_a_request_that_says_it_is_too_large_is_answered_413_at_once() -> None:
@@ -191,22 +191,21 @@ async def test_too_many_requests_in_the_window_are_answered_429() -> None:
 
 
 async def test_a_link_that_drops_mid_message_fails_what_was_waiting_at_once() -> None:
+    """The request's own timeout is longer than the test waits, so only the drop can end it."""
     gate = threading.Event()
 
     def stuck(body: bytes, media: Media) -> tuple[int, bytes | None, Media]:
-        gate.wait(5)
+        gate.wait(HANG_S)
         return 200, b"late", Media.TEXT
 
     central, peripheral, c_pipe, _ = await linked(inbox_p=stuck)
     closed: list[Link] = []
     central.on_closed(closed.append)
-    waiting = asyncio.create_task(central.request(b"hello", Media.JOSE, timeout=5))
-    await asyncio.sleep(0.05)
-    started = time.monotonic()
+    waiting = asyncio.create_task(central.request(b"hello", Media.JOSE, timeout=10 * HANG_S))
+    await until(lambda: peripheral._inflight == 1)
     c_pipe.cut()
     with pytest.raises(LinkDown, match="link lost"):
-        await waiting
-    assert time.monotonic() - started < 1.0
+        await asyncio.wait_for(waiting, HANG_S)
     assert closed == [central] and central.closed and peripheral.closed
     with pytest.raises(LinkDown):
         await central.request(b"again", Media.JOSE, timeout=1)
@@ -384,12 +383,12 @@ def test_the_loop_thread_refuses_to_wait_on_itself_and_gives_up_at_its_deadline(
         assert "own thread" in loop.call(inside(), timeout=2)
 
         async def forever() -> None:
-            await asyncio.sleep(60)
+            await asyncio.sleep(2 * HANG_S)
 
         started = time.monotonic()
         with pytest.raises(TimeoutError):
             loop.call(forever(), timeout=0.2)
-        assert time.monotonic() - started < 2
+        assert time.monotonic() - started < HANG_S
     finally:
         loop.stop()
     assert not loop.running

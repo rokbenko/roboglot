@@ -127,6 +127,9 @@ LINGER_S = 2.0
 sending, dropping what arrives, before it closes anyway. See `_linger`."""
 DRAIN_CHUNK_BYTES = 64 << 10
 """A body read only to be dropped is read this much at a time, never all at once."""
+READ_BUFFER_BYTES = 8 << 10
+"""What a connection's reads are buffered by: the size Python used by itself until 3.14 made it
+128 KiB, which is twice `DRAIN_CHUNK_BYTES`, the most one read of a dropped body may ask for."""
 
 RUNNER_WAIT_S = REQUEST_DEADLINE_S
 """How long a step waits for the policy's lock, held by a step still inferring, before it is
@@ -968,7 +971,7 @@ def make_handler(app: PolicyServer) -> type[BaseHTTPRequestHandler]:
             super().setup()
             self.rfile.close()
             self._reader = _Reader(self.connection, self.timeout)
-            self.rfile = io.BufferedReader(self._reader)
+            self.rfile = io.BufferedReader(self._reader, READ_BUFFER_BYTES)
 
         def handle_one_request(self) -> None:
             self._consumed = False

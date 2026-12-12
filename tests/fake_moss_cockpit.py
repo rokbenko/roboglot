@@ -28,8 +28,6 @@ import json
 import socket
 import threading
 import time
-from collections.abc import Iterator
-from contextlib import contextmanager
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
@@ -272,6 +270,13 @@ class FakeCockpit:
             self.goal_reached = ok
             self._publish("goal_reached", ok)
 
+    def let_the_goal_out(self) -> None:
+        """End the deferral of the goal the cockpit is holding back: the next state read shows it,
+        as one read `goal_defer_s` later would."""
+        with self._lock:
+            assert self._pending is not None, "the cockpit holds no goal back"
+            self._pending = (self._pending[0], time.monotonic())
+
     def posted(self, name: str) -> list[Request]:
         return [r for r in self.requests if r.method == "POST" and r.path == f"/cmd/{name}"]
 
@@ -393,9 +398,3 @@ class FakeCockpit:
         for conn in list(self._conns):
             with contextlib.suppress(OSError):
                 conn.shutdown(socket.SHUT_RDWR)
-
-
-@contextmanager
-def fake_cockpit(**kw: Any) -> Iterator[FakeCockpit]:
-    with FakeCockpit(**kw) as fake:
-        yield fake

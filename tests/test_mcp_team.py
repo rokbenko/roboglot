@@ -18,7 +18,7 @@ from mcp.shared.memory import create_client_server_memory_streams
 
 from roboglot.adapters.factory import RobotSpec, make_adapter
 from roboglot.mcp_server import ServedTeam, build_team_server
-from roboglot.transport.base import TransportError
+from roboglot.transport.base import DRIVEN_ON, TransportError
 from roboglot.transport.mock import MockTransport
 
 
@@ -823,16 +823,19 @@ async def test_a_close_stop_that_did_not_land_is_said_in_the_transports_words(
 ) -> None:
     """C3. Most transports say a stop that did not land in `stop_error` and raise nothing, and
     the close read only whether its stop raised, so such a stop was never said there. It is read
-    for its word now, as every other stop is."""
+    for its word now, as every other stop is, and one the robot took and goes on driving itself
+    past is said as that, since nobody in the chat is left to see it walk on."""
     caplog.set_level(logging.WARNING, logger="roboglot.mcp")
-    log: list[str] = []
-    team, _arm, base = _arm_and_base(log, hold=False)
-    await team.connect_all()
-    base.stop_error_at_close = "the zero Twist was not sent: the socket is gone"
-    await asyncio.wait_for(team.close_all(), HANG_GUARD_S)
-    assert (
-        "base: the close's stop: the zero Twist was not sent: the socket is gone" in caplog.messages
-    ), caplog.messages
+    for flag, fate in ((None, ""), ("stop_driven_on", f"{DRIVEN_ON}: ")):
+        log: list[str] = []
+        team, _arm, base = _arm_and_base(log, hold=False)
+        await team.connect_all()
+        base.stop_error_at_close = "the zero Twist was not sent: the socket is gone"
+        if flag is not None:
+            setattr(base, flag, True)
+        await asyncio.wait_for(team.close_all(), HANG_GUARD_S)
+        said = f"base: the close's stop: {fate}the zero Twist was not sent: the socket is gone"
+        assert said in caplog.messages, caplog.messages
 
 
 async def test_a_client_dying_mid_session_still_stops_folds_and_closes_every_robot() -> None:
@@ -886,15 +889,19 @@ counted: a window only, the heartbeat period these tests serve at. Nothing is as
 
 
 async def _a_client_dies_while_the_arm_folds(*, press: bool) -> tuple[list[str], int, Any]:
-    """The shape of `test_a_client_dying_mid_session_...`, run in asyncio's own pure Python task
-    with `cancel` counted, which is how anyio delivers each of its cancels to the server's task.
-    The arm's closing fold is held for `FOLD_HELD_S`, and the cancels sent while it is held are
-    counted. With `press`, the task is cancelled once as the fold starts, as asyncio's runner
-    cancels the task a server runs in at a Ctrl-C. Returns what the robots were sent, the count,
-    and what the task group raised."""
+    """The shape of `test_a_client_dying_mid_session_...`, run in an asyncio task with `cancel`
+    counted, which is how anyio delivers each of its cancels to the server's task. The arm's
+    closing fold is held for `FOLD_HELD_S`, and the cancels sent while it is held are counted.
+    With `press`, the task is cancelled once as the fold starts, as asyncio's runner cancels the
+    task a server runs in at a Ctrl-C. Returns what the robots were sent, the count, and what the
+    task group raised.
+
+    The task is of the class a server really runs in, `asyncio.Task`, and not asyncio's pure
+    Python one: from Python 3.14 on `asyncio.current_task()` is None inside that one, so anyio
+    could not open a scope in it and the server never started."""
     import anyio
 
-    class Counted(asyncio.tasks._PyTask):  # type: ignore[name-defined,misc]
+    class Counted(asyncio.Task[None]):
         cancels = 0
 
         def cancel(self, msg: Any = None) -> bool:
@@ -934,6 +941,7 @@ async def _a_client_dies_while_the_arm_folds(*, press: bool) -> tuple[list[str],
 
     await asyncio.wait_for(arm.fold_started.wait(), HANG_GUARD_S)
     counted["before"] = host.cancels
+    assert host.cancels, "the dead client's own cancel was not counted, so no count below is one"
     if press:
         host.cancel()
     asyncio.get_running_loop().call_later(FOLD_HELD_S, let_go)

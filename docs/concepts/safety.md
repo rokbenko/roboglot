@@ -447,7 +447,9 @@ so. A fresh press does this instead:
   pose. The transport is still closed, and the record still ends with a `run_end` and a summary.
 * **In the 3 seconds that follow that question,** however it ended, or in the fold after them,
   it holds the arm where it is with nothing released. That is so on a run a press ended too,
-  because somebody may be at the jaws.
+  because somebody may be at the jaws. A run that ended while you were placing the arm takes it
+  from your hand and gives you the same 3 seconds before it folds, with the same press to hold
+  it.
 
 **The two questions over a missed fold.**
 
@@ -866,7 +868,7 @@ the omission is the thing you are checking.
   reaches its body some other way is outside it: an SDK handle, a socket, or the adapter itself
   held from before the call. Such a verb sends on a dry run as it does on any run. The adapters
   Roboglot ships reach their bodies through the transport. The rule for one you write is in
-  [adapters/writing-an-adapter.md](../adapters/writing-an-adapter.md#the-manifest-decides-what-exists).
+  [adapters/writing-an-adapter.md](../adapters/writing-an-adapter.md#everything-a-verb-does-to-the-body-goes-through-its-transport).
 
 ### What still runs
 
@@ -1023,8 +1025,9 @@ The limits are otherwise those of `--by-hand`:
 * **With no terminal** a fold that misses keeps torque on and nothing more is tried. An arm with
   no rest pose is refused, `--yes` or not, and without `--yes` the command refuses before it
   connects.
-* **The questions are never put** on a dry run, over MCP, in a team or over an arm that stopped
-  answering.
+* **The questions are never put** on a dry run, over MCP, in a team, over an arm that stopped
+  answering, or over one whose torque reads off on some joints after the fold. Those may already
+  have dropped, so the run names them and says to hold the arm and cut its power.
 * **Never a verb or a tool.**
 
 On an arm, the release has folded it and let go in [E171](../examples/lerobot/e171/README.md).
@@ -1039,8 +1042,9 @@ Roboglot picks it up before it folds it.** That state takes a Ctrl-C during the 
 or a heartbeat that died there.
 
 The way out of it is the `stop` every teardown opens with. On an arm that is in somebody's hand
-that stop takes hold first, at wherever your hand has it, and the rest move then puts it down
-from there. Sending a goal to a limp servo would have been a stop that stopped nothing.
+that stop takes hold first, at wherever your hand has it. You are told to take your hands away,
+and 3 seconds later the rest move puts it down from there. Sending a goal to a limp servo would
+have been a stop that stopped nothing.
 
 **It never takes hold while a joint reads outside its calibrated travel.** A goal written where
 that joint is lies past the travel and is pulled to the end of it, and none leaves the servo the
@@ -1188,8 +1192,11 @@ duck follow a laser dot. From `daemon-v0.21.0` it can play soccer with it, or le
 it likes, its autonomous mode. `robot.stop` zeroes the twist robotd's clients share, and ends
 none of the three.
 
-* **Roboglot refuses every verb that moves a duck one of them has,** and ends a walk one of them
-  takes over. A `stop` goes out all the same.
+* **Roboglot refuses every verb that moves a duck in autonomous mode,** and ends a walk that mode
+  takes over. A dot or a ball gives way to a client's walk and walks no duck on its seat, so past
+  either a `move` goes through and `sit` halts the duck, and what looks first or goes by what it
+  saw is refused. A `stop` goes out all the same, and answers that the duck may still be driving
+  itself.
 * **What ends it** is in the refusal: `robotctl autonomous off`, `robotctl soccer off` or
   `robotctl laser-track off`, run on the robot.
 * **This was read in robotd's source,** and nobody has seen it on a duck.

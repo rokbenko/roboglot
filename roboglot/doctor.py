@@ -33,7 +33,12 @@ from rich.rule import Rule
 from rich.text import Text
 
 from roboglot import __version__, ui
-from roboglot.adapters.base import AdapterError, RestResult, go_to_rest_if_any
+from roboglot.adapters.base import (
+    AdapterError,
+    RestResult,
+    go_to_rest_if_any,
+    no_lerobot_here,
+)
 from roboglot.adapters.factory import (
     RobotSpec,
     adapter_names,
@@ -94,6 +99,8 @@ EXTRAS = {
     "alohamini": ("zmq", "roboglot[alohamini]"),
     "ui (the page roboglot ui serves)": ("streamlit", "roboglot[ui]"),
 }
+_LEROBOT_EXTRAS = ("roboglot[lerobot]", "roboglot[lerobot-vla]")
+"""The extras that bring LeRobot, and bring it on some Pythons only (`no_lerobot_here`)."""
 # Packages looked up by distribution metadata only, never imported: importing lerobot pulls
 # torch into a diagnostics command, which is exactly what doctor is not. rustypot is the half of
 # `roboglot[lerobot]` that opens the serial port and drives the arm's motors, a native library
@@ -1286,7 +1293,10 @@ def probe(
     why = "ok" if health.ok else str(health.reason or "not ok, and it did not say why")
     add(ProbeRow("health", why, "ok" if health.ok else "fail"))
     for key, value in (health.extras or {}).items():
-        add(ProbeRow(f"  {key}", "" if value is None else str(value)))
+        # a robot that drives itself is healthy, and nothing in the other rows says that it is about
+        # to walk off: the checklist aborts on this one, so it is drawn as what it is
+        state = "warn" if key == "own_driver" else "plain"
+        add(ProbeRow(f"  {key}", "" if value is None else str(value), state))
     gained = sorted(set(live.verb_names()) - set(static.verb_names()))
     lost = sorted(set(static.verb_names()) - set(live.verb_names()))
     add(ProbeRow("verbs", f"{len(live.verb_names())} of {len(static.verb_names())} described"))
@@ -1993,9 +2003,11 @@ def collect(
     say("checking the optional extras")
     for label, (module, extra) in EXTRAS.items():
         version = _installed(module)
-        report.extras.append(
-            Check(label, version is not None, version or f"not installed ({extra})")
-        )
+        missing = f"not installed ({extra})"
+        if extra in _LEROBOT_EXTRAS and (why := no_lerobot_here()) is not None:
+            # installing the extra succeeds here and brings nothing, so the extra is not the fix
+            missing = f"not installed: {why}"
+        report.extras.append(Check(label, version is not None, version or missing))
 
     for name, api, doc, never in _upstreams():
         unverified = api.refs_by_status("UNVERIFIED")
