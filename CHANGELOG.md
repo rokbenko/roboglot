@@ -470,6 +470,20 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   moved, and to verify with a fresh frame or a person's word. The success line is as it was. This
   is one of the five `glot: 0` starters whose bytes `tests/golden/glot_hashes.json` holds, so its
   bytes changed on purpose, with its hash there, and the README's copy of it says the same.
+- **Roboglot needs Typer 0.16 and Rich 13.8 or later, where it said Typer 0.12 and Rich 13.7 would
+  do.** No Typer before 0.15.4 builds Roboglot's command line beside the Click an installer picks
+  for it today: Click 8.2 changed how an option names its value and which flags may have an
+  opposite, so with an older Typer every command stopped at start with a `TypeError` before it read
+  a flag. Typer 0.15.4 runs, but only by holding Click below 8.2, where the tests cannot read what a
+  command writes to stderr apart from stdout. 0.16.0 is the first that reads Click 8.2 and later.
+  Rich 13.7 has no `Console._write_buffer`, the one place Roboglot's consoles write out every
+  control character in the text they print, so on Rich 13.7 an escape sequence in what an LLM
+  said, what a robot sent or what a stored run holds reached your terminal as it was, where it can
+  clear the screen or retitle the window. 13.8.0 is the first Rich with it. An install that has an
+  older Typer or Rich gets a newer one with this release. For a checkout, the `dev` group needs
+  `pytest-asyncio` 0.23.5 or later, where it said 0.23: under pytest 8, 0.23.0 to 0.23.3 stop
+  pytest before it runs a test, and 0.23.4 refuses pytest 8. Installing each floor, as CI's new
+  `lowest` job does, found all three.
 
 ### Removed
 

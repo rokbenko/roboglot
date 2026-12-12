@@ -13,6 +13,7 @@ import re
 import shutil
 import signal
 import socket
+import subprocess
 import sys
 from collections.abc import Callable, Iterator
 from pathlib import Path
@@ -41,22 +42,43 @@ VENDOR_LIBRARIES = ("anthropic", "google.genai", "openai", "typesafe_sdk")
 the wire tests drive against a stand-in, and skip without."""
 
 
+_IMPORT_EACH = """
+import importlib, sys
+for name in sys.argv[1:]:
+    try:
+        importlib.import_module(name)
+    except Exception as e:  # half an install may raise anything
+        print(f"{name} ({type(e).__name__}: {e})")
+"""
+
+
 def missing_vendor_libraries() -> list[str]:
-    """Each of `VENDOR_LIBRARIES` that does not import here, with what its import raised."""
-    missing = []
-    for name in VENDOR_LIBRARIES:
-        try:
-            importlib.import_module(name)
-        except Exception as e:  # half an install may raise anything
-            missing.append(f"{name} ({type(e).__name__}: {e})")
+    """Each of `VENDOR_LIBRARIES` that does not import here, with what its import raised.
+
+    Imported by a child Python on this one's interpreter, never by this one: a library imported
+    here would sit in `sys.modules` before the first test, where tests hold that the default
+    path imports none of them (`test_decision_llms.py`, `test_extras_absent.py`)."""
+    found = subprocess.run(
+        [sys.executable, "-I", "-c", _IMPORT_EACH, *VENDOR_LIBRARIES],
+        capture_output=True,
+        text=True,
+        timeout=EXIT_GRACE_S,
+        check=False,
+    )
+    missing = found.stdout.splitlines()
+    if found.returncode != 0:
+        missing.append(f"the check itself (exit {found.returncode}: {found.stderr.strip()[-500:]})")
     return missing
 
 
 def pytest_configure(config: pytest.Config) -> None:
     """With `ROBOGLOT_REQUIRE_SDKS=1`, end the run before its first test where a vendor's library is
     missing. The wire tests skip without theirs, which is right on a contributor's machine and in
-    CI's test jobs, and would turn the CI jobs that install the libraries green with nothing run."""
+    CI's test jobs, and would turn the CI jobs that install the libraries green with nothing run.
+    Asked once, by the process that starts the run, and not again by each xdist worker."""
     if os.environ.get("ROBOGLOT_REQUIRE_SDKS") != "1":
+        return
+    if hasattr(config, "workerinput"):
         return
     if missing := missing_vendor_libraries():
         raise pytest.UsageError(

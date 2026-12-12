@@ -41,8 +41,14 @@ classifiers = [
 # The default install must stay light so `uvx roboglot` is fast.
 # Provider SDKs and YOLO are extras.
 dependencies = [
-  "typer>=0.12",
-  "rich>=13.7",
+  # 0.15.3 and older build no command line beside the click a resolver picks with them (8.2 on
+  # changed `make_metavar` and secondary flags). 0.15.4 caps click below 8.2, whose test runner
+  # mixes stderr into stdout, so the suite cannot hold the two apart; 0.16.0 reads click 8.2 on
+  "typer>=0.16",
+  # 13.7 has no `Console._write_buffer`, the method `ui.TeeConsole` filters every print in, so
+  # there an escape in an LLM's, a robot's or a run file's text reached the terminal raw; 13.8.0
+  # is the first with it
+  "rich>=13.8",
   "pydantic>=2.7,<3",
   "pyyaml>=6.0",
   "numpy>=1.26",
@@ -203,9 +209,10 @@ dev = [
   # can import the metadata hook that rewrites the README for PyPI.
   "hatchling>=1.25",
   "pytest>=8.2",
-  # 0.23.0 fails to collect a test package under pytest 8.2 (`Package` has no `obj`), which
-  # ci.yml's `lowest` met at the floor
-  "pytest-asyncio>=0.23.1",
+  # 0.23.3 and older fail to collect a test package under pytest 8 (`Package` has no `obj`),
+  # which ci.yml's `lowest` met at the floor; 0.23.4 refuses pytest 8; 0.23.5 is the first
+  # that collects tests/ on pytest 8.2
+  "pytest-asyncio>=0.23.5",
   "pytest-cov>=7.1",
   "pytest-timeout>=2.4",
   # CI's test jobs run on every core a runner has (`-n auto`, ci.yml). Not in addopts: a test

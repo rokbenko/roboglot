@@ -260,14 +260,19 @@ def test_a_run_that_requires_the_vendors_libraries_stops_without_one(
 ) -> None:
     """The wire tests skip without their library, so a job that failed to install one was green with
     nothing run. With `ROBOGLOT_REQUIRE_SDKS=1` the run ends before its first test and names it, and
-    without the variable a contributor with no library is left alone."""
-    monkeypatch.setitem(sys.modules, "typesafe_sdk", None)  # an import of it now raises
+    without the variable a contributor with no library is left alone. A child Python does the
+    importing, so a library that does import is not in this one's `sys.modules` after."""
+    absent = "roboglot_no_such_vendor_library"
+    names = (*VENDOR_LIBRARIES, absent)
+    monkeypatch.setitem(pytest_configure.__globals__, "VENDOR_LIBRARIES", names)
+    before = set(sys.modules)
     config = cast("pytest.Config", None)  # the hook reads only the environment
     monkeypatch.delenv("ROBOGLOT_REQUIRE_SDKS", raising=False)
     pytest_configure(config)
     monkeypatch.setenv("ROBOGLOT_REQUIRE_SDKS", "1")
-    with pytest.raises(pytest.UsageError, match=r"typesafe_sdk \("):
+    with pytest.raises(pytest.UsageError, match=rf"{absent} \(ModuleNotFoundError"):
         pytest_configure(config)
+    assert [name for name in set(sys.modules) - before if name.startswith(VENDOR_LIBRARIES)] == []
 
 
 def test_every_file_built_is_checked_as_pypi_reads_it_and_installed_as_a_person_would() -> None:
