@@ -1351,7 +1351,7 @@ Why a task can refuse a body, whether two robots can share a task, and more: [do
 
 **Add your `.glot` to [`tasks/`](tasks/). PRs welcome.** That is the community funnel and the number we actually care about. Adding a verb to a robot is one function plus one manifest entry. Both are described in [CONTRIBUTING.md](CONTRIBUTING.md), and design decisions live in [docs/adr/](docs/adr/). Tests run with no network and no keys: `uv sync && uv run pytest`, which installs the core and all ten adapters as editable workspace members and not one robot SDK.
 
-Before a push, run what CI's test job runs, in its order:
+Before a push, run what CI's `lint`, `types` and `test` jobs run, in that order:
 
 ```bash
 uv lock --check
@@ -1363,7 +1363,7 @@ uv run pytest -m serial
 uv run roboglot validate tasks/*.glot
 ```
 
-CI runs them on Python 3.11, 3.12, 3.13, 3.14 and 3.15 on Linux, and on 3.11 and 3.15 on macOS and Windows, and one Python on your own machine is enough before a push. A bare `uv sync` builds the environment on 3.12, the Python `.python-version` names, and [CONTRIBUTING.md](CONTRIBUTING.md) says how to keep a 3.11 one beside it.
+CI runs the tests on Python 3.11, 3.12, 3.13, 3.14 and 3.15 on Linux, and on 3.11 and 3.15 on macOS and Windows, and one Python on your own machine is enough before a push. A bare `uv sync` builds the environment on 3.12, the Python `.python-version` names, and [CONTRIBUTING.md](CONTRIBUTING.md) says how to keep a 3.11 one beside it.
 
 **Thank you to everyone who has sent Roboglot code.** 0.6 was the first release built on other people's pull requests, and both of them changed the project: one gave every robot a memory between runs, the other closed a budget a slow LLM could walk straight through. A bug report or a `.glot` that mostly fails counts too, because that is data.
 

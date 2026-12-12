@@ -31,6 +31,86 @@ env:
   UV_LOCKED: "1"
 
 jobs:
+  # What reads the files and runs none of them, once: it says the same on every platform and every
+  # Python, and it ran on each cell of `test` until each cell's first minutes were spent on it.
+  lint:
+    name: lint · the lock, ruff and the hooks
+    runs-on: ubuntu-latest
+    # It takes about a minute. Without a limit, a hang would run to GitHub's six hours.
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          # One uv everywhere: the release the rosarm contract's run.sh pins, which
+          # tests/test_workflows.py holds every setup-uv step to.
+          version: "0.13.15"
+          enable-cache: true # zizmor: ignore[cache-poisoning] no run here publishes what it builds
+      - name: Lock is current
+        # `uv sync` re-locks in silence when pyproject has drifted, so a stale lock used to
+        # reach a release rather than a CI failure. roboglot[alohamini] once shipped unlocked.
+        run: uv lock --check
+      - name: Sync (the lock's ruff, which the hooks run too)
+        id: sync
+        run: uv sync --python 3.12
+      - name: Lint
+        run: uv run ruff check .
+      # each of these two whatever the one before it said, so one push hears all of it
+      - name: Format
+        if: ${{ !cancelled() && steps.sync.outcome == 'success' }}
+        run: uv run ruff format --check .
+      - name: The hooks a commit runs, over every file
+        # The hooks are those .pre-commit-config.yaml names, at the release it names, and ruff's two
+        # are this job's own ruff. The runner is pinned here and stands in no lock: it brings
+        # virtualenv, which the lock cannot take (CONTRIBUTING.md). A hook that rewrote a file fails,
+        # and the log shows what it rewrote.
+        if: ${{ !cancelled() && steps.sync.outcome == 'success' }}
+        run: uvx pre-commit==4.7.0 run --all-files --show-diff-on-failure --color always
+
+  # mypy reads the standard library as the platform it is told has it, so one Linux runner checks
+  # the branches `sys.platform` picks on all three. What it reads of other people's packages is what
+  # Linux installs, and no module here imports a package that only Windows or macOS has, so a run on
+  # either would read nothing more.
+  types:
+    name: types · py${{ matrix.python }} · linux, darwin and win32
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        # The oldest Python, the one `.python-version` names and the newest: the packages the lock
+        # holds on each differ, numpy and its stubs above all, so each is read in an environment of
+        # its own.
+        python: ["3.11", "3.12", "3.15"]
+    env:
+      # every `uv run` stays on the cell's Python, as in `test`
+      UV_PYTHON: ${{ matrix.python }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.15"
+          enable-cache: true # zizmor: ignore[cache-poisoning] no run here publishes what it builds
+      # With the vendors' libraries, because mypy reads a library it cannot find as `Any`: without
+      # them a call that no longer fits a new major of anthropic or google-genai types cleanly, and
+      # two did, unseen, until a run with the libraries met them.
+      - name: Sync (dev, and Claude's, OpenAI's, Gemini's and TypeSafe's libraries, typed as they are)
+        id: sync
+        run: uv sync --python ${{ matrix.python }} --extra all --extra decision
+      - name: Types, as Linux has them
+        run: uv run mypy --platform linux
+      # whatever the platform before it said, as long as there is an environment to read
+      - name: Types, as macOS has them
+        if: ${{ !cancelled() && steps.sync.outcome == 'success' }}
+        run: uv run mypy --platform darwin
+      - name: Types, as Windows has them
+        if: ${{ !cancelled() && steps.sync.outcome == 'success' }}
+        run: uv run mypy --platform win32
+
   test:
     name: py${{ matrix.python }} · ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
@@ -75,24 +155,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          # One uv everywhere: the release the rosarm contract's run.sh pins, which
-          # tests/test_workflows.py holds every setup-uv step to.
-          version: "0.12.21"
+          version: "0.13.15"
           enable-cache: true # zizmor: ignore[cache-poisoning] no run here publishes what it builds
-      - name: Lock is current
-        # `uv sync` re-locks in silence when pyproject has drifted, so a stale lock used to
-        # reach a release rather than a CI failure. roboglot[alohamini] once shipped unlocked.
-        run: uv lock --check
       - name: Sync (default deps + the dev group — every adapter, no SDKs, no keys)
         run: uv sync --python ${{ matrix.python }}
-      - name: Lint
-        run: uv run ruff check .
-      - name: Format
-        run: uv run ruff format --check .
-      - name: Types
-        run: uv run mypy
       - name: Tests (no network, no API keys)
         # Each pytest step writes a JUnit file outside the checkout, and the last step of the job
         # puts the tests that failed in the job's summary, so nobody reads a log to find them.
@@ -110,6 +178,45 @@ jobs:
         if: ${{ !cancelled() }}
         run: uv run --no-project python scripts/ci_failed_tests.py "${{ runner.temp }}/junit/tests.xml" "${{ runner.temp }}/junit/serial.xml"
 
+  # Every request Roboglot sends through a vendor's own library, and what it makes of the answer,
+  # with the library installed and the vendor replaced by a stand-in on 127.0.0.1. The library and
+  # the lock move every week, and `test` installs no vendor's library, so this is where a release of
+  # one that sends something else is met before a person meets it.
+  #
+  # The job has no key and reaches no vendor. The newest Python is here beside the oldest because
+  # from 3.14 on TypeSafe's library compresses a long request by itself.
+  vendors:
+    name: vendors · py${{ matrix.python }} · the real libraries, the vendors played on 127.0.0.1
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.11", "3.15"]
+    env:
+      # without it a library that did not install would skip its tests and the job would go green
+      # having proved nothing (tests/conftest.py)
+      ROBOGLOT_REQUIRE_SDKS: "1"
+      # every `uv run` stays on the cell's Python, as in `test`
+      UV_PYTHON: ${{ matrix.python }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.15"
+          enable-cache: true # zizmor: ignore[cache-poisoning] no run here publishes what it builds
+      - name: Sync (dev, Claude's, OpenAI's and Gemini's libraries, and TypeSafe's for the decision LLM)
+        run: uv sync --python ${{ matrix.python }} --extra all --extra decision
+      - name: Which releases this run is about
+        run: uv pip freeze | grep -iE '^(anthropic|openai|google-genai|typesafe-sdk|httpx2?|pydantic)=='
+      - name: Every request through the real libraries
+        run: uv run pytest tests/test_anthropic_wire.py tests/test_gemini_wire.py tests/test_openai_headers_wire.py tests/test_openrouter_wire.py tests/test_decisions_api_wire.py tests/test_systemone_wire.py --junitxml="${{ runner.temp }}/junit/vendors.xml"
+      - name: Failed tests, in the job's summary
+        if: ${{ !cancelled() }}
+        run: uv run --no-project python scripts/ci_failed_tests.py "${{ runner.temp }}/junit/vendors.xml"
+
   # The claim the split exists to make: the core on its own is the loop and no robot, and it
   # says so rather than failing somewhere confusing. Proven against built wheels rather than
   # the working tree, because that is what somebody actually installs.
@@ -122,9 +229,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          version: "0.12.21"
+          version: "0.13.15"
           enable-cache: true # zizmor: ignore[cache-poisoning] no run here publishes what it builds
       - name: Build every package
         run: uv build --all-packages --out-dir dist
@@ -208,9 +315,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          version: "0.12.21"
+          version: "0.13.15"
           enable-cache: true # zizmor: ignore[cache-poisoning] no run here publishes what it builds
       - name: Sync (dev + the ui extra, Streamlit and what it brings)
         run: uv sync --python 3.12 --extra ui
@@ -245,10 +352,9 @@ jobs:
     # and carrying a central's link frames, on a private bus that dbus-run-session starts and
     # stops. bleak's scanner and client never run here: they talk to a real bluetoothd.
     #
-    # It is also the one job with the openai SDK installed (the onboard extra brings it for the
-    # robot's brain) and, with the lan extra, paho-mqtt. So the three files that hold Roboglot's
-    # requests to the real SDK on a local fake server run here, and so does the MQTT bus's test of
-    # the real paho client: every other job skips them, as their own skips say.
+    # It is also the one job with paho-mqtt installed, through the lan extra, so the MQTT bus's test
+    # of the real paho client runs here: every other job skips it, as its own skip says. The openai
+    # library comes with the onboard extra for the robot's brain, and its requests are `vendors`'.
     #
     # A matrix of two, because dbus-fast has a wheel per Python and a Jetson's JetPack 6 runs 3.10
     # or a uv-managed 3.12, and 3.11 is the floor Roboglot keeps. The newer Pythons run in `test`
@@ -272,9 +378,9 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends dbus
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          version: "0.12.21"
+          version: "0.13.15"
           enable-cache: true # zizmor: ignore[cache-poisoning] no run here publishes what it builds
       - name: Sync (dev, the onboard extra, which on Linux brings bleak and dbus-fast, and lan for paho-mqtt)
         run: uv sync --python ${{ matrix.python }} --extra onboard --extra lan
@@ -282,8 +388,8 @@ jobs:
         run: uv run python -c "import bleak, dbus_fast, zeroconf, openai, paho.mqtt.client; print('bleak, dbus-fast, openai and paho-mqtt import')"
       - name: Types, with bleak's and dbus-fast's own present
         run: uv run mypy
-      - name: The radio with the extra installed, the BlueZ half against a fake BlueZ, the LAN browse on loopback, the openai SDK's requests and the real paho client
-        run: dbus-run-session -- uv run pytest tests/test_radio.py tests/test_extras_absent.py tests/test_radio_bluez_core.py tests/test_radio_bluez_privacy.py tests/test_radio_bluez_objects.py tests/test_radio_bluez_bus.py tests/test_lan_passport_browser.py tests/test_decisions_api_wire.py tests/test_openai_headers_wire.py tests/test_openrouter_wire.py tests/test_mqtt_bus.py --junitxml="${{ runner.temp }}/junit/onboard.xml"
+      - name: The radio with the extra installed, the BlueZ half against a fake BlueZ, the LAN browse on loopback and the real paho client
+        run: dbus-run-session -- uv run pytest tests/test_radio.py tests/test_extras_absent.py tests/test_radio_bluez_core.py tests/test_radio_bluez_privacy.py tests/test_radio_bluez_objects.py tests/test_radio_bluez_bus.py tests/test_lan_passport_browser.py tests/test_mqtt_bus.py --junitxml="${{ runner.temp }}/junit/onboard.xml"
       - name: Failed tests, in the job's summary
         if: ${{ !cancelled() }}
         run: uv run --no-project python scripts/ci_failed_tests.py "${{ runner.temp }}/junit/onboard.xml"
@@ -329,9 +435,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          version: "0.12.21"
+          version: "0.13.15"
           enable-cache: true # zizmor: ignore[cache-poisoning] no run here publishes what it builds
       - name: Sync (default deps + the dev group)
         run: uv sync --python 3.12
@@ -362,9 +468,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          version: "0.12.21"
+          version: "0.13.15"
           # uvx fetches one wheel here, and there is no lock to key a cache on
           enable-cache: false
       - name: actionlint

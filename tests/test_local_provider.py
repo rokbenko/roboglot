@@ -271,7 +271,8 @@ def test_make_provider_hands_the_host_to_the_local_presets_and_to_no_vendor(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The factory's half of the wiring, read off the constructors' own arguments, because
-    building either provider for real wants the OpenAI SDK and CI installs no provider SDK."""
+    building either provider for real wants the OpenAI SDK, and CI's test jobs install no
+    provider SDK."""
     seen: dict[str, dict[str, Any]] = {}
 
     def recorder(name: str) -> Any:

@@ -10,11 +10,15 @@ the drift and the nightly's report jobs do is held beside their scripts' tests.
 from __future__ import annotations
 
 import re
+import sys
 import tomllib
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
+import pytest
 import yaml
+
+from tests.conftest import VENDOR_LIBRARIES, pytest_configure
 
 REPO = Path(__file__).resolve().parents[1]
 WORKFLOWS = REPO / ".github" / "workflows"
@@ -23,7 +27,17 @@ RUN_SH = REPO / "tests" / "rosarm_contract" / "run.sh"
 #: Every workflow there is, and every job each one has: a job added or dropped is a change to
 #: what CI proves, made here on purpose or not at all.
 JOBS = {
-    "ci.yml": {"test", "packaging", "ui", "onboard", "policy", "workflows"},
+    "ci.yml": {
+        "lint",
+        "types",
+        "test",
+        "vendors",
+        "packaging",
+        "ui",
+        "onboard",
+        "policy",
+        "workflows",
+    },
     "contributors.yml": {"regenerate"},
     "fresh-install.yml": {"fresh", "wheels", "report"},
     "rosarm-contract.yml": {"contract"},
@@ -36,6 +50,10 @@ WRITES = {
     ("fresh-install.yml", "report"): {"contents": "read", "issues": "write"},
     ("upstream-drift.yml", "drift"): {"contents": "read", "issues": "write"},
 }
+
+#: A file whose one test of a vendor's library pays for a real answer: it asks for a key and for
+#: `ROBOGLOT_LIVE_LLM=1`, so no job runs it.
+LIVE_ONLY = {"tests/test_play.py"}
 
 _USES = re.compile(r"^\s*(?:-\s+)?uses:\s*(\S+)(.*)$")
 
@@ -85,15 +103,31 @@ def test_the_workflows_and_their_jobs_are_the_ones_this_file_names() -> None:
         assert set(_workflow(name)["jobs"]) == jobs, name
 
 
+def _project() -> dict[str, Any]:
+    project: dict[str, Any] = tomllib.loads((REPO / "pyproject.toml").read_text(encoding="utf-8"))
+    return project["project"]
+
+
+def _declared_pythons() -> list[str]:
+    """Every Python the core's classifiers name, the oldest first."""
+    named = "Programming Language :: Python :: "
+    project = _project()
+    declared = [c.removeprefix(named) for c in project["classifiers"] if c.startswith(f"{named}3.")]
+    assert project["requires-python"] == f">={declared[0]}"
+    return declared
+
+
+def _runs(job_id: str) -> list[str]:
+    """What each step of one of ci.yml's jobs runs."""
+    return [step["run"] for step in _workflow("ci.yml")["jobs"][job_id]["steps"] if "run" in step]
+
+
 def test_the_suite_runs_on_every_python_the_packages_declare() -> None:
     """The classifiers named 3.11 and 3.12 while anybody on a newer Python could install Roboglot,
     and on 3.14 a bound on what a downloaded file may nest had moved and nothing ran to say so.
     Every Python a classifier names is one ci.yml's test job runs the whole suite on: all of them
     on Linux, and the oldest and the newest on macOS and Windows."""
-    project = tomllib.loads((REPO / "pyproject.toml").read_text(encoding="utf-8"))["project"]
-    named = "Programming Language :: Python :: "
-    declared = [c.removeprefix(named) for c in project["classifiers"] if c.startswith(f"{named}3.")]
-    assert project["requires-python"] == f">={declared[0]}"
+    declared = _declared_pythons()
     matrix = _workflow("ci.yml")["jobs"]["test"]["strategy"]["matrix"]
     assert matrix["python"] == declared
     left_out = [(cell["os"], cell["python"]) for cell in matrix["exclude"]]
@@ -103,6 +137,99 @@ def test_the_suite_runs_on_every_python_the_packages_declare() -> None:
     }
     ends = [declared[0], declared[-1]]
     assert cells == {"ubuntu-latest": declared, "macos-latest": ends, "windows-latest": ends}
+
+
+def test_the_files_are_linted_once_and_by_the_hooks_a_commit_runs() -> None:
+    """Every cell of `test` checked the lock, linted and formatted before its first test, which says
+    the same thing nine times. One job does it now, and no other runs ruff or the lock's check.
+
+    It also runs `.pre-commit-config.yaml` over every file, which nothing did: 71 committed files
+    were ones a hook would have rewritten, the recorded logs of real runs among them. A recording is
+    kept byte for byte, so neither of the two hooks that rewrite text may reach one."""
+    for job_id in JOBS["ci.yml"] - {"lint"}:
+        for run in _runs(job_id):
+            assert "ruff" not in run and "uv lock" not in run, f"{job_id}: {run}"
+    runs = _runs("lint")
+    assert {"uv lock --check", "uv run ruff check .", "uv run ruff format --check ."} <= set(runs)
+    (hooks,) = [run for run in runs if "pre-commit" in run]
+    assert re.match(r"uvx pre-commit==\d+\.\d+\.\d+ run --all-files\b", hooks), hooks
+    config = yaml.safe_load((REPO / ".pre-commit-config.yaml").read_text(encoding="utf-8"))
+    by_id = {hook["id"]: hook for repo in config["repos"] for hook in repo["hooks"]}
+    recorded = [
+        path.relative_to(REPO).as_posix()
+        for path in (REPO / "docs" / "examples").glob("*/e*/log/**/*")
+        if path.is_file()
+    ]
+    assert recorded
+    for hook_id in ("end-of-file-fixer", "trailing-whitespace"):
+        reached = [path for path in recorded if not re.search(by_id[hook_id]["exclude"], path)]
+        assert not reached, f"{hook_id} would rewrite {reached[:3]}"
+    assert "--enforce-all" in by_id["check-added-large-files"]["args"], (
+        "the size cap weighs only a file being added, and CI's run over the tree adds none"
+    )
+
+
+def test_the_types_are_checked_for_each_platform_on_the_pythons_that_differ() -> None:
+    """mypy ran on each cell of `test` and saw that cell's platform alone. The `types` job checks
+    each of the three platforms by name on one Linux runner, on the oldest and the newest Python the
+    packages declare and the one a contributor's environment is built on, whose numpy stubs all
+    differ. A platform or a Python dropped here is a branch of the code nobody checks. And the
+    vendors' libraries are installed: mypy reads one it cannot find as `Any`, so a call that no
+    longer fits a new major passed, as two calls into anthropic 2 and google-genai 3 did."""
+    declared = _declared_pythons()
+    pinned = (REPO / ".python-version").read_text(encoding="utf-8").strip()
+    job = _workflow("ci.yml")["jobs"]["types"]
+    assert job["strategy"]["matrix"] == {"python": [declared[0], pinned, declared[-1]]}
+    assert any(
+        run.startswith("uv sync") and "--extra all --extra decision" in run
+        for run in _runs("types")
+    ), "mypy would read every vendor's library as Any"
+    checked = [run for run in _runs("types") if "mypy" in run]
+    platforms = ("linux", "darwin", "win32")
+    assert checked == [f"uv run mypy --platform {platform}" for platform in platforms]
+
+
+def test_every_test_of_a_vendors_library_runs_in_the_vendors_job() -> None:
+    """Claude's and Gemini's wire tests and TypeSafe's ran in no job at all: each skips without its
+    library, every job was green, and nothing said so. A file that skips without a vendor's library
+    is one the `vendors` job names, the job installs every one of those libraries and requires them,
+    and it has no key to spend."""
+    extras = _project()["optional-dependencies"]
+    installed = {re.split(r"[<>=~!;\[ ]", r)[0] for r in (*extras["all"], *extras["decision"])}
+    assert {re.sub(r"[._]", "-", name) for name in VENDOR_LIBRARIES} == installed
+    skips = re.compile(r"pytest\.importorskip\(\"([\w.]+)\"")
+    needy = {
+        path.relative_to(REPO).as_posix()
+        for path in (REPO / "tests").glob("test_*.py")
+        if set(skips.findall(path.read_text(encoding="utf-8"))) & set(VENDOR_LIBRARIES)
+    }
+    assert needy >= LIVE_ONLY
+    job = _workflow("ci.yml")["jobs"]["vendors"]
+    runs = _runs("vendors")
+    (tests,) = [run for run in runs if "uv run pytest" in run]
+    assert set(re.findall(r"tests/test_\w+\.py", tests)) == needy - LIVE_ONLY
+    assert any("--extra all --extra decision" in run for run in runs), runs
+    assert job["env"]["ROBOGLOT_REQUIRE_SDKS"] == "1"
+    declared = _declared_pythons()
+    assert job["strategy"]["matrix"] == {"python": [declared[0], declared[-1]]}
+    for path in WORKFLOWS.glob("*.yml"):
+        text = path.read_text(encoding="utf-8")
+        assert "secrets." not in text and "_API_KEY" not in text, path.name
+
+
+def test_a_run_that_requires_the_vendors_libraries_stops_without_one(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The wire tests skip without their library, so a job that failed to install one was green with
+    nothing run. With `ROBOGLOT_REQUIRE_SDKS=1` the run ends before its first test and names it, and
+    without the variable a contributor with no library is left alone."""
+    monkeypatch.setitem(sys.modules, "typesafe_sdk", None)  # an import of it now raises
+    config = cast("pytest.Config", None)  # the hook reads only the environment
+    monkeypatch.delenv("ROBOGLOT_REQUIRE_SDKS", raising=False)
+    pytest_configure(config)
+    monkeypatch.setenv("ROBOGLOT_REQUIRE_SDKS", "1")
+    with pytest.raises(pytest.UsageError, match=r"typesafe_sdk \("):
+        pytest_configure(config)
 
 
 def test_every_action_is_pinned_by_the_commit_of_a_release_named_beside_it() -> None:
@@ -138,6 +265,32 @@ def test_every_setup_uv_step_installs_the_uv_the_ros_container_pins() -> None:
     assert len(steps) >= len(JOBS)
     for step in steps:
         assert step.get("with", {}).get("version") == pinned, step
+
+
+def test_no_job_that_runs_the_suite_makes_an_environment_inside_the_checkout() -> None:
+    """The nightly made its environment in `.fresh` at the checkout's root, and the suite's test of
+    what the sdist holds asks hatchling about the checkout, so it found that folder there and the
+    nightly was red every night from 2026-12-04 (#224). A job that runs pytest makes each
+    environment under the runner's own temporary folder, named or through a variable set from it."""
+    venv = re.compile(
+        r"\buv venv\b(?:\s+--python\s+(?:\$\{\{[^}]*\}\}|\S+))?\s+\"?(\$\w+|[^\s\"]+)\"?(?:\s|$)"
+    )
+    found = 0
+    for name in JOBS:
+        for job_id, job in _workflow(name)["jobs"].items():
+            runs = [step["run"] for step in job["steps"] if "run" in step]
+            if not any("pytest" in run for run in runs):
+                continue
+            for run in runs:
+                for target in venv.findall(run):
+                    found += 1
+                    where = f"{name} {job_id}: uv venv {target}"
+                    if target.startswith("$"):
+                        set_from_temp = rf"^\s*{target[1:]}=\"?\$\{{?RUNNER_TEMP"
+                        assert re.search(set_from_temp, run, re.M), where
+                    else:
+                        assert "RUNNER_TEMP" in target or "runner.temp" in target, where
+    assert found, "no job that runs pytest makes an environment, so this reads nothing"
 
 
 def test_ci_never_pipes_an_installer_into_a_shell() -> None:

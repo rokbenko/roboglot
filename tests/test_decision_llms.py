@@ -7,8 +7,8 @@ the half that grew when Jev stopped being the only one. What only the `openai` r
 translation and where its key goes, is `test_decisions_api.py`.
 
 The one rule worth stating up front: nothing in this file may need `typesafe_sdk`, `openai` or
-`laya` to be installed. All three are optional extras, CI installs none of them, and a suite that
-quietly skipped here would be a suite that never tested the thing this release is.
+`laya` to be installed. All three are optional extras, CI's test jobs install none of them, and a
+suite that quietly skipped here would be a suite that never tested the thing this release is.
 """
 
 from __future__ import annotations

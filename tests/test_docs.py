@@ -4659,20 +4659,27 @@ _RUNNER_WORDS = {"ubuntu": "Linux", "macos": "macOS", "windows": "Windows"}
 
 
 def _ci_gates() -> tuple[list[str], list[str]]:
-    """The commands CI's test job runs, as a person pastes them, and the Pythons and platforms
-    its matrix runs them on. The sync is the setup and no gate, the job's last step only
-    reports, and the JUnit file each pytest step writes is that report's input."""
+    """The commands CI's `lint`, `types` and `test` jobs run, as a person pastes them, and the
+    Pythons and platforms the suite runs on. The sync is the setup and no gate, a job's last step
+    only reports, and the JUnit file each pytest step writes is that report's input. mypy runs
+    three times there, once for each platform by name, and once here, for the one at hand. The
+    hooks are no line of the block: once installed, a commit runs them by itself."""
     import yaml
 
     ci = yaml.safe_load((REPO / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8"))
-    job = ci["jobs"]["test"]
-    gates = []
-    for step in job["steps"]:
+    contributing = (REPO / "CONTRIBUTING.md").read_text(encoding="utf-8")
+    assert "\npre-commit install\n" in contributing, "nobody is told to install the hooks CI runs"
+    gates: list[str] = []
+    for step in (step for job in ("lint", "types", "test") for step in ci["jobs"][job]["steps"]):
         run = step.get("run", "").strip()
-        if not run or run.startswith("uv sync ") or "scripts/ci_failed_tests.py" in run:
+        if not run or run.startswith(("uv sync ", "uvx pre-commit==")):
             continue
-        gates.append(re.sub(r' --junitxml="[^"]*"', "", run))
-    matrix = job["strategy"]["matrix"]
+        if "scripts/ci_failed_tests.py" in run:
+            continue
+        gate = re.sub(r' --junitxml="[^"]*"| --platform \w+', "", run)
+        if gate not in gates:
+            gates.append(gate)
+    matrix = ci["jobs"]["test"]["strategy"]["matrix"]
     platforms = [_RUNNER_WORDS[image.split("-")[0]] for image in matrix["os"]]
     return gates, [*matrix["python"], *platforms]
 
@@ -4695,11 +4702,12 @@ def test_every_page_that_says_what_to_run_before_a_push_names_each_gate_ci_runs(
     CONTRIBUTING ran the suite in one stage with the serial tests among the workers and chained
     the other gates on one line after it, the template left out the lock check and ran pytest in
     one stage, and the README named `uv run pytest` alone. Each page now shows the commands of
-    CI's test job as one fenced block, a line apiece in CI's order, which a person pastes whole,
-    and this reads them off ci.yml, so a gate CI gains fails here until every page names it.
+    CI's `lint`, `types` and `test` jobs as one fenced block, a line apiece in CI's order, which a
+    person pastes whole, and this reads them off ci.yml, so a gate CI gains fails here until every
+    page names it.
     RELEASING.md runs the same block with `--no-sync`, because a running MCP server holds
     `.venv`'s `roboglot.exe` open on the release machine, among lines of its own that
-    `_RELEASE_ONLY_GATES` names. CI runs the block on five Pythons and three platforms, which a
+    `_RELEASE_ONLY_GATES` names. CI runs the suite on five Pythons and three platforms, which a
     contributor need not, so the paragraph beside each block names every one of them."""
     gates, matrix = _ci_gates()
     assert gates[0] == "uv lock --check" and "uv run mypy" in gates, gates

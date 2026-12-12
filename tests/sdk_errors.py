@@ -1,7 +1,7 @@
 """Stand-ins for the SDK exceptions a provider raises its `ProviderError` from.
 
-CI installs no provider SDK, so these carry the class names and attributes Roboglot reads off
-the real ones, and nothing else: anthropic 1.9.0's and openai 3.22.1's status errors
+CI's test jobs install no provider SDK, so these carry the class names and attributes Roboglot
+reads off the real ones, and nothing else: anthropic 1.9.0's and openai 3.22.1's status errors
 (`status_code`, `response.headers`), their connection and timeout errors, google-genai
 2.25.0's `APIError` (`code`, `status`, `details`) and httpx's transport errors. The names
 matter, because `transient_failure` matches on them; the hierarchies are the SDKs' own, as far

@@ -8,6 +8,7 @@ import functools
 import importlib
 import importlib.util
 import itertools
+import os
 import re
 import shutil
 import signal
@@ -30,6 +31,34 @@ REPO = Path(__file__).resolve().parents[1]
 TASKS = REPO / "tasks"
 
 EXIT_GRACE_S = 120
+
+VENDOR_LIBRARIES = ("anthropic", "google.genai", "openai", "typesafe_sdk")
+"""What `roboglot[all]` and `roboglot[decision]` install, by the name Python imports: the libraries
+the wire tests drive against a stand-in, and skip without."""
+
+
+def missing_vendor_libraries() -> list[str]:
+    """Each of `VENDOR_LIBRARIES` that does not import here, with what its import raised."""
+    missing = []
+    for name in VENDOR_LIBRARIES:
+        try:
+            importlib.import_module(name)
+        except Exception as e:  # half an install may raise anything
+            missing.append(f"{name} ({type(e).__name__}: {e})")
+    return missing
+
+
+def pytest_configure(config: pytest.Config) -> None:
+    """With `ROBOGLOT_REQUIRE_SDKS=1`, end the run before its first test where a vendor's library is
+    missing. The wire tests skip without theirs, which is right on a contributor's machine and in
+    CI's test jobs, and would turn the CI jobs that install the libraries green with nothing run."""
+    if os.environ.get("ROBOGLOT_REQUIRE_SDKS") != "1":
+        return
+    if missing := missing_vendor_libraries():
+        raise pytest.UsageError(
+            f"ROBOGLOT_REQUIRE_SDKS=1, and these do not import here: {'; '.join(missing)}. "
+            "uv sync --extra all --extra decision installs them"
+        )
 
 
 @pytest.fixture(autouse=True)
@@ -423,8 +452,8 @@ def guard_openai_sdk(monkeypatch: pytest.MonkeyPatch, base: Any, reached: list[s
 
 @functools.cache
 def _openai_base() -> Any:
-    """The SDK's `openai._base_client`, or None where the SDK is not installed, as on CI, or
-    will not import.
+    """The SDK's `openai._base_client`, or None where the SDK is not installed, as in CI's
+    test jobs, or will not import.
 
     Imported here rather than left for a test to import, because the guard stands on the class,
     and a module first imported in the middle of a test would bring a class nobody had guarded.
