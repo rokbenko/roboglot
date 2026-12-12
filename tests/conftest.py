@@ -15,6 +15,7 @@ import signal
 import socket
 import subprocess
 import sys
+import threading
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -22,7 +23,7 @@ from urllib.parse import urlsplit
 
 import pytest
 
-from roboglot import doctor
+from roboglot import doctor, ui
 from roboglot.glotfile.parser import load_glot
 from roboglot.glotfile.schema import GlotFile
 from roboglot.transport.mock import MockTransport
@@ -96,6 +97,32 @@ def _a_press_as_it_was() -> Iterator[None]:
     if before is not None and signal.getsignal(signal.SIGINT) is not before:
         with contextlib.suppress(ValueError):  # not the main thread
             signal.signal(signal.SIGINT, before)
+
+
+@pytest.fixture(autouse=True)
+def _no_terminal_writer_outlives_its_test(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """A command's terminal writer (`ui.TerminalWriter`) is a thread of its own, and the copy of
+    each line it writes goes to whichever capture is open when it gets there. A test whose end
+    gave up on a terminal it held keeps its writer (`ui.terminal_stuck`), and once the test lets
+    the terminal go, that thread writes on: on a loaded runner the line it held reached the top
+    of the next test's `terminal.txt`. So every writer a test started is let go and waited for
+    here, before the next test can open a capture, and one that cannot finish fails the test
+    that left it. `monkeypatch` is asked for so this runs before it puts `ui._writer` back."""
+    before = set(threading.enumerate())
+    yield
+    left = ui._writer
+    if left is not None:
+        left.close()
+    started = [
+        thread
+        for thread in threading.enumerate()
+        if thread.name == "roboglot-terminal" and thread not in before
+    ]
+    for thread in started:
+        thread.join(support.UNTIL_WITHIN_S)
+    assert not any(thread.is_alive() for thread in started), (
+        "a terminal writer outlived its test: let its terminal go and close it"
+    )
 
 
 @pytest.hookimpl(trylast=True)

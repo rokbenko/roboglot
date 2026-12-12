@@ -39,8 +39,8 @@ heartbeat and `stop` are most or all of what stops them from this side.
 * **A rosbridge base** declares `native: none`.
 * **What a LeRobot arm has** is a torque limit on its gripper alone, and it holds its last goal.
 * **An XLeRobot's** host watchdog zeroes its wheels and leaves the arms holding, and **an
-  AlohaMini's** covers the base and the lift and never the arms, so both are partial by
-  construction.
+  AlohaMini's** stops the base and the lift and at most sends the arms to where they read, so both
+  are partial by construction.
 * **A ToddlerBot** has no watchdog, timeout or e-stop anywhere upstream at all, and cannot get up
   if it falls. Its only deadman is the one Roboglot's own daemon runs.
 * **An industrial arm on ROS 2** declares `native: estop`, its pendant's stop and its controller's

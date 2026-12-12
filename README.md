@@ -1100,13 +1100,13 @@ roboglot serve-mcp --team pair                                # the same team be
 
 ```
 robots (--robot NAME)
-+--------------------------------------------------------------------------------+
-| name  | robot            | address             | teams | reachable             |
-|-------+------------------+---------------------+-------+-----------------------|
-| arm   | lerobot:mock     |                     | pair  | + ok                  |
-| duck  | microduck:mock   |                     | pair  | + ok, battery 88%     |
-| scout | open_duck:bridge | tcp://10.0.0.5:9871 |       | x timed out after 5 s |
-+--------------------------------------------------------------------------------+
+┌───────┬──────────────────┬─────────────────────┬───────┬───────────────────────┐
+│ name  │ robot            │ address             │ teams │ reachable             │
+├───────┼──────────────────┼─────────────────────┼───────┼───────────────────────┤
+│ arm   │ lerobot:mock     │                     │ pair  │ ✓ ok                  │
+│ duck  │ microduck:mock   │                     │ pair  │ ✓ ok, battery 88%     │
+│ scout │ open_duck:bridge │ tcp://10.0.0.5:9871 │       │ ✗ timed out after 5 s │
+└───────┴──────────────────┴─────────────────────┴───────┴───────────────────────┘
 ```
 
 A mock always answers. `scout` is a real robot's address with nothing at it, which is what a robot that is switched off looks like, and it makes the command exit 1 so a script can branch on it.
@@ -1170,8 +1170,8 @@ $ roboglot robot add duck microduck:mock && roboglot robot rest-pose duck --yes
   a rest pose is for an arm: roboglot list-adapters
 
 $ roboglot robot add cart xlerobot:mock && roboglot robot rest-pose cart --yes   # it HAS joints
-✗ error: cart (xlerobot:mock) has joints, and Roboglot does not drive it to a rest pose yet: only the
-LeRobot arm does today
+✗ error: cart (xlerobot:mock) has joints, and Roboglot does not drive it to a rest pose yet: only
+         the LeRobot arm does today
 ```
 
 ### The `.glot` file
@@ -1499,10 +1499,10 @@ A computer that is not a robot's is refused, and on Linux the refusal names `--b
 
 ```
 $ roboglot onboard
-✗ error: roboglot onboard runs on a robot's own computer, and this is not one it 
-supports: it found no NVIDIA Jetson (this computer runs Windows). To try it 
-here as a simulation, which its passport will say, run roboglot onboard --board 
-sim.
+✗ error: roboglot onboard runs on a robot's own computer, and this is not one it
+         supports: it found no NVIDIA Jetson (this computer runs Windows). To
+         try it here as a simulation, which its passport will say, run roboglot
+         onboard --board sim.
 ```
 
 **The generic board** takes the computer's word for its name, from its device tree or DMI, and its passport says `other` with that name beside it. It refuses a computer whose firmware says it is a laptop or the like, and it leaves a Jetson to the Jetson board. Named once, it is kept in the robot's folder, so nothing later needs the flag.
@@ -2249,7 +2249,7 @@ What the arm does with one is in [docs/adapters/lerobot/README.md](docs/adapters
 | [rosbridge](docs/adapters/rosbridge/README.md) | `rosbridge:ws` | rosbridge_server's WebSocket, which carries the topics too: `ws://HOST:9090?cmd_vel=/cmd_vel&odom=/odom&image=/camera/image/compressed`. For example `"ws://robot.local:9090?cmd_vel=/cmd_vel&odom=/odom&image=/camera/image/compressed"`. With none given, `ws://localhost:9090` | An image topic in the address, as `?image=`. A camera URL is not read | **On the robot:** ROS 2 with rosbridge_server and rosapi, on a base that takes `geometry_msgs/msg/Twist` and publishes odometry | `roboglot[rosbridge]` |
 | [Open Duck Mini v2](docs/adapters/open_duck/README.md) | `open_duck:bridge` | Roboglot's bridge daemon on the duck's Pi, `tcp://HOST:PORT`. For example `tcp://127.0.0.1:9871`. With none given, `tcp://open-duck.local:9871`. Its token is `--token` or `ROBOGLOT_DUCK_TOKEN` | The snapshot the bridge names, `http://HOST:9872/snapshot.jpg`, unless a camera URL is given, which serves a JPEG or a PNG | **On the robot:** Roboglot's bridge and camera daemons, installed by `bridge/open_duck/install.sh` and started from their systemd units. **First:** `ssh -L 9871:127.0.0.1:9871 -L 9872:127.0.0.1:9872 PI`, and the token from `/etc/roboglot/duck-bridge.token` on the Pi | `roboglot[open_duck]` |
 | [XLeRobot](docs/adapters/xlerobot/README.md) | `xlerobot:zmq` | the robot's ZeroMQ host, `tcp://HOST:5555`, with `?variant=omni3`, `diff2` or `mecanum`. For example `tcp://192.168.1.42:5555`. With none given, `tcp://127.0.0.1:5555` | From the host's observations. A camera URL is not read. If red and blue come out the wrong way round, put `?swap_colour=0` on the address | **On the robot:** Upstream's XLerobotHost, uncommented from its package, on the machine wired to both buses. It exits after an hour. **First:** Start the host, restart it each hour, and reach it through an ssh tunnel. An address that names no variant means the base with three omniwheels, `omni3` | `roboglot[xlerobot]` |
-| [AlohaMini](docs/adapters/alohamini/README.md) | `alohamini:zmq` | the robot's ZeroMQ host, `tcp://HOST:5555`, with `?model=alohamini1`, `alohamini2` or `alohamini2pro`. For example `tcp://192.168.1.50:5555`. With none given, `tcp://127.0.0.1:5555` | From the host's replies. A camera URL is not read | **On the robot:** Roboglot's host wrapper from `bridge/alohamini`, or upstream's host, both at the commit Roboglot read, `ab4462b`. **First:** Calibrate the robot and install upstream on it at `ab4462b713aeb24d0473f1ec6c8812290ab19510`, since a newer main refuses the stop Roboglot sends. Then start the host and reach it through an ssh tunnel | `roboglot[alohamini]` |
+| [AlohaMini](docs/adapters/alohamini/README.md) | `alohamini:zmq` | the robot's ZeroMQ host, `tcp://HOST:5555`, with `?model=alohamini1`, `alohamini2` or `alohamini2pro`. For example `tcp://192.168.1.50:5555`. With none given, `tcp://127.0.0.1:5555` | From the host's replies. A camera URL is not read | **On the robot:** Roboglot's host wrapper from `bridge/alohamini`, or upstream's host, both at the commit Roboglot read, `d78dd5c`. **First:** Calibrate the robot and install upstream on it at `d78dd5c0ee563566266d118538f77ba5bbe5c7c9`, not its newest release, whose host Roboglot cannot read. Then start the host and reach it through an ssh tunnel | `roboglot[alohamini]` |
 | [ToddlerBot](docs/adapters/toddlerbot/README.md) | `toddlerbot:bridge` | Roboglot's daemon on the robot's Jetson, `tcp://HOST:PORT`. For example `tcp://127.0.0.1:9873`. With none given, `tcp://toddlerbot.local:9873`. Its token is `--token` or `ROBOGLOT_TODDLERBOT_TOKEN` | From the daemon, started with `--camera left` or `right`. A camera URL is not read | **On the robot:** Roboglot's daemon from `bridge/toddlerbot`, in upstream's environment. **First:** Upstream's `calibrate_zero`, the robot on its stand, an ssh tunnel to 9873, and the same token on both sides | `roboglot[toddlerbot]` |
 | [Huebot](docs/adapters/huebot/README.md) | `huebot:jsonrpc` | the maker's shim, which speaks robotd's protocol: `tcp://HOST:PORT`, or `unix:///PATH` with Roboglot on the robot itself. For example `tcp://127.0.0.1:9870`. There is no default | Any HTTP URL that answers each request with one still image, a JPEG or a PNG. The shim serves no picture | **On the robot:** The maker's shim. **First:** Forward the shim with `ssh -L 9870:SOCKET HUEBOT` and use `tcp://127.0.0.1:9870` | `roboglot[huebot]` |
 | [MOSS](docs/adapters/moss/README.md) | `moss:cockpit` | MOSS's cockpit on the rover, `http://HOST:8904`, with Roboglot's bridge port as `?bridge=9876`. For example `http://127.0.0.1:8904`. With none given, `http://127.0.0.1:8904?bridge=9876`. Its token is `--token` or `ROBOGLOT_MOSS_TOKEN` | None to give: the nose and wrist cameras come from the rover | **On the robot:** The MOSS stack with its cockpit, and Roboglot's bridge from `bridge/moss` as the `roboglot-moss-bridge` service. **First:** `ssh -L 8904:127.0.0.1:8904 -L 9876:127.0.0.1:9876 ROVER`, and the token from `/etc/roboglot/moss-bridge.token` on the rover | `roboglot[moss]` |

@@ -170,27 +170,27 @@ Roboglot has never heard of costs no code at all. The other two differ:
 what is not:
 
 ```
-discrete stepper: decision LLMs (roboglot run --decision-llm; off unless you name one) ------------
-+-------------------------------------------------------------------------------------------------+
-| decision llm | extra                | key               | LLM               | url               |
-|--------------+----------------------+-------------------+-------------------+-------------------|
-| jev          | missing              | TYPESAFE_API_KEY  | jev-1.14.0        |                   |
-|              | (roboglot[decision]) | unset             |                   |                   |
-| openai       | missing              | OPENAI_API_KEY    | gpt-6-luna        | https://api.opena |
-|              | (roboglot[openai])   | unset             |                   | i.com             |
-| kev          | missing              | none needed       | kev-latest        | http://127.0.0.1: |
-|              | (roboglot[decision]) |                   |                   | 8009              |
-| openjev      | missing              | none needed       | openjev-latest    | http://127.0.0.1: |
-|              | (roboglot[decision]) |                   |                   | 8080              |
-| opendecision | missing              | none needed       | opendecision      | http://127.0.0.1: |
-|              | (roboglot[decision]) |                   |                   | 8000              |
-| local        | missing              | none needed       | auto (the server  | unset:            |
-|              | (roboglot[decision]) |                   | names it)         | --decision-url or |
-|              |                      |                   |                   | ROBOGLOT_DECISION |
-|              |                      |                   |                   | _URL              |
-| laya         | missing              | none needed       | typed-decisions   | in this process   |
-|              | (roboglot[laya])     |                   |                   |                   |
-+-------------------------------------------------------------------------------------------------+
+discrete stepper: decision LLMs (roboglot run --decision-llm; off unless you name one) ────────────
+┌──────────────┬──────────────────────┬───────────────────┬───────────────────┬───────────────────┐
+│ decision llm │ extra                │ key               │ LLM               │ url               │
+├──────────────┼──────────────────────┼───────────────────┼───────────────────┼───────────────────┤
+│ jev          │ missing              │ TYPESAFE_API_KEY  │ jev-1.14.0        │                   │
+│              │ (roboglot[decision]) │ unset             │                   │                   │
+│ openai       │ missing              │ OPENAI_API_KEY    │ gpt-6-luna        │ https://api.opena │
+│              │ (roboglot[openai])   │ unset             │                   │ i.com             │
+│ kev          │ missing              │ none needed       │ kev-latest        │ http://127.0.0.1: │
+│              │ (roboglot[decision]) │                   │                   │ 8009              │
+│ openjev      │ missing              │ none needed       │ openjev-latest    │ http://127.0.0.1: │
+│              │ (roboglot[decision]) │                   │                   │ 8080              │
+│ opendecision │ missing              │ none needed       │ opendecision      │ http://127.0.0.1: │
+│              │ (roboglot[decision]) │                   │                   │ 8000              │
+│ local        │ missing              │ none needed       │ auto (the server  │ unset:            │
+│              │ (roboglot[decision]) │                   │ names it)         │ --decision-url or │
+│              │                      │                   │                   │ ROBOGLOT_DECISION │
+│              │                      │                   │                   │ _URL              │
+│ laya         │ missing              │ none needed       │ typed-decisions   │ in this process   │
+│              │ (roboglot[laya])     │                   │                   │                   │
+└──────────────┴──────────────────────┴───────────────────┴───────────────────┴───────────────────┘
 ```
 
 > [!NOTE]
@@ -312,7 +312,9 @@ carries on without it:
 
 ```
 $ roboglot run arm-grip-check --robot lerobot:mock --llm fake --decision-llm local
-⚠ --decision-llm local asked for, running without it: --decision-llm local needs the optional extra roboglot[decision] — run: uvx --from "roboglot[decision]" roboglot ...  or: uv pip install "roboglot[decision]"
+⚠ --decision-llm local asked for, running without it: --decision-llm local needs the optional extra
+  roboglot[decision] — run: uvx --from "roboglot[decision]" roboglot ... or: uv pip install
+  "roboglot[decision]"
 ```
 
 Four mistakes stop the run before anything connects. **A name nobody defined** is a typo rather
@@ -321,7 +323,7 @@ than a missing install:
 ```
 $ roboglot run arm-grip-check --robot lerobot:mock --llm fake --decision-llm nope
 ✗ error: unknown decision LLM 'nope' from --decision-llm; choose one of jev, openai, kev, openjev,
-opendecision, local, laya
+         opendecision, local, laya
 ```
 
 **A mode nobody defined** stops it too:
@@ -338,7 +340,7 @@ which is worse than stopping:
 ```
 $ roboglot run arm-grip-check --robot lerobot:mock --llm fake --decision-mode shadow
 ✗ error: --decision-mode shadow needs a decision LLM to run: --decision-llm jev (or
-ROBOGLOT_DECISION_LLM)
+         ROBOGLOT_DECISION_LLM)
 ```
 
 **Frames where no frame may go** stop it too. That is asking for frames with no decision LLM
@@ -349,7 +351,7 @@ wherever the robot is, so a typo here stops the run rather than being read eithe
 ```
 $ roboglot run arm-grip-check --robot lerobot:mock --llm fake --decision-llm kev --decision-frames --no-memory
 ✗ error: --decision-frames shows a decision LLM the camera, and --decision-llm kev is sent text
-alone: only openai may be shown a picture
+         alone: only openai may be shown a picture
 ```
 
 ## The SO-101 arm, in four parts
@@ -444,21 +446,21 @@ that matter. (Replayed from a recorded transcript and relabelled to what today's
 re-run here, because no decision LLM is installed on this machine.)
 
 ```text
-step 0/12, LLM calls 0/12, 0.0/3 min ------------------------------------------
+step 0/12, LLM calls 0/12, 0.0/3 min ──────────────────────────────────────────
    decide  report_state 0.97 >= 0.60 (0.00 s)
->  verb    report_state() from decision
-+  result  report_state ok: shoulder_pan 0, shoulder_lift -90, ...; torque on;
-           hottest shoulder_pan 30 degC; holding nothing (0.0 s, 0 intents)
-step 1/12, LLM calls 0/12, 1 by the stepper, 0.0/3 min ------------------------
+▶  verb    report_state() from decision
+✓  result  report_state ok: shoulder_pan 0, shoulder_lift -90, ...; torque on;
+           hottest shoulder_pan 30°C; holding nothing (0.0 s, 0 intents)
+step 1/12, LLM calls 0/12, 1 by the stepper, 0.0/3 min ────────────────────────
    obs     While you were not asked, the stepper chose these (newest last):
            - report_state(): ok - ... holding nothing
    decide  escalate, to the pilot LLM (0.00 s)
    llm>    step 1: 1 messages (0 with image) to fake scripted:arm-grip-check
    tool    assess_task(verdict='feasible', reason='...')
-+  assess  feasible: ...
-step 1/12, LLM calls 1/12, 1 by the stepper, 0.0/3 min ------------------------
+✓  assess  feasible: ...
+step 1/12, LLM calls 1/12, 1 by the stepper, 0.0/3 min ────────────────────────
    decide  report_state 0.95 >= 0.60 (0.00 s)
->  verb    report_state() from decision
+▶  verb    report_state() from decision
 ```
 
 Five things in that are worth reading twice.

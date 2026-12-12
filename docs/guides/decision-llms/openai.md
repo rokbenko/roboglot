@@ -87,7 +87,7 @@ measurement.
   ```
   $ roboglot run arm-grip-check --robot lerobot:mock --llm fake --decision-llm openai --decision-url https://api.openai.com/v1 --no-memory
   ✗ error: --decision-url https://api.openai.com/v1 has a path: give the address alone,
-  https://api.openai.com, because Roboglot adds /v1/decisions itself
+           https://api.openai.com, because Roboglot adds /v1/decisions itself
   ```
 
 - **The key goes to OpenAI's own API alone**: `https://api.openai.com`, or one of the regional
@@ -165,7 +165,7 @@ describe, with each turn the stepper asks about.
   ```
   $ roboglot run arm-grip-check --robot lerobot:mock --llm fake --decision-llm openai --decision-url http://127.0.0.1:8765 --decision-frames --no-memory
   ✗ error: --decision-frames sends the camera to OpenAI's own API alone, and http://127.0.0.1:8765 is
-  not one of its hosts: drop --decision-frames to send openai the state there without it
+           not one of its hosts: drop --decision-frames to send openai the state there without it
   ```
 
 - **What the record keeps.**
@@ -281,7 +281,9 @@ It has never answered a real robot, and this page says so until somebody reports
 
 ```
 $ roboglot run arm-grip-check --robot lerobot:mock --llm fake --decision-llm openai --decision-mode shadow --no-memory
-⚠ --decision-llm openai asked for, running without it: --decision-llm openai needs the optional extra roboglot[openai] — run: uvx --from "roboglot[openai]" roboglot ...  or: uv pip install "roboglot[openai]"
+⚠ --decision-llm openai asked for, running without it: --decision-llm openai needs the optional
+  extra roboglot[openai] — run: uvx --from "roboglot[openai]" roboglot ... or: uv pip install
+  "roboglot[openai]"
 ```
 
 `--decision-mode shadow` is how that status changes.
