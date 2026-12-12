@@ -233,8 +233,13 @@ def test_a_checkpoint_is_read_before_anything_that_could_run_is_fetched(tmp_path
         CHUNK_SIZE,
         N_ACTION_STEPS,
     )
-    # the build is told to fetch no backbone, and where each processor's device step goes
-    assert checkpoint.config_overrides == {"device": "cpu", "pretrained_backbone_weights": None}
+    # the build is told to fetch no backbone and to run no repository's code, and where each
+    # processor's device step goes
+    assert checkpoint.config_overrides == {
+        "device": "cpu",
+        P.TRUST_KEY: False,
+        "pretrained_backbone_weights": None,
+    }
     device, normalizer = up.DEVICE_STEP, up.DEFAULT_STEP_NAMES[3]
     assert checkpoint.pre_overrides == {device: {"device": "cpu"}, normalizer: {"device": "cpu"}}
     assert checkpoint.post_overrides == {device: {"device": "cpu"}}
@@ -285,6 +290,22 @@ def test_a_step_that_could_trust_remote_code_is_told_not_to(tmp_path: Path) -> N
     hub = _hub(tmp_path, config=_act_config(type="pi05"), pre=pre, post=post)
     checkpoint = _fetch(hub, fps=float(FPS))
     assert checkpoint.pre_overrides[tokenizer] == {P.TRUST_KEY: False}
+
+
+def test_a_checkpoint_is_built_without_consent_to_run_code_whatever_lerobot_defaults_to(
+    tmp_path: Path,
+) -> None:
+    """LeRobot 0.7.0 loaded GR00T's backbone tokenizer and processors, and its base, trusting
+    their repository's code, hard-wired, and 0.7.1 turned that into a consent the caller gives:
+    the policy config's `trust_remote_code`, False unless given, which the policy, the
+    processors and every step that takes the key go by. The server gave none, so what ran was
+    whatever the installed LeRobot defaulted to, and a release that changed that default would
+    change what code runs with nothing here changing. The config every policy is built from
+    says False (`upstream_api.CODE_CONSENT`)."""
+    act = _fetch(_hub(tmp_path / "act"), fps=float(FPS))
+    assert act.config_overrides[P.TRUST_KEY] is False
+    checkpoint = _fetch(_groot(tmp_path / "groot"), fps=float(FPS), pins=GROOT_PINS)
+    assert checkpoint.config_overrides[P.TRUST_KEY] is False
 
 
 @pytest.mark.parametrize(
@@ -1365,7 +1386,7 @@ def test_a_groot_whose_vlm_step_names_no_model_is_refused_before_its_weights(
 ) -> None:
     """LeRobot builds GR00T's VLM step with a backbone of its own when the step names none, and
     loads that backbone's tokenizer and processors from the Hub the first time the step runs, at
-    no revision and trusting its repository's code (`upstream_api.GROOT_VLM_PROCESSOR`).
+    no revision, on 0.7.0 trusting its repository's code (`upstream_api.GROOT_VLM_PROCESSOR`).
     Nothing in such a checkpoint asks for a pin, so it is refused, as a SmolVLA config that names
     no backbone is, whatever is pinned and before a weight."""
     for pins in ((f"{GROOT_BASE}@{PINNED}",), GROOT_PINS):
@@ -1418,8 +1439,8 @@ def test_a_groot_base_pinned_at_a_tag_is_fetched_at_the_commit_its_config_was_re
     """A tag names one commit until somebody moves it. The base's `config.json` is read before
     any weight, for the backbone it names, and the rest of the base is fetched after the
     checkpoint's own weights, so the tag asked again then could name a commit whose
-    `config.json` nobody read, one naming a backbone LeRobot would fetch at no revision trusting
-    its repository's code (`upstream_api.GROOT_BASE_MODEL`). The rest is fetched at the commit
+    `config.json` nobody read, one naming a backbone LeRobot would fetch at no revision
+    (`upstream_api.GROOT_BASE_MODEL`). The rest is fetched at the commit
     the read named, which the record says. A Hub that does not say which commit a tag's file
     came from is refused, rather than asked again."""
     moved = _commit("a push after the read")
@@ -1946,6 +1967,32 @@ def test_the_rate_is_fps_or_the_training_datasets_at_the_revision_it_names(tmp_p
             hub.files[(DATASET, TAG)][up.DATASET_INFO_FILE] = '{"fps": NaN}'
         with pytest.raises(P.PipelineRefused, match="has no fps"):
             _fetch(hub)
+
+
+def test_a_dataset_kept_in_a_folder_of_its_repository_or_in_a_bucket_gives_no_rate(
+    tmp_path: Path,
+) -> None:
+    """LeRobot 0.7.1 trains on a dataset kept in a folder of a repository that holds several,
+    or in a Storage Bucket, and its train_config.json says so beside the repository's name
+    (`upstream_api.TRAIN_DATASET`). The server read the rate from the `meta/info.json` at the
+    repository's root all the same, so a checkpoint trained on one dataset of several was
+    served at the rate of whichever dataset sat at the root. Such a dataset is refused as one
+    Roboglot cannot read a rate from, and a config that says it is a whole dataset repository,
+    as one written before 0.7.1 does by saying neither, still reads its rate."""
+    for name, kept in (("folder", {"subfolder": "pick"}), ("bucket", {"repo_type": "bucket"})):
+        hub = _hub(tmp_path / name)
+        train = {"dataset": {"repo_id": DATASET, "revision": TAG, **kept}}
+        hub.files[(REPO, _commit(REPO))][up.TRAIN_CONFIG_FILE] = train
+        with pytest.raises(P.PipelineRefused, match="not a dataset repository of its own") as out:
+            _fetch(hub)
+        assert "--fps" in str(out.value), name
+        assert up.DATASET_INFO_FILE not in [filename for _, _, filename in hub.asked], name
+    whole = _hub(tmp_path / "whole")
+    train = {"dataset": {"repo_id": DATASET, "revision": TAG, "repo_type": "dataset"}}
+    whole.files[(REPO, _commit(REPO))][up.TRAIN_CONFIG_FILE] = {
+        "dataset": {**train["dataset"], "subfolder": None}
+    }
+    assert _fetch(whole).rate_hz == FPS
 
 
 def test_a_dataset_or_a_pin_at_a_branch_is_refused(tmp_path: Path) -> None:

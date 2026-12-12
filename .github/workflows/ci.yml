@@ -304,14 +304,14 @@ jobs:
   # on, and it opens no serial port.
   #
   # torch comes from its CPU wheel index first, because this runner has no GPU and the default
-  # wheels carry CUDA's gigabytes, inside the window LeRobot 0.7.0 asks for, and LeRobot after
+  # wheels carry CUDA's gigabytes, inside the window LeRobot 0.7.1 asks for, and LeRobot after
   # it, at the version policy/upstream_api.py was read at, with its X-VLA extra for transformers,
   # which keeps the torch already there. Nothing here holds huggingface-hub below 2, as diffusers
   # does in uv.lock, so this job runs the newest hub LeRobot allows. `--no-sync` from then on, or
   # `uv run` would sync them both away again. Not a matrix: nothing here differs by platform that
   # the default suite does not already run nine times, and LeRobot has no build for 3.11 or for
   # 3.14 and newer, so it is on 3.12, the Python `.python-version` names. Pillow is the lock's here
-  # as in every job, 13 being Roboglot's floor and inside LeRobot 0.7.0's cap, so no job runs an
+  # as in every job, 13 being Roboglot's floor and inside LeRobot 0.7.1's cap, so no job runs an
   # older one.
   policy:
     name: policy · torch cpu + lerobot, a tiny ACT and a tiny X-VLA offline
@@ -335,10 +335,10 @@ jobs:
           enable-cache: true # zizmor: ignore[cache-poisoning] no run here publishes what it builds
       - name: Sync (default deps + the dev group)
         run: uv sync --python 3.12
-      - name: torch from its CPU wheel index, then LeRobot 0.7.0
+      - name: torch from its CPU wheel index, then LeRobot 0.7.1
         run: |
           uv pip install --index-url https://download.pytorch.org/whl/cpu "torch>=2.7,<2.16" "torchvision>=0.22,<0.30"
-          uv pip install "lerobot[xvla,feetech]==0.7.0"
+          uv pip install "lerobot[xvla,feetech]==0.7.1"
       - name: Prove the imports before blaming the pipeline
         run: |
           uv run --no-sync python -c "import torch, lerobot, transformers, rustypot; from lerobot.policies.act.modeling_act import ACTPolicy; from lerobot.policies.xvla.modeling_xvla import XVLAPolicy; print('torch', torch.__version__, 'lerobot', lerobot.__version__, 'transformers', transformers.__version__, 'cuda', torch.cuda.is_available())"
