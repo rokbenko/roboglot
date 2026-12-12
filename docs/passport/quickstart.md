@@ -103,7 +103,7 @@ household | 20:19:19 radio: the link to 8a98effc78cab7f1 opened
 met
 household | 20:19:19 g1-edu-mock (known, g1-edu-mock to the pilot) met
 household | 20:19:19 g1-edu-mock (known, g1-edu-mock to the pilot) said: hello 
-from a roboglot robot, staying where I am
+from a Roboglot robot, staying where I am
 household | 20:19:19 g1-edu-mock: a meeting starts
 household | 20:19:19 radio: met 8a98effc78cab7f1 over the link
 household | 20:19:19 the meeting ended: success
@@ -238,6 +238,7 @@ Each prints what it does, one line at a time. Robot one, then robot two, until t
 20:18:05 onboard one: its passport checks out
 20:18:17 radio: 2ef01e9a77341d05 is near, about 1.52 m (-63.0 >= -65.6 dBm for 1.2 s)
 20:18:17 two (stranger, stranger-0406f179 to the pilot) met
+20:18:17 two: it says its owner is Example lab, which is what your owner calls itself, and another key signed it
 20:18:18 two: a meeting starts
 20:18:18 two (stranger, stranger-0406f179 to the pilot) said: hello from a Roboglot robot, staying where I am
 20:18:21 the meeting ended: success
@@ -248,6 +249,7 @@ Each prints what it does, one line at a time. Robot one, then robot two, until t
 20:18:17 radio: 55fb788ac8f66da8 is near, about 1.45 m (-62.5 >= -65.6 dBm for 1.0 s)
 20:18:17 radio: meeting 55fb788ac8f66da8
 20:18:18 one (stranger, stranger-00a1a74a to the pilot) met
+20:18:18 one: it says its owner is Example lab, which is what your owner calls itself, and another key signed it
 20:18:18 one (stranger, stranger-00a1a74a to the pilot) said: hello from a Roboglot robot, staying where I am
 20:18:18 one: a meeting starts
 20:18:18 radio: met 55fb788ac8f66da8 over the LAN
@@ -284,12 +286,15 @@ $ roboglot onboard status --dir ~/sim/one
 │ met       2026-10-28T20:18:17Z two (stranger)                                │
 ╰──────────────────────────────────────────────────────────────────────────────╯
 $ roboglot onboard met --dir ~/sim/one
-met by one (1)                                           
-╭──────────────────┬───────┬──────────┬─────────────────╮
-│ when             │ robot │ short id │ tier or refusal │
-├──────────────────┼───────┼──────────┼─────────────────┤
-│ 2026-10-28 20:18 │ two   │ 0406f179 │ stranger        │
-╰──────────────────┴───────┴──────────┴─────────────────╯
+met by one (1)
+╭──────────────────┬───────┬──────────┬────────────────────────────────────────╮
+│ when             │ robot │ short id │ tier or refusal                        │
+├──────────────────┼───────┼──────────┼────────────────────────────────────────┤
+│ 2026-10-28 20:18 │ two   │ 0406f179 │ stranger                               │
+│                  │       │          │ it says its owner is Example lab,      │
+│                  │       │          │ which is what your owner calls itself, │
+│                  │       │          │ and another key signed it              │
+╰──────────────────┴───────┴──────────┴────────────────────────────────────────╯
 ```
 
 They are strangers to each other, so neither brain hears what the other says. `roboglot onboard pin`
