@@ -1011,15 +1011,25 @@ def check_fixed(
 
 
 def _json(path: Path, what: str) -> Any:
-    """A downloaded file's JSON, or a refusal, one nested past `JSON_LEVELS` refused in the same
-    words on every Python: by the parser's own `RecursionError` where it gives up, and by the
-    count where the parser follows it further."""
+    """A downloaded file's JSON, or a refusal (`json_document`)."""
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as e:
+        raise PipelineRefused(f"{what} is not JSON Roboglot can read: {_one_line(e)}") from None
+    return json_document(text, what)
+
+
+def json_document(text: str, what: str) -> Any:
+    """A downloaded document's JSON, or a refusal, one nested past `JSON_LEVELS` refused in the
+    same words on every Python: by the parser's own `RecursionError` where it gives up, and by
+    the count where the parser follows it further. `endpoint.preflight` reads the Hub's
+    `config.json` with it too."""
     too_deep = f"it nests lists or objects more than {JSON_LEVELS} deep"
     try:
-        said = json.loads(path.read_text(encoding="utf-8"))
+        said = json.loads(text)
     except RecursionError:
         raise PipelineRefused(f"{what} is not JSON Roboglot can read: {too_deep}") from None
-    except (OSError, UnicodeDecodeError, ValueError) as e:
+    except ValueError as e:
         raise PipelineRefused(f"{what} is not JSON Roboglot can read: {_one_line(e)}") from None
     if _nests_past(said, JSON_LEVELS):
         raise PipelineRefused(f"{what} is not JSON Roboglot can read: {too_deep}")
