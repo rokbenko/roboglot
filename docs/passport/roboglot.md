@@ -102,13 +102,13 @@ $ roboglot onboard --help
 │ --days                     <int range> [1<=x<=400]  How long your signature  │
 │                                                     holds, 1 to 400 days.    │
 │                                                     [default: 365]           │
-│ --no-service                                        Sign and write           │
+│ --no-service               <bool>                   Sign and write           │
 │                                                     everything, install no   │
 │                                                     service, and say how to  │
 │                                                     start it.                │
-│ --yes                                               Take the default for     │
+│ --yes                      <bool>                   Take the default for     │
 │                                                     every question.          │
-│ --help             -h                               Show this message and    │
+│ --help             -h      <bool>                   Show this message and    │
 │                                                     exit.                    │
 ╰──────────────────────────────────────────────────────────────────────────────╯
 ╭─ Commands ───────────────────────────────────────────────────────────────────╮
@@ -549,16 +549,21 @@ its next word:
 
 ```
 $ roboglot onboard pin 0406f179 --dir ~/sim/one
+⚠ it says its owner is Example lab, which is what your owner calls itself, and
+  another key signed it
 trust the robot two, so its words reach this robot's brain? [y/N]: y
 ✓ pinned the robot two in /home/robot/sim/one/robot.yaml
 ✓ the running service trusts it from now on
 $ roboglot onboard met --dir ~/sim/one
-met by one (1)                                           
-╭──────────────────┬───────┬──────────┬─────────────────╮
-│ when             │ robot │ short id │ tier or refusal │
-├──────────────────┼───────┼──────────┼─────────────────┤
-│ 2026-10-28 20:18 │ two   │ 0406f179 │ stranger        │
-╰──────────────────┴───────┴──────────┴─────────────────╯
+met by one (1)
+╭──────────────────┬───────┬──────────┬────────────────────────────────────────╮
+│ when             │ robot │ short id │ tier or refusal                        │
+├──────────────────┼───────┼──────────┼────────────────────────────────────────┤
+│ 2026-10-28 20:18 │ two   │ 0406f179 │ stranger                               │
+│                  │       │          │ it says its owner is Example lab,      │
+│                  │       │          │ which is what your owner calls itself, │
+│                  │       │          │ and another key signed it              │
+╰──────────────────┴───────┴──────────┴────────────────────────────────────────╯
 ```
 
 `roboglot onboard forget WHICH` removes a pin the same way, and an open session with that robot is
@@ -623,10 +628,9 @@ has no judgement of the body, so i...', limits_consulted=[], estimates=[],
 needs={})
 observing
 waiting on fake scripted:goal:greet (last call 0.0 s)
-the LLM chose tell(to='stranger-0406f179', text='hello from a Roboglot robot, 
-staying where I am')
-talk the pilot -> stranger-0406f179: hello from a Roboglot robot, staying where I 
-am
+the LLM chose tell(to='two', text='hello from a Roboglot robot, staying where I
+am')
+talk the pilot -> two: hello from a Roboglot robot, staying where I am
 observing
 waiting on fake scripted:goal:greet (last call 0.0 s)
 the LLM chose report_state()
@@ -643,12 +647,12 @@ the LLM chose report_state()
 report_state()
 observing
 observing
-waiting on fake scripted:goal:greet (last call 3.0 s)
-the LLM chose declare_success(reason='told stranger-0406f179: hello from a 
-roboglot robot, stayin...')
+waiting on fake scripted:goal:greet (last call 3.1 s)
+the LLM chose declare_success(reason='told two: hello from a Roboglot robot,
+staying where I am...')
 finishing
-✓ success: told stranger-0406f179: hello from a Roboglot robot, staying where I 
-am, and heard nothing back
+✓ success: told two: hello from a Roboglot robot, staying where I am, and heard
+nothing back
 ```
 
 One run at a time:
@@ -695,22 +699,23 @@ signed. With no board it stops before it writes anything. On this laptop:
 
 ```
 $ roboglot onboard
-✗ error: roboglot onboard runs on a robot's own computer, and this is not one it 
-supports: it found no NVIDIA Jetson (this computer runs Windows). To try it 
-here as a simulation, which its passport will say, run roboglot onboard --board 
-sim.
+✗ error: roboglot onboard runs on a robot's own computer, and this is not one it
+         supports: it found no NVIDIA Jetson (this computer runs Windows). To
+         try it here as a simulation, which its passport will say, run roboglot
+         onboard --board sim.
 ```
 
 On Linux, where `generic` runs, it says so too. In a stock Ubuntu 24.04 container:
 
 ```
 $ roboglot onboard
-✗ error: roboglot onboard runs on a robot's own computer, and this is not one it 
-supports: it found no NVIDIA Jetson (/proc/device-tree/compatible names no 
-NVIDIA Tegra, and there is no /etc/nv_tegra_release). To try it here as a 
-simulation, which its passport will say, run roboglot onboard --board sim. If it 
-is a robot's own computer all the same, roboglot onboard --board generic names it,
-and its passport will say what the computer calls itself.
+✗ error: roboglot onboard runs on a robot's own computer, and this is not one it
+         supports: it found no NVIDIA Jetson (/proc/device-tree/compatible names
+         no NVIDIA Tegra, and there is no /etc/nv_tegra_release). To try it here
+         as a simulation, which its passport will say, run roboglot onboard
+         --board sim. If it is a robot's own computer all the same, roboglot
+         onboard --board generic names it, and its passport will say what the
+         computer calls itself.
 ```
 
 ## The demo
@@ -744,7 +749,7 @@ and exits 1:
 ```
 $ roboglot passport check docs/passport/vectors/tampered.jws
 ✗ error: refused under 4.4: the signature does not verify with the key
-did:key:z6MkhFwXNFWosLeugvSf4wcL9t3uuRXueGSFTRgSvHhWj5G2
+         did:key:z6MkhFwXNFWosLeugvSf4wcL9t3uuRXueGSFTRgSvHhWj5G2
   docs/passport/spec.md says what each rule asks
 ```
 

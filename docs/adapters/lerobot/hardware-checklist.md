@@ -419,9 +419,9 @@ nothing, as long as you leave the arm folded where step 6 records it.
 
    ```
    ✗ error: lerobot:real at COM5: lerobot real: --camera-url 'opencv://1': it has no ?name= and 2
-   cameras were given. With several, every url names its own camera, opencv://1?name=top
-   --camera-url opencv://2?name=side, because the name is what the LLM, a pick policy and
-   frames/NNNN-<name>.png tell them apart by.
+            cameras were given. With several, every url names its own camera, opencv://1?name=top
+            --camera-url opencv://2?name=side, because the name is what the LLM, a pick policy and
+            frames/NNNN-<name>.png tell them apart by.
    ```
 
    **It costs what it sounds like.** Every frame reaches the LLM each step, labelled with its
@@ -450,8 +450,9 @@ nothing, as long as you leave the arm folded where step 6 records it.
    going the whole time. Everything that would move a joint is printed and skipped:
 
    ```
-   [dry-run] would run move_joints({'positions': {'wrist_roll': 10.0}, 'duration_s': 2.0})
-   [dry-run] move_joints not sent
+   ⚠  gate    dry_run: skipped would run move_joints, sent nothing (positions={'wrist_roll': 10.0},
+              duration_s=2)
+   ✓  result  move_joints ok: [dry-run] move_joints not sent (0.0 s, 0 intents)
    ```
 
    Read two things off it:
@@ -672,8 +673,8 @@ because a dry run moves nothing and this takes torque off an arm:
 
 ```
 ✗ error: arm-bare (lerobot:real) has no rest pose recorded, so at the end of a run, a dry one
-included, there is nothing to fold it to, and it would be left holding itself up wherever it
-stopped
+         included, there is nothing to fold it to, and it would be left holding itself up wherever
+         it stopped
   roboglot robot rest-pose arm-bare
 ```
 

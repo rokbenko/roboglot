@@ -182,9 +182,10 @@ load at whatever revision the Hub has that day:
 
 ```
 ✗ error: lerobot/smolvla_base@d9f33c94a60fb382c90dea2164c96845bd955e28 names
-HuggingFaceTB/SmolVLM2-500M-Video-Instruct as its vlm_model_name, which would load at whatever
-revision the Hub has that day: pass --pin HuggingFaceTB/SmolVLM2-500M-Video-Instruct@REVISION, a
-commit or a tag you have read, and the server fetches it at that revision and at no other
+         HuggingFaceTB/SmolVLM2-500M-Video-Instruct as its vlm_model_name, which would load at
+         whatever revision the Hub has that day: pass --pin
+         HuggingFaceTB/SmolVLM2-500M-Video-Instruct@REVISION, a commit or a tag you have read, and
+         the server fetches it at that revision and at no other
 ```
 
 **The rate,** which no LeRobot checkpoint carries. It asks for that next, given `--pin
@@ -192,8 +193,8 @@ HuggingFaceTB/SmolVLM2-500M-Video-Instruct@7b375e1b73b11138ff12fe22c8f2822d8fe03
 
 ```
 ✗ error: lerobot/smolvla_base@d9f33c94a60fb382c90dea2164c96845bd955e28 has no train_config.json to
-say what data it learned from, and no checkpoint carries a rate: give --fps, the fps of the dataset
-it learned from
+         say what data it learned from, and no checkpoint carries a rate: give --fps, the fps of
+         the dataset it learned from
 ```
 
 A checkpoint you fine-tuned with LeRobot's own training has a `train_config.json` naming the
@@ -241,7 +242,7 @@ once:
 
 ```
 ✗ error: nothing is listening at http://127.0.0.1:9875: start roboglot policy serve, or point
---policy-url at the port it printed
+         --policy-url at the port it printed
   roboglot policy check --policy-url http://127.0.0.1:9875 asks it what it serves
 ```
 
@@ -250,7 +251,7 @@ waits for one. So there the same missing server reads as one that did not answer
 
 ```
 ✗ error: http://127.0.0.1:9875 did not take a connection within 2 s: is roboglot policy serve running
-there, and the tunnel up?
+         there, and the tunnel up?
   roboglot policy check --policy-url http://127.0.0.1:9875 asks it what it serves
 ```
 
@@ -504,8 +505,8 @@ Against the stand-ins:
 
 ```
 ✗ error: hf:arm-smolvla is not serving (HTTP 503 from Hugging Face, not from Roboglot's server): it
-is starting, paused or scaled to zero. roboglot policy endpoint up arm-smolvla wakes it and waits
-until it answers
+         is starting, paused or scaled to zero. roboglot policy endpoint up arm-smolvla wakes it
+         and waits until it answers
 ```
 
 * **If you forget.** An endpoint that has no request for `--idle-minutes`, 15 unless told and
@@ -654,9 +655,10 @@ with its 2,120-byte `config.json` the one file fetched:
 
 ```
 ✗ error: kominetti/pi0fast-so101-pickup-place-v2@2d74f0b0cb9cc7b2cc96330293c4b6c4daa7d349 is a
-'pi0_fast' policy, which turns its answer into actions with the FAST tokenizer's own Python code
-from the Hub, loaded with trust_remote_code=True inside the policy, and Roboglot runs no code a
-repository brings with it: serve a pi0 or pi05 instead (upstream_api.PI0_FAST_REMOTE_CODE)
+         'pi0_fast' policy, which turns its answer into actions with the FAST tokenizer's own
+         Python code from the Hub, loaded with trust_remote_code=True inside the policy, and
+         Roboglot runs no code a repository brings with it: serve a pi0 or pi05 instead
+         (upstream_api.PI0_FAST_REMOTE_CODE)
 ```
 
 What would change that is LeRobot loading the FAST tokenizer without its repository's code,
@@ -710,8 +712,8 @@ fetched its `config.json` and its two processor files and none of its 3.52 GB of
 
 ```
 ✗ error: lerobot/xvla-base@cdb7964e4fe842935d671bfab5a5ebe00a96648c is an X-VLA whose action_mode
-is 'ee6d', which is not this arm's joints, and Roboglot serves an X-VLA in 'auto' mode
-(upstream_api.XVLA_ACTION_MODES)
+         is 'ee6d', which is not this arm's joints, and Roboglot serves an X-VLA in 'auto' mode
+         (upstream_api.XVLA_ACTION_MODES)
 ```
 
 ### GR00T N1.7
@@ -788,18 +790,18 @@ its `config.json` and its two processor files, 7,212 bytes, and nothing else:
 
 ```
 ✗ error: nvidia/gr00t17-lerobot-libero_10-640@5ee08ab09fac5c5ef2388a14c882ea825ac861db decodes its
-gripper with LIBERO's transform, to -1 or 1, and an SO-101's gripper takes 0..100: serve a GR00T
-fine-tuned on this arm's own data (upstream_api.GROOT_DECODE)
+         gripper with LIBERO's transform, to -1 or 1, and an SO-101's gripper takes 0..100: serve a
+         GR00T fine-tuned on this arm's own data (upstream_api.GROOT_DECODE)
 ```
 
 An N1.5 fine-tune is refused on its pre-processor's pack step, with 3,333 bytes fetched:
 
 ```
 ✗ error: step 2 of
-zhoumiaosen/groot-n1p5-lora-libero10-gray@5c3bb1d8d272cbb5ba5429ebeb75ff3e24da813c's
-policy_preprocessor.json is 'groot_pack_inputs_v3', which only GR00T N1.5's processors name, and
-LeRobot 0.7.0 serves GR00T N1.7 alone: serve a GR00T fine-tuned on N1.7
-(upstream_api.GROOT_N1_5_REMOVED)
+         zhoumiaosen/groot-n1p5-lora-libero10-gray@5c3bb1d8d272cbb5ba5429ebeb75ff3e24da813c's
+         policy_preprocessor.json is 'groot_pack_inputs_v3', which only GR00T N1.5's processors
+         name, and LeRobot 0.7.0 serves GR00T N1.7 alone: serve a GR00T fine-tuned on N1.7
+         (upstream_api.GROOT_N1_5_REMOVED)
 ```
 
 ### MolmoAct2
