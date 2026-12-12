@@ -293,7 +293,7 @@ one of them through another's. The others could not.
 | Route | When | Who does it | What it costs |
 |---|---|---|---|
 | **Import the SDK** | upstream ships an installable package with a client | `lerobot:real`, `rosbridge:ws`, and `rosarm:ws` through rosbridge's builder | an optional extra, a lazy import inside `connect()`, a lock around a synchronous SDK |
-| **Speak its wire** | upstream ships a host process but is not installable, or installing it would drag in torch and a Python floor | `xlerobot:zmq`, `alohamini:zmq` | reading the wire from source rather than the docs, and owning the framing yourself |
+| **Speak its wire** | upstream ships a host process but publishes no package to an index, or installing it would drag in torch and a Python floor | `xlerobot:zmq`, `alohamini:zmq` | reading the wire from source rather than the docs, and owning the framing yourself |
 | **Ship the robot side** | upstream has no network API of any kind | `open_duck:bridge`, `toddlerbot:bridge` | a daemon in `bridge/`, a protocol you define at both ends, and everything below |
 
 Two backends take two routes at once:

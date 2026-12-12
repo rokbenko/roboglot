@@ -135,6 +135,20 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   cite read as in 1.13.1, which is still the one Roboglot installs. The module names both, and a
   test holds the second to `uv.lock`. All of it was read and none of it was run, and nothing
   Roboglot sends to a robot or to Hugging Face changes.
+- **XLeRobot and MOSS are read again at their newest commits, the ones `roboglot doctor` names.**
+  XLeRobot's pin moves from `3d14695` to `7af6d56` (2026-12-08). There each base is a LeRobot
+  plugin installed from a clone, a failed motor read is tried twice more, and a step cap set in
+  the host's config works, where before a cap made the host write nothing of an action that had
+  an arm goal, not even its wheels. A host as upstream ships it sets no cap, so nothing Roboglot
+  sends changes. On
+  one that sets a cap, `move_joints` and `gripper` send their goal once, so a joint further from
+  it than the cap ends the verb short and goes on with later commands: the XLeRobot's page and
+  checklist say so, and advise leaving the cap unset. MOSS's pin moves from `e6c46cf` to `36477d0`
+  (2026-12-05), where no file Roboglot cites changed but the maker's status line. MOSS's datasheet
+  said neither autonomous picking nor a field test had been demonstrated. It says now, as its
+  maker does, that the rover drives outdoors by gamepad and collects litter by VR teleoperation,
+  and that no autonomous collection outdoors is demonstrated yet. Its terrain is still rated a
+  flat indoor floor. All of it was read and none of it was run.
 - **`uv.lock` moves 37 packages inside the ranges Roboglot already asks for, and the `dev` group
   brings `pytest-cov` and `pytest-timeout`.** A refresh of the lock changes no requirement a user
   installs against, so what it moves is a checkout and CI: `openai` 3.46.0 to 3.51.0, `laya` 0.4.26
@@ -2607,6 +2621,10 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   be. Its Try it yourself section is the lines that ran, with their paths from a checkout, because
   they needed no arm. A trace too long for one README page is shown by its first and last 200
   lines, with links to the files that hold the whole of it.
+- **The safety page says what an XLeRobot's and an AlohaMini's stop do to the arms.** Its table of
+  stops said an XLeRobot's stop leaves every arm goal where it was, and said nothing of an
+  AlohaMini's arms. Each holds the arm joints sent a goal, grippers aside, where a reading taken
+  after the stop began puts them, and the table says so now.
 
 ## [0.34.0] — 2026-11-10
 

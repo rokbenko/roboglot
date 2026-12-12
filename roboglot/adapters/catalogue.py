@@ -402,8 +402,8 @@ OFFICIAL: tuple[AdapterInfo, ...] = (
         family=("biped",),
         route=("bridge",),
     ),
-    # XLeRobot is not an installable package, so Roboglot speaks its ZeroMQ host protocol rather
-    # than importing it: the extra is pyzmq and nothing else (ADR-0026).
+    # XLeRobot publishes no package to an index, so Roboglot speaks its ZeroMQ host protocol
+    # rather than importing it: the extra is pyzmq and nothing else (ADR-0026).
     AdapterInfo(
         name="xlerobot",
         backends=("mock", "zmq"),
@@ -421,8 +421,8 @@ OFFICIAL: tuple[AdapterInfo, ...] = (
         family=("wheeled", "arm"),
         route=("wire",),
     ),
-    # Also not an installable package: a fork of LeRobot that calls itself lerobot and is not
-    # on PyPI, so Roboglot speaks its ZeroMQ host protocol too (ADR-0027).
+    # Nor does the AlohaMini: its driver is a fork of LeRobot that calls itself lerobot and is
+    # not on PyPI, so Roboglot speaks its ZeroMQ host protocol too (ADR-0027).
     AdapterInfo(
         name="alohamini",
         backends=("mock", "zmq"),
