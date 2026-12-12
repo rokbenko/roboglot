@@ -511,8 +511,10 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   pytest before it runs a test, 0.23.4 refuses pytest 8, and 0.23.5 fails every test that uses an
   async fixture before it starts. The group also needs hatchling 1.27 or later, where it said
   1.25, the floor the build already declares: an older hatchling cannot read `license-files` as a
-  list, so the test that builds the package from its sdist failed. Installing each floor, as CI's
-  new `lowest` job does, found all four.
+  list, so the test that builds the package from its sdist failed. And it needs pytest 8.2.1 or
+  later, where it said 8.2: 8.2.0 cannot collect a test file kept outside the checkout under a
+  folder that holds another it may not read, as a CI runner's `/tmp` does, and one test runs a
+  pytest session on such a file. Installing each floor, as CI's new `lowest` job does, found all five.
 
 ### Removed
 
