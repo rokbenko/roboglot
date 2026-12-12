@@ -60,6 +60,7 @@ from tests.jetson_fixtures import (
     TEGRASTATS_LINE,
     ZRAM_SWAPS,
 )
+from tests.support import HANG_S
 
 HOSTD_VERSION = "0.1.0"
 PROTOCOL = "roboglot-jetson-hostd"
@@ -233,6 +234,8 @@ class FakeHostd:
       and answers 401 without it. A token in the query string is never read.
     - `replies`: path to a `CannedReply`, served verbatim after the token check.
     - `delays`: path to seconds to sit on a request before answering it.
+    - `gates`: path to an event a request waits for before it is answered, so a test says when
+      a slow board answers instead of how slow the machine may be. Set it before the test ends.
 
     `requests` records every request received, including refused ones, in order."""
 
@@ -248,6 +251,7 @@ class FakeHostd:
         self.token = token
         self.replies: dict[str, CannedReply] = {}
         self.delays: dict[str, float] = {}
+        self.gates: dict[str, threading.Event] = {}
         self.requests: list[SeenRequest] = []
         self._lock = threading.Lock()
         self._server: ThreadingHTTPServer | None = None
@@ -422,6 +426,8 @@ def _handler_for(fake: FakeHostd) -> type[BaseHTTPRequestHandler]:
             delay = fake.delays.get(path, 0.0)
             if delay:
                 time.sleep(delay)
+            if (gate := fake.gates.get(path)) is not None:
+                gate.wait(HANG_S)
             canned = fake.replies.get(path)
             if canned is not None:
                 self._send(canned.status, canned.content_type, canned.body, canned.headers)

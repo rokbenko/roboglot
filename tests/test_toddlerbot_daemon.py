@@ -16,17 +16,15 @@ import asyncio
 import base64
 import contextlib
 import faulthandler
-import importlib.util
 import io
 import json
 import math
-import socket
 import sys
 import threading
 import time
 import tomllib
 from collections.abc import Iterator
-from types import ModuleType
+from functools import partial
 from typing import Any
 
 import numpy as np
@@ -43,6 +41,7 @@ from roboglot_toddlerbot.bridge import (
     ToddlerBotBridge,
 )
 from tests.conftest import REPO
+from tests.support import HANG_S, load_script, until_async, unused_port
 
 DAEMON = REPO / "bridge" / "toddlerbot" / "roboglot_toddlerbot_bridge.py"
 SUITE_WATCHDOG_S = float(
@@ -68,23 +67,8 @@ def _suite_watchdog_back() -> Iterator[None]:
             faulthandler.dump_traceback_later(SUITE_WATCHDOG_S, file=sys.__stderr__ or sys.stderr)
 
 
-def load_daemon() -> ModuleType:
-    """It lives outside the package on purpose: Roboglot's core must never import it."""
-    spec = importlib.util.spec_from_file_location("roboglot_toddlerbot_bridge", DAEMON)
-    assert spec and spec.loader
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module
-    spec.loader.exec_module(module)
-    return module
-
-
-D = load_daemon()
-
-
-def _free_port() -> int:
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return int(s.getsockname()[1])
+# it lives outside the package on purpose: Roboglot's core must never import it
+D = load_script(DAEMON, "roboglot_toddlerbot_bridge")
 
 
 def _daemon(**kwargs: object) -> object:
@@ -105,15 +89,8 @@ def _ticks(d: object, n: int) -> None:
         d.tick()  # type: ignore[attr-defined]
 
 
-async def _until(predicate: object, limit_s: float = 5.0) -> None:
-    """The daemon's loop is a real thread on a real clock, so these waits are real waits."""
-    loop = asyncio.get_running_loop()
-    deadline = loop.time() + limit_s
-    while loop.time() < deadline:
-        if predicate():  # type: ignore[operator]
-            return
-        await asyncio.sleep(0.01)
-    raise AssertionError("the daemon never reached the expected state")
+_until = partial(until_async, within_s=HANG_S, what="the daemon never reached the expected state")
+"""The daemon's loop is a real thread on a real clock, so these waits are real waits."""
 
 
 def _handler(d: Any, **caps: Any) -> Any:
@@ -662,7 +639,7 @@ async def test_a_version_mismatch_is_refused_rather_than_guessed() -> None:
 
 
 async def test_no_daemon_says_what_to_start() -> None:
-    link = ToddlerBotBridge(address=f"tcp://127.0.0.1:{_free_port()}")
+    link = ToddlerBotBridge(address=f"tcp://127.0.0.1:{unused_port()}")
     with pytest.raises(TransportError, match="roboglot-toddlerbot-bridge"):
         await link.connect()
     await link.close()
@@ -1160,7 +1137,7 @@ async def test_after_a_stop_that_did_not_land_the_client_stops_keeping_the_robot
             await link.stop()
             assert link.stop_error, "the stop is known not to have landed"
             stopped = time.monotonic()
-            await _until(lambda: d.deadman_tripped, limit_s=4 * D.DEADMAN_S)
+            await _until(lambda: d.deadman_tripped, within_s=4 * D.DEADMAN_S)
             assert d.command.mode == D.Command.DEADMAN, "the walk is over"
             late = [t for t in heard if t > stopped + KEEPALIVE_S]
             assert not late, f"{len(late)} keepalives followed the stop that did not land"
@@ -1856,15 +1833,16 @@ async def test_a_send_buffer_that_never_drains_does_not_outlast_the_request_time
 async def test_closing_the_link_does_not_sit_out_the_request_timeout() -> None:
     """`close()` sends a final stop, and `request()` waits on a future that only the read loop
     can resolve. Cancelling the pump first meant every close waited the whole request timeout
-    and never saw the answer, which is three seconds of nothing on every disconnect."""
+    and never saw the answer, which is three seconds of nothing on every disconnect. The
+    request's timeout here is far past the test's own, so a close that sat it out does not come
+    back in time."""
     with _Serving() as s:
-        link = ToddlerBotBridge(address=s.address, request_timeout_s=3.0)
+        link = ToddlerBotBridge(address=s.address, request_timeout_s=10 * HANG_S)
         await link.connect()
-        loop = asyncio.get_running_loop()
-        started = loop.time()
-        await link.close()
-        elapsed = loop.time() - started
-        assert elapsed < 1.0, f"close() took {elapsed:.1f}s waiting for an answer nobody could give"
+        closing = asyncio.ensure_future(link.close())
+        await asyncio.wait({closing}, timeout=HANG_S)
+        assert closing.done(), "close() is waiting for an answer nobody could give"
+        await closing
         assert s.daemon.command.mode == D.Command.HOLD, "and the daemon really got the stop"
 
 
@@ -2168,7 +2146,7 @@ async def test_a_second_clients_look_or_grip_does_not_take_over_a_walk(second: s
             assert walker._alive is not None and walker._writer is not None
             walker._alive.cancel()
             walker._writer.close()  # the walking client dies, with no stop
-            await _until(lambda: d.command.mode != D.Command.WALK, limit_s=4 * D.DEADMAN_S)
+            await _until(lambda: d.command.mode != D.Command.WALK, within_s=4 * D.DEADMAN_S)
             assert d.command.mode == D.Command.DEADMAN, "the walk was brought to rest"
             kept = d.neck_goal is not None if second == "look" else bool(d.grip_goal)
             assert kept, f"and the second client's {second} was left as it told it"
@@ -2339,7 +2317,7 @@ async def test_a_stop_answered_late_is_recorded_as_landed_once_it_is() -> None:
         try:
             await link.stop()
             assert link.stop_error and link.keepalive_withheld, "not answered in time"
-            await _until(lambda: link.keepalive_withheld is None, limit_s=8 * KEEPALIVE_S)
+            await _until(lambda: link.keepalive_withheld is None, within_s=8 * KEEPALIVE_S)
             assert link.stop_error is None
             await link.heartbeat()
         finally:

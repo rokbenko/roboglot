@@ -26,6 +26,7 @@ from roboglot.adapters.base import LEROBOT_PYTHONS, no_lerobot_here
 from roboglot.adapters.catalogue import ADAPTERS, BY_NAME, ENTRY_POINT_GROUP
 from roboglot.adapters.factory import adapter_names, info, is_installed
 from roboglot_lerobot import upstream_api
+from tests.support import load_script
 
 REPO = Path(__file__).resolve().parents[1]
 MEMBERS = sorted(p for p in (REPO / "adapters").glob("*/pyproject.toml"))
@@ -275,12 +276,7 @@ def test_set_version_starts_every_window_at_the_release_for_a_patch_and_for_a_mi
     floor to itself, `>=X.Y.Z,<X.Y+1`, and a minor moves the whole window, `>=X.Y.0,<X.Y+1`. It
     has to read the windows written before 0.16.1, from the minor alone, as well as the ones it
     writes, or the release after would leave every window where it was."""
-    spec = importlib.util.spec_from_file_location(
-        "set_version", REPO / "scripts" / "set_version.py"
-    )
-    assert spec and spec.loader
-    script = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(script)
+    script = load_script(REPO / "scripts" / "set_version.py", "set_version")
     kept = [REPO / "pyproject.toml", *MEMBERS, *script.version_files()]
     for path in kept:
         copy = tmp_path / path.relative_to(REPO)

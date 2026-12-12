@@ -1054,14 +1054,19 @@ def test_saying_off_on_the_line_is_not_a_run_with_nothing_named(
 
 
 def test_a_plugin_that_cannot_be_imported_does_not_take_doctor_with_it(
-    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """`find_spec("pkg.mod")` imports `pkg` to ask it, and a stranger's package may raise
-    anything at all. This runs on the path of `roboglot doctor` and of every press of TAB."""
+    anything at all. This runs on the path of `roboglot doctor` and of every press of TAB. The
+    test once named a module that is not there, which raises nothing and is the other test's."""
+    package = tmp_path / "a_strangers_broken_package"
+    package.mkdir()
+    (package / "__init__.py").write_text("raise RuntimeError('no GPU here')\n", encoding="utf-8")
+    monkeypatch.syspath_prepend(tmp_path)
+    with pytest.raises(RuntimeError, match="no GPU here"):
+        importlib.import_module(package.name)
     monkeypatch.setattr(
-        importlib.metadata,
-        "entry_points",
-        lambda **kw: [_Entry("ghost", "tests.no_such_module_at_all")],
+        importlib.metadata, "entry_points", lambda **kw: [_Entry("ghost", f"{package.name}.llm")]
     )
     factory._plugins.cache_clear()
     try:

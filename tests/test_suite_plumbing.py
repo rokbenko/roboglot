@@ -4,6 +4,7 @@ what keeps a run of Roboglot's tests finishing, and finishing in the time it say
 from __future__ import annotations
 
 import ast
+import os
 import socket
 from pathlib import Path
 from typing import Any
@@ -58,6 +59,25 @@ def test_no_fixture_here_lists_the_base_directory_for_every_test() -> None:
         and node.func.attr == "mktemp"
     ]
     assert not calls, f"tests/conftest.py calls mktemp on lines {calls}: use _scratch_dir"
+
+
+def test_a_run_left_in_a_folder_is_seen_though_the_folder_is_listed_only_when_it_changed(
+    tmp_path: Path,
+) -> None:
+    """The check that no test leaves a run in the checkout goes by the folder's own time, so that
+    time has to move when a run comes or goes, on every system the suite runs on. The folder is
+    given an old time first, since one changed twice within a tick of its clock has one time."""
+    runs = tmp_path / "runs"
+    assert conftest._runs_in(runs) == frozenset(), "no folder is a folder with nothing in it"
+    (runs / "mine").mkdir(parents=True)
+    os.utime(runs, ns=(1, 1))
+    assert conftest._runs_in(runs) == {"mine"}
+    (runs / "leaked").mkdir()
+    assert conftest._runs_in(runs) == {"mine", "leaked"}
+    os.utime(runs, ns=(1, 1))
+    assert conftest._runs_in(runs) == {"mine", "leaked"}
+    (runs / "leaked").rmdir()
+    assert conftest._runs_in(runs) == {"mine"}
 
 
 def test_each_scratch_directory_is_new_and_private(

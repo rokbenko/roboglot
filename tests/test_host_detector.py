@@ -13,7 +13,6 @@ import io
 import logging
 import sys
 import threading
-from collections.abc import Iterator
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
 from typing import Any
@@ -38,6 +37,7 @@ from roboglot.transport.base import Ack, Intent
 from roboglot.transport.mock import MockTransport
 from roboglot.verbs.core import (
     HOLD_TTL_S,
+    MOVE_RESEND_S,
     GoToParams,
     SearchScanParams,
     _see,
@@ -56,15 +56,9 @@ from tests.fake_jetson_hostd import (
     default_detections,
     jpeg_bytes,
 )
-from tests.support import UNTIL_WITHIN_S, until_async
+from tests.support import HANG_S, UNTIL_WITHIN_S, until_async
 
 Box = tuple[str, float, float, float, float, float]
-
-
-@pytest.fixture
-def hostd() -> Iterator[FakeHostd]:
-    with FakeHostd() as fake:
-        yield fake
 
 
 def _frame() -> Image.Image:
@@ -364,11 +358,14 @@ async def test_the_loop_and_observe_run_a_blocking_detector_off_the_event_loop(
 
 
 class _Walking:
-    """A body that is walking: one frame to look at, and every twist sent to it timed on the
-    event loop's clock, which is the clock `_see_holding` holds its twist by."""
+    """A body that is walking: one frame to look at, and a clock, which `_see_holding` holds its
+    twist by, that one resend's period passes on with each twist sent, however long the machine
+    takes over it. `answer` is set a few periods of the loop's after the twist was zeroed."""
 
     def __init__(self) -> None:
+        self.t = 0.0
         self.moves: list[tuple[float, tuple[float, float, float]]] = []
+        self.answer = threading.Event()
 
     async def get_frame(self) -> Image.Image:
         return _frame()
@@ -376,15 +373,18 @@ class _Walking:
     async def send_intent(self, intent: Intent) -> Ack:
         if intent.kind == "move":
             twist = (intent.params["vx"], intent.params["vy"], intent.params["wz"])
-            self.moves.append((self.now(), twist))
+            self.moves.append((self.t, twist))
+            self.t += MOVE_RESEND_S
+            if twist == (0.0, 0.0, 0.0):
+                asyncio.get_running_loop().call_later(3 * MOVE_RESEND_S, self.answer.set)
         return Ack()
 
     def now(self) -> float:
-        return asyncio.get_running_loop().time()
+        return self.t
 
 
 async def test_a_slow_board_does_not_starve_the_twist_go_to_holds_while_it_looks(
-    hostd: FakeHostd,
+    hostd: FakeHostd, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """`go_to` looks while it walks, and `_see_holding` re-sends the last twist every
     `MOVE_RESEND_S` for one deadman window while the frame is looked at, so a slow frame does
@@ -395,23 +395,25 @@ async def test_a_slow_board_does_not_starve_the_twist_go_to_holds_while_it_looks
 
     Past the window the twist is zeroed here, once, rather than left to the body's deadman. A
     rosbridge base has no deadman, and a ToddlerBot's is fed by the adapter's own keepalive,
-    so both used to drive on the last twist until the frame came back, 0.6 s here and up to
-    three seconds through a board, on a decision made from a frame that old."""
-    hostd.delays["/detect"] = 0.6
+    so both used to drive on the last twist until the frame came back, up to three seconds
+    through a board, on a decision made from a frame that old.
+
+    The board answers here once the twist has been zeroed and not before, so a detector that
+    holds the loop is one that never gets its answer."""
+    monkeypatch.setattr(host_module, "DETECT_TIMEOUT_S", HANG_S)
     body = _Walking()
+    hostd.gates["/detect"] = body.answer
     ctx = VerbContext(
         transport=body, detector=HostDetector(HostClient(hostd.address), fov_deg=62.2)
     )
-    started = asyncio.get_running_loop().time()
     _img, hits = await _see_holding(ctx, "ball", "go_to", (0.1, 0.0, 0.0))
-    assert asyncio.get_running_loop().time() - started >= 0.5, "the board really was slow"
     assert [hit.label for hit in hits] == ["ball"]
     held = [t for t, twist in body.moves if twist == (0.1, 0.0, 0.0)]
     assert len(held) >= 2, body.moves
     assert held[-1] - held[0] < HOLD_TTL_S, "held for one deadman window, no more"
     last_at, last = body.moves[-1]
     assert last == (0.0, 0.0, 0.0), f"the window closed and nothing zeroed the twist: {body.moves}"
-    assert last_at - started >= HOLD_TTL_S, "zeroed once the window closed, not before"
+    assert last_at >= HOLD_TTL_S, "zeroed once the window closed, not before"
     assert len(body.moves) == len(held) + 1, "one zero, and then silence until the frame"
 
 

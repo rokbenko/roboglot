@@ -12,7 +12,6 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import math
-import socket
 import time
 from collections.abc import Iterator
 from typing import Any
@@ -34,12 +33,7 @@ from roboglot_moss.cockpit import (
 )
 from roboglot_moss.verbs import DriveToParams, MinutesParams, drive_to, explore
 from tests.fake_moss_cockpit import FakeCockpit
-
-
-def _closed_port() -> int:
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return int(s.getsockname()[1])
+from tests.support import HANG_S, until, until_async, unused_port
 
 
 @pytest.fixture
@@ -49,7 +43,7 @@ def cockpit() -> Iterator[FakeCockpit]:
 
 
 def _transport(fake: FakeCockpit) -> MossCockpit:
-    return MossCockpit(host="127.0.0.1", cockpit_port=fake.port, bridge_port=_closed_port())
+    return MossCockpit(host="127.0.0.1", cockpit_port=fake.port, bridge_port=unused_port())
 
 
 # ── the client ──────────────────────────────────────────────────────────────────────────
@@ -91,7 +85,7 @@ def test_a_refused_command_is_data_and_only_a_silent_cockpit_raises(cockpit: Fak
     ok, doc = client.explore("start")
     assert not ok and "cannot publish" in doc["error"]
     with pytest.raises(LinkDown):
-        CockpitClient("127.0.0.1", _closed_port()).state()
+        CockpitClient("127.0.0.1", unused_port()).state()
 
 
 def test_the_client_cannot_post_the_stack_command(cockpit: FakeCockpit) -> None:
@@ -109,11 +103,14 @@ def test_the_mjpeg_reader_keeps_the_newest_nose_frame(cockpit: FakeCockpit) -> N
     reader.start()
     try:
         assert reader.first.wait(5.0)
-        jpeg, first = reader.latest() or (b"", 0.0)
+        jpeg, _at = reader.latest() or (b"", 0.0)
         assert jpeg[:2] == b"\xff\xd8"
-        time.sleep(0.3)
-        later = reader.latest()
-        assert later is not None and later[1] > first, "it keeps reading, the newest wins"
+        cockpit.frame = newer = cockpit.frame + b"\x00"  # past the JPEG's own end
+        until(
+            lambda: (reader.latest() or (b"", 0.0))[0] == newer,
+            HANG_S,
+            what="the reader kept an older frame than the newest",
+        )
         assert cockpit.requests[-1].query == "cam=nose"
     finally:
         reader.stop()
@@ -128,9 +125,7 @@ def test_a_fifth_viewer_is_refused_and_the_reader_says_why(cockpit: FakeCockpit)
         second = MjpegReader("127.0.0.1", cockpit.port)
         second.start()
         try:
-            deadline = time.monotonic() + 5
-            while second.error is None and time.monotonic() < deadline:
-                time.sleep(0.05)
+            until(lambda: second.error is not None, HANG_S, what="the second viewer said nothing")
             assert second.error and "503" in second.error and "viewers" in second.error
             assert second.latest() is None
         finally:
@@ -156,14 +151,18 @@ async def test_a_failed_fetch_never_says_how_long_a_frame_takes() -> None:
     t = MossCockpit(host="127.0.0.1")
     t.bridge_up = True
 
+    asked: list[str] = []
+
     def waited_and_failed(cam: str) -> Any:
-        _block_the_loop(0.3)
+        asked.append(cam)
+        _block_the_loop(0.05)
         raise LinkDown("the bridge waited out a camera that stopped")
 
     t.bridge.frame = waited_and_failed  # type: ignore[method-assign]
     t._frames_on = True  # as connect starts the loop
     task = asyncio.create_task(t._frame_loop())
-    await asyncio.sleep(0.8)
+    # the second is asked for once the first has been dealt with
+    await until_async(lambda: len(asked) >= 2, HANG_S, what="no second frame was asked for")
     task.cancel()
     with contextlib.suppress(asyncio.CancelledError):
         await task
@@ -222,7 +221,7 @@ async def test_a_rover_roboglot_cannot_drive_is_refused_at_connect(
 
 
 async def test_nothing_answering_names_the_cockpit_and_the_tunnel() -> None:
-    transport = MossCockpit(host="127.0.0.1", cockpit_port=_closed_port())
+    transport = MossCockpit(host="127.0.0.1", cockpit_port=unused_port())
     with pytest.raises(TransportError, match=r"tools/moss-fly\.sh cockpit") as e:
         await transport.connect()
     assert "ssh -L 8904:127.0.0.1:8904 -L 9876:127.0.0.1:9876" in str(e.value)
@@ -267,24 +266,41 @@ async def test_a_cockpit_that_stops_answering_is_a_state_that_says_so(cockpit: F
 # ── goals, the explorer and the soft stop ───────────────────────────────────────────────
 
 
+async def _read_by(cockpit: FakeCockpit, verb: asyncio.Future[Any]) -> None:
+    """Wait until `verb` has read the cockpit's state as it is now and acted on it. The verb is
+    the only reader, one state after another, so it has acted on the first it asks for from here
+    on by the time it asks for a second."""
+
+    def asked() -> int:
+        return sum(1 for r in cockpit.requests if r.path == "/state.json")
+
+    before = asked()
+    await until_async(
+        lambda: verb.done() or asked() >= before + 2, HANG_S, what="the verb stopped reading"
+    )
+
+
 async def test_drive_to_waits_for_its_own_goal_and_ignores_someone_elses_arrival(
     cockpit: FakeCockpit,
 ) -> None:
     """While exploring, the cockpit stops the explorer and holds the goal back. Meanwhile the
-    explorer's own stay here goal shows, reached. That arrival is not drive_to's."""
-    cockpit.exploring, cockpit.goal_defer_s = True, 0.8
+    explorer's own stay here goal shows, reached. That arrival is not drive_to's. The goal is held
+    back until the test lets it out, so drive_to has read the explorer's arrival by then however
+    slow the machine is."""
+    cockpit.exploring, cockpit.goal_defer_s = True, 3600.0
     adapter = MossAdapter(_transport(cockpit))
     await adapter.connect()
     ctx = VerbContext(transport=adapter)
     task = asyncio.ensure_future(drive_to(ctx, DriveToParams(x_m=0.5, y_m=0.0)))
-    await asyncio.sleep(0.3)
+    await until_async(lambda: cockpit.posted("goal"), HANG_S, what="drive_to sent no goal")
     cockpit.goal, cockpit.goal_reached = {"x": 9.0, "y": 9.0}, True  # the explorer's, reached
-    await asyncio.sleep(0.4)
+    await _read_by(cockpit, task)
     assert not task.done(), "a goal_reached for somebody else's goal is not believed"
-    await asyncio.sleep(1.2)
+    cockpit.let_the_goal_out()
+    await _read_by(cockpit, task)
     assert cockpit.goal == {"x": 0.5, "y": 0.0} and cockpit.goal_reached is None
     cockpit.reach_goal(True)
-    result = await asyncio.wait_for(task, 5.0)
+    result = await asyncio.wait_for(task, HANG_S)
     assert result.ok, result.summary
     assert cockpit.posted("stop"), "it ends with a stop"
     await adapter.close()
@@ -296,10 +312,12 @@ async def test_drive_to_fails_when_its_goal_is_replaced(cockpit: FakeCockpit) ->
     task = asyncio.ensure_future(
         drive_to(VerbContext(transport=adapter), DriveToParams(x_m=1.0, y_m=0.0))
     )
-    await asyncio.sleep(0.8)
+    await until_async(lambda: cockpit.goal is not None, HANG_S, what="the cockpit had no goal")
     assert cockpit.goal == {"x": 1.0, "y": 0.0}
+    # a goal is replaced only once drive_to has seen its own on the cockpit
+    await _read_by(cockpit, task)
     cockpit.goal = {"x": -3.0, "y": 2.0}
-    result = await asyncio.wait_for(task, 5.0)
+    result = await asyncio.wait_for(task, HANG_S)
     assert not result.ok and "replaced drive_to's" in result.summary
     await adapter.close()
 
@@ -312,9 +330,8 @@ async def test_explore_starts_the_explorer_and_always_ends_with_its_stop(
     task = asyncio.ensure_future(
         explore(VerbContext(transport=adapter), MinutesParams(minutes=0.05))
     )
-    await asyncio.sleep(1.5)
-    assert cockpit.exploring
-    result = await asyncio.wait_for(task, 10.0)
+    await until_async(lambda: cockpit.exploring, HANG_S, what="the explorer never started")
+    result = await asyncio.wait_for(task, HANG_S)
     assert result.ok and not cockpit.exploring
     actions = [r.body.get("action") for r in cockpit.posted("explore") if r.body]
     assert actions == ["start", "stop"] and cockpit.posted("stop")
@@ -428,13 +445,6 @@ async def test_with_no_bridge_a_twist_and_an_arm_cycle_are_refused_as_data(
 # ── the keepalives ──────────────────────────────────────────────────────────────────────
 
 
-def _wait(predicate: Any, limit_s: float = 5.0) -> None:
-    deadline = time.monotonic() + limit_s
-    while not predicate():
-        assert time.monotonic() < deadline, "timed out waiting"
-        time.sleep(0.02)
-
-
 def _block_the_loop(seconds: float) -> None:
     """What a prompt on the terminal does to the event loop: nothing on it runs meanwhile."""
     time.sleep(seconds)
@@ -463,11 +473,16 @@ async def test_the_idle_keepalive_follows_the_cockpits_own_limit(
 
 
 async def test_no_idle_keepalive_when_the_idle_stop_is_off(cockpit: FakeCockpit) -> None:
+    """On a heartbeat, which is where the keepalive goes from. The test once only waited, from
+    when a task of the transport's own sent them, and nothing it did could send one."""
     cockpit.idle_enabled = False
     transport = _transport(cockpit)
     await transport.connect()
-    await asyncio.sleep(1.2)
+    await transport.heartbeat()
     assert cockpit.posted("keepalive") == []
+    cockpit.idle_enabled = True
+    await transport.heartbeat()
+    assert len(cockpit.posted("keepalive")) == 1, "and one goes as soon as it is on"
     await transport.close()
 
 

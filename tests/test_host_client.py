@@ -59,19 +59,13 @@ from tests.fake_jetson_hostd import (
     dead_address,
     jpeg_bytes,
 )
-from tests.support import UNTIL_WITHIN_S, jpeg_claiming
+from tests.support import HANG_S, UNTIL_WITHIN_S, jpeg_claiming
 
 TOKEN = "63d92f8974c051832d52dd04c78f314b01ef7436cc00e4a3805b9711e5318421"
 """Shaped like `openssl rand -hex 32`, the token bridge/jetson/README.md tells people to make,
 and that long on purpose: a shorter one fits inside the 60 characters a field name is cut to,
 and would hide a scrub that runs after the cut. Distinctive enough that finding it anywhere it
 should not be is a real finding and not a coincidence of short strings."""
-
-
-@pytest.fixture
-def hostd() -> Iterator[FakeHostd]:
-    with FakeHostd() as fake:
-        yield fake
 
 
 def _raises(call: Callable[[], Any]) -> HostError:
@@ -1105,10 +1099,15 @@ def test_a_daemon_that_is_down_is_a_host_error_within_the_timeout() -> None:
 
 
 def test_a_daemon_that_hangs_costs_one_timeout_window(hostd: FakeHostd) -> None:
-    hostd.delays["/snapshot.jpg"] = SNAPSHOT_TIMEOUT_S + 1.5
+    """The daemon answers only once the client has given up, so a client that waited for the
+    answer would wait until the gate's own bound."""
+    given_up = hostd.gates["/snapshot.jpg"] = threading.Event()
     client = HostClient(hostd.address)
     started = time.monotonic()
-    error = _raises(client.snapshot)
-    assert time.monotonic() - started < SNAPSHOT_TIMEOUT_S + 1.0
+    try:
+        error = _raises(client.snapshot)
+    finally:
+        given_up.set()
+    assert time.monotonic() - started < HANG_S / 2, "the client waited for the daemon"
     assert f"did not answer /snapshot.jpg within {SNAPSHOT_TIMEOUT_S:g}s" in str(error)
     assert client.camera_error == str(error)

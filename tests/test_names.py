@@ -11,13 +11,14 @@ from __future__ import annotations
 
 import functools
 import json
+import os
 import re
-import shutil
 import subprocess
 from pathlib import Path
 
 import pytest
 
+from tests.support import git_ls_files
 from tests.test_docs import _living_docs
 
 REPO = Path(__file__).resolve().parents[1]
@@ -35,14 +36,17 @@ def _tracked_texts() -> tuple[tuple[str, str], ...]:
     """Every file git tracks here that reads as UTF-8, by its path from the root.
 
     Tracked rather than walked, so a virtual environment, a build and a cache are never read,
-    and an unpacked sdist, which is no checkout and holds no list of its own, skips."""
-    if shutil.which("git") is None:
-        pytest.skip("git is not installed, so nothing says which files are the project's")
-    listed = subprocess.run(["git", "ls-files", "-z"], cwd=REPO, capture_output=True)
-    if listed.returncode != 0:
-        pytest.skip("not a git checkout, so nothing says which files are the project's")
+    and an unpacked sdist, which is no checkout and holds no list of its own, skips. On GitHub
+    Actions there is always a checkout, so git failing there fails these tests: a skip would
+    switch every one of them off with nobody the wiser."""
+    try:
+        tracked = git_ls_files(REPO)
+    except (FileNotFoundError, subprocess.CalledProcessError) as e:
+        if os.environ.get("GITHUB_ACTIONS") == "true":
+            raise
+        pytest.skip(f"no git or no checkout, so nothing says which files are the project's: {e}")
     texts = []
-    for path in sorted(p for p in listed.stdout.decode("utf-8").split("\0") if p):
+    for path in tracked:
         try:
             texts.append((path, (REPO / path).read_bytes().decode("utf-8")))
         except (FileNotFoundError, UnicodeDecodeError):

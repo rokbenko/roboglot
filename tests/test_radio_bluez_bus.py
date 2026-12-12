@@ -17,7 +17,8 @@ import asyncio
 import importlib.util
 import os
 import time
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator
+from functools import partial
 from typing import Annotated, Any
 
 import pytest
@@ -78,6 +79,7 @@ from roboglot.radio.bluez.objects import (
 from roboglot.radio.bluez.peripheral import BlueZError, call
 from roboglot.radio.bluez.radio import BlueZRadio
 from roboglot.radio.links import Link, LinkTable
+from tests.support import HANG_S, until_async
 
 DBusStrings = Annotated[list[str], DBusSignature("as")]
 ADAPTER = "/org/bluez/hci0"
@@ -145,12 +147,7 @@ class FakeAdvertisingManager(ServiceInterface):
         self.registry.calls.append(("UnregisterAdvertisement", advertisement))
 
 
-async def until(condition: Callable[[], object], within_s: float = 5.0) -> None:
-    deadline = time.monotonic() + within_s
-    while not condition():
-        if time.monotonic() > deadline:
-            raise AssertionError("the condition never came true")
-        await asyncio.sleep(0.02)
+until = partial(until_async, within_s=HANG_S, every_s=0.02, what="the condition never came true")
 
 
 @pytest.fixture

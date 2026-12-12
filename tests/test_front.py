@@ -16,6 +16,7 @@ import sys
 import threading
 import time
 from collections.abc import Callable
+from functools import partial
 from types import SimpleNamespace
 from typing import Any
 
@@ -38,6 +39,7 @@ from roboglot.log import A_PERSON, A_PIPE, LogEvent, asked_on, who_answered
 from roboglot.safety import VerbNotAllowed
 from roboglot.transport.mock import MockTransport
 from roboglot.verbs.registry import VerbRegistry
+from tests.support import until
 from tests.test_executor import _dangerous, gates, logged
 
 
@@ -45,13 +47,7 @@ def _lines(out: io.StringIO) -> list[dict[str, Any]]:
     return [json.loads(line) for line in out.getvalue().splitlines() if line]
 
 
-def _until(done: Callable[[], bool], within_s: float = 10.0) -> None:
-    """Wait until `done()`: a bound on a wait, never a figure a test checks."""
-    deadline = time.monotonic() + within_s
-    while not done():
-        if time.monotonic() > deadline:
-            raise AssertionError("it never came")
-        time.sleep(0.005)
+_until = partial(until, every_s=0.005)
 
 
 def _asked(out: io.StringIO, n: int = 1) -> Callable[[], bool]:

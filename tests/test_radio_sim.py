@@ -10,6 +10,7 @@ import asyncio
 import json
 import random
 import time
+from dataclasses import replace
 from functools import partial
 from pathlib import Path as FilePath
 
@@ -43,7 +44,7 @@ from roboglot.radio.sim import (
     read_scene,
     write_scene,
 )
-from tests.support import until_async
+from tests.support import HANG_S, until_async
 
 
 def test_a_path_walks_in_straight_lines_and_stands_still_at_either_end() -> None:
@@ -120,7 +121,7 @@ def test_only_a_fresh_well_formed_passport_advert_is_read_off_the_air(tmp_path: 
     assert tiny is not None and tiny.mtu == 23
 
 
-until = partial(until_async, within_s=5.0, every_s=0.02, what="the condition never came true")
+until = partial(until_async, within_s=HANG_S, every_s=0.02, what="the condition never came true")
 
 
 class Robot:
@@ -278,8 +279,7 @@ async def test_a_link_drops_once_its_robots_stay_out_of_range(tmp_path: FilePath
     t0 = time.time()
     model = AirModel(supervision_s=0.4)
     a = Robot(tmp_path, "0,0@0", t0=t0, model=model)
-    # walks out of range a second into the scene, and never comes back
-    b = Robot(tmp_path, "1,0@0 1,0@1 5000,0@1.5", t0=t0, model=model)
+    b = Robot(tmp_path, "1,0@0", t0=t0, model=model)
     await a.start()
     await b.start()
     try:
@@ -287,7 +287,9 @@ async def test_a_link_drops_once_its_robots_stay_out_of_range(tmp_path: FilePath
         link = await a.table.dial(
             a.radio, a.heard[0].address, me=a.beacon, expect=b.beacon, inbox_for=a.inbox_for
         )
-        await until(lambda: link.closed is not None, within_s=10.0)
+        # out of range once the link is up, whenever that is, and it never comes back
+        b.radio.options = replace(b.radio.options, path=Path.parse("5000,0@0"))
+        await until(lambda: link.closed is not None)
         assert "out of range" in (link.closed or "") or "lost" in (link.closed or "")
         # and once it is out of range it cannot be dialled at all
         with pytest.raises(OSError, match="out of radio range"):

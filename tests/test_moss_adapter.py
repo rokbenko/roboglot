@@ -71,6 +71,7 @@ from roboglot_moss.verbs import (
     moss_verbs,
     stack_refusal,
 )
+from tests.support import executor_for
 
 REPO = Path(__file__).resolve().parents[1]
 PACKAGE = REPO / "adapters" / "moss" / "src" / "roboglot_moss"
@@ -100,13 +101,13 @@ def _contract(allow: str) -> Any:
 def _executor(
     adapter: MossAdapter, manifest: Any, confirm: Any = allow_all, allow: str | None = None
 ) -> Executor:
-    return Executor(
-        registry_from_manifest(manifest, adapter),
+    return executor_for(
         adapter,
+        manifest,
+        seeing=True,
+        with_manifest=True,
         contract=None if allow is None else _contract(allow),
-        detector=ColorBlobDetector(),
         confirm=confirm,
-        manifest=manifest,
     )
 
 
