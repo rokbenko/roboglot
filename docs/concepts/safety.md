@@ -1189,16 +1189,17 @@ standing.
 
 **A duck that drives itself walks on after a `stop`.** From `daemon-v0.19.0` robotd can have the
 duck follow a laser dot. From `daemon-v0.21.0` it can play soccer with it, or let it go about as
-it likes, its autonomous mode. `robot.stop` zeroes the twist robotd's clients share, and ends
-none of the three.
+it likes, its autonomous mode. From `daemon-v0.23.2` it can have the duck follow a duck or a
+person it sees. `robot.stop` zeroes the twist robotd's clients share, and ends none of the four.
 
 * **Roboglot refuses every verb that moves a duck in autonomous mode,** and ends a walk that mode
-  takes over. A dot or a ball gives way to a client's walk and walks no duck on its seat, so past
-  either a `move` goes through and `sit` halts the duck, and what looks first or goes by what it
-  saw is refused. A `stop` goes out all the same, and answers that the duck may still be driving
-  itself.
+  takes over. A dot, a ball or the follower gives way to a client's walk and walks no duck on its
+  seat, so past any of them a `move` goes through and `sit` halts the duck, and what looks first or
+  goes by what it saw is refused. A `stop` goes out all the same, and answers that the duck may
+  still be driving itself.
 * **What ends it** is in the refusal: `robotctl autonomous off`, `robotctl soccer off` or
-  `robotctl laser-track off`, run on the robot.
+  `robotctl laser-track off`, run on the robot, or for the follower, which has no command,
+  `[follow] enabled = false`, set on the robot with `sudo robotctl configure`.
 * **This was read in robotd's source,** and nobody has seen it on a duck.
 
 ### A LeRobot arm (an SO-101 class arm on a desk)

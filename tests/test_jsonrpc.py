@@ -222,13 +222,22 @@ def _follows_a_dot(fake: FakeRobotd) -> None:
     fake.laser = Chase(head=[0.0, 0.2, 0.3, 0.0], twist=[0.1, 0.0, 0.0])
 
 
+def _follows_a_duck(fake: FakeRobotd) -> None:
+    fake.follow = Chase(head=[0.0, 0.1, -0.3, 0.0], twist=[0.1, 0.0, -0.2])
+
+
 def _on_its_own_no_more(fake: FakeRobotd) -> None:
     """Every driver of the robot's own off again."""
-    fake.autonomous, fake.laser, fake.soccer = False, None, None
+    fake.autonomous, fake.laser, fake.soccer, fake.follow = False, None, None, None
 
 
 #: What puts each of the robot's own drivers on it, by the key its state frame says so under.
-DRIVERS = {"autonomous": _drives_itself, "soccer": _plays_by_itself, "laser": _follows_a_dot}
+DRIVERS = {
+    "autonomous": _drives_itself,
+    "soccer": _plays_by_itself,
+    "laser": _follows_a_dot,
+    "follow": _follows_a_duck,
+}
 
 #: What a refusal has to say while one has the robot, on each body: what has it, and what a person
 #: beside it does about that, since nothing Roboglot sends ends one.
@@ -236,16 +245,18 @@ SAYS = {
     ("microduck", "autonomous"): ("robotd's autonomous mode is on", "`robotctl autonomous off`"),
     ("microduck", "soccer"): ("robotd is playing soccer by itself", "`robotctl soccer off`"),
     ("microduck", "laser"): ("robotd's laser tracking has the duck", "`robotctl laser-track off`"),
+    ("microduck", "follow"): ("robotd's follower has the duck", "`[follow] enabled = false`"),
     ("huebot", "autonomous"): ("Huebot's own behaviours are on", "Ask whoever is with Huebot"),
     ("huebot", "soccer"): ("it is playing soccer by itself", "Ask whoever is with Huebot"),
     ("huebot", "laser"): ("laser tracking has it", "Ask whoever is with Huebot"),
+    ("huebot", "follow"): ("its follower has it", "Ask whoever is with Huebot"),
 }
 
-#: The two that robotd's own loop puts a client's moving twist before: "a client stick that is
-#: deflected wins over the dot", and soccer shares the duck the same way (`up.STATE_LASER`,
-#: `up.STATE_SOCCER`). Autonomous mode is a client like any other, and of a Huebot's three nobody
-#: has said that its shim puts anything before them.
-GIVE_WAY = ("soccer", "laser")
+#: The three that robotd's own loop puts a client's moving twist before: "a client stick that is
+#: deflected wins over the dot", and soccer and the follower share the duck the same way
+#: (`up.STATE_LASER`, `up.STATE_SOCCER`, `up.STATE_FOLLOW`). Autonomous mode is a client like any
+#: other, and of a Huebot's four nobody has said that its shim puts anything before them.
+GIVE_WAY = ("soccer", "laser", "follow")
 
 #: Each robot of the family and each driver of its own that gives way to nothing Roboglot sends.
 TO_NOTHING = [
@@ -384,11 +395,11 @@ async def test_the_version_roboglot_was_written_against_is_the_one_upstream_ship
     and so does the floor, the oldest read: 16 stays refused, and so does the version just
     below the floor, in words that name both numbers.
     """
-    # Named, not `>= 68`: a bump has to come past this line and past a fresh read of upstream,
+    # Named, not `>= 75`: a bump has to come past this line and past a fresh read of upstream,
     # rather than sailing through because the number only went up. 41 was daemon-v0.16.1's, read
-    # on 2026-10-08, 50 was daemon-v0.18.8's, read on 2026-11-08, and 68 is daemon-v0.23.1's, read
-    # on 2026-12-03.
-    assert CURRENT_API == 68, "re-read duck-ipc-proto at a new pin before changing this"
+    # on 2026-10-08, 50 was daemon-v0.18.8's, read on 2026-11-08, 68 was daemon-v0.23.1's, read on
+    # 2026-12-03, and 75 is daemon-v0.24.2's, read on 2026-12-12.
+    assert CURRENT_API == 75, "re-read duck-ipc-proto at a new pin before changing this"
     assert FLOOR == 23, "the floor is the oldest contract Roboglot has read end to end"
     for below in (16, FLOOR - 1):
         fake = member.fake(api_version=below)
@@ -1791,8 +1802,8 @@ OF_A_PARKED_DUCK = ("given up on", "hands it back to its policy", "Asking again 
 async def test_a_policy_waiting_for_its_filter_is_not_said_to_be_a_parked_duck() -> None:
     """A robotd that has only just come up drives nothing until its orientation filter has settled,
     a few seconds of samples: "IMU converging (keep the robot still) - the policy starts when it is
-    ready" (robotd/src/main.rs:4125-4134). An enable ramps the joints home, labelled `homing`, and
-    every tick after that and before the filter is ready is `held` (main.rs:4201-4215, :4370). Then
+    ready" (robotd/src/main.rs:4226-4235). An enable ramps the joints home, labelled `homing`, and
+    every tick after that and before the filter is ready is `held` (main.rs:4302-4316, :4480). Then
     the policy takes the duck and stands it up, with nobody's hand. `stand_up` gave such a duck a
     second and said that robotd had given up on it and that a person should stand it on its feet,
     which sent somebody's hands to a duck about to get up by itself. It waits, and says it is up."""
@@ -1830,8 +1841,8 @@ async def test_a_duck_at_home_is_parked_only_once_its_filter_has_settled(ready: 
 async def test_a_policy_somebody_switched_off_is_not_said_to_be_a_parked_duck() -> None:
     """A person with the gamepad switches the policy off with Start at any moment, and a duck
     thrashing on the floor is when they do. robotd then holds it with nothing driving it
-    (`robot.enable {on: false}`, main.rs:6434-6461), which is not a duck it has given up on: that
-    one it poses first (main.rs:3757-3773). `stand_up` said it was, after a second, and that asking
+    (`robot.enable {on: false}`, main.rs:6658-6685), which is not a duck it has given up on: that
+    one it poses first (main.rs:3854-3870). `stand_up` said it was, after a second, and that asking
     again would change nothing, where asking again is what starts a policy that is off. It is waited
     for like any duck that is still down, and asked again, it gets up."""
     duck = FakeRobotd(**TRYING)
@@ -1911,7 +1922,7 @@ async def test_a_duck_on_the_floor_with_its_policy_off_can_be_asked_up_past_a_do
 async def test_a_dot_seen_for_a_moment_does_not_end_the_wait_for_a_duck_getting_up() -> None:
     """Laser tracking is meant to be left on, and a duck being worked upright sweeps its camera
     across the room, so a red lamp can be its dot for a moment. robotd's own tries go on through it
-    (main.rs:3702-3714), and `stand_up`, which sends nothing more anyway, ended its wait at that
+    (main.rs:3799-3811), and `stand_up`, which sends nothing more anyway, ended its wait at that
     frame and answered that it had failed over a duck that was up a second later."""
     duck = FakeRobotd(**TRYING)
     duck.laser = Chase()  # on, with no dot in sight
@@ -1926,7 +1937,7 @@ def test_a_duck_rocking_through_vertical_over_a_late_link_is_not_upright(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """robotd calls a duck up once it has been up for a fifth of a second by its own clock, "so a
-    robot rocking through vertical on its way up is not called standing" (main.rs:242-243). Roboglot
+    robot rocking through vertical on its way up is not called standing" (main.rs:244-245). Roboglot
     counted that fifth between the moments frames came. Here the duck is up in two frames a tenth of
     a second apart and down in the one before, and the second of the two is held up on the way by as
     long as a resent segment is: it was upright for as long as the next frame took to come. Every
@@ -3357,15 +3368,16 @@ async def test_a_robot_one_of_its_own_drivers_has_is_sent_nothing_that_moves_it(
     member: Member, robot: FakeRobotd, driver: str
 ) -> None:
     """A robotd from daemon-v0.21.0 can let the duck do as it likes, and one from daemon-v0.19.0 and
-    after it can have it follow a laser dot or a ball (`up.STATE_AUTONOMOUS`, `up.STATE_LASER`,
-    `up.STATE_SOCCER`). Its frames say so in blocks Roboglot did not read, and the label goes on
+    after it can have it follow a laser dot or a ball, and from daemon-v0.23.2 a duck or a person
+    (`up.STATE_AUTONOMOUS`, `up.STATE_LASER`, `up.STATE_SOCCER`, `up.STATE_FOLLOW`). Its frames
+    say so in blocks Roboglot did not read, and the label goes on
     saying `walk`, so a duck walking about by itself read as standing and took every verb: a walk
     whose twists took turns on the legs with its own brain's, a kick from wherever it had wandered.
     While a driver that gives way to nothing has the robot, every verb that moves it is refused
     before anything goes out, in words that name what has it and what a person beside it can do,
     and so are a move and a look from a caller that never checked. What only speaks goes on, and a
     stop goes out whoever has the robot, since no robotd refuses one. Once the driver is off, the
-    robot walks for Roboglot again. On a Huebot all three are such drivers, since nobody has said
+    robot walks for Roboglot again. On a Huebot all four are such drivers, since nobody has said
     that its shim puts anything before one."""
     adapter = await member.connected(robot)
     t = _transport(adapter)
@@ -3615,6 +3627,35 @@ async def test_what_looks_first_or_goes_by_what_it_saw_is_refused_past_a_dot_or_
         await adapter.disconnect()
 
 
+@pytest.mark.parametrize("driver", ["laser", "follow"])
+@in_no_time
+async def test_a_dot_or_the_follower_that_has_the_head_alone_keeps_a_look_from_starting(
+    driver: str,
+) -> None:
+    """Laser tracking and the follower each take the head and the legs as two halves, and either
+    half can be switched off on the robot (`[laser] walk`, `[follow] walk`), so a block can say
+    `head` and no `walk` (`up.STATE_LASER`, `up.STATE_FOLLOW`). A look the head was turned for is
+    off by what the driver turned, so a verb that looks first is refused then as it is while the
+    driver has the legs, in words that name what has the duck and what ends it, and nothing that
+    moves the duck goes out."""
+    async with serving(FakeRobotd()) as duck:
+        t = _seeing(duck)
+        adapter = MicroduckAdapter(t)
+        await adapter.connect()
+        ex = executor_for(adapter, with_manifest=True, detector=_BallAhead(distance_m=1.0))
+        whose, ends = SAYS["microduck", driver]
+        setattr(duck, driver, Chase(head=[0.0, 0.1, -0.3, 0.0]))
+        await _frames(t, lambda s: (s.get(driver) or {}).get("head") is True)
+        assert "walk" not in (t._last_state or {})[driver], "the driver has the legs as well"
+        for verb, params in (("gaze", {"direction": "left"}), ("go_to", {"target": "ball"})):
+            said = (await ex.run_verb(verb, params)).summary
+            assert said.startswith(f"cannot {verb}: ") and whose in said and ends in said, said
+            assert "nothing that looks first or goes by what it saw" in said, said
+        assert not (MOVING_CALLS | {up.ROBOT_POSE.name}) & set(duck.methods()), duck.methods()
+        _on_its_own_no_more(duck)
+        await adapter.disconnect()
+
+
 def test_every_verb_of_the_family_is_told_what_it_may_do_past_a_driver() -> None:
     """The set of names is the one place that says which kind a verb is, so a name in it that no
     body has would let nothing through, and a verb the core gains, or an adapter does, has to be of
@@ -3730,7 +3771,7 @@ async def test_a_walk_a_driver_took_after_its_last_twist_says_so() -> None:
 async def test_a_stop_says_what_goes_on_driving_the_robot_and_what_ends_that(
     member: Member, driver: str
 ) -> None:
-    """`robot.stop` zeroes the twist robotd's clients share and ends none of the three
+    """`robot.stop` zeroes the twist robotd's clients share and ends none of the four
     (`up.ROBOT_STOP`), and the frames Roboglot itself reads say which has the robot and go on
     showing its twist. The stop answered `ok: stopped (velocity zeroed)` all the same, to a pilot,
     to a person at `roboglot drive` and at the page, each of whom had nothing more to reach for.
@@ -3770,9 +3811,11 @@ MEMBER_ENDS = {
     ("microduck", "autonomous"): "`robotctl autonomous off` on it",
     ("microduck", "soccer"): "or to press any button of its gamepad",
     ("microduck", "laser"): "or to run `robotctl laser-track off` on it",
+    ("microduck", "follow"): "with `sudo robotctl configure` on it, which needs no restart",
     ("huebot", "autonomous"): "Ask whoever is with Huebot to switch its own behaviours off",
     ("huebot", "soccer"): "Ask whoever is with Huebot to end the game",
     ("huebot", "laser"): "to take the laser away or to switch the tracking off",
+    ("huebot", "follow"): "Ask whoever is with Huebot to switch the following off",
 }
 
 
@@ -4038,18 +4081,20 @@ async def test_somebody_holding_the_duck_is_said_before_what_drives_it(
         {"laser": {"camera": "looking at 1 Hz"}},
         {"laser": {"camera": "looking at 15 Hz", "walk": False, "head": None}},
         {"soccer": {"autonomous": False, "phase": "manual", "camera": "", "kicks": 0}},
-        {"autonomous": False, "laser": None, "soccer": None},
+        {"follow": {"seen": {"duck": 0, "person": 0}}},
+        {"autonomous": False, "laser": None, "soccer": None, "follow": None},
     ],
-    ids=["no-dot", "dot-not-followed", "soccer-by-hand", "off-and-said"],
+    ids=["no-dot", "dot-not-followed", "soccer-by-hand", "nothing-to-follow", "off-and-said"],
 )
 async def test_a_mode_that_moves_nothing_takes_nothing_from_roboglot(
     registry: VerbRegistry, robotd: FakeRobotd, state: dict[str, Any]
 ) -> None:
     """Laser tracking is meant to be left on while somebody drives: with no dot in sight it asks for
-    nothing, and the duck does what it was asked to. Soccer by hand moves nothing either, the pad
-    does. Reading the mode for a driver would refuse every walk for as long as either is on, so only
-    the parts that say the robot is driving itself are read, and a duck with a mode on and nothing
-    driving it walks, looks and holds its gaze."""
+    nothing, and the duck does what it was asked to, and the follower with nothing in sight is the
+    same (`up.STATE_FOLLOW`). Soccer by hand moves nothing either, the pad does. Reading the mode
+    for a driver would refuse every walk for as long as one is on, so only the parts that say the
+    robot is driving itself are read, and a duck with a mode on and nothing driving it walks, looks
+    and holds its gaze."""
     robotd.extra_state = state
     t = JsonRpcUnixTransport(f"tcp://127.0.0.1:{robotd.port}", gaze_hold_s=HOLD_S)
     await t.connect()
@@ -4079,6 +4124,8 @@ async def test_a_mode_that_moves_nothing_takes_nothing_from_roboglot(
         ({"laser": {"walk": 1}}, "laser.walk is 1"),
         ({"soccer": {"autonomous": "true"}}, 'soccer.autonomous is "true"'),
         ({"soccer": ["a ball"] * 100}, 'soccer is ["a ball", '),
+        ({"follow": True}, "follow is true"),
+        ({"follow": {"head": "yes"}}, 'follow.head is "yes"'),
     ],
 )
 async def test_a_driver_roboglot_cannot_read_moves_nothing(
@@ -4117,6 +4164,10 @@ async def test_a_driver_roboglot_cannot_read_moves_nothing(
         ({"laser": {"walk": True}, "soccer": {"autonomous": 1}}, "soccer?"),
         ({"laser": {"head": True}, "autonomous": "on"}, "autonomous?"),
         ({"laser": {"head": True}, "autonomous": True, "soccer": 1}, "autonomous"),
+        ({"follow": {"head": True}}, "follow"),
+        ({"follow": {"walk": True}, "laser": {"head": True}}, "laser"),
+        ({"follow": {"walk": True}, "soccer": {"autonomous": 1}}, "soccer?"),
+        ({"follow": {"head": True}, "autonomous": True}, "autonomous"),
     ],
 )
 def test_of_what_a_frame_says_the_driver_that_lets_the_least_through_is_told(
@@ -4124,11 +4175,12 @@ def test_of_what_a_frame_says_the_driver_that_lets_the_least_through_is_told(
 ) -> None:
     """A dot lets a walk past and a value nobody can read lets nothing past, so a frame that says
     both was told by the dot and took the walk. What lets the least through comes first. Another
-    value in the block of a dot that has the duck anyway says nothing more."""
+    value in the block of a dot that has the duck anyway says nothing more. Of the dot and the
+    follower, which let the same through, the dot is told, the one robotd's loop asks first."""
     driver = jsonrpc_unix._own_driver(state)
     assert driver is not None
     assert driver.name + ("" if driver.sure else "?") == told
-    assert driver.gives_way is (told == "laser")
+    assert driver.gives_way is (told in GIVE_WAY)
 
 
 def test_doctor_says_when_one_of_the_robots_own_drivers_has_it() -> None:
@@ -5979,8 +6031,8 @@ async def test_only_mediads_frame_says_when_it_was_taken(
 ) -> None:
     """mediad's `/frame` takes its picture after the request reaches it, so the request's moment
     is one the picture is no older than. Any other HTTP camera may hand out a picture it took
-    before it was asked, so its frames say nothing of when, and nor does a WebRTC frame, which
-    comes some unknown while after the camera took it."""
+    before it was asked, so its frames say nothing of when, and nor does a WebRTC frame here: from
+    daemon-v0.23.2 the track says when each was taken, in a header Roboglot does not read."""
     with SnapshotServer((200, _png(720, 1280))) as camera:
         t = JsonRpcUnixTransport(
             f"tcp://127.0.0.1:{robotd.port}", camera_url=camera.url(path), camera_wait_s=60.0

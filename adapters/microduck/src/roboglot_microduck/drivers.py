@@ -1,13 +1,14 @@
 """What Roboglot sends a robot that one of its own drivers has: one rule, for every verb and call.
 
-robotd can drive its duck beside its clients, or without any: its autonomous mode, its soccer and
-its laser tracking (`upstream_api.STATE_AUTONOMOUS`, `STATE_SOCCER`, `STATE_LASER`). The drivers are
-of two kinds and so are the verbs, and this is the one place that tells either apart.
+robotd can drive its duck beside its clients, or without any: its autonomous mode, its soccer, its
+laser tracking and its follower (`upstream_api.STATE_AUTONOMOUS`, `STATE_SOCCER`, `STATE_LASER`,
+`STATE_FOLLOW`). The drivers are of two kinds and so are the verbs, and this is the one place that
+tells either apart.
 
 * **A driver gives way, or it does not** (`OwnDriver.past`). robotd puts what a client asks of the
-  legs before the dot and before the ball, and neither of those two stands a seated duck up.
-  Autonomous mode is a client like any other, fifty twists a second to Roboglot's ten, and gives way
-  to nothing Roboglot sends.
+  legs before the dot, the ball and whatever the follower follows, and none of those three stands a
+  seated duck up. Autonomous mode is a client like any other, fifty twists a second to Roboglot's
+  ten, and gives way to nothing Roboglot sends.
 * **A verb does what it was asked, as it was asked** (`AS_ASKED`), **or it looks first and goes by
   what it saw.** A walk for a second and a sit are of the first kind: nothing in them depends on
   where the head points, or on where the duck was a moment ago. A walk to a ball, a look round, a
@@ -37,8 +38,8 @@ from roboglot.verbs.registry import Verb, VerbContext, VerbResult
 AS_ASKED = frozenset({"move", "sit", "stand", "stand_up"})
 """The verbs that do what they were asked, as it was asked, and go by nothing they saw: they go past
 a driver that gives way. `move` is the one a nudge, a preset and every alias of it come to. What
-`sit` does is what halts a duck a dot or a ball walks. `stand` and `stand_up` get it on its feet,
-which neither of the two does, and both say what has it then."""
+`sit` does is what halts a duck a dot, a ball or the follower walks. `stand` and `stand_up` get it
+on its feet, which none of the three does, and both say what has it then."""
 
 _AS_ASKED: ContextVar[bool] = ContextVar("roboglot_microduck_as_asked", default=False)
 """Whether the verb running now is one of `AS_ASKED`. The executor runs each verb in a task of its
@@ -50,7 +51,7 @@ class Driver(NamedTuple):
     open whether one has. `extras.own_driver` carries it, field by field."""
 
     name: str
-    """The key its frame says it under: `autonomous`, `soccer` or `laser`."""
+    """The key its frame says it under: `autonomous`, `soccer`, `laser` or `follow`."""
     what: str
     """What has the robot, in the body's words (`OwnDriver.what`), or the value nobody can read."""
     past: str

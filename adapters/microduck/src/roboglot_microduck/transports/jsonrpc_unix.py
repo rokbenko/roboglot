@@ -33,15 +33,16 @@ is at the other end of an ssh tunnel:
   verb's own stop between two of its turns, which ends a turn of `search_scan`'s and not the
   scan. While it stands the state reads `unknown` and says why.
 - **A duck that drives itself is sent only what goes past what drives it.** A newer robotd can have
-  the duck follow a laser dot, play soccer or go about as it likes (`up.STATE_LASER`,
-  `up.STATE_SOCCER`, `up.STATE_AUTONOMOUS`), beside whatever its clients send and with the label
-  still `walk`. The state says so, and while it does, every call that moves the duck is asked the
-  one rule in `roboglot_microduck.drivers`: a walk that was asked for goes past a dot and a ball,
-  as robotd lets it, a verb that looks first or goes by what it saw is refused, and nothing goes
-  past autonomous mode. A verb that was walking and may walk no further is held back until it ends
-  as on a duck that stopped standing, and a held gaze is let go of, each naming what has the duck
-  and what ends it. A stop always goes out, ends none of them, and says so (`stop`). An older
-  robotd says nothing of the kind, and is driven as it was.
+  the duck follow a laser dot, play soccer, follow a duck or a person or go about as it likes
+  (`up.STATE_LASER`, `up.STATE_SOCCER`, `up.STATE_FOLLOW`, `up.STATE_AUTONOMOUS`), beside whatever
+  its clients send and with the label still `walk`. The state says so, and while it does, every
+  call that moves the duck is asked the one rule in `roboglot_microduck.drivers`: a walk that was
+  asked for goes past a dot, a ball and the follower, as robotd lets it, a verb that looks first
+  or goes by what it saw is refused, and nothing goes past autonomous mode. A verb that was
+  walking and may walk no further is held back until it ends as on a duck that stopped standing,
+  and a held gaze is let go of, each naming what has the duck and what ends it. A stop always goes
+  out, ends none of them, and says so (`stop`). An older robotd says nothing of the kind, and is
+  driven as it was.
 - **A version Roboglot has not read is served, and says so.** No robotd refuses a peer for a
   different API version, and a call whose shape moved refuses itself by name, so Roboglot
   serves any robotd from `up.API_FLOOR` up, warns whenever its version is not the one read,
@@ -356,10 +357,11 @@ def release_key(version: Any) -> tuple[int, int, int, int] | None:
 #: for IDLE_AFTER more, so a late re-send has that much more again before the head moves.
 GAZE_HOLD_S = up.IDLE_AFTER_S / 2
 
-#: How often to a robotd from `up.CLIENT_HEAD_SINCE_API` up, whose laser tracking and soccer take
-#: the head from a client once its last head command is `up.CLIENT_HEAD_S` old: half of that, by the
-#: same reckoning. At `GAZE_HOLD_S`, which is the whole of it, each re-send came as the one before
-#: it ran out, and the head went over to the dot in between whenever the link was a moment late.
+#: How often to a robotd from `up.CLIENT_HEAD_SINCE_API` up, whose laser tracking, soccer and
+#: follower take the head from a client once its last head command is `up.CLIENT_HEAD_S` old: half
+#: of that, by the same reckoning. At `GAZE_HOLD_S`, which is the whole of it, each re-send came as
+#: the one before it ran out, and the head went over to the dot in between whenever the link was a
+#: moment late.
 SHARED_GAZE_HOLD_S = up.CLIENT_HEAD_S / 2
 
 Head = tuple[float, float, float, float]
@@ -788,14 +790,17 @@ def _unreadable(safety: dict[str, Any], *, body: Body = MICRODUCK) -> str | None
 
 
 #: Where a state frame says that one of the robot's own drivers has it on that tick, each flag by
-#: the keys that lead to it (`up.STATE_AUTONOMOUS`, `up.STATE_SOCCER`, `up.STATE_LASER`). Each is
-#: absent while its driver is off, and on a robotd from before it. In the order they are named in:
-#: autonomous mode comes first, since it switches the other two on, and off again with itself.
+#: the keys that lead to it (`up.STATE_AUTONOMOUS`, `up.STATE_SOCCER`, `up.STATE_LASER`,
+#: `up.STATE_FOLLOW`). Each is absent while its driver is off, and on a robotd from before it. In
+#: the order they are named in: autonomous mode comes first, since it switches soccer and the laser
+#: on, and off again with itself, and the follower last, which robotd's loop puts after both.
 OWN_DRIVER_FLAGS = (
     ("autonomous",),
     ("soccer", "autonomous"),
     ("laser", "walk"),
     ("laser", "head"),
+    ("follow", "walk"),
+    ("follow", "head"),
 )
 
 
@@ -804,11 +809,11 @@ def _own_driver(state: dict[str, Any], *, body: Body = MICRODUCK) -> Driver | No
 
     Only what says that the robot drives itself is read, and not that a mode is on. Laser tracking
     with no dot in sight asks for nothing, and upstream means it to be left on while somebody
-    drives, and soccer by hand is a gamepad's. A flag that is true is a driver, and one that is
-    absent, null or false is none. Any other value is neither: a word, a number, or a block whose
-    shape moved in a release Roboglot has not read may be the robot driving itself, so it is sent
-    nothing that moves it, as on a safety flag that cannot be read (`_unreadable`), and the value
-    is quoted.
+    drives, the follower with nothing in sight is the same, and soccer by hand is a gamepad's. A
+    flag that is true is a driver, and one that is absent, null or false is none. Any other value
+    is neither: a word, a number, or a block whose shape moved in a release Roboglot has not read
+    may be the robot driving itself, so it is sent nothing that moves it, as on a safety flag that
+    cannot be read (`_unreadable`), and the value is quoted.
 
     Where a frame says more than one, the one that lets the least through is told: a driver that
     gives way to nothing, then a value that cannot be read, then one that gives way. Another value
@@ -845,7 +850,8 @@ def _own_driver(state: dict[str, Any], *, body: Body = MICRODUCK) -> Driver | No
 
 #: How many state frames read after robotd has answered a stop say who has the duck once it is
 #: stopped: the first can be one built before robotd read the stop, the second cannot (`_Closed`).
-#: Before it, a dot or a ball that a client's twist kept from the legs is not on them yet.
+#: Before it, a dot, a ball or the follower that a client's twist kept from the legs is not on them
+#: yet.
 STOP_SHOWN_FRAMES = 2
 
 
@@ -1938,9 +1944,9 @@ class JsonRpcUnixTransport:
         mediad's `/frame` takes its picture after the request reaches it
         (`up.MEDIA_FRAME_ON_REQUEST`), so the moment the request went out is one the picture is no
         older than. Any other snapshot server may hand out a picture it took before it was asked,
-        as Roboglot's own camera daemons do, so its frames have no such time. Nor does a WebRTC
-        frame, which arrives some unknown while after the camera took it. On those the verbs act
-        on the newest frame, as they did."""
+        as Roboglot's own camera daemons do, so its frames have no such time. A WebRTC frame has
+        none here either: from daemon-v0.23.2 the track says when each frame was taken, in a header
+        Roboglot does not read. On those the verbs act on the newest frame, as they did."""
         if self._webrtc is not None or not self._on_mediad:
             return None
         if self.frame_age_s() is None or self._frame_at is None:
@@ -2297,10 +2303,10 @@ class JsonRpcUnixTransport:
                 # Why a safety flag in the newest frame cannot be read, one that is neither a
                 # JSON boolean nor null, or None. `stand_up` refuses while it is set.
                 "safety_unread": read.unread,
-                # Which of the robot's own drivers has it, its autonomous mode, its soccer or its
-                # laser tracking, with what that is, what still goes past it and what ends it, or
-                # None while none has. What moves the robot is refused on it by one rule
-                # (`roboglot_microduck.drivers`), and posture says nothing of it.
+                # Which of the robot's own drivers has it, its autonomous mode, its soccer, its
+                # laser tracking or its follower, with what that is, what still goes past it and
+                # what ends it, or None while none has. What moves the robot is refused on it by
+                # one rule (`roboglot_microduck.drivers`), and posture says nothing of it.
                 "own_driver": None if read.driver is None else read.driver._asdict(),
                 # Whether this robotd tries a stand-up that stalls again by itself, and whether the
                 # duck is up by the measure it goes by then, both for `stand_up`. False and None on
@@ -2579,9 +2585,10 @@ class JsonRpcUnixTransport:
         And it covers a duck one of its own drivers has taken in the middle of the walk, unless
         that is one this walk goes past (`roboglot_microduck.drivers`). Against autonomous mode a
         walk that went on would be one the duck took turns at with its own brain, fifty twists a
-        second to ten. A dot or a ball has the head and the legs of a verb that steers between any
-        two of its twists, and the bearing it goes by is off by what they turned. The refusal says
-        which has the duck and what ends that, since the end of the verb does not.
+        second to ten. A dot, a ball or the follower has the head and the legs of a verb that
+        steers between any two of its twists, and the bearing it goes by is off by what they
+        turned. The refusal says which has the duck and what ends that, since the end of the verb
+        does not.
         """
         self._prune()
         self._judge({**self._walking, task: asked})
@@ -2956,7 +2963,8 @@ class JsonRpcUnixTransport:
                     # the verb sending it, which a hold is kept for until it ends
                     task = asyncio.current_task()
                     vx, vy, wz = p.get("vx", 0.0), p.get("vy", 0.0), p.get("wz", 0.0)
-                    # a twist of nothing asks for nothing, and a dot or a ball has the legs over it
+                    # a twist of nothing asks for nothing, and a dot, a ball or the follower has
+                    # the legs over it
                     asked = runs_as_asked() and any((vx, vy, wz))
                     if (refusal := self._move_refusal(task, asked)) is not None:
                         return Ack(accepted=False, reason=refusal)
@@ -3262,11 +3270,11 @@ class JsonRpcUnixTransport:
 
         It ends, with `gaze_released` saying why, once the state says that one of the robot's own
         drivers has it (`_own_driver`), before anything more goes out. autod writes the head fifty
-        times a second, and laser tracking and soccer take it from a client a second after its
-        last word on it, or at once where that word was the middle (`up.CLIENT_HEAD`), so a head
-        held on would go back and forth between the gaze and whatever has the duck. While laser
-        tracking or soccer is on and a client's twist has the legs, neither has the duck as long
-        as the gaze keeps the head from it, which is what `SHARED_GAZE_HOLD_S` is for.
+        times a second, and laser tracking, soccer and the follower take it from a client a second
+        after its last word on it, or at once where that word was the middle (`up.CLIENT_HEAD`), so
+        a head held on would go back and forth between the gaze and whatever has the duck. While
+        one of those three is on and a client's twist has the legs, none has the duck as long as
+        the gaze keeps the head from it, which is what `SHARED_GAZE_HOLD_S` is for.
 
         It ends as well when `robot.state.head` shows something else steering the head
         (`_head_taken`), and when a `robot.head` cannot be written, which is `TransportError` from

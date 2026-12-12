@@ -27,16 +27,18 @@ for. Roboglot's `stop` is a request over a socket, and step 8 is where you find 
 that socket is not there.
 
 **A newer duck can also be driving itself, and no `stop` ends that.** From `daemon-v0.19.0` robotd
-can have the duck follow a laser dot, and from `daemon-v0.21.0` play soccer with it or let it go
-about as it likes, its autonomous mode. All three are off by default, and each walks the duck on
-after a `stop` of Roboglot's, which zeroes only the twist robotd's clients share. Roboglot sends
-nothing that moves a duck in autonomous mode, and ends a walk that mode takes over. Past a dot or a
-ball, which robotd puts after a client's walk, it sends a `move`, a `sit`, which halts the duck,
-and `stand` and `stand_up`, and refuses the rest. Each refusal says which has the duck and what
-ends it, and so does a `stop` that did not end it. So on such a robot see that they are off before
-anything moves: `ssh microduck@<duck> robotctl autonomous` says whether the duck is on its own, and
-with its owner's yes `robotctl autonomous off`, `robotctl soccer off` and `robotctl laser-track off`
-switch off all three.
+can have the duck follow a laser dot, from `daemon-v0.21.0` play soccer with it or let it go about
+as it likes, its autonomous mode, and from `daemon-v0.23.2` follow a duck or a person it sees. All
+four are off by default, and each walks the duck on after a `stop` of Roboglot's, which zeroes only
+the twist robotd's clients share. Roboglot sends nothing that moves a duck in autonomous mode, and
+ends a walk that mode takes over. Past a dot, a ball or the follower, which robotd puts after a
+client's walk, it sends a `move`, a `sit`, which halts the duck, and `stand` and `stand_up`, and
+refuses the rest. Each refusal says which has the duck and what ends it, and so does a `stop` that
+did not end it. So on such a robot see that they are off before anything moves:
+`ssh microduck@<duck> robotctl autonomous` says whether the duck is on its own, and with its
+owner's yes `robotctl autonomous off`, `robotctl soccer off` and `robotctl laser-track off` switch
+off three of them. The follower has no command: `[follow] enabled = false` in the robot's config,
+set with `sudo robotctl configure` on the duck, switches it off with no restart.
 
 ## 0. Rehearse on the mock
 
@@ -126,8 +128,8 @@ the duck is. Given an address nothing answers at, doctor exits 1. Everything Rob
 
 > Abort if there is an `own_driver` row under health. One of the duck's own drivers has it right now,
 > and the row says which and what ends it. No row means that none has it at this moment, and not
-> that all three are switched off: a duck tracking a laser dot it does not see drives nowhere until
-> somebody shows it one.
+> that all four are switched off: a duck tracking a laser dot, or following a duck or a person,
+> drives nowhere while it sees none, and sets off once it does.
 
 > Abort if `healthy` is false, or if the battery is low. A duck that browns out mid-walk
 > teaches you nothing.
@@ -354,8 +356,8 @@ What is most worth writing down, because it is what nobody can check without a d
 - on a duck whose owner lets you, on the stand, what happened when its autonomous mode was switched
   on in the middle of a Roboglot walk: whether the walk ended naming the driver, how long that took,
   and that the legs went on after Roboglot's stop, as robotd's source says they do. And when a laser
-  dot was shown to it instead: whether the walk went on to its end, the dot had the legs after it,
-  and `sit` halted the duck
+  dot was shown to it instead, or a person stood in front of a duck that follows: whether the walk
+  went on to its end, the dot or the follower had the legs after it, and `sit` halted the duck
 - whether a `gaze` kept the head from a laser dot while somebody walked the duck with the pad, and
   let go of it once the dot had the legs
 - whether the head held still after a `gaze`, whether `extras.head_yaw_deg` agreed with where the
@@ -365,7 +367,7 @@ What is most worth writing down, because it is what nobody can check without a d
   either, and 2 frames a second is a guess at what a duck can afford
 - whether a WebRTC frame came out upright beside a `/frame` one, and the `rotate` that `mediad`
   gave, which `extras.camera` carries
-- whether `media.detections` arrived on the control datachannel, on a robot whose duck detector
-  was turned on, since it is off by default: upstream's source says it does, and nobody has seen
-  one
+- whether `media.detections` arrived on the control datachannel, and under which `source`, on a
+  robot whose duck or person detector was turned on, since both are off by default: upstream's
+  source says it does, and nobody has seen one
 - what `robot.subscribe` listed in `skills`, which is where a robot's real skill set lives now
