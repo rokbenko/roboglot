@@ -135,6 +135,20 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   cite read as in 1.13.1, which is still the one Roboglot installs. The module names both, and a
   test holds the second to `uv.lock`. All of it was read and none of it was run, and nothing
   Roboglot sends to a robot or to Hugging Face changes.
+- **XLeRobot and MOSS are read again at their newest commits, the ones `roboglot doctor` names.**
+  XLeRobot's pin moves from `3d14695` to `7af6d56` (2026-12-08). There each base is a LeRobot
+  plugin installed from a clone, a failed motor read is tried twice more, and a step cap set in
+  the host's config works, where before a cap made the host write nothing of an action that had
+  an arm goal, not even its wheels. A host as upstream ships it sets no cap, so nothing Roboglot
+  sends changes. On
+  one that sets a cap, `move_joints` and `gripper` send their goal once, so a joint further from
+  it than the cap ends the verb short and goes on with later commands: the XLeRobot's page and
+  checklist say so, and advise leaving the cap unset. MOSS's pin moves from `e6c46cf` to `36477d0`
+  (2026-12-05), where no file Roboglot cites changed but the maker's status line. MOSS's datasheet
+  said neither autonomous picking nor a field test had been demonstrated. It says now, as its
+  maker does, that the rover drives outdoors by gamepad and collects litter by VR teleoperation,
+  and that no autonomous collection outdoors is demonstrated yet. Its terrain is still rated a
+  flat indoor floor. All of it was read and none of it was run.
 - **`uv.lock` moves 37 packages inside the ranges Roboglot already asks for, and the `dev` group
   brings `pytest-cov` and `pytest-timeout`.** A refresh of the lock changes no requirement a user
   installs against, so what it moves is a checkout and CI: `openai` 3.46.0 to 3.51.0, `laya` 0.4.26
@@ -470,6 +484,18 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   moved, and to verify with a fresh frame or a person's word. The success line is as it was. This
   is one of the five `glot: 0` starters whose bytes `tests/golden/glot_hashes.json` holds, so its
   bytes changed on purpose, with its hash there, and the README's copy of it says the same.
+- **LeRobot 0.7.1 and huggingface_hub 2.7.0, read and locked.** roboglot-lerobot's extras ask for
+  LeRobot 0.7.0 or 0.7.1, below 0.7.2, where they stopped below 0.7.1, and `uv.lock` moves LeRobot
+  to 0.7.1 and adds huggingface_hub 2.7.0 on the Pythons LeRobot does not install on. Where it
+  does, diffusers 0.39.0 still holds the hub at 1.33.0, and nothing else in the lock moved. The
+  arm's refs were read again at the v0.7.1 tag, where every line they cite reads as it did at
+  0.7.0, many at other line numbers. The policies' refs were read there too, where the consent to
+  run a repository's own code became the caller's to give, a dataset may sit in a folder of its
+  repository or in a Storage Bucket, a checkpoint's weights may come in shards and a model's name
+  may carry its revision after an `@`. The endpoint's refs were read at huggingface_hub 2.7.0,
+  which deprecates an endpoint's vendor for a region of `us` or `eu` alone. CI's policy job
+  installs LeRobot 0.7.1. Both releases were read at their tags, and no wheel of either was
+  installed to compare.
 - **Roboglot needs Typer 0.16 and Rich 13.8 or later, where it said Typer 0.12 and Rich 13.7 would
   do.** No Typer before 0.15.4 builds Roboglot's command line beside the Click an installer picks
   for it today: Click 8.2 changed how an option names its value and which flags may have an
@@ -2165,6 +2191,23 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   and the three GPT-5.6 LLMs, Gemini 3.8 Flash, Qwen3.7 Flash, Kimi K3 and the GLM-4.6V rows are
   `legacy` now, by where their vendors' pages place them, and Z.ai's GLM 5.3 on Mistral is `open`,
   generally available since 2026-09-28.
+- **The policy server says no to a repository's own code itself, rather than leave it to
+  LeRobot.** LeRobot 0.7.1 made the consent to run code that a checkpoint, or a model it names,
+  brings with it a field of the policy config, False unless the caller gives it, which the policy,
+  both processors and every step that takes it go by. 0.7.0 trusted that code in GR00T's backbone
+  tokenizer and processors and in its base, hard-wired. The server gave no consent either way, so
+  what ran hung on the installed LeRobot's default. It now sets the field False on the config
+  every checkpoint is built from. On LeRobot 0.7.1 nothing that loads changes, since the server
+  already fetched no `.py` of a model and refused one that maps a class to code. Its refusals of
+  pi0-FAST, of an action tokenizer and of a GR00T backbone LeRobot would fetch at no revision no
+  longer say that LeRobot trusts a repository's code unasked, which 0.7.1 does not, and give the
+  reasons that hold on both releases.
+- **A checkpoint trained on a dataset in a folder of its repository, or in a Storage Bucket, gives
+  no rate.** LeRobot 0.7.1 trains on a dataset kept in a folder of a repository that holds several,
+  or in a bucket, and says so in the checkpoint's `train_config.json` beside the repository's name.
+  Given no `--fps`, the server read the rate from the `meta/info.json` at that repository's root
+  all the same, another dataset's or none. It now refuses such a checkpoint and asks for `--fps`,
+  and a `train_config.json` that names a whole dataset repository reads its rate as before.
 
 ### Security
 
@@ -2600,6 +2643,10 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   be. Its Try it yourself section is the lines that ran, with their paths from a checkout, because
   they needed no arm. A trace too long for one README page is shown by its first and last 200
   lines, with links to the files that hold the whole of it.
+- **The safety page says what an XLeRobot's and an AlohaMini's stop do to the arms.** Its table of
+  stops said an XLeRobot's stop leaves every arm goal where it was, and said nothing of an
+  AlohaMini's arms. Each holds the arm joints sent a goal, grippers aside, where a reading taken
+  after the stop began puts them, and the table says so now.
 
 ## [0.34.0] — 2026-11-10
 

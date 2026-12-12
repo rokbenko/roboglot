@@ -18,45 +18,52 @@ what switches torque on, and that is when the arms become a thing to think about
 2. **Calibrate first.** The lift's velocity operating mode is set only inside `home()`, and
    `home()` runs only when the robot is calibrated. An uncalibrated robot is one where the
    lift will not behave as this page describes.
-3. **Know that `home()` leaves the lift moving.** It drives down at full speed and the write
+3. **Know that `home()` leaves the lift moving.** It drives down at full speed, and the write
    that would zero that register afterwards is commented out upstream. Something must send a
    zero. Roboglot sends `stop` as its very first command after connecting, for exactly this
-   reason, but if you drive the host by hand before Roboglot connects, the lift is still
+   reason. But if you drive the host by hand before Roboglot connects, the lift is still
    travelling.
 
 ## On the stock host, arms limp
 
-There is no command that runs one verb. Either drive the daemon from an MCP client
-(`roboglot serve-mcp --robot alohamini:zmq --address tcp://<host>:5555`, then `robot_run_verb`, which is
-what these steps assume) or give an LLM a goal narrow enough to reach one verb
-(`roboglot run --goal "..." --robot alohamini:zmq --address tcp://<host>:5555 --llm anthropic
---max-steps 3`). `--llm fake` will not do: it answers a free-form goal with a fixed
-script that ignores it.
+There is no command that runs one verb. Either:
 
-4. Start upstream's own host, from a checkout at `d78dd5c`, the commit Roboglot read
-   ([README.md](README.md) says what an older one does otherwise), and nothing else that drives it:
-   its host takes commands from one client at a time.
+* **Drive the daemon from an MCP client.** Run
+  `roboglot serve-mcp --robot alohamini:zmq --address tcp://<host>:5555`, then
+  `robot_run_verb`. These steps assume this.
+* **Give an LLM a goal narrow enough to reach one verb.** Run `roboglot run --goal "..."
+  --robot alohamini:zmq --address tcp://<host>:5555 --llm anthropic --max-steps 3`.
+  `--llm fake` will not do: it answers a free-form goal with a fixed script that ignores it.
+
+4. **Start upstream's own host**, from a checkout at `d78dd5c`, the commit Roboglot read
+   ([README.md](README.md) says what an older one does otherwise). Start nothing else that
+   drives it: its host takes commands from one client at a time. Then
    `uv pip install 'roboglot[alohamini]'`, which installs the `roboglot-alohamini` package and
-   pyzmq and nothing of upstream's, then
+   pyzmq and nothing of upstream's, and
 
    ```bash
    uv run roboglot doctor --robot alohamini:zmq --address tcp://<host>:5555
    ```
 
-   With no torque on the arms, Roboglot refuses `move_joints`, `gripper` and `home_arms` and
-   says why. The base, the lift and `stop` work. This is the state to learn the robot in.
-   This host does not say whether the robot is calibrated, so Roboglot's state shows
-   `"calibrated": null`, unknown rather than true. Its own log shows an error as Roboglot connects,
-   `Invalid actuator target: lift_axis.vel`, once or a few times: the first stop, in an older host's
-   words, which this one refuses. It is stopped again as it takes it right after.
+   * **With no torque on the arms,** Roboglot refuses `move_joints`, `gripper` and `home_arms`
+     and says why. The base, the lift and `stop` work. This is the state to learn the robot
+     in.
+   * **This host does not say whether the robot is calibrated,** so Roboglot's state shows
+     `"calibrated": null`, unknown rather than true.
+   * **Its own log shows an error as Roboglot connects,**
+     `Invalid actuator target: lift_axis.vel`, once or a few times. That is the first stop, in
+     an older host's words, which this one refuses. It is stopped again as it takes it right
+     after.
 5. `alohamini-lookout`. It moves no wheel, no arm and no lift.
 6. **`lift` to a height you can watch**, then `stop` mid-travel, going up and going down, with
-   nothing on the lift and nobody near it. Confirm it actually stops, and measure how. This host has
-   no zero for the lift, so the stop holds it at the height it was last read at and says so again
-   until it is still: as read from upstream's source it goes on for a few millimetres, comes back
-   for a few and rests. If it swings, runs on for a second, or `stop` answers that the lift may still
-   be moving, stop here and report what you saw. Then let a `lift` go all the way: it ends on a stop
-   of its own, so the lift should stand at the height the answer names and not go on from there.
+   nothing on the lift and nobody near it. Confirm it actually stops, and measure how.
+   * **This host has no zero for the lift,** so the stop holds it at the height it was last
+     read at, and says so again until it is still. As read from upstream's source, it goes on
+     for a few millimetres, comes back for a few and rests.
+   * **If it swings, runs on for a second, or `stop` answers that the lift may still be
+     moving, stop here** and report what you saw.
+   * **Then let a `lift` go all the way.** It ends on a stop of its own, so the lift should
+     stand at the height the answer names and not go on from there.
 7. **`move` at `vx` 0.1, then pull the network cable.** The base and the lift stop within a
    second of the last command the host took. It sends the arms to where they read then, which limp
    arms should not act on: watch whether they stiffen, and report it if they do. Nothing holds an
@@ -72,11 +79,13 @@ script that ignores it.
    arm falls when the host exits. It exits by itself after about 6000 seconds, and also after
    an over-current on any motor that lasts.
 10. `move_joints`, one arm, one joint, small. The values are a normalised −100..100 range,
-    **not degrees**. Then half of that joint's travel with a `duration_s` of 3, which is longer than
-    the second after which the host stops an arm it hears nothing of: it should go all the way. Then
-    the same way back in 0.2 s: the verb gives an arm that comes nearer up to two seconds more, and
-    one that still falls short is held where it stands, with the joint and the place in its answer.
-    Then `gripper`, with nothing fragile in it.
+    **not degrees**.
+    * **Then half of that joint's travel with a `duration_s` of 3.** That is longer than the
+      second after which the host stops an arm it hears nothing of: it should go all the way.
+    * **Then the same way back in 0.2 s.** The verb gives an arm that comes nearer up to two
+      seconds more. One that still falls short is held where it stands, with the joint and the
+      place in its answer.
+    * **Then `gripper`,** with nothing fragile in it.
 11. **`gripper` closed on something soft and light, held over a table, and then nothing for five
     seconds.** A second after Roboglot's last command the host sends every joint to where it reads,
     the gripper too, so the hand is no longer told to squeeze. Whether what it holds stays there is
@@ -84,18 +93,22 @@ script that ignores it.
 
 ## What to report
 
-Whether the arms really were limp on the stock host, how the lift came to rest at step 6 and how far
-it went first, what its travel speed actually is
-in mm/s, whether the hand at step 11 let go, and whether the over-current trip fired before anything
-you would have wanted it to catch. And the commit the host was at, which
-`git -C lerobot_alohamini rev-parse HEAD` says on the robot.
+* whether the arms really were limp on the stock host
+* how the lift came to rest at step 6, and how far it went first
+* what its travel speed actually is in mm/s
+* whether the hand at step 11 let go
+* whether the over-current trip fired before anything you would have wanted it to catch
+* the commit the host was at, which `git -C lerobot_alohamini rev-parse HEAD` says on the
+  robot
 
-Open an issue with `runs/<timestamp>-<name>/terminal.txt` from whichever `roboglot run` you did.
-It is the whole session as plain text, opening with the command that started it and the version
-that ran it, so it is usually the one file that answers what happened. Send `transcript.jsonl`
-beside it when the question is about one record rather than the session. The steps you drove
-from an MCP client have neither, because a session writes nothing run shaped, and there the
-record is the chat itself.
+Open an issue with `runs/<timestamp>-<name>/terminal.txt` from whichever `roboglot run` you
+did. It is the whole session as plain text, opening with the command that started it and the
+version that ran it, so it is usually the one file that answers what happened.
+
+* **Send `transcript.jsonl` beside it** when the question is about one record rather than the
+  session.
+* **The steps you drove from an MCP client** have neither, because a session writes nothing
+  run shaped, and there the record is the chat itself.
 
 Read that first line before you paste it. The values of `--api-key` and `--token` are replaced
 there, and so is a password or a credential-named query parameter in `--base-url`, `--address`

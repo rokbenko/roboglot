@@ -167,8 +167,8 @@ rosbridge = ["roboglot-rosbridge[sdk]>=0.34.0,<0.35"]
 # it brings that package and, through its extra, the same roslibpy. Rehearsed only: its ws backend
 # refuses every arm until an owner names a date for its first hardware run (ADR-0076).
 rosarm = ["roboglot-rosarm[sdk]>=0.34.0,<0.35"]
-# XLeRobot is not an installable package: its own install is copying files into a lerobot
-# tree. So Roboglot speaks its ZeroMQ host protocol instead and needs only pyzmq, which keeps
+# XLeRobot installs from a clone of its repository, as LeRobot plugins that bring LeRobot with
+# them. So Roboglot speaks its ZeroMQ host protocol instead and needs only pyzmq, which keeps
 # the 3.11 floor and works on Windows (ADR-0026, docs/adapters/xlerobot/README.md).
 xlerobot = ["roboglot-xlerobot>=0.34.0,<0.35"]
 # AlohaMini is a fork of LeRobot that calls itself lerobot and is not published, so it

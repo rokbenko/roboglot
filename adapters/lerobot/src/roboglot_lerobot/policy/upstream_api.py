@@ -5,14 +5,14 @@ UNVERIFIED (an assumption of ours, with what Roboglot does about it).
 `docs/adapters/lerobot/README.md` is the human-readable version; `tests/test_upstream_api.py` proves
 UNVERIFIED names are only reachable from the files that live with them.
 
-These are read against lerobot 0.7.0, at the commit its `v0.7.0` tag names
-(410c095eacc0011d998a73383eb94abed2715af0), the commit the arm's own refs are pinned to as well
+These are read against lerobot 0.7.1, at the commit its `v0.7.1` tag names
+(059f344f98de95cbe221819b7d62683f9a4a43c6), the commit the arm's own refs are pinned to as well
 (`roboglot_lerobot.upstream_api.PIN`). A policy runs where a checkpoint was trained and exported,
 and its processors and its config are read by whatever lerobot the policy server has installed,
-so the release people install is the one to read. The installed 0.7.0 wheel and the tag were
-compared file by file on the day they were read, and every file these rows cite that the wheel
-carries was the same; `pyproject.toml` and `remote_inference/README.md`, which it does not
-carry, were read at the tag. The rows were first read at 0.6.1, and a row whose thing 0.7.0
+so the release people install is the one to read. At 0.7.0 the installed wheel and the tag were
+compared file by file, and every file these rows cite that the wheel carries was the same; at
+0.7.1 every file they cite was read at the tag through GitHub's API beside its 0.7.0 self, and no
+wheel was installed. The rows were first read at 0.6.1, and a row whose thing 0.7.0 or 0.7.1
 changed or removed says so.
 
 The policy refs used to live in the arm's own file. They moved here when Roboglot grew a policy
@@ -29,9 +29,9 @@ from __future__ import annotations
 from roboglot.upstream import UpstreamRef
 
 REPO = "https://github.com/huggingface/lerobot"
-PIN = "410c095eacc0011d998a73383eb94abed2715af0"  # the v0.7.0 tag
-VERSION = "0.7.0"
-READ_ON = "2026-11-08"
+PIN = "059f344f98de95cbe221819b7d62683f9a4a43c6"  # the v0.7.1 tag
+VERSION = "0.7.1"
+READ_ON = "2026-12-12"
 
 
 def src(path: str, line: int | None = None) -> str:
@@ -75,30 +75,30 @@ _SYNC = "src/lerobot/inference/sync.py"
 # ── a policy (moved here from the arm's own file, read at 0.6.1 and again at 0.7.0) ─────
 
 POLICY_BASE = UpstreamRef(
-    "lerobot.policies.pretrained.PreTrainedPolicy", "VERIFIED", src(_POLICY, 73)
+    "lerobot.policies.pretrained.PreTrainedPolicy", "VERIFIED", src(_POLICY, 97)
 )
 PRETRAINED_CONFIG = UpstreamRef(
     "lerobot.configs.policies.PreTrainedConfig",
     "VERIFIED",
-    src(_POLICY_CFG, 42),
+    src(_POLICY_CFG, 44),
     "`class PreTrainedConfig(draccus.ChoiceRegistry, HubMixin, abc.ABC)`, with "
-    "`from_pretrained(pretrained_name_or_path, *, ...)` (line 178), a `device` field (line 63) "
-    "and a `type` property (line 105). A checkpoint's config is read through it before the "
+    "`from_pretrained(pretrained_name_or_path, *, ...)` (line 184), a `device` field (line 65) "
+    "and a `type` property (line 109). A checkpoint's config is read through it before the "
     "policy class is built, so it is the one policy name that is not in the factory. New at "
-    "0.7.0: a `dtype` field, a `torch.dtype` or None (line 65, checked at line 89), which a "
+    "0.7.0: a `dtype` field, a `torch.dtype` or None (line 67, checked at line 93), which a "
     "dtype's name in config.json decodes to "
-    f"({src('src/lerobot/configs/parser.py', 55)}, to line 66), registered when "
+    f"({src('src/lerobot/configs/parser.py', 57)}, to line 68), registered when "
     "`lerobot.configs` is imported, as reading a config imports it; pi05's, pi0's and X-VLA's "
     "own `dtype` was a string at 0.6.1, and a config.json that says `float32` still reads. And "
     "`from_pretrained` now sets the config's `pretrained_path` and `pretrained_revision` to "
-    "what it was read from (lines 246 and 247), which no code of the six types the server "
+    "what it was read from (lines 257 and 258), which no code of the six types the server "
     "serves reads. The server reads the config as LeRobot does and sets only what `pipeline.py` "
     "says it sets",
 )
 CONFIG_HAS_NO_RATE = UpstreamRef(
     "a policy's config carries no fps",
     "VERIFIED",
-    src(_POLICY_CFG, 42),
+    src(_POLICY_CFG, 44),
     "nothing in PreTrainedConfig or the policy configs that extend it says how many actions a "
     "second the policy was trained to run at: that is the fps of the dataset it learned from. "
     "So the policy server takes a rate it is given or reads one from where it names, and never "
@@ -108,30 +108,35 @@ POLICY_FROM_PRETRAINED = UpstreamRef(
     "PreTrainedPolicy.from_pretrained(path, *, config=None, local_files_only=False, "
     "revision=None, strict=False)",
     "VERIFIED",
-    src(_POLICY, 160),
+    src(_POLICY, 197),
     "a local directory or a Hub repo id, at a revision when one is given; the policy comes back "
-    "in eval mode (line 219). Left lenient, a weight the file lacks or one it has that the model "
-    "does not is only logged (`_load_as_safetensor`, line 223), and the model keeps what it was "
+    "in eval mode (line 255). Left lenient, a weight the file lacks or one it has that the model "
+    "does not is only logged (`_load_checkpoint`, line 356), and the model keeps what it was "
     "built with there, so the policy server asks for strict=True and refuses a checkpoint whose "
-    "weights are not its model's. New at 0.7.0: a config with no `device` raises (lines 193 to "
-    "196), which the server never meets, since it sets the device before it builds",
+    "weights are not its model's. New at 0.7.0: a config with no `device` raises (lines 240 to "
+    "243), which the server never meets, since it sets the device before it builds. New at "
+    "0.7.1: a directory with no `model.safetensors` is loaded from the shards a "
+    "`model.safetensors.index.json` lists (lines 276 to 281), and a `trust_remote_code` keyword "
+    "(line 209) replaces the consent of a config it is given (CODE_CONSENT). The server fetches "
+    "`model.safetensors` alone, so it refuses a sharded checkpoint, and passes no such keyword, "
+    "so the config's own False holds",
 )
 POLICY_SELECT_ACTION = UpstreamRef(
     "PreTrainedPolicy.select_action(batch: dict[str, Tensor]) -> Tensor, or PolicyOutput",
     "VERIFIED",
-    src(_POLICY, 406),
+    src(_POLICY, 540),
     "one action per call, the policy handles its own action-chunk cache. Since 0.7.0 it may "
-    "answer a PolicyOutput, the action beside what the policy predicts besides it (lines 414 to "
-    "420), where 0.6.1's answered a tensor (POLICY_OUTPUT)",
+    "answer a PolicyOutput, the action beside what the policy predicts besides it (lines 548 to "
+    "554), where 0.6.1's answered a tensor (POLICY_OUTPUT)",
 )
 POLICY_PREDICT_ACTION_CHUNK = UpstreamRef(
     "PreTrainedPolicy.predict_action_chunk(batch: dict[str, Tensor]) -> Tensor, or PolicyOutput",
     "VERIFIED",
-    src(_POLICY, 390),
+    src(_POLICY, 524),
     "the whole chunk for one observation, which is what the policy server answers a step with, "
     "one action per tick from the tick the observation was read at. Since 0.7.0 it may answer a "
-    "PolicyOutput as select_action may (line 401, POLICY_OUTPUT), and a policy that takes a "
-    "`noise` keyword starts its sampling from it (line 398); the server passes none, so each "
+    "PolicyOutput as select_action may (line 535, POLICY_OUTPUT), and a policy that takes a "
+    "`noise` keyword starts its sampling from it (line 532); the server passes none, so each "
     "draws its own",
 )
 POLICY_OUTPUT = UpstreamRef(
@@ -141,8 +146,8 @@ POLICY_OUTPUT = UpstreamRef(
     src(_TYPES, 75),
     "a TypedDict whose `action` is the action and whose `prediction`, which it need not carry, "
     "is what the policy predicts besides (lines 82 and 83), new at 0.7.0, where both of "
-    f"PreTrainedPolicy's methods answer `Tensor | PolicyOutput` ({src(_POLICY, 392)} and line "
-    "408). LeRobot's own loop takes the action out of either with `policy_output_to_transition` "
+    f"PreTrainedPolicy's methods answer `Tensor | PolicyOutput` ({src(_POLICY, 526)} and line "
+    "542). LeRobot's own loop takes the action out of either with `policy_output_to_transition` "
     f"({src(_SYNC, 123)}; {src(f'{_PROCESSOR}/converters.py', 358)}). Of LeRobot's policies "
     "g05 answers one when it predicts something besides its action "
     f"({src('src/lerobot/policies/g05/modeling_g05.py', 1969)} and line 1992), and so does "
@@ -153,29 +158,31 @@ POLICY_OUTPUT = UpstreamRef(
     "(`pipeline.py`), so a policy that answered one would be served its action and none of its "
     "prediction",
 )
-POLICY_RESET = UpstreamRef("PreTrainedPolicy.reset()", "VERIFIED", src(_POLICY, 238))
+POLICY_RESET = UpstreamRef("PreTrainedPolicy.reset()", "VERIFIED", src(_POLICY, 372))
 GET_POLICY_CLASS = UpstreamRef(
-    "lerobot.policies.factory.get_policy_class(name)", "VERIFIED", src(_FACTORY, 62)
+    "lerobot.policies.factory.get_policy_class(name)", "VERIFIED", src(_FACTORY, 64)
 )
 MAKE_PRE_POST_PROCESSORS = UpstreamRef(
     "lerobot.policies.factory.make_pre_post_processors(policy_cfg, pretrained_path=None, "
     "pretrained_revision=None)",
     "VERIFIED",
-    src(_FACTORY, 158),
+    src(_FACTORY, 161),
     "a raw observation goes through the pre-processor and the action tensor through the "
     "post-processor before it is a RobotAction, and both load from the checkpoint at the "
     "revision given. Given a path, 0.7.0 first asks the type's own processor module for a "
-    "`make_<type>_pre_post_processors_from_pretrained` (lines 195 to 207, and lines 486 to "
-    "516), which GR00T alone of the types served has, and otherwise loads the saved JSONs "
+    "`make_<type>_pre_post_processors_from_pretrained` (lines 202 to 214, and lines 491 to "
+    "521), which GR00T alone of the types served has, and otherwise loads the saved JSONs "
     "with the overrides (`load_pretrained_policy_processors`, "
-    f"{src(f'{_PROCESSOR}/factory.py', 205)}), as 0.6.1 did. GR00T's builds its processors "
-    f"from its config only for a raw N1.7 checkpoint ({src(_GROOT_PROC, 497)}), one whose "
+    f"{src(f'{_PROCESSOR}/factory.py', 227)}), as 0.6.1 did. GR00T's builds its processors "
+    f"from its config only for a raw N1.7 checkpoint ({src(_GROOT_PROC, 503)}), one whose "
     f"config.json names no `type` ({src(_GROOT_CFG, 135)}), which the server refuses, and loads "
-    "the saved JSONs for every other (processor_groot.py line 516), so the JSONs the server "
-    "checked are the ones every served type loads",
+    "the saved JSONs for every other (processor_groot.py line 522), so the JSONs the server "
+    "checked are the ones every served type loads. New at 0.7.1: both ways take the policy "
+    "config's `trust_remote_code` as their consent unless the caller passes one (lines 191 to "
+    "194, CODE_CONSENT)",
 )
 MAKE_POLICY = UpstreamRef(
-    "lerobot.policies.factory.make_policy(cfg)", "VERIFIED", src(_FACTORY, 255)
+    "lerobot.policies.factory.make_policy(cfg)", "VERIFIED", src(_FACTORY, 263)
 )
 BUILD_INFERENCE_FRAME = UpstreamRef(
     "lerobot.policies.utils.build_inference_frame(observation, device, ds_features, task, "
@@ -220,21 +227,24 @@ TEMPORAL_ENSEMBLE = UpstreamRef(
 PROCESSOR_CLASS_IMPORT = UpstreamRef(
     "a processor step named by class is imported by its module path",
     "VERIFIED",
-    src(_PIPELINE, 1199),
+    src(_PIPELINE, 1235),
     "PolicyProcessorPipeline.from_pretrained resolves each step of a processor's JSON by its "
     "`registry_name`, or else imports whatever `module.Class` its `class` key names with "
     "importlib, so loading a checkpoint's processors can run any code the checkpoint points "
-    "at. This is why no Roboglot command loads a checkpoint in the process that owns the serial "
-    "bus",
+    "at. Since 0.7.1 a module outside `lerobot` is imported only with the caller's consent "
+    "(lines 1227 to 1232, CODE_CONSENT), and any module inside it still is. This is why no "
+    "Roboglot command loads a checkpoint in the process that owns the serial bus",
 )
 TOKENIZER_TRUSTS_REMOTE_CODE = UpstreamRef(
-    "ActionTokenizerProcessorStep.trust_remote_code defaults to True",
+    "ActionTokenizerProcessorStep.trust_remote_code, True by default until 0.7.1",
     "VERIFIED",
-    src(_TOKENIZER, 359),
-    "the action tokenizer step (`action_tokenizer_processor`, line 338) loads its tokenizer "
-    "trusting the repository's own code unless told not to. The observation tokenizer "
-    "SmolVLA, pi05, pi0 and X-VLA use (`tokenizer_processor`, line 57) loads one by "
-    "`tokenizer_name` at no revision (line 113), and SmolVLA names its backbone by an unpinned "
+    src(_TOKENIZER, 363),
+    "the action tokenizer step (`action_tokenizer_processor`, line 342) loads its tokenizer "
+    "trusting the repository's own code when told to, which until 0.7.1 it was unless told "
+    "not to, and since takes the consent CODE_CONSENT says. The observation tokenizer "
+    "SmolVLA, pi05, pi0 and X-VLA use (`tokenizer_processor`, line 58) loads one by "
+    "`tokenizer_name`, at the revision a `repo@revision` name carries and at none otherwise "
+    "(lines 114 to 117, new at 0.7.1), and SmolVLA names its backbone by an unpinned "
     f"Hub name (`vlm_model_name`, {src(_SMOLVLA_CFG, 85)}). The policy server allows no action "
     "tokenizer, forces trust_remote_code False on any step that has it, and pins every such "
     "name at a commit or a tag or refuses it (`pipeline.py`), and it refuses a step that keeps "
@@ -242,26 +252,49 @@ TOKENIZER_TRUSTS_REMOTE_CODE = UpstreamRef(
     "whatever the step names (PROCESSOR_ARTIFACTS). A SmolVLA config that leaves "
     "`vlm_model_name` out gets that default filled in, so it is refused. SmolVLA's build asks "
     "transformers for its backbone without saying trust_remote_code either way, or which "
-    f"attention to build it with ({src(_SMOLVLM, 92)}, to line 101), so a pinned model whose "
+    f"attention to build it with ({src(_SMOLVLM, 94)}, to line 105), so a pinned model whose "
     "files map a class to code (`auto_map`), name a repository or a flash attention as their "
     "attention (`attn_implementation`), name experts or carry a `quantization_config`, each a "
     "way to a kernel on the Hub that transformers 5 would run once the kernels package is "
     "installed, or whose directory in the Hub's cache holds anything but configs, tokenizer "
     "files and safetensors, is refused. A server with the kernels package installed at a "
-    "version transformers takes loads no checkpoint at all",
+    "version transformers takes loads no checkpoint at all. A `repo@revision` name, which "
+    "0.7.1 reads as a pin of its own, is no Hub id the server fetches, so it is refused as any "
+    "other name it cannot pin (`pipeline.nested_models`)",
+)
+CODE_CONSENT = UpstreamRef(
+    "PreTrainedConfig.trust_remote_code, False unless the caller says True",
+    "VERIFIED",
+    src(_POLICY_CFG, 90),
+    "new at 0.7.1: the consent to run code a checkpoint, or a model it names, brings with it, "
+    "which a checkpoint cannot give itself: `from_pretrained` sets it to what its caller passed, "
+    "False unless told (line 229), and a save leaves it out (line 179). The processors take it "
+    f"as theirs unless the caller passes one ({src(_FACTORY, 191)}, to line 194); a processor "
+    "step named by a `class` outside `lerobot` is refused without it (PROCESSOR_CLASS_IMPORT), "
+    "and so is a step whose saved config asks for it, and every step that takes the key is "
+    "built with the caller's "
+    f"consent, a step's own override first ({src(_PIPELINE, 1302)}, to line 1311). The action "
+    f"tokenizer step and GR00T's VLM step default to False ({src(_TOKENIZER, 363)}, "
+    f"{src(_GROOT_PROC, 2037)}), and GR00T's base, its backbone's config and pi0-FAST's "
+    f"tokenizer load with the policy config's ({src(f'{_GROOT}/modeling_groot.py', 114)}, "
+    f"{src(_GROOT_N17, 366)}, {src(f'{_PI0_FAST}/modeling_pi0_fast.py', 775)}), where at 0.7.0 "
+    "each trusted the repository's code, by default or hard-wired. The server sets it False on "
+    "the config every policy and both processors are built from, and tells any step whose saved "
+    "config has the key the same (`pipeline.fetch_checkpoint`), so what runs does not hang on "
+    "LeRobot's default",
 )
 PROCESSOR_ARTIFACTS = UpstreamRef(
     "a processor step's artifacts: directories inside the checkpoint that LeRobot loads in "
     "place of the config keys they name",
     "VERIFIED",
-    src(_PIPELINE, 1058),
+    src(_PIPELINE, 1079),
     "new at 0.7.0. A save asks every step for its `save_artifacts` and writes what the step "
     "saved into its config, and an `artifacts` mapping of config key to path beside it (lines "
-    "572 to 586); a load puts each path, inside the checkpoint's own directory, in its key's "
-    "place before the step is built (lines 1058 to 1114, from line 1035), downloading it whole "
+    "581 to 595); a load puts each path, inside the checkpoint's own directory, in its key's "
+    "place before the step is built (lines 1079 to 1128, from line 1054), downloading it whole "
     "from a Hub repository and nothing from a local one, and merges the overrides over that "
-    "(line 1259). The tokenizer step saves its tokenizer that way on every save, as "
-    f"`tokenizer` beside the JSON ({src(_TOKENIZER, 298)}, to line 305), so every SmolVLA, "
+    "(line 1300). The tokenizer step saves its tokenizer that way on every save, as "
+    f"`tokenizer` beside the JSON ({src(_TOKENIZER, 302)}, to line 309), so every SmolVLA, "
     "pi05, pi0 and X-VLA LeRobot 0.7.0 saves names its tokenizer `tokenizer` and declares it "
     "in `artifacts`, where a 0.6.1 save names the Hub repository and has no artifacts. Roboglot "
     "fetches no such directory and checks none, and a step whose `artifacts` named a model its "
@@ -277,14 +310,14 @@ CHECKPOINT_FILES = UpstreamRef(
     "config.json, model.safetensors, policy_preprocessor.json, policy_postprocessor.json, "
     "train_config.json",
     "VERIFIED",
-    src(_CONSTANTS, 82),
+    src(_CONSTANTS, 85),
     "the files a checkpoint is read from: the config (`CONFIG_NAME`, "
-    f"{src(_POLICY_CFG, 194)}), the weights (`SAFETENSORS_SINGLE_FILE`, {src(_POLICY, 199)}), "
-    "the two processors under their default names (lines 82 and 83), and the training run's "
-    f"config (`TRAIN_CONFIG_NAME`, {src(_TRAIN_CFG, 44)}). The first two names are "
-    "huggingface_hub's constants, the same in the 1.33.0 `uv.lock` holds and in the 2.4.0 CI's "
-    "policy job installs. The policy server fetches each at the revision named, the config and "
-    "the processors before anything else, and nothing else of the repository",
+    f"{src(_POLICY_CFG, 201)}), the weights (`SAFETENSORS_SINGLE_FILE`, {src(_POLICY, 276)}), "
+    "the two processors under their default names (lines 85 and 86), and the training run's "
+    "config (`TRAIN_CONFIG_NAME`, line 21, which 0.7.1 moved here from `configs/train.py`). The "
+    "first two names are huggingface_hub's constants, the same in the 1.33.0 `uv.lock` holds "
+    "where LeRobot installs and in 2.7.0. The policy server fetches each at the revision named, "
+    "the config and the processors before anything else, and nothing else of the repository",
 )
 CONFIG_FILE = "config.json"
 WEIGHTS_FILE = "model.safetensors"
@@ -295,22 +328,25 @@ TRAIN_CONFIG_FILE = "train_config.json"
 TRAIN_DATASET = UpstreamRef(
     "train_config.json's dataset.repo_id and dataset.revision; meta/info.json's fps",
     "VERIFIED",
-    src(_DEFAULT_CFG, 35),
-    f"the dataset a policy was trained on (`dataset: DatasetConfig`, {src(_TRAIN_CFG, 127)}), "
-    "by its Hub id and a revision that may be None (line 48), and the rate that dataset was "
-    f"recorded at, the `fps` of its `meta/info.json` (`INFO_PATH`, {src(_DATASET_UTILS, 96)}, "
-    "and `DatasetInfo.fps`, line 197). No config carries a rate (CONFIG_HAS_NO_RATE), so this "
+    src(_DEFAULT_CFG, 37),
+    f"the dataset a policy was trained on (`dataset: DatasetConfig`, {src(_TRAIN_CFG, 146)}), "
+    "by its Hub id and a revision that may be None (line 54), and the rate that dataset was "
+    f"recorded at, the `fps` of its `meta/info.json` (`INFO_PATH`, {src(_DATASET_UTILS, 101)}, "
+    "and `DatasetInfo.fps`, line 203). No config carries a rate (CONFIG_HAS_NO_RATE), so this "
     "is where the policy server reads one when it is given no --fps, and only at a commit or a "
     "tag: the checkpoint chose that revision, and a branch would give a rate that could change "
-    "between two serves",
+    "between two serves. New at 0.7.1: a dataset may be a Storage Bucket's (`repo_type`, line "
+    "41) or sit in a folder of its repository beside others (`subfolder`, line 49), where the "
+    "`meta/info.json` at the root is another dataset's or none, so the server refuses to read a "
+    "rate for either",
 )
 DATASET_INFO_FILE = "meta/info.json"
 FEATURE_KEYS = UpstreamRef(
     "observation.state, observation.images.<name>, action",
     "VERIFIED",
-    src(_CONSTANTS, 24),
+    src(_CONSTANTS, 26),
     "the keys a policy's state, its images and its action go by (`OBS_STATE`, `OBS_IMAGES` "
-    "line 26, `ACTION` line 35). build_inference_frame takes an image's frame from the raw "
+    "line 28, `ACTION` line 37). build_inference_frame takes an image's frame from the raw "
     "observation under its key with `observation.images.` cut off "
     f"({src('src/lerobot/utils/feature_utils.py', 135)}), so the server hands it each camera's "
     "frame under that name",
@@ -342,15 +378,15 @@ DEFAULT_PROCESSOR_STEPS = UpstreamRef(
     "rename_observations_processor, to_batch_processor, device_processor, normalizer_processor, "
     "unnormalizer_processor",
     "VERIFIED",
-    src(f"{_PROCESSOR}/factory.py", 104),
+    src(f"{_PROCESSOR}/factory.py", 126),
     "LeRobot's default steps (make_default_policy_processor_steps), "
-    "and all of ACT's (line 167), under the names they register "
-    f"({src(f'{_PROCESSOR}/rename_processor.py', 26)}, "
+    "and all of ACT's (line 189), under the names they register "
+    f"({src(f'{_PROCESSOR}/rename_processor.py', 27)}, "
     f"{src(f'{_PROCESSOR}/batch_processor.py', 211)}, {src(_DEVICE, 34)}, "
     f"{src(_NORMALIZE, 428)} and line 502). Every served type's processors are built from all "
-    f"five but GR00T N1.7's, which leave the normaliser pair out ({src(_GROOT_PROC, 368)}). A "
+    f"five but GR00T N1.7's, which leave the normaliser pair out ({src(_GROOT_PROC, 374)}). A "
     "processor JSON names each step by that name. New at 0.7.0: building them raises unless "
-    "the config's device and features are set (lines 119 to 123), which the server never "
+    "the config's device and features are set (lines 141 to 145), which the server never "
     "meets, since it loads a checkpoint's saved processors and builds none",
 )
 DEFAULT_STEP_NAMES = (
@@ -366,7 +402,7 @@ SMOLVLA_PROCESSOR_STEPS = UpstreamRef(
     src(f"{_SMOLVLA}/processor_smolvla.py", 68),
     "the steps SmolVLA's pre-processor adds to the default ones (lines 68 and 69), under the "
     f"names they register ({src(f'{_PROCESSOR}/newline_task_processor.py', 24)} and "
-    f"{src(_TOKENIZER, 57)}). With the default ones, the only steps a SmolVLA may name",
+    f"{src(_TOKENIZER, 58)}). With the default ones, the only steps a SmolVLA may name",
 )
 SMOLVLA_STEP_NAMES = ("smolvla_new_line_processor", "tokenizer_processor")
 PI05_PROCESSOR_STEPS = UpstreamRef(
@@ -376,7 +412,7 @@ PI05_PROCESSOR_STEPS = UpstreamRef(
     src(f"{_PI05}/processor_pi05.py", 137),
     "the steps pi05's processors add to the default ones (to line 168), under the names they "
     f"register ({src(_RELATIVE, 102)}, {src(f'{_PI05}/processor_pi05.py', 42)}, "
-    f"{src(_TOKENIZER, 57)} and {src(_RELATIVE, 195)}). With the default ones, the only steps "
+    f"{src(_TOKENIZER, 58)} and {src(_RELATIVE, 195)}). With the default ones, the only steps "
     "a pi05 may name. Changed at 0.7.0: the tokenizer step names `text_tokenizer_name` "
     "(line 158, TEXT_TOKENIZER_NAME) where 0.6.1 wrote PaliGemma's, and the state step leaves "
     "the state out of the prompt for a pi05 with proprioceptive memory (line 155, PI05_MEMORY)",
@@ -395,7 +431,7 @@ PI0_PROCESSOR_STEPS = UpstreamRef(
     "the steps pi0's processors add to the default ones (to line 154): pi05's, without its "
     "state tokenizer and with a step that ends the task with a newline for PaliGemma's "
     f"tokenizer, under the names they register ({src(f'{_PI0}/processor_pi0.py', 38)}, "
-    f"{src(_TOKENIZER, 57)}, {src(_RELATIVE, 102)} and {src(_RELATIVE, 195)}). Its tokenizer is "
+    f"{src(_TOKENIZER, 58)}, {src(_RELATIVE, 102)} and {src(_RELATIVE, 195)}). Its tokenizer is "
     "`text_tokenizer_name` (line 141, TEXT_TOKENIZER_NAME), `google/paligemma-3b-pt-224` unless "
     "a config says otherwise, where 0.6.1 wrote PaliGemma's, and its actions are absolute, or "
     "relative to the state and made absolute again when `use_relative_actions` says so "
@@ -430,7 +466,7 @@ XVLA_PROCESSOR_STEPS = UpstreamRef(
     src(f"{_XVLA}/processor_xvla.py", 66),
     "the steps X-VLA's pre-processor adds to the default ones (to line 74), and "
     "`xvla_image_scale` (line 179), which its own factory does not use, under the names they "
-    f"register ({src(_TOKENIZER, 57)}, lines 229, 303 and 380). Each but the tokenizer is a fixed "
+    f"register ({src(_TOKENIZER, 58)}, lines 229, 303 and 380). Each but the tokenizer is a fixed "
     "transform of the data: `xvla_image_to_float` takes an image from 0..255 to 0..1, "
     "`xvla_imagenet_normalize` normalises it by ImageNet's statistics, `xvla_image_scale` takes "
     "it from 0..1 back to 0..255, and `xvla_add_domain_id` hands the model the domain its data "
@@ -457,7 +493,7 @@ XVLA_ACTION_MODES = UpstreamRef(
     "VERIFIED",
     src(f"{_XVLA}/action_hub.py", 113),
     "the spaces X-VLA's head decodes its answer in, chosen by config.json's `action_mode`, lowered "
-    f"({src(f'{_XVLA}/modeling_xvla.py', 69)}), and `ee6d` unless it says otherwise "
+    f"({src(f'{_XVLA}/modeling_xvla.py', 73)}), and `ee6d` unless it says otherwise "
     f"({src(f'{_XVLA}/configuration_xvla.py', 122)}). `ee6d` and `agibot_ee6d` (line 220) are an "
     "end effector's position, its rotation in six numbers and a gripper, `joint` (line 175) is "
     "two arms of six joints with their grippers put through a sigmoid, `franka_joint7` (line "
@@ -474,15 +510,15 @@ GROOT_PROCESSOR_STEPS = UpstreamRef(
     "groot_n1_7_pack_inputs_v1, groot_n1_7_vlm_encode_v1, groot_n1_7_action_decode_v1, "
     "groot_action_unpack_unnormalize_v2, relative_actions_processor, absolute_actions_processor",
     "VERIFIED",
-    src(_GROOT_PROC, 1215),
+    src(_GROOT_PROC, 1223),
     "the steps GR00T N1.7's processors are built from besides the default ones "
-    "(`make_groot_pre_post_processors`, to line 1286): the step that packs the cameras, the "
-    "state and the task (registered at line 1493), the one that encodes them with the "
-    "backbone's own processor (line 2003), and one of two that decode the answer, the one for a "
-    "checkpoint whose statistics come grouped by the actions they normalise (line 2263) and the "
-    "one for a checkpoint that took its dataset's (line 2427), with the relative and absolute "
+    "(`make_groot_pre_post_processors`, to line 1295): the step that packs the cameras, the "
+    "state and the task (registered at line 1511), the one that encodes them with the "
+    "backbone's own processor (line 2021), and one of two that decode the answer, the one for a "
+    "checkpoint whose statistics come grouped by the actions they normalise (line 2282) and the "
+    "one for a checkpoint that took its dataset's (line 2446), with the relative and absolute "
     "steps a checkpoint that learned relative actions with no grouped statistics adds (lines "
-    "1244 and 1285). With the default ones, the only steps a GR00T may name",
+    "1253 and 1294). With the default ones, the only steps a GR00T may name",
 )
 GROOT_STEP_NAMES = (
     "groot_n1_7_pack_inputs_v1",
@@ -502,38 +538,43 @@ GROOT_BASE_MODEL = UpstreamRef(
     "refuses rather than let LeRobot load at no revision, as it refuses a SmolVLA naming no "
     "backbone. `GrootPolicy` builds `GR00TN17.from_pretrained(base_model_path)` "
     f"({src(f'{_GROOT}/modeling_groot.py', 111)}), which `snapshot_download`s the whole "
-    f"repository at no revision unless it is a local directory ({src(_GROOT_N17, 928)}, to "
-    "line 938) and loads its weights, and the checkpoint's own are loaded over them, strictly "
+    f"repository at no revision unless it is a local directory ({src(_GROOT_N17, 934)}, to "
+    "line 944) and loads its weights, and the checkpoint's own are loaded over them, strictly "
     "(modeling_groot.py lines 208 to 244). The server pins it, fetches its configs and "
     "safetensors, and hands the build that directory. The backbone is built from a config "
-    "LeRobot carries and never fetched (line 923, and lines 359 to 363), with `flash_attention_2` "
+    "LeRobot carries and never fetched (line 929, and lines 360 to 369), with `flash_attention_2` "
     "as its attention when the checkpoint's own `use_flash_attention` is true and flash_attn "
-    "imports, and `sdpa` when it is true and does not (lines 286 to 293), but only while the "
+    "imports, and `sdpa` when it is true and does not (lines 287 to 294), but only while the "
     "base's config.json names `nvidia/Cosmos-Reason2-2B` as its `model_name`, or none, which "
-    "means the same (line 85, and line 767): any other is fetched as an AutoConfig trusting its "
-    "repository's code, at no revision (line 362), so the server reads the pinned base's "
+    "means the same (line 86, and line 773): any other is fetched as an AutoConfig, at the "
+    "revision a `repo@revision` name carries or at none, trusting its repository's code with "
+    "the consent CODE_CONSENT says, where 0.7.0 trusted it unasked (lines 363 to 368), so the "
+    "server reads the pinned base's "
     "config.json before any weight and refuses another backbone. It fetches the rest of the "
     "base at the commit that read found, since a tag asked again could name another commit by "
     "then, whose config.json nobody read. It refuses a checkpoint whose `use_flash_attention` "
     "is true, since transformers swaps a flash attention for a kernel it fetches from the Hub "
     "when flash_attn cannot run and the kernels package is installed. `GR00TN17Config` sets "
-    "every key the base's config.json holds as it comes (lines 169 to 174), "
+    "every key the base's config.json holds as it comes (lines 170 to 175), "
     "`_attn_implementation_internal` among them, which transformers drops from a config of its "
     "own, so every key of it whose name holds `attn_implementation` is read for a kernel",
 )
 GROOT_BACKBONE = "nvidia/Cosmos-Reason2-2B"
 """The backbone GROOT_BASE_MODEL says LeRobot builds from a config of its own."""
 GROOT_VLM_PROCESSOR = UpstreamRef(
-    "GrootN17VLMEncodeStep loads its tokenizer and processors with trust_remote_code=True",
+    "GrootN17VLMEncodeStep loads its tokenizer and processors with the step's "
+    "trust_remote_code, hard-wired True until 0.7.1",
     "VERIFIED",
-    src(_GROOT_PROC, 1330),
+    src(_GROOT_PROC, 1339),
     "`_build_n1_7_processor` loads `AutoTokenizer`, `Qwen2VLImageProcessor` and "
-    "`Qwen3VLVideoProcessor` from the step's `model_name` with trust_remote_code=True, hard-wired "
-    "(to line 1334), the first time the step runs (`proc`, line 2033, to line 2037), so on a "
+    "`Qwen3VLVideoProcessor` from the step's `model_name` (to line 1352), trusting their code "
+    "with the step's `trust_remote_code`, False unless the caller consents (line 2037, "
+    "CODE_CONSENT), where 0.7.0 trusted it, hard-wired. It does so the first time the step runs "
+    "(`proc`, line 2052, to line 2056), so on a "
     "session's first chunk and not when the server starts. `nvidia/Cosmos-Reason2-2B`, the one "
-    "LeRobot's factory names (line 1220), is gated, and it is also what a step that names no "
-    f"`model_name` is built with (line 2018, and {src(_GROOT_CFG, 48)}), as at 0.6.1, so such a "
-    "step would load it at no revision, trusting its code. The server pins `model_name`, "
+    "LeRobot's factory names (line 1228), is gated, and it is also what a step that names no "
+    f"`model_name` is built with (line 2036, and {src(_GROOT_CFG, 48)}), as at 0.6.1, so such a "
+    "step would load it at no revision. The server pins `model_name`, "
     "fetches its configs and tokenizer files and no `.py` and no weight, and refuses its "
     "directory if it holds anything else or maps a class to code (`auto_map`), so with "
     "trust_remote_code set there is no code of the repository's own for it to trust. It "
@@ -546,19 +587,19 @@ GROOT_DECODE = UpstreamRef(
     "groot_n1_7_action_decode_v1 unnormalises each action group and makes a relative one "
     "absolute against the state the pack step cached",
     "VERIFIED",
-    src(_GROOT_PROC, 2263),
+    src(_GROOT_PROC, 2282),
     "each group the checkpoint's `modality_config` names is unnormalised by its own statistics "
-    "(lines 2326 to 2355), its `rep` and `type` read lowered (`config_value`, utils.py line 88), "
+    "(lines 2345 to 2374), its `rep` and `type` read lowered (`config_value`, utils.py line 88), "
     "and a RELATIVE NON_EEF group has the raw state the pack step cached "
-    "added back (lines 2357 to 2380), where an EEF one is a pose composed with xyz+rot6d "
-    "(lines 2381 and 2382). With no `raw_stats` or `modality_config` it hands the action back "
-    "still normalised (lines 2297 and 2298), and LIBERO's transform makes the gripper -1 or 1 "
-    "(line 2244, to 2257), as `action_decode_transform` says, which `libero_sim` gets "
+    "added back (lines 2376 to 2399), where an EEF one is a pose composed with xyz+rot6d "
+    "(lines 2400 and 2401). With no `raw_stats` or `modality_config` it hands the action back "
+    "still normalised (lines 2316 and 2317), and LIBERO's transform makes the gripper -1 or 1 "
+    "(line 2263, to 2276), as `action_decode_transform` says, which `libero_sim` gets "
     f"unless it says otherwise ({src(_GROOT_CFG, 410)}, to line 413, and processor_groot.py line "
-    "525). A checkpoint that took its dataset's statistics decodes through "
+    "532). A checkpoint that took its dataset's statistics decodes through "
     "`groot_action_unpack_unnormalize_v2` instead, over its state file's `action` min and max "
-    "(lines 2452 to 2473), still normalised with no statistics or `normalize_min_max` off, and "
-    "with LIBERO's gripper -1 or 1 (lines 2475 to 2482). The server serves a GR00T whose every "
+    "(lines 2471 to 2492), still normalised with no statistics or `normalize_min_max` off, and "
+    "with LIBERO's gripper -1 or 1 (lines 2494 to 2501). The server serves a GR00T whose every "
     "group is NON_EEF, with its statistics, and no LIBERO transform",
 )
 GROOT_NON_EEF = "non_eef"
@@ -572,9 +613,9 @@ by default, and the `action_decode_transform` that means that default."""
 GROOT_WHOLE_CHUNK = UpstreamRef(
     "a relative GR00T's chunk is decoded whole, against the state it was predicted from",
     "VERIFIED",
-    src(_GROOT_PROC, 2309),
+    src(_GROOT_PROC, 2328),
     "the decode step refuses to decode a relative checkpoint's actions one at a time (to line "
-    f"2314), and `GrootPolicy.select_action` refuses a relative policy outright "
+    f"2333), and `GrootPolicy.select_action` refuses a relative policy outright "
     f"({src(f'{_GROOT}/modeling_groot.py', 549)}, to line 555): it is predict_action_chunk and "
     "the post-processor over the whole chunk, which is how the server runs every chunked "
     "policy (POLICY_PIPELINE)",
@@ -586,10 +627,10 @@ GROOT_PERCENTILE_STATS = UpstreamRef(
     "the pack step's statistics, the ones its state file holds, are min, max, mean and std "
     "flattened from the grouped ones, with q01 and q99 standing in for min and max under "
     "`use_percentiles` (lines 158 to 164), and its state_dict is those alone "
-    f"({src(_GROOT_PROC, 1980)}), so no `observation.state.q01` is where NORMALIZER_STATS looks "
+    f"({src(_GROOT_PROC, 1998)}), so no `observation.state.q01` is where NORMALIZER_STATS looks "
     "and the frame check would go unmade. The grouped statistics are the pack step's "
     "`raw_stats`, the state's and the absolute action's grouped as the actions are (lines "
-    "993 to 1001), so the server reads the state's and the action's q01 and q99 from there, "
+    "1001 to 1009), so the server reads the state's and the action's q01 and q99 from there, "
     "group by group in `modality_config`'s order, before any weight. A checkpoint that took its "
     "dataset's statistics keeps them in its state file, q01 and q99 among them where the "
     "dataset had them, and is read as every other type's is",
@@ -597,9 +638,9 @@ GROOT_PERCENTILE_STATS = UpstreamRef(
 GROOT_N1_5_REMOVED = UpstreamRef(
     "LeRobot 0.7.0 serves GR00T N1.7 alone, and refuses N1.5's step names",
     "VERIFIED",
-    src(_GROOT_PROC, 2546),
+    src(_GROOT_PROC, 2565),
     "N1.5's processors name `groot_pack_inputs_v3`, `groot_eagle_encode_v3`, "
-    "`groot_eagle_collate_v3` and `groot_action_unpack_unnormalize_v1` (to line 2551), which "
+    "`groot_eagle_collate_v3` and `groot_action_unpack_unnormalize_v1` (to line 2570), which "
     "LeRobot registers only as stubs that fail with its removal guidance, and an N1.5 config "
     f"sets `tokenizer_assets_repo` ({src(_GROOT_CFG, 365)}, refused at line 392) or names an "
     "N1.5 base (`infer_groot_model_version`, lines 105 to 119), as at 0.6.1. The server refuses "
@@ -617,11 +658,11 @@ GROOT_IMAGE_FALLBACK = UpstreamRef(
     "GR00T's pack step feeds every camera in alphabetical order when none is one its video "
     "modality keys name",
     "VERIFIED",
-    src(_GROOT_PROC, 1524),
+    src(_GROOT_PROC, 1542),
     "the pack step orders the views it hands the backbone by the checkpoint's "
-    "`video_modality_keys` (to line 1582): a key no camera matches is dropped, so the model sees "
+    "`video_modality_keys` (to line 1600): a key no camera matches is dropped, so the model sees "
     "fewer views than it learned on, and with none matching it falls back to every camera in "
-    "alphabetical order (lines 1548 to 1559). It pads no missing view, so the arm needs a camera "
+    "alphabetical order (lines 1566 to 1577). It pads no missing view, so the arm needs a camera "
     "for every image a GR00T looks at, and the server refuses a checkpoint whose modality keys "
     "name an image its config.json does not",
 )
@@ -629,15 +670,15 @@ GROOT_INFERENCE_PACKAGES = UpstreamRef(
     "a GR00T N1.7 answers with diffusers and dm-tree beside what every family needs, and "
     "LeRobot's own [groot] extra adds the rest for training",
     "VERIFIED",
-    src(_GROOT_N17, 472),
+    src(_GROOT_N17, 478),
     "the action head is built only with diffusers installed (`require_package`, and again in "
     "`action_head/cross_attention_dit.py` lines 52 and 112), and every step's inputs go through "
-    f"dm-tree (line 873). LeRobot's `[groot]` extra ({src('pyproject.toml', 242)}) adds peft, "
+    f"dm-tree (line 879). LeRobot's `[groot]` extra ({src('pyproject.toml', 235)}) adds peft, "
     "timm, decord and its `[dataset]` extra, which brings datasets, pyarrow, pandas, av and "
-    "torchcodec, for training: its own note (line 246) says the dataset is built for "
+    "torchcodec, for training: its own note (line 239) says the dataset is built for "
     "relative-action training statistics, and processor_groot.py requires datasets only in "
-    f"`_make_relative_action_training_stats_from_dataset_meta` ({src(_GROOT_PROC, 811)}, line "
-    "820). So the server's extra brings diffusers and dm-tree, about 25 MB, rather than "
+    f"`_make_relative_action_training_stats_from_dataset_meta` ({src(_GROOT_PROC, 818)}, line "
+    "827). So the server's extra brings diffusers and dm-tree, about 25 MB, rather than "
     "LeRobot's `[groot]`, about 340 MB, and the server refuses a GR00T before a pin or a weight "
     "when either is missing, since LeRobot would find out only once the model is built",
 )
@@ -658,21 +699,21 @@ XVLA_LIBERO_ROTATION = UpstreamRef(
 XVLA_STRICT_LOAD = UpstreamRef(
     "XVLAPolicy.from_pretrained loads its weights strictly",
     "VERIFIED",
-    src(f"{_XVLA}/modeling_xvla.py", 468),
-    "whatever `strict` it is passed (line 480), it loads its state dict with strict=True (line "
-    "548), once it has put back the tied embedding a save drops (lines 539 to 546), so the "
+    src(f"{_XVLA}/modeling_xvla.py", 472),
+    "whatever `strict` it is passed (line 484), it loads its state dict with strict=True (line "
+    "552), once it has put back the tied embedding a save drops (lines 543 to 550), so the "
     "server's strict=True asks nothing more of it. Its Florence-2 is built from config.json's "
-    f"`florence_config` ({src(f'{_XVLA}/configuration_xvla.py', 170)}, and line 87 here), never "
+    f"`florence_config` ({src(f'{_XVLA}/configuration_xvla.py', 170)}, and line 91 here), never "
     "fetched, so the only model an X-VLA names is its tokenizer's, `facebook/bart-large` unless "
     "it says otherwise (configuration_xvla.py line 105)",
 )
 DEVICE_OVERRIDE = UpstreamRef(
     'overrides={"device_processor": {"device": device}}',
     "VERIFIED",
-    src("src/lerobot/rollout/context.py", 631),
+    src("src/lerobot/rollout/context.py", 641),
     "how upstream's own loops put a loaded pre-processor on the device they run on (and "
-    f"{src('src/lerobot/scripts/lerobot_eval.py', 873)}): an override keyed by the step's "
-    f"registry name, merged over its saved config ({src(_PIPELINE, 1259)}). The server puts "
+    f"{src('src/lerobot/scripts/lerobot_eval.py', 872)}): an override keyed by the step's "
+    f"registry name, merged over its saved config ({src(_PIPELINE, 1300)}). The server puts "
     "the post-processor's device step on the CPU, so the actions it answers with are there",
 )
 DEVICE_STEP = "device_processor"
@@ -686,7 +727,7 @@ AUTO_DEVICE = UpstreamRef(
 PROCESSOR_RESET = UpstreamRef(
     "DataProcessorPipeline.reset()",
     "VERIFIED",
-    src(_PIPELINE, 1721),
+    src(_PIPELINE, 1775),
     "resets every step that keeps state. The server resets the policy and both processors at "
     f"every session's reset, as upstream's sync inference does ({src(_SYNC, 85)}, to line 90), "
     "which 0.7.0 moved from `lerobot.rollout.inference` to `lerobot.inference`",
@@ -706,7 +747,7 @@ ACTION_FEATURE_NAMES = UpstreamRef(
     "VERIFIED",
     src(_PI05_CFG, 74),
     "the names of the action's dimensions, filled from the dataset by make_policy "
-    f"({src(_FACTORY, 344)}) on the policies that have the field, pi0's among them "
+    f"({src(_FACTORY, 352)}) on the policies that have the field, pi0's among them "
     f"({src(f'{_PI0}/configuration_pi0.py', 59)}). The server reports them where a checkpoint "
     "has them, and the arm's side checks them against its bus's motors",
 )
@@ -716,11 +757,11 @@ MISSING_IMAGES_PADDED = UpstreamRef(
     src(f"{_SMOLVLA}/modeling_smolvla.py", 391),
     "an image key with nothing under it is left out (SmolVLA pads up to `empty_cameras` of "
     "them, line 426), and only all of them missing raises (line 394, pi05's "
-    f"{src(f'{_PI05}/modeling_pi05.py', 1375)}, and pi0's "
-    f"{src(f'{_PI0}/modeling_pi0.py', 1013)}, which pads each missing one with -1 and a mask of "
-    "zero, to line 1062). X-VLA stacks the images it is given and pads them out to "
-    f"`num_image_views` with zeros and a mask of zero ({src(f'{_XVLA}/modeling_xvla.py', 351)}, "
-    "to line 381, only all of them missing raising). ACT takes every image it names, and so "
+    f"{src(f'{_PI05}/modeling_pi05.py', 1370)}, and pi0's "
+    f"{src(f'{_PI0}/modeling_pi0.py', 1008)}, which pads each missing one with -1 and a mask of "
+    "zero, to line 1057). X-VLA stacks the images it is given and pads them out to "
+    f"`num_image_views` with zeros and a mask of zero ({src(f'{_XVLA}/modeling_xvla.py', 355)}, "
+    "to line 385, only all of them missing raising). ACT takes every image it names, and so "
     "does GR00T (GROOT_IMAGE_FALLBACK) "
     f"(`predict_action_chunk` stacks each, {src(_ACT_MODEL, 134)}), so the arm's side "
     "refuses an ACT with an image no camera is mapped to, and says which of the others' go "
@@ -748,7 +789,7 @@ RELATIVE_ACTIONS = UpstreamRef(
     "of the tick it was played at. At 0.7.0 the step holds its state while the policy it is "
     "bound to has actions queued (lines 148 to 152, `bind_relative_anchor` line 247), and "
     "LeRobot's rollout and eval bind it "
-    f"({src('src/lerobot/rollout/context.py', 645)}, and lerobot_eval.py line 281), so its own "
+    f"({src('src/lerobot/rollout/context.py', 655)}, and lerobot_eval.py line 280), so its own "
     f"loop, still a pre-processor every tick ({src(_SYNC, 122)}), now makes a chunk absolute "
     "against the state it was predicted from. That is what the policy server does over a whole "
     "chunk at once, as OpenPI's AbsoluteActions does: it binds nothing and needs nothing bound, "
@@ -758,15 +799,15 @@ RELATIVE_ACTIONS = UpstreamRef(
 PI05_FROM_PRETRAINED = UpstreamRef(
     "PI05Policy.from_pretrained returns the model without its weights when they do not load",
     "VERIFIED",
-    src(f"{_PI05}/modeling_pi05.py", 1102),
+    src(f"{_PI05}/modeling_pi05.py", 1097),
     "pi05 overrides the loader: a model.safetensors it cannot read returns the model as it was "
-    "built (line 1181), and a load_state_dict that raises is caught and printed "
-    "(line 1212), so a pi05 whose weights did not load comes back as a random network with only "
+    "built (line 1176), and a load_state_dict that raises is caught and printed "
+    "(line 1207), so a pi05 whose weights did not load comes back as a random network with only "
     "a printed line to say so. Changed at 0.7.0: a class that sets `use_native_pretrained_loader` "
-    "takes LeRobot's own loader instead (lines 1118 to 1131), which pi05 does not (line 1070), "
-    "and the key work moved into `_convert_openpi_state_dict` (line 1216): "
-    "`_fix_pytorch_state_dict_keys` (line 1251), a `model.` prefix, and "
-    "`_prepare_pretrained_state_dict` (line 1238, to line 1249), which fills "
+    "takes LeRobot's own loader instead (lines 1113 to 1126), which pi05 does not (line 1065), "
+    "and the key work moved into `_convert_openpi_state_dict` (line 1211): "
+    "`_fix_pytorch_state_dict_keys` (line 1246), a `model.` prefix, and "
+    "`_prepare_pretrained_state_dict` (line 1233, to line 1244), which fills "
     "`model.proprio_history_proj.weight` and `.bias` from the model as it was built when the "
     "config sets `use_proprioceptive_memory` and the checkpoint lacks them. The policy server "
     "loads a pi05's weights as that loader does, `_fix_pytorch_state_dict_keys` and a `model.` "
@@ -780,12 +821,12 @@ PI05_MEMORY = UpstreamRef(
     "a pi05 with MEM keeps one observation each time it is asked, and looks back over them "
     "memory_stride apart",
     "VERIFIED",
-    src(f"{_PI05}/modeling_pi05.py", 1454),
+    src(f"{_PI05}/modeling_pi05.py", 1449),
     "new at 0.7.0: with `use_visual_memory` or `use_proprioceptive_memory` set "
     f"({src(_PI05_CFG, 50)} and line 51), a pi05 keeps a ring of `(memory_frames - 1) * "
-    "memory_stride + 1` observations (lines 1327 to 1341), adds one each time `select_action` "
-    "(line 1500) or `predict_action_chunk` (line 1533) is asked with a single observation, and "
-    "hands the model `memory_frames` of them `memory_stride` apart (lines 1477 to 1482), a "
+    "memory_stride + 1` observations (lines 1322 to 1336), adds one each time `select_action` "
+    "(line 1495) or `predict_action_chunk` (line 1528) is asked with a single observation, and "
+    "hands the model `memory_frames` of them `memory_stride` apart (lines 1472 to 1477), a "
     "stride its config counts in the dataset's frames (configuration_pi05.py lines 46 to 49). "
     "LeRobot's own loop asks it every tick. The server asks it once a chunk, so the history it "
     "saw would reach `n_action_steps` times as far back as the one it learned on, and a pi05 "
@@ -796,20 +837,20 @@ PI05_MEMORY_FLAGS = ("use_visual_memory", "use_proprioceptive_memory")
 PI0_FROM_PRETRAINED = UpstreamRef(
     "PI0Policy.from_pretrained returns the model without its weights when they do not load",
     "VERIFIED",
-    src(f"{_PI0}/modeling_pi0.py", 802),
+    src(f"{_PI0}/modeling_pi0.py", 797),
     "pi0's loader is pi05's: a model.safetensors it cannot read returns the model as it was "
-    "built (lines 863 to 866), and a load_state_dict that raises is caught and printed (lines "
-    "912 and 913), so a pi0 whose weights did not load comes back as a random network. It "
+    "built (lines 858 to 861), and a load_state_dict that raises is caught and printed (lines "
+    "907 and 908), so a pi0 whose weights did not load comes back as a random network. It "
     "kept 0.6.1's shape at 0.7.0, with none of pi05's new loader switch, conversion or memory. "
     "The policy server loads a pi0's weights the way it loads a pi05's, with pi0's own "
-    "`_fix_pytorch_state_dict_keys` (line 917) and a `model.` prefix, strictly and with nothing "
+    "`_fix_pytorch_state_dict_keys` (line 912) and a `model.` prefix, strictly and with nothing "
     "caught",
 )
 LEGACY_VISION_KEYS = UpstreamRef(
     "PreTrainedPolicy renames a state dict's vision_tower.vision_model. keys to vision_tower. as "
     "it loads one",
     "VERIFIED",
-    src(_POLICY, 110),
+    src(_POLICY, 134),
     "new at 0.7.0, which moved to transformers 5.22 (LeRobot #5220, in its release notes): "
     "`__init__` registers `rename_legacy_vision_model_keys` as a `load_state_dict` pre-hook "
     f"({src(_UTILS, 102)}, to line 107), for checkpoints saved before transformers 5.6 "
@@ -820,13 +861,15 @@ LEGACY_VISION_KEYS = UpstreamRef(
     "(`tests/test_policy_pipeline.py`)",
 )
 PI0_FAST_REMOTE_CODE = UpstreamRef(
-    "PI0FastPolicy loads the FAST tokenizer with trust_remote_code=True",
+    "PI0FastPolicy loads the FAST tokenizer trusting its code, hard-wired until 0.7.1",
     "VERIFIED",
-    src(f"{_PI0_FAST}/modeling_pi0_fast.py", 771),
-    "`PI0FastPolicy.__init__` loads `AutoProcessor.from_pretrained(config.action_tokenizer_name, "
-    "trust_remote_code=True)` (to line 773), hard-wired in the policy rather than in a "
-    "processor step an override could reach, so the FAST tokenizer's repository runs its own "
-    "Python wherever a pi0_fast is built. `action_tokenizer_name` is "
+    src(f"{_PI0_FAST}/modeling_pi0_fast.py", 774),
+    "`PI0FastPolicy.__init__` loads `AutoProcessor.from_pretrained` for "
+    "`config.action_tokenizer_name` (to line 776) in the policy rather than in a processor step "
+    "an override could reach. At 0.7.0 it said trust_remote_code=True, so the FAST tokenizer's "
+    "repository ran its own Python wherever a pi0_fast was built; since 0.7.1 it says the policy "
+    "config's consent (CODE_CONSENT), and without it the load fails and says to give it "
+    "(lines 793 to 800). `action_tokenizer_name` is "
     "`lerobot/fast-action-tokenizer` unless a config says otherwise "
     f"({src(f'{_PI0_FAST}/configuration_pi0_fast.py', 65)}), and the type registers as "
     "`pi0_fast` at line 30. The server refuses the type before it reads anything past "
@@ -847,10 +890,10 @@ ASYNC_PICKLE = UpstreamRef(
     "(`async_inference/policy_server.py` and `robot_client.py`, read at v0.6.1), so anything "
     "that could reach the port ran code on the other side. 0.7.0 removed "
     "`lerobot.async_inference` and its `[async]` extra, and `lerobot.remote_inference`, over "
-    f"zenoh and msgpack (`[remote]`, {src('pyproject.toml', 291)}), took its place. Its server "
+    f"zenoh and msgpack (`[remote]`, {src('pyproject.toml', 290)}), took its place. Its server "
     f"and its client decode every message with this codec's `decode_message` (line 398; "
     f"{src(f'{_REMOTE}/server.py', 896)} and line 922, and remote_inference/client.py line "
-    "163), which unpacks MessagePack with every extension refused (line 359, "
+    "165), which unpacks MessagePack with every extension refused (line 359, "
     "`_reject_extension` line 316) and every length bounded (lines 360 to 364), and its README "
     f"says it decodes 'without pickle' ({src(f'{_REMOTE}/README.md', 329)}). Roboglot has read "
     "no more of it than those lines. Roboglot's protocol is JSON with every number checked, "
@@ -884,12 +927,12 @@ ASYNC_SUPPORTED_POLICIES = UpstreamRef(
     '["act", "smolvla", "diffusion", "tdmpc", "vqbet", "pi0", "pi05", "groot"], and 0.7.0\'s '
     "remote server takes any type it can build",
     "VERIFIED",
-    src(f"{_REMOTE}/deployment.py", 146),
+    src(f"{_REMOTE}/deployment.py", 150),
     "0.6.1's list (`async_inference/constants.py`, read at v0.6.1) refused any other type, an "
     "X-VLA among them. 0.7.0 removed it with the module, and its remote server builds whatever "
-    "type a checkpoint's config.json names (`load_deployment`, line 117, by `get_policy_class` "
-    "here), with that type's own `from_pretrained` at its default strictness (line 156) and the "
-    "processors as the checkpoint saved them (line 158), checked against no list of its own. "
+    "type a checkpoint's config.json names (`load_deployment`, line 121, by `get_policy_class` "
+    "here), with that type's own `from_pretrained` at its default strictness (line 160) and the "
+    "processors as the checkpoint saved them (line 162), checked against no list of its own. "
     "Roboglot's server takes the types it read (POLICY_TYPES), through allowlists of its own",
 )
 
@@ -897,7 +940,7 @@ POLICY_PIPELINE = UpstreamRef(
     "POLICY_PIPELINE: build_inference_frame, the pre-processor, predict_action_chunk, the "
     "post-processor over the chunk, make_robot_action a row at a time",
     "VERIFIED",
-    src(_FACTORY, 158),
+    src(_FACTORY, 161),
     "exercised, not only read: CI's torch job builds a tiny random ACT (built with backbone "
     "weights None and saved naming LeRobot's default, both processors saved), puts it in a Hub "
     "cache at a commit and a tag, and serves it with HF_HUB_OFFLINE=1 and torchvision's fetch "
@@ -914,10 +957,11 @@ POLICY_PIPELINE = UpstreamRef(
     "a pin's TOKENIZER_FILES fetched from the cache alone, check_pinned on them, "
     "XVLA_STRICT_LOAD, its processors with the pinned tokenizer, and a chunk back through the "
     "real client. It runs a tiny ACT and a tiny X-VLA and nothing else, on the CPU, and random "
-    "ones: nothing about what a trained policy does to an arm follows from it. The job runs "
-    "LeRobot 0.7.0 with torch 2.15 on the CPU, transformers 5.22.2 and huggingface-hub 2.4.0, "
-    "what `lerobot[xvla]` resolved to on 2026-11-08: it brings no diffusers, whose 0.39.0 holds "
-    "the hub below 2 in Roboglot's own lock, at 1.33.0",
+    "ones: nothing about what a trained policy does to an arm follows from it. The job installs "
+    "LeRobot 0.7.1, whose `lerobot[xvla]` brings no diffusers, whose 0.39.0 holds the hub below "
+    "2 in Roboglot's own lock, at 1.33.0, where LeRobot installs. At 0.7.0 it ran torch 2.15 on "
+    "the CPU, transformers 5.22.2 and huggingface-hub 2.4.0, what `lerobot[xvla]` resolved to on "
+    "2026-11-08; what 0.7.1 resolves to is the job's own log to say",
 )
 
 # ── UNVERIFIED: our assumptions, and what Roboglot does about each ────────────────────────
@@ -948,7 +992,7 @@ VLA_PIPELINE = UpstreamRef(
 TICK_MODE = UpstreamRef(
     "TICK_MODE",
     "UNVERIFIED",
-    src(_POLICY, 406),
+    src(_POLICY, 540),
     "that an ACT with temporal_ensemble_coeff set, asked through select_action every tick and "
     "its one action put through the post-processor, answers what upstream's own loop would "
     "play. The server refuses one without a GPU, because it has to answer inside a tick, so "
