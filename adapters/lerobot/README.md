@@ -23,7 +23,7 @@ those days have a log.
 <!-- end generated: arm-history -->
 
 Every LeRobot name this adapter relies on is read from upstream source at a pinned commit and listed
-in `upstream_api.py`, now LeRobot 0.7.0's.
+in `upstream_api.py`, now LeRobot 0.7.1's.
 
 `roboglot policy serve` runs a learned policy for the arm, an ACT, SmolVLA, pi05, pi0, X-VLA or GR00T
 N1.7 checkpoint, in a process of its own and never beside the serial bus, and `--policy-url` hands

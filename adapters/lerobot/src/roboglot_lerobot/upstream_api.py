@@ -5,21 +5,22 @@ Every constant is tagged VERIFIED (read from upstream source, link given) or UNV
 human-readable version; `tests/test_upstream_api.py` proves UNVERIFIED names are only
 reachable from the experimental `real` backend.
 
-Source of truth: https://github.com/huggingface/lerobot at the commit its v0.7.0 tag names,
-410c095eacc0011d998a73383eb94abed2715af0, read on 2026-11-08. 0.7.0 is the first release with
-LeRobot's #4672, which replaced the servo SDK the arm's bus spoke through, feetech-servo-sdk, with
-rustypot, under one `SerialMotorsBus` for every Feetech and Dynamixel servo. So the rows about the
-bus below its Python are rustypot's, at the commit its v1.16.0 tag names, read on 2026-12-03, the
-newest release in the `>=1.13.1,<2.0.0` LeRobot 0.7.0 allows. roboglot-lerobot installs no rustypot
-from 1.14 on, so the one under an arm is 1.13.1 (`RUSTYPOT_LOCK_PIN`), where these rows were first
-read. What 1.14 to 1.16 add, a reset of a servo's turn count and of its parameters, reads of several
-registers at once and two more servos, is added beside the code these rows cite and changes none of
-it: every line cited reads the same in both, most at other line numbers. What two rows say of the
-port's exclusive open and of the words for a reply that never came is serialport-rs's, at the
-v4.9.0 both rustypots' Cargo.lock pins. LeRobot's rows were first read on 2026-09-02 and
-2026-09-13 at fbb811fca92504439792b97d216f0d00c2268382 (main, 2026-09-01, which called itself
-0.6.2), and every one was read again at the tag: each row about something 0.7.0 removed says what
-replaced it.
+Source of truth: https://github.com/huggingface/lerobot at the commit its v0.7.1 tag names,
+059f344f98de95cbe221819b7d62683f9a4a43c6, read on 2026-12-12, where every line cited reads as it
+did at v0.7.0, many at other line numbers. 0.7.0 is the first release with LeRobot's #4672,
+which replaced the servo SDK the arm's bus spoke through, feetech-servo-sdk, with rustypot,
+under one `SerialMotorsBus` for every Feetech and Dynamixel servo. So the rows about the bus
+below its Python are rustypot's, at the commit its v1.16.0 tag names, read on 2026-12-03, the
+newest release in the `>=1.13.1,<2.0.0` LeRobot 0.7.0 and 0.7.1 allow. roboglot-lerobot installs
+no rustypot from 1.14 on, so the one under an arm is 1.13.1 (`RUSTYPOT_LOCK_PIN`), where these
+rows were first read. What 1.14 to 1.16 add, a reset of a servo's turn count and of its
+parameters, reads of several registers at once and two more servos, is added beside the code
+these rows cite and changes none of it: every line cited reads the same in both, most at other
+line numbers. What two rows say of the port's exclusive open and of the words for a reply that
+never came is serialport-rs's, at the v4.9.0 both rustypots' Cargo.lock pins. LeRobot's rows
+were first read on 2026-09-02 and 2026-09-13 at fbb811fca92504439792b97d216f0d00c2268382 (main,
+2026-09-01, which called itself 0.6.2), and every one was read again at the tag: each row about
+something 0.7.0 removed says what replaced it.
 LeRobot is never imported outside the `real` backend.
 
 First run against an arm on 2026-09-15, on lerobot 0.6.1 (Windows 11, Python 3.12.12):
@@ -39,12 +40,12 @@ from __future__ import annotations
 from roboglot.upstream import UpstreamRef
 
 REPO = "https://github.com/huggingface/lerobot"
-PIN = "410c095eacc0011d998a73383eb94abed2715af0"  # the v0.7.0 tag
-VERSION = "0.7.0"
+PIN = "059f344f98de95cbe221819b7d62683f9a4a43c6"  # the v0.7.1 tag
+VERSION = "0.7.1"
 """The release the pin is, which is how the nightly drift job knows to compare these rows with
 LeRobot's newest release tag and not with its main branch (`scripts/upstream_drift.py`)."""
-READ_ON = "2026-11-08"
-PYPI_VERSION_READ = "0.7.0"
+READ_ON = "2026-12-12"
+PYPI_VERSION_READ = "0.7.1"
 
 RUSTYPOT_REPO = "https://github.com/pollen-robotics/rustypot"
 RUSTYPOT_PIN = "662968dbb920857047275619cd8c916724c28982"  # the v1.16.0 tag
@@ -113,7 +114,7 @@ PYTHON = UpstreamRef(
     "classifiers name 3.12 and 3.13 (lines 53 and 54)",
 )
 VERSION_AT_PIN = UpstreamRef(
-    "0.7.0", "VERIFIED", src("pyproject.toml", 28), "the release the pin is, and PyPI's"
+    "0.7.1", "VERIFIED", src("pyproject.toml", 28), "the release the pin is, and PyPI's"
 )
 FEETECH_EXTRA = UpstreamRef(
     "lerobot[feetech]",
@@ -137,55 +138,55 @@ ROBOT_BASE = UpstreamRef(
 ROBOT_CONNECT = UpstreamRef(
     "Robot.connect(calibrate=True)",
     "VERIFIED",
-    src(_ROBOT, 137),
+    src(_ROBOT, 141),
     "Roboglot passes calibrate=False: calibration is interactive (see ROBOT_CALIBRATE). The SO "
     "follower's connect() runs bus.connect() and configure() and writes no calibration into "
-    "the motors at all (so_follower.py lines 111 to 128), so the file on disk and the arm must "
+    "the motors at all (so_follower.py lines 115 to 132), so the file on disk and the arm must "
     "already agree",
 )
-ROBOT_DISCONNECT = UpstreamRef("Robot.disconnect()", "VERIFIED", src(_ROBOT, 238))
+ROBOT_DISCONNECT = UpstreamRef("Robot.disconnect()", "VERIFIED", src(_ROBOT, 242))
 ROBOT_GET_OBSERVATION = UpstreamRef(
     "Robot.get_observation() -> dict",
     "VERIFIED",
-    src(_ROBOT, 211),
+    src(_ROBOT, 215),
     "a flat dict: '<motor>.pos' floats plus one array per camera, keyed by camera name",
 )
 ROBOT_SEND_ACTION = UpstreamRef(
     "Robot.send_action(action: dict) -> dict",
     "VERIFIED",
-    src(_ROBOT, 223),
+    src(_ROBOT, 227),
     "'<motor>.pos' -> goal; returns what was actually sent, possibly clipped",
 )
 ROBOT_OBSERVATION_FEATURES = UpstreamRef(
     "Robot.observation_features",
     "VERIFIED",
-    src(_ROBOT, 102),
+    src(_ROBOT, 106),
     "key -> float, or a (h, w, c) shape tuple for a camera; usable before connect()",
 )
-ROBOT_ACTION_FEATURES = UpstreamRef("Robot.action_features", "VERIFIED", src(_ROBOT, 116))
-ROBOT_IS_CONNECTED = UpstreamRef("Robot.is_connected", "VERIFIED", src(_ROBOT, 129))
-ROBOT_IS_CALIBRATED = UpstreamRef("Robot.is_calibrated", "VERIFIED", src(_ROBOT, 149))
+ROBOT_ACTION_FEATURES = UpstreamRef("Robot.action_features", "VERIFIED", src(_ROBOT, 120))
+ROBOT_IS_CONNECTED = UpstreamRef("Robot.is_connected", "VERIFIED", src(_ROBOT, 133))
+ROBOT_IS_CALIBRATED = UpstreamRef("Robot.is_calibrated", "VERIFIED", src(_ROBOT, 153))
 ROBOT_CALIBRATE = UpstreamRef(
     "Robot.calibrate() is interactive",
     "VERIFIED",
-    src(_SO, 134),
+    src(_SO, 138),
     "the SO follower's calibrate() first offers the file it has through "
-    "`Robot._keep_calibration_file`, which calls input() (robot.py line 190) and, when the file "
-    "is kept, switches torque off on every motor and writes it into them (lines 195 and 196), and "
-    "otherwise records a new one through `bus.record_calibration` (so_follower.py line 140), "
+    "`Robot._keep_calibration_file`, which calls input() (robot.py line 194) and, when the file "
+    "is kept, switches torque off on every motor and writes it into them (lines 199 and 200), and "
+    "otherwise records a new one through `bus.record_calibration` (so_follower.py line 144), "
     "which calls input() too (motors_bus.py line 986). Roboglot never triggers it and refuses to "
     "drive an uncalibrated arm",
 )
-ROBOT_CONFIGURE = UpstreamRef("Robot.configure()", "VERIFIED", src(_ROBOT, 203))
+ROBOT_CONFIGURE = UpstreamRef("Robot.configure()", "VERIFIED", src(_ROBOT, 207))
 ROBOT_CONTEXT = UpstreamRef(
-    "Robot.__enter__/__exit__", "VERIFIED", src(_ROBOT, 73), "connect on enter, disconnect on exit"
+    "Robot.__enter__/__exit__", "VERIFIED", src(_ROBOT, 77), "connect on enter, disconnect on exit"
 )
 ROBOT_DEL = UpstreamRef(
     "Robot.__del__ disconnects a robot still connected",
     "VERIFIED",
-    src(_ROBOT, 88),
+    src(_ROBOT, 92),
     "a destructor safety net: a robot collected while is_connected is still true is "
-    "disconnected, and whatever that raises is swallowed (lines 93 to 97). So an exit that never "
+    "disconnected, and whatever that raises is swallowed (lines 97 to 101). So an exit that never "
     "reaches Roboglot's close() can still end in the follower's own disconnect(), and what that "
     "does to torque is whatever the config holds by then (SO_DISCONNECT_READS_ITS_CONFIG_LATE), "
     "which is why Roboglot builds the follower asking to keep it (SO_DISCONNECT_TORQUE)",
@@ -199,21 +200,21 @@ TYPES = UpstreamRef(
 ROBOT_CALIBRATION_ATTR = UpstreamRef(
     "Robot.calibration",
     "VERIFIED",
-    src(_ROBOT, 66),
-    "motor name -> MotorCalibration, loaded from the file in __init__ when one exists (lines 67 "
-    "and 68). It is where Roboglot reads each joint's travel, so it is populated before connect() "
+    src(_ROBOT, 70),
+    "motor name -> MotorCalibration, loaded from the file in __init__ when one exists (lines 71 "
+    "and 72). It is where Roboglot reads each joint's travel, so it is populated before connect() "
     "and empty when this arm has never been calibrated on this machine",
 )
 ROBOT_CALIBRATION_FPATH = UpstreamRef(
     "Robot.calibration_fpath",
     "VERIFIED",
-    src(_ROBOT, 65),
+    src(_ROBOT, 69),
     "calibration_dir / '<id>.json'; Roboglot reports the path, so a wrong id is visible",
 )
 WRIST_ROLL_IS_A_FULL_TURN = UpstreamRef(
     "calibrate() records wrist_roll as a full turn",
     "VERIFIED",
-    src(_SO, 140),
+    src(_SO, 144),
     'the SO follower\'s calibrate() records with `full_turn_motors=["wrist_roll"]`, and '
     '`record_calibration` leaves a full-turn motor out of the sweep it prints, "Move '
     '{recorded} sequentially through their entire ranges of motion", and then writes '
@@ -226,27 +227,27 @@ WRIST_ROLL_IS_A_FULL_TURN = UpstreamRef(
 CALIBRATION_DIR = UpstreamRef(
     "HF_LEROBOT_CALIBRATION/robots/so_follower/",
     "VERIFIED",
-    src(_CONSTANTS, 101),
+    src(_CONSTANTS, 104),
     "the default calibration directory: $HF_LEROBOT_CALIBRATION, else $HF_LEROBOT_HOME/"
-    "calibration (line 100), else $HF_HOME/lerobot/calibration (lines 92 and 93), each expanded "
-    "for ~, then 'robots' (line 63) and the robot class's own name (robot.py line 63), and the "
-    "file in it is '<id>.json' (robot.py line 65). HF_HOME is huggingface_hub's, which this module "
+    "calibration (line 103), else $HF_HOME/lerobot/calibration (lines 95 and 96), each expanded "
+    "for ~, then 'robots' (line 66) and the robot class's own name (robot.py line 67), and the "
+    "file in it is '<id>.json' (robot.py line 69). HF_HOME is huggingface_hub's, which this module "
     "imports (line 19): $HF_HOME, else $XDG_CACHE_HOME/huggingface, else ~/.cache/huggingface, "
     "expanded for ~ and then for environment variables (huggingface_hub 1.33.0, the version "
-    "uv.lock holds beside lerobot 0.7.0, constants.py lines 159 to 167, and the same lines in the "
-    "2.4.0 a `uv pip install` of lerobot 0.7.0 resolved to on the day, with nothing to hold the "
-    "hub below 2). Every step is os.getenv with a default, so a variable set to nothing still "
-    "counts as set. Building a robot no longer makes the directory; saving a calibration does "
-    "(robot.py line 182). Two arms sharing an id share a file, and nothing in it names a "
-    "serial number",
+    "uv.lock holds beside lerobot 0.7.1, constants.py lines 159 to 167, and the same lines in the "
+    "2.4.0 a `uv pip install` of lerobot 0.7.0 resolved to on 2026-11-08, with nothing to hold "
+    "the hub below 2, and in 2.7.0, lines 160 to 168). Every step is os.getenv with a default, "
+    "so a variable set to nothing still counts as set. Building a robot no longer makes the "
+    "directory; saving a calibration does (robot.py line 186). Two arms sharing an id share a "
+    "file, and nothing in it names a serial number",
 )
 CALIBRATION_FILE = UpstreamRef(
     "a calibration file is draccus JSON of motor name -> MotorCalibration",
     "VERIFIED",
-    src(_ROBOT, 171),
+    src(_ROBOT, 175),
     "_load_calibration() opens the file under draccus.config_type('json') and loads it as "
-    "dict[str, MotorCalibration] (line 172), and _save_calibration() writes it back the same "
-    "way (lines 183 and 184). So the file is one JSON object with a key per motor, each holding "
+    "dict[str, MotorCalibration] (line 176), and _save_calibration() writes it back the same "
+    "way (lines 187 and 188). So the file is one JSON object with a key per motor, each holding "
     "exactly MotorCalibration's five integer fields, each decoded as CALIBRATION_INTS says. "
     "0.7.0's release notes say calibration files are unchanged, and a file written under 0.6.1 "
     "is the file 0.7.0 reads",
@@ -256,7 +257,7 @@ CALIBRATION_INTS = UpstreamRef(
     "VERIFIED",
     src("pyproject.toml", 70),
     "the draccus LeRobot reads a calibration file with (CALIBRATION_FILE). draccus 0.11.6, the "
-    "version uv.lock holds beside lerobot 0.7.0, decodes an int field in decode_int "
+    "version uv.lock holds beside lerobot 0.7.1, decodes an int field in decode_int "
     "(draccus/parsers/decoding.py line 111 at its v0.11.6 tag, github.com/dlwh/draccus): a "
     "float is refused, 100.0 included, and anything else goes through int(), so true reads as "
     "1 and a string of digits as its number. A null passes through as None before decode_int "
@@ -311,9 +312,9 @@ KOCH_MOTORS = UpstreamRef(
     "shoulder_pan to gripper on a SerialMotorsBus: xl430-w250 on the first two, xl330-m288 on "
     "the other four",
     "VERIFIED",
-    src(_KOCH, 51),
-    "the SO-101's six joint names, on servos of another maker, to line 56, on the one bus class "
-    "the SO follower uses too (line 48), the ids in KOCH_MOTOR_IDS",
+    src(_KOCH, 55),
+    "the SO-101's six joint names, on servos of another maker, to line 60, on the one bus class "
+    "the SO follower uses too (line 52), the ids in KOCH_MOTOR_IDS",
 )
 KOCH_MOTOR_IDS: dict[str, int] = {
     "shoulder_pan": 1,
@@ -337,13 +338,13 @@ KOCH_REGISTERS = UpstreamRef(
 SO_FOLLOWER = UpstreamRef(
     "lerobot.robots.so_follower.SO101Follower",
     "VERIFIED",
-    src(_SO, 225),
-    "an alias of SOFollower (SO100Follower too, line 224); exported by the package __init__",
+    src(_SO, 229),
+    "an alias of SOFollower (SO100Follower too, line 228); exported by the package __init__",
 )
 SO_NAME = UpstreamRef(
     "SOFollower.name is so_follower",
     "VERIFIED",
-    src(_SO, 61),
+    src(_SO, 65),
     "the class name, and therefore the calibration subdirectory: an SO-100 and an SO-101 "
     "share one, because at this tag they are the same class",
 )
@@ -362,8 +363,8 @@ SO_CONFIG = UpstreamRef(
 SO_MOTORS = UpstreamRef(
     "shoulder_pan, shoulder_lift, elbow_flex, wrist_flex, wrist_roll, gripper",
     "VERIFIED",
-    src(_SO, 72),
-    "six Feetech sts3215 motors, ids 1..6 (lines 72 to 77, SO_MOTOR_IDS). A calibration file "
+    src(_SO, 76),
+    "six Feetech sts3215 motors, ids 1..6 (lines 76 to 81, SO_MOTOR_IDS). A calibration file "
     "carries each motor's id too, so Roboglot reads a real arm's ids off its bus table "
     "(BUS_MOTORS)",
 )
@@ -377,12 +378,12 @@ SO_MOTOR_IDS: dict[str, int] = {
 }
 """Each motor's bus id in the SO follower's table, as SO_MOTORS reads it at the pin."""
 SO_OBSERVATION_KEYS = UpstreamRef(
-    "'<motor>.pos'", "VERIFIED", src(_SO, 167), "joint positions; the same keys are the action"
+    "'<motor>.pos'", "VERIFIED", src(_SO, 171), "joint positions; the same keys are the action"
 )
 SO_OBSERVATION_IS_POSITION_ONLY = UpstreamRef(
     "get_observation() reads Present_Position and nothing else",
     "VERIFIED",
-    src(_SO, 166),
+    src(_SO, 170),
     "one sync_read of the positions, with num_read_retries extra attempts, plus a frame per "
     "camera. No torque state, no current, no temperature and no error flag, so a joint that "
     "has tripped its own protection looks exactly like one that has arrived",
@@ -390,38 +391,38 @@ SO_OBSERVATION_IS_POSITION_ONLY = UpstreamRef(
 SO_CAMERA_KEYS = UpstreamRef(
     "camera name -> array",
     "VERIFIED",
-    src(_SO, 175),
+    src(_SO, 179),
     "get_observation() adds cam.read_latest() under each configured camera's name, and a depth "
-    "camera's depth under `<name>_depth` (line 179)",
+    "camera's depth under `<name>_depth` (line 183)",
 )
 SO_ACTION_CLAMP = UpstreamRef(
     "max_relative_target caps each step",
     "VERIFIED",
-    src(_SO, 206),
-    "ensure_safe_goal_position (utils.py line 137) clips a goal to present +/- the cap and "
+    src(_SO, 210),
+    "ensure_safe_goal_position (utils.py line 133) clips a goal to present +/- the cap and "
     "logs a warning when it does; None, which is upstream's default, means no cap. Setting "
-    "it costs one extra sync_read of the present position per send_action (line 207). "
-    "send_action reads it off self.config on every call (lines 206 and 209), so a cap written "
+    "it costs one extra sync_read of the present position per send_action (line 211). "
+    "send_action reads it off self.config on every call (lines 210 and 213), so a cap written "
     "between two sends caps the next, which is how a policy segment gets its own",
 )
 SO_ACTION_CLAMP_IS_FLOAT = UpstreamRef(
     "max_relative_target must be a float or a dict per motor",
     "VERIFIED",
-    src(_UTILS, 142),
+    src(_UTILS, 138),
     "ensure_safe_goal_position tests isinstance(float), then isinstance(dict), and raises "
     "TypeError on anything else, so an int cap raises rather than capping. Roboglot casts",
 )
 ENSURE_SAFE_GOAL_POSITION = UpstreamRef(
     "ensure_safe_goal_position(goal_present_pos, max_relative_target)",
     "VERIFIED",
-    src(_UTILS, 137),
+    src(_UTILS, 133),
     "the whole step cap, twenty lines. A float cap applies to every motor in the goal; a dict "
-    "cap must have exactly the goal's keys or it raises ValueError (line 146); anything else, "
-    "an int included, raises TypeError (line 149). Each goal then becomes present + (goal - "
-    "present) clipped to the cap either way (lines 153 to 159), so the cap is measured from the "
+    "cap must have exactly the goal's keys or it raises ValueError (line 142); anything else, "
+    "an int included, raises TypeError (line 145). Each goal then becomes present + (goal - "
+    "present) clipped to the cap either way (lines 149 to 155), so the cap is measured from the "
     "present reading, which send_action() reads fresh off Present_Position just before "
-    "(so_follower.py line 207), and a goal moved by more than 1e-4 is logged as a warning "
-    "(line 160) through the module's logger (line 167). A NaN cap caps nothing, because min "
+    "(so_follower.py line 211), and a goal moved by more than 1e-4 is logged as a warning "
+    "(line 156) through the module's logger (line 163). A NaN cap caps nothing, because min "
     "and max hand back the goal when the other side is NaN. The mock's follower reimplements "
     "it (follower.ensure_safe_goal_position) rather than importing it, because lerobot needs "
     "Python 3.12 and torch and the mock runs on 3.11 without either",
@@ -429,23 +430,23 @@ ENSURE_SAFE_GOAL_POSITION = UpstreamRef(
 SO_SEND_ACTION_RETURN = UpstreamRef(
     "send_action() returns the goal actually sent",
     "VERIFIED",
-    src(_SO, 213),
+    src(_SO, 217),
     "the clipped goal in '<motor>.pos' keys, which is not the measured position. Roboglot "
     "keeps it rather than assuming the goal it asked for was the one written",
 )
 SO_DEGREES = UpstreamRef(
     "use_degrees=True -> body joints in degrees",
     "VERIFIED",
-    src(_SO, 68),
+    src(_SO, 72),
     "MotorNormMode.DEGREES; False means a -100..100 range",
 )
 SO_GRIPPER_RANGE = UpstreamRef(
-    "gripper is 0..100", "VERIFIED", src(_SO, 77), "MotorNormMode.RANGE_0_100 whatever use_degrees"
+    "gripper is 0..100", "VERIFIED", src(_SO, 81), "MotorNormMode.RANGE_0_100 whatever use_degrees"
 )
 SO_DISCONNECT_TORQUE = UpstreamRef(
     "disconnect() disables torque by default",
     "VERIFIED",
-    src(_SO, 217),
+    src(_SO, 221),
     "disable_torque_on_disconnect defaults to True (config line 31): LeRobot lets the arm go "
     "limp whenever the follower is disconnected, and that includes the disconnect it makes of "
     "a follower nobody closed (ROBOT_DEL), so under that default an exit that skipped Roboglot's "
@@ -463,7 +464,7 @@ SO_DISCONNECT_TORQUE = UpstreamRef(
 SO_DISCONNECT_READS_ITS_CONFIG_LATE = UpstreamRef(
     "disconnect() reads config.disable_torque_on_disconnect when it runs",
     "VERIFIED",
-    src(_SO, 217),
+    src(_SO, 221),
     "the flag is read off the config instance inside disconnect() rather than copied at "
     "construction, and SOFollowerConfig is a plain dataclass, so the value on the instance when "
     "disconnect() runs is what it does, whoever calls it. _config_kwargs() asks for False and "
@@ -476,16 +477,16 @@ SO_DISCONNECT_READS_ITS_CONFIG_LATE = UpstreamRef(
 SO_GRIPPER_TORQUE_LIMIT = UpstreamRef(
     "Max_Torque_Limit 500 on the gripper",
     "VERIFIED",
-    src(_SO, 155),
+    src(_SO, 159),
     "configure() caps the gripper at 50 % torque, 50 % current (Protection_Current 250) and "
-    "25 % torque once overloaded (Overload_Torque 25), lines 155 to 157: the native safety "
+    "25 % torque once overloaded (Overload_Torque 25), lines 159 to 161: the native safety "
     "authority. The line's own comment calls 500 '50% of max torque', so the register's full "
     "scale is 1000",
 )
 SO_BODY_HAS_NO_TORQUE_CAP = UpstreamRef(
     "the five body joints get no torque or current cap",
     "VERIFIED",
-    src(_SO, 154),
+    src(_SO, 158),
     "the three caps above are inside a check for the gripper. Every other joint keeps "
     "whatever its firmware defaults to, so the manifest's torque_limit authority covers the "
     "gripper only and an elbow against an obstacle is the servo's own protection and nothing "
@@ -497,20 +498,20 @@ SO_CONFIGURE_MOTORS = UpstreamRef(
     src(_BUS, 572),
     "to every motor (line 588 and lines 591 and 592), plus Maximum_Acceleration 254 where the "
     "servo has the register, as an sts3215 does (lines 589 and 590), and an sts3215 Phase fix "
-    "(lines 595 to 598). configure() calls it inside torque_disabled() (so_follower.py lines 146 "
-    "and 147), so connecting always drops torque briefly, and then puts each motor in position "
-    "mode with an Operating_Mode write (line 149, motors_bus.py line 634)",
+    "(lines 595 to 598). configure() calls it inside torque_disabled() (so_follower.py lines 150 "
+    "and 151), so connecting always drops torque briefly, and then puts each motor in position "
+    "mode with an Operating_Mode write (line 153, motors_bus.py line 634)",
 )
 SO_IS_CONNECTED = UpstreamRef(
     "SOFollower.is_connected is the serial port plus the cameras",
     "VERIFIED",
-    src(_SO, 107),
-    "bus.is_connected and every camera's (line 108); BUS_IS_CONNECTED is what the bus half means",
+    src(_SO, 111),
+    "bus.is_connected and every camera's (line 112); BUS_IS_CONNECTED is what the bus half means",
 )
 SO_BUS = UpstreamRef(
     "SOFollower.bus is a SerialMotorsBus",
     "VERIFIED",
-    src(_SO, 69),
+    src(_SO, 73),
     "the attribute Roboglot reads registers through when the Robot interface has no answer, and "
     "the class LeRobot's refusals name for the bus. FeetechMotorsBus is a deprecated alias of it "
     "(motors/feetech/feetech.py line 42) that the follower does not use",
@@ -518,10 +519,10 @@ SO_BUS = UpstreamRef(
 NO_CLIENT_DEADMAN = UpstreamRef(
     "no deadman: nothing stops the arm when the client goes quiet",
     "VERIFIED",
-    src(_SO, 188),
+    src(_SO, 192),
     "read end to end at the tag: SOFollower has no thread, timer, timeout or watchdog, and "
     "send_action writes Goal_Position and returns. Its new `supports_position_hold = True` "
-    "(line 62) and Robot.hold() (robot.py lines 55 to 57) are switches for LeRobot's own rollout "
+    "(line 66) and Robot.hold() (robot.py lines 59 to 61) are switches for LeRobot's own rollout "
     "loop, not a deadman, and rustypot's Bus has no thread of its own (bus.rs read in full). A "
     "position-controlled arm holds its last goal under torque until the next write or "
     "disconnect(). Roboglot's stop re-sends the present position as the goal (hold) and never "
@@ -588,7 +589,7 @@ RUSTYPOT_SET_TORQUE = UpstreamRef(
     "in the 1.13.1 installed (its lines 229 to 255). A try ends at its first write that "
     "gets no reply, so a motor that does not answer never gets its Lock. This is the half of "
     "TORQUE_TRIED_ON_EVERY_MOTOR below LeRobot's Python, its source here so the nightly compares "
-    "it with rustypot's newest release, since LeRobot 0.7.0 allows any rustypot below 2: a "
+    "it with rustypot's newest release, since LeRobot 0.7.1 allows any rustypot below 2: a "
     "set_torque that stopped at its first failure would have Roboglot tell a person that joints "
     "had let go which still hold",
 )
@@ -633,7 +634,7 @@ BUS_MOTORS = UpstreamRef(
     "VERIFIED",
     src(_BUS, 148),
     "the table the bus addresses every servo through (kept at line 65), which the SO follower "
-    "fills at so_follower.py lines 71 to 78. Roboglot reads a Motor's id to name the joint a bus "
+    "fills at so_follower.py lines 75 to 82. Roboglot reads a Motor's id to name the joint a bus "
     "error is about, and looks it up there rather than assume the order SO_MOTORS lists, "
     "because the table is what gave each servo its address. A bus call that takes motors "
     "resolves them through it (_get_motors_list, line 310): None is every motor in the table's "
@@ -661,7 +662,7 @@ BUS_HANDSHAKE = UpstreamRef(
     "which is _assert_motors_exist() and then _assert_same_firmware() (lines 437 and 438): a "
     "read of each motor's Model_Number, then two sync reads of the firmware's version, and not "
     "one write. configure(), where every write of a connect is, runs only once bus.connect() "
-    "has returned (so_follower.py lines 117 and 127). Between the two, line 118 is `if not "
+    "has returned (so_follower.py lines 121 and 131). Between the two, line 122 is `if not "
     "self.is_calibrated and calibrate:`, whose left side is evaluated first, so the calibration "
     "check (BUS_IS_CALIBRATED) runs on every connect, calibrate=False included: it reads every "
     "motor and writes to none. So a connect that fails in the handshake or in that check has left "
@@ -730,8 +731,8 @@ NOT_CONNECTED = UpstreamRef(
     src(_DECORATORS, 22),
     "a DeviceNotConnectedError, which is a ConnectionError (utils/errors.py line 16), saying "
     "'<class> is not connected. Run `.connect()` first.' (line 27). SOFollower's "
-    "get_observation(), send_action() and disconnect() carry it (so_follower.py lines 162, 187 "
-    "and 215), and so do SerialMotorsBus's ping(), read(), write(), sync_read(), sync_write(), "
+    "get_observation(), send_action() and disconnect() carry it (so_follower.py lines 166, 191 "
+    "and 219), and so do SerialMotorsBus's ping(), read(), write(), sync_read(), sync_write(), "
     "disable_torque() and enable_torque() (motors_bus.py lines 1069, 1090, 1146, 1193, 1253, 650 "
     "and 669), and everything else that reaches the port refuses in the same words "
     "(`_connected_bus`, lines 253 to 260), so nothing reaches a motor through a port that is "
@@ -743,11 +744,11 @@ NOT_CONNECTED = UpstreamRef(
 SO_CONNECT_REFUSES_WHILE_OPEN = UpstreamRef(
     "SOFollower.connect() refuses while the port is open",
     "VERIFIED",
-    src(_SO, 110),
+    src(_SO, 114),
     "it is check_if_already_connected (utils/decorators.py lines 34 to 41), which raises "
     "DeviceAlreadyConnectedError while is_connected is True, and is_connected is the bus's "
     "port flag and every camera's (SO_IS_CONNECTED; Roboglot's follower has no camera). connect() "
-    "opens the port first (line 117) and configures last (line 127). A failed handshake shuts the "
+    "opens the port first (line 121) and configures last (line 131). A failed handshake shuts the "
     "port itself (HANDSHAKE_CLOSES_THE_PORT), and nothing shuts it when the calibration check or "
     "configure() raises, so after one of those every later connect() is refused until the port "
     "is shut. SerialMotorsBus.connect() carries the same decorator (motors_bus.py line 396). "
@@ -757,7 +758,7 @@ CONFIGURE_TORQUE_WRITES_ONCE = UpstreamRef(
     "configure() switches torque off and on again with no retry",
     "VERIFIED",
     src(_BUS, 685),
-    "SOFollower.configure() (so_follower.py line 146) runs inside torque_disabled(), which "
+    "SOFollower.configure() (so_follower.py line 150) runs inside torque_disabled(), which "
     "calls disable_torque() on the way in and enable_torque() in its finally (lines 701 and "
     "705), both with num_retry left at 0. Each tries every motor and raises once, naming each "
     "that failed (TORQUE_TRIED_ON_EVERY_MOTOR), and each other write of configure() is one "
@@ -789,7 +790,7 @@ BUS_IS_CALIBRATED = UpstreamRef(
     "read_calibration() (lines 744 to 767), sync reads with num_retry left at 0 (lines 753 to "
     "756), and a lost status packet in one raises \"Failed to sync read 'Min_Position_Limit' from "
     'motor IDs [...] after 1 tries. motor <N>: ..." (BUS_SYNC_READ_ERROR). SOFollower.connect() '
-    "makes this check itself, between the handshake and configure() (so_follower.py line 118, "
+    "makes this check itself, between the handshake and configure() (so_follower.py line 122, "
     "BUS_HANDSHAKE), so a connect can fail in it having written nothing, and roboglot places such "
     "a failure by the is_calibrated and read_calibration frames in its traceback",
 )
@@ -798,7 +799,7 @@ BUS_WRITE_CALIBRATION = UpstreamRef(
     "VERIFIED",
     src(_BUS, 774),
     "it writes the limits and the homing offset into the motors (lines 790 to 794), reached "
-    "through calibrate() (robot.py line 196, so_follower.py line 141); connect(calibrate=False) "
+    "through calibrate() (robot.py line 200, so_follower.py line 145); connect(calibrate=False) "
     "never calls it, so Roboglot cannot move an arm's zero even by accident. The limits are "
     "each motor's calibrated range_min and range_max, written into its Min_Position_Limit and "
     "Max_Position_Limit registers (POSITION_LIMITS_CLAMP_GOALS says what the servo does with "
@@ -958,10 +959,10 @@ DYNAMIXEL_BUS_WORDS = UpstreamRef(
     "(dynamixel_protocol/v2.rs line 14, with sync_read_with_error at mod.rs lines 800 to 816), and "
     "Bus::new leaves fast sync read off (bus.rs line 45, mod.rs line 78), so `motor <M>: <error>` "
     "is still one motor's own status packet that did not come back whole. KochFollower.connect() "
-    "has the SO's shape, the same frames real.py places a failure by (koch_follower.py line 96, "
-    "bus.connect(), line 97, the calibration check, whatever `calibrate` says, line 106, "
-    "configure(), under bus.torque_disabled() at line 125), and it disconnects the same way "
-    "(line 206). Each pattern real.py reads holds there, except where the rows below say, each "
+    "has the SO's shape, the same frames real.py places a failure by (koch_follower.py line 100, "
+    "bus.connect(), line 101, the calibration check, whatever `calibrate` says, line 110, "
+    "configure(), under bus.torque_disabled() at line 129), and it disconnects the same way "
+    "(line 210). Each pattern real.py reads holds there, except where the rows below say, each "
     "with what differs",
 )
 DYNAMIXEL_HANDSHAKE_PINGS_ONLY = UpstreamRef(
@@ -1033,7 +1034,7 @@ BUS_IS_CALIBRATED_DYNAMIXEL = UpstreamRef(
     "the drive mode lives only in the file. A file whose drive_mode disagrees with the Drive_Mode "
     "register therefore reads as not calibrated on a Koch, which Roboglot refuses as it does any "
     "other mismatch. The check is still reads only: the same sync reads with num_retry 0, "
-    "reached on every connect, calibrate=False included (koch_follower.py line 97), and placed "
+    "reached on every connect, calibrate=False included (koch_follower.py line 101), and placed "
     "by the is_calibrated and read_calibration frames real.py reads",
 )
 DYNAMIXEL_REFUSED_PING_IS_MISSING = UpstreamRef(
@@ -1051,8 +1052,8 @@ DYNAMIXEL_REFUSED_PING_IS_MISSING = UpstreamRef(
 KOCH_POSITION_LIMITS_IGNORED = UpstreamRef(
     "a Koch's body motors ignore Min_Position_Limit and Max_Position_Limit",
     "VERIFIED",
-    src(_KOCH, 132),
-    "configure() puts every motor but the gripper in extended_position (lines 130 to 132), and "
+    src(_KOCH, 136),
+    "configure() puts every motor but the gripper in extended_position (lines 134 to 136), and "
     "SerialMotorsBus.set_operating_mode's docstring says both limit registers are ignored in that "
     "mode (motors_bus.py lines 612 and 613), where an sts3215 in position mode clamps every goal "
     "to them (POSITION_LIMITS_CLAMP_GOALS, an observation on a real SO-101). So the firmware "
@@ -1061,16 +1062,16 @@ KOCH_POSITION_LIMITS_IGNORED = UpstreamRef(
     "check against the travel, and real.py's rest-pose logic, which judges a joint folded past "
     "its limit and never writes it a goal there because the servo would haul it to the limit, was "
     "written against a Feetech and would have to be read again before a Koch is wired. The "
-    "gripper runs current_based_position (line 140)",
+    "gripper runs current_based_position (line 144)",
 )
 KOCH_READS_HAVE_NO_RETRIES = UpstreamRef(
     "a Koch's get_observation reads with no retries",
     "VERIFIED",
-    src(_KOCH, 155),
+    src(_KOCH, 159),
     "KochFollowerConfig has no num_read_retries (config_koch_follower.py lines 24 to 39), so its "
     "get_observation's read of the positions and the read before a capped send_action (line "
-    "196) take no retries, where an SO follower's both pass num_retry=config.num_read_retries, 2 "
-    "by default (so_follower.py lines 166 and 207, config_so_follower.py line 53). One lost status "
+    "200) take no retries, where an SO follower's both pass num_retry=config.num_read_retries, 2 "
+    "by default (so_follower.py lines 170 and 211, config_so_follower.py line 53). One lost status "
     "packet is therefore a raised `Failed to sync read 'Present_Position' ... after 1 tries` on a "
     "Koch, where an SO arm's takes three losses in a row. real.py's patterns read that wording "
     "the same way, since the count of tries is no part of what they match, but a Koch's reads "
@@ -1118,7 +1119,7 @@ CAMERA_READ = UpstreamRef("Camera.read()", "VERIFIED", src(_CAMERA, 111))
 CAMERA_RGB_CONVERSION = UpstreamRef(
     "OpenCVCamera converts BGR to RGB when color_mode is RGB",
     "VERIFIED",
-    src(_OPENCV, 452),
+    src(_OPENCV, 451),
     "so a camera array's channel order is a config choice, not a constant",
 )
 CAMERA_COLOR_MODE_DEFAULT = UpstreamRef(
@@ -1170,31 +1171,31 @@ CAMERA_CONNECT = UpstreamRef(
 OPENCV_OPEN_FAILS = UpstreamRef(
     "connect() raises ConnectionError on an index that will not open",
     "VERIFIED",
-    src(_OPENCV, 174),
-    "its own words name `lerobot-find-cameras opencv` (line 175), so Roboglot passes them through",
+    src(_OPENCV, 173),
+    "its own words name `lerobot-find-cameras opencv` (line 174), so Roboglot passes them through",
 )
 OPENCV_MODE_IS_A_DEMAND = UpstreamRef(
     "a requested fps or size that the camera refuses raises RuntimeError",
     "VERIFIED",
-    src(_OPENCV, 263),
-    "the width at line 303 and the height at line 309; a fourcc only warns (line 284). So "
+    src(_OPENCV, 262),
+    "the width at line 302 and the height at line 308; a fourcc only warns (line 283). So "
     "pinning a mode is a refusal on a camera that cannot do it, which is why Roboglot asks for "
     "none by default",
 )
 OPENCV_MODE_DEFAULTS_TO_THE_CAMERA = UpstreamRef(
     "an unset fps, width or height keeps the camera's own mode",
     "VERIFIED",
-    src(_OPENCV, 231),
+    src(_OPENCV, 230),
     "the guards read the device's defaults back instead of setting anything (fps at line "
-    "240), which is what Roboglot relies on when it is pointed at an unknown webcam",
+    "239), which is what Roboglot relies on when it is pointed at an unknown webcam",
 )
 CAMERA_READ_LATEST = UpstreamRef(
     "Camera.read_latest(max_age_ms=500)",
     "VERIFIED",
-    src(_OPENCV, 588),
+    src(_OPENCV, 587),
     "the newest buffered frame, non-blocking; raises TimeoutError when it is older than "
-    "max_age_ms (opencv line 616) and RuntimeError before the first frame or if the read "
-    "thread has died (lines 605 and 612). Roboglot catches all of it and reports a camera error "
+    "max_age_ms (opencv line 615) and RuntimeError before the first frame or if the read "
+    "thread has died (lines 604 and 611). Roboglot catches all of it and reports a camera error "
     "instead. The anchor is the OpenCV override on purpose: the base method (camera.py line 153) "
     "is not abstract, it emits a FutureWarning and delegates to async_read(), which blocks and "
     "takes a timeout_ms instead, so these semantics are the subclass's",
@@ -1203,7 +1204,7 @@ CAMERA_DISCONNECT = UpstreamRef("Camera.disconnect()", "VERIFIED", src(_CAMERA, 
 SO_CAMERAS_ARE_THE_FOLLOWERS = UpstreamRef(
     "a follower's cameras are part of its connected state",
     "VERIFIED",
-    src(_SO, 107),
+    src(_SO, 111),
     "is_connected is the bus AND every camera, and send_action and disconnect() are "
     "decorated on it, so a webcam that drops would make every move and every hold raise. "
     "That is why Roboglot builds its camera beside the follower and passes cameras={}",
@@ -1224,7 +1225,7 @@ FIND_CAMERAS = UpstreamRef(
     "lerobot.scripts.lerobot_find_cameras:main; prints an Id per camera and saves one "
     "<type>_<id>.png per camera under outputs/captured_images (lerobot_find_cameras.py lines 143, "
     "144 and 292), which is how an owner learns which index is which. Off Linux it scans indices "
-    "0 to 59 (camera_opencv.py lines 47 and 333)",
+    "0 to 59 (camera_opencv.py lines 47 and 332)",
 )
 
 # ── UNVERIFIED: our assumptions, and what Roboglot does about each ────────────────────────
@@ -1250,7 +1251,7 @@ TORQUE_ENABLE_HOLDS_PRESENT = UpstreamRef(
 GRIPPER_OPEN_VALUE = UpstreamRef(
     "GRIPPER_OPEN_VALUE",
     "UNVERIFIED",
-    src(_SO, 77),
+    src(_SO, 81),
     "which end of the gripper's 0..100 range is open. 0 is the range_min tick of that "
     "motor's calibration and 100 the range_max, so which one is the open jaw is how the arm "
     "was assembled and calibrated. Roboglot assumes 100 is open, and the checklist asks for it "
@@ -1259,7 +1260,7 @@ GRIPPER_OPEN_VALUE = UpstreamRef(
 HOLDING_INFERRED = UpstreamRef(
     "HOLDING_INFERRED",
     "UNVERIFIED",
-    src(_SO, 166),
+    src(_SO, 170),
     "nothing reports grip force, so holding is inferred: the gripper was told to close, its "
     "reading has settled, and it settled short of shut. The band is Roboglot's own guess, an "
     "empty hand that binds reads as holding, and a thin enough object may not",
@@ -1278,7 +1279,7 @@ TEMPERATURE_C = UpstreamRef(
 CAMERA_INDEX_MOVES = UpstreamRef(
     "CAMERA_INDEX_MOVES",
     "UNVERIFIED",
-    src(_OPENCV, 314),
+    src(_OPENCV, 313),
     "an OpenCV index is a scan position, not an identity: it can change when a camera is "
     "replugged or the machine reboots, and a laptop's own webcam usually holds 0. Roboglot "
     "records the index it opened and the frame size it got, and cannot tell you it is the "
@@ -1296,7 +1297,7 @@ WINDOWS_CAMERA_BACKEND = UpstreamRef(
 JOINT_RANGES = UpstreamRef(
     "JOINT_RANGES",
     "UNVERIFIED",
-    src(_SO, 68),
+    src(_SO, 72),
     "the reachable range of each joint is whatever calibration recorded, and no vendor "
     "publishes what it ought to be. Roboglot computes each joint's travel from the calibration "
     "file and refuses a goal outside it rather than writing a tick LeRobot will not clamp "
