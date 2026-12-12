@@ -13,13 +13,15 @@ seven, inserting `wrist_yaw` between `wrist_flex` and `wrist_roll`
 The lift is the reason this adapter exists in the shape it does. It is a velocity servo that
 latches: an action carrying neither lift key writes nothing, so the servo keeps travelling
 while the command itself refreshes the watchdog that would have stopped it. Every payload
-Roboglot sends therefore carries a lift key, and `payload()` in the backend is the only place
-that is allowed to build one.
+Roboglot sends therefore carries a lift key, all but one to a newer host with no recent height to
+hold the lift at, and `_payload()` in the backend is the only place that is allowed to build one.
 """
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+import math
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass, field
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -70,6 +72,31 @@ LIFT_TIMEOUT_S = 40.0
 LIFT_TICK_S = 0.1
 """Ten hertz, well inside the robot's one second watchdog, and the rate its own proportional
 controller expects: it takes one step per command received."""
+LIFT_THERE_MM = 2.0
+LIFT_THERE_READINGS = 2
+"""How near its goal a reading has to find the lift for it to be there, and how many of them
+running: one can find it as it passes, and a stop has little left to do for a lift at rest."""
+LIFT_SWINGS_S = 1.0
+"""How long after the first of them `lift` stops a lift that has not stayed: over a link too slow
+for the robot's own law it can swing about its goal, and would until the time was up. Where it can
+come to rest it has had many more steps than that takes."""
+
+ARM_TICK_S = 0.1
+"""How often an arm's goal is said again while its verb waits, as `move` says its twist and `lift`
+its height."""
+ARM_THERE = 5.0
+"""How near its goal a body joint has to read to have got there, in normalised units: what the
+LeRobot arm's verbs use (`TOL_DEG`), on servos of the same make with no integral term either
+(`upstream_api.ARM_SERVO_GAINS`), so a loaded joint settles short of its goal and never closes the
+last of it. A unit here is a hundredth of half the joint's travel, about a degree."""
+ARM_STALL = 0.5
+ARM_STALL_S = 0.5
+"""An arm past its time that has not come this much nearer its goal for this long is not going to:
+that arm's verbs' measure again (`STALL_DEG`, over `STALL_TICKS` tenths of a second)."""
+ARM_LATE_S = 2.0
+"""How much longer than it was given an arm that still comes nearer its goal is waited for. With the
+longest `duration_s`, 10 s, and the stop that ends one that falls short, it leaves `move_joints`
+inside the 15 s the executor gives it."""
 
 
 def joints_for(model: str) -> tuple[str, ...]:
@@ -100,10 +127,21 @@ def goal_refused(joint: str, goal: float) -> str | None:
 def height_refused(height_mm: float) -> str | None:
     """Why `height_mm` is no lift height, or None: one outside the travel `lift` takes,
     `LIFT_MIN_MM` to `LIFT_MAX_MM`, which a NaN is too. The transport and the mock refuse a `pose`
-    in these words, since a NaN height reads to the host's lift law as full speed."""
+    in these words, since a height that is no number loses the whole command on either host."""
     if LIFT_MIN_MM <= height_mm <= LIFT_MAX_MM:
         return None
     return f"a lift height of {height_mm} mm is outside {LIFT_MIN_MM:g}..{LIFT_MAX_MM:g}"
+
+
+def another_client(window_ms: float) -> str:
+    """Why nothing reaches the robot while its host says another client has control
+    (`upstream_api.CONTROL_OWNER`). The gate, the transport's refusal of an intent and its stop say
+    it in the same words, so a verb that meets it twice says it once."""
+    return (
+        "another client has control of this robot, and its host takes commands from one client at "
+        "a time: nothing Roboglot sends is taken, a stop included, until that client has sent "
+        f"nothing for {window_ms:.0f} ms"
+    )
 
 
 def model_from_keys(keys: Iterable[object] | None) -> str:
@@ -173,17 +211,21 @@ class LiftParams(BaseModel):
 def _host_fresh(state: RobotState) -> str | None:
     """The host publishes only when asked and stamps nothing, so Roboglot stamps on arrival.
 
-    It also exits by itself after 6000 seconds, and kills its own process after twenty
-    consecutive over-current reads. Both look identical from here: the observation stops
+    It also exits by itself after 6000 seconds, and kills its own process on an over-current that
+    lasts. Both look identical from here: the observation stops
     advancing. Saying so beats a verb that claims a move nobody made. A host whose observations
     are refused is said to be that, in the transport's words (`zmq_host.AlohaMiniZmq._refused`):
-    it is running, and restarting it would help nothing."""
+    it is running, and restarting it would help nothing.
+
+    One that answers, and says another client has control, hears nothing Roboglot sends: the same
+    claim of a move nobody made, so it is refused here too, before anybody is asked to confirm
+    it."""
     stale_ms = state.extras.get("stale_ms")
     if stale_ms is None:
         return None
     limit = float(state.extras.get("stale_limit_ms") or 1000.0)
     if float(stale_ms) <= limit:
-        return None
+        return another_client(limit) if state.extras.get("another_client_in_control") else None
     late = f"no fresh observation from the robot for {float(stale_ms):.0f} ms (limit {limit:.0f})"
     if refused := state.extras.get("observations_refused"):
         return f"{late}. {refused}"
@@ -245,31 +287,118 @@ async def _after_a_stop(ctx: VerbContext) -> tuple[str, bool]:
     return "is held where it stood", True
 
 
+@dataclass(frozen=True)
+class _Swung:
+    """How an arm's goals ended (`_swing`): `told` to end from beside it, and why; `refused` by the
+    robot, with the result that says so; or on what the joints read (`joints`), with the goals of
+    those that are not there (`short`)."""
+
+    told: str | None = None
+    refused: VerbResult | None = None
+    joints: dict[str, Any] = field(default_factory=dict)
+    short: dict[str, float] = field(default_factory=dict)
+
+
+def _gaps(goals: Mapping[str, float], joints: Mapping[str, Any]) -> dict[str, float]:
+    """How far each body joint of `goals` reads from its goal, infinitely where nothing reads it. A
+    gripper's is no measure of anything: one that has closed on something stands short of it."""
+    return {
+        joint: abs(float(joints[joint]) - goal) if joint in joints else math.inf
+        for joint, goal in goals.items()
+        if not is_gripper(joint)
+    }
+
+
+async def _swing(ctx: VerbContext, verb: str, goals: dict[str, float], seconds: float) -> _Swung:
+    """Say an arm's `goals` until it is there, and how that ended.
+
+    They are said again every tick, as `move` says its twist: a host from 2026-09-08 on sends every
+    arm joint to where it reads a second after the last command it took
+    (`upstream_api.WATCHDOG_HOLDS_THE_ARMS`), and an arm told once was stopped on its way there and
+    said to have arrived. That host and the ones before it cannot all be told apart, and the same
+    goal again moves nothing on any.
+
+    It takes the `seconds` it was given, and then for as long as an arm that is not there comes
+    nearer, `ARM_LATE_S` at most: cut off to the tenth, one that needs a little longer would be
+    stopped just short. What ends it is what the joints read, and whose the robot is by then: the
+    goals of somebody else who has control of it are no work of this verb's."""
+    intent = Intent.joint(goals, seconds)
+    ticks = max(1, round(seconds / ARM_TICK_S))
+    nearest, since, due = math.inf, 0.0, 0.0
+    said = 0
+    while True:
+        if said and (why := ctx.interrupted()) is not None:
+            return _Swung(told=why)
+        if said >= ticks:
+            state = await ctx.transport.get_state()
+            if state.extras.get("another_client_in_control"):
+                limit = float(state.extras.get("stale_limit_ms") or 1000.0)
+                theirs = VerbResult.fail(f"{verb}: {another_client(limit)}")
+                return _Swung(refused=_unstopped(verb, await _stop(ctx), theirs))
+            now = ctx.transport.now()
+            due = due if said > ticks else now
+            joints = state.extras.get("joints", {})
+            gaps = _gaps(goals, joints)
+            short = {joint: goals[joint] for joint, gap in gaps.items() if gap > ARM_THERE}
+            gap = max(gaps.values(), default=0.0)
+            if gap < nearest - ARM_STALL:
+                nearest, since = gap, now
+            if not short or now - since >= ARM_STALL_S or now - due >= ARM_LATE_S:
+                return _Swung(joints=joints, short=short)
+        if (fail := await send_or_fail(ctx, intent, verb)) is not None:
+            # nothing has moved where the first one is refused, so there is nothing to stop
+            return _Swung(refused=_unstopped(verb, await _stop(ctx), fail) if said else fail)
+        said += 1
+        await ctx.transport.sleep(seconds / ticks)
+
+
+async def _fell_short(
+    ctx: VerbContext, verb: str, side: str, short: Mapping[str, float], after: str = "", **data: Any
+) -> VerbResult:
+    """Stop an arm whose joints did not get there, which holds it where it stands, and fail saying
+    where each of them is, as `lift` does for the lift. Left to its goal it would set off again once
+    what stopped it had gone."""
+    unstopped = await _stop(ctx)
+    left_going = bool(getattr(ctx.transport, "stop_left_going", ()))
+    joints = (await ctx.transport.get_state()).extras.get("joints", {})
+    is_at = "reads" if left_going or unstopped is not None else "stopped at"
+    where = []
+    for joint, goal in sorted(short.items()):
+        name = joint.removeprefix(f"arm_{side}_")
+        reading = joints.get(joint)
+        where.append(
+            f"nothing reads {name}"
+            if reading is None
+            else f"{name} {is_at} {float(reading):.0f} of {goal:.0f}"
+        )
+    if left_going:
+        where.append("with no recent reading to hold it from it goes on to the goal it was sent")
+    failed = f"the {side} arm did not get there: {', '.join(where)}{after}"
+    return _unstopped(verb, unstopped, VerbResult.fail(failed, joints=joints, **data))
+
+
 async def move_joints(ctx: VerbContext, p: MoveJointsParams) -> VerbResult:
     """Absolute joint goals for one arm. Also stops the base, as upstream does. A stop from beside
     it ends the wait and says what became of the arm, which it holds where it stands where a
-    recent reading says where that is (`zmq_host`)."""
+    recent reading says where that is (`zmq_host`). It ends on what the joints read (`_swing`)."""
     goals = {f"arm_{p.arm}_{joint}": value for joint, value in p.positions.items()}
-    intent = Intent.joint(goals, p.duration_s)
-    if (fail := await send_or_fail(ctx, intent, "move_joints")) is not None:
-        return fail
-    if (why := await _waited_out(ctx, p.duration_s)) is not None:
+    data: dict[str, Any] = {"arm": p.arm, "goal": dict(p.positions), "base_stopped": True}
+    swung = await _swing(ctx, "move_joints", goals, p.duration_s)
+    if swung.refused is not None:
+        return swung.refused
+    if swung.told is not None:
         held, landed = await _after_a_stop(ctx)
         stopped = (
             "the base and the lift are stopped and the arm " if landed else "the arm "
         ) + held
-        return await _ended_by(
-            ctx, "move_joints", why, stopped, arm=p.arm, goal=dict(p.positions), base_stopped=True
-        )
-    state = await ctx.transport.get_state()
-    joints: dict[str, Any] = state.extras.get("joints", {})
+        return await _ended_by(ctx, "move_joints", swung.told, stopped, **data)
+    if swung.short:
+        return await _fell_short(ctx, "move_joints", p.arm, swung.short, **data)
     return VerbResult.success(
         f"moved the {p.arm} arm: "
         + ", ".join(f"{k}={v:.0f}" for k, v in sorted(p.positions.items())),
-        arm=p.arm,
-        goal=dict(p.positions),
-        joints=joints,
-        base_stopped=True,
+        joints=swung.joints,
+        **data,
     )
 
 
@@ -306,26 +435,49 @@ async def lift(ctx: VerbContext, p: LiftParams) -> VerbResult:
     lift a little and then the deadman ends it. Roboglot re-sends the target every tick for the
     same reason `move` re-sends a velocity, and watches the height rather than timing the
     travel: nothing upstream says how fast the lift moves. It hears a stop from beside it before
-    each send, since the next one carried the lift on with the pilot told the brake had worked."""
+    each send, since the next one carried the lift on with the pilot told the brake had worked.
+
+    The wait for a reading is in the tick and not on top of it. From about a fifth of a second
+    between two commands the robot's step overshoots by as much as it corrects
+    (`upstream_api.LIFT_CONTROL_GAINS`), and over a link that takes an eighth to answer the lift
+    swung about its height, with both arms on it, until the time was up.
+
+    It ends on a stop, as `move` does, once the lift stands at its goal. The step of the last
+    command stands until something else is said, so a lift that one reading had found there as it
+    passed went on for a second, and the next command that carried its target, a hand that closed,
+    was one more step, by its target and on."""
     intent = Intent(kind="pose", params={"lift_height_mm": p.height_mm})
     if (fail := await send_or_fail(ctx, intent, "lift")) is not None:
         return fail
-    t0 = ctx.transport.now()
+    t0 = said_at = ctx.transport.now()
     height = None
+    there, passed_at = 0, math.inf
     while ctx.transport.now() - t0 < LIFT_TIMEOUT_S:
-        await ctx.transport.sleep(LIFT_TICK_S)
+        await ctx.transport.sleep(max(0.0, said_at + LIFT_TICK_S - ctx.transport.now()))
         if (why := ctx.interrupted()) is not None:
             stopped = "the lift stopped where it was"
             return await _ended_by(ctx, "lift", why, stopped, goal_mm=p.height_mm)
+        said_at = ctx.transport.now()
         if (fail := await send_or_fail(ctx, intent, "lift")) is not None:
             return fail
         state = await ctx.transport.get_state()
         height = state.extras.get("lift_height_mm")
-        if height is not None and abs(float(height) - p.height_mm) <= 2.0:
-            return VerbResult.success(
-                f"lift at {float(height):.0f} mm",
-                height_mm=round(float(height), 1),
-                goal_mm=p.height_mm,
+        near = height is not None and abs(float(height) - p.height_mm) <= LIFT_THERE_MM
+        there = there + 1 if near else 0
+        if near:
+            passed_at = min(passed_at, ctx.transport.now())
+        swings = ctx.transport.now() - passed_at >= LIFT_SWINGS_S
+        if height is not None and (there >= LIFT_THERE_READINGS or swings):
+            unstopped = await _stop(ctx)
+            # where it came to rest, which a stop of one that swings leaves a little off its goal
+            rests = (await ctx.transport.get_state()).extras.get("lift_height_mm")
+            height = float(height if rests is None else rests)
+            return _unstopped(
+                "lift",
+                unstopped,
+                VerbResult.success(
+                    f"lift at {height:.0f} mm", height_mm=round(height, 1), goal_mm=p.height_mm
+                ),
             )
     # through the core's own reading of a stop: one that did not land is said, where the lift was
     # said to have stopped over it
@@ -343,17 +495,22 @@ async def lift(ctx: VerbContext, p: LiftParams) -> VerbResult:
 
 async def home_arms(ctx: VerbContext, _: NoParams) -> VerbResult:
     """Return both arms to their rest pose, one arm at a time. A stop from beside it ends it before
-    the next arm's goal: the other used to set off after the stop."""
+    the next arm's goal: the other used to set off after the stop. So does an arm that did not get
+    there, which is in the way of the other."""
     for n, arm in enumerate(ARMS, 1):
         goals = {
             f"arm_{arm}_{joint}": 0.0 for joint in ("shoulder_pan", "shoulder_lift", "elbow_flex")
         }
-        if (fail := await send_or_fail(ctx, Intent.joint(goals, 2.0), "home_arms")) is not None:
-            return fail
-        if (why := await _waited_out(ctx, 2.0)) is not None:
+        swung = await _swing(ctx, "home_arms", goals, 2.0)
+        if swung.refused is not None:
+            return swung.refused
+        if swung.told is not None:
             held, _landed = await _after_a_stop(ctx)
             stopped = f"the {arm} arm {held} and no arm was sent after it"
-            return await _ended_by(ctx, "home_arms", why, stopped, arms_sent=n)
+            return await _ended_by(ctx, "home_arms", swung.told, stopped, arms_sent=n)
+        if swung.short:
+            after = "" if n == len(ARMS) else f", and the {ARMS[n]} arm was not sent"
+            return await _fell_short(ctx, "home_arms", arm, swung.short, after, arms_sent=n)
     return VerbResult.success("both arms returned to rest")
 
 
