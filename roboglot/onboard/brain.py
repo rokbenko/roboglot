@@ -252,13 +252,17 @@ class RunSlot:
                 running.emptied_at = self._clock()
 
     def tick(self) -> None:
-        """What the service calls every second: end a meeting nobody is left in."""
+        """What the service calls at every tick: end a meeting nobody is left in. It is told
+        once, and only while it runs: the slot keeps a run that has ended, and a tick that told
+        it again would say its line again, at every tick, for as long as the slot kept it."""
         with self._lock:
             running = self.running
             if (
                 running is not None
                 and running.kind == "meeting"
                 and running.emptied_at is not None
+                and running.stop_wanted is None
+                and _alive(running)
                 and self._clock() - running.emptied_at >= LINGER_S
             ):
                 self._stop(running, EVERYONE_LEFT)
