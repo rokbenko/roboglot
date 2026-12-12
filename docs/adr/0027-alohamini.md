@@ -8,13 +8,19 @@ this record calls the stop, is one, so every stop Roboglot sent it was lost, the
 The same commit put `_safety` in the state, and that field is how the two are told apart. To a host
 that has it a stop is what upstream's own client sends when its lift key is let go: the lift's last
 measured height, which the host steps toward and writes a zero for only within a millimetre, so it is
-said again until two answers find the lift still. The other way was a lift velocity Roboglot's own
-host would take, which would have done nothing for a robot on upstream's. Such a host takes one
-client's commands at a time, and Roboglot reads whose the robot is: while another client has it, a verb
-is refused and a stop says it was not taken. Its watchdog sends the arms to where they read as well,
-waits for a first command and fires once. The two invariants below hold for an older host, and a newer
-one is sent no lift key only where there is no recent height to hold the lift at. None of it has met a
-robot.
+said again until two answers find the wheels and the lift still. The other way was a lift velocity
+Roboglot's own host would take, which would have done nothing for a robot on upstream's. Such a host
+takes one client's commands at a time, and Roboglot reads whose the robot is: while another client has
+it, a verb is refused and a stop says it was not taken. Its watchdog waits for a first command and
+fires once. The two invariants below hold for an older host, and a newer one is sent no lift key only
+where there is no recent height to hold the lift at, or the lift stands still past its travel.
+
+Every host since 2026-09-08 (`004cedd`) also sends every arm joint to where it reads a second after the
+last command it took, three days before anything in its state tells it from an older one. So on every
+host `move_joints` and `home_arms` say their goal for as long as they wait, and end on what the joints
+read. And an arm's goal goes out with what is said in the half second after it and no later: a host
+keeps a goal by itself, and one it has put another in the place of would set off an arm that stands
+still. `lift` ends on a stop, on every host. None of it has met a robot.
 
 **Amended 2026-11-15:** `alohamini:sim2d` is gone with every simulator, so the AlohaMini's
 backends are `mock` and `zmq`, and so is the coordinator team the Consequences say does not know

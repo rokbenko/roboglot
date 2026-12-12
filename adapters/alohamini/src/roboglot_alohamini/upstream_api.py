@@ -160,8 +160,11 @@ WATCHDOG_HOLDS_THE_ARMS = UpstreamRef(
     "VERIFIED",
     src(_HOST, 362),
     "and first it sends every arm joint to where it reads, the grippers among them, with the base "
-    "at zero (line 365). So a second after Roboglot's last command the goal of a hand closed on "
-    "something is where that hand stands, and no longer closed. At ab4462b the arms kept theirs.",
+    "at zero (line 365). So a second after Roboglot's last command an arm on its way is stopped, "
+    "and the goal of a hand closed on something is where that hand stands, and no longer closed. "
+    "At ab4462b the arms kept theirs. This came with 004cedd (2026-09-08), three days before "
+    "_safety, so there are hosts that do it and say nothing to tell them by: on every host an arm "
+    "verb says its goal for as long as it waits, and no command names one half a second old.",
 )
 CONNECTION_TIME_S = UpstreamRef(
     "6000",
@@ -207,6 +210,17 @@ CONTROL_OWNER = UpstreamRef(
     "null for nobody, the id of the client whose commands are being taken, or `legacy` for one "
     "that gives none. Roboglot refuses to move a robot another client has, and a stop says it was "
     "not taken.",
+)
+COMMAND_WRITES_THE_ARMS = UpstreamRef(
+    '"accepted_at_monotonic_s": self._arm_sent_at',
+    "VERIFIED",
+    src(_ROBOT, 989),
+    "when the host last wrote arm goals, beside the time as it says so (line 983), both on its own "
+    "clock and in every host that says _safety. Each command it takes writes every arm goal it has "
+    "(lines 836 and 915-927), and it has one for each joint from its first watchdog on at the "
+    "latest; its current protection writes one between two commands where it changes it (line "
+    "974). So a host whose newest write is older than a command has not taken it, and a stop is "
+    "not over then. A newer write shows less: the protection's, or a command said a little before.",
 )
 ONE_CLIENT_AT_A_TIME = UpstreamRef(
     "if self.owner is not None and self.owner != client:",
@@ -275,6 +289,22 @@ BASE_IS_ALWAYS_WRITTEN = UpstreamRef(
     "unconditional, so every accepted action commands the wheels. An arms-only action would "
     "still stop the base, which is why Roboglot zeroes velocity explicitly on an arm command "
     "rather than letting it happen by accident.",
+)
+BASE_SPEED_IS_READ = UpstreamRef(
+    'self.left_bus.sync_read("Present_Velocity", self.base_motors)',
+    "VERIFIED",
+    src(_ROBOT, 728),
+    "x.vel, y.vel and theta.vel of an answer are the wheels' own speed in that cycle, and not what "
+    "they were last sent. A stop to a host with _safety reads them: that an unnamed client has "
+    "control says nothing of whose command the wheels turn by.",
+)
+ARM_SERVO_GAINS = UpstreamRef(
+    'self.left_bus.write("I_Coefficient", name, 0)',
+    "VERIFIED",
+    src(_ROBOT, 539),
+    "and the right arm's on line 565: a proportional and a derivative term (lines 537 and 540) and "
+    "no integral one, so a loaded joint settles short of its goal and stays there. That is why an "
+    "arm verb takes a joint within five units of its goal for one that got there.",
 )
 ARM_PROFILE_JOINTS = UpstreamRef(
     "ARM_PROFILE_JOINTS",

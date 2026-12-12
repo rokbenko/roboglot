@@ -11,24 +11,27 @@ from __future__ import annotations
 import asyncio
 import json
 import math
+import threading
 import time
 from collections.abc import Awaitable, Callable
 from functools import partial
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, NamedTuple
 
 import pytest
 
 from roboglot.registry import _torque_phrase
-from roboglot.safety import Aborted, allow_all
+from roboglot.safety import Aborted, Executor, allow_all
 from roboglot.transport.base import CLOSE_STOP_NOTE, HeartbeatError, Intent, TransportError
 from roboglot.verbs.core import CORE
 from roboglot.verbs.registry import NoParams, VerbContext
 from roboglot_alohamini import AlohaMiniAdapter, zmq_host
 from roboglot_alohamini.verbs import (
     GRIPPER_CLOSED,
+    JOINT_NORM,
     LIFT_MAX_MM,
     LIFT_MIN_MM,
+    MoveJointsParams,
     alohamini_conditions,
 )
 from roboglot_alohamini.zmq_host import (
@@ -43,6 +46,7 @@ from tests.fake_alohamini_host import (
     V_MAX,
     FakeAlohaMiniHost,
     FakeAlohaMiniMainHost,
+    FakeAlohaMiniOlderHost,
 )
 from tests.support import executor_for, until_async
 
@@ -184,7 +188,9 @@ async def test_stop_holds_the_arms_where_they_were_asked_to_go(
 
         seen = len(host.actions)
         await link.stop()
-        await _until(lambda: len(host.actions) > seen)
+        # its last word, since its first names no joint that may be on its way
+        pan = "arm_left_shoulder_pan.pos"
+        await _until(lambda: len(host.actions) > seen and pan in host.actions[-1])
         assert all(host.state[k] == 0.0 for k in VEL_KEYS), "the stop zeroed the base"
         assert host.state["arm_left_shoulder_pan.pos"] == pytest.approx(25.0)
         assert host.actions[-1]["arm_left_shoulder_pan.pos"] == pytest.approx(25.0)
@@ -193,8 +199,10 @@ async def test_stop_holds_the_arms_where_they_were_asked_to_go(
 
 @pytest.fixture
 def _a_slow_machine_is_no_silent_host(monkeypatch: pytest.MonkeyPatch) -> None:
-    """How long a stop looks for a reading is what these leave to the fake's own 30 Hz."""
+    """How long a stop looks for a reading, and how long it goes on saying what a hand was asked
+    just before it, are what these leave to the fake's own 30 Hz."""
     monkeypatch.setattr(zmq_host, "HOLD_READ_S", 30.0)
+    monkeypatch.setattr(zmq_host, "ARM_GOALS_KEPT_S", 30.0)
 
 
 @pytest.mark.usefixtures("_a_slow_machine_is_no_silent_host")
@@ -1031,13 +1039,34 @@ class _InStep:
         """Its answers are lost, and it hears."""
         self.deaf = False
         """What is sent to it is lost, and it answers."""
+        self.lose = 0
+        """How many of the answers to come never do."""
+        self.late_commands: list[int] = []
+        self.late_requests: list[int] = []
+        self.late_answers: list[int] = []
+        """How many turns more each of the next ones takes, as where a packet was lost and sent
+        again. Whatever follows one on its connection waits behind it."""
+        self.away = 0.0
+        """How many turns an outage lasts from now on (`outage`)."""
         self.said: list[dict[str, float]] = []
         self._commands: list[tuple[int, str]] = []
         self._requests: list[tuple[int, bytes]] = []
         self._answers: list[tuple[int, list[bytes]]] = []
+        self._down_at = 0
+        self._command_at = self._request_at = self._answer_at = 0
 
     def monotonic(self) -> float:
         return self.host.turns / self.host.loop_hz
+
+    def outage(self, turns: float = math.inf) -> None:
+        """Nothing gets through either way for `turns`, as where TCP sends it again later. What was
+        sent meanwhile comes after it: the answers in their order, and of the commands the newest,
+        since the host's socket keeps that one alone."""
+        self._down_at, self.away = self.host.turns, turns
+
+    @property
+    def down(self) -> bool:
+        return self.host.turns - self._down_at < self.away
 
     def open(self, host: str, cmd_port: int, obs_port: int) -> None: ...
 
@@ -1046,11 +1075,13 @@ class _InStep:
     def send(self, text: str) -> None:
         self.said.append(json.loads(text))
         if not self.deaf:
-            self._commands.append((self.host.turns + self.there, text))
+            late = self.late_commands.pop(0) if self.late_commands else 0
+            self._command_at = max(self._command_at, self.host.turns + self.there + late)
+            self._commands.append((self._command_at, text))
 
     def turn(self, turns: int = 1) -> None:
         for _ in range(turns):
-            now = self.host.turns + 1
+            now = -1 if self.down else self.host.turns + 1  # nothing lands in an outage
             landed = [text for at, text in self._commands if at <= now]
             self._commands = [c for c in self._commands if c[0] > now]
             asked = [token for at, token in self._requests if at <= now][:1]
@@ -1058,15 +1089,23 @@ class _InStep:
             # the command socket keeps the newest alone, and one request is read a turn
             request = (b"", asked[0]) if asked else None
             for parts in self.host.turn(landed[-1] if landed else None, request):
-                self._answers.append((self.host.turns + self.back, parts[1:]))
+                if self.lose:
+                    self.lose -= 1
+                    continue
+                late = self.late_answers.pop(0) if self.late_answers else 0
+                self._answer_at = max(self._answer_at, self.host.turns + self.back + late)
+                self._answers.append((self._answer_at, parts[1:]))
 
     def request(self, token: bytes, timeout_ms: int) -> list[bytes] | None:
-        self._requests.append((self.host.turns + self.there, token))
+        late = self.late_requests.pop(0) if self.late_requests else 0
+        self._request_at = max(self._request_at, self.host.turns + self.there + late)
+        self._requests.append((self._request_at, token))
         return self.answer(timeout_ms)
 
     def answer(self, timeout_ms: int) -> list[bytes] | None:
         for waited in range(0, timeout_ms + 1, 20):
-            if self._answers and self._answers[0][0] <= self.host.turns and not self.mute:
+            ready = self._answers and self._answers[0][0] <= self.host.turns
+            if ready and not self.mute and not self.down:
                 return self._answers.pop(0)[1]
             if waited < timeout_ms:
                 self.turn()
@@ -1082,15 +1121,62 @@ def in_step(monkeypatch: pytest.MonkeyPatch) -> InStep:
     so every wait of the transport's is as long as it is on a robot and nothing waits for real."""
 
     async def connected(
-        host: FakeAlohaMiniMainHost, **there_and_back: int
+        host: FakeAlohaMiniMainHost, *, in_order: bool = False, **there_and_back: int
     ) -> tuple[AlohaMiniZmq, _InStep]:
         step = _InStep(host, **there_and_back)
         monkeypatch.setattr(zmq_host, "time", step)
         link = AlohaMiniZmq(client=step, timeout_s=ANSWERED_WITHIN_S)
+
+        async def call(fn: Callable[..., Any], *args: Any) -> Any:
+            await asyncio.sleep(0)
+            return fn(*args)
+
+        if in_order:  # two callers at once get their turns as they asked, and not as threads do
+            monkeypatch.setattr(link, "_call", call)
         await link.connect()
         return link, step
 
     return connected
+
+
+class _Run(NamedTuple):
+    """Roboglot on a host in step with it: its transport and the link under that, its adapter, and
+    the executor that runs its verbs."""
+
+    link: AlohaMiniZmq
+    step: _InStep
+    adapter: AlohaMiniAdapter
+    ex: Executor
+
+
+RunInStep = Callable[..., Awaitable[_Run]]
+
+
+@pytest.fixture
+def run_in_step(monkeypatch: pytest.MonkeyPatch) -> RunInStep:
+    """The real transport, adapter, executor and verbs in step with a host, whose clock is the only
+    one. While a verb sleeps the host turns, and the run's heartbeat beats ten times a second beside
+    it, as it does on a run."""
+
+    async def started(host: FakeAlohaMiniMainHost, **there_and_back: int) -> _Run:
+        step = _InStep(host, **there_and_back)
+        monkeypatch.setattr(zmq_host, "time", step)
+        link = AlohaMiniZmq(client=step, timeout_s=ANSWERED_WITHIN_S)
+
+        async def sleep(seconds: float) -> None:
+            end = host.turns + round(seconds * host.loop_hz)
+            while host.turns < end:
+                beat = min(host.turns + 5, end)
+                await link.heartbeat()
+                step.turn(max(0, beat - host.turns))
+
+        monkeypatch.setattr(link, "sleep", sleep)
+        monkeypatch.setattr(link, "now", step.monotonic)
+        adapter = AlohaMiniAdapter(link)
+        ex = executor_for(adapter, await adapter.connect(), contract=None, confirm=allow_all)
+        return _Run(link, step, adapter, ex)
+
+    return started
 
 
 async def _lift_under_way(link: AlohaMiniZmq, step: _InStep, goal_mm: float = 590.0) -> float:
@@ -1110,8 +1196,9 @@ async def _lift_under_way(link: AlohaMiniZmq, step: _InStep, goal_mm: float = 59
 
 def _last_heard_long_ago(link: AlohaMiniZmq) -> None:
     """The newest answer came before the host's watchdog window began."""
-    assert link._rx_at is not None
+    assert link._rx_at is not None and link._read_at is not None
     link._rx_at -= 2 * link.stale_limit_ms / 1000.0
+    link._read_at -= 2 * link.stale_limit_ms / 1000.0
 
 
 FULL_SPEED_MM_S = V_MAX * MM_PER_UNIT_S
@@ -1714,3 +1801,720 @@ async def test_a_ctrl_c_in_a_lift_stops_it_on_a_host_from_main_over_real_sockets
         finally:
             await adapter.close()
         assert adapter.close_note is None, adapter.close_note
+
+
+# ── a stop on a link that fails, and what it may take for landed ───────────────────────
+
+AHost = Callable[[], FakeAlohaMiniMainHost]
+HOSTS = pytest.mark.parametrize(
+    "a_host",
+    [FakeAlohaMiniOlderHost, FakeAlohaMiniMainHost],
+    ids=["an-older-host", "mains-host"],
+)
+"""The older host is the control: what Roboglot says to it is another thing, and the robot the
+same."""
+RESTS_WITHIN_MM = 2 * zmq_host.LIFT_ON_TARGET_MM
+"""How far a lift may be from where it was and be said to have stayed there: the host writes its
+register a zero within a millimetre of the height it is sent, on either side."""
+
+
+async def _moved_from_rest(a_host: AHost, in_step: InStep, away: int) -> float:
+    """How far the stops of a run moved a lift that the host's own watchdog had brought to rest,
+    where the link went silent in a `lift` for `away` turns of the host with a heartbeat's answer on
+    its way: the heartbeat's stop and the executor's at once, then the teardown's and the close's,
+    as a run sends them when its heartbeat fails."""
+    with a_host() as host:
+        link, step = await in_step(host, in_order=True, back=2)
+        await _lift_under_way(link, step)
+        up = Intent(kind="pose", params={"lift_height_mm": 590.0})
+        assert (await link.send_intent(up)).accepted
+        await link._call(link._request_locked, 0)  # a heartbeat's, whose answer does not come yet
+        step.turn(step.there + 1)
+        assert step._answers, "the test's own premise: the answer has left the host"
+        step.outage(away)
+
+        rest: float | None = None
+        farthest = 0.0
+        turn = host.turn
+
+        def watched(*args: Any, **kwargs: Any) -> list[list[bytes]]:
+            nonlocal rest, farthest
+            answers = turn(*args, **kwargs)
+            if rest is not None:
+                farthest = max(farthest, abs(host.state[LIFT_HEIGHT_KEY] - rest))
+            elif host.watchdog_trips and host.lift_goal_velocity == 0:
+                rest = host.state[LIFT_HEIGHT_KEY]
+            return answers
+
+        host.turn = watched  # type: ignore[method-assign]
+        try:
+            for _ in range(20):
+                await link.send_intent(up)
+                await link.heartbeat()
+                step.turn(5)
+        except HeartbeatError:
+            assert rest is not None, "the test's own premise: the watchdog has stopped the lift"
+            await asyncio.gather(link.stop(), link.stop())
+            await link.stop()
+            await link.close()
+            step.turn(2 * int(host.loop_hz))
+            return farthest
+        return 0.0  # the link was back before the heartbeat failed, and the `lift` went on
+
+
+@HOSTS
+async def test_the_stops_after_an_outage_do_not_move_a_lift_the_watchdog_brought_to_rest(
+    a_host: AHost, in_step: InStep
+) -> None:
+    """The link goes silent in a `lift`, and by the time the heartbeat fails the host's watchdog has
+    stopped the lift, a second's travel on. The first thing to come when the link is back is the
+    answer that was on its way as it went. It counted as read just then, though it had been asked
+    for more than a second before, so the next stop to begin held the lift where it had been, and
+    sent it off from rest at full speed until that stop had an answer of its own. A reading is as
+    old as the request it answers."""
+    moved = {away / 50: await _moved_from_rest(a_host, in_step, away) for away in range(54, 80, 2)}
+    bad = {s: round(mm, 1) for s, mm in moved.items() if mm > RESTS_WITHIN_MM}
+    assert not bad, f"seconds the link was away, and mm a stop moved the resting lift: {bad}"
+
+
+@HOSTS
+async def test_a_stop_is_the_last_word_where_a_twist_was_written_behind_the_first(
+    a_host: AHost, run_in_step: RunInStep, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The executor sends its stop again after a send it cut off in flight, whose thread may write
+    after the first (`Executor._end_verb`), so that a stop is the last thing said. On main's host
+    that second one was held back, and the teardown's and the close's: the note of what had been
+    said last was the coroutine's that had sent the twist, which the cancel had ended, so a stop was
+    still down as the last word. On a link that had gone silent and came back, the robot's socket
+    kept the newest alone, which was the twist, and the base set off after the run was over."""
+    with a_host() as host:
+        link, step, adapter, ex = await run_in_step(host)
+        gone, go, holding = threading.Event(), threading.Event(), [False]
+        send_locked = link._send_locked
+
+        def sent_by_a_slow_thread(payload: dict[str, float], *rest: Any) -> None:
+            if holding[0] and payload["x.vel"]:
+                gone.set()
+                assert go.wait(ANSWERED_WITHIN_S), "the test's own premise"
+            send_locked(payload, *rest)
+
+        monkeypatch.setattr(link, "_send_locked", sent_by_a_slow_thread)
+        walking = asyncio.ensure_future(ex.run_verb("move", {"vx": 0.2, "duration_s": 10.0}))
+        await until_async(lambda: host.state["x.vel"] != 0.0, ANSWERED_WITHIN_S, every_s=0)
+        holding[0] = True
+        await until_async(gone.is_set, ANSWERED_WITHIN_S, every_s=0)  # a twist's thread is slow
+        step.outage()
+        said = len(step.said)
+        ex.abort.set()  # a Ctrl-C, or the heartbeat that has failed
+        await until_async(lambda: len(step.said) > said, ANSWERED_WITHIN_S, every_s=0)
+        assert step.said[-1]["x.vel"] == 0.0, "the test's own premise: the stop went first"
+        said = len(step.said)
+        holding[0] = False
+        go.set()
+        await until_async(
+            lambda: any(p["x.vel"] for p in step.said[said:]), ANSWERED_WITHIN_S, every_s=0
+        )
+        with pytest.raises(Aborted):
+            await walking
+        await ex.last_stop()  # a run's teardown, and its close
+        await adapter.close()
+        last = step.said[-1]
+        step.turn(int(host.loop_hz))  # the host's watchdog has had its time
+        step.away = 0  # and the link is back
+        step.turn(step.there)
+        assert last["x.vel"] == 0.0 and host.state["x.vel"] == 0.0, (
+            f"the last thing said was {last['x.vel']} m/s, and the base drives at "
+            f"{host.state['x.vel']} m/s after the run is over"
+        )
+
+
+async def test_a_stop_goes_out_where_the_last_thing_said_carried_a_moves_speed(
+    in_step: InStep,
+) -> None:
+    """A stop still settling a lift, as the one a cancelled call leaves behind, goes on saying what
+    stands, and beside the next `move` that is the move's speed. It was noted as a stop all the
+    same, so with no answer since, the stop that ended the move was held back, and the wheels were
+    left to the host's watchdog. What was said last is read from what was written."""
+    with FakeAlohaMiniMainHost() as host:
+        link, step = await in_step(host, in_order=True, back=4)
+        await _lift_under_way(link, step)
+        first = asyncio.ensure_future(link.stop())
+        said = len(step.said)
+        await until_async(lambda: len(step.said) > said, ANSWERED_WITHIN_S, every_s=0)
+        assert (await link.send_intent(Intent.move(vx=0.2))).accepted
+        said = len(step.said)
+        await until_async(lambda: len(step.said) > said, ANSWERED_WITHIN_S, every_s=0)
+        assert not first.done() and step.said[-1]["x.vel"] == pytest.approx(0.2), "its own premise"
+        step.mute = True  # what is sent still gets there
+        step.turn(step.there)
+        assert host.state["x.vel"] == pytest.approx(0.2), "the base really is moving"
+
+        trips, ending = host.watchdog_trips, asyncio.ensure_future(link.stop())
+        await until_async(lambda: host.state["x.vel"] == 0.0, ANSWERED_WITHIN_S, every_s=0)
+        assert host.watchdog_trips == trips, "the wheels were left to the host's watchdog"
+        await asyncio.gather(first, ending)
+
+
+@pytest.mark.parametrize("whose", ["its-own-twist-stands", "another-unnamed-client-drives"])
+async def test_a_stop_does_not_land_over_wheels_whose_speed_is_in_the_answers(
+    whose: str, in_step: InStep
+) -> None:
+    """Two answers read as a stop that had landed where the lift stood still and the host said that
+    an unnamed client had control, and neither says that this stop was taken or that the wheels have
+    stopped. The command port goes while they turn, and it is Roboglot's robot for the second after
+    the last twist it took. Or another Roboglot drives, which is the same client to the host. The
+    wheels' own speed is in every answer, and it is read as the lift's is."""
+    twist = {"x.vel": 0.2, "y.vel": 0.0, "theta.vel": 0.0}
+    with FakeAlohaMiniMainHost() as host:
+        link, step = await in_step(host)
+        if whose == "its-own-twist-stands":
+            assert (await link.send_intent(Intent.move(vx=0.2))).accepted
+            step.turn(2)
+            step.deaf = True
+        else:
+            turn = host.turn
+
+            def driven(command: str | None = None, request: Any = None) -> list[list[bytes]]:
+                return turn(command or json.dumps(twist), request)
+
+            host.turn = driven  # type: ignore[method-assign]
+            step.turn(2)
+        await link.stop()
+        assert link.stop_unconfirmed and link.stop_error is not None, "the wheels are at 0.2 m/s"
+        if whose == "another-unnamed-client-drives":
+            assert host.state["x.vel"] == pytest.approx(0.2), "the test's own premise"
+            assert "the wheels may still be moving" in link.stop_error, link.stop_error
+
+
+@pytest.mark.parametrize("goal_mm", [10.0, 590.0])
+async def test_a_stop_is_not_over_while_words_of_its_own_are_still_on_their_way(
+    goal_mm: float, in_step: InStep
+) -> None:
+    """Two packets lost on the command connection and nothing else wrong: the answers show a lift at
+    rest, by words the host took before the first was lost, while later ones wait. One of those
+    named where the lift had still been on its way. The stop was over and had said nothing, and
+    then that word landed and sent the lift off, and the last one sent it back and on. The host says
+    when it last took a command, and those come in their order, so the stop is over once one has
+    been taken that was said after about this height first was."""
+    with FakeAlohaMiniMainHost() as host:
+        link, step = await in_step(host)
+        step.turn(60)  # the host's watchdog has fired once, and it has arm goals to write
+        host.lift_follows = 0.25
+        host.state[LIFT_HEIGHT_KEY] = 300.0
+        await link.get_state()
+        for _ in range(4):
+            goal = Intent(kind="pose", params={"lift_height_mm": goal_mm})
+            assert (await link.send_intent(goal)).accepted
+            step.turn(5)
+            await link.get_state()
+        step.turn(6)
+        step.late_answers, step.late_commands = [2, 13], [1, 2, 19, 26]
+        await link.stop()
+        rests = host.state[LIFT_HEIGHT_KEY]
+        step.turn(int(1.5 * host.loop_hz))
+        went = abs(host.state[LIFT_HEIGHT_KEY] - rests)
+        assert link.stop_unconfirmed or went <= RESTS_WITHIN_MM, f"it went on for {went:.1f} mm"
+
+
+async def test_a_hold_moved_to_the_edge_of_the_hosts_millimetre_is_heard_taken_before_a_stop_ends(
+    in_step: InStep,
+) -> None:
+    """The host writes the lift's register a zero only within a millimetre of the height it is
+    sent, as it takes each command. A stop read the lift 0.98 mm off where it held it, of a servo
+    that hardly turned, as it turned about, and the host took the next command a cycle later 1.03 mm
+    off and wrote a step. The next answer, 0.96 mm off, moved the hold to where it read, by less
+    than that millimetre, so the stop said it had landed, and the lift went on for 15 mm on the step
+    its last word met. Each message is as late here as in the refuter's fuzzer, by up to two turns
+    more (its seed 817). A hold moved by more than half of the host's millimetre has to be heard
+    taken now before a stop is over (`LIFT_HELD_MM`), and the answer after this one finds the lift
+    on its way."""
+    with FakeAlohaMiniMainHost() as host:
+        link, step = await in_step(host, back=4)
+        host.lift_follows = 0.4
+        host.state[LIFT_HEIGHT_KEY] = 300.0
+        await link.get_state()
+        up = Intent(kind="pose", params={"lift_height_mm": 590.0})
+        for _ in range(5):
+            assert (await link.send_intent(up)).accepted
+            step.turn(5)
+            await link.get_state()
+        step.turn(10)
+        step.late_commands = [2, 1, 0, 0, 1, 1, 1]
+        step.late_requests = [2, 2, 0, 0, 2, 0, 1]
+        step.late_answers = [1, 1, 0, 0, 2, 1, 0]
+        await link.stop()
+        rests = host.state[LIFT_HEIGHT_KEY]
+        step.turn(int(1.8 * host.loop_hz))
+        went = abs(host.state[LIFT_HEIGHT_KEY] - rests)
+        assert link.stop_unconfirmed or went <= RESTS_WITHIN_MM, f"it went on for {went:.1f} mm"
+
+
+async def test_one_answer_that_never_comes_does_not_cost_the_stop(in_step: InStep) -> None:
+    """A stop asked once and waited for that one answer until its second was up, with the lift
+    running back on the one step it had been told. A single answer lost, as across a connection made
+    again (a ROUTER drops what it has for the old one), and nothing else wrong: the host answers the
+    next request, which was never put. It asks again now, after as long as upstream's own client
+    waits."""
+    with FakeAlohaMiniMainHost() as host:
+        link, step = await in_step(host)
+        await _lift_under_way(link, step)
+        step.lose = 1
+        was, began = host.state[LIFT_HEIGHT_KEY], step.monotonic()
+        await link.stop()
+        took = step.monotonic() - began
+        step.turn(int(host.loop_hz))
+        went = abs(host.state[LIFT_HEIGHT_KEY] - was)
+        assert step.lose == 0, "the test's own premise"
+        assert link.stop_error is None, f"after {took:.2f} s and {went:.1f} mm: {link.stop_error}"
+
+
+@pytest.mark.parametrize(("goal_mm", "back"), [(590.0, 4), (590.0, 8), (10.0, 8)])
+async def test_a_speed_the_host_could_not_read_is_not_a_lift_that_stands_still(
+    goal_mm: float, back: int, in_step: InStep
+) -> None:
+    """The lift that is driven past where it is held, above, on a host whose read of the servo's
+    speed fails: it leaves the field out then, and one left out counted as a speed of nothing. A
+    speed nobody has read is no speed a lift is known to have."""
+    with FakeAlohaMiniMainHost() as host:
+        host.lift_speed_unread = True
+        link, step = await in_step(host, back=back)
+        host.lift_follows = 0.25
+        await _lift_under_way(link, step, goal_mm)
+        await link.stop()
+        step.turn(step.there)  # for what it said last to land
+        at, register = host.state[LIFT_HEIGHT_KEY], host.lift_goal_velocity
+        step.turn(int(1.5 * host.loop_hz))
+        went = abs(host.state[LIFT_HEIGHT_KEY] - at)
+        assert link.stop_unconfirmed or register == 0, (
+            f"said to have stopped over a register of {register}: it went on for {went:.1f} mm"
+        )
+
+
+@pytest.mark.parametrize("speed", ["the-speed-read", "the-speed-unread"])
+async def test_a_stop_with_no_height_to_name_does_not_keep_the_lift_going(
+    speed: str, in_step: InStep
+) -> None:
+    """With a height that is no number a stop has no word for the lift, and it said the wheels'
+    zeros again after each answer all the same. Each of them is a command the host takes, so each
+    put its watchdog off, and that watchdog was all that could stop this lift: it travelled on for
+    the stop's second as well as the watchdog's. Where the speed was missing too, nothing known of
+    the lift read as a lift at rest, and the stop said nothing. Main's host sends a height whenever
+    it has a lift (lift_axis.py:148-151), so this is what a reading that cannot be used would
+    cost."""
+
+    class NoHeight(FakeAlohaMiniMainHost):
+        lost = False
+
+        def observation(self) -> dict[str, Any]:
+            obs = super().observation()
+            return {**obs, LIFT_HEIGHT_KEY: math.nan} if self.lost else obs
+
+    with NoHeight() as host:
+        link, step = await in_step(host)
+        await _lift_under_way(link, step)
+        host.lost, host.lift_speed_unread = True, speed == "the-speed-unread"
+        await link.get_state()
+        was = host.state[LIFT_HEIGHT_KEY]
+        await link.stop()
+        step.turn(3 * int(host.loop_hz))
+        went = abs(host.state[LIFT_HEIGHT_KEY] - was)
+        assert link.stop_error is not None, f"said to have stopped: it went on for {went:.0f} mm"
+        # a second of the host's watchdog, and what it takes for the stop to get there
+        assert went < 1.2 * FULL_SPEED_MM_S, f"the stop kept it going for {went:.0f} mm"
+
+
+async def test_an_arm_reading_that_is_no_number_does_not_lose_every_command_after_it(
+    in_step: InStep,
+) -> None:
+    """A stop makes an arm's reading its goal. One that is no finite number had main's host refuse
+    whole whatever carried it, every stop among that, so only a number is held, and the joint is
+    said to go on. No servo sends one: this is what one broken reading would cost."""
+    elbow = "arm_left_elbow_flex.pos"
+    with FakeAlohaMiniMainHost() as host:
+        link, step = await in_step(host)
+        host.slow = {elbow}
+        assert (await link.send_intent(Intent.joint({"arm_left_elbow_flex": 80.0}, 2.0))).accepted
+        step.turn(2)
+        host.state[elbow] = math.nan
+        await link.stop()
+        assert link.stop_left_going == ("arm_left_elbow_flex",)
+        host.state[elbow] = 12.0
+        step.turn(5)
+        await link.get_state()
+        refused = len(host.rejected)
+        assert (await link.send_intent(Intent.move(vx=0.1))).accepted
+        step.turn(2)
+        await link.stop()
+        step.turn(2)
+        assert len(host.rejected) == refused, host.rejected[-1]
+        assert link.stop_left_going == () and host.arm_goals[elbow] == pytest.approx(12.0)
+
+
+async def test_a_hand_another_client_has_had_is_not_said_to_hold_anything(in_step: InStep) -> None:
+    """`holding` is what Roboglot last told each hand, since nothing senses one. It stayed true
+    through another client's time with the robot, which may have opened the hand, where the goal it
+    stood for was forgotten."""
+    with FakeAlohaMiniMainHost() as host:
+        link, step = await in_step(host)
+        closing = {"side": "right", "open": False}
+        assert (await link.send_intent(Intent(kind="gripper", params=closing))).accepted
+        step.turn(60)
+        assert (await link.get_state()).holding
+        host.other_client = {"arm_right_gripper.pos": 100.0}
+        step.turn(2)
+        state = await link.get_state()
+        assert state.holding is False and state.extras["holding"] == {"left": False, "right": False}
+
+
+# ── where `lift` leaves the lift ───────────────────────────────────────────────────────
+
+
+@HOSTS
+async def test_a_lift_that_is_said_to_be_there_stays_there(
+    a_host: AHost, run_in_step: RunInStep
+) -> None:
+    """`lift` ended on a reading within two millimetres and said nothing more to the host, with the
+    last step still in the lift's register. It went on at that step's speed until the watchdog, a
+    second later, so the height the pilot was told was where the lift had been as it passed. It ends
+    on a stop now, as `move` does, and says where the lift is after it."""
+    with a_host() as host:
+        run = await run_in_step(host)
+        worst = 0.0
+        for n in range(8):
+            host.state[LIFT_HEIGHT_KEY] = 300.0 + 0.5 * n
+            await run.link.get_state()
+            result = await run.ex.run_verb("lift", {"height_mm": 350.0})
+            assert result.ok, result.summary
+            run.step.turn(int(1.5 * host.loop_hz))  # the pilot thinks
+            worst = max(worst, abs(host.state[LIFT_HEIGHT_KEY] - float(result.data["height_mm"])))
+        assert worst <= RESTS_WITHIN_MM, f"it went on {worst:.1f} mm from where `lift` said it was"
+
+
+@HOSTS
+async def test_a_gripper_after_a_lift_does_not_send_the_lift_past_where_it_was_sent(
+    a_host: AHost, run_in_step: RunInStep
+) -> None:
+    """The lift's target stayed in every payload after a `lift`, and `gripper` sends one. One is one
+    step toward it from wherever the lift came to rest, and it stands for a second: the hand closed,
+    and the lift that carries it went by its target and on. A stop forgets the target."""
+    with a_host() as host:
+        run = await run_in_step(host)
+        worst = 0.0
+        for n in range(8):
+            host.state[LIFT_HEIGHT_KEY] = 300.0 + 0.5 * n
+            await run.link.get_state()
+            assert (await run.ex.run_verb("lift", {"height_mm": 350.0})).ok
+            run.step.turn(int(1.5 * host.loop_hz))
+            rests = host.state[LIFT_HEIGHT_KEY]
+            assert (await run.ex.run_verb("gripper", {"side": "left", "open": False})).ok
+            run.step.turn(int(1.5 * host.loop_hz))
+            worst = max(worst, abs(host.state[LIFT_HEIGHT_KEY] - rests))
+        assert worst <= RESTS_WITHIN_MM, f"closing a hand moved the lift {worst:.1f} mm"
+
+
+@HOSTS
+@pytest.mark.parametrize("back", [4, 6])
+async def test_a_lift_gets_there_over_a_link_that_takes_a_while_to_answer(
+    back: int, a_host: AHost, run_in_step: RunInStep
+) -> None:
+    """The lift takes one step for each command, from where it is by then, so how far apart they
+    come decides whether it settles: from about a fifth of a second on it swings about its height
+    for as long as it is sent there. `lift` slept a tenth and then waited for an answer, so over a
+    link that takes an eighth of a second it swung until its time was up, forty seconds, with both
+    arms on it, or until an answer happened to find it passing by. The answer's time is in the
+    tenth."""
+    with a_host() as host:
+        run = await run_in_step(host, back=back)
+        for n in range(4):
+            host.state[LIFT_HEIGHT_KEY] = 300.0 + 0.5 * n
+            await run.link.get_state()
+            began = run.step.monotonic()
+            result = await run.ex.run_verb("lift", {"height_mm": 350.0})
+            took = run.step.monotonic() - began
+            assert result.ok, result.summary
+            # fifty millimetres at the twin's full speed, and twice as long again to come to rest
+            assert took < 3 * 50.0 / FULL_SPEED_MM_S, f"{took:.1f} s: {result.summary}"
+            assert abs(host.state[LIFT_HEIGHT_KEY] - 350.0) <= RESTS_WITHIN_MM, result.summary
+
+
+@HOSTS
+@pytest.mark.parametrize("back", [4, 6])
+async def test_a_lift_said_to_be_there_over_a_slow_link_stays_there(
+    back: int, a_host: AHost, run_in_step: RunInStep
+) -> None:
+    """Over a link that takes a while to answer the lift turns about its goal before it settles,
+    and two readings running can find it within two millimetres of it as it turns, with a step
+    still in its register that drives it on. `lift` ends on a stop, which holds it where it is."""
+    with a_host() as host:
+        run = await run_in_step(host, back=back)
+        worst = 0.0
+        for n in range(8):
+            host.state[LIFT_HEIGHT_KEY] = 300.0 + 0.5 * n
+            await run.link.get_state()
+            result = await run.ex.run_verb("lift", {"height_mm": 350.0})
+            run.step.turn(int(1.5 * host.loop_hz))  # the pilot thinks
+            if result.ok:  # and otherwise it said that the lift may still be moving
+                worst = max(worst, abs(host.state[LIFT_HEIGHT_KEY] - result.data["height_mm"]))
+        assert worst <= RESTS_WITHIN_MM, f"it went on {worst:.1f} mm from where `lift` said it was"
+
+
+@HOSTS
+async def test_a_lift_the_link_is_too_slow_for_is_stopped_about_its_goal(
+    a_host: AHost, run_in_step: RunInStep
+) -> None:
+    """Over a link that takes more than a fifth of a second each step of the robot's law can carry
+    its lift past its goal by more than it was off, and one that is told to stay within two
+    millimetres of its goal could be sent past it for forty seconds. It is stopped a second after it
+    first came by, and said to be where it is, or to move still where that cannot be shown."""
+    with a_host() as host:
+        run = await run_in_step(host, back=12)
+        for n in range(8):
+            host.state[LIFT_HEIGHT_KEY] = 300.0 + 0.5 * n
+            await run.link.get_state()
+            began = run.step.monotonic()
+            result = await run.ex.run_verb("lift", {"height_mm": 350.0})
+            took = run.step.monotonic() - began
+            assert took < zmq_host.STOP_STANDS_S + 3 * 50.0 / FULL_SPEED_MM_S, f"{took:.1f} s"
+            assert result.ok or "may still be moving" in result.summary, result.summary
+            assert result.data["height_mm"] if result.ok else result.data["stop_error"]
+            run.step.turn(int(1.5 * host.loop_hz))  # the host's watchdog has had its time
+
+
+@HOSTS
+@pytest.mark.parametrize("said", ["a-stop", "a-move"])
+@pytest.mark.parametrize("rests", [LIFT_MAX_MM + 12.0, -12.0], ids=["past-the-top", "under-zero"])
+async def test_nothing_said_moves_a_lift_that_rests_past_its_travel(
+    rests: float, said: str, a_host: AHost, in_step: InStep
+) -> None:
+    """A height past the travel was named as it read, and main's host holds one to its own limits:
+    a target the lift is not at, so the stop drove it there, and so did a `move`. At the top it is
+    what a `lift` to 600 mm left behind when it went on, and under zero what a homing that met
+    something on its way leaves room for. A lift that stands still there is named by no height."""
+    with a_host() as host:
+        link, step = await in_step(host)
+        step.turn(int(1.5 * host.loop_hz))
+        host.lift_held = rests < 0.0  # which the twin's own lift does not go under
+        host.state[LIFT_HEIGHT_KEY] = rests
+        await link.get_state()
+        if said == "a-stop":
+            await link.stop()
+            assert link.stop_error is None, link.stop_error
+        else:
+            assert (await link.send_intent(Intent.move(vx=0.1))).accepted
+        step.turn(step.there)
+        assert host.lift_goal_velocity == 0, "it is driven back to its limit"
+        step.turn(int(1.5 * host.loop_hz))
+        assert host.state[LIFT_HEIGHT_KEY] == pytest.approx(rests)
+
+
+# ── the arms, on a host that stops them once nothing is said ───────────────────────────
+
+ARM_HOSTS = pytest.mark.parametrize(
+    "a_host",
+    [
+        FakeAlohaMiniOlderHost,
+        partial(FakeAlohaMiniOlderHost, holds_arms=True),
+        FakeAlohaMiniMainHost,
+    ],
+    ids=["a-host-of-july", "a-host-of-8-september", "mains-host"],
+)
+"""The first leaves the arms to the goals they have, and is the control. The second does with them
+what main's does and says nothing to tell it by."""
+PAN = "arm_left_shoulder_pan.pos"
+SWING: dict[str, Any] = {"arm": "left", "positions": {"shoulder_pan": JOINT_NORM}}
+"""From one end of a shoulder's travel to the other, 1.4 s for the twin's arm, in the time
+`move_joints` gives a move when nobody says (`duration_s`)."""
+
+
+@ARM_HOSTS
+async def test_move_joints_gets_an_arm_there_on_a_host_that_stops_one_it_hears_nothing_of(
+    a_host: AHost, run_in_step: RunInStep
+) -> None:
+    """A host from 2026-09-08 on sends every arm joint to where it reads, a second after the last
+    command it took. `move_joints` sent its goal once and waited, so a swing that takes longer was
+    cut off on its way, 51 units short, and said to have moved. The goal is said for as long as the
+    verb waits."""
+    assert MoveJointsParams(**SWING).duration_s > 1.0, "longer than the host's watchdog waits"
+    with a_host() as host:
+        run = await run_in_step(host)
+        host.state[PAN] = -JOINT_NORM
+        result = await run.ex.run_verb("move_joints", SWING)
+        run.step.turn(int(host.loop_hz))  # and it goes nowhere after that either
+        assert result.ok, result.summary
+        assert host.state[PAN] == pytest.approx(JOINT_NORM), result.summary
+
+
+@ARM_HOSTS
+async def test_a_joint_that_does_not_get_there_is_said_and_held_where_it_stands(
+    a_host: AHost, run_in_step: RunInStep
+) -> None:
+    """Of an arm that had met something `move_joints` said that it had moved, since nothing looked.
+    It ends on what the joints read: one that is not there and comes no nearer is named with where
+    it stopped, as `lift` says it of the lift, and held there. Left to its goal it would set off
+    again once what stopped it had gone."""
+    with a_host() as host:
+        run = await run_in_step(host)
+        host.slow, host.state[PAN] = {PAN}, 40.0
+        result = await run.ex.run_verb("move_joints", SWING)
+        assert not result.ok and "shoulder_pan stopped at 40 of 100" in result.summary, result
+        run.step.turn(run.step.there)
+        assert host.arm_goals[PAN] == pytest.approx(40.0), "it is sent to where it did not get"
+
+
+@ARM_HOSTS
+async def test_a_joint_still_on_its_way_when_its_time_is_up_is_waited_for(
+    a_host: AHost, run_in_step: RunInStep
+) -> None:
+    """Held to its duration to the tenth, a loaded arm that needs a little longer would be stopped
+    just short and said not to have got there. It is given longer for as long as it comes nearer."""
+    with a_host() as host:
+        run = await run_in_step(host)
+        host.state[PAN], host.arm_units_s = -JOINT_NORM, 0.6 * JOINT_NORM
+        result = await run.ex.run_verb("move_joints", SWING)
+        assert result.ok, result.summary
+        assert host.state[PAN] == pytest.approx(JOINT_NORM, abs=5.0), result.summary
+
+
+@ARM_HOSTS
+async def test_home_arms_says_both_arms_are_at_rest_only_where_they_are(
+    a_host: AHost, run_in_step: RunInStep
+) -> None:
+    """`home_arms` gave each arm two seconds and one command, and a host that holds the arms gave it
+    one second of them. An arm that needs more, at seven tenths of its travel's half a second here,
+    as a loaded one may, was cut off, the first went on as the second was sent, so that both moved
+    at once, and what was left of the second one's way was never gone."""
+    right = "arm_right_shoulder_pan.pos"
+    with a_host() as host:
+        run = await run_in_step(host)
+        host.arm_units_s = 0.7 * JOINT_NORM
+        host.state[PAN] = host.state[right] = -JOINT_NORM
+        result = await run.ex.run_verb("home_arms", {})
+        run.step.turn(2 * int(host.loop_hz))
+        off = {k: round(abs(host.state[k])) for k in (PAN, right)}
+        assert result.ok and max(off.values()) < 2, f"{result.summary!r}, and they are {off} off"
+
+
+async def test_home_arms_sends_the_second_arm_nowhere_where_the_first_did_not_get_there(
+    run_in_step: RunInStep,
+) -> None:
+    """One arm at a time is what `home_arms` promises, and the first one standing in the way is why:
+    it is said where it stopped, and the other is not sent."""
+    right = "arm_right_shoulder_pan.pos"
+    with FakeAlohaMiniMainHost() as host:
+        run = await run_in_step(host)
+        host.slow, host.state[PAN], host.state[right] = {PAN}, 40.0, 40.0
+        result = await run.ex.run_verb("home_arms", {})
+        assert not result.ok and "shoulder_pan stopped at 40 of 0" in result.summary, result
+        assert "left arm" in result.summary and host.state[right] == 40.0
+
+
+async def _at_rest(run: _Run, handed_over: str) -> float:
+    """The left arm's pan sent from one end of its travel to the other, by the verb or as one goal
+    that nothing follows, and where it stands once it has gone as far as it will: at the end of its
+    way, or where a host that holds the arms stopped it."""
+    host, step = run.step.host, run.step
+    host.state[PAN] = -JOINT_NORM
+    if handed_over == "by-the-verb":
+        assert (await run.ex.run_verb("move_joints", SWING)).ok
+    else:
+        goal = Intent.joint({"arm_left_shoulder_pan": JOINT_NORM}, 1.5)
+        assert (await run.link.send_intent(goal)).accepted
+    step.turn(2 * int(host.loop_hz))
+    stands = host.state[PAN]
+    step.turn(10 * int(host.loop_hz))  # the pilot thinks
+    assert host.state[PAN] == stands, "the test's own premise: the arm is at rest"
+    await run.link.get_state()
+    return stands
+
+
+HANDED_OVER = pytest.mark.parametrize("handed_over", ["by-the-verb", "as-one-goal"])
+
+
+@ARM_HOSTS
+@HANDED_OVER
+@pytest.mark.parametrize("mute", [False, True], ids=["it-answers", "it-goes-silent"])
+async def test_a_stop_does_not_set_off_an_arm_that_stands_still(
+    mute: bool, handed_over: str, a_host: AHost, run_in_step: RunInStep
+) -> None:
+    """The host's watchdog had held the arm where it stood, and the stop's first message carried the
+    goal that arm had once been sent, so the stop set it off again, until the second answer held it
+    where it had got to by then, and, where no answer came, to the end of a swing nobody was asking
+    for. The host keeps every goal it has taken, so a stop names no joint until it holds it."""
+    with a_host() as host:
+        run = await run_in_step(host)
+        stands = await _at_rest(run, handed_over)
+        run.step.mute = mute
+        await run.adapter.stop()
+        run.step.turn(int(host.loop_hz))
+        moved = abs(host.state[PAN] - stands)
+        assert moved < 1.0, f"the stop swung it {moved:.0f} units ({run.adapter.stop_error})"
+
+
+@ARM_HOSTS
+@HANDED_OVER
+@pytest.mark.parametrize("verb", ["move", "gripper"])
+async def test_the_next_verb_does_not_set_off_an_arm_that_stands_still(
+    verb: str, handed_over: str, a_host: AHost, run_in_step: RunInStep
+) -> None:
+    """And so did every other command: the arm swung on as the base drove off or as a hand opened,
+    some time after anybody had asked for it. A goal its host has put another in the place of is
+    forgotten, as one is where another client has had the robot."""
+    with a_host() as host:
+        run = await run_in_step(host)
+        stands = await _at_rest(run, handed_over)
+        params = {"move": {"vx": 0.1}, "gripper": {"side": "right", "open": True}}[verb]
+        result = await run.ex.run_verb(verb, params)
+        assert result.ok, result.summary
+        moved = abs(host.state[PAN] - stands)
+        assert moved < 1.0, f"the left arm swung {moved:.0f} units in a {verb}"
+
+
+async def test_an_arms_goal_goes_out_with_what_is_said_right_after_it_and_no_later(
+    in_step: InStep,
+) -> None:
+    """The host's command socket keeps the newest message alone, so what overtakes a goal there has
+    to carry it, or the hand never closes. After that the host has it, and keeps it or has put where
+    the joint reads in its place, so nothing said later names it."""
+    key = "arm_right_gripper.pos"
+    with FakeAlohaMiniMainHost() as host:
+        link, step = await in_step(host)
+        closing = {"side": "right", "open": False}
+        host.state[key] = 60.0
+        assert (await link.send_intent(Intent(kind="gripper", params=closing))).accepted
+        assert (await link.send_intent(Intent.move(vx=0.1))).accepted  # before the host has read it
+        step.turn(60)
+        assert len(host.actions) and host.state[key] == pytest.approx(GRIPPER_CLOSED)
+        await link.get_state()
+        assert (await link.send_intent(Intent.move(vx=0.1))).accepted
+        assert key not in step.said[-1], step.said[-1]
+
+
+@pytest.mark.parametrize("verb", ["move_joints", "home_arms"])
+@pytest.mark.parametrize("ticks_left", [16, 10], ids=["while-it-waits", "as-it-ends"])
+async def test_an_arm_verb_does_not_succeed_with_another_client_in_control_at_its_end(
+    ticks_left: int, verb: str, run_in_step: RunInStep, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Main's host frees the robot a second after the last command it took, and another client can
+    take it then. These verbs sent one command and waited, so there was room for that in every wait,
+    and they said what they had done to arms somebody else had been driving since. They say their
+    goal throughout now, so it takes a link that loses what they say, and they read whose the robot
+    is at their end."""
+    with FakeAlohaMiniMainHost() as host:
+        run = await run_in_step(host)
+        host.state[PAN] = -JOINT_NORM / 2
+        sleep, ticks = run.link.sleep, {"move_joints": 30, "home_arms": 40}[verb]
+        slept = [0]
+
+        async def until_somebody_takes_it(seconds: float) -> None:
+            slept[0] += 1
+            if slept[0] == ticks - ticks_left:
+                run.step.deaf, host.other_client = True, {PAN: -JOINT_NORM / 2}
+            await sleep(seconds)
+
+        monkeypatch.setattr(run.link, "sleep", until_somebody_takes_it)
+        params: dict[str, Any] = {}
+        if verb == "move_joints":
+            params = {"arm": "left", "positions": {"shoulder_pan": -50.0}, "duration_s": 3.0}
+        result = await run.ex.run_verb(verb, params)
+        assert run.link._is_anothers(), "the test's own premise"
+        assert not result.ok and "another client has control" in result.summary, result.summary

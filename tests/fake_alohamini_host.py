@@ -3,7 +3,8 @@
 Two of them, written from the host's source, since robots run either. `FakeAlohaMiniHost` is the
 host as it was from ab4462b (2026-07-24), the commit Roboglot first read, until 2026-09-11.
 `FakeAlohaMiniMainHost` is the one upstream's main has had since, as it is at the pin
-(`adapters/alohamini/src/roboglot_alohamini/upstream_api.py`). Each reproduces the semantics that
+(`adapters/alohamini/src/roboglot_alohamini/upstream_api.py`), and `FakeAlohaMiniOlderHost` is the
+older one again in the turns that one counts. Each reproduces the semantics that
 decide whether a stop is real, bugs included, because the bugs are the point. The first one's:
 
 - `send_action` indexes `x.vel`, `y.vel` and `theta.vel` with no default, so a payload missing
@@ -65,6 +66,11 @@ MM_PER_UNIT_S = 131.0 / 4096.0
 lead of an alohamini2 (model_specs.py:69), 4096 ticks a turn (lift_axis.py:57), and a unit of one
 tick a second, as upstream converts the wheels' (alohamini.py:577-587). Nothing upstream states the
 lift's own speed, and nobody here has measured one."""
+ARM_UNITS_S = 200.0 * 2000.0 / 2730.0
+"""How fast an arm joint goes, about 147 normalised units a second: `arm_goal_velocity`, 2000 ticks
+a second (config_alohamini.py:137), over a shoulder pan calibrated over 240 degrees, 2730 ticks for
+its 200 units. Nothing is lost to its acceleration, its load or the current limit, so an arm here is
+as fast as upstream lets one be, and a real one is cut off sooner."""
 
 
 def _tiny_jpeg(colour: tuple[int, int, int] = (200, 90, 30), size: int = 32) -> bytes:
@@ -257,11 +263,16 @@ class FakeAlohaMiniMainHost(FakeAlohaMiniHost):
     - **The watchdog waits for a first command**, so nothing zeroes what homing left in the lift's
       register before one is taken, and it fires once (alohamini_host.py:265, 351-355). It sends
       every arm joint to where it reads before it stops the base and the lift (365-368).
+    - **An arm takes its time** to a goal (`arm_units_s`), so that watchdog finds one on its way and
+      stops it there. The host keeps the goals it has taken and sends them again with each command
+      (alohamini.py:836), so a joint no command names stays where it was last sent.
     - **A request is read before the motors are** (alohamini_host.py:288-300), so no answer is
       older than its request. Its pictures are encoded beside the loop, so it goes out a cycle
       later at the earliest, in its turn (400-443).
     - **The state says which host this is and who has it**: `_safety` (alohamini_host.py:386-396),
-      which no host before 2026-09-11 sends.
+      which no host before 2026-09-11 sends. And when it last wrote arm goals, beside the time, on
+      its own clock (alohamini.py:983, 989): each command it takes does, once it has any goal to
+      write (915-927), and it has one from its first watchdog on at the latest.
 
     It counts time in its own turns, fifty to a second (config_alohamini.py:191), so what it does
     between two messages is the same on any machine."""
@@ -278,15 +289,21 @@ class FakeAlohaMiniMainHost(FakeAlohaMiniHost):
         self.lift_held = False
         """The lift stays where it is, whatever its register says: it has met something, or its
         servo is off."""
+        self.lift_speed_unread = False
+        """The host's read of the lift's own speed fails, and it leaves the field out
+        (lift_axis.py:152-155)."""
         self.owner: str | None = None
         self.epoch = 0
         self.session = uuid4().hex
+        self.arm_units_s = ARM_UNITS_S
+        """How far a joint goes toward its goal in a second. One in `slow` goes nowhere."""
         self.arm_goals: dict[str, float] = {}
         self.dropped: list[dict[str, Any]] = []
         """Commands from a client other than the one that has control, which no log names."""
         self.other_client: dict[str, float] | None = None
         """What another client, upstream's own, sends each turn that Roboglot sends nothing."""
         self._sequences: dict[str, int] = {}
+        self._arms_written_at: float | None = None
         self._armed = False
         self._taken_at = 0
         self._sampled: dict[str, float] = {}
@@ -312,10 +329,14 @@ class FakeAlohaMiniMainHost(FakeAlohaMiniHost):
         for key in VEL_KEYS:  # one left out is zero (alohamini.py:854)
             self.state[key] = taken.get(key, 0.0)
         # every arm goal ever taken goes out again with each command (alohamini.py:836)
-        self.arm_goals.update({k: v for k, v in taken.items() if k.endswith(".pos")})
-        for key, goal in self.arm_goals.items():
-            if self.arm_torque and key not in self.slow:
-                self.state[key] = goal
+        goals = {k: v for k, v in taken.items() if k.endswith(".pos")}
+        self._write_arms({**self.arm_goals, **goals})
+
+    def _write_arms(self, goals: dict[str, float]) -> None:
+        """alohamini.py:915-927."""
+        self.arm_goals = goals
+        if goals:
+            self._arms_written_at = self.turns / self.loop_hz
 
     def _step(self, target_mm: float) -> int:
         """lift_axis.py:170-198."""
@@ -364,7 +385,7 @@ class FakeAlohaMiniMainHost(FakeAlohaMiniHost):
         if not self._armed or self.turns - self._taken_at <= self.watchdog_s * self.loop_hz:
             return
         self.watchdog_trips += 1
-        self.arm_goals = {k: v for k, v in self.state.items() if k.endswith(".pos")}
+        self._write_arms({k: v for k, v in self.state.items() if k.endswith(".pos")})
         for key in VEL_KEYS:
             self.state[key] = 0.0
         self.lift_goal_velocity = 0
@@ -387,6 +408,11 @@ class FakeAlohaMiniMainHost(FakeAlohaMiniHost):
     def observation(self) -> dict[str, Any]:
         # the motors as they were read before the command, and who has control as it is after it
         obs = {**super().observation(), **self._sampled}
+        if self.lift_speed_unread:
+            obs.pop(LIFT_VEL_KEY, None)
+        # one with no arm in its state was started with `--no_follower`, and that one has written
+        # none since it started (alohamini.py:240-244, 302, 915-927)
+        armless = not any(key.startswith("arm_") for key in self.state)
         obs["_robot_metadata"] = {  # alohamini_host.py:128-140
             "schema_version": 1,
             "robot_model": self.model,
@@ -401,8 +427,10 @@ class FakeAlohaMiniMainHost(FakeAlohaMiniHost):
         obs["_safety"] = {  # alohamini_host.py:386-396 and alohamini.py:980-990
             "version": 1,
             "host_session_id": self.session,
+            "sampled_at_monotonic_s": self.turns / self.loop_hz,
             "requested_targets": dict(self.arm_goals),
             "accepted_targets": dict(self.arm_goals),
+            "accepted_at_monotonic_s": None if armless else self._arms_written_at,
             "watchdog_active": self.epoch > 0 and not self._armed,
             "watchdog_events": self.watchdog_trips,
             "command_watchdog_timeout_s": self.watchdog_s,
@@ -425,6 +453,10 @@ class FakeAlohaMiniMainHost(FakeAlohaMiniHost):
         else:  # down to the end that homing found and called nothing (lift_axis.py:140)
             went = self.lift_speed * MM_PER_UNIT_S / self.loop_hz
             self.state[LIFT_HEIGHT_KEY] = max(0.0, self.state[LIFT_HEIGHT_KEY] + went)
+        reach = self.arm_units_s / self.loop_hz if self.arm_torque else 0.0
+        for key in self.arm_goals.keys() - self.slow:
+            off = self.arm_goals[key] - self.state[key]
+            self.state[key] += max(-reach, min(reach, off))
         # the servo's own speed beside it, whose sign is the servo's (lift_axis.py:41, 151-153)
         self._sampled = {**self.state, LIFT_VEL_KEY: int(-self.lift_speed)}
         if command is None and self.other_client is not None:
@@ -458,3 +490,45 @@ class FakeAlohaMiniMainHost(FakeAlohaMiniHost):
         for parts in self.turn(command, request):
             with contextlib.suppress(zmq.Again):
                 self.obs.send_multipart(parts, flags=zmq.NOBLOCK)
+
+
+class FakeAlohaMiniOlderHost(FakeAlohaMiniMainHost):
+    """The same robot under a host from before 2026-09-11, in main's turns: the control for what
+    Roboglot says to both, with the same lift, the same arms and the same clock. `FakeAlohaMiniHost`
+    is that host on a clock of its own, and the one to read for what it does with a payload. What is
+    another here than on main:
+
+    - its state has no `_safety`, it takes commands from anybody, and any key it knows;
+    - it has a zero for the lift, its velocity, which wins over a height (lift_axis.py:167, 193 at
+      ab4462b);
+    - its watchdog leaves the arms to the goals they have (alohamini_host.py:188-193 at ab4462b).
+      From 2026-09-08 to 2026-09-11 it sent them to where they read, as main's does, with nothing in
+      the state to tell it by (alohamini_host.py:322-343 at 004cedd): `holds_arms`."""
+
+    def __init__(self, *, holds_arms: bool = False, **kwargs: Any) -> None:
+        super().__init__(**kwargs)
+        self.holds_arms = holds_arms
+        # at ab4462b its second runs from the start (155, 188), and at 004cedd from a first command
+        self._armed = not holds_arms
+
+    def checked(self, action: dict[str, Any]) -> dict[str, float]:
+        return {key: float(value) for key, value in action.items()}
+
+    def apply(self, action: dict[str, Any]) -> None:
+        super().apply(action)
+        if LIFT_VEL_KEY in action:
+            self.lift_goal_velocity = int(action[LIFT_VEL_KEY])
+
+    def _accept(self, who: dict[str, Any]) -> bool:
+        return True
+
+    def _watch(self) -> None:
+        goals = dict(self.arm_goals)
+        super()._watch()
+        if not self.holds_arms:
+            self.arm_goals = goals
+
+    def observation(self) -> dict[str, Any]:
+        obs = super().observation()
+        del obs["_safety"], obs["_robot_metadata"]
+        return obs

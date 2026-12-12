@@ -146,40 +146,43 @@ is stopped again as it takes it before the connect is over.
    lift is read in that cycle, and the step stands until the next command. It is zero only within
    1 mm. So Roboglot stops the lift as upstream's own client does when its key is let go: held at its
    last measured height. And since one step would leave it running back the way it came, the stop is
-   said again after each answer, until two answers running find the lift where it is held and its
-   servo hardly turning. The height is the first the host answers with after the stop began, kept
-   while the lift travels, and where it reads once it is at rest. A lift that stands still takes two
-   answers.
+   said again after each answer, until two answers running find the wheels still, the lift where it
+   is held and its servo hardly turning. The height is the first the host answers with after the stop
+   began, kept while the lift travels, and where it reads once it is at rest. A robot that stands
+   still takes two answers. A height is as old as the request it answers, and one asked for more than
+   1000 ms ago is none: an answer that waited out an outage would send a lift off that has come to
+   rest since. One answer lost is asked for again after 200 ms. And a command can wait out a lost
+   packet and land after answers that show everything still, so the stop is not over while the host
+   says that it last wrote the arms before what stands now was first said: it writes them with each
+   command it takes once it has a goal for them, as from its first watchdog on. Before that it says
+   nothing to go by.
 3. **One client has control at a time**, and another's command is dropped without a word. Roboglot
    gives no name, as no client did before, so one Roboglot can stop what another started. While a
    client that gives one has control, upstream's own for instance, every verb that moves the robot is
    refused before it starts, `another_client_in_control` in the state is true, and a stop goes out all
-   the same and says it was not taken. The goals Roboglot had sent the arms are forgotten then: that
-   client's stand, and the next `move` would have swung the arms back.
+   the same and says it was not taken. What Roboglot had told the arms is forgotten then, and what it
+   had told the hands (`holding`): that client's stands.
 
 What such a stop says depends on what there is to go by:
 
 | | What goes out | What the stop says of itself |
 |---|---|---|
-| the lift was read within the last 1000 ms | the wheels at zero and the lift held there, at once, then as above | nothing, once two answers find the lift still |
-| no height was ever read, or the last one is older | the wheels at zero and nothing of the lift, at once: where the lift was then may be the whole of its travel away. Then the first height the host answers with, as above | as above |
+| the lift was read within the last 1000 ms | the wheels at zero and the lift held there, at once, then as above | nothing, once two answers find the wheels and the lift still |
+| no height was ever read, or the last one is older, or is no number | the wheels at zero and nothing of the lift, at once: where the lift was then may be the whole of its travel away. Then the first height the host answers with, as above, and until there is one nothing is said again while the lift is not known to be still | as above |
+| the lift stands still past its travel | the wheels at zero and nothing of the lift: the host holds a height to 0 to 600 mm, and would drive it back there | as above |
 | no answer comes | that one message, and no other stop for the next two seconds, whoever asks for one, unless something else has been said since: every command the host takes puts its own watchdog off by another second, and with no answer that watchdog is what stops the lift | `this stop is not known to have reached it` |
-| answers come, and the lift is not still within a second | the stop again, after each | `the host has not shown the lift still within 1 s of this stop, so the lift may still be moving` |
+| answers come, and do not show the wheels or the lift still within a second | the stop again, after each | `the host has not shown the lift still within 1 s of this stop, so the lift may still be moving`, or the wheels, or both. A speed the host could not read is not a lift at rest |
 | answers come, and say nobody has control | the stop again, after each | `the host answers, and has not taken this stop`, as with the command port not forwarded |
 | another client has control | the stop, until an answer says so | `another client has control of this robot`, and when its host will hear Roboglot again |
 
-How fast a lift at full speed comes to rest turns on how fast the host answers. In the model the tests
-run against, upstream's law and a servo that lags it by up to an eighth of a second, every stop is over
-within a second, with the lift within 4 mm of where it was, while an answer takes up to 120 ms. Over a
-slower link more and more of them end in the fourth row, most of them from 200 ms on, and there the
-lift can go on until the host's watchdog stops it: by 17 mm at most in that model, and nobody has
-measured one.
-
-The host's own watchdog waits for a first command it takes, and fires once, a second after the last.
-It **sends every arm joint to where it reads**, the grippers among them, before it stops the base and
-the lift. Roboglot sends a command only while a verb runs, so a second after `gripper` has closed a
-hand on something, that hand's goal is where it stands and no longer closed. Whether it lets go then
-is the first thing to find out with a real one, before it holds anything that matters.
+How fast a lift at full speed comes to rest turns on how fast the host answers, and how evenly. On the
+stand-in the tests run against, upstream's law and a servo that lags it by up to an eighth of a second,
+over a steady link every stop is over within a second, with the lift within 4 mm of where it was, while
+an answer takes up to 100 ms. Beyond that more and more of them may still be moving as far as anybody
+can say, one in twelve at 120 ms and half at 160 ms, and so may some over a faster link whose messages
+come late at random. Where one may, the lift can go on until the host's watchdog stops it: on that
+stand-in by up to 15 mm over a steady link, 42 mm where each message can be up to 40 ms late, and
+56 mm where one in seven is up to half a second late. Nobody has measured one.
 
 ### On an older host
 
@@ -206,14 +209,15 @@ payload that breaks rule 1.
 a bus it shares with the lift. Roboglot sends its stop three times, one after the other, but the
 host's command socket keeps only the newest message, so as a rule the host takes one of them and
 makes one write of it. If that serial packet is lost, what stops the base and the lift is the host's
-own watchdog, a second after the last command it took, if its loop still runs. That watchdog leaves
-the arms alone.
+own watchdog, a second after the last command it took, if its loop still runs.
 
 ### On either
 
 A stop goes to the base and the lift first, and then holds an arm on its way somewhere where it
 stands. A reading here takes a request and a reply, so that comes
-second, one request at a time, and the second answer after the stop began is the one used. The rules
+second, one request at a time, and the second answer after the stop began is the one used. Until then
+the stop names no joint that is on its way: the host goes on to the goal it has without being told,
+and one that has stopped the joint since would set it off again. The rules
 are the XLeRobot's: that reading within 200 ms, or within the second a newer host's lift is given, or the
 joint goes on to its goal and `stop` names it, once
 for each goal, or an arm under load would walk down a stop at a time, and never a gripper, which
@@ -222,11 +226,42 @@ before its next send, `home_arms` before the next arm's, and `move_joints` and `
 and what they answer says which of these it was. `gripper` has to say which way: `open` has no
 default. None of this has met a real arm, and no lift has been stopped by either message.
 
+**`lift` ends on a stop**, as `move` does, once two readings running find the lift within 2 mm of its
+goal, and says where it stands then. The last step it was sent stands until something else is said, so
+it used to go on for a second from a height it was said to be at, and the next command that carried
+its target was one more step: a hand that closed ran the lift by its goal and on, with both arms on
+it. The wait for a reading is in the tenth of a second between two commands and not on top of it, since
+from about a fifth on each step can carry the lift past its goal by as much as it was off, or more.
+Where the link is too slow for that it is stopped a second after it first came by.
+
+### The arms between two commands
+
+Every host keeps the arm goals it has taken, and until 2026-09-08 for good. Since then its watchdog
+**sends every arm joint to where it reads**, the grippers among them, a second after the last command
+it took. Until 2026-09-11 nothing in its answers says that it is such a host, so what follows is the
+same on every one, and moves nothing on one that leaves the arms alone:
+
+- **`move_joints` and `home_arms` say their goal for as long as they wait**, ten times a second. Told
+  once, an arm that needs longer than a second was stopped on its way and said to have got there.
+- **They end on what the joints read.** One that is not within 5 units of its goal once its time is up,
+  and comes no nearer for half a second, is stopped, held where it stands and said: `the left arm did
+  not get there: shoulder_pan stopped at 40 of 100`. `home_arms` does not send the second arm then.
+  One that still comes nearer is given up to two seconds more.
+- **A goal is never said again later.** It goes out with the command that asks for it and with what is
+  said in the half second after, since the host's socket keeps the newest message alone. A goal its
+  host had put another in the place of set off an arm that stood still, as the base drove off, a hand
+  opened or a stop went out.
+- **A closed hand is not told to squeeze for long.** A second after Roboglot's last command the goal
+  of a hand closed on something is where that hand stands. Whether it lets go then is the first thing
+  to find out with a real one, before it holds anything that matters.
+
+A newer host's watchdog waits for a first command, and frees the robot for another client as it fires.
+
 **What a stop and the heartbeat can know.** The command socket takes a send whether anything reads
 it or not, and ZeroMQ says nothing of a peer that has gone, so a stop cannot know it landed. This
 wire answers only what is asked, so what Roboglot can know is how old the newest answer is, the
 heartbeat's or the one a stop waited for to hold an arm, and from a newer host what that answer says
-of the lift and of who has control. Where the answer is older than the host's
+of the wheels, of the lift and of who has control. Where the answer is older than the host's
 1000 ms watchdog window, the stop asks the host once more after it is sent, since a host nothing
 asked for a while, as while a close waits out a pause, is not a silent one; one that does not
 answer that either says `so this stop is not known to have reached it`, which `stop` and every
@@ -284,6 +319,7 @@ Read there, and at every commit to the same files back to `ab4462b`, the one Rob
 | Request/reply | `recv_multipart / send_multipart` | a token out, `[token, state, name, jpeg, ...]` back, the request read before the motors |
 | Which host it is | `"_safety"` | in the state since 2026-09-11 and not before: which stop to send |
 | Who has control | `"control_owner": command_owner.owner` | nobody, a client by its name, or `legacy` for one that gives none |
+| When it last wrote the arms | `"accepted_at_monotonic_s": self._arm_sent_at` | with each command it takes once it has arm goals, and as its current protection changes one: a stop is not over while it is older than what stands |
 | One client at a time | `if self.owner is not None and self.owner != client:` | another's command is dropped without a word |
 | A client with no name | `metadata.get("client_id", "legacy")` | Roboglot, and so one Roboglot can stop what another started |
 | Checked whole | `if key not in robot.action_features or not math.isfinite(numeric_value):` | one bad key loses the command; an older host takes what it knows |
@@ -294,7 +330,7 @@ Read there, and at every commit to the same files back to `ab4462b`, the one Rob
 | Watchdog | `1000` ms | from the last command taken, then `robot.stop_motion()` |
 | Watchdog waits | `has_received_command` | for a first command; an older host's fires a second after it starts |
 | Watchdog action | `robot.stop_motion()` | the base and the lift |
-| Watchdog and the arms | `hold_action` | every arm joint is sent to where it reads, before that; an older host leaves the arms alone |
+| Watchdog and the arms | `hold_action` | every arm joint is sent to where it reads, before that, since 2026-09-08; a host from before leaves the arms alone |
 | Host lifetime | `6000` s | then it disconnects and exits |
 | Host loop | `50` Hz | one thread, with the JPEGs on others; 30 Hz on an older host |
 | Client poll | `200` ms | must exceed one host cycle |
@@ -304,6 +340,8 @@ Read there, and at every commit to the same files back to `ab4462b`, the one Rob
 | Arm key prefixes | `startswith("arm_left_")` | and `arm_right_`, both with a `.pos` suffix |
 | Base keys | `action.get(key, 0.0)) for key in ("x.vel", "y.vel", "theta.vel")` | zero where left out; an older host discards the action |
 | Base always written | `self.left_bus.sync_write("Goal_Velocity", base_wheel_goal_vel)` | every accepted action commands the wheels |
+| The wheels' own speed | `self.left_bus.sync_read("Present_Velocity", self.base_motors)` | what an answer says of the base: a stop waits for it to be nothing |
+| The arms' gains | `self.left_bus.write("I_Coefficient", name, 0)` | no integral term, so a loaded joint settles short: within 5 units is there |
 | Joint sets | `ARM_PROFILE_JOINTS` | six per arm on the 5dof profile, seven on the others |
 | SKU table | `ROBOT_SPECS` | lead screw, wheel radius and motors per model |
 | Key format | `f"{prefix}_{joint}.pos"` | with prefixes `arm_left` and `arm_right` |

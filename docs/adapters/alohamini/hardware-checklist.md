@@ -55,7 +55,8 @@ script that ignores it.
    no zero for the lift, so the stop holds it at the height it was last read at and says so again
    until it is still: as read from upstream's source it goes on for a few millimetres, comes back
    for a few and rests. If it swings, runs on for a second, or `stop` answers that the lift may still
-   be moving, stop here and report what you saw.
+   be moving, stop here and report what you saw. Then let a `lift` go all the way: it ends on a stop
+   of its own, so the lift should stand at the height the answer names and not go on from there.
 7. **`move` at `vx` 0.1, then pull the network cable.** The base and the lift stop within a
    second of the last command the host took. It sends the arms to where they read then, which limp
    arms should not act on: watch whether they stiffen, and report it if they do. Nothing holds an
@@ -71,7 +72,11 @@ script that ignores it.
    arm falls when the host exits. It exits by itself after about 6000 seconds, and also after
    an over-current on any motor that lasts.
 10. `move_joints`, one arm, one joint, small. The values are a normalised −100..100 range,
-    **not degrees**. Then `gripper`, with nothing fragile in it.
+    **not degrees**. Then half of that joint's travel with a `duration_s` of 3, which is longer than
+    the second after which the host stops an arm it hears nothing of: it should go all the way. Then
+    the same way back in 0.2 s: the verb gives an arm that comes nearer up to two seconds more, and
+    one that still falls short is held where it stands, with the joint and the place in its answer.
+    Then `gripper`, with nothing fragile in it.
 11. **`gripper` closed on something soft and light, held over a table, and then nothing for five
     seconds.** A second after Roboglot's last command the host sends every joint to where it reads,
     the gripper too, so the hand is no longer told to squeeze. Whether what it holds stays there is

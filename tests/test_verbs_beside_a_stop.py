@@ -166,7 +166,8 @@ async def test_home_arms_sends_the_second_arm_nowhere_after_a_stop() -> None:
     assert result.data["arms_sent"] == 1
     assert "the left arm is held where it stood and no arm was sent after it" in result.summary
     assert "joint" not in after
-    assert [intent.kind for intent in mock.intents].count("joint") == 1
+    named = {j for i in mock.intents if i.kind == "joint" for j in i.params["positions"]}
+    assert named and all(joint.startswith("arm_left_") for joint in named), named
 
 
 async def test_a_lift_a_stop_ended_is_not_set_going_again() -> None:
