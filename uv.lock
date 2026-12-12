@@ -4581,11 +4581,11 @@ provides-extras = ["all", "alohamini", "anthropic", "cohere", "decision", "deeps
 
 [package.metadata.requires-dev]
 dev = [
-    { name = "hatchling", specifier = ">=1.25" },
+    { name = "hatchling", specifier = ">=1.27" },
     { name = "mypy", specifier = ">=1.10" },
     { name = "opencv-python-headless", specifier = ">=4.9" },
     { name = "pytest", specifier = ">=8.2" },
-    { name = "pytest-asyncio", specifier = ">=0.23.5" },
+    { name = "pytest-asyncio", specifier = ">=0.23.6" },
     { name = "pytest-cov", specifier = ">=7.1" },
     { name = "pytest-timeout", specifier = ">=2.4" },
     { name = "pytest-xdist", specifier = ">=3.5" },

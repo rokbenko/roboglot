@@ -206,13 +206,15 @@ Changelog = "https://github.com/rokbenko/roboglot/blob/main/CHANGELOG.md"
 [dependency-groups]
 dev = [
   # hatchling is already the build backend; dev gets it so tests/test_pypi_readme.py
-  # can import the metadata hook that rewrites the README for PyPI.
-  "hatchling>=1.25",
+  # can import the metadata hook that rewrites the README for PyPI. The same floor as
+  # `[build-system]`: before 1.27 hatchling cannot read `license-files` as a list (PEP 639).
+  "hatchling>=1.27",
   "pytest>=8.2",
   # 0.23.3 and older fail to collect a test package under pytest 8 (`Package` has no `obj`),
-  # which ci.yml's `lowest` met at the floor; 0.23.4 refuses pytest 8; 0.23.5 is the first
-  # that collects tests/ on pytest 8.2
-  "pytest-asyncio>=0.23.5",
+  # which ci.yml's `lowest` met at the floor; 0.23.4 refuses pytest 8; 0.23.5 collects tests/
+  # on pytest 8.2 but sets up no async fixture there (`FixtureDef` has no `unittest`); 0.23.6
+  # is the first that does both
+  "pytest-asyncio>=0.23.6",
   "pytest-cov>=7.1",
   "pytest-timeout>=2.4",
   # CI's test jobs run on every core a runner has (`-n auto`, ci.yml). Not in addopts: a test

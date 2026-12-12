@@ -481,9 +481,12 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   said, what a robot sent or what a stored run holds reached your terminal as it was, where it can
   clear the screen or retitle the window. 13.8.0 is the first Rich with it. An install that has an
   older Typer or Rich gets a newer one with this release. For a checkout, the `dev` group needs
-  `pytest-asyncio` 0.23.5 or later, where it said 0.23: under pytest 8, 0.23.0 to 0.23.3 stop
-  pytest before it runs a test, and 0.23.4 refuses pytest 8. Installing each floor, as CI's new
-  `lowest` job does, found all three.
+  `pytest-asyncio` 0.23.6 or later, where it said 0.23: under pytest 8, 0.23.0 to 0.23.3 stop
+  pytest before it runs a test, 0.23.4 refuses pytest 8, and 0.23.5 fails every test that uses an
+  async fixture before it starts. The group also needs hatchling 1.27 or later, where it said
+  1.25, the floor the build already declares: an older hatchling cannot read `license-files` as a
+  list, so the test that builds the package from its sdist failed. Installing each floor, as CI's
+  new `lowest` job does, found all four.
 
 ### Removed
 

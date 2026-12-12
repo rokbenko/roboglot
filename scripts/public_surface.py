@@ -62,6 +62,20 @@ def _default(value: Any) -> str:
     return " = " + said.replace(home, "~").replace("\\\\", "/")
 
 
+CLICK_TYPES = {
+    "text": "str",
+    "integer": "int",
+    "integer range": "int",
+    "float": "float",
+    "float range": "float",
+    "boolean": "bool",
+    "path": "Path",
+}
+"""Click's name for a type, as a Typer before 0.29 keeps it, by the annotation 0.29 keeps: the
+surface is what a parameter takes, not which Typer read it. A name not here is printed as it is,
+so a new kind shows in the diff."""
+
+
 def _type(param: Any) -> str:
     """The kind of value a parameter takes, where the installed Typer keeps it."""
     descriptor = getattr(param, "type_descriptor", None)
@@ -69,7 +83,10 @@ def _type(param: Any) -> str:
         annotation = descriptor.annotation
         plain = not getattr(annotation, "__args__", None)
         return str(getattr(annotation, "__name__", annotation) if plain else annotation)
-    return str(getattr(getattr(param, "type", None), "name", ""))
+    name = str(getattr(getattr(param, "type", None), "name", ""))
+    name = CLICK_TYPES.get(name, name)
+    many = getattr(param, "multiple", False) or getattr(param, "nargs", 1) == -1
+    return f"list[{name}]" if many else name
 
 
 def commands() -> Iterator[str]:
