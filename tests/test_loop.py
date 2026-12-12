@@ -185,6 +185,75 @@ async def test_hello_world_golden(hello_glot: GlotFile, tmp_path: Path) -> None:
     assert (result.run_dir / "frames").is_dir()
 
 
+async def _the_readme_square(tmp_path: Path) -> tuple[Any, list[dict[str, Any]]]:
+    """The README's `run --goal "walk in a square" --robot rosbridge:mock --llm fake`, as a run
+    of the loop: its result and its transcript."""
+    from roboglot.glotfile.parser import glot_from_goal
+    from roboglot_rosbridge import RosbridgeAdapter
+    from roboglot_rosbridge.mock import RosbridgeMock
+
+    goal = "walk in a square"
+    result = await run_glot(
+        RunConfig(
+            glot=glot_from_goal(goal, ["move", "stop"]),
+            provider=FakeProvider.for_glot("goal", goal),
+            transport=RosbridgeAdapter(RosbridgeMock()),
+            runs_dir=tmp_path,
+        )
+    )
+    return result, Transcript.read(result.run_dir / "transcript.jsonl")
+
+
+async def test_the_scripted_square_walks_the_legs_its_reason_says(tmp_path: Path) -> None:
+    """The square's reason says it walked four legs of one side. On the mock, which does exactly
+    what it is told, two of them came out a rounding error short after their first move and took
+    one more shortest move, so they were 0.60 m long, and the square closed only because the two
+    cancelled. Read off the poses the mock reported, every leg is one side, to the centimetre the
+    reason prints it to."""
+    from roboglot.agent.providers.fake import SHAPE_SIDE_M
+
+    result, events = await _the_readme_square(tmp_path)
+    assert result.outcome == "success", result.reason
+    poses = [
+        (e["features"]["state"]["x"], e["features"]["state"]["y"])
+        for e in events
+        if e["kind"] == "observation"
+    ]
+    legs, leg = [], 0.0
+    for was, now in itertools.pairwise(poses):
+        step = math.dist(was, now)
+        if step > 0.0:
+            leg += step
+        elif leg:
+            legs.append(leg)
+            leg = 0.0
+    legs += [leg] if leg else []
+    assert [f"{one:.2f}" for one in legs] == [f"{SHAPE_SIDE_M:.2f}"] * 4, legs
+    assert f"four {SHAPE_SIDE_M:.2f} m legs" in result.reason, result.reason
+
+
+async def test_a_scripted_square_walks_its_first_leg_as_asked_after_the_verdict(
+    tmp_path: Path,
+) -> None:
+    """The run asks for the verdict first, and the scripted pilot used to ask its square walker
+    for a move on that turn as well and send the verdict in its place. The walker took the body
+    that had not moved for one that does a seventh of what it is told and asked for a first leg
+    of 0.87 m, and the README's square on `rosbridge:mock` closed 0.33 m from where it started.
+    The rule is not asked on the verdict's turn now, so the first move it sends is one side."""
+    from roboglot.agent.providers.fake import SHAPE_SIDE_M, SHAPE_VX
+
+    result, events = await _the_readme_square(tmp_path)
+    calls = [tc for e in events if e["kind"] == "llm" for tc in e["tool_calls"]]
+    assert [c["name"] for c in calls[:2]] == ["assess_task", "move"], calls[:2]
+    assert calls[1]["arguments"] == {
+        "vx": SHAPE_VX,
+        "wz": 0.0,
+        "duration_s": round(SHAPE_SIDE_M / SHAPE_VX, 2),
+    }
+    assert result.outcome == "success", result.reason
+    assert result.reason.startswith("closed the square 0.00 m from where it started"), result.reason
+
+
 class NoToolProvider:
     name = "no-tool"
     llm_id = "x"
