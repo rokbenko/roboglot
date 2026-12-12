@@ -149,18 +149,27 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   maker does, that the rover drives outdoors by gamepad and collects litter by VR teleoperation,
   and that no autonomous collection outdoors is demonstrated yet. Its terrain is still rated a
   flat indoor floor. All of it was read and none of it was run.
-- **`uv.lock` moves 37 packages inside the ranges Roboglot already asks for, and the `dev` group
+- **`uv.lock` moves 43 packages inside the ranges Roboglot already asks for, and the `dev` group
   brings `pytest-cov` and `pytest-timeout`.** A refresh of the lock changes no requirement a user
-  installs against, so what it moves is a checkout and CI: `openai` 3.46.0 to 3.51.0, `laya` 0.4.26
-  to 0.4.35, `bleak` 3.0.2 to 3.1.0, `zeroconf` 0.153.0 to 0.154.0, `packaging` 25.0 to 26.3,
+  installs against, so what it moves is a checkout and CI: `openai` 3.46.0 to 3.68.0, `laya` 0.4.26
+  to 0.6.0, `bleak` 3.0.2 to 3.1.0, `zeroconf` 0.153.0 to 0.154.0, `packaging` 25.0 to 26.3,
   `watchdog` 6.0.0 to 7.1.0 under Streamlit, `pytest-asyncio` 1.4.1.post1 to 1.5.0 and `ruff`
-  0.17.4 to 0.17.5. `av`, which `aiortc` brings for the Microduck's WebRTC camera, goes from
-  17.1.0 to 18.1.0 on Python 3.11 and to 19.0.2 on 3.12 and later, since 19 needs 3.12. `dnspython`
+  0.17.4 to 0.17.6. `anthropic` goes to 2.20.0 and `google-genai` to 3.9.0, inside the majors an
+  entry below names, `cryptography` 50.0.2 to 51.0.1 with `pyopenssl` 26.4.0 to 26.5.1,
+  `streamlit` 1.67.0 to 1.68.0 and `filelock` 4.2.6 to 4.5.2. `aiortc`, which the Microduck's
+  WebRTC camera uses, goes from 1.16.0 to 1.17.2, past 1.17.1, the first release whose handshake
+  completes with `cryptography` 51. `av`, which `aiortc` brings, goes from 17.1.0 to 18.1.1 on
+  Python 3.11 and to 19.0.2 on 3.12 and later, since 19 needs 3.12. `dnspython`
   2.9.1 to 2.9.2, which `aiortc` brings through `aioice`, closes the high advisory
   GHSA-vvf4-9x63-8xvv. CI installs no provider SDK, so its checks say the lock resolves, and the
-  rest was checked by hand: the three OpenAI wire test files pass on 3.51.0, whose client and base
-  client are 3.46.0's unchanged, and laya's `Router` and `predict` take the same arguments they
-  did. The `dev` group asks for `pytest-cov>=7.1` and `pytest-timeout>=2.4`, the current releases,
+  rest was checked by hand: the three OpenAI wire test files passed on 3.51.0, whose client and
+  base client are 3.46.0's unchanged, and laya's `Router` and `predict` took the same arguments
+  they did. At the second refresh a `hello-world` run on a mock Microduck sent stand-ins for
+  Claude, OpenAI and Gemini on this machine the same request bodies through the new release of each
+  library as through the old, laya 0.6.0's `Router` and `predict` take the arguments 0.5.4's did
+  and build an answer with 0.5.4's code unchanged, and the passport, onboard, page and WebRTC camera tests pass
+  on Python 3.11 and 3.12 with the new `cryptography`, Streamlit and `aiortc`. The `dev` group
+  asks for `pytest-cov>=7.1` and `pytest-timeout>=2.4`, the current releases,
   and nothing configures either yet. The pre-commit hooks run `ruff check` and `ruff format`
   through `uv run --no-sync`, so they are the `ruff` the lock holds where they were 0.6.9, and
   pre-commit-hooks moves to v6.0.0, whose hooks do on this tree what v5.0.0's did. What changes
