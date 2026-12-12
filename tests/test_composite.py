@@ -777,6 +777,73 @@ async def test_a_stop_that_went_out_but_is_not_known_to_have_arrived_is_not_said
     assert moved.data["stop_unconfirmed"] is True and "could not be delivered" not in moved.summary
 
 
+class _StopDrivenOn(_StopLost):
+    """A body that takes every stop and goes on driving itself, as a duck that follows a laser dot
+    or goes about as it likes does: its stop says what has it in `stop_error`, beside
+    `stop_driven_on`."""
+
+    stop_driven_on = True
+
+
+async def test_a_stop_the_robot_took_and_drives_on_past_is_not_said_to_have_stopped_it() -> None:
+    """The core had words for a stop that did not go and for one nobody knows arrived, and a robot
+    that takes its stop and goes on by itself is neither: the verb that ends on one, and `stop`
+    itself, say that it went out and that the robot may still be driving itself, with the body's
+    own word on what does. A walk that ended on one is no walk that worked, since nothing stopped
+    where it says it did."""
+    ctx = VerbContext(transport=_StopDrivenOn(lambda _b: True))
+    stopped = await core.stop(ctx, NoParams())
+    assert not stopped.ok and stopped.data == {"stop_driven_on": True}
+    assert stopped.summary == f"stop went out, and the robot may still be driving itself: {LOST}"
+    moved = await core.move(ctx, core.MoveParams(vx=0.2, duration_s=0.3))
+    assert not moved.ok and moved.summary == (
+        "walked vx=0.20 vy=0.00 wz=0.00 for 0.3s. But move's stop went out, and the robot may "
+        f"still be driving itself: {LOST}"
+    )
+    assert moved.data["stop_driven_on"] is True and moved.data["stop_error"] == LOST
+    assert "stop_unconfirmed" not in moved.data
+
+
+class _RefusesAndGoesOn(_Refusing):
+    """A body that refuses a twist, and whose stop after it did not stop it, for the same reason, or
+    for one of its own."""
+
+    def __init__(self, flag: str | None, why: str) -> None:
+        super().__init__(lambda _b: True)
+        self.stop_error = why
+        if flag is not None:
+            setattr(self, flag, True)
+
+
+@pytest.mark.parametrize(
+    ("flag", "why", "told"),
+    [
+        (None, REFUSED, "could not be delivered either, for the same reason, so the body may"),
+        (None, LOST, f"could not be delivered, so the body may still be moving: {LOST}"),
+        ("stop_driven_on", REFUSED, "went out, and the robot may still be driving itself, for the"),
+        ("stop_driven_on", LOST, f"went out, and the robot may still be driving itself: {LOST}"),
+    ],
+    ids=["lost-same", "lost", "driven-on-same", "driven-on"],
+)
+async def test_go_to_says_the_body_stopped_only_where_its_stop_is_not_said_not_to_have(
+    flag: str | None, why: str, told: str
+) -> None:
+    """`go_to` said `a twist was refused, so the body stopped` and then, of the same stop, that it
+    had not been delivered and the body may still be moving. Where the transport says anything
+    against the stop, what it says is what is known: its walk ended there."""
+    ctx = VerbContext(transport=_RefusesAndGoesOn(flag, why), detector=_BallAway())
+    ended = await core.go_to(ctx, GoToParams())
+    said = f"go_to: a twist was refused, so its walk ended there: {REFUSED}. But go_to's stop "
+    assert not ended.ok and ended.summary.startswith(said + told), ended.summary
+    interrupted = VerbContext(
+        transport=_RefusesAndGoesOn(flag, why),
+        detector=_BallAway(),
+        interrupted=lambda: STOPPED,
+    )
+    ended = await core.go_to(interrupted, GoToParams())
+    assert ended.summary.startswith(f"go_to: {STOPPED}, so its walk ended there. "), ended.summary
+
+
 async def test_a_verb_ended_before_its_send_names_itself_and_never_its_intent() -> None:
     """`send_or_fail` ends a verb told to end before anything goes out, and its stop that did not
     land was said to be the intent's, `joint's stop`, a name no pilot called. It is the verb's,
@@ -2194,3 +2261,53 @@ async def test_a_refused_look_that_would_have_centred_the_head_ends_the_verb_bef
         manifest=_limited({}),
     )
     assert (await core.go_to(headless, GoToParams())).ok
+
+
+class _LooksOnce(MockTransport):
+    """A body whose head has to be centred again after each turn, as one whose robot glances says
+    (`head_fade_s`), and which refuses every look after its first."""
+
+    head_fade_s = 0.2
+
+    async def send_intent(self, intent: Intent) -> Ack:
+        looked = len(self.intents_of("look"))
+        ack = await super().send_intent(intent)
+        if intent.kind == "look" and looked:
+            return Ack(accepted=False, reason="something else has the head")
+        return ack
+
+
+async def test_a_look_refused_between_two_turns_ends_the_scan_as_the_first_one_does() -> None:
+    """`search_scan` read the look it opens with and threw the one after each turn away, so the next
+    view was taken through a head something else had turned: a target in it was reported at a
+    bearing off that head, and with none in it the view counted as looked at. It ends there, with
+    how far it had turned, on every body with a head that has to be centred again, and a target the
+    next view would have shown is not found. A body with no head goes on, as it does at the
+    opening look."""
+    for manifest, ended in ((_limited({}, head=True), True), (_limited({}), False)):
+        body = _LooksOnce()
+        ctx = VerbContext(transport=body, detector=_SeenFromTheSecond(), manifest=manifest)
+        scanned = await core.search_scan(
+            ctx, SearchScanParams(target="ball", step_deg=90, max_steps=4)
+        )
+        assert scanned.ok is not ended, scanned.summary
+        assert len(body.intents_of("look")) == 2, "the look after the first turn was the last"
+        if ended:
+            assert scanned.summary == (
+                "search_scan: the look that centres the head was refused, so the scan stopped "
+                "after 1 of 4 turns (90°): something else has the head"
+            )
+            assert scanned.data == {"look_refused": "something else has the head", "steps": 1}
+
+
+class _SeenFromTheSecond:
+    """A detector that sees a ball dead ahead in every picture but the first."""
+
+    name = "seen_from_the_second"
+
+    def __init__(self) -> None:
+        self.seen = 0
+
+    def detect(self, image: Image.Image) -> list[Detection]:
+        self.seen += 1
+        return _BallAway().detect(image) if self.seen > 1 else []

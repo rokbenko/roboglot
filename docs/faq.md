@@ -361,8 +361,9 @@ keeps one.
 * **`go_to_place` plans round what the robot's map has seen to be solid**
   ([concepts/places.md](concepts/places.md)).
 * **The Microduck's own `mapd`** builds its map from `tofd`'s depth frames, and is read where
-  it answers beside robotd. No robotd release carries it yet, and Roboglot's client is
-  UNVERIFIED ([adapters/microduck/README.md](adapters/microduck/README.md)).
+  it answers beside robotd. Releases carry it from `daemon-v0.21.0`, and Roboglot's client,
+  read on a branch before that, is UNVERIFIED
+  ([adapters/microduck/README.md](adapters/microduck/README.md)).
 * **The Open Duck Mini's official build** has no depth sensor at all.
 * **The manifest schema** has a generic `tof` sensor slot for future adapters
   ([reference/manifest-spec.md](reference/manifest-spec.md)).
@@ -480,8 +481,8 @@ POSIX-only. Forward it with `ssh -L 9870:/run/robotd.sock <robot>` and use
 `--dry-run`, read [adapters/microduck/README.md](adapters/microduck/README.md), and tell us
 what happened.
 
-It speaks `duck-ipc-proto` as Roboglot read it at daemon-v0.18.8, API v50, and serves a robot
-on any version from API v23 up, with a warning when it is not v50.
+It speaks `duck-ipc-proto` as Roboglot read it at daemon-v0.23.1, API v68, and serves a robot
+on any version from API v23 up, with a warning when it is not v68.
 
 ## Driving it from somewhere else
 

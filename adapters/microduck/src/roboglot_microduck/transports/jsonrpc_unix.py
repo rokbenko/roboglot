@@ -32,6 +32,16 @@ is at the other end of an ssh tunnel:
   that task ends, so no stop lifts it: not the pilot's `stop` from another call, and not the
   verb's own stop between two of its turns, which ends a turn of `search_scan`'s and not the
   scan. While it stands the state reads `unknown` and says why.
+- **A duck that drives itself is sent only what goes past what drives it.** A newer robotd can have
+  the duck follow a laser dot, play soccer or go about as it likes (`up.STATE_LASER`,
+  `up.STATE_SOCCER`, `up.STATE_AUTONOMOUS`), beside whatever its clients send and with the label
+  still `walk`. The state says so, and while it does, every call that moves the duck is asked the
+  one rule in `roboglot_microduck.drivers`: a walk that was asked for goes past a dot and a ball,
+  as robotd lets it, a verb that looks first or goes by what it saw is refused, and nothing goes
+  past autonomous mode. A verb that was walking and may walk no further is held back until it ends
+  as on a duck that stopped standing, and a held gaze is let go of, each naming what has the duck
+  and what ends it. A stop always goes out, ends none of them, and says so (`stop`). An older
+  robotd says nothing of the kind, and is driven as it was.
 - **A version Roboglot has not read is served, and says so.** No robotd refuses a peer for a
   different API version, and a call whose shape moved refuses itself by name, so Roboglot
   serves any robotd from `up.API_FLOOR` up, warns whenever its version is not the one read,
@@ -54,8 +64,10 @@ is at the other end of an ssh tunnel:
   seconds and it has then counted the duck still for two more (`up.IDLE_HEAD`), so a
   `robot.look` no longer keeps the camera where it pointed it.
   The head a look answered with goes out again every `GAZE_HOLD_S`, as upstream says to, and
-  nothing goes out while the duck is not standing or sitting. There is one hold at most, the
-  newest look's. It ends on a stop, on the next look, on a link that fails, and on
+  every `SHARED_GAZE_HOLD_S` to a robotd whose own drivers take the head from a client a second
+  after its last word on it (`up.CLIENT_HEAD`). Nothing goes out while the duck is not standing
+  or sitting. There is one hold at most, the newest look's. It ends on a stop, on the next look,
+  on a link that fails, on one of the robot's own drivers having the duck, and on
   `robot.state.head` showing that something else is steering the head, which Roboglot lets have
   it rather than pulling it back every second, and a look whose answer comes after a stop
   starts none.
@@ -101,7 +113,7 @@ import urllib.parse
 import urllib.request
 import uuid
 from collections import deque
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncIterator, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from http import HTTPStatus
 from typing import TYPE_CHECKING, Any, NamedTuple
@@ -122,6 +134,7 @@ from roboglot.transport.base import (
 )
 from roboglot_microduck import upstream_api as up
 from roboglot_microduck.body import DEFAULT_ADDRESS, MICRODUCK, Body
+from roboglot_microduck.drivers import Driver, goes_past, runs_as_asked
 from roboglot_microduck.rl_upstream_api import CMD_MAX_VX, CMD_MAX_VY
 from roboglot_microduck.webrtc import WebRtcCamera, is_webrtc_url
 
@@ -342,6 +355,12 @@ def release_key(version: Any) -> tuple[int, int, int, int] | None:
 #: decides that nobody is steering the head. It glances only once it has counted the duck still
 #: for IDLE_AFTER more, so a late re-send has that much more again before the head moves.
 GAZE_HOLD_S = up.IDLE_AFTER_S / 2
+
+#: How often to a robotd from `up.CLIENT_HEAD_SINCE_API` up, whose laser tracking and soccer take
+#: the head from a client once its last head command is `up.CLIENT_HEAD_S` old: half of that, by the
+#: same reckoning. At `GAZE_HOLD_S`, which is the whole of it, each re-send came as the one before
+#: it ran out, and the head went over to the dot in between whenever the link was a moment late.
+SHARED_GAZE_HOLD_S = up.CLIENT_HEAD_S / 2
 
 Head = tuple[float, float, float, float]
 """`[neck_pitch, head_pitch, head_yaw, head_roll]` in radians: `up.HEAD_PARAMS`, in the order
@@ -768,6 +787,79 @@ def _unreadable(safety: dict[str, Any], *, body: Body = MICRODUCK) -> str | None
     return None
 
 
+#: Where a state frame says that one of the robot's own drivers has it on that tick, each flag by
+#: the keys that lead to it (`up.STATE_AUTONOMOUS`, `up.STATE_SOCCER`, `up.STATE_LASER`). Each is
+#: absent while its driver is off, and on a robotd from before it. In the order they are named in:
+#: autonomous mode comes first, since it switches the other two on, and off again with itself.
+OWN_DRIVER_FLAGS = (
+    ("autonomous",),
+    ("soccer", "autonomous"),
+    ("laser", "walk"),
+    ("laser", "head"),
+)
+
+
+def _own_driver(state: dict[str, Any], *, body: Body = MICRODUCK) -> Driver | None:
+    """Which of the robot's own drivers has it, as one state frame says, or None when none has.
+
+    Only what says that the robot drives itself is read, and not that a mode is on. Laser tracking
+    with no dot in sight asks for nothing, and upstream means it to be left on while somebody
+    drives, and soccer by hand is a gamepad's. A flag that is true is a driver, and one that is
+    absent, null or false is none. Any other value is neither: a word, a number, or a block whose
+    shape moved in a release Roboglot has not read may be the robot driving itself, so it is sent
+    nothing that moves it, as on a safety flag that cannot be read (`_unreadable`), and the value
+    is quoted.
+
+    Where a frame says more than one, the one that lets the least through is told: a driver that
+    gives way to nothing, then a value that cannot be read, then one that gives way. Another value
+    in the block of a driver that has the robot anyway says nothing more."""
+    gives_way: Driver | None = None
+    unread: Driver | None = None
+    for path in OWN_DRIVER_FLAGS:
+        value: Any = state
+        read = 0
+        for key in path:
+            if not isinstance(value, dict):
+                break
+            value = value.get(key)
+            read += 1
+        if value is None or value is False:
+            continue
+        words = body.words.own_drivers[path[0]]
+        if value is True and read == len(path):
+            driver = Driver(path[0], words.what, words.past, words.end)
+            if not driver.gives_way:
+                return driver
+            gives_way = gives_way or driver
+        elif unread is None:
+            said = (
+                f"{body.words.peer_s} state frame says {'.'.join(path[:read])} is "
+                f"{_quoted(json.dumps(value))}, which Roboglot cannot read, and leaves it open "
+                f"whether {body.words.noun} drives itself"
+            )
+            unread = Driver(path[0], said, "", words.end, sure=False)
+    if unread is None or (gives_way is not None and gives_way.name == unread.name):
+        return gives_way
+    return unread
+
+
+#: How many state frames read after robotd has answered a stop say who has the duck once it is
+#: stopped: the first can be one built before robotd read the stop, the second cannot (`_Closed`).
+#: Before it, a dot or a ball that a client's twist kept from the legs is not on them yet.
+STOP_SHOWN_FRAMES = 2
+
+
+def _gravity_up(state: dict[str, Any]) -> bool | None:
+    """Whether a state frame's gravity says the robot is up by robotd's own measure of it, within
+    `up.UPRIGHT_GRAVITY_Z` of straight down its trunk, or None when the frame carries no gravity
+    that can be read (`up.STAND_UP_WATCH`)."""
+    safety = state.get("safety")
+    gravity = safety.get("gravity") if isinstance(safety, dict) else None
+    if not isinstance(gravity, list) or len(gravity) != 3 or not _finite(gravity[2]):
+        return None
+    return float(gravity[2]) <= up.UPRIGHT_GRAVITY_Z
+
+
 def posture_of(
     policy: str | None,
     safety: dict[str, Any],
@@ -852,6 +944,28 @@ class StateRead(NamedTuple):
     posture: Posture
     reason: str | None
     """Why `posture` is `unknown`, or None when it is not."""
+    unread: str | None
+    """Why one of the frame's safety flags cannot be read, or None while they all can."""
+    driver: Driver | None
+    """Which of the robot's own drivers has it, whatever the rest of the frame says, or None when
+    none has and when no fresh frame says."""
+
+
+class Hold(NamedTuple):
+    """Why `robot.move` is held back for a verb, until the verb ends."""
+
+    why: str
+    """The clause every line that says so opens with, and `extras.move_hold`."""
+    driver: Driver | None = None
+    """Which of the robot's own drivers it is held back for, or None where it is for none."""
+
+    def refusal(self) -> str:
+        """What the verb's next twist is answered with. The end of the verb ends no driver, so one
+        is said with what does, in the words a stop after it says of it (`stop_driven_on`)."""
+        until = "Roboglot sends no robot.move until the verb that was moving it ends"
+        if self.driver is None:
+            return f"{self.why}, so {until}"
+        return f"{self.driver.said}. {until}"
 
 
 def _pickup_detection(read: StateRead) -> bool | None:
@@ -889,6 +1003,20 @@ def _robot_clock(state: dict[str, Any]) -> float | None:
 def _finite_float(value: Any) -> float | None:
     """`value` as a float when it is a finite number, else None."""
     return float(value) if _finite(value) else None
+
+
+class _Taken(NamedTuple):
+    """When a state frame was taken, for a span between two of them: on robotd's own clock where the
+    frame carries it (`_robot_clock`), and else when it arrived, by which a link that holds a frame
+    up stretches the span before it and shortens the one after. The two are never compared."""
+
+    by_robot: bool
+    at: float
+
+    @classmethod
+    def of(cls, state: dict[str, Any], arrived: float) -> _Taken:
+        at = _robot_clock(state)
+        return cls(False, arrived) if at is None else cls(True, at)
 
 
 def _off_its_feet(state: dict[str, Any]) -> str | None:
@@ -1001,6 +1129,10 @@ class JsonRpcUnixTransport:
         self.camera_wait_s = FIRST_FRAME_WAIT_S if camera_wait_s is None else camera_wait_s
         """How long `connect()` waits for an HTTP camera's first frame (`_await_first_frame`)."""
         self.gaze_hold_s = gaze_hold_s
+        """How often a held gaze goes out again: as often as the caller said, and no less often than
+        `SHARED_GAZE_HOLD_S` to a robotd whose own drivers contest the head, set at the
+        handshake."""
+        self._gaze_hold_given = gaze_hold_s
         self.spatial: OdometrySource | MapdSource | None = None
         """Where the duck is: by mapd's map when mapd answers beside robotd (`_start_map`), and
         otherwise read off robot.state's `odom` (`up.STATE_ODOM`), a source whose frame lasts
@@ -1092,10 +1224,16 @@ class JsonRpcUnixTransport:
         self._t0 = time.monotonic()
         self.hello: dict[str, Any] | None = None
         self.stop_error: str | None = None
-        """Why the last `stop` did not reach the robot, or None if it did (or none was sent)."""
-        self._walking: set[asyncio.Task[Any] | None] = set()
+        """Why the last `stop` did not reach the robot, or what drives it on for all that it did
+        (`stop_driven_on`), or None if it did and nothing does (or none was sent)."""
+        self.stop_driven_on = False
+        """Whether it reached the robot and one of the robot's own drivers has it still, which
+        `stop_error` then names with what ends it (`roboglot.transport.base.DRIVEN_ON`)."""
+        self._walking: dict[asyncio.Task[Any] | None, bool] = {}
         """The verbs that have walked, by the task each runs in: every one that has sent a
-        `robot.move` and not yet ended (`_prune`). What a hold is kept for (`_hold_back`).
+        `robot.move` and not yet ended (`_prune`). What a hold is kept for (`_hold_back`). Beside
+        each, whether it walks as it was asked to (`drivers.AS_ASKED`), which a driver that gives
+        way ends nothing of.
 
         Not only the ones that have sent one since their own last stop, as it was: a verb that
         stops between its turns, as `search_scan` does to look, is still the verb that turned,
@@ -1105,10 +1243,11 @@ class JsonRpcUnixTransport:
         walk (`_ask`). A walk is a verb's twists up to a stop, its own or another call's, so a
         verb leaves this when a stop ends its walk (`_closed`, `stop`), and its next twist asks
         again."""
-        self._held: dict[asyncio.Task[Any] | None, str] = {}
+        self._held: dict[asyncio.Task[Any] | None, Hold] = {}
         """The verbs `robot.move` is held back for, by the task each runs in, and why: the duck
-        stopped standing while they walked, or robotd stopped showing the twists it was sent
-        (`_judge`). Each is let go when it ends (`_prune`), and by nothing else.
+        stopped standing while they walked, one of its own drivers took it, or robotd stopped
+        showing the twists it was sent (`_judge`). Each is let go when it ends (`_prune`), and by
+        nothing else.
 
         A stop used to let go of its sender's, which was right only for a verb whose stop is
         its last act. `search_scan` stops between its turns, and the verdict on a turn robotd
@@ -1129,6 +1268,18 @@ class JsonRpcUnixTransport:
         verdict empties it long before."""
         self._frames_read = 0
         """How many `robot.state` frames this connection has read, for `_not_taken`."""
+        self._frame_came = asyncio.Event()
+        """Set by the next state frame, which puts a new one in its place, and by the link's end."""
+        self._policy_runs = 0
+        """How many times robotd has changed what it says drove the tick, this connection: the
+        first frame is the first."""
+        self._policy_before: Any = None
+        """What it said before the label it says now, or None while it has said no other."""
+        self._up_all_along = True
+        """Whether every frame of this connection has said the robot is up, as its gravity reads
+        (`_gravity_up`): nothing says then that it was ever down."""
+        self._up_since: _Taken | None = None
+        """When the frames that say so began, or None since one that does not."""
         self._probe: asyncio.Task[None] | None = None
         """The call out to find whether robotd has read the twists before it (`_ask`), if any."""
         self.move_echo: dict[str, Any] | None = None
@@ -1211,6 +1362,13 @@ class JsonRpcUnixTransport:
         # look arrives, and the verbs that steer on the camera wait that out (`up.IDLE_HEAD`).
         glances = self.body.looks and remote >= up.IDLE_HEAD_SINCE_API
         self.head_fade_s = up.IDLE_FADE_S if glances else 0.0
+        # And one whose own drivers can have the head takes it from a client a second after its last
+        # word on it, so a gaze is held twice as often there (`up.CLIENT_HEAD`).
+        self.gaze_hold_s = self._gaze_hold_given
+        if remote >= up.CLIENT_HEAD_SINCE_API:
+            self.gaze_hold_s = min(self._gaze_hold_given, SHARED_GAZE_HOLD_S)
+        self._up_all_along, self._up_since = True, None
+        self._policy_runs, self._policy_before = 0, None
         self.answered = {
             "api_version": remote,
             "read": self.api_version,
@@ -1483,6 +1641,7 @@ class JsonRpcUnixTransport:
                 fut.set_exception(TransportError(why))
         self._pending.clear()
         self._asked.clear()
+        self._frame_came.set()
 
     def _give_up(self) -> None:
         """End a link whose socket took nothing within `request_timeout_s`: drop what is queued
@@ -1498,9 +1657,10 @@ class JsonRpcUnixTransport:
         )
 
     def _took_state(self, params: Any) -> None:
-        """One `robot.state` frame read: the newest state, when it arrived, how many have, which
-        of the twists Roboglot sent it shows robotd has taken (`_settle`), and whether it says
-        that the verbs walking now should walk no further (`_judge`).
+        """One `robot.state` frame read: the newest state, when it arrived, how many have, what
+        robotd says drives and said before it, how long the duck has been up, which of the twists
+        Roboglot sent it shows robotd has taken (`_settle`), and which of the verbs walking now it
+        says should walk no further (`_judge`).
 
         Judged here as well as when a twist goes out, because a verb is not always sending. A
         `go_to` waiting on a slow frame sends nothing for as long as the detector takes, and a
@@ -1511,13 +1671,23 @@ class JsonRpcUnixTransport:
         self._last_state = params if isinstance(params, dict) else {}
         self._last_state_at = time.monotonic()
         self._frames_read += 1
+        before = (self._previous_state or {}).get("policy")
+        if self._policy_runs == 0:
+            self._policy_runs = 1
+        elif self._last_state.get("policy") != before:
+            self._policy_runs, self._policy_before = self._policy_runs + 1, before
+        taken = _Taken.of(self._last_state, self._last_state_at)
+        if not _gravity_up(self._last_state):
+            self._up_all_along, self._up_since = False, None
+        elif self._up_since is None or self._up_since.by_robot != taken.by_robot:
+            self._up_since = taken
         self._state_arrived.set()
         self._feed_odometry(self._last_state)
         self._settle(self._last_state, self._last_state_at)
         self._prune()
-        walking = any(task not in self._held for task in self._walking)
-        if walking and (hold := self._judge()) is not None:
-            self._hold_back(hold)
+        self._judge(self._walking)
+        came, self._frame_came = self._frame_came, asyncio.Event()
+        came.set()
 
     def _write(self, obj: dict[str, Any]) -> int:
         """Put one line on the wire, and return its place there: how many lines Roboglot had
@@ -1971,6 +2141,13 @@ class JsonRpcUnixTransport:
         `MicroduckAdapter.connect` offers a gated body's verbs by (`Body.skill_verbs`)."""
         return None if self.subscribed is None else self._skills()
 
+    def _from_release(self, since: tuple[int, int, int]) -> bool:
+        """Whether the release this robotd named in `hello` is `since` or a later one, for what it
+        does that no API version says. A `hello` that names no release says nothing, and is taken
+        for an older one's."""
+        key = release_key((self.answered or {}).get("daemon_version"))
+        return key is not None and key >= (*since, 1)
+
     def _plays_emotions(self) -> bool:
         """Whether this robotd can play an emotion: the release it named in `hello` is
         daemon-v0.18.8 or later (`up.EMOTIONS_SINCE`). Its API version cannot say, since
@@ -1978,8 +2155,42 @@ class JsonRpcUnixTransport:
         and a `hello` that names no release says nothing either. A verdict that robotd has not
         taken a twist names an emotion as a cause only where one can play, since it says where
         to look for one (`_not_taken`)."""
-        key = release_key((self.answered or {}).get("daemon_version"))
-        return key is not None and key >= (*up.EMOTIONS_SINCE, 1)
+        return self._from_release(up.EMOTIONS_SINCE)
+
+    def _retries_stand_up(self) -> bool:
+        """Whether this robotd tries a stand-up that stalls again, and parks the duck once it is out
+        of tries (`Body.get_up`, `up.STAND_UP_WATCH`), which `stand_up` then waits out and goes
+        by. Its API version cannot say this either: the watch came in a release that raised the
+        version for other things."""
+        get_up = self.body.get_up
+        return get_up is not None and self._from_release(get_up.since)
+
+    def _upright(self, state: dict[str, Any]) -> bool | None:
+        """`extras.upright`: whether the duck is up by robotd's own measure, as every frame of the
+        last `up.UPRIGHT_FOR_S` said, on a robotd that goes by it to tell whether a stand-up
+        worked, and None on any other and while no frame says.
+
+        robotd's `fallen` is not its opposite. A duck on its front leans less than the 60 degrees
+        `fallen` takes (`up.FALLEN_IS_A_REPORT`), and one on its way up rocks through vertical, so
+        `stand_up` called either upright by the label and `fallen` alone.
+
+        That long by the frames' own clock, as robotd measures it (`_Taken`). By when they arrived,
+        a link that held the second of two frames up made a duck upright that had been for half of
+        it, and was on its way down again."""
+        seen, up_now = self._last_state_at, _gravity_up(state)
+        if seen is None or up_now is None or not self._retries_stand_up():
+            return None
+        if self._up_all_along:
+            return True
+        since = self._up_since
+        return since is not None and _Taken.of(state, seen).at - since.at >= up.UPRIGHT_FOR_S
+
+    @property
+    def driver_on_its_feet(self) -> Driver | None:
+        """Which of the robot's own drivers has a robot that stands, as the newest frame says, or
+        None: what a verb that went past one says of it once it is over (`drivers.as_asked`)."""
+        read = self._read()
+        return read.driver if read.posture == "standing" else None
 
     def _read(self) -> StateRead:
         """The newest state frame and what it says about the duck, without asking robotd
@@ -2002,6 +2213,8 @@ class JsonRpcUnixTransport:
         policy = str(named or "unknown")
         fallen = _flag(told, "fallen") is True
         words = self.body.words
+        unread = _unreadable(told, body=self.body)
+        driver = _own_driver(state, body=self.body)
         # Frames arriving is not the same as frames that say anything about falling. Upstream
         # declares `safety` on every state frame, but a frame without one would otherwise read
         # as "not fallen" on the strength of a key that was never there. A null or a word there
@@ -2025,14 +2238,16 @@ class JsonRpcUnixTransport:
                 )
             else:
                 silent = _unreadable({"fallen": safety["fallen"]}, body=self.body) or ""
-            return StateRead(state, age, False, policy, fallen, None, "unknown", silent)
+            return StateRead(
+                state, age, False, policy, fallen, None, "unknown", silent, unread, driver
+            )
         posture, why = posture_of(
             str(named) if named else None, told, skills=self._skills(), body=self.body
         )
         # Absent is not False. A robotd from before its pick-up detector leaves the key out, and
         # reading that as "nobody holds the duck" is the reading `stand_up` refuses to act on.
         picked_up = _flag(told, "picked_up")
-        return StateRead(state, age, True, policy, fallen, picked_up, posture, why)
+        return StateRead(state, age, True, policy, fallen, picked_up, posture, why, unread, driver)
 
     async def get_state(self) -> RobotState:
         health = self._last_health
@@ -2043,8 +2258,6 @@ class JsonRpcUnixTransport:
 
         read = self._read()
         battery = _battery_percent(health)
-        safety = read.state.get("safety")
-        unread = _unreadable(safety, body=self.body) if isinstance(safety, dict) else None
         yaw, pitch, pose_from = _head_pose(read.state, frames=self.body.looks)
         hold = self._hold_record()
         posture, reason = read.posture, read.reason
@@ -2083,7 +2296,22 @@ class JsonRpcUnixTransport:
                 "pickup_detection": _pickup_detection(read),
                 # Why a safety flag in the newest frame cannot be read, one that is neither a
                 # JSON boolean nor null, or None. `stand_up` refuses while it is set.
-                "safety_unread": unread,
+                "safety_unread": read.unread,
+                # Which of the robot's own drivers has it, its autonomous mode, its soccer or its
+                # laser tracking, with what that is, what still goes past it and what ends it, or
+                # None while none has. What moves the robot is refused on it by one rule
+                # (`roboglot_microduck.drivers`), and posture says nothing of it.
+                "own_driver": None if read.driver is None else read.driver._asdict(),
+                # Whether this robotd tries a stand-up that stalls again by itself, and whether the
+                # duck is up by the measure it goes by then, both for `stand_up`. False and None on
+                # one that does not, which `stand_up` waits for as it always has.
+                "retries_stand_up": self._retries_stand_up(),
+                "upright": self._upright(read.state),
+                # Which run of one label this is, the connection's first being 1, and what robotd
+                # said drove the tick before it, or None in the first: `held` is said of every tick
+                # nothing drives, and only what came before it tells a duck robotd has parked from
+                # one whose policy is off or has not started (`stand_up`).
+                "policy_run": {"number": self._policy_runs, "after": self._policy_before},
                 # Which robotd this is beside what Roboglot read, the warning when the two
                 # differ, and what it reports that the floor does not promise.
                 self.body.health_key: self._hello_record(read),
@@ -2319,9 +2547,9 @@ class JsonRpcUnixTransport:
         told["move_hold"] = self._hold_record()
         return told
 
-    def _move_refusal(self, task: asyncio.Task[Any] | None) -> str | None:
+    def _move_refusal(self, task: asyncio.Task[Any] | None, asked: bool = False) -> str | None:
         """Why the next `robot.move` from the verb running as `task` must not go out, or None
-        when it may.
+        when it may. `asked` is whether it walks as it was asked to, past a driver that gives way.
 
         It may only while the newest state reads standing, and once the duck has stopped
         standing while a verb walked, that verb sends none until it ends. The preconditions
@@ -2347,45 +2575,80 @@ class JsonRpcUnixTransport:
         twists (`_not_taken`). That is how a `robot.move` robotd could not parse shows, since a
         notification gets no answer, and the verb that ran into it stops rather than reporting
         a walk.
+
+        And it covers a duck one of its own drivers has taken in the middle of the walk, unless
+        that is one this walk goes past (`roboglot_microduck.drivers`). Against autonomous mode a
+        walk that went on would be one the duck took turns at with its own brain, fifty twists a
+        second to ten. A dot or a ball has the head and the legs of a verb that steers between any
+        two of its twists, and the bearing it goes by is off by what they turned. The refusal says
+        which has the duck and what ends that, since the end of the verb does not.
         """
         self._prune()
-        if task not in self._held and (hold := self._judge()) is not None:
-            self._hold_back(hold, task)
-        if (hold := self._held.get(task)) is not None:
-            return f"{hold}, so Roboglot sends no robot.move until the verb that was moving it ends"
-        return None
+        self._judge({**self._walking, task: asked})
+        hold = self._held.get(task)
+        return None if hold is None else hold.refusal()
 
-    def _judge(self) -> str | None:
-        """Why the newest state says no verb should walk on, or None when it says nothing of
-        the kind: the duck is not standing, or robotd has not taken the twists it was sent."""
+    def _judge(self, walks: Mapping[asyncio.Task[Any] | None, bool]) -> None:
+        """Hold `robot.move` back for whichever of `walks` the newest state says should walk no
+        further: the verbs walking, by the task each runs in, and whether each walks as it was
+        asked to. One of the robot's own drivers has the robot, it is not standing, or robotd has
+        not taken the twists it was sent.
+
+        In the order the preconditions read it (`roboglot_microduck.verbs._standing`). A duck
+        somebody may be holding is that before anything else, and one nothing reports on is that,
+        so a driver is named only on a fresh frame whose flags can be read and say nobody holds
+        the duck. It is named before the posture, since what has the duck can have sat it down,
+        and `is sitting` would send the pilot to a verb that is refused as well.
+
+        A driver holds back every verb that does not go past it, and everything else every verb
+        there is, and not only the one whose twist found it out: a duck that stopped standing
+        stopped for all of them, and a robotd that does not take one client's twists takes none of
+        them. A verb held already keeps the reason it was held for."""
+        free = {task: asked for task, asked in walks.items() if task not in self._held}
+        if not free:
+            return
         read = self._read()
+        words = self.body.words
+        theirs = read.fresh and read.unread is None and read.picked_up is not True
+        if theirs and (driver := read.driver) is not None:
+            past = {task: asked for task, asked in free.items() if goes_past(driver, asked=asked)}
+            self._hold_back(Hold(driver.what, driver), free.keys() - past.keys())
+            if not (free := past):
+                return
         if read.posture != "standing":
-            words = self.body.words
             why = read.reason or (
                 f"{words.it} has fallen"
                 if read.posture == "fallen"
                 else f"{words.it} is {read.posture}"
             )
-            return f"{words.noun} stopped standing ({why})"
-        if (unseen := self._not_taken()) is not None:
+            self._hold_back(Hold(f"{words.noun} stopped standing ({why})"), free)
+        elif (unseen := self._not_taken()) is not None:
             # written off: what robotd showed instead is in `move_echo`, which a frame showing
             # one of them later must not overwrite while the hold its verdict set stands
             self._unshown.clear()
-            return f"{self.body.words.named_peer} has not taken robot.move: {unseen}"
-        return None
+            hold = Hold(f"{words.named_peer} has not taken robot.move: {unseen}")
+            self._hold_back(hold, free)
 
-    def _hold_back(self, hold: str, *also: asyncio.Task[Any] | None) -> None:
-        """Hold `robot.move` back for every verb that has walked and is still running, and for
-        `also`, until each ends.
+    def _hold_back(self, hold: Hold, tasks: Iterable[asyncio.Task[Any] | None]) -> None:
+        """Hold `robot.move` back for the verbs running as `tasks`, until each ends."""
+        held = {task: hold for task in tasks}
+        self._held.update(held)
+        if held:
+            log.warning("robot.move held back until the verb that was walking ends: %s", hold.why)
 
-        Every such verb, and not only the one whose twist found it out: a duck that stopped
-        standing stopped for all of them, and a robotd that does not take one client's twists
-        takes none of them. A verb held already keeps the reason it was held for."""
-        fresh = [task for task in dict.fromkeys((*self._walking, *also)) if task not in self._held]
-        for task in fresh:
-            self._held[task] = hold
-        if fresh:
-            log.warning("robot.move held back until the verb that was walking ends: %s", hold)
+    def _their_refusal(self) -> str | None:
+        """Why a call that moves the robot, other than `robot.move`, must not go out from the verb
+        making it, or None when it may: one of the robot's own drivers has the robot on the newest
+        frame, whatever the rest of that frame says, and this verb does not go past it
+        (`roboglot_microduck.drivers`).
+
+        The preconditions ask the same rule, once, as a verb starts, and a driver can take the robot
+        between that and the verb's one call: a kick and a seat went out to a duck whose own brain
+        had it, since only a twist and a look were asked again here."""
+        driver = self._read().driver
+        if driver is None or goes_past(driver):
+            return None
+        return driver.refusal(self.body.words.noun)
 
     def _release(self, task: asyncio.Task[Any] | None) -> None:
         """The verb that ran as `task` has ended: it walks no more, the hold on it is lifted, and
@@ -2397,7 +2660,7 @@ class JsonRpcUnixTransport:
         every verb that walks does after its last stop, or cancelled or raised, after which the
         executor stops the body from outside it. A stop never stood for that, since a verb that
         stops between its turns, as `search_scan` does, goes on after it."""
-        self._walking.discard(task)
+        self._walking.pop(task, None)
         self._walk_asked.discard(task)
         self._held.pop(task, None)
         self._shown_at.pop(task, None)
@@ -2417,7 +2680,7 @@ class JsonRpcUnixTransport:
         """`extras.move_hold`: why `robot.move` is held back for a verb still running, or None
         while it is held back for none."""
         self._prune()
-        return next(iter(self._held.values()), None)
+        return next((hold.why for hold in self._held.values()), None)
 
     def twist_shown_since(self, since: float) -> bool:
         """Whether robotd's state has shown a twist the calling verb sent no earlier than
@@ -2692,16 +2955,18 @@ class JsonRpcUnixTransport:
                 case "move":
                     # the verb sending it, which a hold is kept for until it ends
                     task = asyncio.current_task()
-                    if (refusal := self._move_refusal(task)) is not None:
-                        return Ack(accepted=False, reason=refusal)
                     vx, vy, wz = p.get("vx", 0.0), p.get("vy", 0.0), p.get("wz", 0.0)
+                    # a twist of nothing asks for nothing, and a dot or a ball has the legs over it
+                    asked = runs_as_asked() and any((vx, vy, wz))
+                    if (refusal := self._move_refusal(task, asked)) is not None:
+                        return Ack(accepted=False, reason=refusal)
                     line = await self.notify(up.ROBOT_MOVE.name, {"vx": vx, "vy": vy, "vyaw": wz})
                     # Written and drained, so the state could show it from now on (_settle), and
                     # the verb that sent it has walked until it ends (_hold_back).
                     sent = (_number(vx), _number(vy), _number(wz))
                     at = time.monotonic()
                     self._unshown.append(_Sent(sent, at, self._frames_read, line, task))
-                    self._walking.add(task)
+                    self._walking[task] = asked
                     if task not in self._walk_asked:
                         # a walk starting: robotd is asked once now, so that its answer, which
                         # says it has read this twist, comes while the walk goes on, and the
@@ -2734,11 +2999,15 @@ class JsonRpcUnixTransport:
                                 "robot.do for it"
                             ),
                         )
+                    if (refusal := self._their_refusal()) is not None:
+                        return Ack(accepted=False, reason=refusal)
                     res = await self.request(up.ROBOT_DO.name, {"skill": skill})
                     return self._ack(res)
                 case "look":
                     if not self.body.looks:
                         return Ack(accepted=False, reason=self.body.look_refused)
+                    if (refusal := self._their_refusal()) is not None:
+                        return Ack(accepted=False, reason=refusal)
                     # Numbered and written with nothing awaited in between, so the look that is
                     # the newest here is the one robotd takes last, and the head its answer
                     # carries is the one robotd's head slot is left holding.
@@ -2779,9 +3048,13 @@ class JsonRpcUnixTransport:
                         return Ack(accepted=True, reason=f"{asked!r} is not a duck sound; {tag}")
                     return ack
                 case "enable":
+                    if (refusal := self._their_refusal()) is not None:
+                        return Ack(accepted=False, reason=refusal)
                     res = await self.request(up.ROBOT_ENABLE.name, {"on": bool(p.get("on", True))})
                     return self._ack(res)
                 case "pose" if self.body.poses:
+                    if (refusal := self._their_refusal()) is not None:
+                        return Ack(accepted=False, reason=refusal)
                     await self.notify(
                         up.ROBOT_POSE.name, {k: p[k] for k in ("z", "roll", "pitch") if k in p}
                     )
@@ -2838,25 +3111,69 @@ class JsonRpcUnixTransport:
         anything looks wrong and the heartbeat sends this when the link is in doubt, and a head
         pulled back to where it was every second after either would be Roboglot going on steering
         the robot. A verb that steers on the camera centres the head again for itself.
+
+        And one that landed on a duck that one of its own drivers has stopped nothing: a dot and a
+        ball put a twist of their own in place of the zero on the next tick, and autonomous mode
+        sends its next one within a fiftieth of a second (`up.ROBOT_STOP`). It answered `stopped` of
+        such a duck, to a pilot, to a person at the brake and to a robot met, which planned on it.
+        It says what has the duck and what ends that, and that it went out (`stop_driven_on`),
+        except to a walk that went past what has the duck: that walk is over, and what it says of
+        the duck is its own (`drivers.as_asked`).
         """
         self._end_gaze("stopped")
         task, before = asyncio.current_task(), self._lines
         try:
-            await self.request(up.ROBOT_STOP.name)
-            self.stop_error = None
+            try:
+                await self.request(up.ROBOT_STOP.name)
+            finally:
+                self._stopped(task, before)
+            self.stop_error, self.stop_driven_on = None, False  # it landed, whatever has the robot
+            driver = await self._still_driven()
+            if driver is not None and goes_past(driver):
+                driver = None
+            # both written as this stop ends, since another may have ended while it waited
+            self.stop_error = None if driver is None else driver.said
+            self.stop_driven_on = driver is not None
         except Exception as e:  # nothing the socket does gets out of here
             why = str(e) or type(e).__name__
             # the body's own word on what stops it now (`BodyWords.no_stop`), which the core
             # `stop` verb no longer guesses at for every body
             self.stop_error = f"{why}. {self.body.words.no_stop}"
+            self.stop_driven_on = False
             log.warning(
                 "stop could not be delivered to %s (%s). %s",
                 self.address,
                 why,
                 self.body.words.no_stop,
             )
-        finally:
-            self._stopped(task, before)
+
+    async def _still_driven(self) -> Driver | None:
+        """Which of the robot's own drivers has it, now that robotd has answered a stop, or None.
+
+        Nothing is waited for where no frame says one of them is on, so a stop there ends as it is
+        answered. Anywhere else the newest frame was built before robotd zeroed the twist, and a dot
+        or a ball that a walk kept from the legs takes them on the tick that did, so it is read off
+        the frames after the answer (`STOP_SHOWN_FRAMES`), for as long as a frame is believed. If
+        they do not come it is left open, as it is on a value that cannot be read: a duck that one
+        of them was on a second ago is not one to call stopped."""
+        state = self._last_state or {}
+        on = next((path[0] for path in OWN_DRIVER_FLAGS if state.get(path[0])), None)
+        if on is None:
+            return None
+        enough = self._frames_read + STOP_SHOWN_FRAMES
+        with contextlib.suppress(TimeoutError):
+            async with asyncio.timeout(state_stale_after_s(self.state_hz)):
+                while self._frames_read < enough and self._lost is None:
+                    await self._frame_came.wait()
+        driver = self._read().driver
+        if driver is not None or self._frames_read >= enough:
+            return driver
+        words = self.body.words
+        said = (
+            f"{words.peer_s} state frames said that {on} is on, and none has come since the stop "
+            f"to say whether it has {words.noun}"
+        )
+        return Driver(on, said, "", words.own_drivers[on].end, sure=False)
 
     # ── the gaze hold ───────────────────────────────────────────────────────────────
 
@@ -2943,18 +3260,29 @@ class JsonRpcUnixTransport:
         ruled out, the head goes out again as the duck stands, and nothing is judged until a
         glance would have faded.
 
-        It ends, with `gaze_released` saying why, when `robot.state.head` shows something else
-        steering the head (`_head_taken`), and when a `robot.head` cannot be written, which is
-        `TransportError` from a writer that is gone and an `OSError` such as
-        `ConnectionResetError` from a socket that died under it: the heartbeat is what answers
-        for a link that is gone. `stop()`, `close()` and the next look end it from outside,
-        through `_end_gaze`.
+        It ends, with `gaze_released` saying why, once the state says that one of the robot's own
+        drivers has it (`_own_driver`), before anything more goes out. autod writes the head fifty
+        times a second, and laser tracking and soccer take it from a client a second after its
+        last word on it, or at once where that word was the middle (`up.CLIENT_HEAD`), so a head
+        held on would go back and forth between the gaze and whatever has the duck. While laser
+        tracking or soccer is on and a client's twist has the legs, neither has the duck as long
+        as the gaze keeps the head from it, which is what `SHARED_GAZE_HOLD_S` is for.
+
+        It ends as well when `robot.state.head` shows something else steering the head
+        (`_head_taken`), and when a `robot.head` cannot be written, which is `TransportError` from
+        a writer that is gone and an `OSError` such as `ConnectionResetError` from a socket that
+        died under it: the heartbeat is what answers for a link that is gone. `stop()`, `close()`
+        and the next look end it from outside, through `_end_gaze`.
         """
         why = "it ended"
         try:
             while True:
                 await asyncio.sleep(self.gaze_hold_s)
                 read = self._read()
+                if read.driver is not None:
+                    why = f"overridden: {read.driver.what}"
+                    log.warning("gaze hold released, %s", why)
+                    return
                 waits = read.posture not in ("standing", "sitting")
                 if waits:
                     gaze.paused = read.reason or (
@@ -3011,8 +3339,8 @@ class JsonRpcUnixTransport:
         robotd lets go of would have faded.
 
         Read times stand in for robotd's ticks. While it waits the hold reads a frame every
-        period, half of IDLE_AFTER, so a frame the link held back by less than a period more
-        than the next cannot hide a whole IDLE_AFTER of still between two it read."""
+        period, half of IDLE_AFTER at the most, so a frame the link held back by less than a
+        period more than the next cannot hide a whole IDLE_AFTER of still between two it read."""
         seen, last = self._last_state_at, gaze.unglanced
         if last is None or seen is None or seen - last >= up.IDLE_AFTER_S:
             gaze.unglanced = None

@@ -4,31 +4,45 @@
 subscribe answer, a state frame of that release's shape every tick, reporting the twist it was
 last asked for, and params decoded the way robotd decodes them, where a member it does not know
 is refused by name. Switches make it a robotd of another release: another API version, calls it
-does not have, a `robot.move` it does not take, no pick-up detector, no `frames`. `FakeShim` is
-the same fake with what a Huebot's shim does not answer taken away.
+does not have, a `robot.move` it does not take, no pick-up detector, no `frames`. Others put one
+of robotd's own drivers on the duck, as its control loop does at the pin: laser tracking and
+autonomous soccer, which share the legs and the head with the clients, and the duck's own brain,
+which is a client. `FakeShim` is the same fake with what a Huebot's shim does not answer taken
+away.
 
 `tests/test_jsonrpc.py` and `tests/test_huebot.py` drive Roboglot against these, and what they
 prove is Roboglot's framing, handshake, deadman feeding and error handling against what upstream's
 source says, not that a real duck or a real Huebot agrees.
+
+A test about times runs on a clock that skips to whatever is due next (`in_no_time`), where the
+fake is reached over a link held in memory, as slow as the test says.
 """
 
 from __future__ import annotations
 
 import asyncio
 import contextlib
+import functools
+import itertools
 import json
 import math
+import sys
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import AsyncIterator, Callable, Coroutine, Iterator
+from types import SimpleNamespace
 from typing import Any, NamedTuple
+
+import pytest
 
 from roboglot_huebot import HuebotAdapter
 from roboglot_huebot.body import HUEBOT, SKILLS_OF
 from roboglot_microduck import MicroduckAdapter
 from roboglot_microduck import upstream_api as up
 from roboglot_microduck.body import MICRODUCK, Body
+from roboglot_microduck.transports import jsonrpc_unix
 from roboglot_microduck.transports.jsonrpc_unix import JsonRpcUnixTransport
+from tests.support import SkippingLoop
 
 #: The skills a stock robot answers `robot.subscribe` with.
 STOCK_SKILLS = ["roulade", "kick_left", "kick_right"]
@@ -65,9 +79,9 @@ HEAD = ("neck_pitch", "head_pitch", "head_yaw", "head_roll")
 #: member robotd does not know is INVALID_PARAMS naming it (the doc above `API_VERSION` in
 #: lib.rs says why).
 PARAMS: dict[str, tuple[frozenset[str], frozenset[str]]] = {
-    "hello": (frozenset({"api_version"}), frozenset({"api_version"})),
+    "hello": (frozenset({"api_version", "client"}), frozenset({"api_version"})),
     "robot.move": (frozenset({"vx", "vy", "vyaw"}), frozenset()),
-    "robot.head": (frozenset(HEAD), frozenset()),
+    "robot.head": (frozenset({*HEAD, "alpha"}), frozenset()),
     "robot.look": (frozenset({"x", "y", "z", "neck_pitch"}), frozenset()),
     "robot.enable": (frozenset({"on", "toggle"}), frozenset({"on"})),
     "robot.do": (frozenset({"skill"}), frozenset({"skill"})),
@@ -75,6 +89,9 @@ PARAMS: dict[str, tuple[frozenset[str], frozenset[str]]] = {
     "robot.sound": (frozenset({"tag", "hold"}), frozenset({"tag"})),
     "robot.subscribe": (frozenset({"hz"}), frozenset()),
 }
+#: The members of those that came with API 60, which a robotd before it refuses by name ("A v59
+#: `robotd` refuses", lib.rs): who the client is, and a head target's own smoothing rate.
+SINCE_60 = {"hello": "client", "robot.head": "alpha"}
 #: The calls Roboglot makes that take no params, which robotd answers whatever arrives with them.
 NO_PARAMS = frozenset({"robot.stop", "robot.health"})
 
@@ -127,6 +144,116 @@ def camera_pose(yaw: float, pitch: float = 0.0) -> dict[str, list[float]]:
     return {"pos": [0.05, 0.0, 0.1], "quat": list(quat)}
 
 
+class Chase(NamedTuple):
+    """What laser tracking or autonomous soccer asks robotd's loop for on every tick: a head to look
+    at its dot or its ball with, and a twist to walk there, each None while it asks for none, as
+    both are of laser tracking with no dot in sight."""
+
+    head: list[float] | None = None
+    twist: list[float] | None = None
+
+
+class _Way:
+    """One way of a link held in memory, and what a stream writer is to whoever writes into it, as
+    far as the transport and the fake ask anything of one.
+
+    Each piece reaches the far reader `delay` seconds after it was written, in the order written,
+    and nothing is lost, as over an ssh tunnel to a duck. The delay is read as each piece is passed
+    on, so a test can connect over a quick link and slow it afterwards, and nothing overtakes
+    anything when it does."""
+
+    def __init__(self, far: asyncio.StreamReader, fake: FakeRobotd) -> None:
+        self.far, self.fake = far, fake
+        self._written: asyncio.Queue[tuple[float, bytes]] = asyncio.Queue()
+        self._closed = False
+        self._carrying = asyncio.create_task(self._carry())
+
+    async def _carry(self) -> None:
+        clock = asyncio.get_running_loop()
+        while True:
+            at, piece = await self._written.get()
+            if (wait := at + self.fake.delay - clock.time()) > 0:
+                await asyncio.sleep(wait)
+            if not piece:
+                self.far.feed_eof()
+                return
+            self.far.feed_data(piece)
+
+    @property
+    def transport(self) -> _Way:
+        return self
+
+    def write(self, data: bytes) -> None:
+        if not self._closed:
+            self._written.put_nowait((asyncio.get_running_loop().time(), data))
+
+    async def drain(self) -> None:
+        if self._closed:
+            raise ConnectionResetError("the link is closed")
+        await asyncio.sleep(0)
+
+    def is_closing(self) -> bool:
+        return self._closed
+
+    def close(self) -> None:
+        self.write(b"")
+        self._closed = True
+
+    async def wait_closed(self) -> None:
+        return
+
+    def abort(self) -> None:
+        self._closed = True
+        self._carrying.cancel()
+        self.far.feed_eof()
+
+
+_IN_MEMORY: dict[int, FakeRobotd] = {}
+"""The fakes started on a clock that skips ahead, by the port each is reached on (`in_no_time`)."""
+_PORTS = itertools.count(1)
+
+
+async def _dial(
+    host: str, port: int, *, limit: int = 2**16
+) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
+    """`asyncio.open_connection` to a fake started on a clock that skips ahead."""
+    fake = _IN_MEMORY.get(port)
+    if fake is None:
+        raise ConnectionRefusedError(f"nothing is started on {host}:{port}")
+    here, there = asyncio.StreamReader(limit=limit), asyncio.StreamReader()
+    to_fake: Any = _Way(there, fake)
+    from_fake: Any = _Way(here, fake)
+    fake.served.append(asyncio.create_task(fake._handle(there, from_fake)))
+    return here, to_fake
+
+
+def in_no_time(test: Callable[..., Coroutine[Any, Any, None]]) -> Callable[..., None]:
+    """An async test run on a clock that skips to whatever is due next (`SkippingLoop`), which the
+    transport and the fake both read the time on, and over a link held in memory. A minute of
+    walking takes no time, nothing in it depends on how fast the machine is, and it ends the same
+    every time.
+
+    Such a test starts its own fakes, since an async fixture runs on pytest's loop and not on this
+    one. Nothing in it may open a socket or wait for a thread (`SkippingLoop`)."""
+
+    @functools.wraps(test)
+    def run(**given: Any) -> None:
+        with (
+            pytest.MonkeyPatch.context() as patch,
+            asyncio.Runner(loop_factory=SkippingLoop) as runner,
+        ):
+            loop = runner.get_loop()
+            clock = SimpleNamespace(
+                monotonic=loop.time, monotonic_ns=lambda: round(loop.time() * 1e9)
+            )
+            patch.setattr(jsonrpc_unix, "time", clock)
+            patch.setattr(sys.modules[__name__], "time", clock)
+            patch.setattr(asyncio, "open_connection", _dial)
+            runner.run(test(**given))
+
+    return run
+
+
 class FakeRobotd:
     def __init__(
         self,
@@ -172,7 +299,11 @@ class FakeRobotd:
         """Calls this robotd answers METHOD_NOT_FOUND, as one from before they existed would."""
         self.params = dict(PARAMS)
         """The members each call's params take, this robotd's own copy, so a test can give one
-        call the shape a newer robotd might."""
+        call the shape a newer robotd might. One before API 60 has none of `SINCE_60`'s."""
+        if isinstance(api_version, int) and api_version < 60:
+            for method, member in SINCE_60.items():
+                known, required = self.params[method]
+                self.params[method] = (known - {member}, required)
         self.drop_moves = drop_moves
         """Take no `robot.move` at all, as a robotd that cannot parse one does: it says nothing
         back, and `move.requested` goes on reporting what it was asked for before."""
@@ -190,6 +321,26 @@ class FakeRobotd:
         """Every frame's `safety` block exactly as given, in place of the one built from the
         attributes, for a robot that writes something other than true or false there, or no
         key at all."""
+        self.gravity: list[float] | None = None
+        """Every frame's `safety.gravity`, the world's down in the trunk frame, or None for the one
+        `fallen` goes with: straight down the trunk of a duck on its feet, and across it of one on
+        its side. robotd takes its verdict from it, so the two never disagree
+        (`up.FALLEN_IS_A_REPORT`), but a duck can lie on its front and not be `fallen`."""
+        self.rocking: Iterator[list[float]] | None = None
+        """Where the frames' gravity comes from instead, one a frame, for a duck rocking as its
+        policy works it upright; None while it is as `gravity` says."""
+        self.autonomous = False
+        """Whether the duck is switched to driving itself (`up.STATE_AUTONOMOUS`), which every
+        frame says while it is, and none while it is not. What `autod` then sends is another
+        client's, and a test writes it into the slots (`autod`)."""
+        self.laser: Chase | None = None
+        """What laser tracking asks for while it is on (`up.STATE_LASER`), or None while it is off,
+        when no frame carries its block."""
+        self.soccer: Chase | None = None
+        """What autonomous soccer asks for while the robot plays by itself (`up.STATE_SOCCER`), or
+        None while it does not."""
+        self.soccer_by_hand = False
+        """Soccer mode with nothing but the pad playing, whose block says only that it is on."""
         self.stand_after_s: float | None = None
         """Stand a fallen robot up this long after `robot.enable` arrives, as its own software
         getting it up would, or never."""
@@ -200,9 +351,17 @@ class FakeRobotd:
         """What `robot.health` answers in `battery`."""
         self.unhealthy_reason = "control loop at 43.9 Hz"
         """What `robot.health` answers in `reason`, on a robot that is not healthy."""
+        self.clock: Callable[[], float] = time.monotonic
+        """The clock the twist and the head grow old on, which a test that moves time hands in."""
         self.twist = [0.0, 0.0, 0.0]
         """The twist robotd was last asked for, `[vx, vy, vyaw]`, which every state frame reports
-        as `move.requested` (`up.MOVE_ECHO`). A stop zeroes it; the deadman does not."""
+        as `move.requested` (`up.MOVE_ECHO`), unless one of robotd's own drivers has the legs. A
+        stop zeroes it; the deadman does not."""
+        self.moved_at: float | None = None
+        """When the newest `robot.move` was read, which robotd's deadman ages."""
+        self.source: str | None = None
+        """The name the client gave itself in `hello` whose `robot.move` is in the slot, which the
+        frames report as `move.source`, or None for one that gave none, as Roboglot gives none."""
         self.emotion: str | None = None
         """The emotion robotd is playing, or None. While one plays every frame reports a zero
         twist in place of `twist`, which is kept as it was asked for, and nothing else in the
@@ -211,6 +370,8 @@ class FakeRobotd:
         self.head = [0.0, 0.0, 0.0, 0.0]
         """The head slot, `[neck_pitch, head_pitch, head_yaw, head_roll]`: what the last
         `robot.look` or `robot.head` asked for, from anyone."""
+        self.headed_at: float | None = None
+        """When that was, which robotd's own drivers go by (`up.CLIENT_HEAD`)."""
         self.head_alpha = 1.0
         """How far each state frame's `head` moves toward the slot, the smoothing robotd applies
         every control tick. 1 reports the slot as it is."""
@@ -234,6 +395,14 @@ class FakeRobotd:
         self.on_enable: dict[str, Any] = {}
         """What the duck is, attribute by attribute, in the frames after `robot.enable` arrives,
         as what robotd did meanwhile would leave it: a fall it caught, or a duck it handed back."""
+        self.sits = False
+        """Whether `sit_toggle` seats a duck on its feet and gets a seated one up, as a robot's
+        does. A seated one's label is `sit` and its legs follow no twist, whoever asks
+        (robotd/src/control.rs:627-648 at the pin). Most tests are about the call, and a duck that
+        stays on its feet."""
+        self.imu: dict[str, Any] | None = None
+        """What `robot.health` answers in `imu`, which says whether the orientation filter has
+        settled (`ready`), or None for a robotd that does not say."""
         self.notifications: list[dict[str, Any]] = []
         self.requests: list[dict[str, Any]] = []
         self.rejected: list[tuple[str, str]] = []
@@ -244,6 +413,11 @@ class FakeRobotd:
         """Cleared, the link holds Roboglot's lines back, as one lost segment on an ssh tunnel does
         until it is sent again: the fake reads nothing more, while its state stream goes on, and
         once it is set again takes every line it was sent, in the order sent."""
+        self.delay = 0.0
+        """How long a piece takes to cross the link, each way, in seconds, on a clock that skips
+        ahead, which alone can keep to it (`in_no_time`)."""
+        self.served: list[asyncio.Task[None]] = []
+        """The connections of a fake started on such a clock, each served by a task."""
         self.junk: list[str] = []
         """Lines written, in order, just before the next answer, each once."""
         self.answers: dict[str, Any] = {}
@@ -261,21 +435,28 @@ class FakeRobotd:
         self._t0 = time.monotonic()
 
     async def start(self) -> None:
+        if isinstance(asyncio.get_running_loop(), SkippingLoop):
+            self.port = next(_PORTS)
+            _IN_MEMORY[self.port] = self
+            return
         self.server = await asyncio.start_server(self._handle, "127.0.0.1", 0)
         self.port = self.server.sockets[0].getsockname()[1]
 
     async def stop(self) -> None:
-        assert self.server is not None
-        for stream in self._streams:
+        for stream in (*self._streams, *self.served):
             stream.cancel()
             with contextlib.suppress(asyncio.CancelledError, Exception):
                 await stream
         self._stream = None
+        if _IN_MEMORY.pop(self.port, None) is self:
+            self.hang_up()
+            return
+        assert self.server is not None
         # From Python 3.12.1 `wait_closed` also waits for every connection the server took to
         # close, and a test that fails before it closes its transport leaves Roboglot's open, so
         # teardown waited until CI's job limit cancelled it, and the failure was never printed.
         # Hanging up first is what a robotd that exits does, and the bound is the backstop for a
-        # connection that does not close when told, as `_DelayingLink.stop` has.
+        # connection that does not close when told.
         self.hang_up()
         self.server.close()
         with contextlib.suppress(TimeoutError):
@@ -310,10 +491,12 @@ class FakeRobotd:
             and time.monotonic() - self.enabled_at >= self.stand_after_s
         ):
             self.fallen, self.policy, self.enabled_at = False, "stand", None
+        down = [1.0, 0.0, 0.0] if self.fallen else [0.0, 0.0, -1.0]
+        gravity = self.gravity if self.rocking is None else next(self.rocking)
         safety: dict[str, Any] = {
             "fallen": self.fallen,
             "limp": self.limp,
-            "gravity": [0.0, 0.0, -1.0],
+            "gravity": down if gravity is None else list(gravity),
             "gain": 200,
         }
         if self.picked_up is not None:
@@ -321,8 +504,9 @@ class FakeRobotd:
         if self.safety_block is not None:
             safety = dict(self.safety_block)
         if self.steering is not None:
-            self.head = list(self.steering)
-        shown = zip(self.shown, self.head, strict=True)
+            self._head_to(self.steering)
+        head, asked, drivers = self._driven()
+        shown = zip(self.shown, head, strict=True)
         self.shown = [s + self.head_alpha * (h - s) for s, h in shown]
         joints = [0.0] * len(JOINTS)
         for name, angle in zip(HEAD, self.shown, strict=True):
@@ -330,10 +514,14 @@ class FakeRobotd:
         reported = list(self.shown)
         reported[HEAD.index("head_yaw")] += self.glance.pop(0) if self.glance else 0.0
         t = time.monotonic() - self._t0
-        twist = list(self.twist) if self.emotion is None else [0.0, 0.0, 0.0]
+        # an emotion comes after robotd's own drivers in the loop, so it stills what they ask too
+        twist = asked if self.emotion is None else [0.0, 0.0, 0.0]
+        move: dict[str, Any] = {"requested": twist, "applied": self._applied(twist)}
+        if self.source is not None:
+            move["source"] = self.source
         params: dict[str, Any] = {
             "t": t,
-            "move": {"requested": twist, "applied": self._applied(twist)},
+            "move": move,
             "head": reported,
             "policy": self.policy,
             "safety": safety,
@@ -351,10 +539,52 @@ class FakeRobotd:
                 "camera": camera_pose(self.shown[2], -self.shown[1]),
                 "tof": {"pos": [0.05, 0.0, 0.1], "quat": [1.0, 0.0, 0.0, 0.0]},
             }
+        params |= drivers
         params |= self.extra_state
         for key in self.drop_state:
             params.pop(key, None)
         return {"jsonrpc": "2.0", "method": "robot.state", "params": params}
+
+    def _driven(self) -> tuple[list[float], list[float], dict[str, Any]]:
+        """The head and the twist robotd's loop goes by on this tick, and what its frame says of
+        its own drivers, in the loop's order (robotd/src/main.rs:2856-2975 at the pin).
+
+        Laser tracking takes each of the two unless a client is asking for it, and autonomous
+        soccer does the same after it. A twist is a client's while it is younger than the deadman
+        and not zero, and a head while it is younger than a second and not centred. The block
+        says which of them it took, and leaves the other out, as robotd leaves out a false one. A
+        driver that is off has no block, and neither has `autonomous` while it is off."""
+        now = self.clock()
+        head, twist = list(self.head), list(self.twist)
+        head_age = math.inf if self.headed_at is None else now - self.headed_at
+        twist_age = math.inf if self.moved_at is None else now - self.moved_at
+        says: dict[str, Any] = {}
+        playing = {"autonomous": True, "phase": "approaching", "kicks": 0}
+        for name, chase in (("laser", self.laser), ("soccer", self.soccer)):
+            if chase is None:
+                continue
+            block: dict[str, Any] = {"camera": "looking at 15 Hz"}
+            block |= playing if name == "soccer" else {}
+            client_twist = twist_age < up.DEADMAN_S and any(twist)
+            client_head = head_age < up.CLIENT_HEAD_S and any(abs(v) > 1e-3 for v in head)
+            if chase.head is not None and not client_head:
+                head, head_age, block["head"] = list(chase.head), 0.0, True
+            if chase.twist is not None and not client_twist:
+                twist, twist_age, block["walk"] = list(chase.twist), 0.0, True
+            says[name] = block
+        if self.soccer is None and self.soccer_by_hand:
+            says["soccer"] = {"autonomous": False, "phase": "manual", "camera": "", "kicks": 0}
+        if self.autonomous:
+            says["autonomous"] = True
+        return head, twist, says
+
+    def autod(self, twist: list[float], head: list[float]) -> None:
+        """One tick of the robot's own brain, which writes the twist and the head as any client
+        does, under the name it gives itself in `hello` (`up.STATE_AUTONOMOUS`)."""
+        self._take(
+            "robot.move", dict(zip(("vx", "vy", "vyaw"), twist, strict=True)), client="autod"
+        )
+        self._take("robot.head", dict(zip(HEAD, head, strict=True)), client="autod")
 
     def _applied(self, twist: list[float]) -> list[float]:
         """What a state frame reports as `move.applied`, beside the `requested` it reports."""
@@ -371,12 +601,18 @@ class FakeRobotd:
             self.frames_sent += 1
             await asyncio.sleep(1.0 / max(1, hz))
 
-    def _take(self, method: str, params: dict[str, Any]) -> None:
-        """A continuous intent robotd parsed, however it was framed (`apply_intent`)."""
+    def _head_to(self, head: list[float]) -> None:
+        """The head slot written, by a `robot.look` or a `robot.head` from anyone."""
+        self.head, self.headed_at = list(head), self.clock()
+
+    def _take(self, method: str, params: dict[str, Any], *, client: str | None = None) -> None:
+        """A continuous intent robotd parsed, however it was framed (`apply_intent`), from the
+        client that gave itself the name `client` in its `hello`, or gave none."""
         if method == "robot.head":
-            self.head = [float(params.get(k, 0.0)) for k in HEAD]
+            self._head_to([float(params.get(k, 0.0)) for k in HEAD])
         elif method == "robot.move" and not self.drop_moves:
             self.twist = [float(params.get(k, 0.0)) for k in ("vx", "vy", "vyaw")]
+            self.moved_at, self.source = self.clock(), client
 
     def refusal(self, method: str, params: Any) -> tuple[int, str] | None:
         """The error robotd answers this call with, or None when it would take it.
@@ -424,6 +660,7 @@ class FakeRobotd:
 
     async def _handle(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         self.writers.append(writer)
+        client: str | None = None  # what this connection called itself, which robotd remembers
         while line := await reader.readline():
             await self.link.wait()
             msg = json.loads(line)
@@ -435,7 +672,7 @@ class FakeRobotd:
                     # robotd drops a notification it cannot parse and says nothing back
                     self.rejected.append((method, refused[1]))
                 else:
-                    self._take(method, params)
+                    self._take(method, params, client=client)
                 self._arrived.set()
                 continue
             self.requests.append(msg)
@@ -455,33 +692,41 @@ class FakeRobotd:
                 continue
             result: Any
             if method == "hello":
+                client = params.get("client")
                 result = {"daemon_version": self.daemon_version, "revision": self.revision}
                 if self.api_version is not NO_VERSION:
                     result["api_version"] = self.api_version
             elif method == "robot.health":
                 result = {"healthy": self.healthy, "battery": self.battery}
+                if self.imu is not None:
+                    result["imu"] = dict(self.imu)
                 if not self.healthy:
                     result["reason"] = self.unhealthy_reason
-            elif method in ("robot.stop", "robot.enable"):
+            elif method == "robot.stop":
+                # It zeroes the twist its clients share, whoever sent it, and leaves their name
+                # where it was. One of robotd's own drivers is asked nothing (`_driven`).
+                self.twist, self.moved_at = [0.0, 0.0, 0.0], self.clock()
                 result = {"accepted": True}
-                if method == "robot.stop":
-                    self.twist = [0.0, 0.0, 0.0]  # robotd's stop zeroes the twist it was asked for
-                if method == "robot.enable" and self.recover_on_enable:
+            elif method == "robot.enable":
+                result = {"accepted": True, "reason": "enabled — driving"}
+                if self.recover_on_enable:
                     self.fallen, self.policy = False, "stand"
-                if method == "robot.enable":
-                    self.enabled_at = time.monotonic()
-                    for name, value in self.on_enable.items():
-                        setattr(self, name, value)
+                self.enabled_at = time.monotonic()
+                for name, value in self.on_enable.items():
+                    setattr(self, name, value)
             elif method == "robot.do":
                 ok = self._takes_skill(params.get("skill"))
                 result = {"accepted": ok, "reason": None if ok else "unknown skill"}
+                if ok and self.sits and params.get("skill") == "sit_toggle":
+                    self.policy = "walk" if self.policy == "sit" else "sit"
             elif method == "robot.look":
                 # Turned toward the point, which is the fake's own head and not robotd's IK: a
                 # client never has to know which way a positive head_yaw turns, upstream says.
                 self.looked_at.append(len(self.notifications))
                 x, y = float(params.get("x", 1.0)), float(params.get("y", 0.0))
                 up_by = math.atan2(float(params.get("z", 0.0)), math.hypot(x, y))
-                self.head = [float(params.get("neck_pitch", 0.0)), -up_by, math.atan2(y, x), 0.0]
+                neck = float(params.get("neck_pitch", 0.0))
+                self._head_to([neck, -up_by, math.atan2(y, x), 0.0])
                 result = {"head": dict(zip(HEAD, self.head, strict=True)), "clamped": False}
                 if self.look_head is NO_HEAD:
                     del result["head"]
@@ -503,7 +748,7 @@ class FakeRobotd:
                 # A continuous intent sent with an id, which Roboglot never does. robotd takes it
                 # the same as the notification and answers it, rather than ignoring a call for
                 # its framing (`apply_intent` in robotd/src/main.rs).
-                self._take(method, params)
+                self._take(method, params, client=client)
                 result = {"accepted": True}
             if method in self.unanswered:
                 continue
@@ -546,24 +791,17 @@ class FakeShim(FakeRobotd):
         self.unhealthy_reason = "servo bus timeout"
         self.reports_frames = False
         self.reports_odom = False
-        self.moved_at: float | None = None
-        """When the newest `robot.move` was read, which robotd's deadman ages."""
 
     def driving(self) -> list[float]:
         """The twist the legs are on now: the newest one asked for, until a stop, or until
         robotd's deadman finds it older than `up.DEADMAN_S`, which is what the shim is asked to
         keep (`up.SHIM_DEADMAN`)."""
-        if self.moved_at is None or time.monotonic() - self.moved_at > up.DEADMAN_S:
+        if self.moved_at is None or self.clock() - self.moved_at > up.DEADMAN_S:
             return [0.0, 0.0, 0.0]
         return list(self.twist)
 
     def _applied(self, twist: list[float]) -> list[float]:
         return self.driving()
-
-    def _take(self, method: str, params: dict[str, Any]) -> None:
-        super()._take(method, params)
-        if method == "robot.move" and not self.drop_moves:
-            self.moved_at = time.monotonic()
 
     def _takes_skill(self, skill: Any) -> bool:
         """Whether `robot.do` accepts this skill: only one the shim listed."""
@@ -590,6 +828,49 @@ MEMBERS = (
     Member(FakeShim, HUEBOT, HuebotAdapter),
 )
 """The bodies the family's transport drives, each with the fake that answers for it."""
+
+THEIR_TWIST = [0.1, 0.0, 0.2]
+"""Where one of the robot's own drivers walks it (`driven_by`)."""
+THEIR_HEAD = [0.0, 0.2, 0.3, 0.0]
+"""And where it turns its head."""
+AUTOD_TICK_S = 0.02
+"""How often the robot's own brain writes the two (autod/src/main.rs:61 at the pin)."""
+
+
+@contextlib.asynccontextmanager
+async def serving(fake: FakeRobotd) -> AsyncIterator[FakeRobotd]:
+    """`fake`, started, for as long as the block lasts."""
+    await fake.start()
+    try:
+        yield fake
+    finally:
+        await fake.stop()
+
+
+@contextlib.asynccontextmanager
+async def driven_by(fake: FakeRobotd, driver: str) -> AsyncIterator[None]:
+    """One of the robot's own drivers walking it for as long as the block lasts, named by the key
+    its frames say so under. Laser tracking and soccer ask robotd's loop on every tick. Its own
+    brain is a client, and writes the twist and the head on every tick of its own."""
+    brain: asyncio.Task[None] | None = None
+
+    async def autod() -> None:
+        while True:
+            fake.autod(list(THEIR_TWIST), list(THEIR_HEAD))
+            await asyncio.sleep(AUTOD_TICK_S)
+
+    if driver == "autonomous":
+        fake.autonomous, brain = True, asyncio.create_task(autod())
+    else:
+        setattr(fake, driver, Chase(head=list(THEIR_HEAD), twist=list(THEIR_TWIST)))
+    try:
+        yield
+    finally:
+        fake.autonomous, fake.laser, fake.soccer = False, None, None
+        if brain is not None:
+            brain.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await brain
 
 
 @contextlib.contextmanager

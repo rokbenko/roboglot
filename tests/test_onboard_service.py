@@ -683,11 +683,18 @@ def test_the_line_speaks_only_of_the_stops_sent_since_the_services_stop_the_last
         "the stop it was sent went out but is not known to have reached the body: the bridge "
         "did not confirm it"
     )
+    # one the robot took, and goes on driving itself past, is not the body stopped either
+    heard(stop(True, stop_driven_on=True, reason="the duck follows a dot"))
+    assert not heard.landed
+    assert service._stop_said(agent) == (
+        "the stop it was sent went out, and the robot may still be driving itself: the duck "
+        "follows a dot"
+    )
     heard(stop(True))
     assert service._stop_said(agent) == "the body took the stop it was sent"
     heard(stop(False, reason="link down"))  # the last one wins
     assert service._stop_said(agent) == "the stop it was sent did not land: link down"
-    assert written == ["intent"] * 4, "every row still goes to the record"
+    assert written == ["intent"] * 5, "every row still goes to the record"
 
     def full(event: Any) -> None:
         raise OSError(28, "No space left on device")

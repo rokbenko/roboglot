@@ -82,11 +82,18 @@ TABLE: dict[str, dict[str, tuple[int | None, str]]] = {
         "watch": (None, "motion"),
     },
     "microduck": {
+        # the core's movers as well, each the core's class: the family runs them itself, for what
+        # one of the robot's own drivers leaves them (`roboglot_microduck.drivers`)
+        "approach_and": (None, "motion"),
         "gaze": (5, "motion"),
+        "go_to": (None, "motion"),
+        "go_to_place": (None, "motion"),
         "grab": (1, "motion"),
         "kick": (2, "motion"),
+        "move": (None, "motion"),
         "quack": (1, "motion"),
         "say": (None, "motion"),
+        "search_scan": (None, "motion"),
         "sit": (1, "motion"),
         "stand": (1, "motion"),
         "stand_up": (1, "motion"),
@@ -127,9 +134,15 @@ TABLE: dict[str, dict[str, tuple[int | None, str]]] = {
         "stand": (1, "confirm"),
     },
     "huebot": {
+        # the core's movers with them, as the Microduck's are
+        "approach_and": (None, "motion"),
+        "go_to": (None, "motion"),
+        "go_to_place": (None, "motion"),
         "kick": (2, "motion"),
+        "move": (None, "motion"),
         "quack": (1, "motion"),
         "say": (None, "motion"),
+        "search_scan": (None, "motion"),
         "sit": (1, "motion"),
         "stand": (1, "motion"),
         "stand_up": (1, "motion"),
