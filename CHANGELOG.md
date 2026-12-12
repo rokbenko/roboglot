@@ -672,9 +672,23 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   moved from the kick's result, which only a simulator filled in, and on a Microduck or a Huebot,
   whose kick says nothing of the ball, it declared success on any kick the robot took. It judges
   by the camera now, the frame after the kick against the one the kick was chosen on: a ball 0.3 m
-  or more from where it was is a quack and a success, a nearer one is another approach and kick,
-  and a ball the camera did not place both before and after ends the run as a failure that says
+  or more from where it was is a quack and a success, and a nearer one is another approach and
+  kick. A ball gone from the frame after the kick may have gone far, so the robot looks around
+  for it once, and where the look finds it, the turn the look took is taken off its bearing, or,
+  on a robot that reports no heading, only how much nearer or further it is counts. A ball still
+  not found after that look, or one the camera cannot range, ends the run as a failure that says
   it cannot tell.
+- **The scripted pilot's square starts with a side, not nearly two.** Every run asks for the
+  verdict on the task first, and `--llm fake` asked the square walker for its first move on that
+  turn too and sent the verdict in its place. The walker read on the next turn that the robot,
+  which had not moved, did a seventh of what it was told, and drove its real first leg 0.87 m in
+  place of 0.5 m, so `run --goal "walk in a square" --robot rosbridge:mock` closed 0.33 m from
+  where it started. The rule is not asked on the verdict's turn now, so its first leg is one
+  side. A leg that came out a rounding error short of its side also took one more shortest move,
+  a fifth of a side, while the reason said every leg was one side, and a circle as short of a
+  whole turn turned about twenty degrees more. A leg or a circle nearer its end than half of that
+  shortest move ends there now, so the same square walks four legs of 0.50 m and closes 0.00 m
+  from where it started.
 - **An abort or a verb's own timeout ends the verb at once, even when its cancel is lost.** The
   executor cancelled a running verb once and then waited for it with no end. On Python 3.11 a
   cancel that lands as `asyncio.wait_for` returns is lost, and several transports wait for every
