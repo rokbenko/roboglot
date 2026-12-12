@@ -66,8 +66,8 @@ words `make()` refuses it with, so no `robots.json` holds a robot that cannot ru
 ```text
 $ roboglot robot add cell-2 rosarm:ws --robot-type ur5e --address ws://127.0.0.1:9090
 ✗ error: rosarm:ws on a ur5e is described and not driven: bound code needs a named owner and a date
-for its first hardware run (docs/adr/0076), and nobody has named either for this arm; rosarm:mock
-rehearses it (docs/adapters/rosarm/README.md#status)
+         for its first hardware run (docs/adr/0076), and nobody has named either for this arm;
+         rosarm:mock rehearses it (docs/adapters/rosarm/README.md#status)
 ```
 
 ## Backends

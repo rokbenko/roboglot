@@ -124,15 +124,16 @@ opens a connection, so nothing was sent anywhere:
 ```
 $ roboglot run hello-world --llm openai:gpt-5 --robot microduck:mock
 ✗ error: openai: unknown LLM 'gpt-5' from --llm. Valid ids: gpt-6.1-sol (default), gpt-6.1-terra,
-gpt-6-astra, gpt-6-luna, gpt-6-sol, gpt-5.6-sol, gpt-5.6-terra, gpt-5.6-luna, gpt-5.5, gpt-5.4,
-gpt-5.4-mini, gpt-5.2, gpt-5.5-pro, gpt-5.4-pro, gpt-5.2-pro, chat-latest. See `roboglot list-models
---llm openai`.
+         gpt-6-astra, gpt-6-luna, gpt-6-sol, gpt-5.6-sol, gpt-5.6-terra, gpt-5.6-luna, gpt-5.5,
+         gpt-5.4, gpt-5.4-mini, gpt-5.2, gpt-5.5-pro, gpt-5.4-pro, gpt-5.2-pro, chat-latest. See
+         `roboglot list-models --llm openai`.
 
 $ roboglot run hello-world --llm openai:grok-4.6 --robot microduck:mock
 ✗ error: openai: unknown LLM 'grok-4.6' from --llm ('grok-4.6' is a grok LLM: --llm grok:grok-4.6).
-Valid ids: gpt-6.1-sol (default), gpt-6.1-terra, gpt-6-astra, gpt-6-luna, gpt-6-sol, gpt-5.6-sol,
-gpt-5.6-terra, gpt-5.6-luna, gpt-5.5, gpt-5.4, gpt-5.4-mini, gpt-5.2, gpt-5.5-pro, gpt-5.4-pro,
-gpt-5.2-pro, chat-latest. See `roboglot list-models --llm openai`.
+         Valid ids: gpt-6.1-sol (default), gpt-6.1-terra, gpt-6-astra, gpt-6-luna, gpt-6-sol,
+         gpt-5.6-sol, gpt-5.6-terra, gpt-5.6-luna, gpt-5.5, gpt-5.4, gpt-5.4-mini, gpt-5.2,
+         gpt-5.5-pro, gpt-5.4-pro, gpt-5.2-pro, chat-latest. See `roboglot list-models --llm
+         openai`.
 ```
 
 * **An id that belongs to somebody else** is named as such rather than just refused, which is
@@ -149,10 +150,10 @@ it is refused on its spelling, offline and before a key is read:
 ```
 $ roboglot run hello-world --llm openrouter:~anthropic/claude-opus-latest --robot microduck:mock
 ✗ error: openrouter: '~anthropic/claude-opus-latest' from --llm is refused: a `~` alias always
-resolves to the newest LLM of its family, so the LLM that answers could change under a run that
-names it. Roboglot lists openai/gpt-6-sol, openai/gpt-6-luna, anthropic/claude-sonnet-5.5,
-anthropic/claude-opus-5.5, anthropic/claude-fable-5.2, google/gemini-4-hydrogen, x-ai/grok-4.7. See
-`roboglot list-models --llm openrouter`.
+         resolves to the newest LLM of its family, so the LLM that answers could change under a run
+         that names it. Roboglot lists openai/gpt-6-sol, openai/gpt-6-luna,
+         anthropic/claude-sonnet-5.5, anthropic/claude-opus-5.5, anthropic/claude-fable-5.2,
+         google/gemini-4-hydrogen, x-ai/grok-4.7. See `roboglot list-models --llm openrouter`.
 ```
 
 An id that passes, and that Roboglot does not carry, is then looked up in OpenRouter's public
@@ -302,7 +303,8 @@ script, is refused before anything connects and before any directory exists:
 
 ```
 $ roboglot run find-and-kick --run-name "!!!"
-✗ error: --run-name '!!!' has no ASCII letters or digits in it, so there is nothing to name the directory after
+✗ error: --run-name '!!!' has no ASCII letters or digits in it, so there is nothing to name the
+         directory after
 ```
 
 **The label is looked up** ahead of both the timestamp prefix and the loose substring. So a
