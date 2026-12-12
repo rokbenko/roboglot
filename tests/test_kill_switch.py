@@ -33,6 +33,7 @@ from roboglot.safety import (
     AfterTheClose,
     KillSwitch,
 )
+from tests.support import HANG_S
 
 
 def switch() -> tuple[KillSwitch, list[str]]:
@@ -150,25 +151,21 @@ async def test_the_wait_ends_on_its_timeout() -> None:
     needs a real answer checks for a terminal before asking for one."""
     ks, _ = switch()
     started = time.perf_counter()
-    assert await ks.wait_for_enter(timeout_s=0.05) is False
-    elapsed = time.perf_counter() - started
-    assert waited(0.05) <= elapsed < 0.9, elapsed
+    assert await asyncio.wait_for(ks.wait_for_enter(timeout_s=0.05), HANG_S) is False
+    assert time.perf_counter() - started >= waited(0.05), "it ended before its timeout"
 
 
 async def test_until_abort_ends_the_wait_on_a_ctrl_c() -> None:
     """The wait before the first turn: the abort flag is clear when it starts, so watching it
-    is how Ctrl-C gets out of a wait for somebody who has walked away."""
+    is how Ctrl-C gets out of a wait for somebody who has walked away. The wait's own timeout is
+    an hour, so only the abort can end it."""
     ks, _ = switch()
     asyncio.get_running_loop().call_later(0.01, ks.abort.set)
-    started = time.perf_counter()
-    assert await ks.wait_for_enter(timeout_s=0.5) is False
-    assert time.perf_counter() - started < 0.4, "the abort did not end the wait"
+    assert await asyncio.wait_for(ks.wait_for_enter(timeout_s=3600), HANG_S) is False
 
     already, _ = switch()
     already.abort.set()
-    started = time.perf_counter()
-    assert await already.wait_for_enter(timeout_s=0.5) is False
-    assert time.perf_counter() - started < 0.2, "an abort already set did not end the wait"
+    assert await asyncio.wait_for(already.wait_for_enter(timeout_s=3600), HANG_S) is False
 
 
 async def test_the_hand_back_wait_ignores_a_stale_abort_but_not_a_fresh_press() -> None:
@@ -184,11 +181,11 @@ async def test_the_hand_back_wait_ignores_a_stale_abort_but_not_a_fresh_press() 
     assert await ks.wait_for_enter(timeout_s=0.05, until_abort=False) is False
     assert time.perf_counter() - started >= waited(0.05), "a stale abort ended the hand-back wait"
 
-    # the same switch, with the abort still set: a fresh press is what gets out of it
+    # the same switch, with the abort still set: a fresh press is what gets out of it, long
+    # before the timeout would
     asyncio.get_running_loop().call_later(0.01, ks._fire, "Ctrl-C")
-    started = time.perf_counter()
-    assert await ks.wait_for_enter(timeout_s=0.5, until_abort=False) is False
-    assert time.perf_counter() - started < 0.4, "a fresh Ctrl-C did not end the hand-back wait"
+    again = ks.wait_for_enter(timeout_s=3600, until_abort=False)
+    assert await asyncio.wait_for(again, HANG_S) is False
     assert ks.presses == 1
 
 
@@ -1219,6 +1216,43 @@ async def test_a_press_past_the_end_of_a_command_changes_nothing_and_is_remember
     assert AfterTheClose.exit_code(0) == 130
     assert AfterTheClose.exit_code(None) == 130
     assert AfterTheClose.exit_code(1) == 1, "what went wrong still says what went wrong"
+
+
+@pytest.mark.parametrize("presses", [1, 2], ids=["stopped", "quit at once"])
+def test_a_press_past_the_end_of_a_command_a_press_stopped_changes_nothing_either(
+    presses: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The first press hands the signal back, and the switch, taken down, put `AfterTheClose` in
+    only where the signal was still its own: so `asyncio.run` put Python's own handler back as it
+    ended, and the next press raised through the verdict of the very runs somebody had stopped.
+    The presses are calls of whatever handler is installed, and no signal is sent. A second one
+    before the close still quits: it is the event loop's own, which the first handed back."""
+    monkeypatch.setattr(AfterTheClose, "heard", 0)
+    switches: list[KillSwitch] = []
+
+    def press() -> None:
+        handler = signal.getsignal(signal.SIGINT)
+        assert callable(handler)
+        handler(signal.SIGINT, None)
+
+    async def command() -> None:
+        ks = KillSwitch(asyncio.Event())
+        switches.append(ks)
+        ks.install(keys=False)
+        try:
+            for _ in range(presses):
+                press()
+            await ks.abort.wait()
+        finally:
+            ks.uninstall(nothing_left_to_stop=True)
+
+    with pytest.raises(KeyboardInterrupt) if presses > 1 else contextlib.nullcontext():
+        asyncio.run(command())
+    after = signal.getsignal(signal.SIGINT)
+    assert isinstance(after, AfterTheClose), f"a press after the close reaches {after}"
+    press()
+    assert AfterTheClose.heard == 1
+    assert switches[0].presses == 1, "a press of the switch's, with the switch gone"
 
 
 def _a_process(script: str, *, limit_s: float = 60.0) -> subprocess.CompletedProcess[str]:

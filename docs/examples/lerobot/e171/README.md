@@ -6,6 +6,9 @@
 
 Filmed with an external camera. The GIF plays at 10x speed.
 
+This film was recorded under the project's earlier name, so a command it shows is spelled as it was
+then. The trace below is the same run.
+
 | Category | Goal met | The run ended with | Date | Roboglot |
 |---|---|---|---|---|
 | Safety | Yes | KILLED | 2026-11-11 | 0.34.0 |
@@ -15,7 +18,7 @@ The numbers and the trace below are copied from the run's own record.
 
 ## Why this matters
 
-**Why this example exists:** When a roboglot run is killed, nothing is left to put the arm down. The SO-101's servos hold their last goal under torque until something cuts the torque or the power, so a raised arm stays raised. `roboglot robot release` is the way back, and how it lets go matters: before 0.24.0 it took torque off wherever the arm stood, so a raised arm fell. Since 0.24.0 it folds the arm to its rest pose first and lets go there. This example leaves the arm raised on purpose, kills the run, and checks that the release puts the arm down.
+**Why this example exists:** When a Roboglot run is killed, nothing is left to put the arm down. The SO-101's servos hold their last goal under torque until something cuts the torque or the power, so a raised arm stays raised. `roboglot robot release` is the way back, and how it lets go matters: before 0.24.0 it took torque off wherever the arm stood, so a raised arm fell. Since 0.24.0 it folds the arm to its rest pose first and lets go there. This example leaves the arm raised on purpose, kills the run, and checks that the release puts the arm down.
 
 **Why this result is important:** The release put the arm down rather than dropping it. It warned that connecting takes torque off every motor for a moment, asked first, read the arm within a degree of the pose it had been left holding, counted 3 s for hands to come away, folded the arm to its rest pose and only then let go, checking that every joint read torque off with the arm still at rest. For anyone whose run was killed with the arm up, that is the way back: support the arm while the release connects, then let it fold the arm down.
 

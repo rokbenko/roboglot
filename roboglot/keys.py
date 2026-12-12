@@ -61,6 +61,11 @@ may have started to be under way, and what it does the rest of the time is sleep
 GUARD_TICK_S = 0.002
 """How often it looks while it looks closely. The mode it is after lasts as long as the command that
 runs in it, which can be a couple of milliseconds, and it gets another go at the next one."""
+GUARD_HUNG_UP_LOOKS = 5
+"""How many looks in a row, a tick apart, have to find the terminal readable with nothing to read
+before it is taken for one whose window has closed. A key somebody else has just read looks the same
+on macOS for a moment, and two such moments in a row have been seen, so it takes more than two; a
+window that has closed looks so for good, and is still noticed within a few ticks."""
 ENTER = ("\r", "\n")
 BACKSPACE = ("\b", "\x7f")
 CTRL_C = "\x03"
@@ -355,14 +360,14 @@ class _Guard:
     `GUARD_WATCHES_S`, or as soon as the terminal is as this process found it, or gone. Linux says
     so by refusing to read the mode. macOS goes on answering for a terminal whose window has
     closed, which stays readable with nothing to read, where a key somebody else has read is off
-    the terminal in a moment (`gone` in the script).
+    the terminal in a moment (`gone` in the script, and `GUARD_HUNG_UP_LOOKS`).
 
     Interpreter flags that skip the site packages and the environment, since it has to be up in
     milliseconds and nothing it needs is outside the standard library."""
 
     _SCRIPT = (
         "import fcntl, marshal, os, select, struct, sys, termios, time\n"
-        "as_found, left, ignored, watch_s, look_s, tick_s, idle_s = "
+        "as_found, left, ignored, watch_s, look_s, tick_s, idle_s, looks = "
         "marshal.loads(bytes.fromhex(sys.argv[2]))\n"
         "try:\n"
         "    os.write(1, b'.')\n"
@@ -370,7 +375,7 @@ class _Guard:
         "except OSError:\n"  # nobody is left to hear it, which the read below says as well
         "    pass\n"
         "def gone():\n"
-        "    for _ in range(2):\n"
+        "    for _ in range(looks):\n"
         "        if not select.select([0], [], [], 0)[0]:\n"
         "            return False\n"
         "        if struct.unpack('i', fcntl.ioctl(0, termios.FIONREAD, b'0000'))[0]:\n"
@@ -412,9 +417,8 @@ class _Guard:
         mode it is to look for, which is the one the caller is about to set."""
         ignored = getattr(importlib.import_module("termios"), "PENDIN", 0)
         left = [*left[:3], left[3] & ~ignored, *left[4:]]
-        said = marshal.dumps(
-            (as_found, left, ignored, GUARD_WATCHES_S, GUARD_LOOKS_S, GUARD_TICK_S, GUARD_IDLE_S)
-        ).hex()
+        waits = (GUARD_WATCHES_S, GUARD_LOOKS_S, GUARD_TICK_S, GUARD_IDLE_S)
+        said = marshal.dumps((as_found, left, ignored, *waits, GUARD_HUNG_UP_LOOKS)).hex()
         try:
             ears, word = os.pipe()  # no descriptors left is a process that can go on without one
         except OSError:

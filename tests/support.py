@@ -18,23 +18,41 @@ from __future__ import annotations
 import asyncio
 import importlib.util
 import io
+import os
 import socket
+import subprocess
 import sys
 import threading
 import time
 from collections.abc import Callable
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
-    from pathlib import Path
     from types import ModuleType
 
     from roboglot.safety import Executor
+
+REAL_HOME = Path.home()
+"""The home of whoever runs the suite, read when the conftest imports this and before its
+`_home_in_tmp` moves every test's."""
+
+XDG_FOLDERS = ("XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME")
+"""The variables that name one folder of a home outright, wherever the home is."""
+
+_REAL_HOME_VARIABLES = {
+    name: os.environ[name] for name in ("HOME", "USERPROFILE", *XDG_FOLDERS) if name in os.environ
+}
 
 UNTIL_WITHIN_S = 10.0
 """How long `until` waits by default: a bound that ends a test whose condition never comes, not
 a figure any test checks. A loaded machine that is slow to get there is slow here too, never
 wrong, which a fixed sleep cannot say."""
+
+HANG_S = 60.0
+"""How long a test waits for something that has to come and that the machine alone can hold up: a
+thread's start, a reply over loopback, a task's end. It ends a test that hangs, far past what the
+busiest machine took, and no test checks it."""
 
 UNTIL_EVERY_S = 0.01
 """How often `until` looks by default: the interval most of the copies it replaced used."""
@@ -240,6 +258,24 @@ def unused_port() -> int:
         return int(probe.getsockname()[1])
 
 
+def git_ls_files(root: Path, *args: str) -> list[str]:
+    """The paths `git ls-files` names in `root`, in order, each once.
+
+    Git runs with the real home, which it only reads. Its settings are there: the checkouts its
+    owner calls safe, without which one owned by another user is refused, and the files they have
+    it ignore everywhere, without which an editor's leavings would read as the project's. What
+    git refuses raises `CalledProcessError`.
+    """
+    listed = subprocess.run(
+        ["git", "ls-files", "-z", *args],
+        cwd=root,
+        capture_output=True,
+        check=True,
+        env={**os.environ, **_REAL_HOME_VARIABLES},
+    )
+    return sorted({path for path in listed.stdout.decode("utf-8").split("\0") if path})
+
+
 def one_line(text: str) -> str:
     """`text` with every run of whitespace, line breaks included, as one space, and none at the
     ends: what a terminal's wrapping does to a sentence, undone, so a plain `in` finds it.
@@ -304,6 +340,17 @@ def load_script(path: Path, name: str) -> ModuleType:
     sys.modules[name] = module
     spec.loader.exec_module(module)
     return module
+
+
+def docs_script(name: str) -> ModuleType:
+    """`scripts/<name>.py`, one of the scripts that write blocks into pages, imported as it is when
+    it is run: with `scripts/` on the path, where the module they share is."""
+    scripts = str(Path(__file__).resolve().parents[1] / "scripts")
+    sys.path.insert(0, scripts)
+    try:
+        return importlib.import_module(name)
+    finally:
+        sys.path.remove(scripts)
 
 
 def executor_for(

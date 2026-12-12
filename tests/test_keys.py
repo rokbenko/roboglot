@@ -15,6 +15,7 @@ import math
 import os
 import select
 import signal
+import struct
 import subprocess
 import sys
 import textwrap
@@ -23,6 +24,7 @@ import time
 from collections import deque
 from collections.abc import Callable
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -1485,6 +1487,44 @@ def test_a_key_somebody_else_has_read_is_no_terminal_gone(
         assert guard._process.wait(10) == 0
     finally:
         guard._process.kill()
+
+
+@pytest.mark.parametrize("moments", [2, None], ids=["a key just read, twice", "for good"])
+def test_a_terminal_is_gone_only_when_it_goes_on_looking_so(moments: int | None) -> None:
+    """Two looks in a row that found the terminal readable with nothing to read were a closed
+    window, and on macOS a key somebody else has just read can look so twice in a row: the guard
+    ended, with the terminal still there and not put back. The script's own `gone`, with stand-ins
+    for what it asks the terminal and for its sleep, so it runs the same on every system."""
+    script = keys_module._Guard._SCRIPT
+    own = script[script.index("def gone():") : script.index("if not os.read(")]
+    looks = 0
+    slept: list[float] = []
+
+    def readable(_read: list[int], _write: list[int], _odd: list[int], _wait: float) -> Any:
+        nonlocal looks
+        looks += 1
+        return ([0] if moments is None or looks <= moments else [], [], [])
+
+    def nothing_to_read(_fd: int, _asked: int, _room: bytes) -> bytes:
+        return struct.pack("i", 0)
+
+    script_s: dict[str, Any] = {
+        "select": SimpleNamespace(select=readable),
+        "fcntl": SimpleNamespace(ioctl=nothing_to_read),
+        "termios": SimpleNamespace(FIONREAD=0),
+        "time": SimpleNamespace(sleep=slept.append),
+        "struct": struct,
+        "tick_s": keys_module.GUARD_TICK_S,
+        "looks": keys_module.GUARD_HUNG_UP_LOOKS,
+    }
+    exec(own, script_s)
+    if moments is None:
+        assert script_s["gone"]() is True, "a window that has closed was never noticed"
+        assert looks == keys_module.GUARD_HUNG_UP_LOOKS
+    else:
+        assert script_s["gone"]() is False, "it took a key that was read for a window that closed"
+        assert looks == moments + 1
+    assert slept == [keys_module.GUARD_TICK_S] * (moments or looks), "a tick between two looks"
 
 
 @posix_only

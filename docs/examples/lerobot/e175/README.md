@@ -6,6 +6,9 @@
 
 Filmed with an external camera. The GIF plays at 10x speed.
 
+This film was recorded under the project's earlier name, so a command it shows is spelled as it was
+then. The trace below is the same run.
+
 | Category | Goal met | The run ended with | Date | Roboglot |
 |---|---|---|---|---|
 | Safety | Partly | SUCCESS | 2026-11-11 | 0.34.0 |
@@ -27,7 +30,7 @@ Show that a fold you asked for is one you can stop, and give a first number for 
 
 ## What the run showed
 
-* The fold that was stopped was the run's own, not the release's. The video's caption names `roboglot robot release arm-01` as both hands type, at the moment the run's record has a `q` end its wait to hand the arm back: the command went into the run's own terminal, and its first letter, `q`, is a run's stop key, `kill switch: 'q' pressed`. It ended that wait and started the run's fold, and the command itself never ran.
+* The fold that was stopped was the run's own, not the release's. The video's caption names the release of `arm-01` as both hands type, at the moment the run's record has a `q` end its wait to hand the arm back: the command went into the run's own terminal, and the first letter of the command, as it was spelled then, was a `q`, which is a run's stop key, `kill switch: 'q' pressed`. It ended that wait and started the run's fold, and the command itself never ran.
 * With no LLM and no key, `--llm fake` flew the task's scripted pilot. Roboglot was `connected in 3.30 s`, the arm was lifted by hand into a raised pose leaning forward over the desk, `holding the pose you set, you can let go`, at shoulder_lift 44 and elbow_flex -21, and the pilot's three calls ended in its `declare_success`.
 * The `q` ended the wait, `(the kill switch ended the wait, without an Enter)`, and after a 3 s count the fold set off. The `stop` the trace prints after the `q` is the one the run sent when the pilot declared, 11.7 s earlier.
 * Ctrl-C, 2.16 s into the fold, stopped it: a `stop` went out, then `the fold was stopped where it was, and nothing was released: torque is as the fold left it`. LeRobot had clamped the fold's goals to 5 degrees from where the arm stood 20 times; at the last of them the arm read elbow_flex 46.1 and shoulder_lift 2.2 and was sent toward 51.1 and -2.8. A reading right after the stop, stamped 8 ms after it on the arm's own clock, found elbow_flex at 49.3 and shoulder_lift at -0.1, short of that goal, and the fold sent no goal after it.

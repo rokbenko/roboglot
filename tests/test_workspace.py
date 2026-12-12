@@ -19,11 +19,14 @@ from pathlib import Path
 
 import pytest
 import yaml
+from packaging.requirements import Requirement
 
 import roboglot
+from roboglot.adapters.base import LEROBOT_PYTHONS, no_lerobot_here
 from roboglot.adapters.catalogue import ADAPTERS, BY_NAME, ENTRY_POINT_GROUP
 from roboglot.adapters.factory import adapter_names, info, is_installed
 from roboglot_lerobot import upstream_api
+from tests.support import load_script
 
 REPO = Path(__file__).resolve().parents[1]
 MEMBERS = sorted(p for p in (REPO / "adapters").glob("*/pyproject.toml"))
@@ -90,6 +93,63 @@ def test_an_adapter_carries_the_same_version_as_the_core(member: Path) -> None:
     found = re.search(r'^__version__ = "([^"]+)"$', src.read_text(encoding="utf-8"), re.M)
     assert found, f"{src} has no __version__"
     assert found.group(1) == roboglot.__version__
+
+
+@pytest.mark.parametrize("member", MEMBERS, ids=NAMES)
+def test_an_adapter_is_described_on_pypi_the_way_the_core_is(member: Path) -> None:
+    """The ten adapters said only their name, their licence and two addresses, so a search by
+    classifier never found one and its page linked to no issues and no changelog. They say what
+    the core says, and differ in their own documentation page and their keywords, which are words
+    the core uses too. The hatchling they are built with is the core's as well, since an older one
+    writes no licence expression into the metadata at all."""
+    root, data = _toml(REPO / "pyproject.toml"), _toml(member)
+    core, adapter = root["project"], data["project"]
+    for key in ("license", "license-files", "requires-python", "authors", "classifiers"):
+        assert adapter[key] == core[key], key
+    assert data["build-system"] == root["build-system"]
+    page = f"docs/adapters/{member.parent.name}/README.md"
+    assert (REPO / page).is_file()
+    documentation = f"{core['urls']['Repository']}/blob/main/{page}"
+    assert adapter["urls"] == {**core["urls"], "Documentation": documentation}
+    assert adapter["keywords"] and set(adapter["keywords"]) <= set(core["keywords"])
+    heading = (member.parent / "README.md").read_text(encoding="utf-8").splitlines()[0]
+    assert heading == f"# {adapter['name']}", "the heading of its PyPI page is not its name"
+
+
+def test_the_core_s_addresses_are_the_repository_s_and_its_licence_is_an_expression() -> None:
+    """What the test above holds the ten to. PEP 639 retires the `License ::` classifiers beside
+    a licence expression, and an installer reads one or the other, never both."""
+    project = _toml(REPO / "pyproject.toml")["project"]
+    repository = "https://github.com/rokbenko/roboglot"
+    assert project["urls"] == {
+        "Homepage": repository,
+        "Repository": repository,
+        "Issues": f"{repository}/issues",
+        "Documentation": f"{repository}/blob/main/docs/README.md",
+        "Changelog": f"{repository}/blob/main/CHANGELOG.md",
+    }
+    assert (REPO / "docs" / "README.md").is_file() and (REPO / "CHANGELOG.md").is_file()
+    assert project["license"] == "Apache-2.0"
+    assert not [c for c in project["classifiers"] if c.startswith("License ::")]
+    assert "Typing :: Typed" in project["classifiers"]
+
+
+@pytest.mark.parametrize("member", MEMBERS, ids=NAMES)
+def test_an_adapter_ships_the_licence_the_notice_and_its_types(member: Path) -> None:
+    """Apache-2.0 asks whoever hands the code on to hand on the licence and the NOTICE with it,
+    and an adapter's files held neither. A build reads only its own project's folder, so each has
+    a copy, and the copies are the root's byte for byte: change the root's and copy it over.
+    `py.typed` is what makes a type checker read an installed package's annotations."""
+    root = _toml(REPO / "pyproject.toml")["project"]
+    assert root["license-files"] == ["LICENSE", "NOTICE"]
+    taken = _toml(member)["tool"]["hatch"]["build"]["targets"]["sdist"]["include"]
+    for name in root["license-files"]:
+        copy = member.parent / name
+        assert copy.read_bytes() == (REPO / name).read_bytes(), f"{copy} is not the root's"
+        assert name in taken, f"the sdist leaves {name} out"
+    (package,) = (member.parent / "src").glob("roboglot_*")
+    assert (package / "py.typed").is_file()
+    assert (REPO / "roboglot" / "py.typed").is_file()
 
 
 @pytest.mark.parametrize("member", MEMBERS, ids=NAMES)
@@ -216,12 +276,7 @@ def test_set_version_starts_every_window_at_the_release_for_a_patch_and_for_a_mi
     floor to itself, `>=X.Y.Z,<X.Y+1`, and a minor moves the whole window, `>=X.Y.0,<X.Y+1`. It
     has to read the windows written before 0.16.1, from the minor alone, as well as the ones it
     writes, or the release after would leave every window where it was."""
-    spec = importlib.util.spec_from_file_location(
-        "set_version", REPO / "scripts" / "set_version.py"
-    )
-    assert spec and spec.loader
-    script = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(script)
+    script = load_script(REPO / "scripts" / "set_version.py", "set_version")
     kept = [REPO / "pyproject.toml", *MEMBERS, *script.version_files()]
     for path in kept:
         copy = tmp_path / path.relative_to(REPO)
@@ -288,6 +343,34 @@ def test_the_arms_extras_ask_for_the_release_upstream_api_read() -> None:
     assert lerobot["versions"] == [">=0.7.1"], lerobot
     (rustypot,) = [i for i in uv["ignore"] if i["dependency-name"] == "rustypot"]
     assert rustypot["versions"] == [">=1.14"], rustypot
+
+
+def test_the_arms_extras_bring_lerobot_on_the_pythons_roboglot_says_they_do() -> None:
+    """The markers decide where `roboglot[lerobot]` brings LeRobot, and `no_lerobot_here` is what
+    doctor and the arm's refusal say about it, in the core, which cannot read an adapter's
+    pyproject.toml once both are installed. A marker moved without the other would have doctor
+    send a person to a Python that installs nothing, so each is asked of every Python the packages
+    declare."""
+    declared = [
+        tuple(int(n) for n in found.groups())
+        for line in _toml(REPO / "pyproject.toml")["project"]["classifiers"]
+        if (found := re.fullmatch(r"Programming Language :: Python :: (\d+)\.(\d+)", line))
+    ]
+    assert set(LEROBOT_PYTHONS) < set(declared), declared
+    extras = _toml(REPO / "adapters" / "lerobot" / "pyproject.toml")["project"][
+        "optional-dependencies"
+    ]
+    for requirement in [*extras["sdk"], *extras["vla"]]:
+        marker = Requirement(requirement).marker
+        assert marker is not None, f"{requirement} is asked for on every Python"
+        for major, minor in declared:
+            version = f"{major}.{minor}"
+            brings = marker.evaluate({"python_version": version, "python_full_version": version})
+            assert brings is (no_lerobot_here((major, minor)) is None), (requirement, version)
+    assert no_lerobot_here((3, 14)) == (
+        "LeRobot has no build for Python 3.14: the real arm and its learned policies need "
+        "Python 3.12 or 3.13"
+    )
 
 
 def test_ci_serves_the_policies_on_the_lerobot_their_refs_read() -> None:

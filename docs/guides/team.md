@@ -1,38 +1,39 @@
 # Team mode
 
-Several robots cooperating on one task, one LLM pilot per robot. Labelled experimental.
+Several robots work on one task, with one LLM pilot per robot. Team mode is labelled
+experimental, and no team has run on hardware. The demo is a duck and an arm that say hello:
 
 ```bash
 # a duck and an arm say hello
 uvx --from "roboglot[microduck,lerobot]" roboglot run team-hello --llm fake
 ```
 
-Every body is its own package, so the install names each robot the run will open: the demo
-wants the duck and the arm. `roboglot[lerobot]` pulls torch on Python 3.12 because the arm's SDK
-does, and the demo never leaves the two mocks, `microduck:mock` and `lerobot:mock`.
+Every body is its own package, so the install names each robot the run will open.
+`roboglot[lerobot]` pulls torch on Python 3.12 because the arm's SDK does, and the demo never
+leaves the two mocks, `microduck:mock` and `lerobot:mock`.
 
 Which robots are in a team is the task file's to say, or the registry's:
 
-- A `team:` block, which needs `glot: 1` or later, names the members in `team.members`, or counts
-  them, 2 to 8, and that is the one key a team reads: `team.allocation.method` is `pilots`, its
-  default and its only value.
+- **A `team:` block,** which needs `glot: 1` or later, names the members in `team.members`, or
+  counts them, 2 to 8. That is the one key a team reads: `team.allocation.method` is `pilots`,
+  its default and its only value.
 - **`--team NAME`**, a stored team ([guides/registry.md](registry.md)), supplies the members from
   the registry. A task file with no `team:` block, run that way, is a team too.
-- A number after `--team` is refused.
+- **A number** after `--team` is refused.
 
 <br>
 
 # The pilot team
 
-One LLM pilot per robot, all at once, on wall-clock time, on any backend. Nobody referees.
-The members divide the task between them by saying what they are going to do
+The pilots fly all at once, on wall-clock time, on any backend. Nobody referees. The members
+divide the task between them by saying what they are going to do
 ([ADR-0034](../adr/0034-registered-robots-and-pilot-teams.md)).
 
 ```bash
 uvx --from "roboglot[microduck,lerobot]" roboglot run team-hello --llm fake
 ```
 
-That is the bundled demo: a mock duck and a mock arm, no registry, no API key.
+That bundled demo needs no registry and no API key.
 
 ## Its own robots
 
@@ -63,13 +64,28 @@ A task file's own `team.members` plus `robots:` or `--robots` works too, with no
 sight, which is what `team-hello` does. What a stored team adds is the address, token,
 camera and pilot of each body, and a name for the group.
 
+### Refused, or asked about first
+
+**A robot given for a name that is no member** is refused before anything connects, whether it
+was given in the task file's `robots:`, in `--robots` or as a registered robot with `--robot`.
+
+**A `--robot` that names a body and no member** is refused too, alone or beside `--robots`. The
+run used to pass it over for the task's own robots or for the `--robots`. The refusal is `--robot
+lerobot:mock names no member of this team, whose members are duck, arm`, and the line under it
+says how to give it to one, `--robots duck=lerobot:mock`.
+
+**A member whose body only the task file's `robots:` names,** on a backend that is not a mock,
+connects only on your yes. One question is put at the console before any member connects, and it
+lists every such member, `Connect duck (open_duck:bridge at tcp://open-duck.local:9871) and arm
+(toddlerbot:bridge at tcp://toddlerbot.local:9873)?`. A member `--robots` names, a stored team
+and `--yes` are not asked. With stdin a pipe the team is refused before anything connects.
+
 ## What each pilot is
 
-A whole `AgentLoop`, the same one `roboglot run` uses for a single robot: its own provider, its
-own executor and allowlist, its own budgets, its own heartbeat, its own memory, and its own
-feasibility verdict before it moves. Nothing about a member is a special case, which is the
-point: what a pilot team can do is bounded by what one pilot can do, times the number of
-bodies.
+Each member is a whole `AgentLoop`, the same one `roboglot run` uses for a single robot. It has
+its own provider, executor, allowlist, budgets, heartbeat and memory, and its own feasibility
+verdict before it moves. No member is a special case, so what a pilot team can do is bounded by
+what one pilot can do, times the number of bodies.
 
 **Each member is handed the part of the contract its own body can answer for.** The task file
 allows what the team as a whole needs. `team-hello` allows `say`, which only the duck has,
@@ -84,10 +100,12 @@ arm      tools   report_state, observe, stop, move_joints, assess_task, declare_
 What the task *requires* is checked against the union of every body before anything connects,
 so a task nobody in the team can do is refused with nothing written to disk.
 
-**A body that cannot see its own fall is asked about before any body moves.** Where a member's
-part of the task can make it walk and its body cannot see a fall, the Open Duck on its bridge
-among them, the team asks you once about that member, as `roboglot run` asks on a solo run, with
-its name on the warning and in the question:
+### A body that cannot see its own fall
+
+Where a member's part of the task can make it walk and its body cannot see a fall, the Open Duck
+on its bridge among them, the team asks you once about it before any body moves. It is the
+question `roboglot run` asks on a solo run, with the member's name on the warning and in the
+question:
 
 ```
 duck: nothing on this robot detects a fall, and it has no way to get up.
@@ -97,40 +115,30 @@ duck: nothing on this robot detects a fall, and it has no way to get up.
 Are you watching duck right now? [y/N]:
 ```
 
-The questions come one at a time, and no member moves, the ones that can see a fall included,
-until each such member has been answered yes. Every member waits for each member whose part can
-make it walk to connect and read its body first, since only that reading says whether it can see
-a fall. A no, or a question nobody answered, ends the team before any body moved: no other
-question is put, the member asked ends `aborted` with your answer in its transcript, as a solo run
-on its body does, and every other member ends on `stopped by the team: duck ended aborted: nobody
-confirmed they were watching a robot that cannot see a fall`. While a question is up, `q` goes
-into its answer as at any question, and with its Enter it is a no; Ctrl-C ends the team. At a
-console, an answer typed within half a second of a question being put was typed before anybody
-could have read it, the next member's question following one you have just answered among them,
-so it is passed by, once with `that answer came too soon after the question to have been meant
-for it: read the question, then answer it`, and the question is put again. A question the team's
-stop takes back, with stdin a pipe, says
-`duck: that question was taken back: the team stopped before you answered`. `--yes` answers every
-member's question at once, as it answers a solo run's: nobody is asked, and each such member's
-transcript keeps the warning.
-
-A robot given for a name that is no member is refused before anything connects, whether it was
-given in the task file's `robots:`, in `--robots` or as a registered robot with `--robot`. So is
-a `--robot` that names a body and no member, alone or beside `--robots`, which the run used to
-pass over for the task's own robots or for the `--robots`: `--robot lerobot:mock names no member
-of this team, whose members are duck, arm`, and the line under it says how to give it to one,
-`--robots duck=lerobot:mock`.
-
-A member whose body only the task file's `robots:` names, on a backend that is not a mock,
-connects only on your yes, to one question put at the console before any member connects that
-lists every such member, `Connect duck (open_duck:bridge at tcp://open-duck.local:9871) and arm
-(toddlerbot:bridge at tcp://toddlerbot.local:9873)?`. A member `--robots` names, a stored team
-and `--yes` are not asked, and with stdin a pipe the team is refused before anything connects.
+* **When it is asked.** Every member waits for each member whose part can make it walk to connect
+  and read its body first, since only that reading says whether it can see a fall.
+* **Until every answer is yes,** no member moves, the ones that can see a fall included. The
+  questions come one at a time.
+* **A no, or a question nobody answered,** ends the team before any body moved, and no other
+  question is put. The member asked ends `aborted` with your answer in its transcript, as a solo
+  run on its body does. Every other member ends on `stopped by the team: duck ended aborted:
+  nobody confirmed they were watching a robot that cannot see a fall`.
+* **While a question is up,** `q` goes into its answer as at any question, and with its Enter it
+  is a no. Ctrl-C ends the team.
+* **An answer typed too soon is passed by.** At a console, one typed within half a second of a
+  question being put was typed before anybody could have read it. That includes the next member's
+  question, following one you have just answered. The question is put again. The first time it
+  says `that answer came too soon after the question to have been meant for it: read the
+  question, then answer it`.
+* **A question the team's stop takes back,** with stdin a pipe, says `duck: that question was
+  taken back: the team stopped before you answered`.
+* **`--yes` answers every member's question at once,** as it answers a solo run's. Nobody is
+  asked, and each such member's transcript keeps the warning.
 
 ## Talking
 
-`tell` is a tool beside `assess_task`, `declare_success` and `remember`. It moves nothing and
-costs no step, one LLM call, and reaches the addressee in its next observation:
+Pilots talk with `tell`, a tool beside `assess_task`, `declare_success` and `remember`. It moves
+nothing and costs no step, one LLM call, and reaches the addressee in its next observation:
 
 ```
 duck  #  talk    duck -> all: duck here and ready; say hello back
@@ -170,10 +178,10 @@ The others:
 - `arm` (lerobot:mock): lerobot-so101: height 0.53 m (estimate: ...), actuated joints 6 (...), ...
 ```
 
-The same section says that `assess_task` judges **your part** of the task rather than all of
-it, and that a body with no part in it should say so and then declare success once the others
-report done. Without that, the arm in a kicking team would answer `infeasible` and end its
-own run for nothing.
+The same section says that `assess_task` judges **your part** of the task rather than all of it.
+A body with no part in it should say so, and then declare success once the others report done.
+Without that, the arm in a kicking team would answer `infeasible` and end its own run for
+nothing.
 
 ## The outcome
 
@@ -186,28 +194,31 @@ Every pilot declares for itself. The team succeeds only when all of them declare
 +--------------------------------------------------------------------------------------------------+
 ```
 
-That count is from a `--no-memory` run, and it is not the same on every run. The mock arm's calls
-to its follower run on threads of their own, as an arm's do, so how long its connect takes
-varies, and the others' first messages reach its pilot before its first turn on some runs and
-after it on others. One run in eight said `19546+144`. With memory on it climbs by whatever each
-robot has remembered, because every note and every past outcome goes into that pilot's next
-prompt. The cost is the team's, summed over its members, and it reads `$0` rather than
-`unpriced` here because the scripted pilot is priced at nothing rather than left without a rate.
+**When it did not succeed,** the worst outcome wins, in the order `error`, `aborted`,
+`infeasible`, `budget`, `failure`. The reason names every member that did not succeed, worst
+first. `roboglot run` exits 1 when the team did not succeed, and 3 when the outcome was
+`infeasible`.
 
-Otherwise the worst outcome wins, in the order `error`, `aborted`, `infeasible`, `budget`,
-`failure`, and the reason names every member that did not succeed, worst first. `error` beats
-`aborted` because of what that pair usually means together: one member raised and the rest
-were stopped **because it did**, so the error is the cause and the aborts are its consequence.
-Of members that ended alike, the one whose own end stopped the team comes first: after a no to
-the question above every member is `aborted`, and the reason opens on the member you said no
-about, whatever the roster's order.
+* **Why `error` beats `aborted`.** That pair usually means that one member raised and the rest
+  were stopped **because it did**, so the error is the cause and the aborts are its consequence.
+* **Of members that ended alike,** the one whose own end stopped the team comes first. After a no
+  to [the question above](#a-body-that-cannot-see-its-own-fall) every member is `aborted`, and
+  the reason opens on the member you said no about, whatever the roster's order.
 
-Ctrl-C or `q` stops every body through one kill switch fanned out to every executor. A pilot
-mid-verb is cancelled and sent a stop; a pilot waiting on its LLM notices at its next turn,
-exactly as a solo run does. The first exception any member raises stops the others with a
-reason that names it.
+**Stopping it.** Ctrl-C or `q` stops every body through one kill switch fanned out to every
+executor. A pilot mid-verb is cancelled and sent a stop. A pilot waiting on its LLM notices at
+its next turn, exactly as a solo run does. The first exception any member raises stops the others
+with a reason that names it.
 
-`roboglot run` exits 1 when the team did not succeed, and 3 when the outcome was `infeasible`.
+**The token count** in that panel is from a `--no-memory` run, and not the same on every run. The
+mock arm's calls to its follower run on threads of their own, as an arm's do, so how long its
+connect takes varies. The others' first messages then reach its pilot before its first turn on
+some runs and after it on others. One run in eight said `19546+144`.
+
+With memory on it climbs by whatever each robot has remembered, because every note and every past
+outcome goes into that pilot's next prompt. The cost is the team's, summed over its members. It
+reads `$0` rather than `unpriced` here because the scripted pilot is priced at nothing rather
+than left without a rate.
 
 ## Reading a pilot run
 
@@ -223,30 +234,36 @@ runs/<timestamp>-team-hello/
   robots/cart/
 ```
 
-There is no per-robot `summary.json`. The rollup is the team's, and a member's
-directory must not read as a solo run. `terminal.txt` is at the root for the same reason:
-every member narrated to one terminal, so there is one file of what was on it. Times in
-`team.jsonl` are stamped `t`, in wall seconds since the run started.
-
-`--run-name` works here exactly as it does on a solo run: the slug goes in the directory
-name after the task (`runs/20260921-160600-team-hello-demo-2/`) and the text as you typed
-it is kept as `run_name` in the summary. Money rolls up the way usage always has. Each
-member's block in `per_member` carries its own `cost_usd` beside its `usage`, along with the
-`wall_s` and `llm_latency_s` that member spent, and the team's own `cost_usd` is the sum of
-them. That total is `null` the moment one member could not be priced, rather than a figure
-quietly missing a robot: a team bill short one duck is worse than no team bill. The rate is
-each member's own, from the catalogue entry for the LLM that pilot ran. `--price` is
-carried into a team and applies to every member at that one rate, because it is a rate for
-the run rather than one per robot, and `ROBOGLOT_PRICE` does the same thing per shell. Either is
-how you price a team whose LLMs Roboglot has no published rate for.
+* **There is no per-robot `summary.json`.** The rollup is the team's, and a member's directory
+  must not read as a solo run.
+* **`terminal.txt` is at the root** for the same reason: every member narrated to one terminal,
+  so there is one file of what was on it.
+* **Times in `team.jsonl`** are stamped `t`, in wall seconds since the run started.
+* **`--run-name`** works here exactly as it does on a solo run. The slug goes in the directory
+  name after the task (`runs/20260921-160600-team-hello-demo-2/`), and the text as you typed it
+  is kept as `run_name` in the summary.
 
 `roboglot log <run>` replays each member's transcript in turn.
 
+### What a team costs
+
+Money rolls up as usage does. Each member's block in `per_member` carries its own `cost_usd`
+beside its `usage`, along with the `wall_s` and `llm_latency_s` that member spent. The team's own
+`cost_usd` is the sum of them.
+
+That total is `null` the moment one member could not be priced: a team bill short one duck is
+worse than no team bill.
+
+The rate is each member's own, from the catalogue entry for the LLM that pilot ran. `--price` is
+carried into a team and applies to every member at that one rate, because it is a rate for the
+run rather than one per robot. `ROBOGLOT_PRICE` does the same thing per shell. Either is how you
+price a team whose LLMs Roboglot has no published rate for.
+
 ## Watching a pilot run
 
-Each robot gets its own view with its name and colour on every line, and the runner's own
-notices print under `team`. `--no-log` or `ROBOGLOT_LOG=0` removes the views and leaves every
-record intact: the flag says what you watch, and every member writes its own log either way.
+Each robot gets its own view with its name and colour on every line, and the runner's own notices
+print under `team`. `--no-log` or `ROBOGLOT_LOG=0` removes the views, and every member writes its
+own log either way.
 
 ## What this is not
 
@@ -260,10 +277,9 @@ record intact: the flag says what you watch, and every member writes its own log
 
 ## Status and future work
 
-One demo, `team-hello`, on `mock` bodies with the scripted pilot. Mixed adapters work and are
-tested, `tell` has been seen by no real LLM, and nothing has run on hardware.
+There is one demo, `team-hello`, on `mock` bodies with the scripted pilot. Mixed adapters work
+and are tested. [adapters/status.md](../adapters/status.md) has the wider honesty table.
 
 An MQTT bus implementing the same `Bus` protocol exists ([guides/lan.md](lan.md)), library only
-and tested on a fake broker, and carries `TALK`, the one kind of message there is. A pilot team
-needs no clock across machines and has simply never been tried across two. See
-[adapters/status.md](../adapters/status.md) for the wider honesty table.
+and tested on a fake broker. It carries `TALK`, the one kind of message there is. A pilot team
+needs no clock across machines and has never been tried across two.

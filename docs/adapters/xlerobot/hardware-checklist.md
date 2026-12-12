@@ -33,17 +33,19 @@ e-stop, and nothing reports a battery, so no run will ever abort on a flat one. 
    uv run roboglot doctor --robot xlerobot:zmq --address tcp://<host>:5555
    ```
 
-   Read back which verbs exist. `doctor` connects; `list-verbs` does not, so it describes the
-   stock cart, not yours.
+   Read back which verbs exist. `doctor` connects, and `list-verbs` does not, so it describes
+   the stock cart, not yours.
 
 ## Talking to it, still on blocks
 
-There is no command that runs one verb. Either drive the daemon from an MCP client
-(`roboglot serve-mcp --robot xlerobot:zmq --address tcp://<host>:5555`, then `robot_run_verb`, which is
-what these steps assume) or give an LLM a goal narrow enough to reach one verb
-(`roboglot run --goal "..." --robot xlerobot:zmq --address tcp://<host>:5555 --llm anthropic
---max-steps 3`). `--llm fake` will not do: it answers a free-form goal with a fixed
-script that ignores it.
+There is no command that runs one verb. Either:
+
+* **Drive the daemon from an MCP client.** Run
+  `roboglot serve-mcp --robot xlerobot:zmq --address tcp://<host>:5555`, then
+  `robot_run_verb`. These steps assume this.
+* **Give an LLM a goal narrow enough to reach one verb.** Run `roboglot run --goal "..."
+  --robot xlerobot:zmq --address tcp://<host>:5555 --llm anthropic --max-steps 3`.
+  `--llm fake` will not do: it answers a free-form goal with a fixed script that ignores it.
 
 7. **Check the signs before you trust anything.** `move` with `wz` only, on blocks, and watch
    which way the wheels turn. Upstream's wire takes **degrees per second** and Roboglot's `wz`
@@ -68,10 +70,10 @@ script that ignores it.
     `observe`, `go_to`, `search_scan` and `approach_and` are not declared and
     `xlerobot-lookout` refuses before a verb runs. To change that you must edit the config,
     and the shipped one points `right_wrist` and `head` at the same `/dev/video2`.
-12. Enabling a camera makes the whole robot depend on it — see
-    [adapters/xlerobot/README.md](README.md#enabling-a-camera-makes-the-whole-robot-depend-on-it),
-    which is the failure that looks exactly like a dead host. If red and blue come out
-    swapped, add `?swap_colour=0` to the address.
+12. Enabling a camera makes the whole robot depend on it, the failure that looks exactly like
+    a dead host. See
+    [adapters/xlerobot/README.md](README.md#enabling-a-camera-makes-the-whole-robot-depend-on-it).
+    If red and blue come out swapped, add `?swap_colour=0` to the address.
 
 ## What to report
 
@@ -81,13 +83,15 @@ adapter page's "How to help" says where that goes.
 
 Attach `runs/<timestamp>-<name>/terminal.txt` from whichever `roboglot run` you did. It is the
 whole session as plain text, opening with the command that started it and the version that ran
-it, so it is usually the one file that answers what happened. Send `transcript.jsonl` beside it
-when the question is about one record rather than the session. The steps you drove from an MCP
-client have neither, because a session writes nothing run shaped, and there the record is the
-chat itself.
+it, so it is usually the one file that answers what happened.
 
-Read that first line before you paste it. The values of `--api-key` and `--token` are replaced
-there, and so is a password or a credential-named query parameter in `--base-url`, `--address`
-and `--camera-url`. A query parameter named for something else survives, so the
+* **Send `transcript.jsonl` beside it** when the question is about one record rather than the
+  session.
+* **The steps you drove from an MCP client** have neither, because a session writes nothing
+  run shaped, and there the record is the chat itself.
+
+**Read that first line before you paste it.** The values of `--api-key` and `--token` are
+replaced there, and so is a password or a credential-named query parameter in `--base-url`,
+`--address` and `--camera-url`. A query parameter named for something else survives, so the
 `?swap_colour=0` from step 12 comes back as you typed it. Nothing else on the screen is
 ([SECURITY.md](../../../SECURITY.md)).

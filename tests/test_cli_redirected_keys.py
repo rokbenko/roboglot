@@ -221,7 +221,9 @@ def test_custom_headers_with_no_authorization_line_carry_no_key(
     assert said == []
 
 
-@pytest.mark.parametrize("address", ["OPENAI_BASE_URL", "ROBOGLOT_BASE_URL", "ROBOGLOT_HOST"])
+@pytest.mark.parametrize(
+    "address", ["ANTHROPIC_BASE_URL", "OPENAI_BASE_URL", "ROBOGLOT_BASE_URL", "ROBOGLOT_HOST"]
+)
 @pytest.mark.parametrize("typed", [["--api-key", "sk-typed"], ["--api-key=sk-typed"]])
 def test_a_key_typed_as_api_key_going_to_an_address_from_a_file_is_said(
     address: str, typed: list[str], monkeypatch: pytest.MonkeyPatch, said: list[str]
@@ -424,10 +426,11 @@ def test_a_credential_header_by_any_of_its_names_counts_as_the_key(
     ("address", "typed"),
     [
         ("OPENAI_BASE_URL", ["--base-url", "https://mine.example/v1", "--api-key", "sk"]),
+        ("ANTHROPIC_BASE_URL", ["--base-url", "https://mine.example", "--api-key", "sk"]),
         ("ROBOGLOT_BASE_URL", ["--base-url=https://mine.example/v1", "--api-key=sk"]),
         ("ROBOGLOT_HOST", ["--host", "mine.example", "--host-token", "tok"]),
     ],
-    ids=["--base-url", "--base-url=", "--host"],
+    ids=["--base-url", "claude's --base-url", "--base-url=", "--host"],
 )
 def test_a_typed_key_beside_a_typed_address_is_not_said_to_go_to_the_dotenvs(
     address: str, typed: list[str], monkeypatch: pytest.MonkeyPatch, said: list[str]

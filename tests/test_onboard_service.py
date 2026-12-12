@@ -1393,6 +1393,44 @@ def test_a_call_on_a_thread_pool_nobody_counts_is_named_and_ends_the_process(
         pool.shutdown(wait=True)
 
 
+def test_a_worker_with_the_id_of_one_that_ended_is_still_looked_at(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The workers there were before the service started were remembered by their thread ids, and
+    the system gives an ended thread's id to a new one, Windows soon after: a call still running on
+    a worker with such an id was taken for one from before, so the close named nothing and the
+    interpreter's exit waited on it. The threads themselves are remembered now. The table read at
+    the start here holds one worker, ended, whose id the pool's worker has."""
+    import concurrent.futures
+
+    from roboglot.onboard import service as onboard_service
+    from tests.test_onboard_brain import Run
+
+    now, lines, ended = [0.0], [], []
+    never, going = threading.Event(), threading.Event()
+    pool = concurrent.futures.ThreadPoolExecutor(thread_name_prefix="an-sdk")
+    try:
+        pool.submit(lambda: (going.set(), never.wait(DEADLINE_S)))
+        assert going.wait(DEADLINE_S)
+        (worker,) = pool._threads
+        gone = threading.Thread(target=lambda: None)
+        gone.start()
+        gone.join()
+        gone._ident = worker.ident  # type: ignore[attr-defined]
+        assert gone.ident == worker.ident and not gone.is_alive()
+        with monkeypatch.context() as patched:
+            patched.setattr(onboard_service, "_pool_workers", lambda: [gone])
+            service = closing_service(tmp_path, now, lines, ended, lambda g, k, f: Run(g, k))
+        service.stop()
+        now[0] = onboard_service.CLOSE_S
+        service.close()
+        assert ended == [onboard_service.LEFT_EXIT], lines
+        assert "a thread pool the service does not count (an-sdk_0)" in lines[-1], lines
+    finally:
+        never.set()
+        pool.shutdown(wait=True)
+
+
 def test_a_look_at_the_pools_nobody_counts_never_raises_and_judges_for_safety(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

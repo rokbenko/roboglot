@@ -63,13 +63,15 @@ the robot's DNS-SD record names, and reads the reply in the response:
 
 Roboglot's inbox counts, against the address it came from, every post it does not take into a
 session or as a first hello it answers, whatever it answers it: a refusal, a type it ignores, an
-answer to nothing it asked, a copy. It marks a message as seen when it arrives, by the text its
-signature covers; a copy that comes while the first is being handled is answered `503`, and one
-that comes after, within 10 seconds, is known before any key in it is checked. An address with 20
-counted posts in 10 seconds, the figures of a Bluetooth link's budget, is answered `429`, and
-nothing more it sends is read until the window moves on. A post the robot takes counts nothing. An
-address a session is talked from has a budget of its own; addresses with none have one each up to
-128 of them, and share one past that.
+answer to nothing it asked, a copy. A post the robot takes counts nothing.
+
+- **An address with 20 counted posts in 10 seconds,** the figures of a Bluetooth link's budget, is
+  answered `429`, and nothing more it sends is read until the window moves on.
+- **An address a session is talked from** has a budget of its own. Addresses with none have one each
+  up to 128 of them, and share one past that.
+- **A message is marked as seen when it arrives,** by the text its signature covers. A copy that
+  comes while the first is being handled is answered `503`, and one that comes after, within 10
+  seconds, is known before any key in it is checked.
 
 **A Bluetooth link.** The same message goes as one request over the link, in frames, and the reply
 comes back over the link with the same status. Either robot can send, whichever dialled.
@@ -122,10 +124,12 @@ therefore never signs. The robot key signs them, with the rest of the message:
 
 A first `hello` that arrives over the LAN is answered only when its `beacon` was heard on the radio
 in the last 8 seconds and, when the robot advertising that beacon has a LAN record, it comes from an
-address the record names: a beacon id is in every advert and every record, so naming one proves
+address the record names. A beacon id is in every advert and every record, so naming one proves
 nothing. The LAN can carry talk but never decides who is near. A `hello` over a Bluetooth link was
-heard by being there. A second `hello` comes back only as the reply to the first, so one posted to
-an inbox is refused, and a session ends when the passport it was opened on expires.
+heard by being there.
+
+A second `hello` comes back only as the reply to the first, so one posted to an inbox is refused,
+and a session ends when the passport it was opened on expires.
 
 ### After the hello
 
@@ -171,19 +175,24 @@ specification puts four duties on every receiver, whoever made it:
 ### What Roboglot does with an ask
 
 Roboglot's handler is fixed code, not the brain. It looks up the asker's tier
-([trust.md](trust.md#the-tiers)), checks the skill is on that tier's list and that the global budget
-allows it, and only then runs it through the executor with the source `peer`, so every gate the
-executor has still applies. `pause` ends whatever verb is moving the body, becomes the executor's own
-stop, and opens a short window in which nothing that moves is admitted. `identify` becomes the body's
-sound when it has one. Two gates hold a peer: `peer`, which admits no verb a peer started but the
-`stop` and `say` a courtesy runs, and `paused`, which admits nothing that moves while a pause holds
-([concepts/safety.md](../concepts/safety.md)).
+([trust.md](trust.md#the-tiers)) and checks the skill is on that tier's list and that the global
+budget allows it. Only then does it run it through the executor with the source `peer`, so every
+gate the executor has still applies.
+
+- **`pause`** ends whatever verb is moving the body, becomes the executor's own stop, and opens a
+  short window in which nothing that moves is admitted.
+- **`identify`** becomes the body's sound when it has one.
+- **Two gates hold a peer:** `peer`, which admits no verb a peer started but the `stop` and `say` a
+  courtesy runs, and `paused`, which admits nothing that moves while a pause holds
+  ([concepts/safety.md](../concepts/safety.md)).
 
 A courtesy needs a goal or a meeting that has the body, so outside one every `ask` is answered `no`.
 A peer never calls `stop`, and nothing it asks can outlast the robot's own stop. The handler answers
 within the five seconds the specification allows, `later` when the executor has not finished in
-four. A brain hears of an `ask` as information only: a stranger's in the words a courtesy is asked
-in and no others, never its `why`, and a known robot's as it was sent, JSON-quoted.
+four.
+
+A brain hears of an `ask` as information only: a stranger's in the words a courtesy is asked in and
+no others, never its `why`, and a known robot's as it was sent, JSON-quoted.
 
 When Roboglot is the one asking, an `answer` counts only when it comes from the robot it asked,
 under the nonces of the session the `ask` went in. Any other answer, on the response or at the

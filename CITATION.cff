@@ -1,0 +1,11 @@
+# No version and no date here: cite the release you ran, which `roboglot --version` prints.
+cff-version: 1.2.0
+message: If you use Roboglot in your work, please cite it, with the version you ran.
+type: software
+title: Roboglot
+abstract: The communication layer between people and robots, and between robots.
+authors:
+  - family-names: Benko
+    given-names: Rok
+repository-code: https://github.com/rokbenko/roboglot
+license: Apache-2.0

@@ -418,7 +418,7 @@ def make_provider(
 ) -> LLMProvider:
     name = name.lower()
     # Before the branches, so a typo is refused the same way whichever provider was named,
-    # `fake` included. Anthropic and Gemini ignore the value as they ignore `--base-url`,
+    # `fake` included. Anthropic and Gemini ignore the value,
     # but ignoring a field is not the same as swallowing a mistake, and `--llm fake`
     # is then the cheapest way to find out whether a shell mangled the quoting.
     body = _extra_body(extra_body)
@@ -448,7 +448,9 @@ def make_provider(
     if name == "anthropic":
         from roboglot.agent.providers.anthropic import AnthropicProvider
 
-        claude = AnthropicProvider(llm_id=llm_id, vision=vision, effort=effort)
+        claude = AnthropicProvider(
+            llm_id=llm_id, api_key=api_key, base_url=base_url, vision=vision, effort=effort
+        )
         if effort is not None:
             claude.effort_from = "--effort"
         return claude
@@ -469,7 +471,7 @@ def make_provider(
     if name == "gemini":
         from roboglot.agent.providers.gemini import GeminiProvider
 
-        return GeminiProvider(llm_id=llm_id, api_key=api_key, vision=vision)
+        return GeminiProvider(llm_id=llm_id, api_key=api_key, base_url=base_url, vision=vision)
     if name in OPENAI_COMPATIBLE:
         module = importlib.import_module(f"roboglot.agent.providers.{name}")
         vendor = getattr(module, OPENAI_COMPATIBLE[name])

@@ -7,7 +7,8 @@ The page's Check button runs this rather than probing in its own process, so a r
 for the arm among them, and its serial port never load into the page, and a probe that hangs is a
 child the page can let go of. It is `roboglot robot list --probe` for one robot, registered or not
 yet (`registry.probe_entry`): connect, ask how it is, close, and never drive it anywhere. A token
-comes through the environment, under the variable the request names, never on the command line.
+comes through the environment, under the variable the request names, never on the command line,
+and so does an address with a password in it (`command.withheld`).
 
 It prints one JSON line, `{"reachable": true | false | null, "detail": ..., "elapsed_s": ...}`,
 `null` for a backend a probe does not reach, and exits 0 whatever the robot said.
@@ -20,6 +21,8 @@ import json
 import os
 import sys
 from typing import Any
+
+from roboglot.command import take_withheld
 
 
 def probe(request: dict[str, Any]) -> dict[str, Any]:
@@ -52,6 +55,8 @@ def probe(request: dict[str, Any]) -> dict[str, Any]:
 
 
 def main(argv: list[str] | None = None) -> int:
+    if argv is None:
+        take_withheld()
     args = sys.argv[1:] if argv is None else argv
     try:
         request = json.loads(args[0]) if args else {}

@@ -418,6 +418,87 @@ def test_no_screen_waits_on_a_command_on_the_thread_its_stop_is_pressed_on(
     assert not waited, f"a server's Stop it ended it on the thread a Stop needs: {waited}"
 
 
+def run_chosen_screen() -> None:
+    import importlib
+
+    import streamlit as st
+
+    from roboglot.webui import widgets
+
+    widgets.sync()
+    importlib.import_module(f"roboglot.webui.screens.{st.session_state['_which']}").screen()
+
+
+def test_the_memory_screen_reads_a_robots_memory_again_only_when_it_may_have_changed(
+    page: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The Memory screen started a whole `roboglot memory show` each time it was drawn, any
+    widget's change included. It reads again when the screen is opened, when another robot is
+    picked, when a note is kept or the notes are cleared, when a run on the page has said
+    something, since its pilot may have kept a note, and after a reading that failed. A stand-in
+    for the command counts the readings, and the notes drawn are the newest every time."""
+    import os
+
+    from roboglot.registry import ENV_DIR, Registry, RobotEntry
+
+    kept: list[str] = ["first"]
+    works = [True]
+    read: list[str] = []
+
+    def run_command(argv: list[str], **_kw: Any) -> Any:
+        if argv[1] == "show":
+            read.append(argv[3])
+            rows = "\n".join(json.dumps({"text": note}) for note in kept)
+            return SimpleNamespace(returncode=int(not works[0]), stdout=rows, stderr="")
+        kept.append(argv[2]) if argv[1] == "add" else kept.clear()
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    monkeypatch.setattr(jobs, "run_command", run_command)
+    Registry(os.environ[ENV_DIR]).add_robot(RobotEntry(name="arm-01", spec="lerobot:mock"))
+    state.setup().set("robot", "microduck:mock")
+    table = jobs.Jobs(cwd=page)
+    monkeypatch.setattr(jobs, "_TABLE", table)
+    proc = SimpleNamespace(poll=lambda: 0, stdin=None, stdout=None, stderr=None)
+    goal = jobs.Job(id="goal-9", kind="goal", robot=None, argv=[], proc=proc)
+    table._jobs[goal.id] = goal
+    at = AppTest.from_function(run_chosen_screen, default_timeout=120)
+    at.session_state["_which"] = "memory"
+
+    def drawn(notes: list[str], readings: int) -> None:
+        """`notes` come to be drawn, after `readings` readings, and drawing again adds none."""
+        at.run()
+        _until(
+            at, lambda: [list(d.value["text"]) for d in at.dataframe] == ([notes] if notes else [])
+        )
+        for _ in range(3):
+            at.run()
+        assert len(read) == readings, read
+
+    drawn(["first"], 1)
+    next(t for t in at.text_input if t.label == "A note to keep").input("second")
+    next(b for b in at.button if b.label == "Keep it").click().run()
+    drawn(["first", "second"], 2)
+    kept.append("the pilot's")
+    goal.seen += 1
+    drawn(["first", "second", "the pilot's"], 3)
+    kept.append("a terminal's")
+    at.session_state["_which"] = "chat"
+    at.run()
+    at.session_state["_which"] = "memory"
+    drawn(["first", "second", "the pilot's", "a terminal's"], 4)
+    next(s for s in at.selectbox if s.label == "Robot").select("arm-01").run()
+    drawn(["first", "second", "the pilot's", "a terminal's"], 5)
+    assert read[-1] == "arm-01"
+    next(b for b in at.button if b.label == "Yes, clear arm-01").click().run()
+    drawn([], 6)
+    works[0] = False
+    goal.seen += 1
+    at.run()
+    _until(at, lambda: bool(at.error))
+    works[0] = True
+    _until(at, lambda: not at.error)
+
+
 def test_setup_says_before_a_check_that_connecting_the_arm_drops_its_torque() -> None:
     """The check is `roboglot robot list --probe` for one robot, and the arm's connect takes torque
     off every motor for a moment: an arm holding itself up can drop."""
@@ -955,6 +1036,66 @@ def test_the_frame_beside_a_page_question_carries_no_markdown_an_llm_wrote() -> 
     assert shown, "no frame was drawn"
     assert not any(tool in caption for caption in shown), f"the caption is Markdown: {shown}"
     assert f"step 0: {tool}" in [t.value for t in at.text], [t.value for t in at.text]
+
+
+def test_what_a_command_a_file_or_a_server_said_is_shown_as_text_never_as_markdown(
+    page: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Streamlit draws an image link in a box or a caption as an image, which the viewer's
+    browser fetches from whatever address it names. What a command the page ran had said still
+    reached one: the refusal of an uploaded task file, which quotes the file, and the answers of
+    `memory` and `robot`. So did an uploaded file's name, a line sent to a chat and an endpoint's
+    name as Hugging Face gave it. Each screen is drawn here with such a link in each."""
+    import streamlit as st
+
+    link = "![{0}](https://example.invalid/{0}.png)"
+    valid = [False]
+
+    def run_command(argv: list[str], **_kw: Any) -> Any:
+        if argv[:3] == ["policy", "endpoint", "list"]:
+            row = json.dumps({"name": link.format("endpoint"), "state": "running"})
+            return SimpleNamespace(returncode=0, stdout=row, stderr="")
+        if argv[0] == "validate" and valid[0]:
+            return SimpleNamespace(returncode=0, stdout="", stderr="")
+        said = link.format(argv[0] if argv[0] == "validate" else f"{argv[0]}-{argv[1]}")
+        return SimpleNamespace(returncode=int(argv[1] != "add"), stdout="", stderr=said)
+
+    upload = SimpleNamespace(name="![mine](x).glot", getvalue=lambda: b"---\nname: mine\n---\n")
+    monkeypatch.setattr(jobs, "run_command", run_command)
+    monkeypatch.setattr(st, "file_uploader", lambda *_a, **_kw: upload)
+    table = jobs.Jobs(cwd=page)
+    monkeypatch.setattr(jobs, "_TABLE", table)
+    proc = SimpleNamespace(poll=lambda: 0, stdin=None, stdout=None, stderr=None)
+    chat = jobs.Job(id="chat-9", kind="chat", robot=None, argv=[], proc=proc)
+    chat.sent.append(link.format("line"))
+    table._jobs[chat.id] = chat
+    for name, value in (("_task", "file"), ("_file_from", "upload"), ("robot", "microduck:mock")):
+        state.setup().set(name, value)
+
+    def shown(at: AppTest, what: str) -> None:
+        """`what` is drawn as plain text, and no link is drawn any other way."""
+
+        def there() -> bool:
+            boxes = [*at.success, *at.error, *at.warning, *at.info, *at.caption, *at.markdown]
+            drawn = [str(e.value) for e in boxes] + [b.label for b in at.button]
+            held = [d for d in drawn if "![" in d]
+            assert not held, f"outside text is drawn as Markdown: {held}"
+            return any(what in t.value for t in at.text)
+
+        _until(at, there)
+
+    shown(_screen("goal"), link.format("validate"))
+    valid[0] = True
+    shown(_screen("goal"), "![mine](x).glot")
+    shown(_screen("chat"), link.format("line"))
+    at = _screen("memory")
+    shown(at, link.format("memory-show"))
+    next(t for t in at.text_input if t.label == "A note to keep").input("by the door")
+    next(b for b in at.button if b.label == "Keep it").click().run()
+    shown(at, link.format("memory-add"))
+    next(b for b in at.button if b.label == "Yes, clear microduck:mock").click().run()
+    shown(at, link.format("memory-clear"))
+    shown(_screen("policies"), f"Delete {link.format('endpoint')} on Hugging Face?")
 
 
 def test_a_key_typed_in_the_page_never_reaches_the_same_as_line() -> None:

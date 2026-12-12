@@ -44,6 +44,7 @@ from roboglot.agent.providers.base import (
     ToolCall,
     Usage,
     picture_parts,
+    status_of,
     tool_arguments,
 )
 from roboglot.agent.providers.catalogue import default_llm_for, find_llm
@@ -109,6 +110,41 @@ def _where_it_points(location: str, requested: str, address: str) -> tuple[str, 
     if not added or not parts.path.endswith(added):
         return shown, None
     return shown, urlunsplit((parts.scheme, authority, parts.path[: -len(added)], "", ""))
+
+
+def refused_redirect(
+    name: str, address: str, error: Exception, *, variable: str | None
+) -> ProviderError | None:
+    """The sentence for a request `address` answered with a redirect, or None for any other
+    failure. Every vendor's client follows none, and each says so in these words.
+
+    The library raises the 3xx as it raises a 4xx, and its own words, `Error code: 308`, name
+    neither a redirect nor where it pointed. This says both, in the words Roboglot's host daemon
+    client uses for the same thing, and where the redirect implies another address for the whole
+    API, which is what an `http` server that sends everything on to `https` does, it names it and
+    the way to give it: `--base-url`, or `variable` where the address came from there. The client
+    is not moved there for you, because the point of following none is that a run's requests go
+    only where somebody chose."""
+    status = status_of(error)
+    if status is None or not 300 <= status < 400:
+        return None
+    response: Any = getattr(error, "response", None)
+    location: Any = None
+    requested = ""
+    with contextlib.suppress(Exception):
+        location = response.headers.get("location")
+    with contextlib.suppress(Exception):
+        requested = str(response.request.url)
+    here = f"{name}: {_quoted(address)} answered with a redirect ({status})"
+    if not isinstance(location, str) or not location.strip():
+        return ProviderError(f"{here} that names no address, so it was not followed")
+    shown, suggested = _where_it_points(location.strip(), requested or address, address)
+    if suggested is None:
+        return ProviderError(f"{here} to {shown}, so it was not followed")
+    give = f"set {variable}={suggested}" if variable else f"pass --base-url {suggested}"
+    return ProviderError(
+        f"{here} to {shown}, so it was not followed: if the server is there now, {give}"
+    )
 
 
 def _image_part(png: bytes) -> dict[str, Any]:
@@ -888,42 +924,12 @@ class OpenAIProvider:
         return turn
 
     def _redirected(self, error: Exception) -> ProviderError | None:
-        """The sentence for a request the address answered with a redirect, or None for any other
-        failure.
-
-        The client follows no redirect (`_build_client`), so the SDK raises the 3xx as it raises a
-        4xx, and its own words, `Error code: 308`, name neither a redirect nor where it pointed.
-        This says both, in the words Roboglot's host daemon client uses for the same thing, and
-        where the redirect implies another address for the whole API, which is what an `http` server
-        that sends everything on to `https` does, it names it and the way to give it: `--base-url`,
-        or `OPENAI_BASE_URL` for a provider that took its address from there. The client is not
-        moved there for you, because the point of following none is that a run's requests go only
-        where somebody chose."""
-        status = getattr(error, "status_code", None)
-        if not isinstance(status, int) or isinstance(status, bool) or not 300 <= status < 400:
-            return None
-        response: Any = getattr(error, "response", None)
-        location: Any = None
-        requested = ""
-        with contextlib.suppress(Exception):
-            location = response.headers.get("location")
-        with contextlib.suppress(Exception):
-            requested = str(response.request.url)
-        address = self.client_address()
-        here = f"{self.name}: {_quoted(address)} answered with a redirect ({status})"
-        if not isinstance(location, str) or not location.strip():
-            return ProviderError(f"{here} that names no address, so it was not followed")
-        shown, suggested = _where_it_points(location.strip(), requested or address, address)
-        if suggested is None:
-            return ProviderError(f"{here} to {shown}, so it was not followed")
-        give = (
-            f"set {BASE_URL_ENV}={suggested}"
-            if self.takes_the_sdks_address()
-            else f"pass --base-url {suggested}"
-        )
-        return ProviderError(
-            f"{here} to {shown}, so it was not followed: if the server is there now, {give}"
-        )
+        """The sentence for a request the address answered with a redirect (`refused_redirect`),
+        or None for any other failure. Where the redirect suggests another address, it says how
+        to give it: `--base-url`, or `OPENAI_BASE_URL` for a provider that took its address from
+        there."""
+        variable = BASE_URL_ENV if self.takes_the_sdks_address() else None
+        return refused_redirect(self.name, self.client_address(), error, variable=variable)
 
     def _failed(self, error: Exception) -> ProviderError:
         """What a turn the SDK raised on becomes: the redirect's own sentence for a redirect, and

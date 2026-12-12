@@ -27,7 +27,8 @@ What goes where, in `docs/examples/lerobot/e114/`:
     log/summary.json   the run's own record, copied as it was
     log/terminal.txt   the run's own terminal, copied as it was
     log/after.txt      what the commands after the run printed, as somebody saved it, if any
-    log/media.json     how fast the GIF plays, how many frames were kept, which run this is
+    log/media.json     how fast the GIF plays, how many frames were kept, which run this is, and
+                       whether the film shows a command under the project's earlier name
     log/run.gif        made from the video
     log/frame-N.jpg    what the robot's camera saw at the start, the middle and the end
 
@@ -171,6 +172,13 @@ FILM = """\
 ![{id}, filmed with an external camera]({gif})
 
 Filmed with an external camera. The GIF plays at {speed}x speed."""
+
+FILM_BEFORE_THE_RENAME = """
+
+This film was recorded under the project's earlier name, so a command it shows is spelled as it was
+then. The trace below is the same run."""
+"""What follows `FILM` where the film shows such a command. Nothing can read that off the file, so
+whoever looked at the film wrote `"shows_earlier_name": true` in that log's `media.json`."""
 
 NO_FILM = """\
 Not filmed: this ran on `lerobot:mock`, an arm that lives in memory, so there was no arm to film."""
@@ -666,6 +674,8 @@ def render_log(root: Path, experiment: dict[str, str]) -> str:
         else:
             gif = f"{where}/run.gif"
             film = FILM.format(id=experiment["id"], gif=gif, speed=f"{media['speed']:g}")
+            if media.get("shows_earlier_name"):
+                film += FILM_BEFORE_THE_RENAME
         films.append(tagged(n, film))
         reason = _flat(summary.get("reason") or "No reason was recorded.")
         if summary["outcome"] == KILLED:

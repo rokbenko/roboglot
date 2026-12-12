@@ -8,10 +8,8 @@ tests about real clients are in each daemon's own test file, unchanged."""
 from __future__ import annotations
 
 import http.client
-import importlib.util
 import json
 import socket
-import sys
 import threading
 import time
 from collections.abc import Iterator
@@ -21,17 +19,14 @@ from typing import Any
 
 import pytest
 
+from tests.support import HANG_S, load_script, until
+
 REPO = Path(__file__).resolve().parents[1]
 BROWSER_HEADERS = {"Origin": "https://evil.example", "Content-Type": "text/plain"}
 
 
 def _load(relative: str, name: str) -> ModuleType:
-    spec = importlib.util.spec_from_file_location(name, REPO / relative)
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[name] = module
-    spec.loader.exec_module(module)
-    return module
+    return load_script(REPO / relative, name)
 
 
 DUCK = _load("bridge/open_duck/roboglot_duck_bridge.py", "hostile_duck_bridge")
@@ -190,9 +185,7 @@ def test_a_client_that_was_driving_still_stops_the_duck_when_it_goes(duck: Any) 
         )
         assert "result" in json.loads(sock.makefile("rb").readline())
         sock.sendall(b'{"method": "duck.command", "params": {"vx": 0.1}}\n')
-        time.sleep(0.2)
-    time.sleep(0.3)
-    assert zeroed, "a real pilot leaving has to stop what it was driving"
+    until(lambda: zeroed, HANG_S, what="a real pilot left and what it was driving was not stopped")
 
 
 def test_a_browser_cannot_drive_a_tokenless_open_duck() -> None:

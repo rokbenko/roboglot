@@ -1,6 +1,6 @@
 """Claude as the robot's brain, via the official `anthropic` SDK (optional extra).
 
-Written against `anthropic` 1.x: adaptive thinking is the LLM's default on Claude Opus 5 and
+Written against `anthropic` 2.x: adaptive thinking is the LLM's default on Claude Opus 5 and
 later, and the request asks for `display: "summarized"` because the default display leaves
 every thinking block's text empty, which would make the log's "what it thought" a blank line.
 `display` changes what is shown, never what is thought or billed. An LLM that rejects the
@@ -15,8 +15,11 @@ and Fable 5.1 do not, and answer one with a 400, so the catalogue marks them
 LLM the catalogue does not mark gets one retry with `auto` when it says the same thing, and
 keeps it. Images ride as base64 PNG blocks, and the assistant's raw content blocks (including
 thinking) are replayed verbatim on the next turn. Server-side refusal fallbacks are on by
-default and drop out automatically if the installed SDK predates them; a turn one of them took
-records the LLM that answered it (`ProviderTurn.served_by`).
+default; a turn one of them took records the LLM that answered it (`ProviderTurn.served_by`).
+
+The client is handed its one credential and its address, so what it sends and where is decided
+here (`_credential`, `_address`): `--api-key` and `--base-url`, then the variables the SDK reads.
+With no credential in either, the SDK looks for one itself, the `ant auth` profile included.
 """
 
 from __future__ import annotations
@@ -36,9 +39,12 @@ from roboglot.agent.providers.base import (
     ToolCall,
     Usage,
     picture_parts,
+    status_of,
     tool_arguments,
 )
 from roboglot.agent.providers.catalogue import default_llm_for, find_llm
+from roboglot.agent.providers.openai import refused_redirect
+from roboglot.agent.providers.openai_headers import ambient_headers
 
 FALLBACK_BETA = "server-side-fallback-2026-07-01"
 
@@ -54,6 +60,16 @@ BINDING_BETA = "thinking-binding-controls-2026-08-01"
 #: until the next one. Eight keeps a request to at most nine exchanges' frames with the default
 #: window of two, against two for every other LLM.
 BINDING_TRIM_PERIOD = 8
+
+API_ADDRESS = "https://api.anthropic.com"
+"""Anthropic's own API, where the SDK sends when nothing names another address."""
+
+KEY_ENV = "ANTHROPIC_API_KEY"
+TOKEN_ENV = "ANTHROPIC_AUTH_TOKEN"
+ADDRESS_ENV = "ANTHROPIC_BASE_URL"
+HEADERS_ENV = "ANTHROPIC_CUSTOM_HEADERS"
+"""The SDK's own variables. The last one's lines go with every request, and an `Authorization`
+line there replaces the key."""
 
 CACHE_ENV = "ROBOGLOT_ANTHROPIC_CACHE"
 """Set to 0, false or no to send every request unmarked, its system prompt and its messages
@@ -272,7 +288,7 @@ def _rejects_thinking(e: Exception) -> bool:
     thinking off for the whole run. The other is the sentence the 4.5 LLMs actually send,
     matched as a whole sentence rather than on a word, for the same reason.
     """
-    if type(e).__name__ != "BadRequestError":
+    if status_of(e) != 400:
         return False
     message = _api_message(e)
     return re.match(r"\s*thinking\b", message) is not None or ADAPTIVE_REFUSED in message
@@ -285,10 +301,52 @@ def _refuses_forced_tools(e: Exception) -> bool:
     not supported as well. A 400 about a tool the request does not declare also opens with
     `tool_choice`, and asking again with `auto` would not fix that one: it would only hide it
     behind a second request."""
-    if type(e).__name__ != "BadRequestError":
+    if status_of(e) != 400:
         return False
     message = _api_message(e)
     return re.match(r"\s*tool_choice\b", message) is not None and "not supported" in message
+
+
+def _set(name: str) -> str:
+    return (os.environ.get(name) or "").strip()
+
+
+def _credential(api_key: str | None) -> dict[str, str]:
+    """The one credential the client is handed, under the keyword it takes it by, or nothing
+    where neither `--api-key` nor a variable gives one, and the SDK then looks for a profile.
+
+    A request carries one, so two variables that each hold one are refused: the SDK would pick
+    the key and say so in a log line nobody sees, and whoever set the token for a gateway would
+    be answered as somebody else."""
+    if api_key and api_key.strip():
+        return {"api_key": api_key.strip()}
+    key, token = _set(KEY_ENV), _set(TOKEN_ENV)
+    if key and token:
+        raise ProviderError(
+            f"anthropic: {KEY_ENV} and {TOKEN_ENV} are both set, and a request carries only one "
+            "of them: unset one, or give the key with --api-key"
+        )
+    if key:
+        return {"api_key": key}
+    return {"auth_token": token} if token else {}
+
+
+def _address(base_url: str | None, *, known: bool) -> str | None:
+    """The address the client is handed: `--base-url`, then `ANTHROPIC_BASE_URL`, then
+    Anthropic's own API. None where no credential is `known`, because the SDK then takes the
+    address from the profile it finds one in.
+
+    A typed address is not the one `ANTHROPIC_CUSTOM_HEADERS` was set for, and its lines, a
+    gateway's credential among them, would go there with every request, so the two together are
+    refused unless what was typed is Anthropic's own."""
+    typed = (base_url or "").strip()
+    if typed and typed.rstrip("/") != API_ADDRESS and ambient_headers(os.environ.get(HEADERS_ENV)):
+        raise ProviderError(
+            f"anthropic: {HEADERS_ENV} is set, and its headers would go to the address "
+            f"--base-url names: unset it, or if they are for that address, set {ADDRESS_ENV} "
+            "in place of --base-url"
+        )
+    return typed or _set(ADDRESS_ENV) or (API_ADDRESS if known else None)
 
 
 class AnthropicProvider:
@@ -300,6 +358,8 @@ class AnthropicProvider:
         llm_id: str | None = None,
         *,
         client: Any = None,
+        api_key: str | None = None,
+        base_url: str | None = None,
         max_tokens: int | None = None,
         effort: str | None = None,
         fallbacks: bool | None = None,
@@ -352,16 +412,25 @@ class AnthropicProvider:
         )
         self.thinking_display: str | None = display.strip() or None
         self.calls = 0
+        self.address_typed = bool((base_url or "").strip())
         if client is None:
+            credential = _credential(api_key)
+            address = _address(base_url, known=bool(credential))
             try:
                 import anthropic
             except ImportError as e:
                 raise ProviderNotInstalled("anthropic", "anthropic") from e
-            # It resolves the key or the `ant auth` profile itself. No retries of its own: the
-            # SDK sits out a `retry-after` of any length inside the call, where a first Ctrl-C
-            # cannot reach and nothing is recorded, and the loop asks again on its own clock,
-            # stoppable and on the record (ADR-0059).
-            client = anthropic.AsyncAnthropic(max_retries=NO_SDK_RETRIES)
+            # No retries of its own: the SDK sits out a `retry-after` of any length inside the
+            # call, where a first Ctrl-C cannot reach and nothing is recorded, and the loop asks
+            # again on its own clock, stoppable and on the record (ADR-0059). And no redirect
+            # followed: on a 307 or a 308 the whole body, the task and the camera's frames, would
+            # go on to wherever it points, with every line of `ANTHROPIC_CUSTOM_HEADERS`.
+            client = anthropic.AsyncAnthropic(
+                **credential,
+                base_url=address,
+                max_retries=NO_SDK_RETRIES,
+                http_client=anthropic.DefaultAsyncHttpxClient(follow_redirects=False),
+            )
         self.client = client
 
     def _params(
@@ -443,35 +512,10 @@ class AnthropicProvider:
         betas = [FALLBACK_BETA] if self.fallbacks else []
         if self.binds_thinking:
             betas.append(BINDING_BETA)
-        if betas:
-            extra: dict[str, Any] = {"fallbacks": "default"} if self.fallbacks else {}
-            try:
-                return await self.client.beta.messages.create(**params, betas=betas, **extra)
-            except TypeError as e:
-                # Only a TypeError naming one of the two keywords means "this SDK predates
-                # the beta endpoint's arguments". Any other one comes from inside the request (a
-                # serialisation bug, a stub) and swallowing it would silently drop fallbacks
-                # for the rest of the run and hide the real failure behind a second request.
-                if "betas" in str(e):
-                    if self.binds_thinking:
-                        # `block_binding` without its header is a 400 of its own, and without
-                        # it the first trim of an old frame is one: better said now than there
-                        raise ProviderError(
-                            f"anthropic: {self.llm_id} binds its thinking to everything before "
-                            "it, and this anthropic SDK sends no betas, so Roboglot cannot ask "
-                            "for a block an old frame's trim invalidated to be dropped. "
-                            "Upgrade the anthropic package, or pick an LLM that does not."
-                        ) from e
-                    # the plain endpoint from now on
-                    self.fallbacks = False
-                elif "fallbacks" in str(e) and self.fallbacks:
-                    # An SDK that predates `fallbacks` alone still sends betas, and a binding
-                    # LLM keeps its own: the beta endpoint without fallbacks from now on.
-                    self.fallbacks = False
-                    return await self._create(params)
-                else:
-                    raise
-        return await self.client.messages.create(**params)
+        if not betas:
+            return await self.client.messages.create(**params)
+        extra: dict[str, Any] = {"fallbacks": "default"} if self.fallbacks else {}
+        return await self.client.beta.messages.create(**params, betas=betas, **extra)
 
     async def _create_repairing(self, params: dict[str, Any]) -> Any:
         """The request, repaired at most once for each of the two things an LLM refuses.
@@ -512,28 +556,34 @@ class AnthropicProvider:
         except ProviderError:
             raise
         except Exception as e:
-            raise _classify(e) from e
+            address = str(getattr(self.client, "base_url", API_ADDRESS)).rstrip("/")
+            variable = None if self.address_typed else ADDRESS_ENV
+            redirected = refused_redirect(self.name, address, e, variable=variable)
+            raise redirected or _classify(e) from e
 
 
 def _classify(e: Exception) -> ProviderError:
-    """Map SDK exceptions (most specific first) to one ProviderError with a useful message."""
-    name = type(e).__name__
-    status = getattr(e, "status_code", None)
-    if name == "AuthenticationError":
+    """What a person is told of an SDK exception, read off its status and its classes. Never off
+    its own class's name: from 2.5.0 the SDK raises a subclass for some causes, a 429 over a
+    spend limit as `EnforcedSpendLimitReachedError` beneath `RateLimitError`."""
+    status = status_of(e)
+    said = getattr(e, "message", e)
+    if status == 401:
         return ProviderError(
-            "anthropic: invalid or missing API key (ANTHROPIC_API_KEY, or `ant auth login`)"
+            f"anthropic: invalid or missing API key ({KEY_ENV}, {TOKEN_ENV}, --api-key, or "
+            "`ant auth login`)"
         )
-    if name == "PermissionDeniedError":
+    if status == 403:
         return ProviderError("anthropic: this key lacks permission for the requested LLM")
-    if name == "NotFoundError":
+    if status == 404:
         return ProviderError("anthropic: LLM not found — check --llm / ROBOGLOT_LLM")
-    if name == "RateLimitError":
+    if status == 429:
         retry = getattr(getattr(e, "response", None), "headers", {}).get("retry-after", "?")
         return ProviderError(f"anthropic: rate limited (retry-after {retry}s)")
-    if name == "BadRequestError":
-        return ProviderError(f"anthropic: bad request — {getattr(e, 'message', e)}")
-    if name == "APIStatusError" or (status is not None and int(status) >= 500):
-        return ProviderError(f"anthropic: API error {status}: {getattr(e, 'message', e)}")
-    if name in ("APIConnectionError", "APITimeoutError"):
+    if status == 400:
+        return ProviderError(f"anthropic: bad request — {said}")
+    if status is not None:
+        return ProviderError(f"anthropic: API error {status}: {said}")
+    if "APIConnectionError" in {cls.__name__ for cls in type(e).__mro__}:
         return ProviderError(f"anthropic: network error — {e}")
-    return ProviderError(f"anthropic: {name}: {e}")
+    return ProviderError(f"anthropic: {type(e).__name__}: {e}")

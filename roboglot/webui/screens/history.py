@@ -115,4 +115,4 @@ def _show(run: Path) -> None:
         with st.expander("What its terminal showed"):
             said = terminal.read_text(encoding="utf-8", errors="replace")
             st.code(printable_lines(said), language=None)
-    st.caption(f"Folder: {run}")
+    st.text(printable(f"Folder: {run}"))

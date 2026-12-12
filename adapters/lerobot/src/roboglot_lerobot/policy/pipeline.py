@@ -9,8 +9,9 @@ server imports it with none of them installed, and serves a scripted policy that
 machine where transformers would run kernels from the Hub, with the `kernels` package installed
 at a version it takes, nothing is fetched at all (`kernels_would_load`). Elsewhere:
 
-1. `config.json` and both processor JSONs are fetched at the revision named, and nothing else
-   of the repository yet (`upstream_api.CHECKPOINT_FILES`).
+1. The revision named is a commit or a tag (`check_fixed`), and `config.json` and both processor
+   JSONs are fetched at it, and nothing else of the repository yet
+   (`upstream_api.CHECKPOINT_FILES`).
 2. They are checked. The policy is one of the types whose processors were read at the pin
    (`upstream_api.POLICY_TYPES`), and its features are a state, images and an action. Every
    processor step is named by a registry name read at the pin for that type (`STEPS_BY_TYPE`),
@@ -192,6 +193,13 @@ eetq's, mxfp4's and fine-grained fp8's among them, at a revision no `--pin` fixe
 is always loaded through `from_pretrained`, which applies it, and so is SmolVLA's backbone when
 its weights are loaded, so a pinned model whose JSON carries the key anywhere, whatever its
 value, is refused."""
+JSON_LEVELS = 500
+"""How deep a downloaded JSON file may nest its lists and objects, half of Python's default
+recursion limit (1000), which is where Python 3.11's `json` stops, so every supported Python reads
+a file this deep from inside the calls a server makes. Python's own limit was the only bound, and
+it moves: 3.12 follows about three thousand levels, and from 3.14 on it is whatever the thread's
+stack holds, a hundred thousand levels on Linux, so a file one Python refused went on to the build
+on another. A model's config or tokenizer nests a handful."""
 KERNELS_MODULE = "kernels"
 """The package, and the distribution that installs it, through which transformers 5 fetches
 kernels from the Hub and runs them: for an attention a config names by a repository, for a flash
@@ -835,7 +843,23 @@ def check_groot_base(
 # ── fetching ────────────────────────────────────────────────────────────────────────────
 
 
-class Hub(Protocol):
+class Tags(Protocol):
+    """Who says which revisions are tags: the server's `Hub`, or the API's client where an
+    endpoint is checked before it exists (`endpoint.HFEndpoints`)."""
+
+    def tags(self, repo: str, *, dataset: bool = False) -> frozenset[str]:
+        """The revisions that name a tag of `repo`, each by its name and by its full ref, and
+        none a branch shares. A `PipelineRefused` when the Hub cannot be asked, whose words go
+        on from a clause (`check_fixed`)."""
+        ...
+
+
+class HubOffline(PipelineRefused):
+    """The Hub cannot be asked because `HF_HUB_OFFLINE` says not to, so nothing is fetched
+    either and the machine's cache is all there is."""
+
+
+class Hub(Tags, Protocol):
     """Where a checkpoint's files come from: the Hugging Face Hub (`HubFetch`), or a test's."""
 
     def file(
@@ -846,12 +870,6 @@ class Hub(Protocol):
 
     def snapshot(self, repo: str, revision: str, patterns: Sequence[str]) -> Path:
         """The files of `repo` at `revision` that match `patterns`, as a directory."""
-        ...
-
-    def tags(self, repo: str, *, dataset: bool = False) -> frozenset[str]:
-        """The revisions that name a tag of `repo`, each by its name and by its full ref, and
-        none a branch shares. A `PipelineRefused` when the Hub cannot be asked, whose words go
-        on from a clause (`check_fixed`)."""
         ...
 
 
@@ -917,7 +935,7 @@ class HubFetch:
         try:
             refs = HfApi().list_repo_refs(repo, repo_type="dataset" if dataset else "model")
         except errors.OfflineModeIsEnabled:
-            raise PipelineRefused(
+            raise HubOffline(
                 "HF_HUB_OFFLINE is set, so the Hub cannot be asked which of its revisions are tags"
             ) from None
         except Exception as e:
@@ -941,20 +959,47 @@ def _landed(spec: str, directory: Path, revision: str) -> str:
     return spec
 
 
+NEVER_A_TAG = re.compile(r"^(main|refs/(?!tags/).*)$")
+"""A revision that names no tag whoever is asked: `main`, the branch every repository on the Hub
+has, whose name `Hub.tags` would leave out of the tags for that, and the full ref of a branch or
+a pull request."""
+POLICY_FIXED = (
+    "--policy names",
+    "name a whole commit you have read, or a tag with the Hub in reach",
+)
+PIN_FIXED = ("--pin names", "pin a whole commit you have read, or a tag with the Hub in reach")
+"""How `check_fixed` refuses the checkpoint and a `--pin`, on the server and before an endpoint
+is created alike."""
+
+
 def check_fixed(
-    hub: Hub, repo: str, revision: str, what: str, instead: str, *, dataset: bool = False
+    hub: Tags,
+    repo: str,
+    revision: str,
+    what: str,
+    instead: str,
+    *,
+    dataset: bool = False,
+    cached: bool = False,
 ) -> None:
     """Refuse `revision` of `repo` unless it is a commit or a tag, the revisions that name the
     same files from one day to the next. A branch names whatever was last pushed to it, and a
     pull request's ref the same, so what was read at one could change under you between two
     serves. A whole commit is known by its shape, and a tag only by asking the Hub (`Hub.tags`),
     so with the Hub out of reach only a commit is taken. `what` begins the sentence, and
-    `instead` ends it with what to do."""
+    `instead` ends it with what to do.
+
+    `cached` is the checkpoint itself, which the person named: with `HF_HUB_OFFLINE` set
+    (`HubOffline`) nothing is fetched, and it is served from the commit this machine's cache holds
+    for its name, which the record says (`_landed`), unless no tag could have that name
+    (`NEVER_A_TAG`)."""
     if COMMIT.match(revision):
         return
     try:
         tagged = revision in hub.tags(repo, dataset=dataset)
     except PipelineRefused as e:
+        if cached and isinstance(e, HubOffline) and not NEVER_A_TAG.match(revision):
+            return
         raise PipelineRefused(
             f"{what} {repo}@{revision}, which is not a whole commit, and {e}: {instead}"
         ) from None
@@ -966,10 +1011,45 @@ def check_fixed(
 
 
 def _json(path: Path, what: str) -> Any:
+    """A downloaded file's JSON, or a refusal (`json_document`)."""
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, ValueError, RecursionError) as e:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as e:
         raise PipelineRefused(f"{what} is not JSON Roboglot can read: {_one_line(e)}") from None
+    return json_document(text, what)
+
+
+def json_document(text: str, what: str) -> Any:
+    """A downloaded document's JSON, or a refusal, one nested past `JSON_LEVELS` refused in the
+    same words on every Python: by the parser's own `RecursionError` where it gives up, and by
+    the count where the parser follows it further. `endpoint.preflight` reads the Hub's
+    `config.json` with it too."""
+    too_deep = f"it nests lists or objects more than {JSON_LEVELS} deep"
+    try:
+        said = json.loads(text)
+    except RecursionError:
+        raise PipelineRefused(f"{what} is not JSON Roboglot can read: {too_deep}") from None
+    except ValueError as e:
+        raise PipelineRefused(f"{what} is not JSON Roboglot can read: {_one_line(e)}") from None
+    if _nests_past(said, JSON_LEVELS):
+        raise PipelineRefused(f"{what} is not JSON Roboglot can read: {too_deep}")
+    return said
+
+
+def _nests_past(said: Any, levels: int) -> bool:
+    """Whether a JSON document holds a list or an object more than `levels` deep, the outermost
+    being the first, counted a level at a time and not by recursing."""
+    level = [said] if isinstance(said, dict | list) else []
+    for _ in range(levels):
+        if not level:
+            return False
+        level = [
+            inner
+            for outer in level
+            for inner in (outer.values() if isinstance(outer, dict) else outer)
+            if isinstance(inner, dict | list)
+        ]
+    return bool(level)
 
 
 def check_pinned(directory: Path, spec: str) -> None:
@@ -1253,6 +1333,8 @@ def fetch_checkpoint(
             "serve again"
         )
     pinned = parse_pins(pins)
+    # what is served is the same from one serve to the next, so before any of it is fetched
+    check_fixed(hub, repo, revision, *POLICY_FIXED, cached=True)
     config_path = _required(hub, repo, revision, up.CONFIG_FILE, beside=None)
     directory = config_path.parent
     config = _json(config_path, f"{spec}'s {up.CONFIG_FILE}")
@@ -1267,13 +1349,7 @@ def fetch_checkpoint(
     nested = nested_models(config, every, spec)
     pinned_models(nested, pinned, spec)
     for m in nested:
-        check_fixed(
-            hub,
-            m,
-            pinned[m],
-            "--pin names",
-            "pin a whole commit you have read, or a tag with the Hub in reach",
-        )
+        check_fixed(hub, m, pinned[m], *PIN_FIXED)
     at = dict(pinned)  # the revision each pinned model is fetched at
     if shape.policy_type == "groot":
         at[str(config.get("base_model_path"))] = check_groot_base(hub, config, pinned, spec)
@@ -1693,7 +1769,7 @@ def load(
     except ImportError as e:
         raise PipelineRefused(
             f"serving {spec} needs torch and LeRobot, which roboglot[lerobot-vla] installs on "
-            f"Python 3.12 ({type(e).__name__}: {e})"
+            f"Python 3.12 or 3.13 ({type(e).__name__}: {e})"
         ) from None
     device = auto_select_torch_device().type
     checkpoint = fetch_checkpoint(spec, fps=fps, pins=pins, device=device, hub=hub or HubFetch())
@@ -1731,6 +1807,7 @@ __all__ = [
     "Family",
     "Hub",
     "HubFetch",
+    "HubOffline",
     "LeRobotRunner",
     "PipelineRefused",
     "Shape",

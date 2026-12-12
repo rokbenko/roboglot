@@ -98,6 +98,7 @@ from roboglot_microduck import MicroduckAdapter
 from roboglot_open_duck import OpenDuckAdapter
 from roboglot_open_duck.mock import OpenDuckMock
 from tests import sdk_errors as sdk
+from tests.support import HANG_S
 
 # the verdict comes first on every run now: the scripted pilot answers it as a rule, and the
 # duck's own three verbs follow exactly as they did
@@ -182,6 +183,75 @@ async def test_hello_world_golden(hello_glot: GlotFile, tmp_path: Path) -> None:
     assert transport.intents[-1].kind == "stop"  # the loop always stops the duck on exit
     assert not transport.connected  # and closes the transport
     assert (result.run_dir / "frames").is_dir()
+
+
+async def _the_readme_square(tmp_path: Path) -> tuple[Any, list[dict[str, Any]]]:
+    """The README's `run --goal "walk in a square" --robot rosbridge:mock --llm fake`, as a run
+    of the loop: its result and its transcript."""
+    from roboglot.glotfile.parser import glot_from_goal
+    from roboglot_rosbridge import RosbridgeAdapter
+    from roboglot_rosbridge.mock import RosbridgeMock
+
+    goal = "walk in a square"
+    result = await run_glot(
+        RunConfig(
+            glot=glot_from_goal(goal, ["move", "stop"]),
+            provider=FakeProvider.for_glot("goal", goal),
+            transport=RosbridgeAdapter(RosbridgeMock()),
+            runs_dir=tmp_path,
+        )
+    )
+    return result, Transcript.read(result.run_dir / "transcript.jsonl")
+
+
+async def test_the_scripted_square_walks_the_legs_its_reason_says(tmp_path: Path) -> None:
+    """The square's reason says it walked four legs of one side. On the mock, which does exactly
+    what it is told, two of them came out a rounding error short after their first move and took
+    one more shortest move, so they were 0.60 m long, and the square closed only because the two
+    cancelled. Read off the poses the mock reported, every leg is one side, to the centimetre the
+    reason prints it to."""
+    from roboglot.agent.providers.fake import SHAPE_SIDE_M
+
+    result, events = await _the_readme_square(tmp_path)
+    assert result.outcome == "success", result.reason
+    poses = [
+        (e["features"]["state"]["x"], e["features"]["state"]["y"])
+        for e in events
+        if e["kind"] == "observation"
+    ]
+    legs, leg = [], 0.0
+    for was, now in itertools.pairwise(poses):
+        step = math.dist(was, now)
+        if step > 0.0:
+            leg += step
+        elif leg:
+            legs.append(leg)
+            leg = 0.0
+    legs += [leg] if leg else []
+    assert [f"{one:.2f}" for one in legs] == [f"{SHAPE_SIDE_M:.2f}"] * 4, legs
+    assert f"four {SHAPE_SIDE_M:.2f} m legs" in result.reason, result.reason
+
+
+async def test_a_scripted_square_walks_its_first_leg_as_asked_after_the_verdict(
+    tmp_path: Path,
+) -> None:
+    """The run asks for the verdict first, and the scripted pilot used to ask its square walker
+    for a move on that turn as well and send the verdict in its place. The walker took the body
+    that had not moved for one that does a seventh of what it is told and asked for a first leg
+    of 0.87 m, and the README's square on `rosbridge:mock` closed 0.33 m from where it started.
+    The rule is not asked on the verdict's turn now, so the first move it sends is one side."""
+    from roboglot.agent.providers.fake import SHAPE_SIDE_M, SHAPE_VX
+
+    result, events = await _the_readme_square(tmp_path)
+    calls = [tc for e in events if e["kind"] == "llm" for tc in e["tool_calls"]]
+    assert [c["name"] for c in calls[:2]] == ["assess_task", "move"], calls[:2]
+    assert calls[1]["arguments"] == {
+        "vx": SHAPE_VX,
+        "wz": 0.0,
+        "duration_s": round(SHAPE_SIDE_M / SHAPE_VX, 2),
+    }
+    assert result.outcome == "success", result.reason
+    assert result.reason.startswith("closed the square 0.00 m from where it started"), result.reason
 
 
 class NoToolProvider:
@@ -1072,12 +1142,14 @@ async def test_a_cancelled_run_ends_as_an_abort_that_still_stops_and_records(
     """`KeyboardInterrupt` and `CancelledError` are not `Exception`, so neither reached the
     error branch and `run_end` kept its default, `loop exited unexpectedly` — the very string
     the log work claimed to have removed. The CLI's second Ctrl-C is this path."""
+    asked = asyncio.Event()
 
     class Stalling:
         name, llm_id, supports_vision = "stalling", "test", False
 
         async def step(self, system: str, history: Any, tools: Any) -> ProviderTurn:
-            await asyncio.sleep(10)
+            asked.set()
+            await asyncio.Event().wait()
             raise AssertionError("never reached")
 
     run_dir = tmp_path / "cancelled"
@@ -1094,7 +1166,7 @@ async def test_a_cancelled_run_ends_as_an_abort_that_still_stops_and_records(
             )
         )
     )
-    await asyncio.sleep(0.05)
+    await asyncio.wait_for(asked.wait(), HANG_S)  # the run is under way, on its first call
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await task
@@ -5314,6 +5386,135 @@ async def test_a_press_during_the_hand_back_holds_the_arm_where_it_is(
     assert AgentLoop.HELD_BACK in person.said
     assert mock.torque is True, "and it is not let go of, away from its pose"
     assert mock.close_note is not None and "torque was left on" in mock.close_note
+
+
+def _ends_while_it_is_placed(mock: LeRobotMock, person: ScriptedPerson, runs: Path) -> AgentLoop:
+    """A run whose arm somebody has lifted out of its fold when they press Ctrl-C, not Enter."""
+    loop = AgentLoop(_by_hand(mock, person, runs))
+
+    def lifts_it_and_presses(_person: ScriptedPerson) -> None:
+        mock.joints.update(PLACED)
+        loop.executor.abort.set()
+
+    person.on_wait = lifts_it_and_presses
+    return loop
+
+
+async def test_hands_still_placing_the_arm_get_their_seconds_before_the_fold_too(
+    tmp_path: Path,
+) -> None:
+    """A Ctrl-C while somebody places the arm takes it back where their hand has it, and the fold
+    started in the same breath, under that hand. The hand-back, `robot release` and doctor all
+    counted before they folded, and this was the one fold under a hand that did not."""
+    mock = LeRobotMock(rest_pose=REST)
+    person = ClockedPerson(mock, answers=[False])
+    loop = _ends_while_it_is_placed(mock, person, tmp_path)
+    real = mock.go_to_rest
+    folds_at: list[float] = []
+
+    async def clocked() -> RestResult:
+        folds_at.append(mock.now())
+        return await real()
+
+    mock.go_to_rest = clocked  # type: ignore[method-assign]
+    result = await loop.run()
+    assert result.reason == "kill switch"
+
+    said_at = next(at for text, at in person.stamps if text == COUNT)
+    assert len(folds_at) == 2, "the fold the run began with, and this one"
+    assert folds_at[-1] - said_at == pytest.approx(HANDS_AWAY_S), "and they get all of them"
+    assert mock.sequence == ["rest", "let_go", "take_hold", "stop", "rest", "close"], mock.sequence
+    assert [text for text, _until, _abort in person.asked] == [AgentLoop.PLACE_IT], (
+        "nobody is asked about a gripper they never had handed back"
+    )
+    events = Transcript.read(result.run_dir / "transcript.jsonl")
+    assert COUNT in [e["text"] for e in events if e["kind"] == "note"], "and the record says so"
+    assert mock.torque is False and mock.close_note is None, "and then it is put down"
+
+
+async def test_a_press_in_those_seconds_holds_the_arm_somebody_was_placing(tmp_path: Path) -> None:
+    """The count says Ctrl-C or `q` stops it before it moves, and here the run has ended on a press
+    already, so it is a fresh one that counts."""
+    mock = LeRobotMock(rest_pose=REST)
+    _takes_a_moment(mock)
+    person = PressesAtTheCount(mock, answers=[False])
+    loop = _ends_while_it_is_placed(mock, person, tmp_path)
+    result = await loop.run()
+    assert result.reason == "kill switch"
+
+    assert mock.sequence.count("rest") == 1, "the opening fold, and no other"
+    assert mock.joints == {**REST, **PLACED}, "it stays where their hand had it"
+    assert AgentLoop.HELD_BACK in person.said
+    assert mock.torque is True, "and it is not let go of, away from its pose"
+    assert mock.close_note is not None and "torque was left on" in mock.close_note
+
+
+@pytest.mark.parametrize("gone", ["the stop is still on its way", "the arm went silent"])
+async def test_nobody_is_told_to_let_go_of_an_arm_that_may_be_limp(
+    tmp_path: Path, gone: str
+) -> None:
+    """The count says to take the hands away, and somebody who does that to a limp arm drops it. An
+    arm still in their hands with no refusal known is one whose take-hold has not landed: the stop
+    outlasted the time it has and goes on by itself, so the rest move a moment later could find it
+    taken, and folded it under the hand with no word said. One that stopped answering once it was
+    taken may have lost its supply. Both are told to keep hold of it, and neither is folded."""
+    mock = LeRobotMock(rest_pose=REST)
+    person = ClockedPerson(mock, answers=[False])
+    loop = _ends_while_it_is_placed(mock, person, tmp_path)
+    stop = mock.stop
+
+    async def not_landed() -> None:
+        mock.sequence.append("stop")
+
+    async def then_silent() -> None:
+        await stop()
+
+        async def no_answer() -> Any:
+            raise TransportError("the arm did not answer")
+
+        mock.get_state = no_answer  # type: ignore[method-assign]
+
+    def once_they_press(_person: ScriptedPerson) -> None:
+        mock.joints.update(PLACED)
+        mock.stop = not_landed if gone.startswith("the stop") else then_silent  # type: ignore[method-assign]
+        loop.executor.abort.set()
+
+    person.on_wait = once_they_press
+    result = await loop.run()
+    assert result.reason == "kill switch"
+
+    assert COUNT not in person.said, "told to let go of an arm nothing is known to hold"
+    assert person.said == [AgentLoop.STILL_UNCONFIRMED], person.said
+    assert mock.sequence.count("rest") == 1, "the fold the run began with, and no other"
+    events = Transcript.read(result.run_dir / "transcript.jsonl")
+    assert _stages(events) == ["released", "skipped"], "and the record says why"
+    assert AgentLoop.STILL_UNCONFIRMED in [e["text"] for e in events if e["kind"] == "note"]
+
+
+async def test_an_enter_the_record_cannot_hold_still_gets_the_gripper_question(
+    tmp_path: Path,
+) -> None:
+    """The invitation said to put what the task needs in the gripper, so from the moment it is
+    answered the jaws may be holding something. Writing the answer down came first, and where the
+    disk was full the run ended as one nobody had answered and folded on it."""
+    mock = LeRobotMock(rest_pose=REST)
+    person = ScriptedPerson(mock, places=PLACED, answers=[True, False])
+    person.asks_a_person = True  # type: ignore[misc]
+    loop = AgentLoop(_by_hand(mock, person, tmp_path))
+
+    def full(*_args: Any, **_kwargs: Any) -> Any:
+        raise OSError(28, "No space left on device")
+
+    def fills_up(_person: ScriptedPerson) -> None:
+        loop.event_log.record = full  # type: ignore[method-assign]
+
+    person.on_wait = fills_up
+    with pytest.raises(OSError):
+        await loop.run()
+    assert [text for text, _until, _abort in person.asked] == [
+        AgentLoop.PLACE_IT,
+        AgentLoop.HAND_IT_BACK,
+    ]
 
 
 async def test_declaring_with_arguments_that_are_no_object_declares_nothing(

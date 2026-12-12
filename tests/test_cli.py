@@ -4406,6 +4406,68 @@ def test_a_press_past_the_end_of_a_run_loses_no_verdict(
     ],
     ids=["run", "pilot-team"],
 )
+def test_a_press_past_the_end_of_a_run_a_press_stopped_loses_no_verdict(
+    argv: list[str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The run somebody stopped with Ctrl-C is the one they are likeliest to press again in, and
+    there the next press raised through the verdict: no panel, and exit 130. It changes nothing
+    now, neither as the verdict prints nor while the end waits for the terminal to have been given
+    it (`ui.writing`), and the run comes out with its own exit code. Each press is a call of the
+    handler installed at that moment, and no signal is sent."""
+    from roboglot import ui
+    from roboglot.safety import KillSwitch
+
+    def press() -> None:
+        handler = signal.getsignal(signal.SIGINT)
+        assert callable(handler)
+        handler(signal.SIGINT, None)
+
+    monkeypatch.setattr(AfterTheClose, "heard", 0)
+    monkeypatch.setattr("roboglot.safety.OUTSTAYED_S", float("inf"))  # whatever the machine's load
+    install = KillSwitch.install
+    stopped: list[KillSwitch] = []
+
+    def installed_and_pressed(self: KillSwitch, *, keys: bool = True) -> None:
+        install(self, keys=keys)
+        stopped.append(self)
+        press()
+
+    printed = cli_mod._print_outcome
+
+    def pressed_then_printed(*args: Any, **kwargs: Any) -> None:
+        press()
+        printed(*args, **kwargs)
+
+    drain = ui.TerminalWriter.drain
+    waits: list[bool] = []
+
+    def pressed_in_the_wait(self: ui.TerminalWriter, timeout_s: float) -> bool:
+        if not waits:  # one that raised from every look would keep the wait going for good
+            waits.append(True)
+            press()
+        return drain(self, timeout_s)
+
+    monkeypatch.setattr(KillSwitch, "install", installed_and_pressed)
+    monkeypatch.setattr(cli_mod, "_print_outcome", pressed_then_printed)
+    monkeypatch.setattr(ui.TerminalWriter, "drain", pressed_in_the_wait)
+    result = runner.invoke(app, [*argv, "--llm", "fake", "--runs-dir", str(tmp_path)])
+    assert isinstance(result.exception, SystemExit), result.exception
+    assert result.exit_code == 1, result.output
+    assert "ABORTED" in result.output and "cost" in result.output, result.output
+    assert [ks.presses for ks in stopped] == [1], "the press that stopped the run, and no other"
+    assert waits and AfterTheClose.heard == 2, "one as the verdict printed, one in the wait"
+    (said,) = [p.read_text(encoding="utf-8") for p in tmp_path.rglob("terminal.txt")]
+    assert "cost" in said and "^C" not in said, said
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["run", "hello-world", "--robot", "microduck:mock"],
+        ["run", "team-hello"],
+    ],
+    ids=["run", "pilot-team"],
+)
 def test_a_run_leaves_a_press_doing_nothing_as_it_ends(argv: list[str], tmp_path: Path) -> None:
     result = runner.invoke(app, [*argv, "--llm", "fake", "--runs-dir", str(tmp_path)])
     assert isinstance(signal.getsignal(signal.SIGINT), AfterTheClose), result.output

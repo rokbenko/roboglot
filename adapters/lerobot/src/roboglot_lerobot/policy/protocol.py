@@ -80,7 +80,7 @@ TOKEN_ENV = "ROBOGLOT_POLICY_TOKEN"
 """Where the client reads a token from when `--policy-token` is not given."""
 DEFAULT_TOKEN_FILE = "~/.roboglot/policy.token"
 """Where `roboglot policy serve` writes a token when it is given no `--token-file`, and where the
-client reads one when it is given no other."""
+client reads one for a loopback address when it is given no other."""
 MIN_TOKEN_CHARS = 16
 """The shortest token either side takes. `roboglot policy serve` writes 64 hex digits, and 16 is
 still more than a client could guess over a network in a lifetime. A shorter one is refused

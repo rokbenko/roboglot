@@ -46,7 +46,7 @@ PINNED = b"import os\ndef read():\n\n    return 1\nclass Bus:\n"
 CHANGED = PINNED.replace(b"def read():", b"def read(self):")
 
 
-# The script loaded by path, as `tests/test_docs.py` loads `scripts/models_docs.py`, and
+# The script loaded by path, as `tests/test_docs.py` loads `docs/assets/architecture.py`, and
 # registered under its name first: its dataclasses carry string annotations, which the
 # standard library resolves through `sys.modules` and cannot for a module that is not there.
 _script = partial(load_script, SCRIPT, "upstream_drift")
@@ -580,6 +580,146 @@ def test_a_second_repository_takes_its_default_branch_unless_branches_names_one(
     )
     report = _one(script, plain, Store(urls))
     assert report.baselines[other].kind == "default" and report.baselines[other].name == "trunk"
+
+
+ENGINE = "acme/engine"
+"""A repository the widget's own install page installs at one commit."""
+INSTALLED = "c" * 40
+INSTALLER = (
+    "uv venv --python 3.12 .venv\nuv pip install \\\n"
+    '    "engine @ git+https://github.com/acme/engine.git@{commit}"\n'
+)
+"""An install page as MOSS's is written: one quoted requirement, at one full commit."""
+
+
+def _engine(
+    script: ModuleType, page: bytes | None, installed: bytes | None = None
+) -> dict[str, Any]:
+    """What GitHub answers for a widget whose `Install.md` reads `page` at its head, and for the
+    engine's one file at the pin and, given `installed`, at the commit the page installs. The
+    engine's default branch and its commits are not among them, so a run that asked for either
+    fails its test."""
+    found: dict[str, Any] = {
+        f"{script.API}/repos/{WIDGET}": json.dumps({"default_branch": "main"}).encode(),
+        f"{script.API}/repos/{WIDGET}/commits/main": json.dumps({"sha": HEAD}).encode(),
+        f"{script.RAW}/{WIDGET}/{HEAD}/Install.md": page,
+        f"{script.RAW}/{ENGINE}/{PIN}/engine/bus.py": PINNED,
+    }
+    if installed is not None:
+        found[f"{script.RAW}/{ENGINE}/{INSTALLED}/engine/bus.py"] = installed
+    return found
+
+
+def test_a_repository_the_module_says_is_installed_is_compared_at_the_commit_installed() -> None:
+    """MOSS's install page names one commit of dimOS, which is the one a rover runs, and the job
+    compared dimOS's refs with dimOS's own main: five of them read as changed every night, and
+    the issue could not close while nothing on a rover had moved. A module that says which page
+    installs a repository has its refs compared at the commit that page names, and a line that
+    changed there is drift, because a rover set up today runs it."""
+    script = _script()
+    repo = f"https://github.com/{ENGINE}"
+    refs = [
+        _ref("ENGINE_READ", "engine/bus.py", 2, repo=repo),
+        _ref("ENGINE_BUS", "engine/bus.py", 5, repo=repo),
+    ]
+    module = _module(refs, INSTALLED_BY={ENGINE: "Install.md"})
+    page = INSTALLER.format(commit=INSTALLED).encode()
+
+    report = _one(script, module, Store(_engine(script, page, PINNED)))
+    assert report.counts == {"not a file": 0, "same": 2}
+    baseline = report.baselines[ENGINE]
+    assert (baseline.kind, baseline.name, baseline.sha) == ("installed by", "Install.md", INSTALLED)
+    said = f"{ENGINE} installed by Install.md at {INSTALLED[:7]}"
+    assert said in script.summary_line(report)
+    assert script.exit_code([report]) == 0
+
+    report = _one(script, module, Store(_engine(script, page, CHANGED)))
+    assert [(row.ref, row.status) for row in report.rows] == [("ENGINE_READ", "changed")]
+    assert INSTALLED[:7] in report.rows[0].now
+    assert script.exit_code([report]) == 1
+
+
+def test_a_repository_no_module_says_is_installed_keeps_its_own_baseline() -> None:
+    """The other way round: an install page settles only the repository a module names for it. A
+    second repository it does not name is compared with its own default branch as before, the
+    page is never asked for, and the module's own repository keeps its branch beside one that is
+    installed."""
+    script = _script()
+    ref = _ref("ENGINE_READ", "engine/bus.py", 2, repo=f"https://github.com/{ENGINE}")
+    files = {"engine/bus.py": (PINNED, CHANGED)}
+    says: list[dict[str, Any]] = [{}, {"INSTALLED_BY": {"acme/other": "Install.md"}}]
+    for declared in says:
+        store = Store(_github(script, files, repo=ENGINE, default="trunk"))
+        report = _one(script, _module([ref], **declared), store)
+        baseline = report.baselines[ENGINE]
+        assert (baseline.kind, baseline.name) == ("default", "trunk")
+        assert [row.status for row in report.rows] == ["changed"]
+        assert not any("Install.md" in url for url in store.calls)
+
+    both = _module(
+        [_ref("READ", "src/thing.py", 2), ref], INSTALLED_BY={ENGINE: "Install.md"}, BRANCH="v2"
+    )
+    urls = _engine(script, INSTALLER.format(commit=INSTALLED).encode(), PINNED)
+    urls |= _github(script, {"src/thing.py": (PINNED, PINNED)}, branch="v2")
+    report = _one(script, both, Store(urls))
+    assert {repo: (b.kind, b.sha) for repo, b in report.baselines.items()} == {
+        WIDGET: ("branch", HEAD),
+        ENGINE: ("installed by", INSTALLED),
+    }
+
+
+@pytest.mark.parametrize(
+    ("page", "said"),
+    [
+        (INSTALLER.format(commit="main"), "names no full commit of acme/engine"),
+        (INSTALLER.format(commit=INSTALLED[:7]), "names no full commit of acme/engine"),
+        ("uv pip install engine==2.0\n", "names no full commit of acme/engine"),
+        (
+            INSTALLER.format(commit=INSTALLED) + INSTALLER.format(commit="d" * 40),
+            "names 2 commits of acme/engine",
+        ),
+        (None, "is gone"),
+    ],
+    ids=["a branch", "a short commit", "a release", "two commits", "no page"],
+)
+def test_an_install_page_that_stops_naming_one_commit_is_drift_and_says_so(
+    page: str | None, said: str
+) -> None:
+    """The day MOSS installs dimOS another way, what a rover runs is no longer what the refs were
+    read at and the job cannot say what is: falling back to the default branch would hide that
+    behind the old red. It is drift, one row with the page's name in it, and every ref it holds
+    up is counted."""
+    script = _script()
+    repo = f"https://github.com/{ENGINE}"
+    refs = [
+        _ref("ENGINE_READ", "engine/bus.py", 2, repo=repo),
+        _ref("ENGINE_BUS", "engine/bus.py", 5, repo=repo),
+    ]
+    module = _module(refs, INSTALLED_BY={ENGINE: "Install.md"})
+    urls = _engine(script, None if page is None else page.encode())
+    urls[script.contents_url(WIDGET, "Install.md", HEAD)] = None
+    report = _one(script, module, Store(urls))
+    assert [(row.ref, row.status) for row in report.rows] == [("ENGINE_READ", "baseline gone")]
+    assert report.counts["baseline gone"] == 2
+    assert report.rows[0].now.startswith(f"{WIDGET}'s Install.md {said}")
+    assert HEAD[:7] in report.rows[0].now
+    assert script.exit_code([report]) == 1
+
+
+def test_an_install_page_the_raw_host_refuses_is_unchecked_and_not_gone() -> None:
+    """The raw host's 404 alone is not an absence, as for a file at its pin: while the API still
+    has the page, nothing was found out about what it installs, and an outage never opens an
+    issue or closes one."""
+    script = _script()
+    ref = _ref("ENGINE_READ", "engine/bus.py", 2, repo=f"https://github.com/{ENGINE}")
+    module = _module([ref], INSTALLED_BY={ENGINE: "Install.md"})
+    urls = _engine(script, None)
+    urls[script.contents_url(WIDGET, "Install.md", HEAD)] = json.dumps({"type": "file"}).encode()
+    report = _one(script, module, Store(urls))
+    assert report.rows == [] and report.drift is False
+    (cause,) = report.blocked
+    assert cause == "raw.githubusercontent.com: said 404 for Install.md, which the API has"
+    assert script.exit_code([report]) == 2
 
 
 # ── versions ────────────────────────────────────────────────────────────────────────────
@@ -1790,14 +1930,15 @@ def test_a_pin_on_a_release_is_compared_with_the_newest_release_of_its_kind(
 
 
 def test_another_repository_a_module_cites_at_a_release_is_compared_with_its_newest() -> None:
-    """The arm's refs cite rustypot, the library under LeRobot 0.7.0's bus, at its v1.13.1 tag.
+    """The arm's refs cite rustypot, the library under LeRobot 0.7.0's bus, at its v1.16.0 tag.
     Compared with rustypot's default branch, `develop`, they would read as drift the day it
     moved a cited line, a release or none: the module names the release it read for each other
     repository, as `BRANCHES` names a branch, and a repository it names neither way is still
     compared with its default branch."""
     module = importlib.import_module("roboglot_lerobot.upstream_api")
     script = _script()
-    assert module.RELEASES == {"pollen-robotics/rustypot": "v1.13.1"}
+    assert module.RELEASES == {"pollen-robotics/rustypot": "v1.16.0"}
+    assert module.RUSTYPOT_VERSION == "1.16.0"
     files, _elsewhere = script.cited_of(module)
     cited = {f.repo for f in files}
     assert cited == {"huggingface/lerobot", "pollen-robotics/rustypot"}, cited
@@ -1811,6 +1952,24 @@ def test_another_repository_a_module_cites_at_a_release_is_compared_with_its_new
     widget = _module([], RELEASES={"someone/thing": "thing-v2.1"})
     assert script.declared_baseline(widget, "someone/thing").prefix == "thing-v"
     assert script.declared_baseline(widget, "someone/else").kind == "default"
+
+
+def test_moss_is_the_one_adapter_whose_second_repository_is_compared_as_it_is_installed() -> None:
+    """A rover runs the dimOS that MOSS's Software.md installs, so the MOSS module says so and its
+    dimOS refs cite the commit that page names. The requirement below is written as the page's is
+    at the pin, and the script has to find the pin's commit in it. No other module says anything
+    of the kind, so none of their baselines is settled this way."""
+    script = _script()
+    declaring = {m.__name__ for m, _a, _p in SUITE_ROWS if hasattr(m, "INSTALLED_BY")}
+    assert declaring == {"roboglot_moss.upstream_api"}
+    moss = importlib.import_module("roboglot_moss.upstream_api")
+    assert moss.INSTALLED_BY == {"dimensionalOS/dimos": "Software.md"}
+    assert script.declared_baseline(moss, "dimensionalOS/dimos").kind == "installed by"
+    assert script.declared_baseline(moss, "metrox-eth/moss").kind == "default"
+    page = f'    "dimos @ git+https://github.com/dimensionalOS/dimos.git@{moss.DIMOS_PIN}"\n'
+    assert script.commits_named(page, "dimensionalOS/dimos") == [moss.DIMOS_PIN]
+    files, _elsewhere = script.cited_of(moss)
+    assert {f.sha for f in files if f.repo == "dimensionalOS/dimos"} == {moss.DIMOS_PIN}
 
 
 def test_the_nightly_runs_the_script_with_what_it_needs_and_nothing_more() -> None:

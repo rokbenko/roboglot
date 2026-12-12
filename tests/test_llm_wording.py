@@ -21,12 +21,13 @@ from __future__ import annotations
 import io
 import keyword
 import re
-import subprocess
 import tokenize
 from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
+
+from tests.support import git_ls_files, load_script
 
 REPO = Path(__file__).resolve().parent.parent
 
@@ -71,6 +72,7 @@ WHOLE_FILES: dict[str, str] = {
     r"tests/test_(decisions_api.*|doctor|decision_llms|catalogue)\.py": "a vendor's",
     r"tests/test_(cli|command|docs|live_decision|pypi_readme)\.py": "a vendor's, or pinned words",
     r"tests/fake_(openai_.*|openrouter|decisions_api|systemone|laya)\.py": "stands in for one",
+    r"tests/fake_(anthropic|gemini)_api\.py": "stands in for one",
 }
 
 ANYWHERE: dict[str, str] = {
@@ -112,7 +114,6 @@ SENTENCES: dict[str, tuple[str, ...]] = {
     ),
     "RELEASING.md": ("schema to its model;",),
     "SECURITY.md": (
-        "model). It",
         "and refuses a model the checkpoint",
         "code trusted, a model a checkpoint",
     ),
@@ -343,6 +344,7 @@ MODELS_IN_GENERAL: dict[str, tuple[str, ...]] = {
     "CONTRIBUTING.md": ("Then the models pages, which",),
     "README.md": (
         "Which models work",
+        'href="#which-models-work"',
         "A run has up to three models in it",
         "in the section on models above",
     ),
@@ -391,20 +393,13 @@ SPAN = re.compile(r"`[^`\n]*`")
 
 
 def files_read() -> list[str]:
-    listed = subprocess.run(
-        ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
-        cwd=REPO,
-        capture_output=True,
-        check=True,
-    ).stdout.decode("utf-8")
-    return sorted(
+    return [
         path
-        for path in set(listed.split("\0"))
-        if path
-        and READ.fullmatch(path)
+        for path in git_ls_files(REPO, "--cached", "--others", "--exclude-standard")
+        if READ.fullmatch(path)
         and not any(pattern.fullmatch(path) for pattern in _WHOLE)
         and (REPO / path).exists()
-    )
+    ]
 
 
 def read(path: str) -> str | None:
@@ -587,13 +582,7 @@ def _names(path: str) -> Iterator[tuple[int, str, str, str]]:
 def test_no_name_in_roboglot_says_the_word_where_it_means_an_llm() -> None:
     allowed = [re.compile(pattern) for pattern in NAMES_MAY_STAY]
     found = []
-    code = subprocess.run(
-        ["git", "ls-files", "roboglot/*.py", "scripts/*.py"],
-        cwd=REPO,
-        capture_output=True,
-        check=True,
-    ).stdout.decode("utf-8")
-    for path in code.split():
+    for path in git_ls_files(REPO, "roboglot/*.py", "scripts/*.py"):
         if not (REPO / path).exists():
             continue
         spared = any(pattern.fullmatch(path) for pattern in allowed)
@@ -642,15 +631,9 @@ def test_text_about_every_kind_of_model_says_models() -> None:
     a sentence that counts the kinds as LLMs and a policy fails here. A released section of the
     changelog and a run's log keep what they said."""
     kept = re.compile(r"CHANGELOG\.md|docs/examples/lerobot/e\d+/.*|tests/test_llm_wording\.py")
-    listed = subprocess.run(
-        ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
-        cwd=REPO,
-        capture_output=True,
-        check=True,
-    ).stdout.decode("utf-8")
     found = []
-    for path in sorted(set(listed.split("\0"))):
-        if not path or not READ.fullmatch(path) or kept.fullmatch(path):
+    for path in git_ls_files(REPO, "--cached", "--others", "--exclude-standard"):
+        if not READ.fullmatch(path) or kept.fullmatch(path):
             continue
         text = read(path) if (REPO / path).exists() else None
         if text is None or not EVERY_KIND.search(text):
@@ -717,14 +700,7 @@ def test_a_shadow_row_recorded_before_the_rename_names_the_pilots_verb() -> None
 def test_the_example_logs_read_either_key() -> None:
     """E114's record says `model`, and a run from here on says `llm_id`. A log keeps what its run
     wrote, so the script that writes one has to read both."""
-    import importlib.util
-
-    spec = importlib.util.spec_from_file_location(
-        "example_log", REPO / "scripts" / "example_log.py"
-    )
-    assert spec is not None and spec.loader is not None
-    script = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(script)
+    script = load_script(REPO / "scripts" / "example_log.py", "example_log")
     assert script._pilot({"provider": "openai", "model": "gpt-6-sol"}) == "openai:gpt-6-sol"
     assert script._pilot({"provider": "openai", "llm_id": "gpt-6-sol"}) == "openai:gpt-6-sol"
     assert script._pilot({"provider": "fake"}) == "fake"

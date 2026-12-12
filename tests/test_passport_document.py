@@ -402,19 +402,27 @@ def test_the_view_shows_the_members_a_reader_knows_and_none_it_ignored() -> None
     assert (view["issued"], view["expires"]) == (ISSUED, EXPIRES)
 
 
-def test_a_did_too_long_to_be_an_ed25519_key_is_refused_before_it_is_decoded() -> None:
+def test_a_did_too_long_to_be_an_ed25519_key_is_refused_before_it_is_decoded(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """Decoding base58 costs the square of the length, so a kid of 16 KB in a hello would cost a
-    robot real time; one longer than any Ed25519 did:key is refused unread, in no time."""
-    import time
+    robot real time; one longer than any Ed25519 did:key is refused with nothing decoded."""
+    from roboglot.passport import keys
 
-    from roboglot.passport.keys import MAX_DID
+    assert len(KEY.did) <= keys.MAX_DID
+    decoded: list[int] = []
 
-    assert len(KEY.did) <= MAX_DID
-    started = time.perf_counter()
+    def counted(text: str) -> bytes:
+        decoded.append(len(text))
+        return b58decode(text)
+
+    monkeypatch.setattr(keys, "b58decode", counted)
+    assert public_from_did(KEY.did) == b58decode(KEY.did[len(keys.DID_PREFIX) :])[2:]
+    assert len(decoded) == 1, "the count misses the decode it is here to miss"
     with pytest.raises(PassportError) as refused:
         public_from_did("did:key:z" + "6" * 100_000)
     assert refused.value.rule == "rule 7" and "too long" in str(refused.value)
-    assert time.perf_counter() - started < 0.5
+    assert len(decoded) == 1, f"{decoded[-1]} characters were decoded first"
 
 
 def test_half_a_surrogate_pair_is_not_i_json_and_is_refused_before_anything_holds_it() -> None:

@@ -5,13 +5,11 @@ body:
   - type: markdown
     attributes:
       value: |
-        Thank you. One SO-101 has run `lerobot:real`, on one Windows laptop, for an afternoon
-        on 2026-09-15 and another on 2026-09-23, so yours is the second arm and the first on a
-        machine this project has not seen, and a report that says "it did not work" is worth as
-        much as one that says it did. Neither afternoon loaded a policy. The second reached the
-        arm by a registered name, with a rest pose recorded that the arm could not reach, and
-        most of its runs never moved the arm. What Roboglot changed after it has not met an arm
-        yet, so on a policy, a rest pose that parks and a release, yours is still the first.
+        Thank you. [docs/adapters/status.md](https://github.com/rokbenko/roboglot/blob/main/docs/adapters/status.md)
+        lists the days on record that an SO-101 has run `lerobot:real`, all on Windows and by this
+        project itself, so an arm and a machine it has not seen are what it lacks, and a
+        report that says "it did not work" is worth as much as one that says it did. None of those
+        days loaded a policy, so on a policy yours would be the first.
 
         Please follow [docs/adapters/lerobot/hardware-checklist.md](https://github.com/rokbenko/roboglot/blob/main/docs/adapters/lerobot/hardware-checklist.md)
         first. It is ordered so that nothing moves until step 10, because this arm has no
@@ -49,7 +47,7 @@ body:
         - "15: --by-hand, the starting pose set by hand"
         - "16: Ctrl-C with the arm in your hands"
         - "17: gripper closed on something soft"
-        - "18: a policy, wired up in your own code"
+        - "18: a learned policy, through roboglot policy serve"
     validations:
       required: true
   - type: dropdown
@@ -161,9 +159,10 @@ body:
       description: >-
         The whole session as you saw it, opening with
         the command that started the run and the version that ran it. Check it before you
-        paste: Roboglot replaces the values of `--api-key` and `--token` and the credentials
-        in a `--base-url`, an `--address` or a `--camera-url`, and nothing else on that
-        screen (see SECURITY.md).
+        paste: Roboglot replaces the values of `--api-key`, `--token`, `--host-token` and
+        `--policy-token`, the credentials in a `--base-url`, `--address`, `--map-address`,
+        `--camera-url`, `--decision-url` or `--policy-url`, and the credential-named keys of an
+        `--extra-body`, and nothing else on that screen (see SECURITY.md).
         A run driven from an MCP client writes no run directory, so there is none for those
         steps.
       render: text

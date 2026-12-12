@@ -239,9 +239,10 @@ def test_a_closed_port_refuses_every_read_and_write_as_lerobot_s_does() -> None:
 def test_a_torque_call_tries_every_motor_and_names_the_ones_that_did_not_answer() -> None:
     """LeRobot 0.7.0's torque calls try every motor whichever fails and then raise one error
     naming each that did not answer, in the order of their ids (motors_bus.py lines 642 to 648,
-    rustypot's bus.rs lines 237 to 254). A motor in `unanswered` keeps its torque and every other
-    one takes the write, on a release, a take-hold, the connect's configure, which raises on its
-    way in and leaves the others limp, and the disconnect, which shuts the port all the same."""
+    rustypot's bus.rs lines 237 to 254 at its v1.13.1 tag). A motor in `unanswered` keeps its
+    torque and every other one takes the write, on a release, a take-hold, the connect's
+    configure, which raises on its way in and leaves the others limp, and the disconnect, which
+    shuts the port all the same."""
     arm = _follower()
     arm.connect(False)
     arm.unanswered = {"gripper", "elbow_flex"}

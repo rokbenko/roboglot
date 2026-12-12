@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import math
 import re
+import sys
 from collections.abc import AsyncIterator, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Literal, Protocol, runtime_checkable
@@ -35,15 +36,36 @@ class AdapterNotInstalled(AdapterError):
     Both causes read the same on purpose, because the fix is the same command: the extra
     buys the adapter distribution and the SDK its real backend wants. The one case where
     that command can succeed and leave the SDK missing anyway is a python_version marker,
-    which is why both hardware pages answer it in their troubleshooting tables."""
+    which is LeRobot's alone and is said after the command (`no_lerobot_here`)."""
 
     def __init__(self, adapter: str, extra: str, *, also: str | None = None) -> None:
         """`also` is a sentence said after the fix: another distribution's claim to the name,
-        which was left out (`factory.left_out_line`)."""
+        which was left out (`factory.left_out_line`), or why the fix installs no SDK on this
+        Python (`no_lerobot_here`)."""
         said = f"adapter {adapter!r} needs an extra: uv pip install '{extra}'"
         super().__init__(f"{said}; {also}" if also else said)
         self.adapter = adapter
         self.extra = extra
+
+
+LEROBOT_PYTHONS = ((3, 12), (3, 13))
+"""The Pythons `roboglot[lerobot]` and `roboglot[lerobot-vla]` install LeRobot on, which are the
+ones its own classifiers name: it asks for 3.12, and it holds numpy below 2.3, which has no wheel
+for 3.14. The same as the markers in adapters/lerobot/pyproject.toml, which a test reads. On any
+other the install succeeds and brings the adapter alone, whose mock needs no SDK."""
+
+
+def no_lerobot_here(here: tuple[int, int] | None = None) -> str | None:
+    """Why installing the arm's extras brings no LeRobot on this Python, and which Python does, or
+    None where it does. `here` is the Python asked about, (major, minor), by default this one."""
+    here = here or sys.version_info[:2]
+    if here in LEROBOT_PYTHONS:
+        return None
+    takes = " or ".join(f"{major}.{minor}" for major, minor in LEROBOT_PYTHONS)
+    return (
+        f"LeRobot has no build for Python {here[0]}.{here[1]}: the real arm and its learned "
+        f"policies need Python {takes}"
+    )
 
 
 # ── the rest pose ───────────────────────────────────────────────────────────────────────
@@ -407,12 +429,12 @@ class PolicyChoice:
 
     The address comes from the flag alone, never from the environment or the registry, because
     one line in a `.env` would otherwise put a policy in charge of every run. The token may come
-    from `ROBOGLOT_POLICY_TOKEN` or the file the server writes, which the arm's client reads when
-    none was typed. `url` is held redacted from the moment it is given, as the client holds it
-    (`roboglot.command.redacted_url`), so every header, record and refusal that names the server
-    says what argv redaction would have said. An address redaction cannot read is refused
-    without being quoted, since it would otherwise be held as typed. The address as typed and
-    the token go only to the adapter that builds the client (`reach`).
+    from `ROBOGLOT_POLICY_TOKEN` or, for a server on this machine, the file it writes, which the
+    arm's client reads when none was typed. `url` is held redacted from the moment it is given, as
+    the client holds it (`roboglot.command.redacted_url`), so every header, record and refusal
+    that names the server says what argv redaction would have said. An address redaction cannot
+    read is refused without being quoted, since it would otherwise be held as typed. The address
+    as typed and the token go only to the adapter that builds the client (`reach`).
 
     `hf:NAME` (`POLICY_ENDPOINT`) is a server `roboglot policy endpoint up NAME` started on a
     Hugging Face Endpoint, still named on the flag and nowhere else: the arm's adapter finds

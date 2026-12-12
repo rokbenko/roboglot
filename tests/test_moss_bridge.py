@@ -12,7 +12,6 @@ from __future__ import annotations
 import ast
 import contextlib
 import http.client
-import importlib.util
 import itertools
 import json
 import os
@@ -22,6 +21,7 @@ import sys
 import threading
 import time
 from dataclasses import replace
+from functools import partial
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -30,21 +30,13 @@ import pytest
 
 from roboglot_moss import upstream_api as up
 from tests.conftest import REPO
+from tests.support import load_script, until
 
 BRIDGE = REPO / "bridge" / "moss" / "roboglot_moss_bridge.py"
 
 
-def load_bridge() -> ModuleType:
-    """It lives outside the package on purpose: Roboglot's core must never import it."""
-    spec = importlib.util.spec_from_file_location("roboglot_moss_bridge", BRIDGE)
-    assert spec and spec.loader
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module
-    spec.loader.exec_module(module)
-    return module
-
-
-B = load_bridge()
+# it lives outside the package on purpose: Roboglot's core must never import it
+B = load_script(BRIDGE, "roboglot_moss_bridge")
 
 
 class Clock:
@@ -97,11 +89,7 @@ def _at_its_timeout(clock: Clock, fn: Any, seconds: float) -> Any:
     return slow
 
 
-def _wait(predicate: Any, limit_s: float = 10.0) -> None:
-    deadline = time.monotonic() + limit_s
-    while not predicate():
-        assert time.monotonic() < deadline, "timed out waiting"
-        time.sleep(0.02)
+_wait = partial(until, every_s=0.02, what="the bridge never got there")
 
 
 # ── the rules this file lives by ────────────────────────────────────────────────────────
@@ -271,13 +259,13 @@ def test_hello_on_moss_litter_reports_the_mission_and_an_arm_that_does_not_answe
 def test_with_no_moss_arm_run_nothing_waits_on_an_rpc_that_cannot_answer() -> None:
     """A coordinator that is not running makes every RPC wait out its timeout, and the arm is
     read before every verb and cancelled in every stop, so neither is asked at all."""
-    bridge = B.fake_bridge(arm=False, fps=0)
-    started = time.monotonic()
+    bridge, clock = B.fake_bridge(arm=False, fps=0), Clock()
+    _all_on(clock, bridge)
     doc = bridge.stop()
     assert doc["ok"] and doc["arm"] is None
     assert any("nothing to cancel" in d for d in doc["did"])
     assert bridge.arm_doc()["answering"] is False
-    assert time.monotonic() - started < 0.5
+    assert clock.t == 0.0, f"something waited {clock.t:g} s"
     assert bridge.bus.cancels == 0 and bridge.bus.arm_asks == 0
     bridge.close()
 
@@ -2160,10 +2148,13 @@ def test_the_protocol_end_to_end_over_loopback(served: Any) -> None:
 
 def test_the_pump_runs_on_its_own_thread_at_the_missions_rate(served: Any) -> None:
     bridge, port = served
+
+    def twists() -> list[Any]:
+        return [v for _, _, v in bridge.bus.published if len(v) == 2]
+
     _ask(port, "POST", "/twist", {"vx": 0.1, "wz": 0.0})
-    time.sleep(B.FAKE_UPSTREAM.deadman_s + 0.3)
-    twists = [v for _, _, v in bridge.bus.published if len(v) == 2]
-    assert twists[-1] == (0.0, 0.0), "the deadman's one zero, sent by the pump on its own"
-    count = len(twists)
+    # the deadman's one zero, sent by the pump on its own
+    _wait(lambda: twists() and twists()[-1] == (0.0, 0.0))
+    count = len(twists())
     time.sleep(0.3)
-    assert len([v for _, _, v in bridge.bus.published if len(v) == 2]) == count
+    assert len(twists()) == count

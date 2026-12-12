@@ -29,6 +29,11 @@ from tests import systemd_reading
 
 SIM = {"kind": "sim", "model": "a computer standing in for a robot's own"}
 PASSPHRASE = "correct horse battery staple"
+INSTALLED = Path("/usr/bin/roboglot").absolute().as_posix()
+"""Where the wizard finds roboglot: `/usr/bin/roboglot` on Linux and macOS, and on Windows the
+same with a drive in front, since from Python 3.13 on a path without one is not absolute there.
+The wizard makes a path absolute that is not, and on Windows that writes backslashes into it, which
+no unit can hold."""
 
 
 class NoQuestions:
@@ -629,7 +634,7 @@ def test_the_unit_runs_as_the_account_whose_uid_runs_the_wizard_whatever_user_sa
             monkeypatch.delenv(variable, raising=False)
         else:
             monkeypatch.setenv(variable, value)
-    monkeypatch.setattr(wizard.shutil, "which", lambda _name: "/usr/bin/roboglot")
+    monkeypatch.setattr(wizard.shutil, "which", lambda _name: INSTALLED)
     monkeypatch.setattr(wizard.tempfile, "mkdtemp", lambda *_args, **_kwargs: str(tmp_path))
     ran: list[list[str]] = []
     assert wizard.install_service(
@@ -671,7 +676,7 @@ def test_the_unit_never_runs_as_another_uid_than_the_one_that_ran_the_wizard(
     another uid, had the networked service run as root or as another account. Each is refused
     by name now, and nothing is staged."""
     runs_as(monkeypatch, name, named=named)
-    monkeypatch.setattr(wizard.shutil, "which", lambda _name: "/usr/bin/roboglot")
+    monkeypatch.setattr(wizard.shutil, "which", lambda _name: INSTALLED)
     staged: list[str] = []
 
     def mkdtemp(*_args: object, **_kwargs: object) -> str:
@@ -710,7 +715,7 @@ def test_a_uid_with_no_account_a_unit_can_name_installs_nothing_and_says_why(
     else:
         runs_as(monkeypatch, None if account is None else str(account))
     monkeypatch.setenv("USER", "robotuser")
-    monkeypatch.setattr(wizard.shutil, "which", lambda _name: "/usr/bin/roboglot")
+    monkeypatch.setattr(wizard.shutil, "which", lambda _name: INSTALLED)
     staged: list[str] = []
 
     def mkdtemp(*_args: object, **_kwargs: object) -> str:

@@ -20,7 +20,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 
 from roboglot.adapters.base import AdapterError
-from roboglot.adapters.catalogue import Tier
+from roboglot.adapters.catalogue import ARM_BENCH, Tier, arm_history
 from roboglot.adapters.manifest import Datasheet, Figure
 from roboglot_lerobot import upstream_api as up
 
@@ -251,9 +251,8 @@ ARMS: dict[str, ArmType] = {
             tier=Tier(
                 "verified",
                 owner="rok",
-                date="2026-09-15",
-                note="one SO-101, driven on LeRobot 0.6.1 on 2026-09-15 and again on "
-                "2026-09-23; LeRobot 0.7.0's bus has not met it",
+                date=ARM_BENCH[0].day,
+                note=arm_history(),
             ),
             servos=_SO_SERVOS,
             encoder_ticks=SO_ENCODER_TICKS,

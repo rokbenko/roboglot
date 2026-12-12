@@ -1,0 +1,139 @@
+Roboglot
+Copyright 2026 Rok Benko and the Roboglot contributors
+
+Licensed under the Apache License, Version 2.0.
+
+Roboglot is an independent community project. It is not affiliated with or
+endorsed by Pollen Robotics or Hugging Face. "Microduck" is used nominatively
+to describe compatibility.
+
+This project builds on, interoperates with, and is grateful to:
+
+  * Microduck (pollen-robotics/microduck) — the robot's onboard daemon stack
+    (robotd, mediad, padd, tofd, configd, updaterd, btd) and its JSON-RPC
+    contract (duck-ipc-proto). Apache-2.0.
+    https://github.com/pollen-robotics/microduck
+
+  * microduck_rl (pollen-robotics/microduck_rl): where Pollen Robotics
+    trains the Microduck's walking policy. Code Apache-2.0. Roboglot cites
+    the velocity ranges its walking task trains with, as facts, and neither
+    imports nor vendors any of it.
+    https://github.com/pollen-robotics/microduck_rl
+
+  * Model Context Protocol Python SDK (modelcontextprotocol/python-sdk). MIT.
+    https://github.com/modelcontextprotocol/python-sdk
+
+  * DrEureka (Ma et al.) — the "LLM-written rewards" idea behind the
+    learned-verbs roadmap. https://eureka-research.github.io/dr-eureka/
+
+  * LeRobot (huggingface/lerobot) — the robot and policy interfaces the
+    lerobot adapter targets. Apache-2.0. Optional extras roboglot[lerobot] and,
+    for the policy server (roboglot policy serve), roboglot[lerobot-vla], which
+    also pulls transformers (huggingface/transformers, Apache-2.0).
+    https://github.com/huggingface/lerobot
+
+  * Learned policies for the SO-101 arm (ACT, SmolVLA, pi05) - roboglot policy
+    serve loads a LeRobot checkpoint that you name, at the revision you name,
+    into your own Hugging Face cache. NO policy weights are included in this
+    project, and each checkpoint is under its own licence: SmolVLA's base is
+    Apache-2.0, lerobot/pi05_base is tagged gemma on its card while LeRobot's
+    documentation says Apache 2.0, and its tokenizer
+    (google/paligemma-3b-pt-224) is gated behind a licence of its own. FLUX 3
+    Action (black-forest-labs), which Roboglot does not serve, is under the FLUX
+    Kommunity License, which grants robot control, a Robotics Use in its
+    words, for non-commercial purposes; its carve-out for Qualifying Users
+    covers commercial use of the model's Outputs, on conditions, and does not
+    say it reaches a Robotics Use. docs/guides/policies.md links where each licence
+    was read.
+    https://huggingface.co/lerobot
+    https://huggingface.co/black-forest-labs/flux-3-action-so101
+
+  * SO-ARM100 (TheRobotStudio/SO-ARM100): the repository of the SO-101
+    arm's designers, whose URDFs the lerobot adapter reads some of its arms'
+    datasheet figures from, cited as facts. Apache-2.0. Nothing vendored and
+    nothing fetched.
+    https://github.com/TheRobotStudio/SO-ARM100
+
+  * roslibpy (gramaziokohler/roslibpy, MIT) and rosbridge_suite
+    (RobotWebTools/rosbridge_suite, BSD-3-Clause) — the client library and
+    the protocol the rosbridge adapter speaks. Optional extra
+    roboglot[rosbridge]. Message definitions come from ros2/common_interfaces
+    (Apache-2.0).
+    https://github.com/gramaziokohler/roslibpy
+
+  * python-zeroconf (LGPL-2.1) and paho-mqtt (EPL-2.0 / EDL-1.0) — LAN
+    discovery and the MQTT team bus. Optional extra roboglot[lan], imported
+    lazily and never on the default path.
+    https://github.com/python-zeroconf/python-zeroconf
+
+  * Open Duck Mini (apirrone/Open_Duck_Mini) — the open source 3D printed
+    biped the open_duck adapter targets, and the source of its walk policy.
+    Apache-2.0. Nothing vendored: no ONNX policy, no CAD, no meshes and no
+    sounds are distributed with Roboglot. You fetch them onto your own robot.
+    https://github.com/apirrone/Open_Duck_Mini
+
+  * Open Duck Mini Runtime (apirrone/Open_Duck_Mini_Runtime) — the on-robot
+    runtime that Roboglot's bridge daemon imports. It carries NO LICENSE FILE,
+    so all rights are reserved by its authors: Roboglot vendors none of it,
+    depends on none of it, and never redistributes it. You install it on your
+    own robot from upstream. Method and constant names are cited as facts.
+    https://github.com/apirrone/Open_Duck_Mini_Runtime
+
+  * XLeRobot (Vector-Wangel/XLeRobot) - the open source dual-arm mobile
+    manipulator the xlerobot adapter targets. Apache-2.0. Roboglot speaks its
+    ZeroMQ host protocol and imports none of it: upstream is not an
+    installable package. Nothing vendored, no kinematics copied, no CAD and
+    no meshes distributed. Names, ports and wire keys are cited as facts.
+    https://github.com/Vector-Wangel/XLeRobot
+
+  * AlohaMini (liyiteng/AlohaMini) and its driver fork
+    (liyiteng/lerobot_alohamini) - the bimanual robot on a lift the alohamini
+    adapter targets. Apache-2.0; the fork's driver files additionally carry
+    HuggingFace copyright headers, as a fork of huggingface/lerobot.
+    Roboglot speaks its ZeroMQ host protocol and imports none of it: the fork
+    is unpublished and calls itself `lerobot`. The host wrapper Roboglot ships
+    in bridge/alohamini/ wraps upstream's own host at runtime on your robot
+    and vendors no upstream code. URDF and BOM are referenced, never
+    distributed.
+    https://github.com/liyiteng/AlohaMini
+
+  * ToddlerBot (hshi74/toddlerbot) - the open source humanoid the toddlerbot
+    adapter targets. Its code is MIT. **Its design files, including
+    everything under descriptions/ (STL and MJCF), are CC BY-NC-SA 4.0 and
+    therefore non-commercial: Roboglot distributes none of it.** No keyframes,
+    no checkpoints, no meshes and no calibration are included. The daemon
+    Roboglot ships in bridge/toddlerbot/ runs on your robot inside upstream's
+    own environment, imports upstream there, and vendors nothing. Method,
+    file and config names are cited as facts.
+    https://github.com/hshi74/toddlerbot
+
+  * Huebot, by Leif Rydenfalk: the small biped the huebot adapter targets.
+    Its own API is closed, so Roboglot speaks to a shim its maker is writing
+    for the robot, which is to answer the Microduck's JSON-RPC contract
+    (duck-ipc-proto, above), and imports none of the maker's code. The
+    walking-robot-kit, the electronics, firmware and control software
+    the maker's page links to, is Apache-2.0 and CC BY-SA 4.0, and Roboglot
+    neither uses nor distributes it. Names are cited as facts.
+    https://ce-net.com/huebot
+
+  * MOSS (metrox-eth/moss), by Laurent Genoud (Show Robotics): the small
+    tracked rover that picks up litter, which the moss adapter targets.
+    Its code is Apache-2.0, its hardware design files CERN-OHL-S-2.0 and
+    its documentation CC BY 4.0. Roboglot speaks its cockpit over HTTP and
+    imports none of it. The bridge Roboglot ships in bridge/moss/ runs on your
+    rover in MOSS's own environment, imports MOSS and dimOS there, and runs
+    the maker's own arm script as a subprocess, vendoring nothing. Names,
+    routes and constants are cited as facts.
+    https://github.com/metrox-eth/moss
+
+  * dimOS (dimensionalOS/dimos), by Dimensional Inc.: the robotics
+    framework MOSS's software runs on. Apache-2.0. Roboglot's bridge imports
+    it lazily on your rover, where you installed it with MOSS, and vendors
+    none of it.
+    https://github.com/dimensionalOS/dimos
+
+No logos, meshes, CAD, ONNX policies, keyframes, checkpoints, sounds,
+videos, or other brand assets from any of these projects are distributed
+with Roboglot. Where an upstream's design files are non-commercially
+licensed, as ToddlerBot's and microduck_rl's are, Roboglot includes none of
+them at all.

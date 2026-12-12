@@ -1,0 +1,1130 @@
+{
+ "bodies": {
+  "auto tools, binds its thinking": {
+   "max_tokens": 16000,
+   "messages": [
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "image",
+       "source": {
+        "type": "base64",
+        "media_type": "image/png",
+        "data": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+       }
+      },
+      {
+       "type": "text",
+       "text": "Step 1. A ball, 0.4 m ahead.",
+       "cache_control": {
+        "type": "ephemeral"
+       }
+      }
+     ]
+    }
+   ],
+   "model": "claude-opus-5-5",
+   "fallbacks": "default",
+   "output_config": {
+    "effort": "medium"
+   },
+   "system": [
+    {
+     "type": "text",
+     "text": "You pilot one robot.\nCall one tool a turn. The café is 2 m away.",
+     "cache_control": {
+      "type": "ephemeral"
+     }
+    }
+   ],
+   "thinking": {
+    "type": "adaptive",
+    "display": "summarized",
+    "block_binding": {
+     "prefix_mismatch_behavior": "drop_block"
+    }
+   },
+   "tool_choice": {
+    "type": "auto",
+    "disable_parallel_tool_use": true
+   },
+   "tools": [
+    {
+     "name": "walk",
+     "description": "Walk at a speed for a time.",
+     "input_schema": {
+      "title": "WalkParams",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+       "vx": {
+        "title": "Vx",
+        "type": "number",
+        "default": 0.0,
+        "maximum": 0.3
+       },
+       "duration_s": {
+        "type": "number",
+        "exclusiveMinimum": 0,
+        "description": "seconds"
+       },
+       "gait": {
+        "type": "string",
+        "enum": [
+         "slow",
+         "fast"
+        ]
+       },
+       "note": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null
+       }
+      },
+      "required": [
+       "duration_s"
+      ]
+     }
+    },
+    {
+     "name": "stop",
+     "description": "Stop.",
+     "input_schema": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+     }
+    }
+   ]
+  },
+  "forced tools, binds its thinking": {
+   "max_tokens": 16000,
+   "messages": [
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "image",
+       "source": {
+        "type": "base64",
+        "media_type": "image/png",
+        "data": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+       }
+      },
+      {
+       "type": "text",
+       "text": "Step 1. A ball, 0.4 m ahead.",
+       "cache_control": {
+        "type": "ephemeral"
+       }
+      }
+     ]
+    }
+   ],
+   "model": "claude-haiku-5-5",
+   "fallbacks": "default",
+   "output_config": {
+    "effort": "medium"
+   },
+   "system": [
+    {
+     "type": "text",
+     "text": "You pilot one robot.\nCall one tool a turn. The café is 2 m away.",
+     "cache_control": {
+      "type": "ephemeral"
+     }
+    }
+   ],
+   "thinking": {
+    "type": "adaptive",
+    "display": "summarized",
+    "block_binding": {
+     "prefix_mismatch_behavior": "drop_block"
+    }
+   },
+   "tool_choice": {
+    "type": "any",
+    "disable_parallel_tool_use": true
+   },
+   "tools": [
+    {
+     "name": "walk",
+     "description": "Walk at a speed for a time.",
+     "input_schema": {
+      "title": "WalkParams",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+       "vx": {
+        "title": "Vx",
+        "type": "number",
+        "default": 0.0,
+        "maximum": 0.3
+       },
+       "duration_s": {
+        "type": "number",
+        "exclusiveMinimum": 0,
+        "description": "seconds"
+       },
+       "gait": {
+        "type": "string",
+        "enum": [
+         "slow",
+         "fast"
+        ]
+       },
+       "note": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null
+       }
+      },
+      "required": [
+       "duration_s"
+      ]
+     }
+    },
+    {
+     "name": "stop",
+     "description": "Stop.",
+     "input_schema": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+     }
+    }
+   ]
+  },
+  "forced tools": {
+   "max_tokens": 16000,
+   "messages": [
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "image",
+       "source": {
+        "type": "base64",
+        "media_type": "image/png",
+        "data": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+       }
+      },
+      {
+       "type": "text",
+       "text": "Step 1. A ball, 0.4 m ahead.",
+       "cache_control": {
+        "type": "ephemeral"
+       }
+      }
+     ]
+    }
+   ],
+   "model": "claude-sonnet-5",
+   "fallbacks": "default",
+   "output_config": {
+    "effort": "medium"
+   },
+   "system": [
+    {
+     "type": "text",
+     "text": "You pilot one robot.\nCall one tool a turn. The café is 2 m away.",
+     "cache_control": {
+      "type": "ephemeral"
+     }
+    }
+   ],
+   "thinking": {
+    "type": "adaptive",
+    "display": "summarized"
+   },
+   "tool_choice": {
+    "type": "any",
+    "disable_parallel_tool_use": true
+   },
+   "tools": [
+    {
+     "name": "walk",
+     "description": "Walk at a speed for a time.",
+     "input_schema": {
+      "title": "WalkParams",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+       "vx": {
+        "title": "Vx",
+        "type": "number",
+        "default": 0.0,
+        "maximum": 0.3
+       },
+       "duration_s": {
+        "type": "number",
+        "exclusiveMinimum": 0,
+        "description": "seconds"
+       },
+       "gait": {
+        "type": "string",
+        "enum": [
+         "slow",
+         "fast"
+        ]
+       },
+       "note": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null
+       }
+      },
+      "required": [
+       "duration_s"
+      ]
+     }
+    },
+    {
+     "name": "stop",
+     "description": "Stop.",
+     "input_schema": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+     }
+    }
+   ]
+  },
+  "forced tools, no effort": {
+   "max_tokens": 16000,
+   "messages": [
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "image",
+       "source": {
+        "type": "base64",
+        "media_type": "image/png",
+        "data": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+       }
+      },
+      {
+       "type": "text",
+       "text": "Step 1. A ball, 0.4 m ahead.",
+       "cache_control": {
+        "type": "ephemeral"
+       }
+      }
+     ]
+    }
+   ],
+   "model": "claude-haiku-4-5",
+   "fallbacks": "default",
+   "system": [
+    {
+     "type": "text",
+     "text": "You pilot one robot.\nCall one tool a turn. The café is 2 m away.",
+     "cache_control": {
+      "type": "ephemeral"
+     }
+    }
+   ],
+   "thinking": {
+    "type": "adaptive",
+    "display": "summarized"
+   },
+   "tool_choice": {
+    "type": "any",
+    "disable_parallel_tool_use": true
+   },
+   "tools": [
+    {
+     "name": "walk",
+     "description": "Walk at a speed for a time.",
+     "input_schema": {
+      "title": "WalkParams",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+       "vx": {
+        "title": "Vx",
+        "type": "number",
+        "default": 0.0,
+        "maximum": 0.3
+       },
+       "duration_s": {
+        "type": "number",
+        "exclusiveMinimum": 0,
+        "description": "seconds"
+       },
+       "gait": {
+        "type": "string",
+        "enum": [
+         "slow",
+         "fast"
+        ]
+       },
+       "note": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null
+       }
+      },
+      "required": [
+       "duration_s"
+      ]
+     }
+    },
+    {
+     "name": "stop",
+     "description": "Stop.",
+     "input_schema": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+     }
+    }
+   ]
+  },
+  "no fallbacks": {
+   "max_tokens": 16000,
+   "messages": [
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "image",
+       "source": {
+        "type": "base64",
+        "media_type": "image/png",
+        "data": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+       }
+      },
+      {
+       "type": "text",
+       "text": "Step 1. A ball, 0.4 m ahead.",
+       "cache_control": {
+        "type": "ephemeral"
+       }
+      }
+     ]
+    }
+   ],
+   "model": "claude-sonnet-5",
+   "output_config": {
+    "effort": "medium"
+   },
+   "system": [
+    {
+     "type": "text",
+     "text": "You pilot one robot.\nCall one tool a turn. The café is 2 m away.",
+     "cache_control": {
+      "type": "ephemeral"
+     }
+    }
+   ],
+   "thinking": {
+    "type": "adaptive",
+    "display": "summarized"
+   },
+   "tool_choice": {
+    "type": "any",
+    "disable_parallel_tool_use": true
+   },
+   "tools": [
+    {
+     "name": "walk",
+     "description": "Walk at a speed for a time.",
+     "input_schema": {
+      "title": "WalkParams",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+       "vx": {
+        "title": "Vx",
+        "type": "number",
+        "default": 0.0,
+        "maximum": 0.3
+       },
+       "duration_s": {
+        "type": "number",
+        "exclusiveMinimum": 0,
+        "description": "seconds"
+       },
+       "gait": {
+        "type": "string",
+        "enum": [
+         "slow",
+         "fast"
+        ]
+       },
+       "note": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null
+       }
+      },
+      "required": [
+       "duration_s"
+      ]
+     }
+    },
+    {
+     "name": "stop",
+     "description": "Stop.",
+     "input_schema": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+     }
+    }
+   ]
+  },
+  "no cache": {
+   "max_tokens": 16000,
+   "messages": [
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "image",
+       "source": {
+        "type": "base64",
+        "media_type": "image/png",
+        "data": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+       }
+      },
+      {
+       "type": "text",
+       "text": "Step 1. A ball, 0.4 m ahead."
+      }
+     ]
+    }
+   ],
+   "model": "claude-sonnet-5",
+   "fallbacks": "default",
+   "output_config": {
+    "effort": "medium"
+   },
+   "system": "You pilot one robot.\nCall one tool a turn. The café is 2 m away.",
+   "thinking": {
+    "type": "adaptive",
+    "display": "summarized"
+   },
+   "tool_choice": {
+    "type": "any",
+    "disable_parallel_tool_use": true
+   },
+   "tools": [
+    {
+     "name": "walk",
+     "description": "Walk at a speed for a time.",
+     "input_schema": {
+      "title": "WalkParams",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+       "vx": {
+        "title": "Vx",
+        "type": "number",
+        "default": 0.0,
+        "maximum": 0.3
+       },
+       "duration_s": {
+        "type": "number",
+        "exclusiveMinimum": 0,
+        "description": "seconds"
+       },
+       "gait": {
+        "type": "string",
+        "enum": [
+         "slow",
+         "fast"
+        ]
+       },
+       "note": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null
+       }
+      },
+      "required": [
+       "duration_s"
+      ]
+     }
+    },
+    {
+     "name": "stop",
+     "description": "Stop.",
+     "input_schema": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+     }
+    }
+   ]
+  },
+  "no thinking display": {
+   "max_tokens": 16000,
+   "messages": [
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "image",
+       "source": {
+        "type": "base64",
+        "media_type": "image/png",
+        "data": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+       }
+      },
+      {
+       "type": "text",
+       "text": "Step 1. A ball, 0.4 m ahead.",
+       "cache_control": {
+        "type": "ephemeral"
+       }
+      }
+     ]
+    }
+   ],
+   "model": "claude-sonnet-5",
+   "fallbacks": "default",
+   "output_config": {
+    "effort": "medium"
+   },
+   "system": [
+    {
+     "type": "text",
+     "text": "You pilot one robot.\nCall one tool a turn. The café is 2 m away.",
+     "cache_control": {
+      "type": "ephemeral"
+     }
+    }
+   ],
+   "tool_choice": {
+    "type": "any",
+    "disable_parallel_tool_use": true
+   },
+   "tools": [
+    {
+     "name": "walk",
+     "description": "Walk at a speed for a time.",
+     "input_schema": {
+      "title": "WalkParams",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+       "vx": {
+        "title": "Vx",
+        "type": "number",
+        "default": 0.0,
+        "maximum": 0.3
+       },
+       "duration_s": {
+        "type": "number",
+        "exclusiveMinimum": 0,
+        "description": "seconds"
+       },
+       "gait": {
+        "type": "string",
+        "enum": [
+         "slow",
+         "fast"
+        ]
+       },
+       "note": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null
+       }
+      },
+      "required": [
+       "duration_s"
+      ]
+     }
+    },
+    {
+     "name": "stop",
+     "description": "Stop.",
+     "input_schema": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+     }
+    }
+   ]
+  },
+  "a history": {
+   "max_tokens": 16000,
+   "messages": [
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "text",
+       "text": "task picture sketch.png:"
+      },
+      {
+       "type": "image",
+       "source": {
+        "type": "base64",
+        "media_type": "image/png",
+        "data": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+       }
+      },
+      {
+       "type": "text",
+       "text": "camera front:"
+      },
+      {
+       "type": "image",
+       "source": {
+        "type": "base64",
+        "media_type": "image/png",
+        "data": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+       }
+      },
+      {
+       "type": "text",
+       "text": "camera top:"
+      },
+      {
+       "type": "image",
+       "source": {
+        "type": "base64",
+        "media_type": "image/png",
+        "data": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+       }
+      },
+      {
+       "type": "text",
+       "text": "Step 1. Two cameras."
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "content": [
+      {
+       "type": "thinking",
+       "thinking": "It is ahead.",
+       "signature": "c2lnbmVk"
+      },
+      {
+       "type": "redacted_thinking",
+       "data": "cmVkYWN0ZWQ="
+      },
+      {
+       "type": "text",
+       "text": "Walking up to it."
+      },
+      {
+       "type": "tool_use",
+       "id": "toolu_01",
+       "name": "walk",
+       "input": {
+        "duration_s": 1.0
+       }
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "tool_result",
+       "tool_use_id": "toolu_01",
+       "content": [
+        {
+         "type": "text",
+         "text": "Walked 0.1 m."
+        },
+        {
+         "type": "text",
+         "text": "camera front:"
+        },
+        {
+         "type": "image",
+         "source": {
+          "type": "base64",
+          "media_type": "image/png",
+          "data": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+         }
+        }
+       ],
+       "cache_control": {
+        "type": "ephemeral"
+       }
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "content": [
+      {
+       "type": "text",
+       "text": "Near enough."
+      },
+      {
+       "type": "tool_use",
+       "id": "toolu_02",
+       "name": "stop",
+       "input": {},
+       "cache_control": {
+        "type": "ephemeral"
+       }
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "tool_result",
+       "tool_use_id": "toolu_02",
+       "content": [
+        {
+         "type": "text",
+         "text": "Stopped."
+        }
+       ],
+       "cache_control": {
+        "type": "ephemeral"
+       }
+      }
+     ]
+    }
+   ],
+   "model": "claude-opus-5-5",
+   "fallbacks": "default",
+   "output_config": {
+    "effort": "medium"
+   },
+   "system": [
+    {
+     "type": "text",
+     "text": "You pilot one robot.\nCall one tool a turn. The café is 2 m away.",
+     "cache_control": {
+      "type": "ephemeral"
+     }
+    }
+   ],
+   "thinking": {
+    "type": "adaptive",
+    "display": "summarized",
+    "block_binding": {
+     "prefix_mismatch_behavior": "drop_block"
+    }
+   },
+   "tool_choice": {
+    "type": "auto",
+    "disable_parallel_tool_use": true
+   },
+   "tools": [
+    {
+     "name": "walk",
+     "description": "Walk at a speed for a time.",
+     "input_schema": {
+      "title": "WalkParams",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+       "vx": {
+        "title": "Vx",
+        "type": "number",
+        "default": 0.0,
+        "maximum": 0.3
+       },
+       "duration_s": {
+        "type": "number",
+        "exclusiveMinimum": 0,
+        "description": "seconds"
+       },
+       "gait": {
+        "type": "string",
+        "enum": [
+         "slow",
+         "fast"
+        ]
+       },
+       "note": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null
+       }
+      },
+      "required": [
+       "duration_s"
+      ]
+     }
+    },
+    {
+     "name": "stop",
+     "description": "Stop.",
+     "input_schema": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+     }
+    }
+   ]
+  },
+  "asked again without thinking": {
+   "max_tokens": 16000,
+   "messages": [
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "image",
+       "source": {
+        "type": "base64",
+        "media_type": "image/png",
+        "data": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+       }
+      },
+      {
+       "type": "text",
+       "text": "Step 1. A ball, 0.4 m ahead.",
+       "cache_control": {
+        "type": "ephemeral"
+       }
+      }
+     ]
+    }
+   ],
+   "model": "claude-haiku-4-5",
+   "fallbacks": "default",
+   "system": [
+    {
+     "type": "text",
+     "text": "You pilot one robot.\nCall one tool a turn. The café is 2 m away.",
+     "cache_control": {
+      "type": "ephemeral"
+     }
+    }
+   ],
+   "tool_choice": {
+    "type": "any",
+    "disable_parallel_tool_use": true
+   },
+   "tools": [
+    {
+     "name": "walk",
+     "description": "Walk at a speed for a time.",
+     "input_schema": {
+      "title": "WalkParams",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+       "vx": {
+        "title": "Vx",
+        "type": "number",
+        "default": 0.0,
+        "maximum": 0.3
+       },
+       "duration_s": {
+        "type": "number",
+        "exclusiveMinimum": 0,
+        "description": "seconds"
+       },
+       "gait": {
+        "type": "string",
+        "enum": [
+         "slow",
+         "fast"
+        ]
+       },
+       "note": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null
+       }
+      },
+      "required": [
+       "duration_s"
+      ]
+     }
+    },
+    {
+     "name": "stop",
+     "description": "Stop.",
+     "input_schema": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+     }
+    }
+   ]
+  },
+  "asked again without forcing a tool": {
+   "max_tokens": 16000,
+   "messages": [
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "image",
+       "source": {
+        "type": "base64",
+        "media_type": "image/png",
+        "data": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+       }
+      },
+      {
+       "type": "text",
+       "text": "Step 1. A ball, 0.4 m ahead.",
+       "cache_control": {
+        "type": "ephemeral"
+       }
+      }
+     ]
+    }
+   ],
+   "model": "claude-sonnet-5",
+   "fallbacks": "default",
+   "output_config": {
+    "effort": "medium"
+   },
+   "system": [
+    {
+     "type": "text",
+     "text": "You pilot one robot.\nCall one tool a turn. The café is 2 m away.",
+     "cache_control": {
+      "type": "ephemeral"
+     }
+    }
+   ],
+   "thinking": {
+    "type": "adaptive",
+    "display": "summarized"
+   },
+   "tool_choice": {
+    "type": "auto",
+    "disable_parallel_tool_use": true
+   },
+   "tools": [
+    {
+     "name": "walk",
+     "description": "Walk at a speed for a time.",
+     "input_schema": {
+      "title": "WalkParams",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+       "vx": {
+        "title": "Vx",
+        "type": "number",
+        "default": 0.0,
+        "maximum": 0.3
+       },
+       "duration_s": {
+        "type": "number",
+        "exclusiveMinimum": 0,
+        "description": "seconds"
+       },
+       "gait": {
+        "type": "string",
+        "enum": [
+         "slow",
+         "fast"
+        ]
+       },
+       "note": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null
+       }
+      },
+      "required": [
+       "duration_s"
+      ]
+     }
+    },
+    {
+     "name": "stop",
+     "description": "Stop.",
+     "input_schema": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+     }
+    }
+   ]
+  }
+ },
+ "rows": {
+  "claude-opus-5-5": "auto tools, binds its thinking",
+  "claude-fable-5-2": "auto tools, binds its thinking",
+  "claude-sonnet-5-5": "auto tools, binds its thinking",
+  "claude-haiku-5-5": "forced tools, binds its thinking",
+  "claude-fable-5-1": "auto tools, binds its thinking",
+  "claude-sonnet-5": "forced tools",
+  "claude-haiku-4-5": "forced tools, no effort",
+  "claude-fable-5": "forced tools",
+  "claude-opus-5": "forced tools",
+  "claude-opus-4-8": "forced tools",
+  "claude-opus-4-7": "forced tools",
+  "claude-opus-4-6": "forced tools",
+  "claude-opus-4-5": "forced tools",
+  "claude-sonnet-4-6": "forced tools"
+ }
+}

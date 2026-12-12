@@ -6,14 +6,14 @@ is `docs/adapters/moss/README.md`, which names every ref here.
 
 Two upstreams, both pinned by commit because neither has a software release:
 
-- MOSS, https://github.com/metrox-eth/moss at d1cbe1f0bc3c9728f398d9da5cbcf23a849d7d9e (main,
-  2026-11-07, read 2026-11-08). Its own CHANGELOG says nothing is frozen, and some of its docs
+- MOSS, https://github.com/metrox-eth/moss at e6c46cf6a50f047e56420feb861a8e11794131b0 (main,
+  2026-11-25, read 2026-12-03). Its own CHANGELOG says nothing is frozen, and some of its docs
   lag its code, so every ref below is read from code, but for the maker's own words and
   figures, which come from MOSS's README, its BOM, one of its docs and an issue, and say so.
 - dimOS, https://github.com/dimensionalOS/dimos at a7d19f76158b01739b26e7a17390f89764aaef83,
-  the commit MOSS's own Software.md installs (Software.md:48), as it did at the last pin.
-  dimOS's own main has moved on since, which the nightly drift job reports, and a rover
-  runs it only once Software.md moves.
+  the commit MOSS's own Software.md installs (Software.md:53), as it did at the last pin.
+  dimOS's own main has moved on since, and a rover runs it only once Software.md moves, so the
+  nightly drift job compares these refs with the commit Software.md names (`INSTALLED_BY`).
 
 Roboglot imports neither. The cockpit is spoken over HTTP, and everything the cockpit cannot do
 goes through Roboglot's own bridge on the rover (`bridge/moss/`), which is the one place that
@@ -36,11 +36,15 @@ from typing import Literal, cast
 from roboglot.upstream import UpstreamRef
 
 REPO = "https://github.com/metrox-eth/moss"
-PIN = "d1cbe1f0bc3c9728f398d9da5cbcf23a849d7d9e"  # main, 2026-11-07
-READ_ON = "2026-11-08"
+PIN = "e6c46cf6a50f047e56420feb861a8e11794131b0"  # main, 2026-11-25
+READ_ON = "2026-12-03"
 
 DIMOS_REPO = "https://github.com/dimensionalOS/dimos"
 DIMOS_PIN = "a7d19f76158b01739b26e7a17390f89764aaef83"  # what MOSS's Software.md installs
+INSTALLED_BY = {"dimensionalOS/dimos": "Software.md"}
+"""The page of MOSS's that installs dimOS, at the commit a rover then runs. The nightly compares
+the dimOS refs with the commit that page names and not with dimOS's main, which no rover runs
+until the page does (`scripts/upstream_drift.py`)."""
 
 
 def src(path: str, line: int | None = None) -> str:
@@ -83,7 +87,7 @@ _CAMERA_INFO = "dimos/msgs/sensor_msgs/CameraInfo.py"
 LICENCE = "Apache-2.0"
 """MOSS's code. Its hardware designs are CC BY-NC-SA 4.0 from 1 November 2026, where copies
 given out before then keep the CERN-OHL-S-2.0 they came with, and its documentation is CC BY
-4.0 (README.md:90 and 92). Roboglot copies none of it."""
+4.0 (README.md:92 and 94). Roboglot copies none of it."""
 
 # ── the cockpit: MOSS's only network surface ─────────────────────────────────────────────
 
@@ -111,9 +115,10 @@ CMD_HEADER = UpstreamRef(
 STATE_JSON = UpstreamRef(
     "GET /state.json",
     "VERIFIED",
-    src(_COCKPIT, 1950),
-    "LiveCockpit.state: ts, mode, stack, idle, pose, topics, base, nav, recording, system, bus, "
-    "camera and launch. A failing request answers 500 with an error and never kills the server.",
+    src(_COCKPIT, 2943),
+    "the route, answered from LiveCockpit.state (line 1950): ts, mode, stack, idle, pose, topics, "
+    "base, nav, recording, system, bus, camera and launch. A failing request answers 500 with an "
+    "error and never kills the server.",
 )
 STATE_POSE = UpstreamRef(
     "pose: x, y, yaw, age_s",
@@ -224,9 +229,10 @@ MAX_CAMERA_CLIENTS = UpstreamRef(
 CMD_GOAL = UpstreamRef(
     "POST /cmd/goal",
     "VERIFIED",
-    src(_COCKPIT, 2275),
-    "x and y in metres, world frame, finite and within GOAL_LIMIT_M (line 1456). Only on a MOSS "
-    "stack (409 otherwise) and only on LCM (503).",
+    src(_COCKPIT, 2285),
+    "published on goal_request (LiveCockpit.command's goal, from line 2275): x and y in metres, "
+    "world frame, finite and within GOAL_LIMIT_M (line 1456). Only on a MOSS stack (409 "
+    "otherwise) and only on LCM (503).",
 )
 GOAL_AFTER_STOP_S = UpstreamRef(
     "3.0",
@@ -239,16 +245,17 @@ GOAL_AFTER_STOP_S = UpstreamRef(
 CMD_EXPLORE = UpstreamRef(
     "POST /cmd/explore",
     "VERIFIED",
-    src(_COCKPIT, 2256),
-    'action "start" or "stop", published as Bool(True) on explore_cmd or stop_explore_cmd.',
+    src(_COCKPIT, 2264),
+    'action "start" or "stop" (from line 2256), published as Bool(True) on explore_cmd or '
+    "stop_explore_cmd.",
 )
 CMD_STOP = UpstreamRef(
     "POST /cmd/stop",
     "VERIFIED",
-    src(_COCKPIT, 2300),
-    "the soft stop: stop_explore_cmd, stop_movement and a zero twist on tele_cmd_vel, plus a "
-    "zero on cmd_vel itself on any blueprint but moss-explore (line 2308), since moss-nav has no "
-    "MovementManager. Roboglot sends it as the second half of every stop.",
+    src(_COCKPIT, 2305),
+    "the soft stop (from line 2300): stop_explore_cmd, stop_movement and a zero twist on "
+    "tele_cmd_vel, plus a zero on cmd_vel itself on any blueprint but moss-explore (line 2308), "
+    "since moss-nav has no MovementManager. Roboglot sends it as the second half of every stop.",
 )
 CMD_KEEPALIVE = UpstreamRef(
     "POST /cmd/keepalive",
@@ -266,9 +273,11 @@ CMD_STACK = UpstreamRef(
 NO_TWIST_NO_ARM = UpstreamRef(
     "LiveCockpit.command",
     "VERIFIED",
-    src(_COCKPIT, 2227),
-    "stack, keepalive, explore, map, goal, stop and episode, and nothing else: no velocity "
-    "command and no arm command. Those are what Roboglot's bridge is for.",
+    src(_COCKPIT, 52),
+    "stack, keepalive, explore, map, goal, stop and episode, and nothing else (line 2227 on): no "
+    "velocity command and no arm command. Those are what Roboglot's bridge is for. The line cited "
+    "is the cockpit's own list of them, which has keepalive on line 57 and leaves map out (the "
+    "code's is line 2265).",
 )
 IDLE_STOP_DEFAULT_S = UpstreamRef(
     "300",
@@ -484,9 +493,10 @@ JPEG_ON_THE_BUS = UpstreamRef(
 NAV_PAD_ON_CMD_VEL = UpstreamRef(
     '(GamepadTeleop, "tele_cmd_vel", "cmd_vel")',
     "VERIFIED",
-    src(_BLUEPRINTS, 689),
-    "on moss-nav the pad's channel is remapped onto cmd_vel and there is no MovementManager, so "
-    "the bridge publishes a twist on cmd_vel there and on tele_cmd_vel on moss-explore.",
+    src(_BLUEPRINTS, 678),
+    "on moss-nav (build_moss_nav) the pad's channel is remapped onto cmd_vel (line 689) and there "
+    "is no MovementManager, so the bridge publishes a twist on cmd_vel there and on tele_cmd_vel "
+    "on moss-explore.",
 )
 EXPLORE_MOVEMENT_MANAGER = UpstreamRef(
     "MovementManager.blueprint",
@@ -665,9 +675,9 @@ ARM_PLAY_ONE_TRAJECTORY = UpstreamRef(
 ARM_PLAY_EXIT_CODES = UpstreamRef(
     "0, 2, 3, 4",
     "VERIFIED",
-    src(_ARM_PLAY, 145),
-    "done, refused (lines 96 and 106), refused by the coordinator (line 114) and ARM LAG "
-    "(line 133). Anything else is a crash, and the bridge says so.",
+    src(_ARM_PLAY, 133),
+    "done (line 145), refused (lines 96 and 106), refused by the coordinator (line 114) and ARM "
+    "LAG (the line cited). Anything else is a crash, and the bridge says so.",
 )
 ARM_PLAY_LINES = UpstreamRef(
     "running:, done:, ARM LAG, refused",
@@ -930,7 +940,7 @@ STATUS_LINE = UpstreamRef(
 BLOCKS_FIRST = UpstreamRef(
     "Put it on blocks for the first run",
     "VERIFIED",
-    src("README.md", 86),
+    src("README.md", 88),
     "a prototype with a lithium battery and no certified protection. The checklist starts here.",
 )
 MASS = UpstreamRef(
@@ -952,8 +962,8 @@ ARM_MASS = UpstreamRef(
 BOM_SERVOS = UpstreamRef(
     "ST3215 12 V serial bus servo",
     "VERIFIED",
-    src("BOM.md", 44),
-    "five of them on the arm, and a CF35-12 on the gripper (line 45): six actuated joints.",
+    src("BOM.md", 48),
+    "five of them on the arm, and a CF35-12 on the gripper (line 49): six actuated joints.",
 )
 NOT_A_RUNTIME_CLAIM = UpstreamRef(
     "not a claim about battery capacity or runtime",

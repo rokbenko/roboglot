@@ -944,7 +944,8 @@ def test_a_record_that_names_no_task_takes_its_run_folders_name_for_its_panel(
     )
     code, out = _log_output(tmp_path, run_dir.name)
     assert code == 0, out
-    title = next(line for line in out.splitlines() if "┌" in line)  # the run panel's, first
+    # the run panel's top line, the first: Rich draws its corner round, and square on Windows
+    title = next(line for line in out.splitlines() if "╭" in line or "┌" in line)
     assert run_dir.name in title, title
     assert "None" not in title and "patrol-and-quack" not in title, title
 

@@ -12,15 +12,13 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import importlib.util
 import os
-import socket
 import sys
 import threading
 import time
 from collections.abc import Iterator
 from dataclasses import dataclass
-from types import ModuleType
+from functools import partial
 from typing import Any
 
 import pytest
@@ -38,6 +36,7 @@ from roboglot_moss import mock as mock_module
 from roboglot_moss import verbs as moss_verbs
 from tests.conftest import REPO
 from tests.fake_moss_cockpit import FakeCockpit
+from tests.support import load_script, until, unused_port
 
 BRIDGE = REPO / "bridge" / "moss" / "roboglot_moss_bridge.py"
 TOKEN = "63d92f8974c051832d52dd04c78f314b01ef7436cc00e4a3805b9711e5318421"
@@ -51,17 +50,10 @@ rather than a constant, as `waited()` in tests/test_kill_switch.py takes it. The
 that had not ended early at all."""
 
 
-def _load() -> ModuleType:
-    """Its own module name, so nothing patched here leaks into the bridge's own tests."""
-    spec = importlib.util.spec_from_file_location("roboglot_moss_bridge_contract", BRIDGE)
-    assert spec and spec.loader
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module
-    spec.loader.exec_module(module)
-    return module
+# its own module name, so nothing patched here leaks into the bridge's own tests
+B = load_script(BRIDGE, "roboglot_moss_bridge_contract")
 
-
-B = _load()
+_wait = partial(until, every_s=0.02, what="the rover never got there")
 
 
 @dataclass
@@ -96,13 +88,6 @@ def rover(request: pytest.FixtureRequest) -> Iterator[Rover]:
             server.shutdown()
             server.server_close()
             bridge.close()
-
-
-def _wait(predicate: Any, limit_s: float = 10.0) -> None:
-    deadline = time.monotonic() + limit_s
-    while not predicate():
-        assert time.monotonic() < deadline, "timed out waiting"
-        time.sleep(0.02)
 
 
 def _block_the_loop(seconds: float) -> None:
@@ -527,7 +512,7 @@ async def test_a_stop_reports_a_bridge_that_went_away_and_still_sends_the_soft_s
 ) -> None:
     transport = rover.transport()
     await transport.connect()
-    transport.bridge = client.BridgeClient("127.0.0.1", _closed_port(), TOKEN)
+    transport.bridge = client.BridgeClient("127.0.0.1", unused_port(), TOKEN)
     await transport.stop()
     assert transport.stop_error is not None and "the bridge's stop" in transport.stop_error
     assert rover.cockpit.posted("stop"), "neither half skips the other"
@@ -623,12 +608,6 @@ async def test_the_frame_loop_ends_at_a_cancel_its_fetch_lost(rover: Rover) -> N
         transport._frames_on = False
         await asyncio.wait({frames}, timeout=5.0)
         await transport.close()
-
-
-def _closed_port() -> int:
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return int(s.getsockname()[1])
 
 
 # ── the session ─────────────────────────────────────────────────────────────────────────
@@ -923,8 +902,8 @@ async def test_a_stop_lost_to_a_blip_keeps_its_word_for_the_close(rover: Rover) 
     start = Intent(kind="do", params={"skill": "explore", "action": "start"})
     assert (await transport.send_intent(start)).accepted
     good_cockpit, good_bridge = transport.cockpit, transport.bridge
-    transport.cockpit = client.CockpitClient("127.0.0.1", _closed_port())
-    transport.bridge = client.BridgeClient("127.0.0.1", _closed_port(), TOKEN)
+    transport.cockpit = client.CockpitClient("127.0.0.1", unused_port())
+    transport.bridge = client.BridgeClient("127.0.0.1", unused_port(), TOKEN)
     await transport.stop()
     assert transport.stop_error is not None and transport.started == "explore"
     transport.cockpit, transport.bridge = good_cockpit, good_bridge

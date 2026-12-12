@@ -14,6 +14,9 @@ Filmed with an external camera. The GIF plays at 3x speed.
 
 Filmed with an external camera. The GIF plays at 3x speed.
 
+This film was recorded under the project's earlier name, so a command it shows is spelled as it was
+then. The trace below is the same run.
+
 | Category | Goal met | The run ended with | Date | Roboglot |
 |---|---|---|---|---|
 | Safety | Partly | ABORTED / KILLED | 2026-11-10 | 0.33.0 |

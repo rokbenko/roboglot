@@ -3,17 +3,44 @@
 Kev, self-hosted: Qwen3.5 with a decision head, on your own GPU. It is
 [jaredpalmer/kev](https://github.com/jaredpalmer/kev), Apache-2.0, read on 2026-11-14 at its
 `kev-1.0` tag (`6b719c3c`), the Kev 1.0 release of 2026-10-01, "the first versioned release of the
-whole Kev family". The row pins Kev 1.0 twice, as this page read it: `git clone --branch kev-1.0`
-for the server, and `--run jaredpalmer/kev-4b@v1.0` for the weights, the `v1.0` tag Kev 1.0 put on
-each of its four checkpoints on Hugging Face. Kev's own release notes pin the weights alone and
-clone `main`, which was 23 commits further on at this read, with fixes this pin leaves out, among
-them an explicit `--device`, a startup probe that falls back from CUDA to MPS to the CPU, and CUDA
-graphs kept to NVIDIA rather than also on AMD's ROCm; none of them changes the routes, the key, the
-limits or the answers this page records. A decision LLM has no `upstream_api.py` the way an adapter
-does, so every name Roboglot spells for it lives in its row in
-[`catalogue.py`](../../../roboglot/agent/decision/catalogue.py).
+whole Kev family".
 
 **Nothing here has ever answered a real robot.**
+
+## What it is
+
+Kev 1.0 is four checkpoints.
+
+* **The weights.** Kev-0.8B, 4B and 9B are Qwen3.5 base weights, frozen, with a rank-16 LoRA adapter
+  and a small pointer head on top. Kev-27B fine-tunes every weight of Qwen's post-trained
+  Qwen3.8-27B, 51 GB that are on Hugging Face only.
+* **Choosing one.** The checkpoint is fixed **at startup** by `--run`: `jaredpalmer/kev-4b@v1.0` in
+  the row, the same with `-0.8b`, `-9b` or `-27b`, a local checkpoint directory, or another Hub
+  revision such as `jaredpalmer/kev-4b@qwen3`. The weights download from Hugging Face when the
+  server starts, before it listens, so the first start is slow and needs network.
+* **Speed.** It times Kev-4B at 18.1 ms for six questions on an H100 and 721 ms for five on an Apple
+  M5, 136 ms when the text repeats.
+
+## What you need
+
+* **Hardware.** Its README puts Kev-4B on an L40S or an H100 and Kev-27B on an 80 GB GPU. It runs
+  them through MLX on Apple silicon, measured for the two smaller ones and "expected, not measured"
+  for 9B and 27B.
+* **Software.** It wants Python 3.12 or 3.13. Its `pyproject.toml` pins `transformers>=5.17,<6` and
+  `torch>=2.6,<2.9`, and the server runs bf16 on a GPU and fp32 on a CPU unless `KEV_DTYPE` says
+  otherwise.
+* **On Roboglot's side,** `roboglot[decision]`, and no key.
+* **The pin.** The row pins Kev 1.0 twice, as this page read it: `git clone --branch kev-1.0` for
+  the server, and `--run jaredpalmer/kev-4b@v1.0` for the weights, the `v1.0` tag Kev 1.0 put on
+  each of its four checkpoints on Hugging Face.
+  * Kev's own release notes pin the weights alone and clone `main`, which was 23 commits further on
+    at this read.
+  * Those commits hold fixes this pin leaves out, among them an explicit `--device`, a startup probe
+    that falls back from CUDA to MPS to the CPU, and CUDA graphs kept to NVIDIA rather than also on
+    AMD's ROCm. None of them changes the routes, the key, the limits or the answers this page
+    records.
+
+## The shortest way to try it
 
 ```bash
 git clone --branch kev-1.0 https://github.com/jaredpalmer/kev   # not run here
@@ -26,6 +53,10 @@ roboglot run arm-grip-check --robot lerobot:mock --decision-llm kev --decision-m
 
 ## The row
 
+A decision LLM has no `upstream_api.py` the way an adapter does, so every name Roboglot spells for
+it lives in its row in [`catalogue.py`](../../../roboglot/agent/decision/catalogue.py),
+`PRESETS["kev"]`.
+
 | Field | Value |
 |---|---|
 | `name` | `kev` |
@@ -35,30 +66,19 @@ roboglot run arm-grip-check --robot lerobot:mock --decision-llm kev --decision-m
 | `url` | `http://127.0.0.1:8009` |
 | `key_env` | `none`, a server that wants no key: `systemone.py` sends the literal `local` instead, so a `TYPESAFE_API_KEY` sitting in the same `.env` is never posted to a port on your own machine |
 | `llm_id` | `kev-latest` |
-| `price` | `none`, which is neither free nor unknown: it is a server you run, and `factory.resolve_decision_price` turns it into the self-hosted rate Roboglot already charges a local LLM at |
+| `price` | `none`, see [What it costs](#what-it-costs) |
 | `extra` | `decision`, installed with `roboglot[decision]` |
 | `sdk` | `typesafe_sdk`, the import that says whether that extra is here |
 
-That is `PRESETS["kev"]` in `catalogue.py`. A test checks that this page carries the row's address,
-LLM id, install line and extra, so a row that changes without its page fails the suite.
-`--decision-url http://127.0.0.1:8008` overrides the address, `--decision-llm kev:<id>` the LLM id,
-which Kev only echoes back.
+A test checks that this page carries the row's address, LLM id, install line and extra, so a row
+that changes without its page fails the suite. `--decision-url http://127.0.0.1:8008` overrides the
+address, `--decision-llm kev:<id>` the LLM id, which Kev only echoes back.
 
-## What it is
+## What it costs
 
-Kev 1.0 is four checkpoints. Kev-0.8B, 4B and 9B are Qwen3.5 base weights, frozen, with a rank-16
-LoRA adapter and a small pointer head on top; Kev-27B fine-tunes every weight of Qwen's post-trained
-Qwen3.8-27B, 51 GB that are on Hugging Face only. The checkpoint is fixed **at startup** by `--run`:
-`jaredpalmer/kev-4b@v1.0` in the row, the same with `-0.8b`, `-9b` or `-27b`, a local checkpoint
-directory, or another Hub revision such as `jaredpalmer/kev-4b@qwen3`. The weights download from
-Hugging Face when the server starts, before it listens, so the first start is slow and needs
-network. Its README puts Kev-4B on an L40S or an H100 and Kev-27B on an 80 GB GPU, runs them through
-MLX on Apple silicon, measured for the two smaller ones and "expected, not measured" for 9B and 27B,
-and wants Python 3.12 or 3.13; its `pyproject.toml` pins `transformers>=5.17,<6` and
-`torch>=2.6,<2.9`, and the server runs bf16 on a GPU and fp32 on a CPU unless `KEV_DTYPE` says
-otherwise. It times Kev-4B at 18.1 ms for six questions on an H100 and 721 ms for five on an Apple
-M5, 136 ms when the text repeats, all inside Roboglot's one-second budget before any HTTP is added.
-Apache-2.0.
+Kev is a server you run, so the row has no price. That is neither free nor unknown:
+`factory.resolve_decision_price` turns it into the self-hosted rate Roboglot already charges a local
+LLM at, $0.
 
 ## What to know before you point a robot at it
 
@@ -75,39 +95,45 @@ Apache-2.0.
   says 8009, the documented command being the one people run, and this is exactly the class of
   detail that makes a per-row address better than a shared default. `--decision-url` is how you
   say otherwise.
-- **It batches on a CUDA GPU.** One thread runs every forward pass and takes up to 64 queued
-  requests at once (`MAX_BATCH`), and runs them "with CUDA graphs, shared state and row passes;
-  otherwise one request at a time", the graphs being on for any GPU torch reports as `cuda`, AMD's
-  ROCm included at this tag; its README has a container serving Kev-4B at about 101 requests a
-  second on an H100 for 64 clients, network time extra. `latency_ms` times the batch a request ran
-  in, "not its wait in the queue", so a busy instance adds wait that the field does not show.
+- **It batches on a CUDA GPU.**
+  * One thread runs every forward pass and takes up to 64 queued requests at once (`MAX_BATCH`), and
+    runs them "with CUDA graphs, shared state and row passes; otherwise one request at a time". The
+    graphs are on for any GPU torch reports as `cuda`, AMD's ROCm included at this tag.
+  * `latency_ms` times the batch a request ran in, "not its wait in the queue", so a busy instance
+    adds wait that the field does not show.
 - **A long state is refused, not cut.** A state over 65,536 tokens is a 422 unless the server was
   started with `KEV_TRUNCATE_STATES=1`, which reads its first 65,536 tokens and marks the response
   `truncated`, and a question row over 8,192 more is a 422 either way. Its README validates
   Kev-0.8B, 4B and 9B to 8,192 tokens: "at 32k all three are measurably less accurate than at 8k".
-- **Its confidence is TypeSafe's reference arithmetic, not a measurement.** A choice scores
-  `(p_max - 1/K) / (1 - 1/K)`, exactly `1.0` at K=1; a score scores
-  `max(0, 1 - E|level - mode| / D)`, D being the mean absolute deviation of a uniform
-  distribution over its L levels. `api.py` says both "mirror TypeSafe's reference adapter,
-  system-one-adapter 0.2.1". Roboglot's floors are two of TypeSafe's numbers with two of its own
-  between them, all four shaped around Jev and none of them around this ([how a turn is
-  decided](README.md#how-a-turn-is-decided)).
+- **Its confidence is TypeSafe's reference arithmetic, not a measurement.**
+  * A choice scores `(p_max - 1/K) / (1 - 1/K)`, exactly `1.0` at K=1. A score scores
+    `max(0, 1 - E|level - mode| / D)`, D being the mean absolute deviation of a uniform distribution
+    over its L levels.
+  * `api.py` says both "mirror TypeSafe's reference adapter, system-one-adapter 0.2.1".
+  * Roboglot's floors are two of TypeSafe's numbers with two of its own between them, all four
+    shaped around Jev and none of them around this
+    ([how a turn is decided](README.md#how-a-turn-is-decided)).
 
 > [!WARNING]
-> Kev **authenticates nothing unless it is told to**. It binds `127.0.0.1` unless it is started
-> with `--host 0.0.0.0`, and it is open unless `KEV_API_KEY` is set, which makes every path under
-> `/v1` want `Authorization: Bearer <key>` and answer anything else with a 401; CORS allows every
-> origin either way. Roboglot sends this row the literal `local` as its key and has no way to send
-> another, so a Kev started with `KEV_API_KEY` refuses Roboglot, and one started with
-> `--host 0.0.0.0` and no key leaves nothing between a network and an unauthenticated LLM with a
-> robot downstream of it.
+> Kev **authenticates nothing unless it is told to**. It binds `127.0.0.1` unless it is started with
+> `--host 0.0.0.0`, and it is open unless `KEV_API_KEY` is set, which makes every path under `/v1`
+> want `Authorization: Bearer <key>` and answer anything else with a 401. CORS allows every origin
+> either way.
+>
+> Roboglot sends this row the literal `local` as its key and has no way to send another, so a Kev
+> started with `KEV_API_KEY` refuses Roboglot, and one started with `--host 0.0.0.0` and no key
+> leaves nothing between a network and an unauthenticated LLM with a robot downstream of it.
+
+## How it was checked
+
+What was read, what is assumed, and where the page stands.
 
 ## VERIFIED (read from its README and source on 2026-11-14, at the `kev-1.0` tag `6b719c3c`, the weights at `v1.0`)
 
 | Thing | Value | What Roboglot does with it |
 |---|---|---|
 | Weights and checkpoint | Kev 1.0: Qwen3.5 0.8B, 4B or 9B frozen, plus a rank-16 LoRA adapter and a small pointer head, and Kev-27B with every weight of Qwen3.8-27B trained; which one is fixed at startup by `--run`, a Hub revision after an `@`, and "Each Hub repo has a `v1.0` tag, so `--run jaredpalmer/kev-4b@v1.0` always loads the same weights", which for `kev-4b` is the commit `6cfce5c2` of 2026-10-01; they download from Hugging Face on first use | nothing is imported or vendored: Roboglot holds an address and an LLM id, and the row's install line serves `jaredpalmer/kev-4b@v1.0` |
-| Install and the name | clone only: its README installs it from a clone, `pip install kev` installs the unrelated K.E.V. ORM at 0.10.0, and it ships no console script, hence `python -m kev.serve`. Python `>=3.12,<3.14`, `transformers>=5.17,<6`, `torch>=2.6,<2.9`, and `mlx-lm` in its `serve` extra on Apple silicon | the row's install line clones the `kev-1.0` tag and pins the weights to `v1.0`, where Kev 1.0's release notes clone `main`, and the hub's table quotes it verbatim; the pins are the server's own business, `roboglot[decision]` being an HTTP client on Roboglot's Python |
+| Install and the name | clone only: its README installs it from a clone, `pip install kev` installs the unrelated K.E.V. ORM at 0.10.0, and it ships no console script, hence `python -m kev.serve`. Python `>=3.12,<3.14`, `transformers>=5.17,<6`, `torch>=2.6,<2.9`, and `mlx-lm` in its `serve` extra on Apple silicon | the row's install line clones the `kev-1.0` tag and pins the weights to `v1.0`, and the hub's table quotes it verbatim; the pins are the server's own business, `roboglot[decision]` being an HTTP client on Roboglot's Python |
 | Bind and port | `--host` defaults to `127.0.0.1` and `--port` to `8008` in `serve.py`'s `main()`, `0.0.0.0` being how it serves "beyond this machine", while every README command passes `--port 8009` | the row's `url` is `http://127.0.0.1:8009`, spelled `127.0.0.1` rather than `localhost` because a `localhost` resolving to `::1` first is refused with nothing useful said; `--decision-url http://127.0.0.1:8008` is how a reader who ran it bare says otherwise |
 | Auth and CORS | open while `KEV_API_KEY` is unset; once it is set, every path under `/v1` wants `Authorization: Bearer <key>` and anything else is a 401, "missing or invalid API key"; `allow_origins=["*"]`, all methods, all headers, either way | `systemone.py` sends `NO_KEY`, the literal `local`, which is what its own README and release notes do (`api_key="local"`), and has no way to send another, so a keyed Kev refuses Roboglot |
 | Routes | `POST /v1/systemone`, `/v1/systemone/permute`, `/v1/systemone/separate`, `GET /v1/models`; no `/health`, and the listing is `{"models": [...]}` rather than OpenAI's | Roboglot sends the first and reads neither of the others; `roboglot doctor` reports the row, never the server |
@@ -124,7 +150,7 @@ Apache-2.0.
 | Name | The assumption | What Roboglot does |
 |---|---|---|
 | `WIRE_COMPATIBLE` | that its response keeps the shape `typesafe_sdk` parses | the SDK wants the `model` and `usage` keys present and Kev always sends both; Roboglot's own reader takes an answer as an object or as a plain mapping, and one it cannot read costs the turn as `gate: unreadable` or `gate: error` and hands it to the pilot LLM rather than raising |
-| `CONFIDENCE_MEANS_THE_SAME` | that its confidence is comparable to the one Roboglot's floors were set against. It is not: the floors (brake 0.50, read 0.60, motion 0.85, confirm 0.90) are two numbers TypeSafe publish with two of Roboglot's own set between them, all four Jev-shaped and none of them measured here, and this server computes confidence by the formula above | nothing automatic. `--decision-mode shadow` records what it would have chosen without letting it act, which is how the floors get re-tuned |
+| `CONFIDENCE_MEANS_THE_SAME` | that its confidence is comparable to the one Roboglot's floors were set against. It is not: this server computes confidence by the formula above, and the floors (brake 0.50, read 0.60, motion 0.85, confirm 0.90) are Jev-shaped and unmeasured here | nothing automatic. `--decision-mode shadow` records what it would have chosen without letting it act, which is how the floors get re-tuned |
 | `LATENCY_UNDER_ONE_SECOND` | that it answers inside the turn budget. Its own figures put Kev-4B at 721 ms for five questions through MLX on a Mac, inside it with little to spare once HTTP is added, and at 18.1 ms on an H100. Nobody has measured any checkpoint against a robot | `TIMEOUT_S` is 1.0 s, enforced with `asyncio.timeout` around `decide()` in `stepper.py` so it holds whatever the backend is; a turn that runs out escalates to the pilot LLM and the record says how long it waited |
 | `USAGE_REPORTED` | whether its token counts mean anything, given that the output count is the answer it serialised rather than anything it generated | where a count is missing or is not a measurement, Roboglot estimates the request at four characters to the token and marks the turn `usage_estimated`; a self-hosted row is costed at $0 either way |
 | `PYTHON_FLOOR` | that its 3.12 floor is somebody else's problem | nothing. `roboglot[decision]` is a small HTTP client that runs on Roboglot's own Python, and the server runs in whatever environment you started it in |
@@ -134,21 +160,25 @@ Apache-2.0.
 
 ## Status
 
-Kev has never answered a real robot, and this page says so until somebody has. The client that
-would reach it is exercised against a stand-in, `tests/fake_systemone.py`, installed in place of the
-`typesafe_sdk` it speaks through (`tests/test_decision_llms.py`), so no request crosses a wire: that
-proves Roboglot reads an answer, a missing usage count and a timeout as described here, and nothing
-about the server. Without the extra, `roboglot doctor` prints this row as missing `roboglot[decision]`,
-no key needed, `kev-latest`, `http://127.0.0.1:8009`, and `--decision-mode shadow` is how that
-status changes.
+* Kev has never answered a real robot, and this page says so until somebody has.
+  `--decision-mode shadow` is how that status changes.
+* The client that would reach it is exercised against a stand-in, `tests/fake_systemone.py`,
+  installed in place of the `typesafe_sdk` it speaks through (`tests/test_decision_llms.py`), so no
+  request crosses a wire. That proves Roboglot reads an answer, a missing usage count and a timeout
+  as described here, and nothing about the server.
+* Without the extra, `roboglot doctor` prints this row as missing `roboglot[decision]`, no key
+  needed, `kev-latest`, `http://127.0.0.1:8009`.
 
 ## How to help
 
-Run it in shadow mode on your own bench ([measuring it
-yourself](README.md#measuring-it-yourself)) and report the agreement rate, the latency
-against a real robot's state rather than a benchmark one, and the answers that surprised you,
-which is the only one of the three a table cannot produce. Say which checkpoint `--run` loaded and
-which interface and port you served it on, since 8008 and 8009 both exist here and `--host
-0.0.0.0` or a reverse proxy changes what the warning above is worth. A confidence floor moves on a
-calibration plot and nothing else ([how a turn is decided](README.md#how-a-turn-is-decided)), and
-[CONTRIBUTING.md](../../../CONTRIBUTING.md) says where such a change goes.
+Run it in shadow mode on your own bench ([measuring it yourself](README.md#measuring-it-yourself)).
+
+* **Report** the agreement rate, the latency against a real robot's state rather than a benchmark
+  one, and the answers that surprised you, which is the only one of the three a table cannot
+  produce.
+* **Say which checkpoint `--run` loaded** and which interface and port you served it on, since 8008
+  and 8009 both exist here and `--host 0.0.0.0` or a reverse proxy changes what the warning above is
+  worth.
+* **A confidence floor moves on a calibration plot and nothing else**
+  ([how a turn is decided](README.md#how-a-turn-is-decided)), and
+  [CONTRIBUTING.md](../../../CONTRIBUTING.md) says where such a change goes.

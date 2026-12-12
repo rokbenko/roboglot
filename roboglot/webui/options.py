@@ -12,7 +12,9 @@ also the "same as" line it shows: the command to type at a terminal for the same
 under the variable Roboglot reads for each (`SECRET_ENV`, and the vendor's or the robot's own for
 the first two). A process's command line is readable by every user on a Linux machine. The extra
 body is chosen as any other option and reaches the run through its environment too
-(`BY_ENVIRONMENT`), since it is where an `authorization` header ends up.
+(`BY_ENVIRONMENT`), since it is where an `authorization` header ends up. An address is in what
+`argv_for` makes as it was typed, and the job table keeps a password in one off the child's command
+line as it starts the child (`command.withheld`).
 """
 
 from __future__ import annotations

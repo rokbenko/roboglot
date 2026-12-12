@@ -8,7 +8,7 @@
       "properties": {
         "max_steps": {
           "default": 40,
-          "description": "Maximum number of LLM decisions.",
+          "description": "Maximum number of verbs that run.",
           "maximum": 1000,
           "minimum": 1,
           "title": "Max Steps",

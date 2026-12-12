@@ -5,7 +5,7 @@ An arm has no legs, no head and no voice, so its manifest lists none of that: `m
 gripper, `place`, and, when a policy is available, `pick` and `manipulate`, each one skill
 intent that the arm's own learned controller executes (the thesis, unchanged). Two backends:
 `mock` (the real backend's own code over an arm in memory with a scripted policy, offline)
-and `real` (LeRobot behind `roboglot[lerobot]`, Python 3.12 or newer, first driven on an arm
+and `real` (LeRobot behind `roboglot[lerobot]`, Python 3.12 or 3.13, first driven on an arm
 on 2026-09-15).
 """
 
@@ -594,12 +594,12 @@ def _refuse_policy(backend: str) -> None:
 def _policy_runner(policy: PolicyChoice | None, arm: ArmType) -> Any:
     """The client a policy server is reached through, `RemoteRunner`, built from the address
     and the token `--policy-url` and `--policy-token` gave, or None without a server. A token
-    that was not typed is `ROBOGLOT_POLICY_TOKEN`, then the file the server writes, by the
-    client's own rule (`policy.client.client_token`). An address the client would refuse, and a
-    token found nowhere, are refused here, before anything connects. Its motors are this arm's,
-    in its bus's order (`ArmType.motor_ids`), until the connect's fit hands it the bus's own
-    (`LeRobotReal._fit_policy`), and `--accept-other-frame` is the fit's override of the same name
-    (`policy.fit.fit`).
+    that was not typed is `ROBOGLOT_POLICY_TOKEN`, then, for a server on this machine, the file it
+    writes, by the client's own rule (`policy.client.client_token`). An address the client would
+    refuse, and a token found nowhere, are refused here, before anything connects. Its motors are
+    this arm's, in its bus's order (`ArmType.motor_ids`), until the connect's fit hands it the
+    bus's own (`LeRobotReal._fit_policy`), and `--accept-other-frame` is the fit's override of the
+    same name (`policy.fit.fit`).
 
     `hf:NAME`, and the https address of an endpoint this machine started, are reached as the
     record `roboglot policy endpoint up` kept says (`policy.endpoint.reach`): its address, its
@@ -626,7 +626,7 @@ def _policy_runner(policy: PolicyChoice | None, arm: ArmType) -> Any:
         policy_address(url)  # an address that will be refused is said before a missing token
         return RemoteRunner(
             url,
-            token=client_token(token),
+            token=client_token(token, url),
             motors=tuple(arm.motor_ids),
             accept_other_frame=policy.accept_other_frame,
         )

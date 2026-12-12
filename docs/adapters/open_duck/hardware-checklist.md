@@ -5,14 +5,17 @@ the order to do it in. Every step has an abort condition, and they are ordered s
 duck's feet do not touch the ground until step 10.
 
 **Before anything else.** This robot has no get-up-after-fall policy, **and nothing detects a
-fall.** The bridge does not read the IMU — that bus has one owner, and it is upstream's own
-loop — so `posture` reads `unknown` whether the duck is upright or on its side, and no verb
-refuses because it has gone over. **You are the fall detector.** Work with the duck on a
-stand, keep a hand near the power switch, and do not skip the stand.
+fall.**
 
-Roboglot says this about itself rather than leaving you to find out: every observation the
-pilot sees carries `fall-blind`, `roboglot doctor` prints it, and the first run that could move
-a leg on a fall-blind robot asks you to confirm you are watching before it starts.
+* **The bridge does not read the IMU,** because that bus has one owner, and it is upstream's
+  own loop. So `posture` reads `unknown` whether the duck is upright or on its side, and no
+  verb refuses because it has gone over.
+* **You are the fall detector.** Work with the duck on a stand, keep a hand near the power
+  switch, and do not skip the stand.
+* **Roboglot says this about itself** rather than leaving you to find out. Every observation
+  the pilot sees carries `fall-blind`, `roboglot doctor` prints it, and the first run that
+  could move a leg on a fall-blind robot asks you to confirm you are watching before it
+  starts.
 
 ## 1. Upstream's own teleop works first
 
@@ -64,9 +67,9 @@ verbs all work.
 
 **It does not exercise the camera.** `--fake` synthesises a JPEG directly, so none of the
 resize, the red/blue swap, the rotation or the JPEG encode that a real capture goes through
-are running, and the detector's field of view is still a mock's. Those are what step
-5b checks, and they are the difference between `go_to` arriving and announcing it from half a
-metre away.
+are running. The detector's field of view is still a mock's. Those are what step 5b checks,
+and they are the difference between `go_to` arriving and announcing it from half a metre
+away.
 
 On your laptop, forwarding **both** ports, because the bridge binds loopback and so does the
 camera. Export the token `install.sh` wrote, or pass `--token`:
@@ -92,9 +95,9 @@ ping -c 100 your-pi
 sudo iw dev wlan0 set power_save off      # on the Pi, if it was on
 ```
 
-The deadman zeroes the duck after 300 ms of silence — and what has to fit inside that
-window is not a ping, it is a **camera snapshot**: `go_to` steers on frames, and a fetch of a
-30–60 KB JPEG costs at least two round trips. So measure the thing the loop actually waits on:
+The deadman zeroes the duck after 300 ms of silence. What has to fit inside that window is
+not a ping, it is a **camera snapshot**: `go_to` steers on frames, and a fetch of a 30–60 KB
+JPEG costs at least two round trips. So measure the thing the loop actually waits on:
 
 ```bash
 for i in $(seq 20); do
@@ -104,9 +107,9 @@ done | sort -n | tail -3
 
 > Abort if p99 ping is above about 100 ms, **or** if a snapshot fetch is regularly above
 > about 150 ms. Use Ethernet or a USB gadget link instead, or the duck will stutter and stop
-> in the middle of steps. Roboglot holds its last command for one deadman window while a frame
-> is in flight, so a slow camera degrades the steering rate before it breaks the gait — but
-> only for that long.
+> in the middle of steps. Roboglot holds its last command for one deadman window while a
+> frame is in flight, so a slow camera degrades the steering rate before it breaks the gait,
+> but only for that long.
 
 ## 5b. Prove the camera agrees with the detector
 
@@ -120,13 +123,14 @@ roboglot run --goal "look once and report what you can see, then stop" \
 ```
 
 This one step catches three different faults at once: a wrong `--rotate`, an inverted colour
-order, and a field of view that is not yours. Detections say `(uncalibrated: distance is a
-rough guess)` until you pass `--fov-deg`; a Pi Camera Module 2 is about 62.
+order, and a field of view that is not yours. Detections say
+`(uncalibrated: distance is a rough guess)` until you pass `--fov-deg`. A Pi Camera Module 2
+is about 62.
 
-> Abort on any label but `ball`, or a distance more than about 30 percent from the tape.
-> The detector's default geometry is a *mock's* 90 degree lens, which reads roughly
-> half the true distance — enough for `go_to` to announce it has arrived from half a metre
-> away, and for `open-duck-scout` to report success on a run its own criterion failed.
+> Abort on any label but `ball`, or a distance more than about 30 percent from the tape. The
+> detector's default geometry is a *mock's* 90 degree lens, which reads roughly half the true
+> distance. That is enough for `go_to` to announce it has arrived from half a metre away, and
+> for `open-duck-scout` to report success on a run its own criterion failed.
 
 ## 6. Dry run, feet still off the ground
 
@@ -177,8 +181,8 @@ is fine to have connected, but the run's own state is what the pilot is acting o
 
 With the duck walking in place on the stand, pull your laptop's Wi-Fi.
 
-> The duck must stop within about a third of a second — the window `doctor` printed at step
-> 4, not necessarily 300 ms. **An untested deadman is not a deadman.** Do not go to step 10
+> The duck must stop within about a third of a second: the window `doctor` printed at step 4,
+> not necessarily 300 ms. **An untested deadman is not a deadman.** Do not go to step 10
 > until you have seen this work.
 
 Then test the other shutdown, still on the stand. With it walking in place:
@@ -215,25 +219,25 @@ Open an issue with the Open Duck hardware report template, and attach:
 
 1. `roboglot doctor --robot open_duck:bridge --address ...`, in full. It carries what your
    duck reported at connect, which is how we know what was actually tested.
-2. `python /opt/roboglot/roboglot_duck_bridge.py check`, in full. It carries your capabilities
-   and limits, which is how we know what was actually tested.
+2. `python /opt/roboglot/roboglot_duck_bridge.py check`, in full. It carries your
+   capabilities and limits, for the same reason.
 3. `git rev-parse HEAD` inside your `Open_Duck_Mini_Runtime` checkout, and which walk policy
    you used.
 4. `journalctl -u roboglot-duck-bridge` for the run.
-5. `runs/<timestamp>-<name>/terminal.txt` from the run, which is the whole session as plain
-   text and opens with the command that started it and the version that ran it. It is
-   usually the one file that answers what happened. Send `transcript.jsonl` beside it when
-   the question is about the records rather than the session, such as every `loop_hz` the
-   run's `report_state` reported.
+5. `runs/<timestamp>-<name>/terminal.txt` from the run. It is the whole session as plain text
+   and opens with the command that started it and the version that ran it. It is usually the
+   one file that answers what happened. Send `transcript.jsonl` beside it when the question
+   is about the records rather than the session, such as every `loop_hz` the run's
+   `report_state` reported.
 6. Which step you reached, what the duck physically did, and **whether you tested the
    deadman in step 9**.
 7. A video or a GIF, if you can.
 
-Read the first line of `terminal.txt` before you paste it. The values of `--api-key` and
+**Read the first line of `terminal.txt` before you paste it.** The values of `--api-key` and
 `--token` are replaced there, and so is a password or a credential-named query parameter in
 `--base-url`, `--address` and `--camera-url`. Nothing else on the screen is
-([SECURITY.md](../../../SECURITY.md)). The bridge token is safest in `ROBOGLOT_DUCK_TOKEN` rather than
-`--token`, because an environment variable reaches no part of the record.
+([SECURITY.md](../../../SECURITY.md)). The bridge token is safest in `ROBOGLOT_DUCK_TOKEN`
+rather than `--token`, because an environment variable reaches no part of the record.
 
 A report earns a row on this adapter's page and our thanks. Only a run on the maintainer's
 own duck flips a status to 🤖, which is the same rule every other adapter lives under.
@@ -242,7 +246,7 @@ own duck flips a status to 🤖, which is the same rule every other adapter live
 
 Everything else about this adapter has been read from upstream's source at a pinned commit.
 These five cannot be, and each one is currently a guess that Roboglot is open about. If you
-record any of them, say so in the issue — they are the difference between a default someone
+record any of them, say so in the issue. They are the difference between a default someone
 chose and a default someone measured.
 
 1. **How long the bridge takes to reach "listening on".** `--patch-watchdog-s` defaults to
@@ -265,14 +269,14 @@ chose and a default someone measured.
    whole walking run and report the minimum you saw.
 
 4. **Your camera's field of view and colour**, from step 5b. `--fov-deg` defaults to the
-   mock's 90; a Pi Camera Module 2 is about 62. Report the tape-measured distance and
-   what `observe` said, at two distances if you can.
+   mock's 90. A Pi Camera Module 2 is about 62. Report the tape-measured distance and what
+   `observe` said, at two distances if you can.
 
-5. **The accelerometer, upright and on its side.** This is the one that would give this
-   robot fall detection. Roboglot will not guess it: the axis that reads gravity depends on
-   the IMU's remap, on `imu_upside_down`, and on a tare offset, so a wrong guess means a
-   confident "not fallen" — worse than admitting blindness. Hold the duck still in each
-   pose and record `accelero`:
+5. **The accelerometer, upright and on its side.** This is the one that would give this robot
+   fall detection. Roboglot will not guess it: the axis that reads gravity depends on the
+   IMU's remap, on `imu_upside_down`, and on a tare offset, so a wrong guess means a
+   confident "not fallen", which is worse than admitting blindness. Hold the duck still in
+   each pose and record `accelero`:
 
    ```bash
    python3 -c "
@@ -286,4 +290,4 @@ for _ in range(20):
 "
    ```
 
-   Run it with the bridge **stopped** — the I2C bus, like the serial bus, has one owner.
+   Run it with the bridge **stopped**: the I2C bus, like the serial bus, has one owner.

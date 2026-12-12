@@ -67,8 +67,9 @@ updates:
     # group. Drop an entry once what holds it back moves. hatchling, the last, is the build
     # backend, which the updater cannot move.
     ignore:
-      # roboglot-lerobot's extras stop below lerobot 0.7.1 and rustypot 1.14, which nobody here has
-      # read (adapters/lerobot/pyproject.toml). A person moves them together, with upstream_api.py.
+      # roboglot-lerobot's extras stop below lerobot 0.7.1, which nobody here has read, and below
+      # rustypot 1.14: what the arm rests on was read up to 1.16 and run on none of them
+      # (adapters/lerobot/pyproject.toml). A person moves them together, with upstream_api.py.
       - dependency-name: "lerobot"
         versions: [">=0.7.1"]
       - dependency-name: "rustypot"

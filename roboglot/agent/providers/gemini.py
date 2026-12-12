@@ -6,8 +6,12 @@ rejects a few JSON-Schema keywords, so `render_tools` strips them. Thought summa
 asked for (`thinking_config.include_thoughts`) so the log can show them; an LLM that
 rejects the field gets one retry without it, and `ROBOGLOT_GEMINI_THOUGHTS=0` never asks.
 
-The key is read from `GEMINI_API_KEY`, then `GOOGLE_API_KEY`, which google-genai itself reads
-too (`KEY_FALLBACKS`).
+The key is read from `GEMINI_API_KEY`, then `GOOGLE_API_KEY` (`KEY_FALLBACKS`). The library reads
+both too, the other way round, and is never left to.
+
+Written against `google-genai` 3.x, whose client is handed everything the environment could
+otherwise decide for it: the key, the address, the API's version and that this is the Gemini API
+and not Vertex. It follows no redirect, and a call ends after `CALL_TIMEOUT_S` with no answer.
 """
 
 from __future__ import annotations
@@ -17,6 +21,8 @@ import os
 from typing import Any
 
 from roboglot.agent.providers.base import (
+    CALL_TIMEOUT_S,
+    TIMED_OUT_ERRORS,
     Exchange,
     ProviderError,
     ProviderMissingKey,
@@ -28,6 +34,17 @@ from roboglot.agent.providers.base import (
     tool_arguments,
 )
 from roboglot.agent.providers.catalogue import KEY_FALLBACKS, default_llm_for
+from roboglot.agent.providers.openai import refused_redirect
+
+API_ADDRESS = "https://generativelanguage.googleapis.com"
+"""The Gemini API's own address, where the library sends when nothing names another."""
+
+ADDRESS_ENV = "GOOGLE_GEMINI_BASE_URL"
+"""The library's own variable for another address."""
+
+API_VERSION = "v1beta"
+"""The version every request names. google-genai 3.0 moved its default to `v1`, where by its own
+changelog some preview LLMs are not served, and the catalogue lists previews."""
 
 UNSUPPORTED_SCHEMA_KEYS = {
     "additionalProperties",
@@ -203,6 +220,7 @@ class GeminiProvider:
         *,
         client: Any = None,
         api_key: str | None = None,
+        base_url: str | None = None,
         include_thoughts: bool | None = None,
         vision: bool | None = None,
     ) -> None:
@@ -225,6 +243,9 @@ class GeminiProvider:
                 "off",
             )
         self.include_thoughts = include_thoughts
+        typed = (base_url or "").strip()
+        self.address_typed = bool(typed)
+        self.address = typed or (os.environ.get(ADDRESS_ENV) or "").strip() or API_ADDRESS
         if client is None:
             key = (
                 api_key
@@ -234,10 +255,24 @@ class GeminiProvider:
             if not key:
                 raise ProviderMissingKey("gemini", "GEMINI_API_KEY")
             try:
+                import httpx2  # google-genai 3's own HTTP library, and its dependency
                 from google import genai
             except ImportError as e:
                 raise ProviderNotInstalled("gemini", "gemini") from e
-            client = genai.Client(api_key=key)
+            # An HTTP client of Roboglot's own, because the library's follows a redirect to any
+            # host with the key still on it, and the whole body, frames included, on a 307 or a
+            # 308. Handed over as a client, it also keeps the call off aiohttp, which the library
+            # prefers wherever something else installed it, and which is told nothing of this.
+            client = genai.Client(
+                api_key=key,
+                vertexai=False,
+                http_options={
+                    "base_url": self.address,
+                    "api_version": API_VERSION,
+                    "timeout": round(CALL_TIMEOUT_S * 1000),
+                    "httpx_async_client": httpx2.AsyncClient(follow_redirects=False),
+                },
+            )
         self.client = client
 
     def _config(self, system: str, tools: list[dict[str, Any]]) -> dict[str, Any]:
@@ -281,4 +316,10 @@ class GeminiProvider:
         except ProviderError:
             raise
         except Exception as e:
+            variable = None if self.address_typed else ADDRESS_ENV
+            if redirected := refused_redirect(self.name, self.address, e, variable=variable):
+                raise redirected from e
+            if TIMED_OUT_ERRORS & {cls.__name__ for cls in type(e).__mro__}:
+                # httpx2 raises it with no words at all
+                raise ProviderError(f"gemini: no answer within {CALL_TIMEOUT_S:g} s") from e
             raise ProviderError(f"gemini: {type(e).__name__}: {e}") from e

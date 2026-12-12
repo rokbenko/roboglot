@@ -10,6 +10,7 @@ import itertools
 import logging
 import math
 import re
+import sys
 import threading
 import time
 from collections.abc import Mapping, Sequence
@@ -34,7 +35,7 @@ from roboglot.glotfile.schema import Budgets
 from roboglot.glotfile.validate import validate_glot
 from roboglot.log import EventLog
 from roboglot.perception.color_blob import ColorBlobDetector
-from roboglot.release import HANDS_AWAY_S, FoldStopped, fold_unless_stopped
+from roboglot.release import FOLDING_IN, HANDS_AWAY_S, FoldStopped, fold_unless_stopped
 from roboglot.safety import (
     Aborted,
     Budget,
@@ -150,6 +151,7 @@ from roboglot_lerobot.verbs import (
     unlifted_from_rest,
     worth_saying,
 )
+from tests.support import HANG_S, LOOP_TURNS, executor_for, until_async
 
 ARM_VERBS = {
     "observe",
@@ -241,8 +243,7 @@ def test_registry_from_the_manifest_has_joints_not_legs() -> None:
     assert "positions" in schema["properties"] and "duration_s" in schema["properties"]
 
 
-def _executor(adapter: LeRobotAdapter, manifest: Any, **kwargs: Any) -> Executor:
-    return Executor(registry_from_manifest(manifest, adapter), adapter, manifest=manifest, **kwargs)
+_executor = functools.partial(executor_for, with_manifest=True)
 
 
 async def _sent_there(adapter: Any, goals: dict[str, float]) -> None:
@@ -2112,11 +2113,12 @@ async def test_a_call_still_out_wedges_and_says_which_call_and_its_budget(how: s
     """The other side of the same deadline: a call still out when it fires, or when the verb
     that made it is cancelled, wedges the transport exactly as before, and a timeout names the
     call and its budget, where it used to be a TimeoutError with nothing in it."""
-    release = threading.Event()
+    on_bus, release = threading.Event(), threading.Event()
     transport = LeRobotReal("COM5", robot=FakeArm(), timeout_s=0.1)
 
     def sync_read() -> None:
-        release.wait(5.0)
+        on_bus.set()
+        release.wait(HANG_S)
 
     try:
         if how == "the deadline":
@@ -2125,8 +2127,8 @@ async def test_a_call_still_out_wedges_and_says_which_call_and_its_budget(how: s
             said = str(raised.value)
             assert said.startswith("a LeRobot call (sync_read) has not come back within 0.1 s")
         else:
-            task = asyncio.create_task(transport._call(sync_read, deadline_s=5.0))
-            await asyncio.sleep(0.05)
+            task = asyncio.create_task(transport._call(sync_read, deadline_s=2 * HANG_S))
+            await _until(on_bus.is_set)
             task.cancel()
             with pytest.raises(asyncio.CancelledError):
                 await task
@@ -2835,14 +2837,32 @@ async def test_real_backend_without_the_extra_names_it() -> None:
         await adapter.connect()
 
 
+@pytest.mark.skipif(not NO_LEROBOT, reason="lerobot is installed here")
+@pytest.mark.parametrize("brings_it", [False, True], ids=["this Python has no LeRobot", "it has"])
+async def test_the_arm_says_which_python_it_needs_where_its_extra_installs_nothing(
+    monkeypatch: pytest.MonkeyPatch, brings_it: bool
+) -> None:
+    """The extra's marker leaves LeRobot out on 3.11 and from 3.14 on, so the install the refusal
+    names succeeded there and the next run was refused in the same words. It says which Python
+    brings the arm's SDK, after the command, and nothing more where the command is the fix."""
+    from roboglot.adapters import base
+
+    here = sys.version_info[:2]
+    monkeypatch.setattr(base, "LEROBOT_PYTHONS", (here,) if brings_it else ((9, 9),))
+    adapter = make_adapter(RobotSpec("lerobot", "real", "arm-01"), address="COM5")
+    with pytest.raises(AdapterNotInstalled) as refused:
+        await adapter.connect()
+    fix = "adapter 'lerobot' needs an extra: uv pip install 'roboglot[lerobot]'"
+    why = f"LeRobot has no build for Python {here[0]}.{here[1]}: the real arm and its learned "
+    assert str(refused.value) == (fix if brings_it else f"{fix}; {why}policies need Python 9.9")
+
+
 # ── what an adversarial review of the branch found, and what now pins it ────────────────
 
 
 async def test_a_caller_already_queued_on_the_lock_is_refused_when_the_call_ahead_wedges() -> None:
     """The wedge is checked inside the lock as well as before it: the lock's release is what
     wakes the next caller, and that is exactly the moment a second thread must not start."""
-    import threading
-
     release = threading.Event()
     arm = FakeArm()
     transport = LeRobotReal("COM5", robot=arm, timeout_s=0.2)
@@ -2852,7 +2872,7 @@ async def test_a_caller_already_queued_on_the_lock_is_refused_when_the_call_ahea
 
     def block() -> None:
         entered.append("blocker")
-        release.wait(5.0)
+        release.wait(HANG_S)
 
     def second() -> None:
         entered.append("second")
@@ -2862,9 +2882,10 @@ async def test_a_caller_already_queued_on_the_lock_is_refused_when_the_call_ahea
             await transport._call(block, deadline_s=0.2)
 
     async def queued() -> None:
-        await asyncio.sleep(0.05)  # parked on the lock while `block` holds it
+        # parked on the lock while `block` holds it, and for longer than `block` is waited for
+        await asyncio.sleep(0)
         with pytest.raises(TransportError, match="one owner"):
-            await transport._call(second, deadline_s=1.0)
+            await transport._call(second, deadline_s=HANG_S)
 
     try:
         await asyncio.gather(first(), queued())
@@ -2876,15 +2897,18 @@ async def test_a_caller_already_queued_on_the_lock_is_refused_when_the_call_ahea
 async def test_a_cancelled_call_keeps_the_bus_until_it_comes_back() -> None:
     """Never two talkers on one bus. What lands behind a cancelled call waits for it, and goes out
     once it is back, as it would have behind that call on the lock."""
-    import threading
-
-    release = threading.Event()
+    on_bus, release = threading.Event(), threading.Event()
     arm = FakeArm()
-    transport = LeRobotReal("COM5", robot=arm, timeout_s=5.0)
+    transport = LeRobotReal("COM5", robot=arm, timeout_s=HANG_S)
     adapter = LeRobotAdapter(transport)
     await adapter.connect()
-    task = asyncio.create_task(transport._call(lambda: release.wait(5.0), deadline_s=5.0))
-    await asyncio.sleep(0.05)
+
+    def answers_late() -> None:
+        on_bus.set()
+        release.wait(HANG_S)
+
+    task = asyncio.create_task(transport._call(answers_late, deadline_s=2 * HANG_S))
+    await _until(on_bus.is_set)
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await task
@@ -2903,16 +2927,20 @@ async def test_a_cancelled_call_keeps_the_bus_until_it_comes_back() -> None:
 
 
 async def test_a_cancelled_call_past_its_deadline_is_a_bus_that_stopped_answering() -> None:
-    import threading
-
-    release = threading.Event()
+    """The call behind it has a minute of its own to wait, so what refuses it is the cancelled
+    call's deadline."""
+    on_bus, release = threading.Event(), threading.Event()
     arm = FakeArm()
-    timeout_s = 0.2
-    transport = LeRobotReal("COM5", robot=arm, timeout_s=timeout_s)
+    transport = LeRobotReal("COM5", robot=arm, timeout_s=HANG_S)
     adapter = LeRobotAdapter(transport)
     await adapter.connect()
-    task = asyncio.create_task(transport._call(lambda: release.wait(5.0)))
-    await asyncio.sleep(0.05)
+
+    def never_answers() -> None:
+        on_bus.set()
+        release.wait(2 * HANG_S)
+
+    task = asyncio.create_task(transport._call(never_answers, deadline_s=2.0))
+    await _until(on_bus.is_set)
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await task
@@ -5615,10 +5643,10 @@ async def test_a_joint_moved_back_inside_after_a_refused_hold_gets_no_torque_and
 async def test_a_ctrl_c_in_the_placement_wait_on_the_arm_still_takes_hold_and_folds_it(
     tmp_path: Any,
 ) -> None:
-    """ADR-0039's ending, left as it was: a Ctrl-C while the person holds the arm up, with no
-    take-hold refused yet, reaches the teardown's stop, which is the run's first take-hold. It
-    energises the arm where their hand has it, the rest move folds it, narrated as a fold, and
-    the close lets go at the fold with nothing to say."""
+    """ADR-0039's ending: a Ctrl-C while the person holds the arm up, with no take-hold refused
+    yet, reaches the teardown's stop, which is the run's first take-hold. It energises the arm
+    where their hand has it, they are told to take that hand away, the rest move folds it,
+    narrated as a fold, and the close lets go at the fold with nothing to say."""
     from roboglot.agent.loop import AgentLoop
 
     arm, transport = _handover_arm()
@@ -5641,6 +5669,38 @@ async def test_a_ctrl_c_in_the_placement_wait_on_the_arm_still_takes_hold_and_fo
     assert transport.close_note is None and arm.torque is False
     notes = _notes(result.run_dir)
     assert notes.count("moving to the rest pose") == 2 and "at the rest pose" in notes, notes
+    count = FOLDING_IN.format(name="the arm", seconds=HANDS_AWAY_S)
+    assert hands.said == [count], hands.said
+    assert notes.index(count) < len(notes) - 1 - notes[::-1].index("moving to the rest pose")
+
+
+async def test_hands_are_not_sent_away_from_an_arm_that_stopped_answering(tmp_path: Any) -> None:
+    """The supply goes as the take-hold of a Ctrl-C in the placement wait ends, so the stop's own
+    hold gets no answer. A cut supply reads exactly like this, and the arm is then limp in the hand
+    that the count before a fold tells to come away."""
+    from roboglot.agent.loop import AgentLoop
+
+    arm, transport = _handover_arm()
+    transport.clock = SteppedClock()
+    hands = _Hands(arm, answers=[False])
+    loop = AgentLoop(_by_hand_run(transport, hands, tmp_path))
+
+    def lifts_it_and_presses_ctrl_c(_hands: _Hands) -> None:
+        arm.positions.update(HAND_PLACED)
+        loop.executor.abort.set()
+
+    hands.on_wait = lifts_it_and_presses_ctrl_c
+    hold = transport.take_hold
+
+    async def then_the_supply_goes() -> Any:
+        held = await hold()
+        arm.dead, arm.torque = True, False
+        return held
+
+    transport.take_hold = then_the_supply_goes  # type: ignore[method-assign]
+    await loop.run()
+    assert hands.said == [AgentLoop.STILL_UNCONFIRMED], "told to let go of a limp arm"
+    assert arm.positions["elbow_flex"] == HAND_PLACED["elbow_flex"], "and nothing folds it"
 
 
 async def test_a_ctrl_c_in_the_placement_wait_over_a_fold_past_the_travel_writes_it_nothing(
@@ -6963,13 +7023,14 @@ async def test_a_call_that_waited_behind_another_quotes_its_own_words_not_an_ear
     await transport.connect()
     transport.stop_error = earlier
     transport.timeout_s = 0.2
-    free = threading.Event()
+    on_bus, free = threading.Event(), threading.Event()
 
     def sync_read() -> None:
-        free.wait(5.0)
+        on_bus.set()
+        free.wait(HANG_S)
 
-    ahead = asyncio.create_task(transport._call(sync_read, deadline_s=5.0))
-    await asyncio.sleep(0.05)  # it has the bus
+    ahead = asyncio.create_task(transport._call(sync_read, deadline_s=2 * HANG_S))
+    await _until(on_bus.is_set)  # it has the bus
     try:
         if where == "the release":
             ended: Any = await transport.let_go(anywhere=True)
@@ -7332,14 +7393,6 @@ def _lost_write(register: str, motor_id: int, value: int, result: str) -> Connec
     )
 
 
-def _lost_read(register: str, motor_id: int, tries: int, result: str) -> ConnectionError:
-    """`SerialMotorsBus.read`'s own sentence for a read that got no good reply (motors_bus.py
-    lines 1134 to 1137)."""
-    return ConnectionError(
-        f"Failed to read '{register}' from motor ID {motor_id} after {tries} tries. {result}"
-    )
-
-
 def _lost_sync_read(
     register: str, ids: Sequence[int], tries: int, result: str, first: int | None = None
 ) -> ConnectionError:
@@ -7567,12 +7620,12 @@ def test_the_joint_is_named_through_the_bus_s_own_table_and_never_by_position() 
 def test_a_torque_error_names_every_joint_it_could_not_switch() -> None:
     """LeRobot 0.7.0's torque calls try every motor and raise once, naming each motor whose
     write they could not confirm by name and id, `'<joint>' (motor ID <N>): <reason>`, joined by
-    commas (motors_bus.py lines 642 to 648, rustypot's set_torque at bus.rs lines 229 to 255).
-    Every joint it names is named, through the bus's own table and in the error's order, whatever
-    rustypot's reason says, and none it does not: the motors it leaves out took the write. One
-    that names every motor of the arm names none, as a handshake that found no motor does, since
-    that is the arm's cables or its power. The message counts as a failed write, so a connect
-    that met one warns that the arm may be half energised."""
+    commas (motors_bus.py lines 642 to 648, rustypot's set_torque at its v1.13.1 tag's bus.rs
+    lines 229 to 255). Every joint it names is named, through the bus's own table and in the
+    error's order, whatever rustypot's reason says, and none it does not: the motors it leaves out
+    took the write. One that names every motor of the arm names none, as a handshake that found no
+    motor does, since that is the arm's cables or its power. The message counts as a failed write,
+    so a connect that met one warns that the arm may be half energised."""
     from roboglot_lerobot.real import failed_on_a_write, motors_in_error, torque_failed_on
 
     table = {joint: SimpleNamespace(id=n) for joint, n in REWIRED.items()}
@@ -7605,10 +7658,10 @@ def test_a_torque_error_names_every_joint_it_could_not_switch() -> None:
 def test_a_sync_read_names_its_first_motor_that_did_not_answer() -> None:
     """A sync read that got no good reply lists every motor it asked, `motor IDs [...]`, and
     then rustypot's `motor <M>: ` and why (motors_bus.py lines 1236 to 1239, rustypot's
-    SyncReadError at dynamixel_protocol/mod.rs lines 997 to 1001): M is the first motor whose own
-    status packet did not come back whole, and the motors after it are not known to be fine,
-    since a cable that breaks at one motor silences every motor after it. That motor is named, as
-    the first that did not answer, and the list is never read for a joint."""
+    SyncReadError at its v1.13.1 tag's dynamixel_protocol/mod.rs lines 997 to 1001): M is the
+    first motor whose own status packet did not come back whole, and the motors after it are not
+    known to be fine, since a cable that breaks at one motor silences every motor after it. That
+    motor is named, as the first that did not answer, and the list is never read for a joint."""
     table = {joint: SimpleNamespace(id=n) for joint, n in REWIRED.items()}
     for joint, n in REWIRED.items():
         for register in ("Min_Position_Limit", "Firmware_Major_Version", "Present_Position"):
@@ -8026,15 +8079,20 @@ async def test_a_port_close_that_ran_out_of_time_waiting_for_the_bus_never_runs(
     transport = LeRobotReal("COM7", robot=arm, timeout_s=2.0)
     await transport.connect()
     transport.port_close_deadline_s = 0.1
+    on_bus, answered = threading.Event(), threading.Event()
 
     def a_packet() -> None:
-        time.sleep(0.4)
+        on_bus.set()
+        answered.wait(HANG_S)
 
-    other = asyncio.ensure_future(transport._call(a_packet))
-    await asyncio.sleep(0.05)  # the packet holds the lock
-    await transport._close_port()
-    assert ("bus.disconnect", False) not in arm.calls, "the close ran after all"
+    other = asyncio.ensure_future(transport._call(a_packet, deadline_s=2 * HANG_S))
+    await _until(on_bus.is_set)  # the packet holds the lock
+    try:
+        await transport._close_port()
+    finally:
+        answered.set()
     await other
+    assert ("bus.disconnect", False) not in arm.calls, "the close ran after all"
     assert arm.is_connected
 
     await transport._close_port()  # with the bus free, it closes
@@ -8346,16 +8404,7 @@ async def _segment(
     return arm, transport, adapter, ex
 
 
-async def _until(ready: Any) -> None:
-    """Turn the event loop until `ready()` says so, or fail in a few seconds of the wall's."""
-
-    async def turning() -> None:
-        while True:
-            if ready():
-                return
-            await asyncio.sleep(0.001)
-
-    await asyncio.wait_for(turning(), 10.0)
+_until = functools.partial(until_async, every_s=0.001)
 
 
 REGISTER_TICKS = math.ceil(REGISTER_PERIOD_S * POLICY_HZ)
@@ -8876,6 +8925,16 @@ async def _close_after(first: asyncio.Task[Any], adapter: LeRobotAdapter) -> Non
     await adapter.close()
 
 
+async def _settled_after(moment: float) -> None:
+    """Done some turns of the loop after `moment` on its clock. The loop runs its timers in the
+    order they fall due, so what a deadline before `moment` ended is done before this however late
+    the machine lets the two of them run, and a figure read off the clock cannot say that."""
+    loop = asyncio.get_running_loop()
+    await asyncio.sleep(max(0.0, moment - loop.time()))
+    for _ in range(10 * LOOP_TURNS):  # an executor and a transport unwind in between
+        await asyncio.sleep(0)
+
+
 async def test_a_press_on_a_read_the_arm_never_answers_is_refused_at_its_deadline() -> None:
     """Waiting is for an arm that answers. One that died under a cancelled move is what it would
     have been had nothing cancelled it, by the same deadline, and the stop says it did not go."""
@@ -8896,11 +8955,12 @@ async def test_a_press_on_a_read_the_arm_never_answers_is_refused_at_its_deadlin
         await _until(lambda: len(arm.actions) >= sent + 2)
         stall["next"] = True
         await _until(on_bus.is_set)
-        out = loop.time()
+        late = asyncio.create_task(_settled_after(loop.time() + timeout_s + timeout_s / 3))
         ex.abort.set()
         with pytest.raises(Aborted):
             await running
-        assert loop.time() - out < timeout_s + timeout_s / 3, "the stop waited past the deadline"
+        assert not late.done(), "the stop waited past the deadline"
+        await late
         assert transport.stop_error is not None and "has not come back" in transport.stop_error
     finally:
         answer.set()
@@ -9348,13 +9408,15 @@ async def test_a_segment_s_read_that_never_comes_back_fails_the_beat_at_its_own_
         await _until(lambda: policy.n >= 2)
         stall["next"] = True
         await _until(on_bus.is_set)
-        out = loop.time()
+        # past the read's deadline, and short of a whole timeout from when the beat lands
+        late = asyncio.create_task(_settled_after(loop.time() + timeout_s + timeout_s / 3))
         stopping = asyncio.create_task(adapter.stop())
         await _until(lambda: transport._wedged is not None)
         await asyncio.sleep(timeout_s / 2)
         with pytest.raises(HeartbeatError, match="has not come back"):
-            await asyncio.wait_for(adapter.heartbeat(), 10.0)
-        assert loop.time() - out < timeout_s + timeout_s / 3, "the beat waited past the deadline"
+            await asyncio.wait_for(adapter.heartbeat(), HANG_S)
+        assert not late.done(), "the beat waited past the deadline"
+        await late
         await stopping
         assert transport.stop_error is not None and "has not come back" in transport.stop_error
     finally:

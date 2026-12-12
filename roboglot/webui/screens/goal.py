@@ -12,6 +12,7 @@ from typing import Any
 
 import streamlit as st
 
+from roboglot.ui import printable
 from roboglot.webui import catalog, jobs, launch, widgets
 from roboglot.webui.options import argv_for, body_refusal, environment_for
 from roboglot.webui.state import setup
@@ -107,11 +108,15 @@ def _form() -> None:
                 checked = held[1]
                 # Run waits for the answer, whose arrival draws the screen again
                 if not widgets.until(checked.done.is_set, "Checking it"):
+                    # the file's name, and the refusal, which quotes the file: plain text under
+                    # the box, never the box's Markdown
                     if checked.ok:
-                        st.success(f"{path.name} is a task Roboglot can run")
+                        st.success("This is a task Roboglot can run")
+                        st.text(printable(path.name))
                         task = {"glotfile": str(path)}
                     else:
-                        st.error(checked.said or "Roboglot could not read it")
+                        st.error("Roboglot could not take it")
+                        widgets.said(checked)
     if st.button("Run", type="primary", disabled=not task, width="stretch"):
         _start(task)
 
@@ -152,7 +157,7 @@ def _watch(job: Any) -> None:
         widgets.outcome(view)
         run_dir = widgets.run_folder(view) if view.get("end") else None
         if run_dir is not None:
-            st.caption(f"Run folder: {run_dir}")
+            st.text(printable(f"Run folder: {run_dir}"))
         widgets.terminal(view)
         # once the run has ended, and what it said last has been read, the whole screen is drawn
         # again, so the form comes back above it

@@ -22,6 +22,13 @@ otherwise. A tag with words before its number, `daemon-v0.16.1`, is compared wit
 newest tag that starts with the same words. A release-pinned module compared with `main` would
 be red by design, and a branch-pinned one compared with `main` would be red by accident.
 
+One repository can be what another one installs: MOSS's Software.md installs dimOS at one commit,
+so that commit is what a rover runs, and dimOS's newest is not. A module says so in
+`INSTALLED_BY`, a mapping of `owner/repo` to the page of the module's own repository that installs
+it, and its refs there are compared at the commit that page names at the module's own baseline,
+so what upstream does past that commit is no drift until the page names a later one. A page that
+names no full commit, or several, or is not there, is a baseline gone, and its row says which.
+
 Three things can be wrong, and they are told apart because each asks something different of
 whoever reads the report.
 
@@ -140,7 +147,8 @@ class Unreachable(RuntimeError):
 
 class BaselineGone(Exception):
     """What a module's pin tracks answers 404 or lists nothing: a branch or a repository deleted,
-    or no release tag of its kind left. That is upstream having moved and not an outage."""
+    no release tag of its kind left, or an install page that no longer names one commit. That is
+    upstream having moved and not an outage."""
 
 
 class Fetch(Protocol):
@@ -322,12 +330,14 @@ class Cited:
 
 @dataclass
 class Baseline:
-    """What a module's pin is compared against: the branch or tag it tracks, resolved."""
+    """What a module's pin is compared against: the branch or tag it tracks, or the commit another
+    repository's page installs, resolved."""
 
     kind: str
-    """`branch`, `tag` or `default`."""
+    """`branch`, `tag`, `default` or `INSTALLED`."""
     name: str
-    """The branch or tag name, once resolved; `?` until the API answered."""
+    """The branch or tag name, once resolved; `?` until the API answered. For `INSTALLED`, the
+    page that names the commit."""
     sha: str = ""
     prefix: str = ""
     """For a tag: the words before its number, `daemon-v` of `daemon-v0.16.1`, so the newest
@@ -411,10 +421,18 @@ def cited_of(module: ModuleType) -> tuple[list[Cited], list[str]]:
     return files, elsewhere
 
 
+INSTALLED = "installed by"
+"""The kind of a baseline that is the commit a page of the module's own repository installs. It is
+read in a sentence: `dimensionalOS/dimos installed by Software.md at a7d19f7`."""
+
+
 def declared_baseline(module: ModuleType, repo: str) -> Baseline:
-    """How this module says a repository it cites should be compared: `BRANCHES` or `RELEASES`
-    for any of them, `BRANCH` or a release for its primary one, the default branch for the
-    rest."""
+    """How this module says a repository it cites should be compared: `INSTALLED_BY`, `BRANCHES`
+    or `RELEASES` for any of them, `BRANCH` or a release for its primary one, the default branch
+    for the rest."""
+    installed_by = getattr(module, "INSTALLED_BY", None)
+    if isinstance(installed_by, dict) and isinstance(installed_by.get(repo), str):
+        return Baseline(INSTALLED, str(installed_by[repo]))
     branches = getattr(module, "BRANCHES", None)
     if isinstance(branches, dict) and isinstance(branches.get(repo), str):
         return Baseline("branch", str(branches[repo]))
@@ -422,8 +440,7 @@ def declared_baseline(module: ModuleType, repo: str) -> Baseline:
     read = releases.get(repo) if isinstance(releases, dict) else None
     if isinstance(read, str) and (match := VERSION_TAIL.match(read)):
         return Baseline("tag", "?", prefix=match.group(1))
-    primary = _repo_of(str(getattr(module, "REPO", "") or getattr(module, "HUB_REPO", "")))
-    if repo != primary:
+    if repo != primary_of(module):
         return Baseline("default", "?")
     branch = getattr(module, "BRANCH", None)
     if isinstance(branch, str) and branch:
@@ -433,6 +450,11 @@ def declared_baseline(module: ModuleType, repo: str) -> Baseline:
         if isinstance(release, str) and (match := VERSION_TAIL.match(release)):
             return Baseline("tag", "?", prefix=match.group(1))
     return Baseline("default", "?")
+
+
+def primary_of(module: ModuleType) -> str:
+    """The module's own repository, as `owner/repo`."""
+    return _repo_of(str(getattr(module, "REPO", "") or getattr(module, "HUB_REPO", "")))
 
 
 def _repo_of(url: str) -> str:
@@ -467,6 +489,38 @@ def resolve(cache: Cache, repo: str, baseline: Baseline) -> Baseline:
         raise Unreachable(f"{repo}: {baseline.name} did not resolve to a commit")
     baseline.sha = str(head["sha"])
     return baseline
+
+
+def commits_named(page: str, repo: str) -> list[str]:
+    """The full commits of a repository a page installs it at, each once, in its order: what
+    follows the `@` of a pip requirement on that repository, with or without `.git`. A branch, a
+    tag and a short commit are none, since none of them says by itself which commit it is."""
+    named = re.compile(rf"github\.com/{re.escape(repo)}(?:\.git)?@([0-9a-f]{{40}})\b", re.I)
+    return list(dict.fromkeys(found.lower() for found in named.findall(page)))
+
+
+def resolve_installed(cache: Cache, module: ModuleType, repo: str, baseline: Baseline) -> Baseline:
+    """The commit of `repo` that the baseline's page installs, read off that page where the
+    module's own repository stands tonight. The commit is the answer by itself, so the API is
+    asked nothing about `repo`: one that is not there leaves every file it is asked for gone."""
+    primary = primary_of(module)
+    own = resolve(cache, primary, declared_baseline(module, primary))
+    page = f"{primary}'s {baseline.name}"
+    body = cache.get(raw_url(primary, own.sha, baseline.name))
+    if body is None:
+        if cache.json(contents_url(primary, baseline.name, own.sha)) is not None:
+            raise Unreachable(f"{_host(RAW)}: said 404 for {baseline.name}, which the API has")
+        raise BaselineGone(
+            f"{page} is gone at {own.sha[:7]}, so nothing says which commit of {repo} is installed"
+        )
+    commits = commits_named(body.decode("utf-8", "replace"), repo)
+    if len(commits) != 1:
+        count = f"{len(commits)} commits" if commits else "no full commit"
+        raise BaselineGone(
+            f"{page} names {count} of {repo} at {own.sha[:7]}, so nothing says which one is "
+            "installed: read what it installs now"
+        )
+    return Baseline(INSTALLED, baseline.name, commits[0])
 
 
 def _tags(cache: Cache, repo: str) -> list[Any]:
@@ -757,7 +811,11 @@ def check_module(
         try:
             baseline = report.baselines.get(cited.repo)
             if baseline is None:
-                baseline = resolve(cache, cited.repo, declared_baseline(module, cited.repo))
+                declared = declared_baseline(module, cited.repo)
+                if declared.kind == INSTALLED:
+                    baseline = resolve_installed(cache, module, cited.repo, declared)
+                else:
+                    baseline = resolve(cache, cited.repo, declared)
                 report.baselines[cited.repo] = baseline
             pinned = cache.get(raw_url(cited.repo, cited.sha, cited.path))
             if pinned is None:

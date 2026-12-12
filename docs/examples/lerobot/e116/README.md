@@ -6,6 +6,9 @@
 
 Filmed with an external camera. The GIF plays at 5x speed.
 
+This film was recorded under the project's earlier name, so a command it shows is spelled as it was
+then. The trace below is the same run.
+
 | Category | Goal met | The run ended with | Date | Roboglot |
 |---|---|---|---|---|
 | Safety | Yes | ERROR | 2026-11-06 | 0.31.3 |
@@ -29,7 +32,7 @@ Show that pulling the arm's USB cable mid-move ends the run at once, that the ar
 
 * The LLM began the reach with one slow move of 5 s, from the fold toward the arm held out. The cable came out about 3 s into it, after 29 sends had gone through.
 * The next send could not read the arm, 0.11 s after the last good one, and the run stopped there. Its last line came under half a second after the arm's last answer, `✗ error: the arm did not answer: ...`, on one line and with no Python traceback, which is what 0.31.3 changed for an arm that stops answering.
-* Before that, the close said what this example asks to hear, word for word: `roboglot cannot tell whether the arm is holding itself up (...), so it kept whatever torque the arm has: hold it, and cut its power`. It asked nothing, because nothing could reach the arm.
+* Before that, the close said what this example asks to hear, word for word: `Roboglot cannot tell whether the arm is holding itself up (...), so it kept whatever torque the arm has: hold it, and cut its power`. It asked nothing, because nothing could reach the arm.
 * The video shows the arm staying where the reach stopped while the cable was out. Once it was back in, `roboglot robot release arm-01` read the arm within 3° of the last goal sent, folded it to its rest pose and took torque off: `✓ torque reads off on every joint of arm-01`.
 * The error says `Port is in use!`, though what happened was a pulled cable. Those are the words of the servo SDK underneath, and they read as if another program held the port.
 

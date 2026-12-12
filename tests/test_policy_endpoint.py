@@ -427,7 +427,9 @@ def test_the_question_says_whose_account_what_where_and_what_it_bills() -> None:
         "This starts a Hugging Face Inference Endpoint on rok's account: arm, serving "
         f"{ACT} on nvidia-l4 x1 in aws us-east-1. It bills $0.80 an hour while it runs "
         "(Hugging Face's price, read just now), scales to zero after 15 minutes with no "
-        "request, and bills nothing then or while paused. Start it?"
+        "request, and bills nothing then or while paused. Its address is what keeps it to you: "
+        "any Hugging Face account that knows the address can wake it and keep it billing, and "
+        "the records of a run on it carry the address. Start it?"
     )
     resumed = E.confirmation(record, compute, doing="resume")
     assert resumed.startswith("This resumes a Hugging Face") and resumed.endswith("Resume it?")
@@ -484,6 +486,55 @@ def test_preflight_refuses_before_anything_is_created(
         _preflight(pins=(PIN,))
     assert ACCOUNT_TOKEN not in str(refused.value)
     assert all(r.method == "GET" for r in hf.requests), "nothing was created"
+
+
+@pytest.mark.parametrize("past", [1, 100_000], ids=["one past the bound", "past any parser"])
+@pytest.mark.parametrize(
+    ("opens", "closes"), [(b"[", b"]"), (b'{"a":', b"}")], ids=["lists", "objects"]
+)
+def test_a_config_nested_too_deep_is_refused_before_anything_is_created(
+    hf: FakeAPI, monkeypatch: pytest.MonkeyPatch, past: int, opens: bytes, closes: bytes
+) -> None:
+    """The Hub's `config.json` was read with `json.loads`, and nothing caught the
+    `RecursionError` it raises on nesting deeper than it follows, so such a config ended `up`
+    in a traceback, and how deep one could be before that was each Python's own. It is bounded
+    as the server bounds every file it downloads, in the same words on every Python."""
+    from roboglot_lerobot.policy import pipeline
+
+    levels = pipeline.JSON_LEVELS + past
+    body = opens * levels + b"1" + closes * levels
+    monkeypatch.setattr(
+        FakeAPI, "_raw", lambda self, repo, name: (200, {"Content-Type": "text/plain"}, body)
+    )
+    said = f"more than {pipeline.JSON_LEVELS} deep"
+    with pytest.raises(
+        E.EndpointError, match=f"config.json is not JSON Roboglot can read: .*{said}"
+    ):
+        _preflight()
+    assert all(r.method == "GET" for r in hf.requests), "nothing was created"
+
+
+def test_an_answer_or_a_record_nested_past_the_parser_is_no_traceback(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Each read of JSON here caught `ValueError` and not the `RecursionError` that `json.loads`
+    raises on nesting deeper than it follows, so such an answer from Hugging Face or from an
+    endpoint, or such a record on disk, ended the command in a traceback, the arm's `reach`
+    among them. Each is now what an answer or a record that is not JSON is. A million levels is
+    past the parser on every Python, the stack of 3.14's included."""
+    deep = b"[" * 1_000_000 + b"]" * 1_000_000
+    monkeypatch.setattr(E, "_request", lambda *a, **kw: E.Reply(200, deep, "application/json"))
+    api = E.HFEndpoints(ACCOUNT_TOKEN)
+    with pytest.raises(E.EndpointError, match="with something that is not JSON"):
+        api.whoami()
+    assert api.health(GOOD_URL) is False
+    assert [line[:3] for line in api.logs("rok", "arm")] == ["[[["]
+    assert E._said(E.Reply(500, deep, "application/json"), ()).startswith("[[[")
+    store = E.EndpointStore(tmp_path)
+    store.path.parent.mkdir(parents=True, exist_ok=True)
+    store.path.write_bytes(deep)
+    with pytest.raises(E.EndpointError, match=r"cannot be read \(RecursionError\)"):
+        store.read()
 
 
 @pytest.mark.parametrize(
@@ -707,6 +758,23 @@ def test_pause_and_quote_scrubs_the_records_token_whoever_calls_it(hf: FakeAPI) 
     lines, bill = E.pause_and_quote(E.HFEndpoints(ACCOUNT_TOKEN), record)
     assert lines == ["argv: --token <token>"], lines
     assert bill == "so it was paused, and bills nothing now"
+
+
+def test_the_pause_goes_out_before_the_log_is_read(
+    hf: FakeAPI, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The log was read first, a request that may take its whole timeout while the endpoint bills,
+    and a Ctrl-C during it meant no pause went out at all."""
+    record = _record()
+    api = _created(hf, record)
+
+    def interrupted(self: E.HFEndpoints, *args: Any, **kw: Any) -> list[str]:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(E.HFEndpoints, "logs", interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        E.pause_and_quote(api, record)
+    assert hf.endpoints[("rok", "arm")].state == "paused"
 
 
 def test_no_token_is_in_the_repr_of_a_record_or_of_what_a_run_reaches() -> None:

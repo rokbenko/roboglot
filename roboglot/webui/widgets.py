@@ -7,6 +7,7 @@ Imported by the page alone, which `roboglot ui` starts with Streamlit installed.
 from __future__ import annotations
 
 import base64
+import re
 import threading
 from collections.abc import Callable, Sequence
 from pathlib import Path
@@ -66,6 +67,8 @@ def sync() -> None:
     # whether the page asked for this drawing itself, as something a screen waited on ended
     # (`until`), rather than the person: a press's answer stays until the person moves on
     st.session_state["_page_drew"] = st.session_state.pop("_page_asked", False)
+    # how often this tab has been drawn, by which a screen knows it is opened anew (`reread`)
+    st.session_state["_draws"] = st.session_state.get("_draws", 0) + 1
     # Against what this tab saw when it last ran, not against a version number: this tab's own
     # writes change the setup too, and a value it wrote a moment ago must not be pushed back over
     # what the person has typed since, which is the widget's newer value arriving with this run.
@@ -435,37 +438,25 @@ WATCH_EVERY_S = 0.5
 run."""
 
 
-def until(ended: Callable[[], bool], doing: str, *, noted: str | None = None) -> bool:
+def until(ended: Callable[[], bool], doing: str) -> bool:
     """Whether there is still something to wait on: False once `ended()`.
 
     Streamlit runs a tab's script, its fragments and its buttons' callbacks on one thread, and
     acts on a press only between two of the script's own calls, so nothing a screen waits on
     may hold that thread: the floating Stop over it would wait too. Meanwhile `doing` is said by
     a fragment of its own, which looks again every `WATCH_EVERY_S`, and the screen is drawn again
-    once it has ended, noted under `noted` where given (`arrived`)."""
+    once it has ended."""
     if ended():
         return False
 
     @st.fragment(run_every=WATCH_EVERY_S)
     def wait() -> None:
         if ended():
-            if noted is not None:
-                st.session_state.setdefault("_arrived", set()).add(noted)
             st.session_state["_page_asked"] = True
             st.rerun()
         st.caption(doing)
 
     wait()
-    return True
-
-
-def arrived(key: str) -> bool:
-    """Whether the screen is drawn this time because what `until` waited on under `key` ended:
-    true once."""
-    seen = st.session_state.get("_arrived")
-    if not seen or key not in seen:
-        return False
-    seen.discard(key)
     return True
 
 
@@ -494,29 +485,60 @@ def pressed(
     show(command)
 
 
-def reread(key: str, argv: Sequence[str], doing: str, **kw: Any) -> Any:
-    """`roboglot <argv>` asked again each time the screen is drawn, as the screen asked it
-    before, off this tab's script thread: the newest asking that has ended, or None before the
-    first has. A screen drawn because one ended asks nothing again, and draws that one."""
+def reread(key: str, argv: Sequence[str], doing: str, as_of: Any, **kw: Any) -> Any:
+    """What `roboglot <argv>` says, asked off this tab's script thread: the newest asking that has
+    ended, or None before the first has. Asked again when the screen is opened, when `as_of`, what
+    the answer may have changed with, is not what it was as the last was asked, and when the
+    person does anything after one that failed, never merely because the screen is drawn."""
     held = st.session_state.get(key)
+    draw = st.session_state.get("_draws", 0)
     if held is None or held["command"].argv != list(argv):
-        held = {"command": jobs_mod.Command(argv, **kw), "last": None}
-    elif held["command"].done.is_set() and not arrived(key):
-        held = {"command": jobs_mod.Command(argv, **kw), "last": held["command"]}
+        held = {"command": jobs_mod.Command(argv, **kw), "last": None, "as_of": as_of}
+    elif held["command"].done.is_set() and (
+        held["as_of"] != as_of
+        or held["draw"] != draw - 1  # another screen has been drawn since
+        or not (held["command"].ok or st.session_state.get("_page_drew"))
+    ):
+        last = held["command"]
+        held = {"command": jobs_mod.Command(argv, **kw), "last": last, "as_of": as_of}
+    held["draw"] = draw
     st.session_state[key] = held
-    if until(held["command"].done.is_set, doing, noted=key):
+    if until(held["command"].done.is_set, doing):
         return held["last"]
     return held["command"]
 
 
 def told(done: str) -> Callable[[Any], None]:
-    """What a command a press started printed, in a box that says whether it went well, or
-    `done` where it printed nothing."""
+    """A box that says whether a command a press started went well, `done` where it did, and
+    under it what it printed: a note's, a robot's or a file's words as often as Roboglot's, so
+    plain text, never the box's Markdown (`outcome`)."""
 
     def show(command: Any) -> None:
-        (st.success if command.ok else st.error)(command.said or done)
+        (st.success if command.ok else st.error)(done if command.ok else "It was refused or failed")
+        said(command)
 
     return show
+
+
+def said(command: Any) -> None:
+    """What a command printed, or what stopped it, as plain text."""
+    from roboglot.ui import printable_lines
+
+    if command.said:
+        st.text(printable_lines(command.said))
+
+
+LABEL_MARKS = re.compile(r"[\\`*_~\[\]<>!$:&]")
+"""What can begin Markdown in a button's label: emphasis, code, a link, an image, HTML, a formula
+and Streamlit's own `:red[...]` and `:material/...:`."""
+
+
+def in_label(name: str) -> str:
+    """`name`, from outside Roboglot, as a button's label shows it: a label is always Markdown, so
+    every mark in it is escaped, and the label reads as the name's own characters."""
+    from roboglot.ui import printable
+
+    return LABEL_MARKS.sub(r"\\\g<0>", printable(name))
 
 
 # ── the way here from a phone ──

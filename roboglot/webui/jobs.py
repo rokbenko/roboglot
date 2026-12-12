@@ -40,6 +40,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from roboglot.command import withheld
 from roboglot.front import PROTOCOL
 
 EVENTS_KEPT = 5000
@@ -480,11 +481,14 @@ class Jobs:
                     raise RuntimeError(f"{robot} is busy: a job is starting on it")
                 self._starting.add(key)
         try:
-            argv = [self.python, "-P", "-m", module, *roboglot_args]
+            # no password in an address on the child's command line, nor on the one kept here
+            shown, held = withheld(roboglot_args)
+            argv = [self.python, "-P", "-m", module, *shown]
             if front:
                 argv += ["--front", "jsonl"]
             try:
-                proc = self._spawn(argv, cwd=self.cwd, env=_child_environment(env))
+                given = _child_environment({**(env or {}), **held})
+                proc = self._spawn(argv, cwd=self.cwd, env=given)
             except OSError as e:
                 # no descriptor left, or no Python where the page expected one: said on the
                 # screen as a busy robot is, where it was a traceback
@@ -686,11 +690,13 @@ def run_command(
     """A short Roboglot command the page needs an answer from (`robot add`, `memory clear`,
     `discover --json`): run to its end, its input empty, so nothing it asks can wait on a page
     that never answers. A command that asks for a yes is given `--yes` by its caller, and only
-    after the page has asked the person itself."""
+    after the page has asked the person itself. A password in an address is on no command line
+    (`command.withheld`), as in a job."""
+    shown, held = withheld(roboglot_args)
     return subprocess.run(
-        [python, "-P", "-m", "roboglot", *roboglot_args],
+        [python, "-P", "-m", "roboglot", *shown],
         cwd=str(Path(cwd) if cwd is not None else Path.cwd()),
-        env=_child_environment(env),
+        env=_child_environment({**(env or {}), **held}),
         stdin=subprocess.DEVNULL,
         capture_output=True,
         text=True,

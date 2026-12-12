@@ -17,6 +17,7 @@ rotated.
 from __future__ import annotations
 
 import json
+import os
 import re
 import shlex
 import sys
@@ -356,6 +357,54 @@ def command_line(argv: Sequence[str] | None = None) -> list[str]:
     """
     args = list(sys.argv[1:] if argv is None else argv)
     return ["roboglot", *redacted_argv(without_front(args))]
+
+
+WITHHELD_ENV = "ROBOGLOT_PAGE_ADDRESSES"
+"""What the page `roboglot ui` kept off a child's command line (`withheld`), as a JSON object of
+each argument's place and its value as typed. The page sets it for its own children alone, and the
+child takes it out of its environment before it reads a `.env` or starts a child of its own."""
+
+
+def withheld(args: Sequence[str]) -> tuple[list[str], dict[str, str]]:
+    """`args` as they may go on a child's command line, and the environment that gives the child
+    the rest (`take_withheld`). Every user of a Linux machine can read a command line, and of the
+    flags an address goes by, some have no variable a command reads in their place and the others
+    one that only some pilots read, so the address itself goes by the environment, whichever flag
+    it is for. The command line shows it with its credentials as `***`, as the record does. Where
+    no address holds one, `args` come back as they were, with nothing to give."""
+    if len(args) == 1:  # a check's request (`webui.probe`), one JSON object
+        shown = [_shown_request(args[0])]
+    else:
+        shown = [
+            redacted_url(arg) if i and args[i - 1] in URL_FLAGS else arg
+            for i, arg in enumerate(args)
+        ]
+    held = {i: arg for i, arg in enumerate(args) if shown[i] != arg}
+    return shown, {WITHHELD_ENV: json.dumps(held)} if held else {}
+
+
+def _shown_request(text: str) -> str:
+    """A check's request with the credentials in its address and its cameras' as `***`, or `text`
+    as it is, where it holds none or is no request."""
+    try:
+        request = json.loads(text)
+    except ValueError:
+        return text
+    if not isinstance(request, dict):
+        return text
+    shown = dict(request)
+    if isinstance(request.get("address"), str):
+        shown["address"] = redacted_url(request["address"])
+    if isinstance(request.get("camera_url"), list):
+        shown["camera_url"] = [redacted_url(str(url)) for url in request["camera_url"]]
+    return text if shown == request else json.dumps(shown)
+
+
+def take_withheld() -> None:
+    """Put back into `sys.argv` what the page kept off it (`withheld`): called by what the page
+    starts, before anything reads the command line."""
+    for place, typed in json.loads(os.environ.pop(WITHHELD_ENV, "{}")).items():
+        sys.argv[1 + int(place)] = typed
 
 
 def command_text(argv: Sequence[str] | None = None) -> str:
