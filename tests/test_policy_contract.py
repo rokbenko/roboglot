@@ -22,6 +22,7 @@ import json
 import logging
 import math
 import re
+import select
 import socket
 import sys
 import threading
@@ -78,7 +79,7 @@ from roboglot_lerobot.real import (
     parse_camera_url,
 )
 from roboglot_lerobot.verbs import JOINTS, MANIPULATE_S
-from tests.support import load_script, until
+from tests.support import HANG_S, load_script, until
 from tests.test_lerobot_adapter import FakeArm, FakeCamera, SteppedClock, _segment_arm
 from tests.test_policy_loop import STEP, AnsweredClock, LockstepClock, _segment_end
 
@@ -393,7 +394,7 @@ def test_a_client_that_closes_ends_its_session_so_another_starts_at_once(
     first.close()  # a client with no session sends nothing, and ending one twice is no error
 
 
-_until = partial(until, within_s=5.0, every_s=0.02, what="it did not happen")
+_until = partial(until, within_s=HANG_S, every_s=0.02, what="it did not happen")
 
 
 def test_a_reset_whose_reply_was_lost_leaves_its_client_the_session_it_made() -> None:
@@ -741,11 +742,9 @@ def test_the_token_is_scrubbed_from_what_the_server_says(
 
 
 def test_the_token_file_is_written_once_readable_by_its_owner_and_read_by_the_client(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    path = tmp_path / "home" / ".roboglot" / "policy.token"
-    monkeypatch.setattr(wire, "DEFAULT_TOKEN_FILE", str(path))
-    monkeypatch.delenv(wire.TOKEN_ENV, raising=False)
+    path = Path(wire.DEFAULT_TOKEN_FILE).expanduser()  # in the home the suite gives each test
     token, where, written = S.server_token(None)
     assert where == path and written and len(token) == 64
     assert set(token) <= set("0123456789abcdef")
@@ -817,21 +816,14 @@ def test_a_named_token_file_that_is_missing_or_empty_refuses_to_start(tmp_path: 
         S.server_token(str(empty))
 
 
-def test_a_client_with_no_token_anywhere_says_where_to_put_one(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(wire, "DEFAULT_TOKEN_FILE", str(tmp_path / "none" / "policy.token"))
-    monkeypatch.delenv(wire.TOKEN_ENV, raising=False)
+def test_a_client_with_no_token_anywhere_says_where_to_put_one() -> None:
     with pytest.raises(ValueError, match="--policy-token") as refused:
         client_token(None)
     assert wire.TOKEN_ENV in str(refused.value)
 
 
-def test_serve_writes_a_token_and_says_where(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    path = tmp_path / ".roboglot" / "policy.token"
-    monkeypatch.setattr(wire, "DEFAULT_TOKEN_FILE", str(path))
+def test_serve_writes_a_token_and_says_where(monkeypatch: pytest.MonkeyPatch) -> None:
+    path = Path(wire.DEFAULT_TOKEN_FILE).expanduser()
     monkeypatch.setattr(S.Served, "wait", lambda self: None)
     result = CliRunner().invoke(
         app, ["policy", "serve", "--policy", "scripted:hold", "--port", "0"]
@@ -847,13 +839,12 @@ TOKEN_VAR = "ROBOGLOT_TEST_SERVE_TOKEN"
 
 
 def test_serve_reads_its_token_from_the_variable_token_env_names_and_never_says_it(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """How a platform that keeps a container's secrets hands the server its token: the token is
     read from the variable, stripped as a file's is, and the serving rows name the variable and
     never what it holds. No token file is read or written beside it."""
-    default = tmp_path / ".roboglot" / "policy.token"
-    monkeypatch.setattr(wire, "DEFAULT_TOKEN_FILE", str(default))
+    default = Path(wire.DEFAULT_TOKEN_FILE).expanduser()
     monkeypatch.setenv(TOKEN_VAR, f"  {TOKEN}\n")
     assert S.server_token(None, TOKEN_VAR) == (TOKEN, None, False)
     monkeypatch.setattr(S.Served, "wait", lambda self: None)
@@ -876,10 +867,8 @@ def test_serve_reads_its_token_from_the_variable_token_env_names_and_never_says_
     ],
 )
 def test_a_token_env_that_holds_no_token_a_short_one_or_one_no_header_carries_refuses(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, value: str | None, needle: str
+    monkeypatch: pytest.MonkeyPatch, value: str | None, needle: str
 ) -> None:
-    # a server that ignored the variable would write its default file, and never the real one
-    monkeypatch.setattr(wire, "DEFAULT_TOKEN_FILE", str(tmp_path / ".roboglot" / "policy.token"))
     if value is None:
         monkeypatch.delenv(TOKEN_VAR, raising=False)
     else:
@@ -905,7 +894,6 @@ def test_token_env_beside_token_file_and_a_value_where_its_name_belongs_are_refu
     quoted back."""
     named = tmp_path / "policy.token"
     named.write_text(TOKEN + "\n", encoding="utf-8")
-    monkeypatch.setattr(wire, "DEFAULT_TOKEN_FILE", str(tmp_path / ".roboglot" / "policy.token"))
     with pytest.raises(S.ServeRefused, match="give one of them"):
         S.server_token(str(named), TOKEN_VAR)
     both = S.ServeOptions(policy="scripted:hold", port=0, token_file=str(named), token_env="X")
@@ -1118,7 +1106,8 @@ def test_a_reply_too_large_is_cut_off_by_the_client(
 def test_a_server_that_trickles_its_reply_is_cut_off_at_the_calls_deadline(where: str) -> None:
     """A socket timeout bounds one read, and a server sending a byte every tenth of a second
     never trips one: the call's deadline is what cuts it off, in the head or in the body, and
-    the loop's worker is free again that soon rather than when the server stops."""
+    the loop's worker is free again that soon rather than when the server stops, which is after
+    more than a minute and a half."""
     listener = socket.create_server(("127.0.0.1", 0))
     stop = threading.Event()
 
@@ -1128,9 +1117,9 @@ def test_a_server_that_trickles_its_reply_is_cut_off_at_the_calls_deadline(where
             conn.recv(1 << 16)
             if where == "head":
                 conn.sendall(b"HTTP/1.1 200 OK\r\n")
-                drip = b"X-Pad: a\r\n" * 20
+                drip = b"X-Pad: " + b"a" * 1000 + b"\r\n"
             else:
-                body = b'{"ok":false,"reason":"x"}' + b" " * 40
+                body = b'{"ok":false,"reason":"x"}' + b" " * 1000
                 conn.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\n" % len(body))
                 drip = body
             for byte in drip:
@@ -1156,7 +1145,7 @@ def test_a_server_that_trickles_its_reply_is_cut_off_at_the_calls_deadline(where
         stop.set()
         thread.join(5)
         listener.close()
-    assert took < 0.5 + 1.0, f"cut off after {took:.1f} s against a deadline of 0.5 s"
+    assert took < HANG_S, f"cut off after {took:.1f} s against a deadline of 0.5 s"
     assert runner._conn is None, "a connection cut off mid-reply is not kept"
 
 
@@ -1984,7 +1973,13 @@ def test_a_kept_alive_socket_the_server_closed_is_replaced_once(
         runner = serving.client()
         runner.reset("wave")
         before = runner._conn
-        time.sleep(0.6)
+        assert before is not None and before.sock is not None
+        # readable with nothing asked: the server's end of it is closed
+        until(
+            lambda: select.select([before.sock], [], [], 0)[0],
+            HANG_S,
+            what="the server kept the idle connection open",
+        )
         runner.reset("wave again")
         assert runner._conn is not None and runner._conn is not before
         assert runner.next_chunk(Observation(0, _reading()), {}).actions

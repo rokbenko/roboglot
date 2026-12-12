@@ -8,7 +8,6 @@ exists for. Nothing here says anything about a Jetson, which no test here has se
 
 from __future__ import annotations
 
-from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -52,12 +51,6 @@ runner = CliRunner()
 
 MOVERS = ("go_to", "search_scan", "approach_and")
 """The core verbs a camera unlocks that move the body, beside `observe`, which does not."""
-
-
-@pytest.fixture
-def hostd() -> Iterator[FakeHostd]:
-    with FakeHostd() as fake:
-        yield fake
 
 
 def _board(hostd: FakeHostd) -> tuple[HostClient, HostHello]:

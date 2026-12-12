@@ -64,6 +64,7 @@ from roboglot.verbs.registry import (
     registry_from_manifest,
 )
 from roboglot.verdict import Verdict
+from tests.support import HANG_S, SteppedLoop, until_async
 
 
 def glot(allow: str, confirm: str = "", abort: str = "") -> GlotFile:
@@ -1686,10 +1687,8 @@ async def test_heartbeat_failure_stops_and_aborts() -> None:
     assert hb.failure is not None
 
 
-#: The beat of the heartbeats below, and how long after a failed one its abort may take: the
-#: abort is one `Event.set` away, so a few beats is ample.
+#: The beat of the heartbeats below.
 FAST_BEAT_S = 0.01
-ABORT_WITHIN_S = 10 * FAST_BEAT_S
 
 
 class _StalledLink(MockTransport):
@@ -1723,13 +1722,15 @@ async def test_a_failed_beat_aborts_the_run_though_its_stop_has_not_come_back() 
     hb = Heartbeat(transport, abort, period_s=FAST_BEAT_S)
     hb.start()
     try:
-        await asyncio.wait_for(transport.stop_began.wait(), timeout=2.0)
-        await asyncio.sleep(ABORT_WITHIN_S)
-        assert abort.is_set(), "the abort waits on the heartbeat's own stop"
-        assert hb._task is not None and hb._task.done(), "the heartbeat waits on its stop"
+        await asyncio.wait_for(transport.stop_began.wait(), timeout=HANG_S)
+        # the stop does not come back until `link_back`, so neither of these can follow from it
+        await until_async(abort.is_set, what="the abort waits on the heartbeat's own stop: not set")
+        beating = hb._task
+        assert beating is not None
+        await until_async(beating.done, what="the heartbeat waits on its stop: not ended")
     finally:
         transport.link_back.set()
-        await asyncio.wait_for(hb.stop(), timeout=2.0)
+        await asyncio.wait_for(hb.stop(), timeout=HANG_S)
 
 
 async def test_no_twist_goes_out_after_the_heartbeat_s_stop_began() -> None:
@@ -1748,19 +1749,21 @@ async def test_no_twist_goes_out_after_the_heartbeat_s_stop_began() -> None:
     reg.register(Verb("long_walk", "walks", long_walk, timeout_s=30))
     ex = Executor(reg, transport, contract=glot("long_walk").frontmatter)
     running = asyncio.create_task(ex.run_verb("long_walk"))
-    await asyncio.sleep(3 * FAST_BEAT_S)
+    await until_async(lambda: transport.intents_of("move"), what="the walk never began")
     hb = Heartbeat(transport, ex.abort, period_s=FAST_BEAT_S)
     hb.start()
     try:
-        await asyncio.wait_for(transport.stop_began.wait(), timeout=2.0)
-        await asyncio.sleep(ABORT_WITHIN_S)
+        await asyncio.wait_for(transport.stop_began.wait(), timeout=HANG_S)
+        # the walk of 500 twists ends only by the abort, and by then each that went out beside
+        # the stop has been counted
+        await asyncio.wait({running}, timeout=HANG_S)
         assert transport.intents_at_stop is not None
         after = transport.intents[transport.intents_at_stop :]
         moves_after = sum(1 for i in after if i.kind == "move")
         assert moves_after == 0, f"{moves_after} twists went out after the heartbeat's stop began"
     finally:
         transport.link_back.set()
-        await asyncio.wait_for(hb.stop(), timeout=2.0)
+        await asyncio.wait_for(hb.stop(), timeout=HANG_S)
         await _ended(running)
 
 
@@ -1778,13 +1781,13 @@ async def test_a_verb_asked_for_while_the_heartbeat_s_stop_is_out_is_refused() -
     hb = Heartbeat(transport, ex.abort, period_s=FAST_BEAT_S)
     hb.start()
     try:
-        await asyncio.wait_for(transport.stop_began.wait(), timeout=2.0)
+        await asyncio.wait_for(transport.stop_began.wait(), timeout=HANG_S)
         with pytest.raises(Aborted):
-            await asyncio.wait_for(ex.run_verb("kick_now"), timeout=2.0)
+            await asyncio.wait_for(ex.run_verb("kick_now"), timeout=HANG_S)
         assert transport.intents_of("move") == []
     finally:
         transport.link_back.set()
-        await asyncio.wait_for(hb.stop(), timeout=2.0)
+        await asyncio.wait_for(hb.stop(), timeout=HANG_S)
 
 
 def _block_the_loop(seconds: float) -> None:
@@ -1826,7 +1829,7 @@ async def test_a_heartbeat_stop_ends_though_python_3_11_lost_its_cancel() -> Non
     assert await asyncio.to_thread(fetched.wait, 5.0), "a beat is out"
     go.set()
     _block_the_loop(0.3)  # the stop and the beat's answer queue up in that order
-    await asyncio.sleep(0.05)
+    await until_async(lambda: stopping, what="the stop was never asked for")
     done, _ = await asyncio.wait(stopping, timeout=5.0)
     abort.set()  # ends a loop that did not stop, so a failure here is a failure and no hang
     await asyncio.wait(stopping, timeout=5.0)
@@ -1856,12 +1859,12 @@ async def test_an_abort_cancels_the_running_verb_and_stops(
     registry.register(Verb("long_walk", "walks for a long time", long_walk, timeout_s=30))
     ex = Executor(registry, mock_transport, contract=glot("long_walk").frontmatter)
     running = asyncio.create_task(ex.run_verb("long_walk"))
-    await asyncio.sleep(0.15)  # let it get going
-    assert len(mock_transport.intents_of("move")) >= 1
+    await until_async(lambda: mock_transport.intents_of("move"), what="the walk never began")
 
     ex.abort.set()
     with pytest.raises(Aborted):
-        await asyncio.wait_for(running, timeout=1.0)
+        await asyncio.wait_for(running, timeout=HANG_S)
+    assert len(mock_transport.intents_of("move")) < 500, "the walk was let finish first"
 
     assert mock_transport.intents[-1].kind == "stop", "the abort must leave a stop behind"
     # and it must actually stop commanding, not merely have sent one stop on the way past
@@ -1870,10 +1873,11 @@ async def test_an_abort_cancels_the_running_verb_and_stops(
     assert len(mock_transport.intents_of("move")) == settled
 
 
-#: A walk of ten resends, so a verb whose cancel was lost has a second of twists left to send.
+#: A walk of ten resends, so a verb whose cancel was lost has a second of twists left to send. Each
+#: test below waits for the call to end however long the machine takes, and counts the twists that
+#: went out meanwhile: none where the cancel ended the walk, and the rest of the ten where it did
+#: not.
 LONG_WALK_S = 10 * MOVE_RESEND_S
-#: What an abort or a timeout may take to end such a walk and stop it: a few resends.
-ENDS_WITHIN_S = 3 * MOVE_RESEND_S
 
 
 class _RealTime(MockTransport):
@@ -1911,7 +1915,7 @@ async def _ended(running: asyncio.Task[Any]) -> None:
     did not end is a failure and never a run left going."""
     if not running.done():
         running.cancel()
-    await asyncio.wait({running}, timeout=2.0)
+    await asyncio.wait({running}, timeout=HANG_S)
     if running.done() and not running.cancelled():
         running.exception()
 
@@ -1926,10 +1930,10 @@ async def test_an_abort_ends_a_walk_whose_cancel_a_send_swallowed(
     ex = Executor(registry, transport, contract=glot("walk").frontmatter)
     running = asyncio.create_task(ex.run_verb("walk", {"vx": 0.1, "duration_s": LONG_WALK_S}))
     try:
-        await asyncio.wait_for(transport.in_flight.wait(), timeout=2.0)
+        await asyncio.wait_for(transport.in_flight.wait(), timeout=HANG_S)
         at_abort = len(transport.intents_of("move"))
         ex.abort.set()
-        await asyncio.wait({running}, timeout=ENDS_WITHIN_S)
+        await asyncio.wait({running}, timeout=HANG_S)
         moves_after = len(transport.intents_of("move")) - at_abort
         assert transport.swallowed == 1, "the stand-in did not get the cancel it swallows"
         assert running.done(), f"the abort did not end the walk: {moves_after} twists after it"
@@ -1956,7 +1960,7 @@ async def test_a_timeout_ends_a_verb_whose_cancel_a_send_swallowed() -> None:
     ex = Executor(reg, transport, contract=glot("long_walk").frontmatter)
     running = asyncio.create_task(ex.run_verb("long_walk"))
     try:
-        await asyncio.wait({running}, timeout=MOVE_RESEND_S / 2 + ENDS_WITHIN_S)
+        await asyncio.wait({running}, timeout=HANG_S)
         assert transport.swallowed == 1, "the stand-in did not get the cancel it swallows"
         moves = len(transport.intents_of("move"))
         assert running.done(), f"the timeout bounded nothing: {moves} twists so far"
@@ -2001,7 +2005,7 @@ async def test_an_abort_ends_a_walk_over_a_transport_that_waits_through_wait_for
         at_abort = len(transport.intents_of("move"))
         go.set()
         _block_the_loop(0.3)  # the abort and the twist's answer queue up in that order
-        await asyncio.wait({running}, timeout=ENDS_WITHIN_S)
+        await asyncio.wait({running}, timeout=HANG_S)
         moves_after = len(transport.intents_of("move")) - at_abort
         assert running.done(), (
             f"python {sys.version_info[:2]}: the abort did not end the walk; "
@@ -2018,16 +2022,16 @@ async def test_an_abort_ends_a_walk_over_a_transport_that_waits_through_wait_for
 async def test_the_same_walk_with_no_cancel_lost_ends_within_the_same_bound(
     registry: VerbRegistry,
 ) -> None:
-    """The control for the three above: over a transport that loses nothing, the walk ends
-    within `ENDS_WITHIN_S`, so that bound is not what fails them."""
+    """The control for the three above: over a transport that loses nothing, the abort ends the
+    walk with no twist after it, so what they count is the lost cancel's."""
     transport = _RealTime()
     ex = Executor(registry, transport, contract=glot("walk").frontmatter)
     running = asyncio.create_task(ex.run_verb("walk", {"vx": 0.1, "duration_s": LONG_WALK_S}))
     try:
-        await asyncio.sleep(MOVE_RESEND_S * 1.5)
+        await until_async(lambda: transport.intents_of("move"), what="the walk never began")
         at_abort = len(transport.intents_of("move"))
         ex.abort.set()
-        await asyncio.wait({running}, timeout=ENDS_WITHIN_S)
+        await asyncio.wait({running}, timeout=HANG_S)
         assert running.done() and isinstance(running.exception(), Aborted)
         assert len(transport.intents_of("move")) == at_abort
         assert transport.intents[-1].kind == "stop"
@@ -2062,7 +2066,7 @@ async def test_a_verb_that_will_not_end_is_left_behind_and_the_stop_goes_out_wit
         await asyncio.sleep(MOVE_RESEND_S)
         at_abort, tries_at_abort = len(mock_transport.intents_of("move")), len(tries)
         ex.abort.set()
-        await asyncio.wait({running}, timeout=2 * ENDING_S + ENDS_WITHIN_S)
+        await asyncio.wait({running}, timeout=HANG_S)
         assert running.done(), "the executor waited on a verb that will not end"
         assert isinstance(running.exception(), Aborted)
         assert len(tries) > tries_at_abort, "the stand-in stopped trying to send"
@@ -2127,7 +2131,7 @@ async def test_the_brake_goes_out_though_the_state_read_before_it_hangs(
         assert transport.stops == 1, "the brake waits on the state read before it"
     finally:
         transport.read_back.set()
-        await asyncio.wait({braking}, timeout=2.0)
+        await asyncio.wait({braking}, timeout=HANG_S)
     assert braking.result().ok
 
 
@@ -2138,7 +2142,7 @@ async def test_the_brake_goes_out_once_a_slow_read_returns_as_well(
     transport = _WedgedRead()
     transport.read_back.set()
     ex = Executor(registry, transport, contract=glot("walk").frontmatter)
-    result = await asyncio.wait_for(ex.run_verb("stop"), timeout=2.0)
+    result = await asyncio.wait_for(ex.run_verb("stop"), timeout=HANG_S)
     assert result.ok and transport.stops == 1
 
 
@@ -2730,10 +2734,10 @@ async def test_a_verb_aborted_mid_flight_still_ends_and_the_stop_is_logged(
     registry.register(Verb("long_walk", "walks a long way", long_walk, timeout_s=30))
     ex, seen = logged(registry, mock_transport, allow="long_walk")
     running = asyncio.create_task(ex.run_verb("long_walk"))
-    await asyncio.sleep(0.1)
+    await until_async(lambda: mock_transport.intents_of("move"), what="the walk never began")
     ex.abort.set()
     with pytest.raises(Aborted):
-        await asyncio.wait_for(running, timeout=2.0)
+        await asyncio.wait_for(running, timeout=HANG_S)
 
     assert ends(seen)[0]["outcome"] == "aborted"
     assert ("abort", "fired") in gates(seen)
@@ -2789,7 +2793,7 @@ async def test_the_heartbeats_stop_is_logged_too() -> None:
     abort = asyncio.Event()
     beat = Heartbeat(transport, abort, period_s=0.001, event_log=EventLog(observers=[seen.append]))
     beat.start()
-    await asyncio.wait_for(abort.wait(), timeout=2.0)
+    await asyncio.wait_for(abort.wait(), timeout=HANG_S)
     await beat.stop()
     assert any(e.kind == "note" and "heartbeat failed" in e.data["text"] for e in seen)
     assert any(e.kind == "intent" and e.data["intent"] == "stop" for e in seen)
@@ -2882,7 +2886,7 @@ async def test_a_broken_record_sink_cannot_stop_the_heartbeat_from_aborting() ->
     abort = asyncio.Event()
     beat = Heartbeat(transport, abort, period_s=0.001, event_log=EventLog(record=broken))
     beat.start()
-    await asyncio.wait_for(abort.wait(), timeout=2.0)
+    await asyncio.wait_for(abort.wait(), timeout=HANG_S)
     await beat.stop()  # must not re-raise the sink's error
     assert transport.stops >= 1
 
@@ -2904,8 +2908,7 @@ async def test_cancelling_the_call_cancels_the_verb_and_sends_a_stop(
     registry.register(Verb("long_walk", "walks a long way", long_walk, timeout_s=30))
     ex, seen = logged(registry, mock_transport, allow="long_walk")
     running = asyncio.create_task(ex.run_verb("long_walk"))
-    await asyncio.sleep(0.1)
-    assert len(mock_transport.intents_of("move")) >= 1
+    await until_async(lambda: mock_transport.intents_of("move"), what="the walk never began")
 
     running.cancel()
     with pytest.raises(asyncio.CancelledError):
@@ -2935,7 +2938,7 @@ async def _cancelled_while_walking(ex: Executor) -> asyncio.Task[Any]:
     running = asyncio.create_task(ex.run_verb("long_walk"))
     await asyncio.sleep(0.05)
     running.cancel()
-    await asyncio.wait({running}, timeout=2.0)
+    await asyncio.wait({running}, timeout=HANG_S)
     return running
 
 
@@ -3037,10 +3040,10 @@ async def test_a_cancel_of_the_caller_while_the_verb_is_being_ended_is_not_eaten
         if ended_by == "abort":
             await asyncio.sleep(0.01)
             ex.abort.set()
-        await asyncio.wait_for(cleaning.wait(), timeout=2.0)
+        await asyncio.wait_for(cleaning.wait(), timeout=HANG_S)
         running.cancel()
         release.set()
-        await asyncio.wait({running}, timeout=2.0)
+        await asyncio.wait({running}, timeout=HANG_S)
         assert running.done()
         assert running.cancelled(), f"the caller's cancel was eaten: {_how_it_ended(running)}"
         assert transport.intents[-1].kind == "stop"
@@ -3067,17 +3070,26 @@ async def test_a_cancel_of_the_caller_in_the_turn_a_plain_verb_ends_is_not_eaten
     running = asyncio.create_task(ex.run_verb("plain"))
     box.append(running)
     try:
-        await asyncio.wait({running}, timeout=2.0)
+        await asyncio.wait({running}, timeout=HANG_S)
         assert running.done()
         assert running.cancelled(), f"the caller's cancel was eaten: {_how_it_ended(running)}"
     finally:
         await _ended(running)
 
 
-async def test_a_composite_takes_no_step_after_its_own_timeout_ended_its_nested_call() -> None:
+def test_a_composite_takes_no_step_after_its_own_timeout_ended_its_nested_call() -> None:
     """The same window inside the project: a composite's nested call was in its own timeout's
     clean-up when the composite's timeout cancelled it. The nested call ate that cancel, and the
-    composite went on to its next step and sent a twist after its own timeout."""
+    composite went on to its next step and sent a twist after its own timeout. Both timeouts are
+    on the loop's clock, which is the test's here: a busy machine ran the two out at once, and
+    the clean-up past the time the executor allows one."""
+    with asyncio.Runner(loop_factory=SteppedLoop) as runner:
+        runner.run(_a_composite_whose_timeout_finds_its_nested_call_cleaning_up())
+
+
+async def _a_composite_whose_timeout_finds_its_nested_call_cleaning_up() -> None:
+    loop = asyncio.get_running_loop()
+    assert isinstance(loop, SteppedLoop)
     cleaning, release = asyncio.Event(), asyncio.Event()
     transport = MockTransport()
 
@@ -3094,17 +3106,19 @@ async def test_a_composite_takes_no_step_after_its_own_timeout_ended_its_nested_
     reg.register(Verb("outer", "o", outer, timeout_s=2 * CLEANUP_TIMEOUT_S))
     ex = Executor(reg, transport, contract=glot("outer, careful").frontmatter)
     running = asyncio.create_task(ex.run_verb("outer"))
-    try:
-        await asyncio.wait_for(cleaning.wait(), timeout=2.0)
-        await asyncio.sleep(2 * CLEANUP_TIMEOUT_S)  # the composite's own timeout passes
-        release.set()
-        await asyncio.wait({running}, timeout=2.0)
-        sent = [i.kind for i in transport.intents]
-        assert "move" not in sent, f"the composite went on after its own timeout: {sent}"
-        result = running.result()
-        assert not result.ok and "timed out" in result.summary
-    finally:
-        await _ended(running)
+    await loop.turns()
+    loop.now += CLEANUP_TIMEOUT_S  # the nested call's own timeout passes
+    await loop.turns()
+    assert cleaning.is_set(), "the nested call's timeout did not end it"
+    loop.now += CLEANUP_TIMEOUT_S  # and the composite's, in the middle of that clean-up
+    await loop.turns()
+    release.set()
+    await loop.turns()
+    sent = [i.kind for i in transport.intents]
+    assert "move" not in sent, f"the composite went on after its own timeout: {sent}"
+    assert running.done(), "the composite did not end"
+    result = running.result()
+    assert not result.ok and "timed out" in result.summary
 
 
 class _QueuedStop(MockTransport):
@@ -3145,9 +3159,9 @@ async def test_the_stop_owed_after_an_ended_verb_survives_a_cancel_of_the_caller
         if ended_by == "abort":
             await asyncio.sleep(0.01)
             ex.abort.set()
-        await asyncio.wait_for(transport.asked.wait(), timeout=2.0)
+        await asyncio.wait_for(transport.asked.wait(), timeout=HANG_S)
         running.cancel()  # an MCP client gives up on the call while the stop waits its turn
-        await asyncio.wait({running}, timeout=2.0)
+        await asyncio.wait({running}, timeout=HANG_S)
         assert running.cancelled(), f"the caller's cancel was lost: {_how_it_ended(running)}"
         transport.bus_free.set()
         for _ in range(5):
@@ -3174,7 +3188,7 @@ async def test_a_cancel_of_the_caller_while_the_verb_still_runs_is_kept() -> Non
     running = asyncio.create_task(ex.run_verb("slow"))
     await asyncio.sleep(0.01)
     running.cancel()
-    await asyncio.wait({running}, timeout=2.0)
+    await asyncio.wait({running}, timeout=HANG_S)
     assert running.cancelled()
 
 
@@ -3192,10 +3206,10 @@ async def test_the_mid_verb_abort_gate_names_the_verb_as_it_was_called(
     registry.register(Verb("move", "walks", long_move, timeout_s=30), replace=True)
     ex, seen = logged(registry, mock_transport, allow="walk")
     running = asyncio.create_task(ex.run_verb("walk"))
-    await asyncio.sleep(0.1)
+    await until_async(lambda: mock_transport.intents_of("move"), what="the walk never began")
     ex.abort.set()
     with pytest.raises(Aborted):
-        await asyncio.wait_for(running, timeout=2.0)
+        await asyncio.wait_for(running, timeout=HANG_S)
 
     fired = next(e for e in seen if e.kind == "gate" and e.data["gate"] == "abort")
     started = next(e for e in seen if e.kind == "verb_start")
@@ -4415,7 +4429,7 @@ async def test_a_call_the_executor_ended_stays_so_when_its_gate_cannot_be_writte
         ex.preempt("a newer command")
     else:
         ex.pause_for(60)
-    await asyncio.wait({running}, timeout=2.0)
+    await asyncio.wait({running}, timeout=HANG_S)
     assert running.done()
     assert transport.intents[-1].kind == "stop", "no stop went out"
     outcome: Any = running.exception() or running.result()
@@ -4460,7 +4474,7 @@ async def test_a_call_its_client_cancelled_through_a_cancel_scope_says_so_in_the
     await asyncio.sleep(MOVE_RESEND_S / 2)
     assert transport.intents_of("move"), "the walk is not under way"
     scope.cancel()
-    await asyncio.wait({running}, timeout=2.0)
+    await asyncio.wait({running}, timeout=HANG_S)
     await asyncio.sleep(MOVE_RESEND_S)  # a stop still on its way lands meanwhile
     assert running.done() and not outcome, "the call was not cancelled"
     assert transport.intents[-1].kind == "stop", "no stop went out after the cancelled call"

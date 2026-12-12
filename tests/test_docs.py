@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 import itertools
 import json
 import math
@@ -1358,8 +1359,8 @@ def test_the_hugging_face_endpoint_is_documented_where_it_is_configured() -> Non
     """`roboglot policy endpoint` rents a GPU that bills by the hour, so somebody about to start one
     has to find what it costs, what it asks, where each token goes and that Roboglot has never
     created one: the front page's command and Policy rows, the guide's section with its warning,
-    SECURITY.md, `.env.example`, the architecture page, the ADR and its note on ADR-0048, the
-    changelog and PLAN.md's item for the first real one. The question the guide quotes is the
+    SECURITY.md, `.env.example`, the architecture page, the ADR and its note on ADR-0048, and
+    PLAN.md's item for the first real one. The question the guide quotes is the
     one `up` asks, and the refusal it quotes is the one the client says, each built here by the
     code itself, so a change to either fails here until the page has it."""
     from roboglot_lerobot.policy import endpoint
@@ -1436,28 +1437,9 @@ def test_the_hugging_face_endpoint_is_documented_where_it_is_configured() -> Non
     adr = _adr("0061")
     assert "Amends [ADR-0048](0048-" in _notes("0061") and "never created" in adr
     assert "0061-a-hugging-face-endpoint" in _notes("0048"), "ADR-0048 has no note by ADR-0061"
-    changelog = (REPO / "CHANGELOG.md").read_text(encoding="utf-8")
-    # the section the endpoint shipped in, the oldest that names it, which is [Unreleased] until
-    # a release is cut and that release's own section after, whatever a later one says of it
-    shipped = next(
-        (
-            body
-            for _, body in reversed(_changelog_sections(changelog))
-            if "roboglot policy endpoint up" in body
-        ),
-        "",
-    )
-    assert shipped, "no section of CHANGELOG.md names roboglot policy endpoint up"
-    for needle in ("hf:NAME", "/v1/health", "--token-env"):
-        assert needle in shipped, f"CHANGELOG.md's endpoint section does not name {needle!r}"
-    assert _one_line(read_first) in _one_line(shipped), "the changelog says no API read first"
     # and reads it from no registry a project's .env named
-    no_dotenv = "A project's `.env` cannot name the registry it reads"
-    assert _one_line(no_dotenv) in _one_line(shipped), "the changelog keeps the .env gap open"
-    assert "is trusted as the shell is" not in shipped, "the changelog still says it is open"
     dotenv_refused = "came from a project's `.env` is refused before anything is asked"
     assert _one_line(dotenv_refused) in _one_line(security), "SECURITY.md keeps the .env gap open"
-    assert "never created a Hugging Face Endpoint" in shipped.split("### Known limitations")[1]
     assert "**A first real Hugging Face Endpoint.**" in (REPO / "PLAN.md").read_text(
         encoding="utf-8"
     )
@@ -1679,16 +1661,40 @@ def _prose(text: str) -> str:
     return re.sub(r"```.*?```", "", text, flags=re.S)
 
 
+@functools.cache
+def _living_paths() -> tuple[Path, ...]:
+    """What `_living_docs` gives, looked for once a session: nothing here writes a page."""
+    return tuple(
+        path
+        for path in sorted(REPO.glob("*.md")) + sorted((REPO / "docs").rglob("*.md"))
+        if path.name not in ("CHANGELOG.md", "PLAN.md") and not {"design", "adr"} & set(path.parts)
+    )
+
+
 def _living_docs() -> list[Path]:
     """Every document that describes Roboglot as it is now.
 
     CHANGELOG, PLAN and the ADRs and design notes are excluded: they record what was true
     when they were written, and correcting a number in them would be falsifying history."""
-    return [
-        path
-        for path in sorted(REPO.glob("*.md")) + sorted((REPO / "docs").rglob("*.md"))
-        if path.name not in ("CHANGELOG.md", "PLAN.md") and not {"design", "adr"} & set(path.parts)
-    ]
+    return list(_living_paths())
+
+
+@functools.cache
+def _text(path: Path) -> str:
+    """A file's text, read once a session, for the guards that each read every living page and
+    the source: no test here writes into the repository."""
+    return path.read_text(encoding="utf-8")
+
+
+def _may_change(path: Path) -> str:
+    """A file's text, and of CHANGELOG.md only what a later edit may still change: its opening and
+    `[Unreleased]`. A released section is held to its bytes (`scripts/changelog_lock.py`), so a
+    rule it broke could be mended nowhere. What is left out comes last, so a line keeps its
+    number."""
+    text = _text(path)
+    if path == REPO / "CHANGELOG.md":
+        return re.split(r"^## \[\d", text, maxsplit=1, flags=re.M)[0]
+    return text
 
 
 def _markdown_files() -> list[Path]:
@@ -1780,7 +1786,7 @@ def test_every_table_row_has_as_many_cells_as_its_header() -> None:
     wrong = [
         f"{path.relative_to(REPO).as_posix()}:{line}: {cells} cells under a header of {header}"
         for path in _markdown_files()
-        for line, cells, header in _misshapen_table_rows(path.read_text(encoding="utf-8"))
+        for line, cells, header in _misshapen_table_rows(_may_change(path))
     ]
     assert not wrong, "these rows do not have their table's cells: " + "; ".join(wrong)
 
@@ -1948,9 +1954,6 @@ def test_every_page_that_offers_openrouter_says_none_has_answered() -> None:
     for page in pages:
         text = " ".join(page.read_text(encoding="utf-8").split()).lower()
         assert sentence in text, f"{page.relative_to(REPO)} does not say so"
-    # A released note keeps the words it shipped with, which came before the word changed.
-    shipped = "no openrouter model has answered a real roboglot request"
-    assert shipped in _one_line(_release_note("0.17.0")), "0.17.0's release note does not say so"
 
 
 def test_the_pypi_summary_names_every_robot() -> None:
@@ -3044,9 +3047,9 @@ _HOST_CLAIMS_THE_CODE_NEVER_MADE = (
 def test_no_page_repeats_a_host_claim_the_code_never_made() -> None:
     """Four sentences about `--host` that read well and were wrong.
 
-    The CHANGELOG, ADR-0046 and the source are read along with the living documents. None of
-    these was ever true, so no record of the day has a reason to keep one, and the first and
-    third were a comment and a docstring before they were a page."""
+    The CHANGELOG's `[Unreleased]`, ADR-0046 and the source are read along with the living
+    documents. None of these was ever true, so no record of the day has a reason to keep one, and
+    the first and third were a comment and a docstring before they were a page."""
     sources = [
         REPO / "CHANGELOG.md",
         *sorted((REPO / "docs" / "adr").glob("0046-*.md")),
@@ -3054,7 +3057,7 @@ def test_no_page_repeats_a_host_claim_the_code_never_made() -> None:
         *sorted((REPO / "roboglot").rglob("*.py")),
     ]
     for path in _living_docs() + sources:
-        text = _one_line(path.read_text(encoding="utf-8"), seams=path.suffix == ".py")
+        text = _one_line(_may_change(path), seams=path.suffix == ".py")
         for wrong, true in _HOST_CLAIMS_THE_CODE_NEVER_MADE:
             # pytest.fail rather than assert: pytest explains a failed `not in` by diffing the
             # needle against the whole file, which takes minutes on a file this long
@@ -3130,7 +3133,9 @@ def _anchors(path: Path) -> set[str]:
 
 
 def test_every_relative_link_and_anchor_in_the_markdown_resolves() -> None:
-    """Every link between two files in this repository points at something that is there.
+    """Every link between two files in this repository points at something that is there. A link
+    in a released section of the changelog is the one exception: it was good at that release's
+    tag, and the lock on the section lets nobody move it when a page moves.
 
     Its predecessor checked one shape, `](adr/....md)`, and resolved it against `docs/`
     whatever file did the linking. So a page in a subdirectory writing `](../adr/....md)`
@@ -3147,7 +3152,7 @@ def test_every_relative_link_and_anchor_in_the_markdown_resolves() -> None:
     anchors: dict[Path, set[str]] = {}
     broken: list[str] = []
     for md in sorted(REPO.glob("*.md")) + sorted((REPO / "docs").rglob("*.md")):
-        for target in re.findall(r"\]\(([^)\s]+)\)", _prose(md.read_text(encoding="utf-8"))):
+        for target in re.findall(r"\]\(([^)\s]+)\)", _prose(_may_change(md))):
             if re.match(r"^[a-z][a-z0-9+.-]*:", target):  # http, https, mailto, any scheme
                 continue
             path, _, fragment = target.partition("#")
@@ -3659,9 +3664,9 @@ _ARM_CLAIMS_THE_CODE_NEVER_MADE = (
 def test_no_page_repeats_a_claim_about_the_arm_the_code_never_made() -> None:
     """Sentences about the arm that read well and were wrong.
 
-    The CHANGELOG, the ADRs that carry a note about the arm, the arm's own README and the source
-    are read along with the living documents, because each of these was in at least one of
-    them. None of them was ever true, so no record has a reason to keep one."""
+    The CHANGELOG's `[Unreleased]`, the ADRs that carry a note about the arm, the arm's own README
+    and the source are read along with the living documents, because each of these was in at least
+    one of them. None of them was ever true, so no record has a reason to keep one."""
     adr = REPO / "docs" / "adr"
     sources = [
         REPO / "CHANGELOG.md",
@@ -3675,7 +3680,7 @@ def test_no_page_repeats_a_claim_about_the_arm_the_code_never_made() -> None:
         *sorted((REPO / "adapters" / "lerobot" / "src").rglob("*.py")),
     ]
     for path in _living_docs() + sources:
-        text = _one_line(path.read_text(encoding="utf-8"), seams=path.suffix == ".py")
+        text = _one_line(_may_change(path), seams=path.suffix == ".py")
         for wrong, true in _ARM_CLAIMS_THE_CODE_NEVER_MADE:
             # pytest.fail rather than assert, for the reason the host claims above give
             if wrong in text:
@@ -3711,9 +3716,10 @@ _ARM_TORQUE_CLAIMS_THE_CODE_NEVER_MADE = (
 
 
 def test_no_page_repeats_a_claim_about_the_arms_torque_the_code_never_made() -> None:
-    """Sentences about when the arm lets go that read well and were wrong. The CHANGELOG,
-    ADR-0036, the arm's own README and its source are read along with the living documents,
-    because the first two carried them and the source says the same things in docstrings."""
+    """Sentences about when the arm lets go that read well and were wrong. The CHANGELOG's
+    `[Unreleased]`, ADR-0036, the arm's own README and its source are read along with the living
+    documents, because a release note and the ADR carried them and the source says the same
+    things in docstrings."""
     sources = [
         REPO / "CHANGELOG.md",
         REPO / "adapters" / "lerobot" / "README.md",
@@ -3721,7 +3727,7 @@ def test_no_page_repeats_a_claim_about_the_arms_torque_the_code_never_made() -> 
         *sorted((REPO / "adapters" / "lerobot" / "src").rglob("*.py")),
     ]
     for path in _living_docs() + sources:
-        text = _one_line(path.read_text(encoding="utf-8"), seams=path.suffix == ".py")
+        text = _one_line(_may_change(path), seams=path.suffix == ".py")
         for wrong, true in _ARM_TORQUE_CLAIMS_THE_CODE_NEVER_MADE:
             # pytest.fail rather than assert, for the reason the host claims above give
             if wrong in text:
@@ -3978,18 +3984,14 @@ def test_the_pages_quote_the_ask_again_the_loop_keeps() -> None:
 def test_the_arm_left_holding_by_an_exit_that_skips_the_close_has_a_bench_step() -> None:
     """0.15.0 built the follower to keep torque on a disconnect Roboglot did not ask for, so a
     second Ctrl-C during the fold back to the rest pose leaves the arm holding where 0.14.0
-    could drop it. Its release note first said that change had never met an arm without saying
-    how the bench would settle it, and PLAN's item for the arm pointed only at 0.14.0's seven
-    steps. Both name the step now, and a later edit that drops it from either is caught here.
+    could drop it. PLAN's item for the arm first pointed only at 0.14.0's seven bench steps. It
+    names this one now, and a later edit that drops it is caught here.
 
-    Both also send the reader to step 14 of the hardware checklist for it, which is the order a
+    It also sends the reader to step 14 of the hardware checklist for it, which is the order a
     lab visit takes the arm through, and step 14 said nothing about a second press. A visit
-    that followed the checklist would have skipped the one bench step this release wrote, so
+    that followed the checklist would have skipped the one bench step that release wrote, so
     step 14 is read too."""
     step = "a second ctrl-c during the fold back to the rest pose"
-    changelog = (REPO / "CHANGELOG.md").read_text(encoding="utf-8")
-    release = changelog.split("\n## [0.15.0]", 1)[1].split("\n## [", 1)[0]
-    assert step in _one_line(release), "CHANGELOG.md's 0.15.0 section no longer names the step"
     plan = _one_line((REPO / "PLAN.md").read_text(encoding="utf-8"))
     assert step in plan, "PLAN.md's item for the SO-101 no longer names 0.15.0's bench step"
     checklist = (REPO / "docs" / "adapters" / "lerobot" / "hardware-checklist.md").read_text(
@@ -3998,7 +4000,7 @@ def test_the_arm_left_holding_by_an_exit_that_skips_the_close_has_a_bench_step()
     step_14 = checklist.split("\n14. ", 1)[1].split("\n## ", 1)[0]
     assert step in _one_line(step_14), (
         "step 14 of docs/adapters/lerobot/hardware-checklist.md no longer asks for 0.15.0's bench "
-        "step, and the release note and PLAN.md both send the reader there for it"
+        "step, and PLAN.md sends the reader there for it"
     )
 
 
@@ -4033,25 +4035,6 @@ def test_plan_breaks_no_line_mid_sentence_far_short_of_its_wrap(name: str) -> No
         if word and len(line) + 1 + len(word.group(0)) <= 80:
             ragged.append(f"line {number}: {line.strip()!r}")
     assert not ragged, f"{name} stops these lines mid-sentence, far short of its wrap: {ragged}"
-
-
-def test_the_release_note_names_the_frames_that_are_still_encoded_on_the_loop() -> None:
-    """0.15.0 moved the PNGs of a turn's own observation into a worker thread, because a
-    heartbeat waiting on the loop's thread was held up by them. The `observe` verb's frames
-    still go through `AgentLoop._on_frames`, which writes them on that thread, and
-    `robot_observe` encodes what it returns to an MCP client there too. The note first said
-    the frames a turn saves were encoded off the loop and named only the colour detector and
-    the SDKs as still on it, which read as though every frame had moved."""
-    changelog = (REPO / "CHANGELOG.md").read_text(encoding="utf-8")
-    release = _one_line(changelog.split("\n## [0.15.0]", 1)[1].split("\n## [", 1)[0])
-    assert "still run on the loop's thread" in release, (
-        "CHANGELOG.md's 0.15.0 heartbeat entry no longer says what still runs on the loop"
-    )
-    still = release.split("still run on the loop's thread", 1)[0].rsplit(". ", 1)[-1]
-    for named in ("the `observe` verb", "`robot_observe`", "every detector but a board's"):
-        assert named in still, (
-            f"CHANGELOG.md's 0.15.0 list of what still runs on the loop leaves out {named}"
-        )
 
 
 #: How the pages said an MCP session's minutes were counted before 0.15.0 started them at the
@@ -4107,8 +4090,8 @@ def test_no_page_repeats_a_claim_about_a_policy_run_the_code_never_made() -> Non
     """Sentences about a policy segment that read well and were wrong: that a person says yes to
     each one, when `--yes` and a pipe on stdin both clear it with nobody asked. ADR-0048 and
     the source carried them, the source in a docstring, so they are read along with the living
-    documents, as are the CHANGELOG and the arm's own README, which says what hands a policy
-    the arm's `pick` and `manipulate`."""
+    documents, as are the CHANGELOG's `[Unreleased]` and the arm's own README, which says what
+    hands a policy the arm's `pick` and `manipulate`."""
     sources = [
         REPO / "CHANGELOG.md",
         REPO / "adapters" / "lerobot" / "README.md",
@@ -4117,87 +4100,27 @@ def test_no_page_repeats_a_claim_about_a_policy_run_the_code_never_made() -> Non
         *sorted((REPO / "adapters" / "lerobot" / "src").rglob("*.py")),
     ]
     for path in _living_docs() + sources:
-        text = _one_line(path.read_text(encoding="utf-8"), seams=path.suffix == ".py")
+        text = _one_line(_may_change(path), seams=path.suffix == ".py")
         for wrong, true in _POLICY_CLAIMS_THE_CODE_NEVER_MADE:
             # pytest.fail rather than assert, for the reason the host claims above give
             if wrong in text:
                 pytest.fail(f"{path.relative_to(REPO).as_posix()} says {wrong!r}: {true}")
 
 
-def _release_note(version: str) -> str:
-    """One release's section of the CHANGELOG, from its heading to the next one."""
-    changelog = (REPO / "CHANGELOG.md").read_text(encoding="utf-8")
-    return changelog.split(f"\n## [{version}]", 1)[1].split("\n## [", 1)[0]
-
-
-def test_the_policy_release_names_every_bench_step_the_arm_still_owes() -> None:
-    """0.16.0's note first said the arm owed 0.14.0's seven bench steps and one of 0.15.0's, the
-    second Ctrl-C, and left out the ones 0.15.0 listed for comparing its simulator against the
-    arm, and with them that nobody has. The one trained policy that release ran drove a twin on
-    that simulator, so those steps are what its one result rests on. Written again once 0.15.0
-    had shipped, it still counted three of them, when 0.15.0 had made the rest move pressing
-    the gripper into the table a step of its own. The note names all of them now, its opening
-    and its last Known limitations bullet alike, and the opening says the simulator was never
-    compared. PLAN carries the one that is the arm's own, the second Ctrl-C: the other four
-    compared the simulator against the arm, and went with it on 2026-11-15."""
-    release = _release_note("0.16.0")
-    opening = _one_line(release.split("\n### ", 1)[0])
-    assert "nothing has compared the simulator against the arm" in opening, (
-        "CHANGELOG.md's 0.16.0 opening no longer says nothing has compared the simulator "
-        "against the arm"
+def test_the_policy_page_says_which_policies_have_never_run_and_that_none_drove_the_arm() -> None:
+    """The release that brought policies first opened by saying it hands the SO-101 to one, when
+    no policy has driven one, and named pi05 among the checkpoints its server loads with nothing
+    beside it saying pi05 has never run. The page a person chooses a policy from says both: that
+    no policy has driven the arm, in the note it opens with, and "has not run" in the row of each
+    type nobody has run."""
+    page = (REPO / "docs" / "models" / "vlas.md").read_text(encoding="utf-8")
+    opening = _one_line(re.sub(r"^> ?", "", page.split("\n## ", 1)[0], flags=re.M))
+    assert "no learned policy has driven a real arm through roboglot" in opening, (
+        "docs/models/vlas.md no longer opens by saying that no policy has driven the real arm"
     )
-    owed = _one_line(release.split("**The arm has not run Roboglot since", 1)[1])
-    plan = _one_line((REPO / "PLAN.md").read_text(encoding="utf-8"))
-    for step in (
-        "a second ctrl-c during the fold back to the rest pose",
-        "joint signs and zero offsets",
-        "the rest move pressing the gripper into the table",
-        "the gripper on a real pen",
-        "the front and wrist cameras' placement and field of view",
-    ):
-        assert step in opening, f"CHANGELOG.md's 0.16.0 opening no longer owes {step!r}"
-        assert step in owed, f"CHANGELOG.md's 0.16.0 bullet on the bench no longer owes {step!r}"
-    assert "a second ctrl-c during the fold back to the rest pose" in plan, (
-        "PLAN.md no longer carries the bench step of a second Ctrl-C during the fold back"
-    )
-
-
-def test_the_policy_releases_opening_claims_no_more_than_was_done() -> None:
-    """0.16.0's note first opened by saying the release hands the SO-101 to a learned policy,
-    when no policy has driven one, and named pi05 among the checkpoints its server loads with
-    nothing above its bullets saying pi05 has never run. The opening says what the release
-    gives the arm's pilot now, and keeps every item nobody has done beside what it claims,
-    what a policy does on the simulator among them."""
-    opening = _one_line(_release_note("0.16.0").split("\n### ", 1)[0])
-    assert "hands the so-101 to" not in opening, (
-        "CHANGELOG.md's 0.16.0 opening says the release hands the SO-101 to a policy, and no "
-        "policy has driven one: say what it gives the arm's pilot instead"
-    )
-    for never_done in (
-        "no policy has driven the real arm",
-        "and its judge have not run with a trained checkpoint",
-        "pi05 has not run",
-        "flux 3 action has not run anywhere",
-        "runs on the real bus is unmeasured",
-        "what a policy does on the simulator says nothing about the arm",
-    ):
-        assert never_done in opening, f"CHANGELOG.md's 0.16.0 opening no longer says {never_done!r}"
-
-
-def test_the_policy_release_claims_no_fix_that_shipped_in_0_15_0() -> None:
-    """0.16.0's note was first written before 0.15.0 shipped, and 0.15.0 was held back for the
-    fixes the first real pilot on the simulator found, an MCP session's minutes counted from its
-    connect among them. The note went on naming that one among its own fixes, in its opening
-    and under Fixed. 0.15.0's note carries it, and 0.16.0's does not."""
-    shipped = _one_line(_release_note("0.15.0"))
-    assert "an mcp session's minutes count from its connect" in shipped, (
-        "CHANGELOG.md's 0.15.0 section no longer carries the MCP session's minutes"
-    )
-    release = _one_line(_release_note("0.16.0"))
-    for claim in ("minutes ran negative", "counts its minutes below zero", "-27495.5/5 min"):
-        assert claim not in release, (
-            f"CHANGELOG.md's 0.16.0 section says {claim!r}, and 0.15.0 shipped that fix"
-        )
+    for policy in ("pi05", "pi0", "groot"):
+        row = next(line for line in page.splitlines() if line.startswith(f"| `{policy}` |"))
+        assert "has not run" in row, f"docs/models/vlas.md's row for {policy} does not say so"
 
 
 def test_every_step_of_the_arms_first_run_has_a_mirror_or_a_reason() -> None:
@@ -4277,17 +4200,15 @@ def test_the_policy_page_quotes_both_sentences_a_missing_server_gets(
 
 def test_what_never_ran_with_a_trained_checkpoint_leaves_out_the_llm_that_flew_one() -> None:
     """On 2026-09-29 OpenAI's `gpt-6-sol` flew the lab arm's twin with `roboglot run --goal` and
-    `--policy-url`, and handed a trained ACT two `manipulate` segments. The release note, the
-    README's status row and ADR-0048 each say in one sentence what has never run with a trained
-    checkpoint, and all three went on counting an LLM flying with a policy in it after that run,
-    because nothing read them against it. Each now names the run, and no sentence of theirs that
-    says never with a trained checkpoint names an LLM flying."""
-    release = _release_note("0.16.0")
+    `--policy-url`, and handed a trained ACT two `manipulate` segments. The README's status row
+    and ADR-0048 each say in one sentence what has never run with a trained checkpoint, and both
+    went on counting an LLM flying with a policy in it after that run, because nothing read them
+    against it. Each now names the run, and no sentence of theirs that says never with a trained
+    checkpoint names an LLM flying."""
     adr = (REPO / "docs" / "adr" / "0048-policies-are-the-arms-executor.md").read_text(
         encoding="utf-8"
     )
     places = {
-        "CHANGELOG.md's 0.16.0 Known limitations": release.split("\n### Known limitations\n", 1)[1],
         "README.md's status row for a learned policy": next(
             line for line in README.splitlines() if line.startswith("| A learned policy as the")
         ),
@@ -4861,19 +4782,7 @@ def test_every_list_of_the_adapters_packages_and_extras_is_the_catalogues() -> N
 
 
 def _architecture_script() -> ModuleType:
-    """`docs/assets/architecture.py`, loaded by path and registered under its name first: its
-    dataclasses carry string annotations, which the standard library resolves through
-    `sys.modules`."""
-    import importlib.util
-    import sys
-
-    script = REPO / "docs" / "assets" / "architecture.py"
-    spec = importlib.util.spec_from_file_location("roboglot_docs_architecture", script)
-    assert spec and spec.loader, f"{script} could not be loaded as a module"
-    module = importlib.util.module_from_spec(spec)
-    sys.modules["roboglot_docs_architecture"] = module
-    spec.loader.exec_module(module)
-    return module
+    return load_script(REPO / "docs" / "assets" / "architecture.py", "roboglot_docs_architecture")
 
 
 def test_the_architecture_pictures_are_what_the_script_draws() -> None:

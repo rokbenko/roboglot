@@ -21,7 +21,7 @@ import pytest
 from roboglot.front import PROTOCOL
 from roboglot.webui import jobs as jobs_mod
 from roboglot.webui.jobs import Job, Jobs, _child_environment
-from tests.support import until
+from tests.support import HANG_S, until
 from tests.test_front_run import _gated_glot
 
 FAKE_CHILD = textwrap.dedent(
@@ -732,11 +732,15 @@ def test_a_real_run_through_the_table_answers_in_the_page_and_holds_its_robot(
     tmp_path: Path,
 ) -> None:
     """The table starting Roboglot itself: a run waiting on a question holds its robot, and the
-    page's answer lets it finish."""
+    page's answer lets it finish. The wait is for a whole Roboglot to start, over a minute on a
+    busy laptop, and ends at once if that run ends instead."""
     jobs = Jobs(cwd=tmp_path)
     args = ["run", str(_gated_glot(tmp_path)), "--robot", "microduck:mock", "--llm", "fake"]
     job = jobs.start("goal", [*args, "--runs-dir", str(tmp_path / "runs")], robot="mock")
-    _until(lambda: bool(job.snapshot()["asks"]))
+    _until(
+        lambda: bool(job.snapshot()["asks"]) or not job.snapshot()["running"], within_s=3 * HANG_S
+    )
+    assert job.snapshot()["asks"], job.snapshot()
     with pytest.raises(RuntimeError, match="mock is busy"):
         jobs.start("goal", args, robot="mock")
     (ask,) = job.snapshot()["asks"]

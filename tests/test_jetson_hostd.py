@@ -48,7 +48,7 @@ from tests.jetson_fixtures import (
     tegra_tree,
     write,
 )
-from tests.support import load_script, until
+from tests.support import HANG_S, load_script, until
 
 REPO = Path(__file__).resolve().parents[1]
 HOSTD = REPO / "bridge" / "jetson" / "roboglot_jetson_hostd.py"
@@ -1475,11 +1475,13 @@ def test_a_connection_that_never_sends_a_request_is_closed_rather_than_kept(
 
 
 def test_a_client_that_keeps_its_connection_open_does_not_hold_up_shutdown(
-    hostd: ModuleType, tmp_path: Path
+    hostd: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     """systemd stops the unit with SIGTERM, and `main` then closes the server. A server that
     joined every request thread on the way out would first wait out each idle client's
-    timeout, so request threads are daemon threads and closing does not wait for them."""
+    timeout, two minutes here, so request threads are daemon threads and closing does not wait
+    for them."""
+    monkeypatch.setattr(hostd, "REQUEST_TIMEOUT_S", 2 * HANG_S)
     daemon = hostd.Hostd(board_root=str(tmp_path))
     server = hostd.serve(daemon, "127.0.0.1", 0)
     conn = http.client.HTTPConnection("127.0.0.1", server.server_address[1], timeout=10)
@@ -1496,7 +1498,7 @@ def test_a_client_that_keeps_its_connection_open_does_not_hold_up_shutdown(
     finally:
         conn.close()
         daemon.stop()
-    assert took < 2.0, f"closing the server waited {took:.1f}s for an idle client"
+    assert took < HANG_S, f"closing the server waited {took:.1f}s for an idle client"
 
 
 def test_a_request_trickled_a_byte_at_a_time_is_cut_off_at_its_deadline(
@@ -1514,19 +1516,16 @@ def test_a_request_trickled_a_byte_at_a_time_is_cut_off_at_its_deadline(
     ):
         sock.sendall(b"GET /hello HTTP/1.1\r\nHost: hostd\r\nX-Pad: ")
         sock.settimeout(0.2)
-        began = time.monotonic()
-        closed_after: float | None = None
-        while closed_after is None and time.monotonic() - began < 4.0:
+        began, closed = time.monotonic(), False
+        while not closed and time.monotonic() - began < HANG_S:
             try:
                 sock.sendall(b"a")
-                if sock.recv(1) == b"":
-                    closed_after = time.monotonic() - began
+                closed = sock.recv(1) == b""
             except TimeoutError:
                 continue  # still open, and still waiting for the rest of the head
             except OSError:
-                closed_after = time.monotonic() - began
-    assert closed_after is not None, "a request trickled for 4 s was still being read"
-    assert closed_after < 2.5
+                closed = True
+    assert closed, f"a request trickled for {HANG_S:g} s was still being read"
 
 
 def test_a_head_larger_than_the_daemon_reads_is_not_answered(
