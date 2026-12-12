@@ -21,7 +21,7 @@ from roboglot_huebot.body import BLURB, DATASHEET, HUEBOT, SKILLS_OF
 from roboglot_microduck import MicroduckAdapter, make_for
 from roboglot_microduck import manifest_for as _manifest_for
 from roboglot_microduck import offered_skill_verbs as _offered_skill_verbs
-from roboglot_microduck.verbs import conditions_for, verbs_for
+from roboglot_microduck.verbs import conditions_for, implementations_for, verbs_for
 
 __version__ = "0.34.0"
 """Kept in step with Roboglot's own version by scripts/set_version.py. It lives here
@@ -87,7 +87,7 @@ def describe(backend: str, robot_id: str | None = None) -> RobotManifest:
 
 
 def implementations() -> dict[str, Verb]:
-    return dict(HUEBOT_VERBS)
+    return dict(implementations_for(HUEBOT))
 
 
 def conditions() -> dict[str, Precondition]:

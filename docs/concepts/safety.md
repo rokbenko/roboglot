@@ -1188,8 +1188,11 @@ duck follow a laser dot. From `daemon-v0.21.0` it can play soccer with it, or le
 it likes, its autonomous mode. `robot.stop` zeroes the twist robotd's clients share, and ends
 none of the three.
 
-* **Roboglot refuses every verb that moves a duck one of them has,** and ends a walk one of them
-  takes over. A `stop` goes out all the same.
+* **Roboglot refuses every verb that moves a duck in autonomous mode,** and ends a walk that mode
+  takes over. A dot or a ball gives way to a client's walk and walks no duck on its seat, so past
+  either a `move` goes through and `sit` halts the duck, and what looks first or goes by what it
+  saw is refused. A `stop` goes out all the same, and answers that the duck may still be driving
+  itself.
 * **What ends it** is in the refusal: `robotctl autonomous off`, `robotctl soccer off` or
   `robotctl laser-track off`, run on the robot.
 * **This was read in robotd's source,** and nobody has seen it on a duck.

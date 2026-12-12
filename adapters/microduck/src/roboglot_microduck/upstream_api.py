@@ -320,7 +320,8 @@ STATE_AUTONOMOUS = UpstreamRef(
     "duck, ends what it was doing, and says what switches it off. It does not switch it off "
     "itself: whoever switched it on is the one to. robotd switches laser tracking and a ball game "
     "off with it (robotd/src/main.rs:6131-6147). This, STATE_SOCCER and STATE_LASER are read off "
-    "every frame, and which of the three has the duck is extras.own_driver.",
+    "every frame, and which of the three has the duck is extras.own_driver. What Roboglot sends "
+    "while one has is one rule, in roboglot_microduck/drivers.py.",
 )
 STATE_SOCCER = UpstreamRef(
     "robot.state.soccer",
@@ -336,7 +337,7 @@ STATE_SOCCER = UpstreamRef(
     "and it queues its kick then (main.rs:2962-2972). `robotctl soccer on|auto|off`, an NFC tag, a "
     "phone and the pad switch it (docs/robot/cheatsheet.md:1068-1086). Roboglot takes the duck for "
     "robotd's while autonomous is true, and a game played by hand, on the pad, for no driver at "
-    "all.",
+    "all. A walk of Roboglot's goes past it and a seat halts it, as with the dot (STATE_LASER).",
 )
 STATE_LASER = UpstreamRef(
     "robot.state.laser",
@@ -353,11 +354,14 @@ STATE_LASER = UpstreamRef(
     "tick: head, 'The head is following the dot this tick', and walk, the legs "
     "(duck-ipc-proto/src/lib.rs:3315-3321), which is true of a duck parked on the dot as well, "
     "whose twist is zero. So a stop does not end it, and nor does a walk of Roboglot's, which only "
-    "goes first while it lasts. It is off by default (robotd-params/src/lib.rs:1371), and "
-    "`robotctl laser-track on|off`, an NFC tag and a phone switch it "
-    "(docs/robot/cheatsheet.md:1026-1037). Roboglot takes the duck for the laser's while either is "
-    "true, and not for as long as tracking is on: with no dot it asks for nothing, 'so it can be "
-    "left on while driving'.",
+    "goes first while it lasts. What halts such a duck is its seat: while it sits, its controller "
+    "puts the seat's own command in place of whoever's twist (robotd/src/control.rs:627-633), "
+    "starts no skill and no scoop, 'One move at a time and none from the seat' (control.rs:417), "
+    "and neither the laser nor soccer asks it to get up. It is off by default "
+    "(robotd-params/src/lib.rs:1371), and `robotctl laser-track on|off`, an NFC tag and a phone "
+    "switch it (docs/robot/cheatsheet.md:1026-1037). Roboglot takes the duck for the laser's while "
+    "either is true, and not for as long as tracking is on: with no dot it asks for nothing, 'so it "
+    "can be left on while driving'.",
 )
 CLIENT_HEAD = UpstreamRef(
     "a client's head command outranks robotd's own drivers for a second",
@@ -468,7 +472,9 @@ ROBOT_HEALTH = UpstreamRef(
     src(_PROTO, 4886),
     "request -> {healthy, degraded?, reason?, battery{volts,percent}?, goal_pwm?, motors?, "
     "cpu_temp_c?, cpu_throttle?, control_loop?, bus, imu?}. Roboglot reads healthy, reason and "
-    "battery. degraded is 'Only meaningful when healthy is false' (lib.rs:4888-4898), and from v48 "
+    "battery, and for stand_up imu's ready, 'Has the orientation filter converged?' "
+    "(lib.rs:5043-5046), without which robotd starts no policy (STAND_UP_WATCH). degraded is 'Only "
+    "meaningful when healthy is false' (lib.rs:4888-4898), and from v48 "
     "a servo or the IMU board that goes quiet on a running robot is degraded, naming what went "
     "silent, where it was unhealthy (lib.rs:495-502). healthy is false either way, so Roboglot's "
     "heartbeat stops a verb on both, as it did.",
@@ -725,9 +731,14 @@ STAND_UP_WATCH = UpstreamRef(
     "policy switched off and on, which Roboglot does not do. Nothing in the state names the watch, "
     "so stand_up reads what it does: it waits as long as the tries can take by these defaults, "
     "calls the duck up by the gravity in the frames, and takes a held that stays for robotd having "
-    "given up. No call reports the settings, so a robotd given more tries, or longer ones, can "
-    "still be at it when the wait is over, and the duck is then said to be posed again or to be "
-    "still down.",
+    "given up where robotd posed the duck before it, or where it was there at the request and the "
+    "request changed nothing of it. Any other held is a duck nothing drives for another reason, "
+    "which the request or a moment ends: a policy somebody switched off (main.rs:6434-6461), or "
+    "one that waits for the orientation filter, for which every tick after the ramp to the home "
+    "pose, or after an enable on a duck already there, is held until 'the policy starts when it is "
+    "ready' (main.rs:4125-4134 and :4201-4215), and robot.health says whether it is (ROBOT_HEALTH). "
+    "No call reports the settings, so a robotd given more tries, or longer ones, can still be at it "
+    "when the wait is over, and the duck is then said to be posed again or to be still down.",
 )
 #: The release robotd first tries a stand-up again in, and parks the duck it could not get up
 #: (STAND_UP_WATCH). Not at daemon-v0.20.1, and no API version says it, since nothing of it is on

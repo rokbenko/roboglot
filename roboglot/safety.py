@@ -64,7 +64,7 @@ from roboglot.transport.base import (
     TransportError,
     spatial_of,
 )
-from roboglot.verbs.core import CORE, HOLD_TTL_S, WentOut, stop_fate
+from roboglot.verbs.core import CORE, HOLD_TTL_S, WentOut, stop_fate, stop_word
 from roboglot.verbs.registry import (
     STOP_ENDED,
     STOPPED,
@@ -909,8 +909,8 @@ class Executor:
         A transport that knows its stop did not land says so in `stop_error` and does not raise,
         which is how the core `stop` verb hears it. This stop is the same call, so it reads the
         same attribute: without it, an abort said "a stop was sent" over an arm whose hold never
-        reached it. One that went out and cannot tell whether it arrived says so beside it
-        (`stop_unconfirmed`), and is said so, in the core's words (`WentOut`, `stop_fate`).
+        reached it. One that went out and is not known to have stopped the body says so beside it
+        (`STOP_FATES`), and is said so, in the core's words (`WentOut`, `stop_fate`).
 
         A cancel of the caller is the one thing it raises, and never by cancelling the stop. A
         cancel that landed while the stop waited its turn on the bus used to cancel the stop with
@@ -949,15 +949,12 @@ class Executor:
             return failed
 
     async def _stop_and_its_word(self) -> str | None:
-        """Send the owed stop, and return why it did not land, a `WentOut` where it went out and
-        cannot tell whether it arrived, or None: read as it ends, in the same step. Read a turn of
-        the loop later, a stop that had started meanwhile, the heartbeat's or a second caller's,
-        had cleared `stop_error`, and an abort said `a stop was sent` of one that had not landed."""
+        """Send the owed stop, and return what the transport says against it, or None
+        (`stop_word`): read as it ends, in the same step. Read a turn of the loop later, a stop that
+        had started meanwhile, the heartbeat's or a second caller's, had cleared `stop_error`, and
+        an abort said `a stop was sent` of one that had not landed."""
         await self.logged_transport().stop()
-        undelivered = getattr(self.transport, "stop_error", None)
-        if undelivered and getattr(self.transport, "stop_unconfirmed", False) is True:
-            return WentOut(undelivered)
-        return str(undelivered) if undelivered else None
+        return stop_word(self.transport)
 
     def _stop_wait_s(self) -> float:
         """How long an owed stop's answer is waited for: as long as this body gives its own `stop`
@@ -975,10 +972,10 @@ class Executor:
         """Why an owed stop failed, or None when it landed, and whether a cancel of the caller
         came while it was waited for. A stop not answered within `_stop_wait_s`, or by the time
         such a cancel came (or had come already, `cancelled`), is not waited for any longer: it
-        goes on by itself, and is said to be unconfirmed rather than sent. One the transport sent
-        and cannot tell arrived (`stop_unconfirmed`) is why, marked `WentOut`, so that every exit
-        says it went out, as the core `stop` verb does, and none that it failed (`stop_fate`). The
-        word is the stop's own, read as it ended (`_stop_and_its_word`)."""
+        goes on by itself, and is said to be unconfirmed rather than sent. One that went out and is
+        not known to have stopped the body (`STOP_FATES`) is why, marked `WentOut`, so that every
+        exit says it went out, as the core `stop` verb does, and none that it failed (`stop_fate`).
+        The word is the stop's own, read as it ended (`_stop_and_its_word`)."""
         bound = self._stop_wait_s()
         if not cancelled:
             cancelled = await _waited({stopping}, bound)
@@ -1051,9 +1048,9 @@ class Executor:
 
     def _late_stop(self, stopping: asyncio.Future[Any]) -> None:
         """How a stop that was no longer waited for ended, said on the log when it did not land,
-        or went out and cannot tell whether it arrived, in the core's words then (`WENT_OUT`),
-        since nobody is waiting on it to say so (`_answer_of`). One cancelled at the loop's close
-        is said by `_see_out`."""
+        or went out and is not known to have stopped the body, in the core's words then
+        (`stop_fate`), since nobody is waiting on it to say so (`_answer_of`). One cancelled at the
+        loop's close is said by `_see_out`."""
         _STOPS_UNDER_WAY.discard(stopping)
         self._stops_out.discard(stopping)
         if stopping.cancelled():
@@ -1287,7 +1284,7 @@ class Executor:
             finally:
                 self.abort.set()
             if unstopped is not None:
-                raise Aborted(f"{reason}; the stop sent mid-verb failed: {unstopped}")
+                raise Aborted(f"{reason}; the stop sent mid-verb {stop_fate(unstopped)}")
             raise Aborted(f"{reason}; the verb stopped where it stood")
 
         return abort_when

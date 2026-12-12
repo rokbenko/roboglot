@@ -13,25 +13,36 @@ away.
 `tests/test_jsonrpc.py` and `tests/test_huebot.py` drive Roboglot against these, and what they
 prove is Roboglot's framing, handshake, deadman feeding and error handling against what upstream's
 source says, not that a real duck or a real Huebot agrees.
+
+A test about times runs on a clock that skips to whatever is due next (`in_no_time`), where the
+fake is reached over a link held in memory, as slow as the test says.
 """
 
 from __future__ import annotations
 
 import asyncio
 import contextlib
+import functools
+import itertools
 import json
 import math
+import sys
 import threading
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import AsyncIterator, Callable, Coroutine, Iterator
+from types import SimpleNamespace
 from typing import Any, NamedTuple
+
+import pytest
 
 from roboglot_huebot import HuebotAdapter
 from roboglot_huebot.body import HUEBOT, SKILLS_OF
 from roboglot_microduck import MicroduckAdapter
 from roboglot_microduck import upstream_api as up
 from roboglot_microduck.body import MICRODUCK, Body
+from roboglot_microduck.transports import jsonrpc_unix
 from roboglot_microduck.transports.jsonrpc_unix import JsonRpcUnixTransport
+from tests.support import SkippingLoop
 
 #: The skills a stock robot answers `robot.subscribe` with.
 STOCK_SKILLS = ["roulade", "kick_left", "kick_right"]
@@ -140,6 +151,107 @@ class Chase(NamedTuple):
 
     head: list[float] | None = None
     twist: list[float] | None = None
+
+
+class _Way:
+    """One way of a link held in memory, and what a stream writer is to whoever writes into it, as
+    far as the transport and the fake ask anything of one.
+
+    Each piece reaches the far reader `delay` seconds after it was written, in the order written,
+    and nothing is lost, as over an ssh tunnel to a duck. The delay is read as each piece is passed
+    on, so a test can connect over a quick link and slow it afterwards, and nothing overtakes
+    anything when it does."""
+
+    def __init__(self, far: asyncio.StreamReader, fake: FakeRobotd) -> None:
+        self.far, self.fake = far, fake
+        self._written: asyncio.Queue[tuple[float, bytes]] = asyncio.Queue()
+        self._closed = False
+        self._carrying = asyncio.create_task(self._carry())
+
+    async def _carry(self) -> None:
+        clock = asyncio.get_running_loop()
+        while True:
+            at, piece = await self._written.get()
+            if (wait := at + self.fake.delay - clock.time()) > 0:
+                await asyncio.sleep(wait)
+            if not piece:
+                self.far.feed_eof()
+                return
+            self.far.feed_data(piece)
+
+    @property
+    def transport(self) -> _Way:
+        return self
+
+    def write(self, data: bytes) -> None:
+        if not self._closed:
+            self._written.put_nowait((asyncio.get_running_loop().time(), data))
+
+    async def drain(self) -> None:
+        if self._closed:
+            raise ConnectionResetError("the link is closed")
+        await asyncio.sleep(0)
+
+    def is_closing(self) -> bool:
+        return self._closed
+
+    def close(self) -> None:
+        self.write(b"")
+        self._closed = True
+
+    async def wait_closed(self) -> None:
+        return
+
+    def abort(self) -> None:
+        self._closed = True
+        self._carrying.cancel()
+        self.far.feed_eof()
+
+
+_IN_MEMORY: dict[int, FakeRobotd] = {}
+"""The fakes started on a clock that skips ahead, by the port each is reached on (`in_no_time`)."""
+_PORTS = itertools.count(1)
+
+
+async def _dial(
+    host: str, port: int, *, limit: int = 2**16
+) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
+    """`asyncio.open_connection` to a fake started on a clock that skips ahead."""
+    fake = _IN_MEMORY.get(port)
+    if fake is None:
+        raise ConnectionRefusedError(f"nothing is started on {host}:{port}")
+    here, there = asyncio.StreamReader(limit=limit), asyncio.StreamReader()
+    to_fake: Any = _Way(there, fake)
+    from_fake: Any = _Way(here, fake)
+    fake.served.append(asyncio.create_task(fake._handle(there, from_fake)))
+    return here, to_fake
+
+
+def in_no_time(test: Callable[..., Coroutine[Any, Any, None]]) -> Callable[..., None]:
+    """An async test run on a clock that skips to whatever is due next (`SkippingLoop`), which the
+    transport and the fake both read the time on, and over a link held in memory. A minute of
+    walking takes no time, nothing in it depends on how fast the machine is, and it ends the same
+    every time.
+
+    Such a test starts its own fakes, since an async fixture runs on pytest's loop and not on this
+    one. Nothing in it may open a socket or wait for a thread (`SkippingLoop`)."""
+
+    @functools.wraps(test)
+    def run(**given: Any) -> None:
+        with (
+            pytest.MonkeyPatch.context() as patch,
+            asyncio.Runner(loop_factory=SkippingLoop) as runner,
+        ):
+            loop = runner.get_loop()
+            clock = SimpleNamespace(
+                monotonic=loop.time, monotonic_ns=lambda: round(loop.time() * 1e9)
+            )
+            patch.setattr(jsonrpc_unix, "time", clock)
+            patch.setattr(sys.modules[__name__], "time", clock)
+            patch.setattr(asyncio, "open_connection", _dial)
+            runner.run(test(**given))
+
+    return run
 
 
 class FakeRobotd:
@@ -283,6 +395,14 @@ class FakeRobotd:
         self.on_enable: dict[str, Any] = {}
         """What the duck is, attribute by attribute, in the frames after `robot.enable` arrives,
         as what robotd did meanwhile would leave it: a fall it caught, or a duck it handed back."""
+        self.sits = False
+        """Whether `sit_toggle` seats a duck on its feet and gets a seated one up, as a robot's
+        does. A seated one's label is `sit` and its legs follow no twist, whoever asks
+        (robotd/src/control.rs:627-648 at the pin). Most tests are about the call, and a duck that
+        stays on its feet."""
+        self.imu: dict[str, Any] | None = None
+        """What `robot.health` answers in `imu`, which says whether the orientation filter has
+        settled (`ready`), or None for a robotd that does not say."""
         self.notifications: list[dict[str, Any]] = []
         self.requests: list[dict[str, Any]] = []
         self.rejected: list[tuple[str, str]] = []
@@ -293,6 +413,11 @@ class FakeRobotd:
         """Cleared, the link holds Roboglot's lines back, as one lost segment on an ssh tunnel does
         until it is sent again: the fake reads nothing more, while its state stream goes on, and
         once it is set again takes every line it was sent, in the order sent."""
+        self.delay = 0.0
+        """How long a piece takes to cross the link, each way, in seconds, on a clock that skips
+        ahead, which alone can keep to it (`in_no_time`)."""
+        self.served: list[asyncio.Task[None]] = []
+        """The connections of a fake started on such a clock, each served by a task."""
         self.junk: list[str] = []
         """Lines written, in order, just before the next answer, each once."""
         self.answers: dict[str, Any] = {}
@@ -310,21 +435,28 @@ class FakeRobotd:
         self._t0 = time.monotonic()
 
     async def start(self) -> None:
+        if isinstance(asyncio.get_running_loop(), SkippingLoop):
+            self.port = next(_PORTS)
+            _IN_MEMORY[self.port] = self
+            return
         self.server = await asyncio.start_server(self._handle, "127.0.0.1", 0)
         self.port = self.server.sockets[0].getsockname()[1]
 
     async def stop(self) -> None:
-        assert self.server is not None
-        for stream in self._streams:
+        for stream in (*self._streams, *self.served):
             stream.cancel()
             with contextlib.suppress(asyncio.CancelledError, Exception):
                 await stream
         self._stream = None
+        if _IN_MEMORY.pop(self.port, None) is self:
+            self.hang_up()
+            return
+        assert self.server is not None
         # From Python 3.12.1 `wait_closed` also waits for every connection the server took to
         # close, and a test that fails before it closes its transport leaves Roboglot's open, so
         # teardown waited until CI's job limit cancelled it, and the failure was never printed.
         # Hanging up first is what a robotd that exits does, and the bound is the backstop for a
-        # connection that does not close when told, as `_DelayingLink.stop` has.
+        # connection that does not close when told.
         self.hang_up()
         self.server.close()
         with contextlib.suppress(TimeoutError):
@@ -566,6 +698,8 @@ class FakeRobotd:
                     result["api_version"] = self.api_version
             elif method == "robot.health":
                 result = {"healthy": self.healthy, "battery": self.battery}
+                if self.imu is not None:
+                    result["imu"] = dict(self.imu)
                 if not self.healthy:
                     result["reason"] = self.unhealthy_reason
             elif method == "robot.stop":
@@ -583,6 +717,8 @@ class FakeRobotd:
             elif method == "robot.do":
                 ok = self._takes_skill(params.get("skill"))
                 result = {"accepted": ok, "reason": None if ok else "unknown skill"}
+                if ok and self.sits and params.get("skill") == "sit_toggle":
+                    self.policy = "walk" if self.policy == "sit" else "sit"
             elif method == "robot.look":
                 # Turned toward the point, which is the fake's own head and not robotd's IK: a
                 # client never has to know which way a positive head_yaw turns, upstream says.
@@ -692,6 +828,49 @@ MEMBERS = (
     Member(FakeShim, HUEBOT, HuebotAdapter),
 )
 """The bodies the family's transport drives, each with the fake that answers for it."""
+
+THEIR_TWIST = [0.1, 0.0, 0.2]
+"""Where one of the robot's own drivers walks it (`driven_by`)."""
+THEIR_HEAD = [0.0, 0.2, 0.3, 0.0]
+"""And where it turns its head."""
+AUTOD_TICK_S = 0.02
+"""How often the robot's own brain writes the two (autod/src/main.rs:61 at the pin)."""
+
+
+@contextlib.asynccontextmanager
+async def serving(fake: FakeRobotd) -> AsyncIterator[FakeRobotd]:
+    """`fake`, started, for as long as the block lasts."""
+    await fake.start()
+    try:
+        yield fake
+    finally:
+        await fake.stop()
+
+
+@contextlib.asynccontextmanager
+async def driven_by(fake: FakeRobotd, driver: str) -> AsyncIterator[None]:
+    """One of the robot's own drivers walking it for as long as the block lasts, named by the key
+    its frames say so under. Laser tracking and soccer ask robotd's loop on every tick. Its own
+    brain is a client, and writes the twist and the head on every tick of its own."""
+    brain: asyncio.Task[None] | None = None
+
+    async def autod() -> None:
+        while True:
+            fake.autod(list(THEIR_TWIST), list(THEIR_HEAD))
+            await asyncio.sleep(AUTOD_TICK_S)
+
+    if driver == "autonomous":
+        fake.autonomous, brain = True, asyncio.create_task(autod())
+    else:
+        setattr(fake, driver, Chase(head=list(THEIR_HEAD), twist=list(THEIR_TWIST)))
+    try:
+        yield
+    finally:
+        fake.autonomous, fake.laser, fake.soccer = False, None, None
+        if brain is not None:
+            brain.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await brain
 
 
 @contextlib.contextmanager

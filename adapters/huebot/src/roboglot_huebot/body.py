@@ -213,7 +213,8 @@ HUEBOT = Body(
         ),
         # robotd's three, which a shim that answers as robotd does says the same way
         # (`up.SHIM_BEHAVIOURS`). What a stop does about one on Huebot nobody has said, so these
-        # say nothing of it, where the Microduck's do.
+        # say nothing of it, where the Microduck's do. Nor has anybody said that its shim puts a
+        # client's twist before any of them, so none gives way to Roboglot (`OwnDriver.past`).
         own_drivers=MappingProxyType(
             {
                 "autonomous": OwnDriver(
@@ -221,14 +222,11 @@ HUEBOT = Body(
                         "Huebot's own behaviours are on, as its state says (autonomous), so it "
                         "drives itself"
                     ),
-                    end=(
-                        "Ask whoever is with Huebot to switch its own behaviours off, then try "
-                        "again"
-                    ),
+                    end="Ask whoever is with Huebot to switch its own behaviours off",
                 ),
                 "soccer": OwnDriver(
                     what="Huebot's state says it is playing soccer by itself (soccer.autonomous)",
-                    end="Ask whoever is with Huebot to end the game, then try again",
+                    end="Ask whoever is with Huebot to end the game",
                 ),
                 "laser": OwnDriver(
                     what=(
@@ -237,7 +235,7 @@ HUEBOT = Body(
                     ),
                     end=(
                         "Ask whoever is with Huebot to take the laser away or to switch the "
-                        "tracking off, then try again"
+                        "tracking off"
                     ),
                 ),
             }

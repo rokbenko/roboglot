@@ -1286,7 +1286,10 @@ def probe(
     why = "ok" if health.ok else str(health.reason or "not ok, and it did not say why")
     add(ProbeRow("health", why, "ok" if health.ok else "fail"))
     for key, value in (health.extras or {}).items():
-        add(ProbeRow(f"  {key}", "" if value is None else str(value)))
+        # a robot that drives itself is healthy, and nothing in the other rows says that it is about
+        # to walk off: the checklist aborts on this one, so it is drawn as what it is
+        state = "warn" if key == "own_driver" else "plain"
+        add(ProbeRow(f"  {key}", "" if value is None else str(value), state))
     gained = sorted(set(live.verb_names()) - set(static.verb_names()))
     lost = sorted(set(static.verb_names()) - set(live.verb_names()))
     add(ProbeRow("verbs", f"{len(live.verb_names())} of {len(static.verb_names())} described"))

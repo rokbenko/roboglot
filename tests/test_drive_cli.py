@@ -23,6 +23,8 @@ from roboglot.cli import app, run_counters
 from roboglot.drive.run import SESSION_BUDGETS, DriveArgs, run_drive, session_glot
 from roboglot.glotfile.schema import Budgets
 from roboglot.release import FOLD_STOPPED
+from tests.fake_robotd import FakeRobotd, driven_by, in_no_time, serving
+from tests.support import until_async
 
 runner = CliRunner()
 
@@ -53,6 +55,51 @@ def test_a_piped_drive_runs_each_line_and_its_record_replays(tmp_path: Path) -> 
     replay = runner.invoke(app, ["--no-color", "log", str(run)])
     assert replay.exit_code == 0, replay.output
     assert "a pipe named this call" in replay.output
+
+
+@in_no_time
+async def test_a_brake_that_did_not_stop_the_duck_says_so_to_whoever_braked(tmp_path: Path) -> None:
+    """A person at `roboglot drive` watches a duck walk after a laser dot. A nudge goes through, as
+    robotd lets it, and its result says that the dot has the duck again. The brake went out, and
+    the line that braked ended there and then with nothing to say, so what the stop answered was in
+    the record alone and the person was left to press it again. It is printed under the brake now,
+    with what ends it and what halts the duck, and so is what the close's stop did, the last word
+    there is before everybody walks away. The record has each stop as one that went out."""
+    from roboglot.front import Channel, Front
+
+    said: list[str] = []
+    has_it = "robotd's laser tracking has the duck: its legs or its head are following a dot"
+    driven_on = f"went out, and the robot may still be driving itself: {has_it}"
+
+    async def told(words: str) -> str:
+        await until_async(lambda: any(words in line for line in said), 30.0, what=f"{words!r}")
+        return next(line for line in said if words in line)
+
+    async with serving(FakeRobotd()) as duck, driven_by(duck, "laser"):
+        front = Front(Channel(io.StringIO()), "drive")
+        args = DriveArgs(
+            robot="microduck:jsonrpc", address=duck.address, llm="fake", runs_dir=str(tmp_path)
+        )
+        session = asyncio.create_task(run_drive(args, say=said.append, front=front))
+        await told("type a command")
+        front.on_op({"op": "line", "text": "back"})
+        nudge = await told("result   ")
+        assert nudge.startswith("result   ok: walked vx=-0.15 "), nudge
+        assert f", and now {has_it}" in nudge, nudge
+        front.on_op({"op": "stop"})
+        braked = await told("stop went out")
+        assert braked.startswith(f"brake    stop {driven_on}"), braked
+        assert "`sit` halts the duck's legs" in braked and "`robotctl laser-track off`" in braked
+        front.on_op({"op": "quit"})
+        await session
+        closed = [line for line in said if "the close's stop" in line]
+        assert len(closed) == 1 and closed[0].startswith(f"brake    the close's stop {driven_on}")
+    events = Transcript.read(_the_run(tmp_path) / "transcript.jsonl")
+    stops = [e for e in events if e["kind"] == "intent" and e["intent"] == "stop"]
+    assert len(stops) == 3, "the walk's own, the brake's, and the one its `stop` verb sent"
+    assert all(e["accepted"] for e in stops), stops
+    assert [e.get("stop_driven_on") for e in stops] == [None, True, True], stops
+    assert events[-1]["kind"] == "run_end" and events[-1]["outcome"] == "success", events[-1]
 
 
 def test_a_sessions_record_adds_up_what_its_goals_spent(tmp_path: Path) -> None:

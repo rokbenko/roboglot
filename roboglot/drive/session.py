@@ -358,6 +358,7 @@ class DriveSession:
         goal_view: Callable[[int], Sink | None] | None = None,
         goal_frames: Callable[[Any, str], None] | None = None,
         settings: GoalSettings | None = None,
+        tell: Callable[[str], None] | None = None,
     ) -> None:
         self.robot = robot
         self.record = record
@@ -373,6 +374,9 @@ class DriveSession:
         page's (`roboglot.front`). None, at a terminal, leaves a goal's record to its transcript."""
         self.goal_frames = goal_frames
         """Where a goal's camera frames go as they are taken, for the page as `goal_view` is."""
+        self.tell = tell
+        """Says a line to whoever braked when the brake did not stop the body (`_stop`). None where
+        nobody reads one."""
         self.settings = settings or GoalSettings()
         self.stats = Stats()
         self.usage: Usage | None = None
@@ -537,7 +541,12 @@ class DriveSession:
         self.stats.brake_ms.append(ms)
         self.record("brake", why=why, channel=channel, by=by, brake_ms=ms)
         with contextlib.suppress(Exception):
-            await self.robot.executor.run_verb("stop", source=by)
+            stopped = await self.robot.executor.run_verb("stop", source=by)
+            # The line that braked has ended by now, with `the brake` and nothing more. A person who
+            # pressed it over a duck that walks on by itself, or over a link that is gone, has to
+            # reach for something else, and only the record had what the stop answered.
+            if not stopped.ok and self.tell is not None:
+                self.tell(stopped.summary)
 
     def doing(self) -> str:
         """What the robot is doing now, in a few words, for the fast lane's question."""
