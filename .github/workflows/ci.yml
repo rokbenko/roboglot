@@ -31,6 +31,54 @@ env:
   UV_LOCKED: "1"
 
 jobs:
+  # Whether a pull request moves anything but pages. Where it moves pages alone, `lint`,
+  # `workflows` and `docs` run and every other job is skipped, which `ok` counts as passed: a
+  # change to a guide waited twenty minutes for macOS to run a suite it cannot change. Everything
+  # else runs everything: a push to main or to a release branch, a tag, a run by hand, a pull
+  # request whose files could not be listed or that has too many for the list to be whole. A
+  # README that a package's PyPI page is made of, the changelog, which a script reads, and any
+  # Python file under `docs/` are not pages here, so a mistake in this list runs too much and never
+  # too little. `tests/test_workflows.py` holds the list.
+  changes:
+    name: changes · whether anything but pages moved
+    runs-on: ubuntu-latest
+    # It takes seconds. Without a limit, a hang would run to GitHub's six hours.
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read # the list of the pull request's files, and nothing else
+    outputs:
+      code: ${{ steps.files.outputs.code }}
+    steps:
+      - name: The files the pull request changes, and whether one is more than a page
+        id: files
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          PR: ${{ github.event.pull_request.number }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -uo pipefail
+          everything() { echo "$1, so everything runs"; echo "code=true" >> "$GITHUB_OUTPUT"; exit 0; }
+          [ "$EVENT" = pull_request ] || everything "a $EVENT, not a pull request"
+          files=$(gh api "repos/$REPO/pulls/$PR/files" --paginate --jq '.[].filename') ||
+            everything "the pull request's files could not be listed"
+          count=$(grep -c . <<<"$files")
+          # GitHub lists at most 3000 files of a pull request
+          [ "$count" -gt 0 ] && [ "$count" -lt 3000 ] || everything "$count files listed"
+          code=false
+          while IFS= read -r path; do
+            case "$path" in
+              docs/*.py) ;;
+              docs/* | bridge/*/README.md | .github/PULL_REQUEST_TEMPLATE.md) continue ;;
+              CODE_OF_CONDUCT.md | CONTRIBUTING.md | PLAN.md | RELEASING.md | SECURITY.md | SUPPORT.md) continue ;;
+            esac
+            echo "more than a page: $path"
+            code=true
+          done <<<"$files"
+          echo "$count files, code=$code"
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+
   # What reads the files and runs none of them, once: it says the same on every platform and every
   # Python, and it ran on each cell of `test` until each cell's first minutes were spent on it.
   lint:
@@ -75,6 +123,8 @@ jobs:
   # either would read nothing more.
   types:
     name: types · py${{ matrix.python }} · linux, darwin and win32
+    needs: changes # a pull request of pages alone runs none of this
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
@@ -113,6 +163,8 @@ jobs:
 
   test:
     name: py${{ matrix.python }} · ${{ matrix.os }}
+    needs: changes # a pull request of pages alone runs none of this
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ${{ matrix.os }}
     # Without a limit a hung test ran to GitHub's six hour limit, three times on macOS, and
     # the log named nothing. With it the job fails in 30 minutes at most, and the two
@@ -141,6 +193,8 @@ jobs:
         # added here and to the classifiers together, which tests/test_workflows.py holds.
         python: ["3.11", "3.12", "3.13", "3.14", "3.15"]
         exclude:
+          # `coverage` runs this one, under pytest-cov, so that the suite runs once on it
+          - { os: ubuntu-latest, python: "3.12" }
           - { os: macos-latest, python: "3.12" }
           - { os: macos-latest, python: "3.13" }
           - { os: macos-latest, python: "3.14" }
@@ -178,6 +232,119 @@ jobs:
         if: ${{ !cancelled() }}
         run: uv run --no-project python scripts/ci_failed_tests.py "${{ runner.temp }}/junit/tests.xml" "${{ runner.temp }}/junit/serial.xml"
 
+  # `test`'s cell of Linux and 3.12, the Python `.python-version` names, run under pytest-cov in
+  # its place, so nothing runs twice. No number gates anything: the share of each package's lines
+  # the suite ran goes into the job's summary, and the XML is kept for a week, for whoever wants to
+  # see which lines. A test that starts Roboglot in a child process counts nothing of the child's.
+  coverage:
+    name: coverage · py3.12 · ubuntu-latest, the suite under pytest-cov
+    needs: changes # a pull request of pages alone runs none of this
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
+    runs-on: ubuntu-latest
+    # as `test`, whose cell this is
+    timeout-minutes: 30
+    env:
+      UV_PYTHON: "3.12"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.15"
+          enable-cache: true # zizmor: ignore[cache-poisoning] no run here publishes what it builds
+      - name: Sync (default deps + the dev group, pytest-cov among it)
+        run: uv sync --python 3.12
+      # The data outside the checkout: a worker's `.coverage.*` at its root is a file the sdist
+      # would take, which tests/test_pypi_readme.py would find, as it found the nightly's (#224).
+      - name: Where the coverage data goes
+        run: echo "COVERAGE_FILE=$RUNNER_TEMP/coverage/.coverage" >> "$GITHUB_ENV" && mkdir -p "$RUNNER_TEMP/coverage"
+      - name: Tests (no network, no API keys), under coverage
+        run: uv run pytest -n auto -m "not serial" --cov=roboglot --cov=adapters --cov=bridge --cov-report= --junitxml="${{ runner.temp }}/junit/tests.xml"
+      - name: The tests that hold a margin on a wall clock, on their own, under coverage
+        if: ${{ !cancelled() }}
+        run: uv run pytest -m serial --cov=roboglot --cov=adapters --cov=bridge --cov-append --cov-report= --junitxml="${{ runner.temp }}/junit/serial.xml"
+      - name: Validate starter tasks
+        run: uv run roboglot validate tasks/*.glot
+      - name: Each package's share of lines run, in the job's summary
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          uv run coverage xml -o "$RUNNER_TEMP/coverage/coverage.xml"
+          uv run coverage json -o "$RUNNER_TEMP/coverage/coverage.json"
+          uv run --no-project python - "$RUNNER_TEMP/coverage/coverage.json" >> "$GITHUB_STEP_SUMMARY" <<'PY'
+          import json
+          import sys
+          from collections import defaultdict
+
+          # by package: the core, each adapter and each bridge, as its path in the checkout says
+          lines, run = defaultdict(int), defaultdict(int)
+          for path, measured in json.load(open(sys.argv[1]))["files"].items():
+              parts = path.replace("\\", "/").split("/")
+              package = parts[0] if parts[0] == "roboglot" else "/".join(parts[:2])
+              lines[package] += measured["summary"]["num_statements"]
+              run[package] += measured["summary"]["covered_lines"]
+          print("| package | statements | run | share |\n|---|--:|--:|--:|")
+          for package in sorted(lines):
+              print(f"| {package} | {lines[package]} | {run[package]} | {run[package] / max(1, lines[package]):.0%} |")
+          total, ran = sum(lines.values()), sum(run.values())
+          print(f"| **all** | {total} | {ran} | {ran / max(1, total):.0%} |")
+          PY
+      - name: The coverage XML, kept for a week
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-xml
+          path: ${{ runner.temp }}/coverage/coverage.xml
+          retention-days: 7
+          if-no-files-found: error
+      - name: Failed tests, in the job's summary
+        if: ${{ !cancelled() }}
+        run: uv run --no-project python scripts/ci_failed_tests.py "${{ runner.temp }}/junit/tests.xml" "${{ runner.temp }}/junit/serial.xml"
+
+  # The suite on the oldest Python with every direct dependency at the lowest release pyproject.toml
+  # allows, the vendors' libraries among them, and outside the lock on purpose: the lock holds the
+  # newest, and a floor nothing ever installed is one nobody knows is true. A floor the suite fails
+  # on is raised to the lowest release it passes on.
+  lowest:
+    name: lowest · py3.11 · every direct dependency at its floor
+    needs: changes # a pull request of pages alone runs none of this
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      # the vendors' libraries at their floors are what this job is for: one that did not install
+      # fails the run, where its tests would skip (tests/conftest.py)
+      ROBOGLOT_REQUIRE_SDKS: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.15"
+          # no lock to key a cache on
+          enable-cache: false
+      - name: The lowest releases pyproject.toml allows, and no lock
+        run: |
+          set -euo pipefail
+          uv venv --python 3.11 "$RUNNER_TEMP/lowest"
+          editable=(-e ".[all,decision]")
+          for adapter in adapters/*/; do editable+=(-e "$adapter"); done
+          uv pip install --python "$RUNNER_TEMP/lowest" --resolution lowest-direct "${editable[@]}" --group dev
+      - name: Which releases this run is about
+        run: uv pip freeze --python "$RUNNER_TEMP/lowest" | grep -iE '^(typer|rich|pydantic|pyyaml|numpy|pillow|segno|python-dotenv|mcp|anyio|cryptography|prompt-toolkit|anthropic|openai|google-genai|typesafe-sdk)=='
+      - name: The suite on them
+        run: |
+          "$RUNNER_TEMP/lowest/bin/python" -m pytest -n auto -m "not serial" --junitxml="${{ runner.temp }}/junit/tests.xml"
+      - name: The tests that hold a margin on a wall clock, on their own
+        if: ${{ !cancelled() }}
+        run: |
+          "$RUNNER_TEMP/lowest/bin/python" -m pytest -m serial --junitxml="${{ runner.temp }}/junit/serial.xml"
+      - name: Failed tests, in the job's summary
+        if: ${{ !cancelled() }}
+        run: uv run --no-project python scripts/ci_failed_tests.py "${{ runner.temp }}/junit/tests.xml" "${{ runner.temp }}/junit/serial.xml"
+
   # Every request Roboglot sends through a vendor's own library, and what it makes of the answer,
   # with the library installed and the vendor replaced by a stand-in on 127.0.0.1. The library and
   # the lock move every week, and `test` installs no vendor's library, so this is where a release of
@@ -187,6 +354,8 @@ jobs:
   # from 3.14 on TypeSafe's library compresses a long request by itself.
   vendors:
     name: vendors · py${{ matrix.python }} · the real libraries, the vendors played on 127.0.0.1
+    needs: changes # a pull request of pages alone runs none of this
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
@@ -224,6 +393,8 @@ jobs:
   # a task on its mock, and the core's sdist installs as a packager builds it.
   packaging:
     name: packaging · every file built, checked and installed
+    needs: changes # a pull request of pages alone runs none of this
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
     # It took under a minute before every wheel ran its mock. Without a limit, a hang would run to
     # GitHub's six hours.
@@ -370,6 +541,8 @@ jobs:
   # imports Roboglot.
   bridges:
     name: bridges · py3.10 · what a robot's own computer runs
+    needs: changes # a pull request of pages alone runs none of this
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
     # It takes about two minutes. Without a limit, a hang would run to GitHub's six hours.
     timeout-minutes: 10
@@ -409,6 +582,8 @@ jobs:
 
   ui:
     name: ui · the page roboglot ui serves
+    needs: changes # a pull request of pages alone runs none of this
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
     # The files that need Streamlit, with it installed: the page's screens, its token, and a
     # goal, a chat and a Stop run through it end to end. The page's plain modules and the JSON
@@ -449,6 +624,8 @@ jobs:
 
   onboard:
     name: onboard · py${{ matrix.python }} · bleak and dbus-fast
+    needs: changes # a pull request of pages alone runs none of this
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
     # `roboglot onboard` runs on a robot's own computer, and its Bluetooth half is BlueZ over D-Bus,
     # so bleak and dbus-fast install on Linux only and only with the onboard extra. Everything of
@@ -528,6 +705,8 @@ jobs:
   # older one.
   policy:
     name: policy · torch cpu + lerobot, a tiny ACT and a tiny X-VLA offline
+    needs: changes # a pull request of pages alone runs none of this
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     env:
@@ -599,3 +778,66 @@ jobs:
         # Offline: what the files say, and not what an advisory database says tonight, which
         # Dependabot's alerts already carry for every action pinned here.
         run: uvx zizmor==1.32.0 --offline --no-progress .github/workflows .github/dependabot.yml
+
+  # A pull request of pages alone, which runs no `test`: the tests that read the pages, and every
+  # script that writes a block into one, asked whether it would write something else. Where
+  # anything else moved, `test` runs all of these among the rest, and this does not run.
+  docs:
+    name: docs · the pages, where nothing else moved
+    needs: changes
+    if: ${{ needs.changes.outputs.code == 'false' }}
+    runs-on: ubuntu-latest
+    # A few minutes. Without a limit, a hang would run to GitHub's six hours.
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.15"
+          enable-cache: true # zizmor: ignore[cache-poisoning] no run here publishes what it builds
+      - name: Sync (default deps + the dev group)
+        run: uv sync --python 3.12
+      - name: Every block a script writes into a page is the one it would write
+        run: |
+          set -euo pipefail
+          for script in scripts/*_docs.py; do
+            echo "::group::$script --check"
+            uv run python "$script" --check
+            echo "::endgroup::"
+          done
+      - name: The tests that read the pages
+        if: ${{ !cancelled() }}
+        run: uv run pytest -n auto tests/test_docs.py tests/test_llm_wording.py tests/test_names.py tests/test_docs_commands.py tests/test_project_files.py tests/test_pypi_readme.py tests/test_arm_bench.py --junitxml="${{ runner.temp }}/junit/docs.xml"
+      - name: Failed tests, in the job's summary
+        if: ${{ !cancelled() }}
+        run: uv run --no-project python scripts/ci_failed_tests.py "${{ runner.temp }}/junit/docs.xml"
+
+  # The one row a person looks at, and the one a branch rule can name: it needs every other job,
+  # and fails where one failed or was cancelled. A job skipped on purpose, as a pull request of
+  # pages alone skips most, passes here.
+  ok:
+    name: ok
+    needs: [changes, lint, types, test, coverage, lowest, vendors, packaging, bridges, ui, onboard, policy, workflows, docs]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    # It takes seconds. Without a limit, a hang would run to GitHub's six hours.
+    timeout-minutes: 5
+    steps:
+      - name: Every job passed, or was skipped on purpose
+        env:
+          # each job's result, by its id
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+
+          results = {job: need["result"] for job, need in json.loads(os.environ["RESULTS"]).items()}
+          for job, result in sorted(results.items()):
+              print(f"{job}: {result}")
+          failed = sorted(job for job, result in results.items() if result not in ("success", "skipped"))
+          if failed:
+              raise SystemExit(f"did not pass: {', '.join(failed)}")
+          PY

@@ -372,8 +372,10 @@ v=0.16.1 last=0.16.0 out="$(mktemp -d)"
    ```
 
    **What has to pass:**
-   - every job of `main`'s run: the six test jobs, `packaging`, `ui`, the two `onboard` jobs,
-     `policy` and `workflows`
+   - every job of `main`'s run, which its `ok` row sums up: `changes`, `lint`, the three `types`
+     jobs, the eight test jobs, `coverage`, `lowest`, the two `vendors` jobs, `packaging`,
+     `bridges`, `ui`, the two `onboard` jobs, `policy` and `workflows` (`docs` runs only on a
+     pull request of pages alone)
    - the `rosarm contract` workflow's run, which a push to `main` starts when it moves anything
      under `adapters/rosarm/`, `adapters/rosbridge/` or `tests/rosarm_contract/`, or touches
      `tests/test_rosarm_contract.py`, `uv.lock` or the workflow's own file. A release's versions

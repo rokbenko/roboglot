@@ -28,9 +28,12 @@ RUN_SH = REPO / "tests" / "rosarm_contract" / "run.sh"
 #: what CI proves, made here on purpose or not at all.
 JOBS = {
     "ci.yml": {
+        "changes",
         "lint",
         "types",
         "test",
+        "coverage",
+        "lowest",
         "vendors",
         "packaging",
         "bridges",
@@ -38,6 +41,8 @@ JOBS = {
         "onboard",
         "policy",
         "workflows",
+        "docs",
+        "ok",
     },
     "contributors.yml": {"regenerate"},
     "fresh-install.yml": {"fresh", "wheels", "report"},
@@ -47,6 +52,8 @@ JOBS = {
 
 #: The jobs that ask for more than the workflow's read only token, and what they ask for.
 WRITES = {
+    # reads the pull request's list of files, and writes nothing
+    ("ci.yml", "changes"): {"contents": "read", "pull-requests": "read"},
     ("contributors.yml", "regenerate"): {"contents": "write"},
     ("fresh-install.yml", "report"): {"contents": "read", "issues": "write"},
     ("upstream-drift.yml", "drift"): {"contents": "read", "issues": "write"},
@@ -127,17 +134,32 @@ def test_the_suite_runs_on_every_python_the_packages_declare() -> None:
     """The classifiers named 3.11 and 3.12 while anybody on a newer Python could install Roboglot,
     and on 3.14 a bound on what a downloaded file may nest had moved and nothing ran to say so.
     Every Python a classifier names is one ci.yml's test job runs the whole suite on: all of them
-    on Linux, and the oldest and the newest on macOS and Windows."""
+    on Linux, and the oldest and the newest on macOS and Windows. Linux on the Python
+    `.python-version` names is `coverage`'s, which runs the same suite under pytest-cov in its
+    place, and `ok` waits for both."""
     declared = _declared_pythons()
-    matrix = _workflow("ci.yml")["jobs"]["test"]["strategy"]["matrix"]
+    pinned = (REPO / ".python-version").read_text(encoding="utf-8").strip()
+    jobs = _workflow("ci.yml")["jobs"]
+    matrix = jobs["test"]["strategy"]["matrix"]
     assert matrix["python"] == declared
     left_out = [(cell["os"], cell["python"]) for cell in matrix["exclude"]]
     cells = {
         image: [python for python in declared if (image, python) not in left_out]
         for image in matrix["os"]
     }
+    covered = jobs["coverage"]
+    assert covered["runs-on"] == "ubuntu-latest" and covered["env"]["UV_PYTHON"] == pinned
+    cells["ubuntu-latest"] = sorted([*cells["ubuntu-latest"], pinned], key=declared.index)
     ends = [declared[0], declared[-1]]
     assert cells == {"ubuntu-latest": declared, "macos-latest": ends, "windows-latest": ends}
+    test_steps = [re.sub(r' --junitxml="[^"]*"', "", run) for run in _runs("test")]
+    under_cov = [
+        re.sub(r' --junitxml="[^"]*"| --cov\S*', "", run)
+        for run in _runs("coverage")
+        if "pytest" in run or "validate" in run
+    ]
+    suite = [run for run in test_steps if "pytest" in run or "validate" in run]
+    assert under_cov == suite, "coverage's cell runs less, or more, than test's"
 
 
 def test_the_files_are_linted_once_and_by_the_hooks_a_commit_runs() -> None:
@@ -285,6 +307,107 @@ def test_every_bridge_starts_on_the_python_a_jetson_has_with_nothing_installed()
         (pinned,) = re.findall(rf"\b{name}==(\S+)", tests)
         locked = f'name = "{name}"\nversion = "{pinned}"'
         assert locked in lock, f"{name} {pinned} is not the lock's"
+
+
+def _is_a_page(script: str, path: str) -> bool:
+    """What the `case` of `changes` makes of `path`: a page where the first pattern it matches
+    ends in `continue`. A bash pattern's `*` matches a `/` as fnmatch's does."""
+    from fnmatch import fnmatchcase
+
+    body = script.split('case "$path" in', 1)[1].split("esac", 1)[0]
+    for line in body.strip().splitlines():
+        patterns, _, action = line.strip().partition(")")
+        if any(fnmatchcase(path, p.strip()) for p in patterns.split("|")):
+            return action.strip().startswith("continue")
+    return False
+
+
+def test_a_pull_request_of_pages_alone_runs_the_page_checks_and_nothing_else() -> None:
+    """A change to a guide waited for macOS to run a suite it cannot change. `changes` lists a pull
+    request's files, and where every one is a page, only `lint`, `workflows` and `docs` run. Any
+    other event runs everything, and so does a list that could not be read or is cut short. A
+    README a package's PyPI page is made of, the changelog and a script under `docs/` are no pages
+    here, so a mistake in the list runs too much and never too little. Every other job waits for
+    `changes` and runs unless it said pages alone, which also holds where `changes` failed."""
+    jobs = _workflow("ci.yml")["jobs"]
+    (script,) = _runs("changes")
+    assert '[ "$EVENT" = pull_request ] || everything' in script
+    assert re.search(r"gh api [^\n]*\|\|\s*\n\s*everything ", script), "a failed list runs nothing"
+    assert re.search(r'\[ "\$count" -lt 3000 \] \|\| everything', script)
+    pages = ["docs/guides/jetson.md", "docs/examples/e101/log/run.gif", "CONTRIBUTING.md"]
+    pages += ["RELEASING.md", "bridge/jetson/README.md", ".github/PULL_REQUEST_TEMPLATE.md"]
+    code = [
+        "README.md",
+        "CHANGELOG.md",
+        "adapters/lerobot/README.md",
+        "docs/assets/lerobot_hero.py",
+    ]
+    code += ["roboglot/cli.py", "tests/test_docs.py", ".github/workflows/ci.yml", "uv.lock"]
+    code += ["bridge/jetson/roboglot_jetson_hostd.py", "pyproject.toml", "tasks/hello-world.glot"]
+    assert [p for p in pages if not _is_a_page(script, p)] == []
+    assert [p for p in code if _is_a_page(script, p)] == []
+    always = {"changes", "lint", "workflows", "docs", "ok"}
+    for job_id, job in jobs.items():
+        if job_id in always:
+            continue
+        assert job.get("needs") == "changes", job_id
+        assert job["if"] == "${{ !cancelled() && needs.changes.outputs.code != 'false' }}", job_id
+    assert "needs" not in jobs["lint"] and "needs" not in jobs["workflows"]
+    assert jobs["docs"]["if"] == "${{ needs.changes.outputs.code == 'false' }}"
+    docs = " ".join(_runs("docs"))
+    for name in ("test_docs", "test_llm_wording", "test_names", "test_docs_commands"):
+        assert f"tests/{name}.py" in docs, name
+    for name in ("test_project_files", "test_pypi_readme", "test_arm_bench"):
+        assert f"tests/{name}.py" in docs, name
+    assert "for script in scripts/*_docs.py" in docs and '"$script" --check' in docs
+
+
+def test_one_row_says_whether_every_job_passed() -> None:
+    """A person read twenty rows to know whether a pull request could go in, and a job skipped on
+    purpose looked like one that had not run. `ok` needs every other job, runs whatever they did,
+    and fails where one failed or was cancelled; a job skipped on purpose passes there."""
+    jobs = _workflow("ci.yml")["jobs"]
+    ok = jobs["ok"]
+    assert set(ok["needs"]) == set(jobs) - {"ok"}
+    assert ok["if"] == "${{ always() }}"
+    (step,) = ok["steps"]
+    assert step["env"]["RESULTS"] == "${{ toJSON(needs) }}"
+    assert 'not in ("success", "skipped")' in step["run"]
+
+
+def test_every_floor_is_installed_and_the_suite_runs_on_it() -> None:
+    """The floors in pyproject.toml were never installed: `typer>=0.12` stood while the console sat
+    on a private method of a Rich that came later. `lowest` installs every direct dependency at the
+    lowest release it allows, the vendors' libraries among them and outside the lock on purpose, on
+    the oldest Python, requires the vendors' libraries, and runs the whole suite."""
+    job = _workflow("ci.yml")["jobs"]["lowest"]
+    runs = _runs("lowest")
+    (install,) = [run for run in runs if "--resolution lowest-direct" in run]
+    assert f"uv venv --python {_declared_pythons()[0]} " in install
+    assert (
+        '-e ".[all,decision]"' in install and "adapters/*/" in install and "--group dev" in install
+    )
+    assert not any("uv sync" in run for run in runs)
+    assert job["env"]["ROBOGLOT_REQUIRE_SDKS"] == "1"
+    suite = [run for run in runs if "-m pytest" in run]
+    assert any('-m "not serial"' in run for run in suite) and any(
+        "-m serial" in run for run in suite
+    )
+
+
+def test_coverage_goes_to_the_summary_and_an_artifact_and_gates_nothing() -> None:
+    """The suite's coverage was measured nowhere. `coverage` runs it under pytest-cov in place of
+    `test`'s cell on Linux and `.python-version`'s Python, puts each package's share in the job's
+    summary and keeps the XML for a week, with its data outside the checkout, where the sdist
+    would take it (#224). No number fails the job."""
+    runs = _runs("coverage")
+    assert any("COVERAGE_FILE=$RUNNER_TEMP/" in run for run in runs)
+    assert not any("--cov-fail-under" in run or "fail_under" in run for run in runs)
+    assert any("$GITHUB_STEP_SUMMARY" in run for run in runs)
+    (upload,) = [
+        s for s in _workflow("ci.yml")["jobs"]["coverage"]["steps"] if "upload" in s.get("uses", "")
+    ]
+    assert upload["with"]["retention-days"] == 7
 
 
 def test_every_action_is_pinned_by_the_commit_of_a_release_named_beside_it() -> None:

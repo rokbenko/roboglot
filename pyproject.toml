@@ -203,7 +203,9 @@ dev = [
   # can import the metadata hook that rewrites the README for PyPI.
   "hatchling>=1.25",
   "pytest>=8.2",
-  "pytest-asyncio>=0.23",
+  # 0.23.0 fails to collect a test package under pytest 8.2 (`Package` has no `obj`), which
+  # ci.yml's `lowest` met at the floor
+  "pytest-asyncio>=0.23.1",
   "pytest-cov>=7.1",
   "pytest-timeout>=2.4",
   # CI's test jobs run on every core a runner has (`-n auto`, ci.yml). Not in addopts: a test

@@ -4585,7 +4585,7 @@ dev = [
     { name = "mypy", specifier = ">=1.10" },
     { name = "opencv-python-headless", specifier = ">=4.9" },
     { name = "pytest", specifier = ">=8.2" },
-    { name = "pytest-asyncio", specifier = ">=0.23" },
+    { name = "pytest-asyncio", specifier = ">=0.23.1" },
     { name = "pytest-cov", specifier = ">=7.1" },
     { name = "pytest-timeout", specifier = ">=2.4" },
     { name = "pytest-xdist", specifier = ">=3.5" },
