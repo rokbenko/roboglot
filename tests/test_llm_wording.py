@@ -344,6 +344,7 @@ MODELS_IN_GENERAL: dict[str, tuple[str, ...]] = {
     "CONTRIBUTING.md": ("Then the models pages, which",),
     "README.md": (
         "Which models work",
+        'href="#which-models-work"',
         "A run has up to three models in it",
         "in the section on models above",
     ),

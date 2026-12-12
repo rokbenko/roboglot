@@ -4,9 +4,12 @@ The [LeRobot](https://github.com/huggingface/lerobot) SO-101 arm adapter for
 [Roboglot](https://github.com/rokbenko/roboglot). Install it through Roboglot rather than directly:
 
 ```bash
-uv pip install "roboglot[lerobot]"       # the mock, and the real arm through LeRobot on Python 3.12+
-uv pip install "roboglot[lerobot-vla]"   # the policy server: LeRobot, torch and transformers, on Python 3.12
+uv pip install "roboglot[lerobot]"       # the mock, and the real arm through LeRobot on Python 3.12 or 3.13
+uv pip install "roboglot[lerobot-vla]"   # the policy server: LeRobot, torch and transformers, on the same two
 ```
+
+LeRobot has no build for Python 3.11, or for 3.14 and newer. There both installs succeed and bring
+the adapter with its mock, and `roboglot doctor` says which Python the real arm needs.
 
 <!-- generated: arm-history, by scripts/hardware_docs.py from ARM_BENCH in roboglot/adapters/catalogue.py. Change a row there and run the script, not this block. -->
 

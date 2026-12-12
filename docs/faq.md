@@ -624,7 +624,7 @@ choose the bodies:
 
 ```bash
 uv pip install "roboglot[microduck]"    # the duck: the mock and the real one
-uv pip install "roboglot[lerobot]"      # an SO-101 arm, with LeRobot on Python 3.12 or newer
+uv pip install "roboglot[lerobot]"      # an SO-101 arm, with LeRobot on Python 3.12 or 3.13
 uv pip install "roboglot[robots]"       # all ten, each with the SDK its real backend needs
 ```
 
@@ -639,6 +639,26 @@ When a command names no robot, what happens depends on how many you have install
   you name, with `--robot` or a registered name.
 * **Several.** It refuses and lists what is installed, unless it runs a task file whose
   `robots:` names one.
+
+### Which Python do I need?
+
+Any from 3.11 to 3.15. A real SO-101 arm, and the learned policies that drive it, need 3.12 or
+3.13.
+
+| Python | What you get | What you do not, and why |
+|---|---|---|
+| 3.11 | the core, every adapter and its mock, every robot's real backend but the arm's, every LLM, YOLO | the real arm (`roboglot[lerobot]`) and its learned policies (`roboglot[lerobot-vla]`): LeRobot asks for 3.12. Both installs succeed and bring the adapter with its mock alone |
+| 3.12 | everything, and it is the Python the arm was first driven on | |
+| 3.13 | everything 3.12 does: LeRobot names 3.13 as its own | CI loads LeRobot on 3.12 alone |
+| 3.14 | what 3.11 does | the real arm and its learned policies: LeRobot holds numpy below 2.3, which has no build for 3.14. The installs succeed as on 3.11 |
+| 3.15 | what 3.14 does | the same two, and `roboglot[rosbridge]`, `roboglot[rosarm]` and `roboglot[robots]` need a package with no ready-made build for 3.15 yet, autobahn, so the install has to build it from its source |
+
+* **`roboglot doctor` says it too.** Where LeRobot has no build for your Python, its `lerobot`
+  rows name the Pythons that have one.
+* **CI runs the whole test suite** on all five on Linux, and on 3.11 and 3.15 on macOS and
+  Windows, with no robot and no provider's SDK installed.
+* **If you wrote a System One decision server,** the requests to it go compressed from 3.14 on
+  ([guides/decision-llms/local.md](guides/decision-llms/local.md#what-the-wire-format-requires)).
 
 ### Can two different robots share a task?
 

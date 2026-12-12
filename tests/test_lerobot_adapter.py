@@ -10,6 +10,7 @@ import itertools
 import logging
 import math
 import re
+import sys
 import threading
 import time
 from collections.abc import Mapping, Sequence
@@ -34,7 +35,7 @@ from roboglot.glotfile.schema import Budgets
 from roboglot.glotfile.validate import validate_glot
 from roboglot.log import EventLog
 from roboglot.perception.color_blob import ColorBlobDetector
-from roboglot.release import HANDS_AWAY_S, FoldStopped, fold_unless_stopped
+from roboglot.release import FOLDING_IN, HANDS_AWAY_S, FoldStopped, fold_unless_stopped
 from roboglot.safety import (
     Aborted,
     Budget,
@@ -2836,6 +2837,26 @@ async def test_real_backend_without_the_extra_names_it() -> None:
         await adapter.connect()
 
 
+@pytest.mark.skipif(not NO_LEROBOT, reason="lerobot is installed here")
+@pytest.mark.parametrize("brings_it", [False, True], ids=["this Python has no LeRobot", "it has"])
+async def test_the_arm_says_which_python_it_needs_where_its_extra_installs_nothing(
+    monkeypatch: pytest.MonkeyPatch, brings_it: bool
+) -> None:
+    """The extra's marker leaves LeRobot out on 3.11 and from 3.14 on, so the install the refusal
+    names succeeded there and the next run was refused in the same words. It says which Python
+    brings the arm's SDK, after the command, and nothing more where the command is the fix."""
+    from roboglot.adapters import base
+
+    here = sys.version_info[:2]
+    monkeypatch.setattr(base, "LEROBOT_PYTHONS", (here,) if brings_it else ((9, 9),))
+    adapter = make_adapter(RobotSpec("lerobot", "real", "arm-01"), address="COM5")
+    with pytest.raises(AdapterNotInstalled) as refused:
+        await adapter.connect()
+    fix = "adapter 'lerobot' needs an extra: uv pip install 'roboglot[lerobot]'"
+    why = f"LeRobot has no build for Python {here[0]}.{here[1]}: the real arm and its learned "
+    assert str(refused.value) == (fix if brings_it else f"{fix}; {why}policies need Python 9.9")
+
+
 # ── what an adversarial review of the branch found, and what now pins it ────────────────
 
 
@@ -5622,10 +5643,10 @@ async def test_a_joint_moved_back_inside_after_a_refused_hold_gets_no_torque_and
 async def test_a_ctrl_c_in_the_placement_wait_on_the_arm_still_takes_hold_and_folds_it(
     tmp_path: Any,
 ) -> None:
-    """ADR-0039's ending, left as it was: a Ctrl-C while the person holds the arm up, with no
-    take-hold refused yet, reaches the teardown's stop, which is the run's first take-hold. It
-    energises the arm where their hand has it, the rest move folds it, narrated as a fold, and
-    the close lets go at the fold with nothing to say."""
+    """ADR-0039's ending: a Ctrl-C while the person holds the arm up, with no take-hold refused
+    yet, reaches the teardown's stop, which is the run's first take-hold. It energises the arm
+    where their hand has it, they are told to take that hand away, the rest move folds it,
+    narrated as a fold, and the close lets go at the fold with nothing to say."""
     from roboglot.agent.loop import AgentLoop
 
     arm, transport = _handover_arm()
@@ -5648,6 +5669,38 @@ async def test_a_ctrl_c_in_the_placement_wait_on_the_arm_still_takes_hold_and_fo
     assert transport.close_note is None and arm.torque is False
     notes = _notes(result.run_dir)
     assert notes.count("moving to the rest pose") == 2 and "at the rest pose" in notes, notes
+    count = FOLDING_IN.format(name="the arm", seconds=HANDS_AWAY_S)
+    assert hands.said == [count], hands.said
+    assert notes.index(count) < len(notes) - 1 - notes[::-1].index("moving to the rest pose")
+
+
+async def test_hands_are_not_sent_away_from_an_arm_that_stopped_answering(tmp_path: Any) -> None:
+    """The supply goes as the take-hold of a Ctrl-C in the placement wait ends, so the stop's own
+    hold gets no answer. A cut supply reads exactly like this, and the arm is then limp in the hand
+    that the count before a fold tells to come away."""
+    from roboglot.agent.loop import AgentLoop
+
+    arm, transport = _handover_arm()
+    transport.clock = SteppedClock()
+    hands = _Hands(arm, answers=[False])
+    loop = AgentLoop(_by_hand_run(transport, hands, tmp_path))
+
+    def lifts_it_and_presses_ctrl_c(_hands: _Hands) -> None:
+        arm.positions.update(HAND_PLACED)
+        loop.executor.abort.set()
+
+    hands.on_wait = lifts_it_and_presses_ctrl_c
+    hold = transport.take_hold
+
+    async def then_the_supply_goes() -> Any:
+        held = await hold()
+        arm.dead, arm.torque = True, False
+        return held
+
+    transport.take_hold = then_the_supply_goes  # type: ignore[method-assign]
+    await loop.run()
+    assert hands.said == [AgentLoop.STILL_UNCONFIRMED], "told to let go of a limp arm"
+    assert arm.positions["elbow_flex"] == HAND_PLACED["elbow_flex"], "and nothing folds it"
 
 
 async def test_a_ctrl_c_in_the_placement_wait_over_a_fold_past_the_travel_writes_it_nothing(

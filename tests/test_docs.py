@@ -4620,7 +4620,7 @@ def test_every_page_that_says_what_to_run_before_a_push_names_each_gate_ci_runs(
     and this reads them off ci.yml, so a gate CI gains fails here until every page names it.
     RELEASING.md runs the same block with `--no-sync`, because a running MCP server holds
     `.venv`'s `roboglot.exe` open on the release machine, among lines of its own that
-    `_RELEASE_ONLY_GATES` names. CI runs the block on two Pythons and three platforms, which a
+    `_RELEASE_ONLY_GATES` names. CI runs the block on five Pythons and three platforms, which a
     contributor need not, so the paragraph beside each block names every one of them."""
     gates, matrix = _ci_gates()
     assert gates[0] == "uv lock --check" and "uv run mypy" in gates, gates

@@ -31,6 +31,10 @@ classifiers = [
   "Programming Language :: Python :: 3",
   "Programming Language :: Python :: 3.11",
   "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Programming Language :: Python :: 3.14",
+  "Programming Language :: Python :: 3.15",
+  "Programming Language :: Python :: Implementation :: CPython",
   "Topic :: Scientific/Engineering :: Artificial Intelligence",
   "Typing :: Typed",
 ]
@@ -111,7 +115,7 @@ all = ["anthropic>=2.0,<3", "openai>=1.66,<4", "google-genai>=3.0,<4"]
 yolo = ["ultralytics>=8.2", "opencv-python-headless>=4.9"]
 microduck = ["roboglot-microduck>=0.34.0,<0.35"]
 # Every robot Roboglot publishes, each with the SDK its real backend needs. The honest "all":
-# it pulls torch on Python 3.12 because the arm does.
+# it pulls torch on Python 3.12 and 3.13 because the arm does.
 robots = [
   "roboglot-microduck>=0.34.0,<0.35",
   "roboglot-lerobot[sdk]>=0.34.0,<0.35",
@@ -142,15 +146,15 @@ onboard = [
   "bleak>=3.0.2,<4; platform_system == 'Linux'",
   "dbus-fast>=5.2,<6; platform_system == 'Linux'",
 ]
-# LeRobot needs Python 3.12 and pulls torch; the marker keeps the lock solvable on 3.11.
-# `[feetech]` is where the serial library lives (rustypot, which drives the arm's motors, and
+# LeRobot runs on Python 3.12 and 3.13 and pulls torch; the marker keeps the lock solvable on the
+# others, where this extra brings the adapter and its mock alone. `[feetech]` is where the serial library lives (rustypot, which drives the arm's motors, and
 # pyserial, which `lerobot-find-port` lists the ports with, neither of them a base dependency of
 # lerobot). Without it `import lerobot` succeeds and opening the arm's port fails, so it belongs
 # in the extra rather than in a paragraph somebody has to read.
 lerobot = ["roboglot-lerobot[sdk]>=0.34.0,<0.35"]
 # The arm's policy server (`roboglot policy serve`), which loads LeRobot checkpoints in a process
-# of its own: LeRobot, torch and transformers on Python 3.12, and nothing the arm's own process
-# imports. Install it where the policy runs, on the laptop beside the arm or on a rented GPU.
+# of its own: LeRobot, torch and transformers on Python 3.12 or 3.13, and nothing the arm's own
+# process imports. Install it where the policy runs, on the laptop beside the arm or on a rented GPU.
 lerobot-vla = ["roboglot-lerobot[vla]>=0.34.0,<0.35"]
 rosbridge = ["roboglot-rosbridge[sdk]>=0.34.0,<0.35"]
 # An industrial arm on ROS 2 through rosbridge: a family over the rosbridge package's binding, so
@@ -350,6 +354,7 @@ files = [
     "scripts/upstream_drift.py",
     "scripts/changelog_lock.py",
     "scripts/check_dist.py",
+    "scripts/public_surface.py",
 ]
 ignore_missing_imports = true
 warn_unused_ignores = false

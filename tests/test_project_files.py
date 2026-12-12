@@ -160,10 +160,10 @@ def test_security_says_who_stops_every_body_roboglot_drives() -> None:
 
 
 def test_the_readme_gives_the_core_s_size_once() -> None:
-    """One page said the core install was about 120 MB and about 250 MB. A measurement made again
-    moves both places, or this fails."""
+    """One page said the core install was about 120 MB and about 250 MB. It says it in one place
+    now, under Installation, and a second place that could disagree with it fails here."""
     sizes = re.findall(r"about (\d+) MB", _read("README.md"))
-    assert len(sizes) == 2 and len(set(sizes)) == 1, sizes
+    assert len(sizes) == 1, sizes
 
 
 def test_every_package_s_readme_opens_with_the_name_pip_installs() -> None:
