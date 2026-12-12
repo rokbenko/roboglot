@@ -367,6 +367,7 @@ async def _close_robot(
     from roboglot.agent.loop import AgentLoop
     from roboglot.mcp_server import logger as session_logger
     from roboglot.release import FOLD_STOPPED, FOLD_WENT_ON, fold_unless_stopped, fold_went_on
+    from roboglot.verbs.core import stop_fate, stop_word
 
     executor = robot.executor
 
@@ -423,6 +424,9 @@ async def _close_robot(
             )
         if said is not None:
             tell(said)
+    if getattr(robot.transport, "stop_driven_on", False) is True:
+        # the robot took the last stop and goes on by itself, and nobody is left at it after this
+        tell(f"the close's stop {stop_fate(stop_word(robot.transport) or '')}")
     # to its end through a press, which used to cut it short where it landed: the arm stayed
     # connected and energised, and the close's line, which `FOLD_STOPPED` promises, never came
     bound = _close_bound_s(robot.transport)
@@ -832,6 +836,7 @@ async def run_drive(
             goal_view=front.goal_view if front is not None else None,
             goal_frames=front.frame if front is not None else None,
             settings=settings,
+            tell=lambda text: say(f"{'brake':<8} {text}"),
         )
         sessions.append(drive)
         await drive.prepare()

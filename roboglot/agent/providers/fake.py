@@ -45,41 +45,74 @@ def hello_world_strategy(obs: Observation, step: int, history: list[Exchange]) -
 KICK_MOVED_M = 0.3
 
 
-def _ball_moved(before: dict[str, Any], after: dict[str, Any]) -> float | None:
+def _ball_moved(
+    before: dict[str, Any], after: dict[str, Any], turned: float | None = 0.0
+) -> float | None:
     """How far apart the camera puts the ball in two frames taken from where the kick was sent,
     or None when either gives no distance. A kick does not walk the body, so both are a bearing
-    and a distance from the same spot."""
+    and a distance from the same spot. `turned` is how far the body has turned to its left between
+    the two, in radians, as a look around does, and None where it reports no heading: then the
+    least the ball can have moved, which is how much nearer or further it is."""
     near, far = before.get("est_distance_m"), after.get("est_distance_m")
     if near is None or far is None:
         return None
-    turn = math.radians((before.get("bearing_deg") or 0.0) - (after.get("bearing_deg") or 0.0))
-    return math.sqrt(max(0.0, near * near + far * far - 2 * near * far * math.cos(turn)))
+    if turned is None:
+        return abs(float(far) - float(near))
+    apart = math.radians((before.get("bearing_deg") or 0.0) - (after.get("bearing_deg") or 0.0))
+    cosine = math.cos(apart - turned)
+    return math.sqrt(max(0.0, near * near + far * far - 2 * near * far * cosine))
 
 
-def _ball_when_kicked(history: list[Exchange]) -> dict[str, Any] | None:
-    """The ball the camera saw on the turn the last kick was chosen, if it saw one."""
-    for ex in reversed(history):
-        if ex.decision is not None and ex.decision.tool_call.name == "kick":
-            balls = _detections(ex.observation, "ball")
-            return balls[0] if balls else None
+def _kick_to_judge(history: list[Exchange]) -> tuple[Observation, int] | None:
+    """The turn the last kick was chosen on and how many times the body has looked around since,
+    while that kick is still to be judged: the body took it, and has done nothing after it but
+    look around."""
+    looked = 0
+    for at in range(len(history) - 1, -1, -1):
+        chose = history[at].decision
+        if chose is None:
+            continue
+        if chose.tool_call.name == "kick":
+            took = _last(history[at + 1].observation) if at + 1 < len(history) else {}
+            kicked = took.get("verb") == "kick" and took.get("ok")
+            return (history[at].observation, looked) if kicked else None
+        if chose.tool_call.name != "search_scan":
+            return None
+        looked += 1
     return None
+
+
+def _turned(before: Observation, now: Observation) -> float | None:
+    """How far the body has turned to its left from one turn to another, or None where it reports
+    no heading."""
+    was, is_ = _pose(before), _pose(now)
+    return None if was is None or is_ is None else _wrap(is_[2] - was[2])
 
 
 def find_and_kick_strategy(obs: Observation, step: int, history: list[Exchange]) -> ToolCall:
     """No body reports whether a kick moved the ball, so after a kick the body took, this turn's
     frame, taken after the kick, is the judge: the ball far enough from where the camera saw it
-    when the kick was chosen is a quack and a success, nearer is another approach and kick, and a
-    ball the camera did not place both before and after ends the run saying it cannot tell."""
+    when the kick was chosen is a quack and a success, and nearer is another approach and kick. A
+    ball that has left the frame may have gone far or nowhere the camera looks, so the body looks
+    around for it, once. One the camera did not place both before and after, look around or no,
+    ends the run saying it cannot tell."""
     last = _last(obs)
     last_name = last.get("verb")
     balls = _detections(obs, "ball")
-    if last_name == "kick" and last.get("ok"):
-        before = _ball_when_kicked(history)
-        moved = _ball_moved(before, balls[0]) if before and balls else None
+    if (kick := _kick_to_judge(history)) is not None:
+        then, looked = kick
+        before = _detections(then, "ball")
+        if before and not balls and not looked:
+            return ToolCall(name="search_scan", arguments={"target": "ball"})
+        turned = _turned(then, obs) if looked else 0.0
+        moved = _ball_moved(before[0], balls[0], turned) if before and balls else None
         if moved is None:
+            around = ", looked around once" if looked else ""
             return ToolCall(
                 name="declare_failure",
-                arguments={"reason": "kicked, and the camera cannot place the ball to tell"},
+                arguments={
+                    "reason": f"kicked{around}, and the camera cannot place the ball to tell"
+                },
             )
         if moved >= KICK_MOVED_M and _count_calls(history, "quack") == 0:
             return ToolCall(name="quack", arguments={"text": "yay, got it!"})
@@ -301,6 +334,16 @@ SHAPE_CLOSURE_M = SHAPE_SIDE_M
 #: whole revolution from standing still. Bounded by the fastest twist a body here accepts
 #: rather than the rate asked for, because the gait floor scales a small twist up.
 SHAPE_MAX_TURN_S = 2.0
+#: The shortest move a shape walker asks for, however little is left to go.
+SHAPE_MIN_MOVE_S = 0.4
+#: How short of a side a leg may stop: half of what the shortest move walks. From nearer than
+#: that, one more move would leave the leg further off than it is, so the leg ends there. Without
+#: it, a leg that came out a rounding error short of the side walked one more shortest move and
+#: was a fifth too long.
+SHAPE_LEG_TOLERANCE_M = SHAPE_VX * SHAPE_MIN_MOVE_S / 2
+#: How short of a whole turn a circle may stop, by the same rule: half of what the shortest move
+#: turns.
+SHAPE_CIRCLE_TOLERANCE = SHAPE_WZ * SHAPE_MIN_MOVE_S / 2
 
 
 def _pose(obs: Observation) -> tuple[float, float, float] | None:
@@ -353,7 +396,7 @@ class _Gait:
         # strategy samples the pose once per move, so a longer turn is indistinguishable from
         # its complement, and the accumulated total quietly loses whole revolutions.
         cap = SHAPE_MAX_TURN_S if kind == "turn" else 10.0
-        return min(cap, max(0.4, abs(remaining) / (rate * max(gain, 0.15))))
+        return min(cap, max(SHAPE_MIN_MOVE_S, abs(remaining) / (rate * max(gain, 0.15))))
 
 
 def square_strategy(side: float = SHAPE_SIDE_M) -> Strategy:
@@ -431,7 +474,7 @@ def square_strategy(side: float = SHAPE_SIDE_M) -> Strategy:
                 },
             )
         walked = math.dist((x, y), state["anchor"])
-        if walked >= side:
+        if side - walked < SHAPE_LEG_TOLERANCE_M:
             state["turning"] = True
             state["target"] = _wrap(theta + math.pi / 2)
             seconds = gait.seconds("turn", math.pi / 2, SHAPE_WZ)
@@ -466,7 +509,7 @@ def circle_strategy(turns: float = 1.0) -> Strategy:
             gait.observe(0.0, state["turned"])
         state["last"] = theta
         target = turns * 2 * math.pi
-        if abs(state["turned"]) >= target:
+        if target - abs(state["turned"]) < SHAPE_CIRCLE_TOLERANCE:
             return ToolCall(
                 name="declare_success",
                 arguments={
@@ -852,8 +895,16 @@ class FakeProvider:
         # the script is indexed by the pilot's own decisions: a verdict the rule inserted is
         # not one of them, so a scripted run reads step for step as it did before the gate
         decisions = sum(1 for ex in history if ex.decision is not None) - len(auto)
+        offered = any(t.get("name") == AUTO_VERDICT.name for t in tools)
         if self._script is not None:
             call = self._script[min(decisions, len(self._script) - 1)]
+        elif self._strategy is not None and offered and not assessed:
+            # The verdict goes out on this turn whatever the rule would say, so the rule is not
+            # asked. A walker of shapes notes each move it asks for and reads off the next turn how
+            # much of it the body did: asked here, it noted a first leg that never went out, took
+            # the body that had stood still for one that does a seventh of what it is told, and
+            # walked its real first leg that much too long.
+            call = AUTO_VERDICT
         elif self._strategy is not None:
             call = self._strategy(obs, decisions, history)
         else:
@@ -861,8 +912,8 @@ class FakeProvider:
                 name="declare_failure", arguments={"reason": "fake provider has no strategy"}
             )
         self.calls += 1
-        offered = any(t.get("name") == AUTO_VERDICT.name for t in tools)
-        if offered and not assessed and call.name != AUTO_VERDICT.name:
+        its_own = self._script is not None and call.name == AUTO_VERDICT.name
+        if offered and not assessed and not its_own:
             call = AUTO_VERDICT.model_copy(update={"id": f"fake-auto-{self.calls}"})
             return ProviderTurn(
                 tool_calls=[call],

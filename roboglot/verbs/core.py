@@ -33,6 +33,7 @@ from roboglot.perception.base import (
 )
 from roboglot.perception.yolo import GUESSED_FOV_DEG, HEIGHT_M, WIDEST_FRAME, nearest_box_m
 from roboglot.transport.base import (
+    STOP_FATES,
     WENT_OUT,
     Intent,
     camera_names_of,
@@ -40,6 +41,7 @@ from roboglot.transport.base import (
     frames_of,
     frames_taken_since,
     primary_of,
+    stop_flag,
     twist_shown_since_of,
 )
 from roboglot.verbs.places import PLACE_VERBS
@@ -189,33 +191,67 @@ class ApproachAndParams(BaseModel):
 
 
 class WentOut(str):
-    """Why a stop that went out is not known to have reached the body, in the transport's words
-    (`stop_error` beside `stop_unconfirmed`): the reason itself, marked so that whoever says it
-    says the stop went out (`stop_fate`)."""
+    """Why a stop that went out is not known to have stopped the body, in the transport's words
+    (`stop_error` beside one of `STOP_FATES`): the reason itself, marked with what is said of such
+    a stop, so that whoever says it says the stop went out (`stop_fate`)."""
+
+    fate: str = WENT_OUT
+
+    @classmethod
+    def of(cls, why: str, flag: str) -> WentOut:
+        word = cls(why)
+        word.fate = STOP_FATES[flag]
+        return word
+
+
+def stop_word(transport: Any) -> str | None:
+    """What `transport` says against the stop it has just sent, read in the step the stop ended in:
+    None where it says nothing, a `WentOut` where the stop went out and is not known to have
+    stopped the body, and else why it did not go out."""
+    why = getattr(transport, "stop_error", None)
+    if not why:
+        return None
+    flag = stop_flag(transport)
+    return str(why) if flag is None else WentOut.of(str(why), flag)
 
 
 def stop_fate(unstopped: str) -> str:
     """What became of an owed stop that did not land, said after its name: `failed: <why>`, or,
-    of one that went out (`WentOut`), the core's words (`WENT_OUT`) and why."""
+    of one that went out (`WentOut`), the core's words for it (`STOP_FATES`) and why."""
     if isinstance(unstopped, WentOut):
-        return f"{WENT_OUT}: {unstopped}"
+        return f"{unstopped.fate}: {unstopped}"
     return f"failed: {unstopped}"
 
 
 @dataclass(frozen=True)
 class _Unlanded:
-    """A stop that the transport does not say reached the body: why, in the transport's words
-    (`stop_error`), and whether it went out at all. A transport that sent it and cannot tell
-    whether it arrived says so (`stop_unconfirmed`), and is not said to have failed to send it."""
+    """A stop that the transport does not say stopped the body: why, in the transport's words
+    (`stop_error`), and which of `STOP_FATES` it met, or None for one that did not go out. One that
+    went out is not said to have failed to go, nor one the robot took to be unheard of."""
 
     why: str
-    sent: bool
+    flag: str | None
 
     def said(self, stop: str) -> str:
         """What became of `stop`, in no more words than the transport gave."""
-        if self.sent:
-            return f"{stop} {WENT_OUT}"
-        return f"{stop} could not be delivered"
+        went = "could not be delivered" if self.flag is None else STOP_FATES[self.flag]
+        return f"{stop} {went}"
+
+    def told(self, stop: str, *, given: bool = False) -> str:
+        """What became of `stop`, what that leaves the body doing, and why, unless the reason has
+        been `given` already."""
+        said = self.said(stop)
+        if self.flag == "stop_driven_on":  # which says itself what it leaves the body doing
+            return f"{said}, for the same reason" if given else f"{said}: {self.why}"
+        left = "so the body may still be moving"
+        if given:
+            return f"{said} either, for the same reason, {left}"
+        return f"{said}, {left}: {self.why}"
+
+    @property
+    def marks(self) -> dict[str, Any]:
+        """The flag a verb's result carries for it."""
+        return {} if self.flag is None else {self.flag: True}
 
 
 async def _stop(ctx: VerbContext) -> _Unlanded | None:
@@ -229,35 +265,41 @@ async def _stop(ctx: VerbContext) -> _Unlanded | None:
     and `search_scan` turned on as if its turn had ended, over a body still moving. A transport
     that cannot tell says nothing, and then nothing here changes (`_unstopped`)."""
     await ctx.transport.stop()
-    undelivered = getattr(ctx.transport, "stop_error", None)
-    if not undelivered:
-        return None
-    return _Unlanded(str(undelivered), getattr(ctx.transport, "stop_unconfirmed", False) is True)
+    word = stop_word(ctx.transport)
+    return None if word is None else _Unlanded(str(word), stop_flag(ctx.transport))
+
+
+BODY_STOPPED = "the body stopped"
+"""What `go_to` and `go_to_place` say they ended in, where nothing says their stop did not stop it
+(`_so`)."""
+
+
+def _so(ended: str, missed: _Unlanded | None) -> str:
+    """`ended`, what a verb says it ended in, unless that is that the body stopped and the stop it
+    ended on is not known to have stopped it: then its walk ended there, which is all it did. Said
+    of a duck that a laser dot walked on, `so the body stopped` was not so."""
+    return "its walk ended there" if ended == BODY_STOPPED and missed is not None else ended
 
 
 def _unstopped(verb: str, missed: _Unlanded | None, result: VerbResult) -> VerbResult:
-    """`result`, when the stop `verb` ended on reached the body (`missed` is None, `_stop`), or
-    else a failure that says what `result` said, then what became of the stop as the transport
-    put it (`_Unlanded.said`) and that the body may still be moving, and why, with the reason as
-    `stop_error` in its data. A `verb` of "" is a stop named by no verb. A result that has said
-    so already is not said twice, nor a reason it has given already, as a twist refused for the
-    same reason the stop did not go gives it. It is no longer marked `ended_by`: a brake that
-    did not reach the body is not the brake working, and `abort_when` counts it."""
+    """`result`, when the stop `verb` ended on stopped the body as far as its transport says
+    (`missed` is None, `_stop`), or else a failure that says what `result` said, then what became
+    of the stop as the transport put it and what that leaves the body doing (`_Unlanded.told`), and
+    why, with the reason as `stop_error` in its data. A `verb` of "" is a stop named by no verb. A
+    result that has said so already is not said twice, nor a reason it has given already, as a
+    twist refused for the same reason the stop did not go gives it. It is no longer marked
+    `ended_by`: a brake that did not stop the body is not the brake working, and `abort_when`
+    counts it."""
     if missed is None or "stop_error" in result.data:
         return result
-    why = missed.why
     said = result.summary[:-1] if result.summary.endswith(".") else result.summary
-    unstopped = missed.said(f"{verb}'s stop" if verb else "the stop")
-    if why in said:
-        told = f"{unstopped} either, for the same reason, so the body may still be moving"
-    else:
-        # what is known, then the body's own words, which say what to do about it where the
-        # body has something true to say (`stop`): the core advises nothing physical
-        told = f"{unstopped}, so the body may still be moving: {why}"
+    # what is known, then the body's own words, which say what to do about it where the body has
+    # something true to say (`stop`): the core advises nothing physical
+    told = missed.told(f"{verb}'s stop" if verb else "the stop", given=missed.why in said)
     data = {key: value for key, value in result.data.items() if key != "ended_by"}
-    if missed.sent:
-        data["stop_unconfirmed"] = True
-    return VerbResult.fail(f"{said}. But {told}", **{**data, "stop_error": why})
+    return VerbResult.fail(
+        f"{said}. But {told}", **{**data, **missed.marks, "stop_error": missed.why}
+    )
 
 
 class _Unstopped(Exception):
@@ -307,18 +349,35 @@ class _Interrupted(Exception):
 
 class _LookRefused(Exception):
     """The look that centres the head, refused by a body with a head, carried with the body's
-    reason out of `_look_ahead` to the verb that ends on it (`_unlooked`)."""
+    reason out of `_centre` to the verb that ends on it (`_unlooked`)."""
 
 
-async def _unlooked(ctx: VerbContext, verb: str, refused: _LookRefused) -> VerbResult:
-    """Stop and fail a verb whose centring look the body refused, before it moved anything."""
+async def _centre(ctx: VerbContext) -> None:
+    """Centre the head for a verb that goes by what the camera sees, and raise `_LookRefused` when
+    a body with a head to look with (`gaze` among its manifest's intents) refuses it: the bearings
+    taken after it would be off a head pointing wherever something else had left it. A body with no
+    head refuses a look as a matter of course, a wheeled base over rosbridge saying it cannot look,
+    and a bare transport names no intents, so there a refusal says nothing."""
+    ack = await ctx.transport.send_intent(Intent.look(1.0, 0.0, 0.0))
+    if not ack.accepted and ctx.manifest is not None and "gaze" in ctx.manifest.intents:
+        raise _LookRefused(ack.reason or "no reason given")
+
+
+async def _unlooked(
+    ctx: VerbContext, verb: str, refused: _LookRefused, so: str | None = None, **data: Any
+) -> VerbResult:
+    """Stop and fail a verb whose centring look the body refused, saying `so`, how far it had got,
+    or that it had moved nothing yet."""
     unstopped = await _stop(ctx)
+    if so is None:
+        so = "nothing moved" if unstopped is None else "it moved nothing"
     return _unstopped(
         verb,
         unstopped,
         VerbResult.fail(
-            f"{verb}: the look that centres the head was refused, so nothing moved: {refused}",
+            f"{verb}: the look that centres the head was refused, so {so}: {refused}",
             look_refused=str(refused),
+            **data,
         ),
     )
 
@@ -356,7 +415,7 @@ async def _stopped_by(
         verb,
         unstopped,
         VerbResult.fail(
-            f"{verb}: a twist was refused, so {stopped}: {refused}",
+            f"{verb}: a twist was refused, so {_so(stopped, unstopped)}: {refused}",
             move_refused=str(refused),
             **data,
         ),
@@ -383,10 +442,11 @@ async def _ended_by(
     unstopped = await _stop(ctx)
     if why == STOPPED:
         data["ended_by"] = STOP_ENDED
+    said = f"{verb}: {why}, so {_so(stopped, unstopped)}"
     return _unstopped(
         verb if stop_of is None else stop_of,
         unstopped,
-        VerbResult.fail(f"{verb}: {why}, so {stopped}", interrupted=why, **data),
+        VerbResult.fail(said, interrupted=why, **data),
     )
 
 
@@ -437,15 +497,11 @@ async def _look_ahead(ctx: VerbContext) -> float:
     say hands out the newest frame, as before, and on a mock that is drawn when it is asked
     for.
 
-    A body with a head to look with (`gaze` among its manifest's intents) that refuses the look
-    ends the verb with `_LookRefused`, before anything moves: its answer was thrown away, and the
-    verb steered on bearings taken through a head pointing wherever it was left. A body with no
-    head refuses a look as a matter of course, a wheeled base over rosbridge saying it cannot
-    look, and goes on as before, as does a bare transport, which names no intents.
+    A body with a head to look with that refuses the look ends the verb, before anything moves
+    (`_centre`): its answer was thrown away, and the verb steered on bearings taken through a head
+    pointing wherever it was left.
     """
-    ack = await ctx.transport.send_intent(Intent.look(1.0, 0.0, 0.0))
-    if not ack.accepted and ctx.manifest is not None and "gaze" in ctx.manifest.intents:
-        raise _LookRefused(ack.reason or "no reason given")
+    await _centre(ctx)
     fade = _head_fade_s(ctx)
     if fade > 0:
         await ctx.transport.sleep(fade)
@@ -556,10 +612,11 @@ async def detector_failed(ctx: VerbContext, verb: str, stopped: str) -> VerbResu
         return None
     unstopped = await _stop(ctx)
     name = getattr(ctx.detector, "name", "the detector")
+    so = _so(stopped, unstopped)
     return _unstopped(
         verb,
         unstopped,
-        VerbResult.fail(f"{verb}: {name} failed, so {stopped}: {why}", detector_error=why),
+        VerbResult.fail(f"{verb}: {name} failed, so {so}: {why}", detector_error=why),
     )
 
 
@@ -675,13 +732,11 @@ async def stop(ctx: VerbContext, _: NoParams) -> VerbResult:
     # to is a fall on a body that stands and a drop on an arm whose torque goes with it, so what
     # to do about it is the body's own to say, in its `stop_error`, where it has something true
     # and it says no more than the transport did: a stop sent that is not known to have arrived
-    # is not one that could not be delivered
+    # is not one that could not be delivered, and one the robot took, over which something of its
+    # own drives it on, stopped nothing for whoever asked, a robot met that plans on it among them
     if (missed := await _stop(ctx)) is not None:
         # one that went out says so in its data too, as a verb that ends on a stop does
-        return VerbResult.fail(
-            f"{missed.said('stop')}, so the body may still be moving: {missed.why}",
-            **({"stop_unconfirmed": True} if missed.sent else {}),
-        )
+        return VerbResult.fail(missed.told("stop"), **missed.marks)
     # A body that left joints out of its hold says which (the arm, for a joint read past its
     # travel, where "stay here" would reach the servo as "go to the limit"). Without the clause
     # a stop that held every joint and one that held none read the same, to the pilot and in
@@ -978,7 +1033,13 @@ async def search_scan(ctx: VerbContext, p: SearchScanParams) -> VerbResult:
             # once the duck has stood still long enough while it waits for its next frame.
             # Centred again straight after the turn, when no glance can be under way since the
             # duck was turning until then, the head is held for this view as for the first.
-            await ctx.transport.send_intent(Intent.look(1.0, 0.0, 0.0))
+            try:
+                await _centre(ctx)
+            except _LookRefused as refused:
+                # its answer was thrown away, so a head a laser dot had turned was taken for one
+                # looking ahead, and a ball in the next picture was reported dead ahead of the body
+                so, turned = _scan_stopped(ctx, starts, steps, step)
+                return await _unlooked(ctx, "search_scan", refused, so, steps=turned)
         await ctx.transport.sleep(TICK_S)  # let the view settle
         since = ctx.transport.now()
     taken = _turns_taken(ctx, starts)
@@ -1032,9 +1093,9 @@ async def go_to(ctx: VerbContext, p: GoToParams) -> VerbResult:
     try:
         return await _go_to(ctx, p)
     except _Refused as refused:
-        return await _stopped_by(ctx, "go_to", "the body stopped", refused)
+        return await _stopped_by(ctx, "go_to", BODY_STOPPED, refused)
     except _Interrupted as told:
-        return await _ended_by(ctx, "go_to", told.why, "the body stopped")
+        return await _ended_by(ctx, "go_to", told.why, BODY_STOPPED)
     except _LookRefused as refused:
         return await _unlooked(ctx, "go_to", refused)
 
@@ -1350,7 +1411,7 @@ async def _go_to(ctx: VerbContext, p: GoToParams) -> VerbResult:
         since = None
         if img is None:
             return await _no_frame(ctx, "go_to")
-        if (failed := await detector_failed(ctx, "go_to", "the body stopped")) is not None:
+        if (failed := await detector_failed(ctx, "go_to", BODY_STOPPED)) is not None:
             return failed
         if tick == 1 and (refused := _out_of_range(ctx, p, img.size)) is not None:
             return refused

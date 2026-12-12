@@ -298,7 +298,9 @@ def registry_from_manifest(
     conditions: Mapping[str, Precondition] | None = None,
 ) -> VerbRegistry:
     """The manifest decides WHICH verbs exist and how they are gated; code decides HOW they
-    run. Implementations come from the adapter first, then from `verbs/core.py`."""
+    run. Implementations come from the adapter first, then from `verbs/core.py`. A precondition one
+    brings itself is asked after the ones the manifest names for the verb: what the body's own code
+    has to know before it runs it, as whether something of the robot's own has it."""
     from roboglot.verbs.core import CORE
 
     if implementations is None:
@@ -331,7 +333,7 @@ def registry_from_manifest(
                 description=spec.description or template.description,
                 safety_class="safe" if spec.name == "stop" else spec.safety_class,
                 timeout_s=spec.timeout_s if spec.timeout_s is not None else template.timeout_s,
-                preconditions=preconditions,
+                preconditions=[*preconditions, *template.preconditions],
                 core=spec.core,
             )
         )
@@ -367,12 +369,12 @@ def default_registry() -> VerbRegistry:
 
     Learned verbs are added by whoever has one (v2)."""
     try:
-        from roboglot_microduck import MICRODUCK_VERBS, microduck_conditions, microduck_manifest
+        from roboglot_microduck import implementations, microduck_conditions, microduck_manifest
     except ImportError:
         return core_registry()
 
     return registry_from_manifest(
         microduck_manifest("mock", places=False),
-        implementations=MICRODUCK_VERBS,
+        implementations=implementations(),
         conditions=microduck_conditions(),
     )

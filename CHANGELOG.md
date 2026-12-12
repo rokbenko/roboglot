@@ -672,9 +672,23 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   moved from the kick's result, which only a simulator filled in, and on a Microduck or a Huebot,
   whose kick says nothing of the ball, it declared success on any kick the robot took. It judges
   by the camera now, the frame after the kick against the one the kick was chosen on: a ball 0.3 m
-  or more from where it was is a quack and a success, a nearer one is another approach and kick,
-  and a ball the camera did not place both before and after ends the run as a failure that says
+  or more from where it was is a quack and a success, and a nearer one is another approach and
+  kick. A ball gone from the frame after the kick may have gone far, so the robot looks around
+  for it once, and where the look finds it, the turn the look took is taken off its bearing, or,
+  on a robot that reports no heading, only how much nearer or further it is counts. A ball still
+  not found after that look, or one the camera cannot range, ends the run as a failure that says
   it cannot tell.
+- **The scripted pilot's square starts with a side, not nearly two.** Every run asks for the
+  verdict on the task first, and `--llm fake` asked the square walker for its first move on that
+  turn too and sent the verdict in its place. The walker read on the next turn that the robot,
+  which had not moved, did a seventh of what it was told, and drove its real first leg 0.87 m in
+  place of 0.5 m, so `run --goal "walk in a square" --robot rosbridge:mock` closed 0.33 m from
+  where it started. The rule is not asked on the verdict's turn now, so its first leg is one
+  side. A leg that came out a rounding error short of its side also took one more shortest move,
+  a fifth of a side, while the reason said every leg was one side, and a circle as short of a
+  whole turn turned about twenty degrees more. A leg or a circle nearer its end than half of that
+  shortest move ends there now, so the same square walks four legs of 0.50 m and closes 0.00 m
+  from where it started.
 - **An abort or a verb's own timeout ends the verb at once, even when its cancel is lost.** The
   executor cancelled a running verb once and then waited for it with no end. On Python 3.11 a
   cancel that lands as `asyncio.wait_for` returns is lost, and several transports wait for every
@@ -1059,6 +1073,76 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   made while another waited on a slow detector, a board's for one, handed the first its own
   picture under the first's summary and detections, or left the first words with no picture.
   Each call returns what its own `observe` captured.
+- **A Microduck that drives itself is sent only what goes past what drives it, and the refusal says
+  what has it.** From `daemon-v0.19.0` robotd can walk the duck to a laser dot, and from
+  `daemon-v0.21.0` play soccer with it or let it go about as it likes, its autonomous mode, and its
+  policy label goes on saying `walk` while it does. Roboglot read none of it, so such a duck took
+  every verb. In autonomous mode a walk's twists took turns on the legs with the duck's own, and it
+  ended some frames later blaming another client, and a `stand_up` went out in the middle of the
+  duck's own way of getting up. With a dot or a ball in sight a `go_to` steered by a head the dot had
+  turned, and a kick went out from wherever the ball had the duck. What happens now:
+  - while autonomous mode is on, every verb that moves the duck is refused, since the duck's own
+    brain sends its twists as any client does, five to each of Roboglot's;
+  - a dot and a ball are different, since robotd puts a client's moving twist before both and neither
+    gets a seated duck up. A `move` goes through and has the legs for as long as it lasts, and says
+    once it is over that the dot or the ball has the duck again. `sit` goes through, which is what
+    halts such a duck, and so do `stand` and `stand_up`;
+  - what looks first or goes by what it saw is refused with a dot or a ball as well, `go_to`,
+    `go_to_place`, `search_scan`, `approach_and`, `gaze`, `watch`, `kick` and `grab`, since the head
+    or the legs are not its own between two of its steps;
+  - a verb that one of them takes over ends at its next twist, a `go_to` that was waiting for a frame
+    included, and a caller that checked nothing is refused the same calls;
+  - each refusal names what has the duck, that `sit` halts it where it does, and the command on the
+    robot that ends it. `extras.own_driver` says it too, the line a pilot reads each step has
+    `drives-itself=`, and `roboglot doctor` prints it under health as a warning.
+
+  Laser tracking with no dot in sight and soccer played by hand refuse nothing, and a robotd from
+  before them is driven as it was. A Huebot whose shim sends the same fields is refused everything
+  that moves it while any of the three has it, since nobody has said that its shim puts a client
+  first. This was read in robotd's source at `daemon-v0.23.1`, and nothing of it has run on a duck.
+- **A `stop` no longer says that it stopped a duck that goes on driving itself.** `robot.stop` zeroes
+  the twist robotd's clients share and ends none of the three, and `stop` answered `stopped (velocity
+  zeroed)` all the same: to a pilot, to a person at the brake of `roboglot drive`, and to a robot met
+  over Robot Passport, which had asked for a pause and planned on it. The stop goes out as it did. Its
+  answer is a failure now, which says that the stop went out, what goes on driving the duck and what
+  ends that, off a frame from after it, and the pause is declined. `go_to` and `go_to_place` no longer
+  say `so the body stopped` of a duck that walks on, and what the executor says of the stop it sends
+  after a verb it ended, what a chat's close says and what an onboard service says are the same words.
+  `roboglot drive` prints the answer to a brake that did not stop the body, whatever the body, where
+  only the record had it. A run's record has such a stop as sent, with `stop_driven_on: true`, and
+  `roboglot log` and the page draw it as a warning of its own.
+- **`search_scan` ends when the look that centres the head between two of its turns is refused.** A
+  Microduck's head is centred again after every turn, and the answer to that look was thrown away,
+  where the look the scan opens with ends it. With a laser dot on the head, a ball in the next picture
+  was reported dead ahead of a duck whose head was turned, and without a ball the view counted as
+  looked at. The scan ends there now, with how far it had turned and why the look was refused. It
+  holds for every body with a head that says it has to be centred again, which today is the Microduck.
+- **A held `gaze` keeps a laser dot from the duck's head while somebody walks the duck past it.**
+  robotd gives the head to the dot once a client's last word on it is a second old, and a held gaze
+  went out once a second, so the head went over to the dot whenever the link was a moment late. It
+  goes out twice a second to a robotd from API 52 up, the version that brought laser tracking, and
+  once a second to an older one, as it did. Once the dot has the duck's legs, or a ball game or
+  autonomous mode has the duck, the gaze is let go of and the head is sent nothing more, which
+  `extras.gaze_released` names, where the hold pulled the head back against it. This too is read in
+  the source, and has not run on a duck.
+- **`stand_up` waits for as long as a newer robotd keeps at it, and says when the duck is parked.**
+  From `daemon-v0.21.0` robotd tries a stand-up that stalls again, three times over, and then parks
+  the duck until somebody stands it on its feet. `stand_up` gave up after ten seconds, in the middle
+  of that: a duck the last try was getting up was said to need a hand, and a parked one was said to
+  be down or to have a posture nobody could tell, and never that only a hand would do. On such a
+  robotd it waits for as long as all of the tries can take by robotd's defaults, 16.5 s, ends as soon
+  as the duck is up by robotd's own measure, and ends on a parked duck a second after it was parked,
+  saying that somebody has to stand it on its feet and let go, and that asking again changes nothing.
+  A duck whose policy somebody has switched off, or whose policy has not started yet, reads the same
+  and is not taken for a parked one. A duck lying on its front, which robotd does not call fallen, was
+  said to be `already upright`, and the request goes out for it now. A robotd from before that release
+  and a Huebot are waited for and judged as they were. How long robotd's tries take on a real duck has
+  not been seen.
+- **The Microduck's protocol is read at `daemon-v0.23.1`, API 68.** It was read at `daemon-v0.18.8`,
+  API 50. A robotd on any version from API 23 up is driven as before, and every version other than
+  the one read is warned about, in the log, in `roboglot doctor` and in `extras.robotd`, so a robot
+  still on API 50 is now, and one on API 68 no longer is. Huebot's pages, which still asked its shim
+  to answer `hello` with 41, ask for the version Roboglot read.
 - **A Microduck's WebRTC camera converts only the frame it hands out.** Every frame off a
   `webrtc://` track was converted to a picture as it arrived, on the event loop that the heartbeat,
   the twists and the stop share, though only the newest is ever handed out, and a backlog on the
@@ -1355,6 +1439,12 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   thousand on 3.12, and a hundred thousand on 3.14 on Linux, where such a file passed and went on to
   the checks and the build. It is refused past 500 levels now, on all of them. A real model's files
   nest a handful.
+- **`roboglot policy endpoint` meets JSON nested too deep with a sentence, not a traceback.** The
+  checkpoint's `config.json` that `up` reads from the Hub, an answer from Hugging Face or from an
+  endpoint, and the record of this machine's endpoints, which a run given `--policy-url` reads too,
+  were each parsed with nothing to catch nesting deeper than Python follows. The config is refused
+  past 500 levels now, in the words `roboglot policy serve` uses, and the rest are read as anything
+  that is not JSON is.
 - **The line under the run panel names `q` only where `q` is read.** It said `Ctrl-C or q stops the
   robot` whatever stdin was, and a team run made the same promise for every robot, while keys are
   read only at a terminal. With stdin a pipe or a file it says `Ctrl-C stops the robot. Ctrl-C
@@ -1845,9 +1935,56 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   went out too, while the mock clamped all of it without a word and the verb said it moved the
   arm. Each is refused now, by the verb, the transport and the mock, as in `shoulder_lift=250.0
   is outside -100.0..100.0`, and the transport holds a gripper goal and a lift height to their
-  ranges as well, as the mock does a lift height: a NaN height went to the host as full speed.
-  A gripper intent takes a goal only for the gripper of a side it names: a shoulder goal sent
-  through one went out, and the next stop did not hold it.
+  ranges as well, as the mock does a lift height: a NaN height went to the host, which loses the
+  whole command that carries one, its wheels' zeros among it. A gripper intent takes a goal only for
+  the gripper of a side it names: a shoulder goal sent through one went out, and the next stop did
+  not hold it.
+- **An AlohaMini whose host is upstream's main is stopped.** Since 2026-09-11 upstream's host checks
+  a command whole, and refuses one that names the lift's velocity, as every stop, `move`, arm and
+  gripper command Roboglot sent did. So on a robot set up at main a `move` said it had walked and
+  nothing had moved, and after a `lift` a stop left the lift running until the host's own watchdog,
+  a second later. Roboglot reads which kind of host it is in the first answer now, and speaks to
+  each as it takes it. One from main is stopped as upstream's own client stops it: the wheels at
+  zero and the lift held at its last measured height, at once, and said again after each answer
+  until two running find the wheels and the lift still. With no height from the last second it names
+  none, and holds the lift at the first one it hears. Wheels or a lift not shown still within a
+  second, a host that answers and has not taken the stop, and one that does not answer are each said
+  for what they are, by the `stop` verb, by the verb that ends on the stop, by the executor and
+  after the close, as a stop not known to have landed. A robot on an older commit, back to
+  `ab4462b`, is stopped as it was. The setup page, the AlohaMini's pages and Roboglot's own host
+  name `d78dd5c` (main, 2026-11-19) now. It is all read from upstream's source, and none of it has
+  been run on a robot.
+- **On an AlohaMini, `lift`, `move_joints` and `home_arms` end on what the robot reads.** They said
+  that the lift was there, or the arm, over a robot that was not, and three things are said to the
+  robot otherwise now, whichever host it runs. `lift` ended on one reading within two millimetres
+  and said nothing more, while the robot goes on for a second with the last step it was sent: by 18
+  mm on the stand-in the tests run against. And the next command that carried its target was one more
+  step, so a hand that closed moved the lift by 42 mm, with both arms on it. It ends on a stop, as
+  `move` does, once two readings running find the lift there, and says where it stands then. Over a
+  link that takes more than a tenth of a second to answer it swung about its height until its time
+  was up; the wait for a reading is in its tenth of a second now and not on top of it. `move_joints`
+  and `home_arms` said their goal once, and since 2026-09-08 upstream's host sends every arm joint
+  to where it reads a second after the last command it took, so an arm that needed longer was
+  stopped on its way and said to have got there. They say it ten times a second for as long as they
+  wait. One that is not there and comes no nearer is said with where it stopped, as in `the left arm
+  did not get there: shoulder_pan stopped at 40 of 100`, and held there, and `home_arms` does not
+  send the second arm then. And an arm's goal went out with everything said after it, so one that
+  the host had put another in the place of set off an arm that stood still, as the base drove off, a
+  hand opened or a stop went out. It goes out with what is said in the half second after it, and no
+  later. None of it has been run on a robot.
+- **Where another client has control of an AlohaMini, Roboglot says so.** A host from upstream's
+  main takes commands from one client at a time, and drops another's without a word, so while
+  somebody drove the robot with upstream's own client every verb here said what it had done and
+  every stop that it had stopped the robot. The host says who has control, and Roboglot reads it: a
+  verb that moves the robot is refused before it starts, and an arm verb does not succeed where
+  somebody else has the robot at its end. A stop goes out all the same and says it was not taken,
+  and the state says `another_client_in_control`. What Roboglot had told the arms and the hands
+  before is forgotten then, and `holding` is false.
+- **Roboglot's AlohaMini host asks the motors once whether they are calibrated.** It asked with
+  every observation, and upstream's answer reads three registers of every motor, 54 reads of the
+  serial bus on a robot of eighteen, in each cycle of the one loop that answers Roboglot, takes its
+  commands and runs the watchdog. It asks with the first observation now, and says the same in each
+  one after it.
 - **An AlohaMini host that does not say the robot is calibrated is shown as not saying.** A
   missing `roboglot_calibrated` read as calibrated, and the string `"false"` read as true, for the
   arms' torque as well, so on upstream's own host the pilot was told `"calibrated": true` of a

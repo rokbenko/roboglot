@@ -1112,10 +1112,26 @@ just before a write says nothing about what that write did.
   the base and the lift can be exercised with no arm risk. Roboglot's own host wrapper is what
   turns torque on. Upstream's `disconnect()` turns it off again, so a loaded arm falls when that
   host exits.
-- **The watchdog covers the base and the lift, never the arms** (`base_and_lift_only`).
+- **The watchdog covers the base and the lift** (`base_and_lift_only`), a second after the last
+  command the host took. Upstream's host since 2026-09-08 also sends every arm joint to where it
+  reads then, which holds nothing on an arm with no torque, and leaves a hand that was closed on
+  something with no order to squeeze. So `move_joints` and `home_arms` say their goal for as long
+  as they wait, and end on what the joints read: an arm that has met something, or cannot get
+  there, is held where it stands and said. Nothing said later names a goal the host has replaced.
+- **`lift` ends on a stop**, once the lift stands at its height: the last step it was sent would
+  go on for a second.
 - **`home()` leaves the lift travelling** at full speed, because the write that would zero that
   register is commented out upstream. Roboglot sends `stop` as its first command after
-  connecting for exactly this reason.
+  connecting for exactly this reason, and once more when the first answer says it is a host from
+  2026-09-11 on, which takes another one.
+- **How the lift stops depends on the host.** An older one has a zero for it. A newer one has only
+  a height, so a stop holds the lift where it was last measured and says so again until it is
+  still: as read from upstream's source it goes on for a few millimetres and comes back. If it
+  cannot be shown still within a second, `stop` says that the lift may still be moving. No lift
+  has been stopped either way.
+- **A host from 2026-09-11 on takes commands from one client at a time.** While upstream's own
+  client has the robot, Roboglot's verbs are refused and its stop is not taken, and each says so.
+  Stop the robot from the client that has it.
 - **Clear the lift's whole travel before powering it.** How fast it moves in mm/s is not stated
   anywhere upstream, so Roboglot's duration estimate for `lift` is an assumption.
 - **Work through**
@@ -1186,6 +1202,20 @@ a process killed.
 A pad that drops out mid-walk is none of those. The walk goes on, and `padd` asks robotd to sit
 the duck 1 s after the pad went, after which Roboglot sends no walk to a duck that is not
 standing.
+
+**A duck that drives itself walks on after a `stop`.** From `daemon-v0.19.0` robotd can have the
+duck follow a laser dot. From `daemon-v0.21.0` it can play soccer with it, or let it go about as
+it likes, its autonomous mode. `robot.stop` zeroes the twist robotd's clients share, and ends
+none of the three.
+
+* **Roboglot refuses every verb that moves a duck in autonomous mode,** and ends a walk that mode
+  takes over. A dot or a ball gives way to a client's walk and walks no duck on its seat, so past
+  either a `move` goes through and `sit` halts the duck, and what looks first or goes by what it
+  saw is refused. A `stop` goes out all the same, and answers that the duck may still be driving
+  itself.
+* **What ends it** is in the refusal: `robotctl autonomous off`, `robotctl soccer off` or
+  `robotctl laser-track off`, run on the robot.
+* **This was read in robotd's source,** and nobody has seen it on a duck.
 
 ### A LeRobot arm (an SO-101 class arm on a desk)
 
@@ -1463,7 +1493,7 @@ quiet" differs per body. Each manifest says so (`safety_authority: {native, dead
 | rosbridge base (`rosbridge:*`) | `none`: neither rosbridge nor the driver has a deadman we verified | publishes a zero Twist | silence: the Twist is re-sent at 10 Hz while a verb runs |
 | Open Duck Mini v2 (`open_duck:*`) | `none` in the robot, but Roboglot's own bridge daemon runs on it and zeroes the velocity after 300 ms of silence, inside the 50 Hz loop | zero velocity, head held, torque still on | anything that reaches torque, the head-control mode button, any direct servo or IMU read |
 | XLeRobot (`xlerobot:*`) | `none`: the host's own 500 ms watchdog is real, zeroes the three wheels and does [**nothing else**](#an-xlerobot-a-12-kg-dual-arm-cart) | zeroes the three velocity keys and leaves every arm goal exactly where it was, deliberately not rebuilding a hold from an unstamped reading that may be cycles old | `disconnect()`, which is upstream's torque-off, and any `enable(on=False)` |
-| AlohaMini (`alohamini:*`) | `none`: the host's 1 s watchdog calls `stop_motion()`, which is the base and the lift and never the arms. `deadman_scope` says `base_and_lift_only` | one payload carrying all three velocity zeros **and** a lift velocity zero, because omitting either leaves the robot travelling | anything that disables arm torque. As shipped the arms are already limp, which is why the arm verbs need Roboglot's own host wrapper and refuse without it |
+| AlohaMini (`alohamini:*`) | `none`: the host's 1 s watchdog calls `stop_motion()`, which is the base and the lift. Since 2026-09-08 it also sends the arms to where they read, which holds nothing without torque, so `deadman_scope` says `base_and_lift_only` | all three velocity zeros **and** what stops the lift on that host: a lift velocity zero on an older one, and since 2026-09-11, when upstream began to refuse that, the height the lift was last measured at, said again until it is still. A stop that names neither leaves the lift travelling | anything that disables arm torque. As shipped the arms are already limp, which is why the arm verbs need Roboglot's own host wrapper and refuse without it |
 | MOSS (`moss:*`) | `none` in the rover for what Roboglot starts. With Roboglot's bridge on the rover the manifest claims `deadman: true`, and `deadman_scope` says what it covers ([more](#moss)) | the bridge's `/stop` and the cockpit's soft stop at once, then steps that depend on whether it is `moss-litter` ([more](#moss)) | the cockpit's `/cmd/stack` and `tools/moss-fly.sh stop`, either of which ends the arm's run and with it the arm's torque, and any torque off of Roboglot's own |
 | Industrial arm on ROS 2 (`rosarm:*`) | `estop`, with no deadman: the pendant's stop and the controller's own safety system, which are the integrator's and not Roboglot's. When Roboglot goes quiet the arm finishes the move it was given, at most 12 s long, and holds there, as read and not yet seen on an arm ([more](#an-industrial-arm-on-ros-2)) | cancels the running goal and waits up to 2 s for the controller to say it is cancelled, which every one of these controllers ends by holding where the arm is. With no goal running it sends nothing | anything that powers, enables, un-brakes or un-stops an arm, and no rest pose ([more](#an-industrial-arm-on-ros-2)) |
 | A described body (`described:*`) | `none`, and nothing to claim: Roboglot drives no part of it, so nothing of Roboglot's moves it and nothing of Roboglot's stops it. Whatever stops the real robot is its own, and its file says what its maker publishes about that | answers that there is nothing to stop and sends nothing, because nothing here reaches a robot. The run or the session goes on until its pilot ends it | everything: no intent of any kind leaves Roboglot for a described body |

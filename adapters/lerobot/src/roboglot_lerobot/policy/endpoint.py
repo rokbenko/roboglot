@@ -344,7 +344,9 @@ def _said(reply: Reply, scrub: Sequence[str]) -> str:
     text = reply.body.decode("utf-8", "replace")
     try:
         said = json.loads(text)
-    except ValueError:
+    # RecursionError too, in every read of an answer here: that is how `json.loads` meets ten
+    # thousand nested brackets, and it is no ValueError
+    except (ValueError, RecursionError):
         said = None
     if isinstance(said, dict):
         for key in ("error", "message", "detail"):
@@ -389,7 +391,7 @@ class HFEndpoints:
             return {}
         try:
             return json.loads(reply.body.decode("utf-8"))
-        except (UnicodeDecodeError, ValueError):
+        except (UnicodeDecodeError, ValueError, RecursionError):
             raise EndpointError(
                 f"Hugging Face answered {what} with something that is not JSON"
             ) from None
@@ -551,7 +553,7 @@ class HFEndpoints:
         lines: list[str] = []
         try:
             said = json.loads(text)
-        except ValueError:
+        except (ValueError, RecursionError):
             said = None
         if isinstance(said, list):
             lines = [str(e.get("line", "")) for e in said if isinstance(e, dict)]
@@ -631,7 +633,7 @@ class HFEndpoints:
             return False
         try:
             said = json.loads(reply.body.decode("utf-8"))
-        except (UnicodeDecodeError, ValueError):
+        except (UnicodeDecodeError, ValueError, RecursionError):
             return False
         return isinstance(said, dict) and said.get("ready") is True
 
@@ -743,7 +745,7 @@ class EndpointStore:
             return {}
         try:
             loaded = json.loads(self.path.read_text(encoding="utf-8"))
-        except (OSError, UnicodeDecodeError, ValueError) as e:
+        except (OSError, UnicodeDecodeError, ValueError, RecursionError) as e:
             raise EndpointError(
                 f"{self.path} cannot be read ({type(e).__name__}): fix it or move it aside"
             ) from None
@@ -1249,9 +1251,15 @@ def preflight(
     reader = hub_token if policy in restricted and hub_token is not None else api.token
     raw = api.raw(checkpoint, revision, "config.json", token=reader)
     try:
-        config = json.loads(raw.decode("utf-8"))
-    except (UnicodeDecodeError, ValueError):
-        raise EndpointError(f"{policy}'s config.json is not JSON") from None
+        # bounded as the server bounds every file it downloads, so a config nested past
+        # `pipeline.JSON_LEVELS` is refused in the same words on every Python
+        config = pipeline.json_document(raw.decode("utf-8"), f"{policy}'s config.json")
+    except UnicodeDecodeError:
+        raise EndpointError(
+            f"{policy}'s config.json is not JSON Roboglot can read: it is not UTF-8"
+        ) from None
+    except pipeline.PipelineRefused as e:
+        raise EndpointError(str(e)) from None
     try:
         pipeline.check_config(config, policy, gpu=True)
     except pipeline.PipelineRefused as e:
