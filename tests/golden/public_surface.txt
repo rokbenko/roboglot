@@ -1,0 +1,645 @@
+flag      roboglot --version, -V <switch>
+flag      roboglot --no-color <switch>
+command   roboglot announce
+flag      roboglot announce --robot, -r <str> (required)
+flag      roboglot announce --name <str>
+flag      roboglot announce --port <int> = 0
+flag      roboglot announce --for <float>
+command   roboglot discover
+flag      roboglot discover --timeout <float> = 3.0
+flag      roboglot discover --json <switch>
+command   roboglot doctor
+flag      roboglot doctor --robot, -r <str>
+flag      roboglot doctor --address <str>
+flag      roboglot doctor --map-address <str>
+flag      roboglot doctor --camera-url <list[str]>
+flag      roboglot doctor --token <str>
+flag      roboglot doctor --host <str>
+flag      roboglot doctor --host-token <str>
+flag      roboglot doctor --registry-dir <str>
+flag      roboglot doctor --json <switch>
+command   roboglot drive
+flag      roboglot drive --robot, -r <str>
+flag      roboglot drive --registry-dir <str>
+flag      roboglot drive --address <str>
+flag      roboglot drive --camera-url <list[str]>
+flag      roboglot drive --token <str>
+flag      roboglot drive --fov-deg <float>
+flag      roboglot drive --host <str>
+flag      roboglot drive --host-token <str>
+flag      roboglot drive --detector <str>
+flag      roboglot drive --policy-url <str>
+flag      roboglot drive --policy-token <str>
+flag      roboglot drive --accept-other-frame <switch>
+flag      roboglot drive --async-chunks / --no-async-chunks <switch> = true
+flag      roboglot drive --llm, -l <str>
+flag      roboglot drive --controller <str>
+flag      roboglot drive --base-url <str>
+flag      roboglot drive --api-key <str>
+flag      roboglot drive --vision / --no-vision <switch>
+flag      roboglot drive --extra-body <str>
+flag      roboglot drive --effort <str>
+flag      roboglot drive --price <str>
+flag      roboglot drive --decision-llm <str>
+flag      roboglot drive --decision-url <str>
+flag      roboglot drive --decision-mode <str>
+flag      roboglot drive --decision-frames / --no-decision-frames <switch>
+flag      roboglot drive --glotfile <str>
+flag      roboglot drive --map-address <str>
+flag      roboglot drive --yes, -y <switch>
+flag      roboglot drive --dry-run <switch>
+flag      roboglot drive --max-steps <int>
+flag      roboglot drive --play / --no-play <switch>
+flag      roboglot drive --memory / --no-memory <switch>
+flag      roboglot drive --memory-dir <str>
+flag      roboglot drive --runs-dir <str> = "runs"
+flag      roboglot drive --run-name <str>
+flag      roboglot drive --front <str> = "terminal" (hidden)
+command   roboglot list-adapters
+flag      roboglot list-adapters --json <switch>
+command   roboglot list-models
+flag      roboglot list-models --llm, -l <str>
+flag      roboglot list-models --kind <str> = "pilot"
+flag      roboglot list-models --json <switch>
+command   roboglot list-verbs
+flag      roboglot list-verbs --robot, -r <str>
+flag      roboglot list-verbs --registry-dir <str>
+flag      roboglot list-verbs --json <switch>
+command   roboglot log
+argument  roboglot log RUN <str>
+flag      roboglot log --runs-dir <str> = "runs"
+flag      roboglot log --prompt / --no-prompt <switch>
+flag      roboglot log --thinking <str>
+flag      roboglot log --from-step <int>
+flag      roboglot log --frames <switch>
+command   roboglot map
+flag      roboglot map --robot, -r <str>
+flag      roboglot map --address <str>
+flag      roboglot map --token <str>
+flag      roboglot map --map-address <str>
+flag      roboglot map --cells <int>
+flag      roboglot map --watch <switch>
+flag      roboglot map --wipe <switch>
+flag      roboglot map --memory-dir <str>
+flag      roboglot map --registry-dir <str>
+command   roboglot memory
+command   roboglot memory add
+argument  roboglot memory add TEXT <str> (required)
+flag      roboglot memory add --robot, -r <str>
+flag      roboglot memory add --memory-dir <str>
+flag      roboglot memory add --registry-dir <str>
+flag      roboglot memory add --tag <list[str]>
+command   roboglot memory clear
+flag      roboglot memory clear --robot, -r <str>
+flag      roboglot memory clear --memory-dir <str>
+flag      roboglot memory clear --registry-dir <str>
+flag      roboglot memory clear --yes, -y <switch>
+command   roboglot memory show
+flag      roboglot memory show --robot, -r <str>
+flag      roboglot memory show --memory-dir <str>
+flag      roboglot memory show --registry-dir <str>
+flag      roboglot memory show --raw <switch>
+command   roboglot onboard
+flag      roboglot onboard --board <str>
+flag      roboglot onboard --dir <str>
+flag      roboglot onboard --file <Path>
+flag      roboglot onboard --owner-key <Path>
+flag      roboglot onboard --passphrase-file <Path>
+flag      roboglot onboard --days <int> = 365
+flag      roboglot onboard --no-service <switch>
+flag      roboglot onboard --yes <switch>
+command   roboglot onboard demo
+flag      roboglot onboard demo --offline <switch>
+flag      roboglot onboard demo --llm <str>
+flag      roboglot onboard demo --base-url <str>
+flag      roboglot onboard demo --act <list[str]>
+flag      roboglot onboard demo --fast <switch>
+flag      roboglot onboard demo --keep <Path>
+flag      roboglot onboard demo --json <switch>
+command   roboglot onboard forget
+argument  roboglot onboard forget WHICH <str> (required)
+flag      roboglot onboard forget --dir <str>
+command   roboglot onboard goal
+argument  roboglot onboard goal TEXT <str> (required)
+flag      roboglot onboard goal --dir <str>
+flag      roboglot onboard goal --yes <switch>
+flag      roboglot onboard goal --max-steps <int>
+command   roboglot onboard met
+flag      roboglot onboard met --dir <str>
+flag      roboglot onboard met --limit <int> = 20
+command   roboglot onboard pin
+argument  roboglot onboard pin WHICH <str> (required)
+flag      roboglot onboard pin --owner <switch>
+flag      roboglot onboard pin --dir <str>
+flag      roboglot onboard pin --yes <switch>
+command   roboglot onboard preflight
+flag      roboglot onboard preflight --board <str>
+flag      roboglot onboard preflight --dir <str>
+flag      roboglot onboard preflight --json <switch>
+flag      roboglot onboard preflight --live <switch>
+command   roboglot onboard serve
+flag      roboglot onboard serve --board <str>
+flag      roboglot onboard serve --dir <str>
+flag      roboglot onboard serve --air <Path>
+flag      roboglot onboard serve --path <str> = "0,0@0"
+flag      roboglot onboard serve --network <str> = "home"
+flag      roboglot onboard serve --seed <int> = 0
+flag      roboglot onboard serve --meet-within <float>
+flag      roboglot onboard serve --radio <str>
+command   roboglot onboard show
+flag      roboglot onboard show --dir <str>
+flag      roboglot onboard show --json <switch>
+flag      roboglot onboard show --jws <switch>
+command   roboglot onboard sign
+flag      roboglot onboard sign --board <str>
+flag      roboglot onboard sign --dir <str>
+flag      roboglot onboard sign --passphrase-file <Path>
+flag      roboglot onboard sign --days <int> = 365
+command   roboglot onboard status
+flag      roboglot onboard status --dir <str>
+flag      roboglot onboard status --json <switch>
+command   roboglot onboard stop
+flag      roboglot onboard stop --dir <str>
+command   roboglot onboard uninstall
+flag      roboglot onboard uninstall --dir <str>
+flag      roboglot onboard uninstall --purge <switch>
+command   roboglot passport
+command   roboglot passport check
+argument  roboglot passport check SOURCE <str> (required)
+flag      roboglot passport check --json <switch>
+command   roboglot places
+command   roboglot places add
+argument  roboglot places add NAME <str> (required)
+flag      roboglot places add --note <str>
+flag      roboglot places add --robot, -r <str>
+flag      roboglot places add --address <str>
+flag      roboglot places add --token <str>
+flag      roboglot places add --map-address <str>
+flag      roboglot places add --memory-dir <str>
+flag      roboglot places add --registry-dir <str>
+command   roboglot places list
+flag      roboglot places list --robot, -r <str>
+flag      roboglot places list --memory-dir <str>
+flag      roboglot places list --registry-dir <str>
+command   roboglot places rm
+argument  roboglot places rm NAME <str> (required)
+flag      roboglot places rm --robot, -r <str>
+flag      roboglot places rm --memory-dir <str>
+flag      roboglot places rm --registry-dir <str>
+command   roboglot policy
+command   roboglot policy check
+flag      roboglot policy check --policy <str>
+flag      roboglot policy check --policy-url <str>
+flag      roboglot policy check --policy-token <str>
+flag      roboglot policy check --bench <switch>
+flag      roboglot policy check --seconds <float>
+flag      roboglot policy check --async-chunks / --no-async-chunks <switch> = true
+flag      roboglot policy check --fps <float>
+flag      roboglot policy check --cameras <str>
+flag      roboglot policy check --latency-s <float>
+flag      roboglot policy check --threads <int>
+flag      roboglot policy check --jpeg-quality <int>
+flag      roboglot policy check --pin <list[str]>
+flag      roboglot policy check --registry-dir <str>
+command   roboglot policy endpoint
+command   roboglot policy endpoint delete
+argument  roboglot policy endpoint delete NAME <str> (required)
+flag      roboglot policy endpoint delete --yes <switch>
+flag      roboglot policy endpoint delete --forget <switch>
+flag      roboglot policy endpoint delete --registry-dir <str>
+command   roboglot policy endpoint list
+flag      roboglot policy endpoint list --json <switch>
+flag      roboglot policy endpoint list --registry-dir <str>
+command   roboglot policy endpoint pause
+argument  roboglot policy endpoint pause NAME <str> (required)
+flag      roboglot policy endpoint pause --registry-dir <str>
+command   roboglot policy endpoint up
+argument  roboglot policy endpoint up NAME <str> (required)
+flag      roboglot policy endpoint up --policy <str>
+flag      roboglot policy endpoint up --pin <list[str]>
+flag      roboglot policy endpoint up --fps <float>
+flag      roboglot policy endpoint up --cameras <str>
+flag      roboglot policy endpoint up --latency-s <float>
+flag      roboglot policy endpoint up --threads <int>
+flag      roboglot policy endpoint up --jpeg-quality <int>
+flag      roboglot policy endpoint up --instance <str>
+flag      roboglot policy endpoint up --vendor <str>
+flag      roboglot policy endpoint up --region <str>
+flag      roboglot policy endpoint up --namespace <str>
+flag      roboglot policy endpoint up --idle-minutes <int>
+flag      roboglot policy endpoint up --hub-token-from <str>
+flag      roboglot policy endpoint up --wait-minutes <float> = 30.0
+flag      roboglot policy endpoint up --no-wait <switch>
+flag      roboglot policy endpoint up --yes <switch>
+flag      roboglot policy endpoint up --registry-dir <str>
+command   roboglot policy list
+flag      roboglot policy list --json <switch>
+command   roboglot policy serve
+flag      roboglot policy serve --policy <str> (required)
+flag      roboglot policy serve --fps <float>
+flag      roboglot policy serve --cameras <str>
+flag      roboglot policy serve --latency-s <float>
+flag      roboglot policy serve --bind <str> = "127.0.0.1"
+flag      roboglot policy serve --port <int>
+flag      roboglot policy serve --token-file <str>
+flag      roboglot policy serve --token-env <str>
+flag      roboglot policy serve --behind-tls <switch>
+flag      roboglot policy serve --threads <int>
+flag      roboglot policy serve --jpeg-quality <int>
+flag      roboglot policy serve --pin <list[str]>
+command   roboglot robot
+command   roboglot robot add
+argument  roboglot robot add NAME <str> (required)
+argument  roboglot robot add SPEC <str> (required)
+flag      roboglot robot add --address <str>
+flag      roboglot robot add --map-address <str>
+flag      roboglot robot add --robot-type <str>
+flag      roboglot robot add --camera-url <list[str]>
+flag      roboglot robot add --token <str>
+flag      roboglot robot add --token-env <str>
+flag      roboglot robot add --host <str>
+flag      roboglot robot add --host-token <str>
+flag      roboglot robot add --host-token-env <str>
+flag      roboglot robot add --llm, -l <str>
+flag      roboglot robot add --note <str>
+flag      roboglot robot add --registry-dir <str>
+command   roboglot robot edit
+argument  roboglot robot edit NAME <str> (required)
+flag      roboglot robot edit --spec <str>
+flag      roboglot robot edit --address <str>
+flag      roboglot robot edit --map-address <str>
+flag      roboglot robot edit --robot-type <str>
+flag      roboglot robot edit --camera-url <list[str]>
+flag      roboglot robot edit --token <str>
+flag      roboglot robot edit --token-env <str>
+flag      roboglot robot edit --host <str>
+flag      roboglot robot edit --host-token <str>
+flag      roboglot robot edit --host-token-env <str>
+flag      roboglot robot edit --llm, -l <str>
+flag      roboglot robot edit --note <str>
+flag      roboglot robot edit --clear <list[str]>
+flag      roboglot robot edit --registry-dir <str>
+command   roboglot robot list
+flag      roboglot robot list --probe <switch>
+flag      roboglot robot list --timeout <float> = 5.0
+flag      roboglot robot list --registry-dir <str>
+flag      roboglot robot list --json <switch>
+command   roboglot robot release
+argument  roboglot robot release NAME <str> (required)
+flag      roboglot robot release --yes, -y <switch>
+flag      roboglot robot release --address <str>
+flag      roboglot robot release --registry-dir <str>
+command   roboglot robot remove
+argument  roboglot robot remove NAME <str> (required)
+flag      roboglot robot remove --yes, -y <switch>
+flag      roboglot robot remove --force <switch>
+flag      roboglot robot remove --registry-dir <str>
+command   roboglot robot rest-pose
+argument  roboglot robot rest-pose NAME <str> (required)
+flag      roboglot robot rest-pose --clear <switch>
+flag      roboglot robot rest-pose --yes, -y <switch>
+flag      roboglot robot rest-pose --address <str>
+flag      roboglot robot rest-pose --registry-dir <str>
+flag      roboglot robot rest-pose --json <switch>
+command   roboglot robot show
+argument  roboglot robot show NAME <str> (required)
+flag      roboglot robot show --registry-dir <str>
+flag      roboglot robot show --json <switch>
+command   roboglot run
+argument  roboglot run GLOTFILE <str>
+flag      roboglot run --goal, -g <str>
+flag      roboglot run --image <list[str]>
+flag      roboglot run --by-hand <switch>
+flag      roboglot run --llm, -l <str>
+flag      roboglot run --robot, -r <str>
+flag      roboglot run --robots <str>
+flag      roboglot run --dry-run <switch>
+flag      roboglot run --max-steps <int>
+flag      roboglot run --play / --no-play <switch>
+flag      roboglot run --runs-dir <str> = "runs"
+flag      roboglot run --yes, -y <switch>
+flag      roboglot run --address <str>
+flag      roboglot run --camera-url <list[str]>
+flag      roboglot run --token <str>
+flag      roboglot run --fov-deg <float>
+flag      roboglot run --host <str>
+flag      roboglot run --host-token <str>
+flag      roboglot run --detector <str>
+flag      roboglot run --policy-url <str>
+flag      roboglot run --policy-token <str>
+flag      roboglot run --accept-other-frame <switch>
+flag      roboglot run --async-chunks / --no-async-chunks <switch> = true
+flag      roboglot run --map-address <str>
+flag      roboglot run --verbose, -v <switch>
+flag      roboglot run --base-url <str>
+flag      roboglot run --api-key <str>
+flag      roboglot run --vision / --no-vision <switch>
+flag      roboglot run --extra-body <str>
+flag      roboglot run --effort <str>
+flag      roboglot run --decision-llm <str>
+flag      roboglot run --decision-url <str>
+flag      roboglot run --decision-mode <str>
+flag      roboglot run --decision-frames / --no-decision-frames <switch>
+flag      roboglot run --controller <str>
+flag      roboglot run --team <str>
+flag      roboglot run --run-name <str>
+flag      roboglot run --price <str>
+flag      roboglot run --memory / --no-memory <switch> = true
+flag      roboglot run --memory-dir <str>
+flag      roboglot run --registry-dir <str>
+flag      roboglot run --log / --no-log <switch>
+flag      roboglot run --log-prompt / --no-log-prompt <switch>
+flag      roboglot run --front <str> = "terminal" (hidden)
+command   roboglot serve-mcp
+flag      roboglot serve-mcp --robot, -r <str>
+flag      roboglot serve-mcp --robots <str>
+flag      roboglot serve-mcp --team <str>
+flag      roboglot serve-mcp --registry-dir <str>
+flag      roboglot serve-mcp --glotfile <str>
+flag      roboglot serve-mcp --lock-glotfile <switch>
+flag      roboglot serve-mcp --address <str>
+flag      roboglot serve-mcp --camera-url <list[str]>
+flag      roboglot serve-mcp --token <str>
+flag      roboglot serve-mcp --host <str>
+flag      roboglot serve-mcp --host-token <str>
+flag      roboglot serve-mcp --detector <str>
+flag      roboglot serve-mcp --policy-url <str>
+flag      roboglot serve-mcp --policy-token <str>
+flag      roboglot serve-mcp --accept-other-frame <switch>
+flag      roboglot serve-mcp --async-chunks / --no-async-chunks <switch> = true
+flag      roboglot serve-mcp --map-address <str>
+flag      roboglot serve-mcp --dry-run <switch>
+flag      roboglot serve-mcp --yes, -y <switch>
+flag      roboglot serve-mcp --memory / --no-memory <switch> = true
+flag      roboglot serve-mcp --memory-dir <str>
+flag      roboglot serve-mcp --log / --no-log <switch>
+flag      roboglot serve-mcp --controller <str> (hidden)
+command   roboglot team
+command   roboglot team create
+argument  roboglot team create NAME <str> (required)
+flag      roboglot team create --robot, -r <list[str]>
+flag      roboglot team create --description <str>
+flag      roboglot team create --registry-dir <str>
+command   roboglot team delete
+argument  roboglot team delete NAME <str> (required)
+flag      roboglot team delete --yes, -y <switch>
+flag      roboglot team delete --registry-dir <str>
+command   roboglot team edit
+argument  roboglot team edit NAME <str> (required)
+flag      roboglot team edit --add <list[str]>
+flag      roboglot team edit --remove <list[str]>
+flag      roboglot team edit --description <str>
+flag      roboglot team edit --rename <str>
+flag      roboglot team edit --registry-dir <str>
+command   roboglot team list
+flag      roboglot team list --registry-dir <str>
+flag      roboglot team list --json <switch>
+command   roboglot team show
+argument  roboglot team show NAME <str> (required)
+flag      roboglot team show --registry-dir <str>
+flag      roboglot team show --json <switch>
+command   roboglot ui
+flag      roboglot ui --bind <str> = "127.0.0.1"
+flag      roboglot ui --port <int> = 8501
+flag      roboglot ui --browser / --no-browser <switch> = true
+flag      roboglot ui --new-token <switch>
+command   roboglot validate
+argument  roboglot validate GLOTFILES <list[str]> (required)
+flag      roboglot validate --quiet, -q <switch>
+flag      roboglot validate --json <switch>
+flag      roboglot validate --robot, -r <list[str]>
+flag      roboglot validate --robots <str>
+flag      roboglot validate --registry-dir <str>
+mcp tool  robot_assess_task
+mcp tool  robot_assess_task(verdict: string) (required)
+mcp tool  robot_assess_task(reason: string) (required)
+mcp tool  robot_assess_task(limits_consulted: array or null)
+mcp tool  robot_assess_task(estimates: array or null)
+mcp tool  robot_assess_task(needs: object or null)
+mcp tool  robot_assess_task(robot: string or null)
+mcp tool  robot_list
+mcp tool  robot_list_verbs
+mcp tool  robot_list_verbs(robot: string or null)
+mcp tool  robot_load_glotfile
+mcp tool  robot_load_glotfile(path: string) (required)
+mcp tool  robot_load_glotfile(robot: string or null)
+mcp tool  robot_observe
+mcp tool  robot_observe(robot: string or null)
+mcp tool  robot_recall
+mcp tool  robot_recall(robot: string or null)
+mcp tool  robot_remember
+mcp tool  robot_remember(text: string) (required)
+mcp tool  robot_remember(tags: array or null)
+mcp tool  robot_remember(robot: string or null)
+mcp tool  robot_run_verb
+mcp tool  robot_run_verb(verb: string) (required)
+mcp tool  robot_run_verb(params: object or null)
+mcp tool  robot_run_verb(robot: string or null)
+mcp tool  robot_say
+mcp tool  robot_say(text: string) (required)
+mcp tool  robot_say(robot: string or null)
+json      roboglot list-adapters --json  .adapter_installed: bool
+json      roboglot list-adapters --json  .backends: list
+json      roboglot list-adapters --json  .extra: NoneType or str
+json      roboglot list-adapters --json  .family: list
+json      roboglot list-adapters --json  .installed: bool
+json      roboglot list-adapters --json  .kind: str
+json      roboglot list-adapters --json  .name: str
+json      roboglot list-adapters --json  .official: bool
+json      roboglot list-adapters --json  .robot_types: list
+json      roboglot list-adapters --json  .route: list
+json      roboglot list-adapters --json  .sdk: NoneType or bool
+json      roboglot list-adapters --json  .status: str
+json      roboglot list-adapters --json  .tiers: dict
+json      roboglot list-adapters --json  .tiers.*: dict
+json      roboglot list-adapters --json  .tiers.*.date: NoneType or str
+json      roboglot list-adapters --json  .tiers.*.note: str
+json      roboglot list-adapters --json  .tiers.*.owner: NoneType or str
+json      roboglot list-adapters --json  .tiers.*.tier: str
+json      roboglot list-models --json  .api: NoneType or str
+json      roboglot list-models --json  .default: bool
+json      roboglot list-models --json  .id: str
+json      roboglot list-models --json  .kind: str
+json      roboglot list-models --json  .label: str
+json      roboglot list-models --json  .provider: str
+json      roboglot list-models --json  .status: str
+json      roboglot list-models --json  .vision: bool
+json      roboglot policy list --json  .extra: str
+json      roboglot policy list --json  .gpu: str
+json      roboglot policy list --json  .kind: str
+json      roboglot policy list --json  .label: str
+json      roboglot policy list --json  .licence: str
+json      roboglot policy list --json  .licence_url: NoneType or str
+json      roboglot policy list --json  .maker: str
+json      roboglot policy list --json  .name: str
+json      roboglot policy list --json  .needs: list
+json      roboglot policy list --json  .ran: str
+json      roboglot policy list --json  .served: bool
+json      roboglot policy list --json  .takes_words: bool
+json      roboglot policy list --json  .type: NoneType or str
+json      roboglot policy list --json  .why: str
+json      roboglot policy list --json  .would_change: str
+json      roboglot list-verbs --robot lerobot:mock --json  .aliases: list
+json      roboglot list-verbs --robot lerobot:mock --json  .core: bool
+json      roboglot list-verbs --robot lerobot:mock --json  .description: str
+json      roboglot list-verbs --robot lerobot:mock --json  .kind: str
+json      roboglot list-verbs --robot lerobot:mock --json  .name: str
+json      roboglot list-verbs --robot lerobot:mock --json  .params: str
+json      roboglot list-verbs --robot lerobot:mock --json  .safety: str
+json      roboglot validate tasks/hello-world.glot --json  .file: str
+json      roboglot validate tasks/hello-world.glot --json  .name: str
+json      roboglot validate tasks/hello-world.glot --json  .ok: bool
+json      roboglot validate tasks/hello-world.glot --json  .problems: list
+json      roboglot validate tasks/hello-world.glot --json  .robots: list
+json      roboglot validate tasks/hello-world.glot --json  .verbs: int
+json      roboglot robot list --json  .adapter: str
+json      roboglot robot list --json  .added: str
+json      roboglot robot list --json  .address: NoneType
+json      roboglot robot list --json  .backend: str
+json      roboglot robot list --json  .camera_url: NoneType
+json      roboglot robot list --json  .host: NoneType
+json      roboglot robot list --json  .host_token_set: bool
+json      roboglot robot list --json  .llm: NoneType
+json      roboglot robot list --json  .map_address: NoneType
+json      roboglot robot list --json  .name: str
+json      roboglot robot list --json  .note: NoneType
+json      roboglot robot list --json  .rest_pose: NoneType
+json      roboglot robot list --json  .robot_type: NoneType
+json      roboglot robot list --json  .spec: str
+json      roboglot robot list --json  .spec_problem: NoneType
+json      roboglot robot list --json  .teams: list
+json      roboglot robot list --json  .token_set: bool
+json      roboglot robot list --json  .updated: str
+json      roboglot robot show duck --json  .adapter: str
+json      roboglot robot show duck --json  .added: str
+json      roboglot robot show duck --json  .address: NoneType
+json      roboglot robot show duck --json  .backend: str
+json      roboglot robot show duck --json  .camera_url: NoneType
+json      roboglot robot show duck --json  .host: NoneType
+json      roboglot robot show duck --json  .host_token_set: bool
+json      roboglot robot show duck --json  .llm: NoneType
+json      roboglot robot show duck --json  .map_address: NoneType
+json      roboglot robot show duck --json  .name: str
+json      roboglot robot show duck --json  .note: NoneType
+json      roboglot robot show duck --json  .rest_pose: NoneType
+json      roboglot robot show duck --json  .robot_type: NoneType
+json      roboglot robot show duck --json  .spec: str
+json      roboglot robot show duck --json  .spec_problem: NoneType
+json      roboglot robot show duck --json  .teams: list
+json      roboglot robot show duck --json  .token_set: bool
+json      roboglot robot show duck --json  .updated: str
+adapter   RobotAdapter.async close(self) -> None
+adapter   RobotAdapter.async connect(self) -> RobotManifest
+adapter   RobotAdapter.async disconnect(self) -> None
+adapter   RobotAdapter.async get_frame(self) -> Image.Image | None
+adapter   RobotAdapter.async get_state(self) -> RobotState
+adapter   RobotAdapter.async go_to_rest(self) -> RestResult
+adapter   RobotAdapter.async health(self) -> Health
+adapter   RobotAdapter.async heartbeat(self) -> None
+adapter   RobotAdapter.implementations(self) -> dict[str, Verb]
+adapter   RobotAdapter.now(self) -> float
+adapter   RobotAdapter.preconditions(self) -> dict[str, Precondition]
+adapter   RobotAdapter.async send_intent(self, intent: Intent) -> Ack
+adapter   RobotAdapter.async sleep(self, seconds: float) -> None
+adapter   RobotAdapter.async stop(self) -> None
+adapter   RobotAdapter.subscribe(self, topic: str) -> AsyncIterator[dict[str, Any]]
+adapter   RobotAdapter.backend: str
+adapter   RobotAdapter.manifest: RobotManifest | None
+adapter   RobotAdapter.name: str
+adapter   RobotTransport.async close(self) -> None
+adapter   RobotTransport.async connect(self) -> Any
+adapter   RobotTransport.async get_frame(self) -> Image.Image | None
+adapter   RobotTransport.async get_state(self) -> RobotState
+adapter   RobotTransport.async heartbeat(self) -> None
+adapter   RobotTransport.now(self) -> float
+adapter   RobotTransport.async send_intent(self, intent: Intent) -> Ack
+adapter   RobotTransport.async sleep(self, seconds: float) -> None
+adapter   RobotTransport.async stop(self) -> None
+adapter   RobotTransport.subscribe(self, topic: str) -> AsyncIterator[dict[str, Any]]
+adapter   RobotTransport.name: str
+protocol  roboglot-jetson-hostd 1
+protocol  roboglot-moss-bridge 1
+protocol  roboglot-open-duck-bridge 1
+protocol  roboglot-policy 1
+protocol  roboglot-toddlerbot-bridge 1
+variable  ROBOGLOT_ANTHROPIC_CACHE
+variable  ROBOGLOT_ANTHROPIC_FALLBACKS
+variable  ROBOGLOT_BASE_URL
+variable  ROBOGLOT_DECISION_FRAMES
+variable  ROBOGLOT_DECISION_LLM
+variable  ROBOGLOT_DECISION_MODE
+variable  ROBOGLOT_DECISION_PRICE
+variable  ROBOGLOT_DECISION_URL
+variable  ROBOGLOT_DUCK_TOKEN
+variable  ROBOGLOT_EFFORT
+variable  ROBOGLOT_EXTRA_BODY
+variable  ROBOGLOT_GEMINI_THOUGHTS
+variable  ROBOGLOT_HOST
+variable  ROBOGLOT_HOST_TOKEN
+variable  ROBOGLOT_JEV
+variable  ROBOGLOT_LEROBOT_MAX_STEP_DEG
+variable  ROBOGLOT_LLM
+variable  ROBOGLOT_LOG
+variable  ROBOGLOT_LOG_PROMPT
+variable  ROBOGLOT_LOG_THINKING
+variable  ROBOGLOT_MAX_TOKENS
+variable  ROBOGLOT_MEMORY_DIR
+variable  ROBOGLOT_MODEL
+variable  ROBOGLOT_MOSS_TOKEN
+variable  ROBOGLOT_ONBOARD_DIR
+variable  ROBOGLOT_OPENAI_API
+variable  ROBOGLOT_OPENAI_REASONING_EFFORT
+variable  ROBOGLOT_PAGE_ADDRESSES
+variable  ROBOGLOT_POLICY_TOKEN
+variable  ROBOGLOT_PRICE
+variable  ROBOGLOT_REGISTRY_DIR
+variable  ROBOGLOT_THINKING_DISPLAY
+variable  ROBOGLOT_TODDLERBOT_TOKEN
+variable  ROBOGLOT_TOOL_CHOICE
+variable  ROBOGLOT_TRACE
+variable  ROBOGLOT_TRACE_PROMPT
+variable  ROBOGLOT_TRACE_THINKING
+variable  ROBOGLOT_VISION
+python    >=3.11
+extra     roboglot[all]
+extra     roboglot[alohamini]
+extra     roboglot[anthropic]
+extra     roboglot[cohere]
+extra     roboglot[decision]
+extra     roboglot[deepseek]
+extra     roboglot[gemini]
+extra     roboglot[glm]
+extra     roboglot[grok]
+extra     roboglot[huebot]
+extra     roboglot[kimi]
+extra     roboglot[lan]
+extra     roboglot[laya]
+extra     roboglot[lerobot]
+extra     roboglot[lerobot-vla]
+extra     roboglot[meta]
+extra     roboglot[microduck]
+extra     roboglot[microduck-camera]
+extra     roboglot[mistral]
+extra     roboglot[moss]
+extra     roboglot[onboard]
+extra     roboglot[open_duck]
+extra     roboglot[openai]
+extra     roboglot[openrouter]
+extra     roboglot[qwen]
+extra     roboglot[robots]
+extra     roboglot[rosarm]
+extra     roboglot[rosbridge]
+extra     roboglot[toddlerbot]
+extra     roboglot[ui]
+extra     roboglot[xlerobot]
+extra     roboglot[yolo]
+package   roboglot-alohamini
+package   roboglot-huebot
+package   roboglot-lerobot
+package   roboglot-microduck
+package   roboglot-moss
+package   roboglot-open-duck
+package   roboglot-rosarm
+package   roboglot-rosbridge
+package   roboglot-toddlerbot
+package   roboglot-xlerobot
