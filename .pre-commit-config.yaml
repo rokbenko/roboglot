@@ -1,6 +1,8 @@
 repos:
+  # By the commit, in the form `pre-commit autoupdate --freeze` writes, as every action is pinned:
+  # a tag is a pointer a force push can move, and CI's `lint` runs what it points at.
   - repo: https://github.com/pre-commit/pre-commit-hooks
-    rev: v6.0.0
+    rev: 3e8a8703264a2f4a69428a0aa4dcb512790b2c8c # frozen: v6.0.0
     hooks:
       # What lies under an example's `log/` is a recording, kept byte for byte, so no hook rewrites
       # it. A Markdown page keeps its trailing spaces as well: two of them break a line, and a

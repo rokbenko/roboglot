@@ -1945,6 +1945,11 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   the check refuses the answer, as one whose length is not a number, is padded with zeros, or is
   more than it sent, and the server answers `400` to a length with a zero in front, however few
   the zeros, where it read one that fit its limit, and `413` to a length past its limit.
+- **A policy server's reply whose length runs to thousands of digits is the server's fault on
+  Python 3.15.3 too.** 3.15.3 converts a Content-Length of digits without catching what that
+  raises, so a length past the 4,300 digits Python converts raised a ValueError out of the policy
+  client, where earlier releases left such a length unread and the client refused the reply as the
+  server's. The client leaves it unread on 3.15.3 as well, and says the same.
 - **A passport fetch keeps to its five seconds from the name's lookup to the last byte.** The
   clock was read again only while the answer was read: the name was looked up with no timeout,
   each address it resolved to got the whole timeout again, and the TLS handshake ran under a

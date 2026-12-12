@@ -1190,6 +1190,25 @@ def test_a_reply_whose_length_is_not_a_byte_count_is_the_servers_fault(
     assert "was not asked" not in str(refused.value) and len(str(refused.value)) < 300
 
 
+def test_a_length_longer_than_python_reads_is_the_servers_fault_where_http_client_raises_on_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Up to 3.15.2 `http.client` left a Content-Length it could not read as an int unread, and the
+    client refused the header itself. 3.15.3 reads it with a bare `int()`, and past Python's limit
+    on an int's digits that raised a ValueError out of `getresponse`, which reached the user as
+    nobody's fault (CI's 3.15 cell, 2026-12-12). Here the base class does what 3.15.3 does, on any
+    Python, and the reply is still the server's, said as before."""
+    begin = http.client.HTTPResponse.begin
+
+    def as_in_3_15_3(self: http.client.HTTPResponse, *args: Any, **kwargs: Any) -> None:
+        begin(self, *args, **kwargs)
+        if (length := self.headers.get("content-length")) is not None:
+            int(length)  # the ValueError 3.15.3 raises
+
+    monkeypatch.setattr(http.client.HTTPResponse, "begin", as_in_3_15_3)
+    test_a_reply_whose_length_is_not_a_byte_count_is_the_servers_fault(b"9" * 5000, "more than")
+
+
 def test_a_request_http_cannot_carry_is_never_quoted(served: Serving) -> None:
     """The guard behind `clean_token`: a header `http.client` refuses is said without its value,
     which would be the token."""

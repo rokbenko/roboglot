@@ -33,6 +33,7 @@ JOBS = {
         "test",
         "vendors",
         "packaging",
+        "bridges",
         "ui",
         "onboard",
         "policy",
@@ -169,6 +170,21 @@ def test_the_files_are_linted_once_and_by_the_hooks_a_commit_runs() -> None:
     )
 
 
+def test_every_hook_repository_is_pinned_by_the_commit_of_a_release_named_beside_it() -> None:
+    """`lint` runs the hooks of every repository `.pre-commit-config.yaml` fetches, and it fetched
+    `pre-commit-hooks` by its tag, a pointer a force push can move, while every action was pinned
+    by its commit. Each remote repository is named by the full sha, with the release beside it in
+    the comment `pre-commit autoupdate --freeze` writes."""
+    text = (REPO / ".pre-commit-config.yaml").read_text(encoding="utf-8")
+    config = yaml.safe_load(text)
+    remote = [repo for repo in config["repos"] if repo["repo"] not in ("local", "meta")]
+    assert remote, "no remote hook repository was read"
+    for repo in remote:
+        rev = str(repo["rev"])
+        assert re.fullmatch(r"[0-9a-f]{40}", rev), f"{repo['repo']} is fetched by {rev}"
+        assert re.search(rf"rev: {rev} +# frozen: v\d+\.\d+\.\d+\n", text), repo["repo"]
+
+
 def test_the_types_are_checked_for_each_platform_on_the_pythons_that_differ() -> None:
     """mypy ran on each cell of `test` and saw that cell's platform alone. The `types` job checks
     each of the three platforms by name on one Linux runner, on the oldest and the newest Python the
@@ -232,6 +248,45 @@ def test_a_run_that_requires_the_vendors_libraries_stops_without_one(
         pytest_configure(config)
 
 
+def test_every_file_built_is_checked_as_pypi_reads_it_and_installed_as_a_person_would() -> None:
+    """`packaging` installed the core's wheel and five adapters' and ran a task on none of them, so
+    the other five adapters' wheels and the core's sdist were published as built, never installed,
+    and `twine check` ran on no file. Every file is checked strictly, every wheel goes into one
+    environment where each adapter's mock runs a task with the fake LLM, and the core installs from
+    its sdist too."""
+    runs = _runs("packaging")
+    (twine,) = [run for run in runs if "twine" in run]
+    strict = r"uvx twine==\d+\.\d+\.\d+ check --strict dist/\*\.whl dist/\*\.tar\.gz"
+    assert re.search(strict, twine), twine
+    adapters = len(list((REPO / "adapters").glob("*/pyproject.toml")))
+    counted = 'test "${#files[@]}" -eq 22'
+    assert counted in twine and 2 * (adapters + 1) == 22, "a wheel and an sdist each"
+    (every,) = [run for run in runs if "dist/*.whl" in run and "twine" not in run]
+    for needed in ('"list-verbs"', '"--llm", "fake"', "hello-world.glot", "-lookout.glot"):
+        assert needed in every, needed
+    assert f"len(adapters) == {adapters}" in every
+    assert any("uv pip install --python from-sdist dist/roboglot-*.tar.gz" in run for run in runs)
+
+
+def test_every_bridge_starts_on_the_python_a_jetson_has_with_nothing_installed() -> None:
+    """A bridge runs on the robot's own computer, and a Jetson on JetPack 6 has Python 3.10, which
+    Roboglot itself does not run on, so nothing ever started a bridge there. The `bridges` job
+    starts every `bridge/*/*.py` on 3.10, isolated from anything installed, and runs the tests that
+    need a bridge and not Roboglot; the pytest it installs for them is the lock's."""
+    runs = _runs("bridges")
+    (started,) = [run for run in runs if "--help" in run]
+    assert "uv python install 3.10" in started and "for script in bridge/*/*.py" in started
+    assert '"$python" -I "$script" --help' in started
+    assert list((REPO / "bridge").glob("*/*.py")), "no bridge was found"
+    (tests,) = [run for run in runs if "-m pytest" in run]
+    assert "--noconftest" in tests and "uv venv --python 3.10 " in tests
+    lock = (REPO / "uv.lock").read_text(encoding="utf-8")
+    for name in ("pytest", "pytest-asyncio", "pytest-timeout"):
+        (pinned,) = re.findall(rf"\b{name}==(\S+)", tests)
+        locked = f'name = "{name}"\nversion = "{pinned}"'
+        assert locked in lock, f"{name} {pinned} is not the lock's"
+
+
 def test_every_action_is_pinned_by_the_commit_of_a_release_named_beside_it() -> None:
     """A tag is a pointer its owner, or whoever takes over its repository, can move to any
     commit, and the next run would execute it with the job's token. Each action is named by the
@@ -285,7 +340,7 @@ def test_no_job_that_runs_the_suite_makes_an_environment_inside_the_checkout() -
                 for target in venv.findall(run):
                     found += 1
                     where = f"{name} {job_id}: uv venv {target}"
-                    if target.startswith("$"):
+                    if re.fullmatch(r"\$\w+", target) and target != "$RUNNER_TEMP":
                         set_from_temp = rf"^\s*{target[1:]}=\"?\$\{{?RUNNER_TEMP"
                         assert re.search(set_from_temp, run, re.M), where
                     else:

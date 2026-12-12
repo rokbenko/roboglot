@@ -219,11 +219,14 @@ jobs:
 
   # The claim the split exists to make: the core on its own is the loop and no robot, and it
   # says so rather than failing somewhere confusing. Proven against built wheels rather than
-  # the working tree, because that is what somebody actually installs.
+  # the working tree, because that is what somebody actually installs. And every other file it
+  # builds is checked as PyPI reads it and installed as a person would: each adapter's wheel runs
+  # a task on its mock, and the core's sdist installs as a packager builds it.
   packaging:
-    name: a bare install brings no robot
+    name: packaging · every file built, checked and installed
     runs-on: ubuntu-latest
-    # It takes under a minute. Without a limit, a hang would run to GitHub's six hours.
+    # It took under a minute before every wheel ran its mock. Without a limit, a hang would run to
+    # GitHub's six hours.
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -238,6 +241,66 @@ jobs:
       # what RELEASING.md runs on the files it publishes, which nobody can take back
       - name: Every built file says and holds what it should
         run: python scripts/check_dist.py dist
+      # PyPI's own reading of each file's metadata and page, a warning failing as an error does. The
+      # release is pinned here and stands in no lock, as the hooks' runner is.
+      - name: All 22 files pass twine's strict check
+        run: |
+          set -euo pipefail
+          files=(dist/*.whl dist/*.tar.gz)
+          test "${#files[@]}" -eq 22
+          uvx twine==7.0.0 check --strict dist/*.whl dist/*.tar.gz
+      - name: Every adapter's wheel at once, and each one's mock runs a task
+        shell: bash
+        run: |
+          set -euo pipefail
+          uv venv --python 3.12 every
+          uv pip install --python every dist/*.whl
+          mkdir runs-of-every && cd runs-of-every
+          ../every/bin/python - <<'PY'
+          import json, subprocess, time
+          from roboglot.glotfile.parser import load_glot
+
+          # rosbridge has no task of its own, and its page runs a goal on its mock
+          GOALS = {"rosbridge": "walk in a square"}
+
+          def roboglot(*args):
+              return subprocess.run(["../every/bin/roboglot", *args], capture_output=True, text=True)
+
+          rows = json.loads(roboglot("doctor", "--json").stdout)["adapters"]
+          adapters = [r["name"] for r in rows if r["kind"] == "adapter"]
+          assert len(adapters) == 10 and all(r["adapter_installed"] for r in rows if r["kind"] == "adapter"), rows
+          hello = set(load_glot("../tasks/hello-world.glot").frontmatter.verbs.allow)
+          failed = []
+          for adapter in adapters:
+              robot = f"{adapter}:mock"
+              listed = roboglot("list-verbs", "--robot", robot, "--json").stdout.splitlines()
+              # a task names a verb by its name or by an alias, as `walk` is `move`'s
+              verbs = {n for line in listed for d in [json.loads(line)] for n in [d["name"], *d["aliases"]]}
+              if hello <= verbs:
+                  what = ["../tasks/hello-world.glot"]
+              elif adapter in GOALS:
+                  what = ["--goal", GOALS[adapter]]
+              else:
+                  what = [f"../tasks/{adapter.replace('_', '-')}-lookout.glot"]
+              started = time.monotonic()
+              done = roboglot("run", *what, "--robot", robot, "--llm", "fake", "--no-memory")
+              print(f"{robot}: {' '.join(what)}, exit {done.returncode}, {time.monotonic() - started:.1f} s")
+              if done.returncode != 0:
+                  failed.append(robot)
+                  print(done.stdout[-2000:], done.stderr[-2000:])
+          assert not failed, failed
+          PY
+      # what a distribution's packager builds from, and the one file nothing else here installs;
+      # with one robot, because the core alone has no verb a task asks for
+      - name: The core from its sdist runs a task
+        shell: bash
+        run: |
+          set -euo pipefail
+          uv venv --python 3.12 from-sdist
+          uv pip install --python from-sdist dist/roboglot-*.tar.gz dist/roboglot_microduck-*.whl
+          ./from-sdist/bin/roboglot --version
+          mkdir runs-of-sdist && cd runs-of-sdist
+          ../from-sdist/bin/roboglot run hello-world --llm fake --robot microduck:mock --no-memory
       - name: Install the core alone
         run: |
           uv venv --python 3.12 bare
@@ -299,6 +362,50 @@ jobs:
           grep -q move_joints verbs.txt
           ! grep -q introspect verbs.txt
           ./cell/bin/roboglot doctor --robot rosarm:mock --json > report.json
+
+  # What runs on a robot's own computer, `bridge/*/*.py`, starts on the Python that computer has:
+  # a Jetson on JetPack 6 has 3.10, under Roboglot's own floor, so no other job runs these files
+  # on it. Each one is started with nothing installed, which is what its page asks for, and the
+  # tests that need a bridge and not Roboglot run beside it, without the suite's conftest, which
+  # imports Roboglot.
+  bridges:
+    name: bridges · py3.10 · what a robot's own computer runs
+    runs-on: ubuntu-latest
+    # It takes about two minutes. Without a limit, a hang would run to GitHub's six hours.
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.15"
+          # a Python and five wheels, and no lock to key a cache on
+          enable-cache: false
+      - name: Each bridge starts and answers --help, with nothing installed
+        run: |
+          set -euo pipefail
+          uv python install 3.10
+          python=$(uv python find 3.10)
+          "$python" -c 'import sys; assert sys.version_info[:2] == (3, 10), sys.version'
+          for script in bridge/*/*.py; do
+            echo "::group::$script"
+            "$python" -I "$script" --help
+            echo "::endgroup::"
+          done
+      - name: The tests that need a bridge and not Roboglot
+        run: |
+          set -euo pipefail
+          uv venv --python 3.10 "$RUNNER_TEMP/bridges"
+          # pytest and its two plugins at the lock's releases; numpy for the ToddlerBot bridge's
+          # fake body, which the toddlerbot install its page asks for brings, and Pillow for the
+          # Jetson daemon's camera, which its page names: each at the newest release 3.10 has
+          uv pip install --python "$RUNNER_TEMP/bridges" pytest==9.2.0 pytest-asyncio==1.5.0 pytest-timeout==2.4.0 numpy==2.2.6 pillow==12.3.0
+          # the one test here that reads Roboglot's own colour detector is left to `test`
+          "$RUNNER_TEMP/bridges/bin/python" -m pytest --noconftest tests/test_bridges_hostile_peers.py tests/test_jetson_hostd.py --deselect tests/test_jetson_hostd.py::test_the_fake_cameras_frame_is_one_roboglots_colour_detector_can_see --junitxml="${{ runner.temp }}/junit/bridges.xml"
+      - name: Failed tests, in the job's summary
+        if: ${{ !cancelled() }}
+        run: uv run --no-project python scripts/ci_failed_tests.py "${{ runner.temp }}/junit/bridges.xml"
 
   ui:
     name: ui · the page roboglot ui serves

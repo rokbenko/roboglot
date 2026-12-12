@@ -30,7 +30,7 @@ A bare `uv sync` is the whole setup. It builds `.venv` on the Python `.python-ve
 
 ### What to run before a push
 
-Before a push, run what CI's test job runs, in its order:
+Before a push, run what CI's `lint`, `types` and `test` jobs run, in that order:
 
 ```bash
 uv lock --check

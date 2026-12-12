@@ -112,7 +112,8 @@ updates:
       interval: "weekly"
     cooldown:
       default-days: 7
-  # The hooks .pre-commit-config.yaml fetches by tag. ruff's hook is local, run from uv.lock, so
+  # The hooks .pre-commit-config.yaml fetches, by commit with the release in a `# frozen:` comment,
+  # as the actions are. ruff's hook is local, run from uv.lock, so
   # it moves with the tooling group above.
   - package-ecosystem: "pre-commit"
     directory: "/"
