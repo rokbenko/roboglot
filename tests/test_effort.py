@@ -30,7 +30,8 @@ runner = CliRunner()
 
 
 def _claude(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Anthropic's SDK, as much of it as building a provider touches: CI installs none."""
+    """Anthropic's SDK, as much of it as building a provider touches. CI's test jobs
+    install none."""
 
     class FakeAnthropic:
         def __init__(self, **_kwargs: Any) -> None:

@@ -15,7 +15,7 @@ set -euo pipefail
 
 # The uv release CI runs: every setup-uv step in .github/workflows/ installs this one, and
 # tests/test_workflows.py holds them equal, so a bump here moves them all.
-uv_version=0.12.21
+uv_version=0.13.15
 
 : "${ROS_DISTRO:?run this in an official ROS 2 image, which sets ROS_DISTRO}"
 export DEBIAN_FRONTEND=noninteractive

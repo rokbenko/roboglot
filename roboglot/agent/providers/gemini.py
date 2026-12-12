@@ -263,10 +263,13 @@ class GeminiProvider:
             # host with the key still on it, and the whole body, frames included, on a 307 or a
             # 308. Handed over as a client, it also keeps the call off aiohttp, which the library
             # prefers wherever something else installed it, and which is told nothing of this.
+            # The options go as a dict, which the library makes its `HttpOptions` of, and its own
+            # `HttpOptionsDict` leaves out `httpx_async_client`, a field `HttpOptions` has: hence
+            # the one ignore, which a type checker with the library installed needs.
             client = genai.Client(
                 api_key=key,
                 vertexai=False,
-                http_options={
+                http_options={  # type: ignore[arg-type]
                     "base_url": self.address,
                     "api_version": API_VERSION,
                     "timeout": round(CALL_TIMEOUT_S * 1000),

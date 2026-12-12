@@ -31,8 +31,140 @@ env:
   UV_LOCKED: "1"
 
 jobs:
+  # Whether a pull request moves anything but pages. Where it moves pages alone, `lint`,
+  # `workflows` and `docs` run and every other job is skipped, which `ok` counts as passed: a
+  # change to a guide waited twenty minutes for macOS to run a suite it cannot change. Everything
+  # else runs everything: a push to main or to a release branch, a tag, a run by hand, a pull
+  # request whose files could not be listed or that has too many for the list to be whole. A
+  # README that a package's PyPI page is made of, the changelog, which a script reads, and any
+  # Python file under `docs/` are not pages here, so a mistake in this list runs too much and never
+  # too little. `tests/test_workflows.py` holds the list.
+  changes:
+    name: changes · whether anything but pages moved
+    runs-on: ubuntu-latest
+    # It takes seconds. Without a limit, a hang would run to GitHub's six hours.
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read # the list of the pull request's files, and nothing else
+    outputs:
+      code: ${{ steps.files.outputs.code }}
+    steps:
+      - name: The files the pull request changes, and whether one is more than a page
+        id: files
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          PR: ${{ github.event.pull_request.number }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -uo pipefail
+          everything() { echo "$1, so everything runs"; echo "code=true" >> "$GITHUB_OUTPUT"; exit 0; }
+          [ "$EVENT" = pull_request ] || everything "a $EVENT, not a pull request"
+          files=$(gh api "repos/$REPO/pulls/$PR/files" --paginate --jq '.[].filename') ||
+            everything "the pull request's files could not be listed"
+          count=$(grep -c . <<<"$files")
+          # GitHub lists at most 3000 files of a pull request
+          [ "$count" -gt 0 ] && [ "$count" -lt 3000 ] || everything "$count files listed"
+          code=false
+          while IFS= read -r path; do
+            case "$path" in
+              docs/*.py) ;;
+              docs/* | bridge/*/README.md | .github/PULL_REQUEST_TEMPLATE.md) continue ;;
+              CODE_OF_CONDUCT.md | CONTRIBUTING.md | PLAN.md | RELEASING.md | SECURITY.md | SUPPORT.md) continue ;;
+            esac
+            echo "more than a page: $path"
+            code=true
+          done <<<"$files"
+          echo "$count files, code=$code"
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+
+  # What reads the files and runs none of them, once: it says the same on every platform and every
+  # Python, and it ran on each cell of `test` until each cell's first minutes were spent on it.
+  lint:
+    name: lint · the lock, ruff and the hooks
+    runs-on: ubuntu-latest
+    # It takes about a minute. Without a limit, a hang would run to GitHub's six hours.
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          # One uv everywhere: the release the rosarm contract's run.sh pins, which
+          # tests/test_workflows.py holds every setup-uv step to.
+          version: "0.13.15"
+          enable-cache: true # zizmor: ignore[cache-poisoning] no run here publishes what it builds
+      - name: Lock is current
+        # `uv sync` re-locks in silence when pyproject has drifted, so a stale lock used to
+        # reach a release rather than a CI failure. roboglot[alohamini] once shipped unlocked.
+        run: uv lock --check
+      - name: Sync (the lock's ruff, which the hooks run too)
+        id: sync
+        run: uv sync --python 3.12
+      - name: Lint
+        run: uv run ruff check .
+      # each of these two whatever the one before it said, so one push hears all of it
+      - name: Format
+        if: ${{ !cancelled() && steps.sync.outcome == 'success' }}
+        run: uv run ruff format --check .
+      - name: The hooks a commit runs, over every file
+        # The hooks are those .pre-commit-config.yaml names, at the release it names, and ruff's two
+        # are this job's own ruff. The runner is pinned here and stands in no lock: it brings
+        # virtualenv, which the lock cannot take (CONTRIBUTING.md). A hook that rewrote a file fails,
+        # and the log shows what it rewrote.
+        if: ${{ !cancelled() && steps.sync.outcome == 'success' }}
+        run: uvx pre-commit==4.7.0 run --all-files --show-diff-on-failure --color always
+
+  # mypy reads the standard library as the platform it is told has it, so one Linux runner checks
+  # the branches `sys.platform` picks on all three. What it reads of other people's packages is what
+  # Linux installs, and no module here imports a package that only Windows or macOS has, so a run on
+  # either would read nothing more.
+  types:
+    name: types · py${{ matrix.python }} · linux, darwin and win32
+    needs: changes # a pull request of pages alone runs none of this
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        # The oldest Python, the one `.python-version` names and the newest: the packages the lock
+        # holds on each differ, numpy and its stubs above all, so each is read in an environment of
+        # its own.
+        python: ["3.11", "3.12", "3.15"]
+    env:
+      # every `uv run` stays on the cell's Python, as in `test`
+      UV_PYTHON: ${{ matrix.python }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.15"
+          enable-cache: true # zizmor: ignore[cache-poisoning] no run here publishes what it builds
+      # With the vendors' libraries, because mypy reads a library it cannot find as `Any`: without
+      # them a call that no longer fits a new major of anthropic or google-genai types cleanly, and
+      # two did, unseen, until a run with the libraries met them.
+      - name: Sync (dev, and Claude's, OpenAI's, Gemini's and TypeSafe's libraries, typed as they are)
+        id: sync
+        run: uv sync --python ${{ matrix.python }} --extra all --extra decision
+      - name: Types, as Linux has them
+        run: uv run mypy --platform linux
+      # whatever the platform before it said, as long as there is an environment to read
+      - name: Types, as macOS has them
+        if: ${{ !cancelled() && steps.sync.outcome == 'success' }}
+        run: uv run mypy --platform darwin
+      - name: Types, as Windows has them
+        if: ${{ !cancelled() && steps.sync.outcome == 'success' }}
+        run: uv run mypy --platform win32
+
   test:
     name: py${{ matrix.python }} · ${{ matrix.os }}
+    needs: changes # a pull request of pages alone runs none of this
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ${{ matrix.os }}
     # Without a limit a hung test ran to GitHub's six hour limit, three times on macOS, and
     # the log named nothing. With it the job fails in 30 minutes at most, and the two
@@ -61,6 +193,8 @@ jobs:
         # added here and to the classifiers together, which tests/test_workflows.py holds.
         python: ["3.11", "3.12", "3.13", "3.14", "3.15"]
         exclude:
+          # `coverage` runs this one, under pytest-cov, so that the suite runs once on it
+          - { os: ubuntu-latest, python: "3.12" }
           - { os: macos-latest, python: "3.12" }
           - { os: macos-latest, python: "3.13" }
           - { os: macos-latest, python: "3.14" }
@@ -75,24 +209,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          # One uv everywhere: the release the rosarm contract's run.sh pins, which
-          # tests/test_workflows.py holds every setup-uv step to.
-          version: "0.12.21"
+          version: "0.13.15"
           enable-cache: true # zizmor: ignore[cache-poisoning] no run here publishes what it builds
-      - name: Lock is current
-        # `uv sync` re-locks in silence when pyproject has drifted, so a stale lock used to
-        # reach a release rather than a CI failure. roboglot[alohamini] once shipped unlocked.
-        run: uv lock --check
       - name: Sync (default deps + the dev group — every adapter, no SDKs, no keys)
         run: uv sync --python ${{ matrix.python }}
-      - name: Lint
-        run: uv run ruff check .
-      - name: Format
-        run: uv run ruff format --check .
-      - name: Types
-        run: uv run mypy
       - name: Tests (no network, no API keys)
         # Each pytest step writes a JUnit file outside the checkout, and the last step of the job
         # puts the tests that failed in the job's summary, so nobody reads a log to find them.
@@ -110,27 +232,246 @@ jobs:
         if: ${{ !cancelled() }}
         run: uv run --no-project python scripts/ci_failed_tests.py "${{ runner.temp }}/junit/tests.xml" "${{ runner.temp }}/junit/serial.xml"
 
+  # `test`'s cell of Linux and 3.12, the Python `.python-version` names, run under pytest-cov in
+  # its place, so nothing runs twice. No number gates anything: the share of each package's lines
+  # the suite ran goes into the job's summary, and the XML is kept for a week, for whoever wants to
+  # see which lines. A test that starts Roboglot in a child process counts nothing of the child's.
+  coverage:
+    name: coverage · py3.12 · ubuntu-latest, the suite under pytest-cov
+    needs: changes # a pull request of pages alone runs none of this
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
+    runs-on: ubuntu-latest
+    # as `test`, whose cell this is
+    timeout-minutes: 30
+    env:
+      UV_PYTHON: "3.12"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.15"
+          enable-cache: true # zizmor: ignore[cache-poisoning] no run here publishes what it builds
+      - name: Sync (default deps + the dev group, pytest-cov among it)
+        run: uv sync --python 3.12
+      # The data outside the checkout: a worker's `.coverage.*` at its root is a file the sdist
+      # would take, which tests/test_pypi_readme.py would find, as it found the nightly's (#224).
+      - name: Where the coverage data goes
+        run: echo "COVERAGE_FILE=$RUNNER_TEMP/coverage/.coverage" >> "$GITHUB_ENV" && mkdir -p "$RUNNER_TEMP/coverage"
+      - name: Tests (no network, no API keys), under coverage
+        run: uv run pytest -n auto -m "not serial" --cov=roboglot --cov=adapters --cov=bridge --cov-report= --junitxml="${{ runner.temp }}/junit/tests.xml"
+      - name: The tests that hold a margin on a wall clock, on their own, under coverage
+        if: ${{ !cancelled() }}
+        run: uv run pytest -m serial --cov=roboglot --cov=adapters --cov=bridge --cov-append --cov-report= --junitxml="${{ runner.temp }}/junit/serial.xml"
+      - name: Validate starter tasks
+        run: uv run roboglot validate tasks/*.glot
+      - name: Each package's share of lines run, in the job's summary
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          uv run coverage xml -o "$RUNNER_TEMP/coverage/coverage.xml"
+          uv run coverage json -o "$RUNNER_TEMP/coverage/coverage.json"
+          uv run --no-project python - "$RUNNER_TEMP/coverage/coverage.json" >> "$GITHUB_STEP_SUMMARY" <<'PY'
+          import json
+          import sys
+          from collections import defaultdict
+
+          # by package: the core, each adapter and each bridge, as its path in the checkout says
+          lines, run = defaultdict(int), defaultdict(int)
+          for path, measured in json.load(open(sys.argv[1]))["files"].items():
+              parts = path.replace("\\", "/").split("/")
+              package = parts[0] if parts[0] == "roboglot" else "/".join(parts[:2])
+              lines[package] += measured["summary"]["num_statements"]
+              run[package] += measured["summary"]["covered_lines"]
+          print("| package | statements | run | share |\n|---|--:|--:|--:|")
+          for package in sorted(lines):
+              print(f"| {package} | {lines[package]} | {run[package]} | {run[package] / max(1, lines[package]):.0%} |")
+          total, ran = sum(lines.values()), sum(run.values())
+          print(f"| **all** | {total} | {ran} | {ran / max(1, total):.0%} |")
+          PY
+      - name: The coverage XML, kept for a week
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-xml
+          path: ${{ runner.temp }}/coverage/coverage.xml
+          retention-days: 7
+          if-no-files-found: error
+      - name: Failed tests, in the job's summary
+        if: ${{ !cancelled() }}
+        run: uv run --no-project python scripts/ci_failed_tests.py "${{ runner.temp }}/junit/tests.xml" "${{ runner.temp }}/junit/serial.xml"
+
+  # The suite on the oldest Python with every direct dependency at the lowest release pyproject.toml
+  # allows, the vendors' libraries among them, and outside the lock on purpose: the lock holds the
+  # newest, and a floor nothing ever installed is one nobody knows is true. A floor the suite fails
+  # on is raised to the lowest release it passes on.
+  lowest:
+    name: lowest · py3.11 · every direct dependency at its floor
+    needs: changes # a pull request of pages alone runs none of this
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      # the vendors' libraries at their floors are what this job is for: one that did not install
+      # fails the run, where its tests would skip (tests/conftest.py)
+      ROBOGLOT_REQUIRE_SDKS: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.15"
+          # no lock to key a cache on
+          enable-cache: false
+      - name: The lowest releases pyproject.toml allows, and no lock
+        run: |
+          set -euo pipefail
+          uv venv --python 3.11 "$RUNNER_TEMP/lowest"
+          editable=(-e ".[all,decision]")
+          for adapter in adapters/*/; do editable+=(-e "$adapter"); done
+          uv pip install --python "$RUNNER_TEMP/lowest" --resolution lowest-direct "${editable[@]}" --group dev
+      - name: Which releases this run is about
+        run: uv pip freeze --python "$RUNNER_TEMP/lowest" | grep -iE '^(typer|rich|pydantic|pyyaml|numpy|pillow|segno|python-dotenv|mcp|anyio|cryptography|prompt-toolkit|anthropic|openai|google-genai|typesafe-sdk)=='
+      - name: The suite on them
+        run: |
+          "$RUNNER_TEMP/lowest/bin/python" -m pytest -n auto -m "not serial" --junitxml="${{ runner.temp }}/junit/tests.xml"
+      - name: The tests that hold a margin on a wall clock, on their own
+        if: ${{ !cancelled() }}
+        run: |
+          "$RUNNER_TEMP/lowest/bin/python" -m pytest -m serial --junitxml="${{ runner.temp }}/junit/serial.xml"
+      - name: Failed tests, in the job's summary
+        if: ${{ !cancelled() }}
+        run: uv run --no-project python scripts/ci_failed_tests.py "${{ runner.temp }}/junit/tests.xml" "${{ runner.temp }}/junit/serial.xml"
+
+  # Every request Roboglot sends through a vendor's own library, and what it makes of the answer,
+  # with the library installed and the vendor replaced by a stand-in on 127.0.0.1. The library and
+  # the lock move every week, and `test` installs no vendor's library, so this is where a release of
+  # one that sends something else is met before a person meets it.
+  #
+  # The job has no key and reaches no vendor. The newest Python is here beside the oldest because
+  # from 3.14 on TypeSafe's library compresses a long request by itself.
+  vendors:
+    name: vendors · py${{ matrix.python }} · the real libraries, the vendors played on 127.0.0.1
+    needs: changes # a pull request of pages alone runs none of this
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.11", "3.15"]
+    env:
+      # without it a library that did not install would skip its tests and the job would go green
+      # having proved nothing (tests/conftest.py)
+      ROBOGLOT_REQUIRE_SDKS: "1"
+      # every `uv run` stays on the cell's Python, as in `test`
+      UV_PYTHON: ${{ matrix.python }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.15"
+          enable-cache: true # zizmor: ignore[cache-poisoning] no run here publishes what it builds
+      - name: Sync (dev, Claude's, OpenAI's and Gemini's libraries, and TypeSafe's for the decision LLM)
+        run: uv sync --python ${{ matrix.python }} --extra all --extra decision
+      - name: Which releases this run is about
+        run: uv pip freeze | grep -iE '^(anthropic|openai|google-genai|typesafe-sdk|httpx2?|pydantic)=='
+      - name: Every request through the real libraries
+        run: uv run pytest tests/test_anthropic_wire.py tests/test_gemini_wire.py tests/test_openai_headers_wire.py tests/test_openrouter_wire.py tests/test_decisions_api_wire.py tests/test_systemone_wire.py --junitxml="${{ runner.temp }}/junit/vendors.xml"
+      - name: Failed tests, in the job's summary
+        if: ${{ !cancelled() }}
+        run: uv run --no-project python scripts/ci_failed_tests.py "${{ runner.temp }}/junit/vendors.xml"
+
   # The claim the split exists to make: the core on its own is the loop and no robot, and it
   # says so rather than failing somewhere confusing. Proven against built wheels rather than
-  # the working tree, because that is what somebody actually installs.
+  # the working tree, because that is what somebody actually installs. And every other file it
+  # builds is checked as PyPI reads it and installed as a person would: each adapter's wheel runs
+  # a task on its mock, and the core's sdist installs as a packager builds it.
   packaging:
-    name: a bare install brings no robot
+    name: packaging · every file built, checked and installed
+    needs: changes # a pull request of pages alone runs none of this
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
-    # It takes under a minute. Without a limit, a hang would run to GitHub's six hours.
+    # It took under a minute before every wheel ran its mock. Without a limit, a hang would run to
+    # GitHub's six hours.
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          version: "0.12.21"
+          version: "0.13.15"
           enable-cache: true # zizmor: ignore[cache-poisoning] no run here publishes what it builds
       - name: Build every package
         run: uv build --all-packages --out-dir dist
       # what RELEASING.md runs on the files it publishes, which nobody can take back
       - name: Every built file says and holds what it should
         run: python scripts/check_dist.py dist
+      # PyPI's own reading of each file's metadata and page, a warning failing as an error does. The
+      # release is pinned here and stands in no lock, as the hooks' runner is.
+      - name: All 22 files pass twine's strict check
+        run: |
+          set -euo pipefail
+          files=(dist/*.whl dist/*.tar.gz)
+          test "${#files[@]}" -eq 22
+          uvx twine==7.0.0 check --strict dist/*.whl dist/*.tar.gz
+      - name: Every adapter's wheel at once, and each one's mock runs a task
+        shell: bash
+        run: |
+          set -euo pipefail
+          uv venv --python 3.12 every
+          uv pip install --python every dist/*.whl
+          mkdir runs-of-every && cd runs-of-every
+          ../every/bin/python - <<'PY'
+          import json, subprocess, time
+          from roboglot.glotfile.parser import load_glot
+
+          # rosbridge has no task of its own, and its page runs a goal on its mock
+          GOALS = {"rosbridge": "walk in a square"}
+
+          def roboglot(*args):
+              return subprocess.run(["../every/bin/roboglot", *args], capture_output=True, text=True)
+
+          rows = json.loads(roboglot("doctor", "--json").stdout)["adapters"]
+          adapters = [r["name"] for r in rows if r["kind"] == "adapter"]
+          assert len(adapters) == 10 and all(r["adapter_installed"] for r in rows if r["kind"] == "adapter"), rows
+          hello = set(load_glot("../tasks/hello-world.glot").frontmatter.verbs.allow)
+          failed = []
+          for adapter in adapters:
+              robot = f"{adapter}:mock"
+              listed = roboglot("list-verbs", "--robot", robot, "--json").stdout.splitlines()
+              # a task names a verb by its name or by an alias, as `walk` is `move`'s
+              verbs = {n for line in listed for d in [json.loads(line)] for n in [d["name"], *d["aliases"]]}
+              if hello <= verbs:
+                  what = ["../tasks/hello-world.glot"]
+              elif adapter in GOALS:
+                  what = ["--goal", GOALS[adapter]]
+              else:
+                  what = [f"../tasks/{adapter.replace('_', '-')}-lookout.glot"]
+              started = time.monotonic()
+              done = roboglot("run", *what, "--robot", robot, "--llm", "fake", "--no-memory")
+              print(f"{robot}: {' '.join(what)}, exit {done.returncode}, {time.monotonic() - started:.1f} s")
+              if done.returncode != 0:
+                  failed.append(robot)
+                  print(done.stdout[-2000:], done.stderr[-2000:])
+          assert not failed, failed
+          PY
+      # what a distribution's packager builds from, and the one file nothing else here installs;
+      # with one robot, because the core alone has no verb a task asks for
+      - name: The core from its sdist runs a task
+        shell: bash
+        run: |
+          set -euo pipefail
+          uv venv --python 3.12 from-sdist
+          uv pip install --python from-sdist dist/roboglot-*.tar.gz dist/roboglot_microduck-*.whl
+          ./from-sdist/bin/roboglot --version
+          mkdir runs-of-sdist && cd runs-of-sdist
+          ../from-sdist/bin/roboglot run hello-world --llm fake --robot microduck:mock --no-memory
       - name: Install the core alone
         run: |
           uv venv --python 3.12 bare
@@ -193,8 +534,56 @@ jobs:
           ! grep -q introspect verbs.txt
           ./cell/bin/roboglot doctor --robot rosarm:mock --json > report.json
 
+  # What runs on a robot's own computer, `bridge/*/*.py`, starts on the Python that computer has:
+  # a Jetson on JetPack 6 has 3.10, under Roboglot's own floor, so no other job runs these files
+  # on it. Each one is started with nothing installed, which is what its page asks for, and the
+  # tests that need a bridge and not Roboglot run beside it, without the suite's conftest, which
+  # imports Roboglot.
+  bridges:
+    name: bridges · py3.10 · what a robot's own computer runs
+    needs: changes # a pull request of pages alone runs none of this
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
+    runs-on: ubuntu-latest
+    # It takes about two minutes. Without a limit, a hang would run to GitHub's six hours.
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.15"
+          # a Python and five wheels, and no lock to key a cache on
+          enable-cache: false
+      - name: Each bridge starts and answers --help, with nothing installed
+        run: |
+          set -euo pipefail
+          uv python install 3.10
+          python=$(uv python find 3.10)
+          "$python" -c 'import sys; assert sys.version_info[:2] == (3, 10), sys.version'
+          for script in bridge/*/*.py; do
+            echo "::group::$script"
+            "$python" -I "$script" --help
+            echo "::endgroup::"
+          done
+      - name: The tests that need a bridge and not Roboglot
+        run: |
+          set -euo pipefail
+          uv venv --python 3.10 "$RUNNER_TEMP/bridges"
+          # pytest and its two plugins at the lock's releases; numpy for the ToddlerBot bridge's
+          # fake body, which the toddlerbot install its page asks for brings, and Pillow for the
+          # Jetson daemon's camera, which its page names: each at the newest release 3.10 has
+          uv pip install --python "$RUNNER_TEMP/bridges" pytest==9.2.0 pytest-asyncio==1.5.0 pytest-timeout==2.4.0 numpy==2.2.6 pillow==12.3.0
+          # the one test here that reads Roboglot's own colour detector is left to `test`
+          "$RUNNER_TEMP/bridges/bin/python" -m pytest --noconftest tests/test_bridges_hostile_peers.py tests/test_jetson_hostd.py --deselect tests/test_jetson_hostd.py::test_the_fake_cameras_frame_is_one_roboglots_colour_detector_can_see --junitxml="${{ runner.temp }}/junit/bridges.xml"
+      - name: Failed tests, in the job's summary
+        if: ${{ !cancelled() }}
+        run: uv run --no-project python scripts/ci_failed_tests.py "${{ runner.temp }}/junit/bridges.xml"
+
   ui:
     name: ui · the page roboglot ui serves
+    needs: changes # a pull request of pages alone runs none of this
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
     # The files that need Streamlit, with it installed: the page's screens, its token, and a
     # goal, a chat and a Stop run through it end to end. The page's plain modules and the JSON
@@ -208,9 +597,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          version: "0.12.21"
+          version: "0.13.15"
           enable-cache: true # zizmor: ignore[cache-poisoning] no run here publishes what it builds
       - name: Sync (dev + the ui extra, Streamlit and what it brings)
         run: uv sync --python 3.12 --extra ui
@@ -235,6 +624,8 @@ jobs:
 
   onboard:
     name: onboard · py${{ matrix.python }} · bleak and dbus-fast
+    needs: changes # a pull request of pages alone runs none of this
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
     # `roboglot onboard` runs on a robot's own computer, and its Bluetooth half is BlueZ over D-Bus,
     # so bleak and dbus-fast install on Linux only and only with the onboard extra. Everything of
@@ -245,10 +636,9 @@ jobs:
     # and carrying a central's link frames, on a private bus that dbus-run-session starts and
     # stops. bleak's scanner and client never run here: they talk to a real bluetoothd.
     #
-    # It is also the one job with the openai SDK installed (the onboard extra brings it for the
-    # robot's brain) and, with the lan extra, paho-mqtt. So the three files that hold Roboglot's
-    # requests to the real SDK on a local fake server run here, and so does the MQTT bus's test of
-    # the real paho client: every other job skips them, as their own skips say.
+    # It is also the one job with paho-mqtt installed, through the lan extra, so the MQTT bus's test
+    # of the real paho client runs here: every other job skips it, as its own skip says. The openai
+    # library comes with the onboard extra for the robot's brain, and its requests are `vendors`'.
     #
     # A matrix of two, because dbus-fast has a wheel per Python and a Jetson's JetPack 6 runs 3.10
     # or a uv-managed 3.12, and 3.11 is the floor Roboglot keeps. The newer Pythons run in `test`
@@ -272,9 +662,9 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends dbus
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          version: "0.12.21"
+          version: "0.13.15"
           enable-cache: true # zizmor: ignore[cache-poisoning] no run here publishes what it builds
       - name: Sync (dev, the onboard extra, which on Linux brings bleak and dbus-fast, and lan for paho-mqtt)
         run: uv sync --python ${{ matrix.python }} --extra onboard --extra lan
@@ -282,8 +672,8 @@ jobs:
         run: uv run python -c "import bleak, dbus_fast, zeroconf, openai, paho.mqtt.client; print('bleak, dbus-fast, openai and paho-mqtt import')"
       - name: Types, with bleak's and dbus-fast's own present
         run: uv run mypy
-      - name: The radio with the extra installed, the BlueZ half against a fake BlueZ, the LAN browse on loopback, the openai SDK's requests and the real paho client
-        run: dbus-run-session -- uv run pytest tests/test_radio.py tests/test_extras_absent.py tests/test_radio_bluez_core.py tests/test_radio_bluez_privacy.py tests/test_radio_bluez_objects.py tests/test_radio_bluez_bus.py tests/test_lan_passport_browser.py tests/test_decisions_api_wire.py tests/test_openai_headers_wire.py tests/test_openrouter_wire.py tests/test_mqtt_bus.py --junitxml="${{ runner.temp }}/junit/onboard.xml"
+      - name: The radio with the extra installed, the BlueZ half against a fake BlueZ, the LAN browse on loopback and the real paho client
+        run: dbus-run-session -- uv run pytest tests/test_radio.py tests/test_extras_absent.py tests/test_radio_bluez_core.py tests/test_radio_bluez_privacy.py tests/test_radio_bluez_objects.py tests/test_radio_bluez_bus.py tests/test_lan_passport_browser.py tests/test_mqtt_bus.py --junitxml="${{ runner.temp }}/junit/onboard.xml"
       - name: Failed tests, in the job's summary
         if: ${{ !cancelled() }}
         run: uv run --no-project python scripts/ci_failed_tests.py "${{ runner.temp }}/junit/onboard.xml"
@@ -315,6 +705,8 @@ jobs:
   # older one.
   policy:
     name: policy · torch cpu + lerobot, a tiny ACT and a tiny X-VLA offline
+    needs: changes # a pull request of pages alone runs none of this
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     env:
@@ -329,9 +721,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          version: "0.12.21"
+          version: "0.13.15"
           enable-cache: true # zizmor: ignore[cache-poisoning] no run here publishes what it builds
       - name: Sync (default deps + the dev group)
         run: uv sync --python 3.12
@@ -362,9 +754,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          version: "0.12.21"
+          version: "0.13.15"
           # uvx fetches one wheel here, and there is no lock to key a cache on
           enable-cache: false
       - name: actionlint
@@ -386,3 +778,66 @@ jobs:
         # Offline: what the files say, and not what an advisory database says tonight, which
         # Dependabot's alerts already carry for every action pinned here.
         run: uvx zizmor==1.32.0 --offline --no-progress .github/workflows .github/dependabot.yml
+
+  # A pull request of pages alone, which runs no `test`: the tests that read the pages, and every
+  # script that writes a block into one, asked whether it would write something else. Where
+  # anything else moved, `test` runs all of these among the rest, and this does not run.
+  docs:
+    name: docs · the pages, where nothing else moved
+    needs: changes
+    if: ${{ needs.changes.outputs.code == 'false' }}
+    runs-on: ubuntu-latest
+    # A few minutes. Without a limit, a hang would run to GitHub's six hours.
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.15"
+          enable-cache: true # zizmor: ignore[cache-poisoning] no run here publishes what it builds
+      - name: Sync (default deps + the dev group)
+        run: uv sync --python 3.12
+      - name: Every block a script writes into a page is the one it would write
+        run: |
+          set -euo pipefail
+          for script in scripts/*_docs.py; do
+            echo "::group::$script --check"
+            uv run python "$script" --check
+            echo "::endgroup::"
+          done
+      - name: The tests that read the pages
+        if: ${{ !cancelled() }}
+        run: uv run pytest -n auto tests/test_docs.py tests/test_llm_wording.py tests/test_names.py tests/test_docs_commands.py tests/test_project_files.py tests/test_pypi_readme.py tests/test_arm_bench.py --junitxml="${{ runner.temp }}/junit/docs.xml"
+      - name: Failed tests, in the job's summary
+        if: ${{ !cancelled() }}
+        run: uv run --no-project python scripts/ci_failed_tests.py "${{ runner.temp }}/junit/docs.xml"
+
+  # The one row a person looks at, and the one a branch rule can name: it needs every other job,
+  # and fails where one failed or was cancelled. A job skipped on purpose, as a pull request of
+  # pages alone skips most, passes here.
+  ok:
+    name: ok
+    needs: [changes, lint, types, test, coverage, lowest, vendors, packaging, bridges, ui, onboard, policy, workflows, docs]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    # It takes seconds. Without a limit, a hang would run to GitHub's six hours.
+    timeout-minutes: 5
+    steps:
+      - name: Every job passed, or was skipped on purpose
+        env:
+          # each job's result, by its id
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+
+          results = {job: need["result"] for job, need in json.loads(os.environ["RESULTS"]).items()}
+          for job, result in sorted(results.items()):
+              print(f"{job}: {result}")
+          failed = sorted(job for job, result in results.items() if result not in ("success", "skipped"))
+          if failed:
+              raise SystemExit(f"did not pass: {', '.join(failed)}")
+          PY
