@@ -39,6 +39,7 @@ from roboglot.onboard.store import OnboardDir
 from roboglot.passport import document
 from roboglot.radio import NoRadio
 from tests.linux_board_fixtures import DRAGON_Q6A, UBUNTU_24
+from tests.support import one_line
 
 # this file builds services: the real end of the process stays out of the run of tests' reach
 from tests.test_onboard_service import no_real_end_of_process  # noqa: F401
@@ -46,10 +47,6 @@ from tests.test_onboard_service import no_real_end_of_process  # noqa: F401
 runner = CliRunner()
 PASSPHRASE = "a passphrase for these tests only"
 COURIER = "g1-edu-mock"
-
-
-def flat(output: str) -> str:
-    return " ".join(output.split())
 
 
 @pytest.fixture
@@ -132,7 +129,7 @@ def test_a_board_named_once_is_remembered_so_nothing_later_needs_the_flag(
     home = tmp_path / "robot"
     first = onboard_named(home, robot_file, secret)
     assert first.exit_code == 0, first.output
-    said = flat(first.output)
+    said = one_line(first.output)
     assert "Radxa Dragon Q6A (other, Ubuntu 24.04.4 LTS)" in said
     assert "--board" not in said, "the line that says how to start it needs no flag"
     assert (home / "board").read_text(encoding="utf-8") == "generic\n"
@@ -162,7 +159,7 @@ def test_a_board_named_once_is_remembered_so_nothing_later_needs_the_flag(
         ],
     )
     assert again.exit_code == 0, again.output
-    assert "its passport is signed and current" in flat(again.output)
+    assert "its passport is signed and current" in one_line(again.output)
 
 
 def test_the_service_finds_the_remembered_board_as_the_unit_starts_it_with_no_flag(
@@ -182,7 +179,7 @@ def test_the_service_finds_the_remembered_board_as_the_unit_starts_it_with_no_fl
 
     monkeypatch.setattr(boards, "detect", detect)
     served = runner.invoke(app, ["onboard", "serve", "--dir", str(home)])
-    assert served.exit_code == 1 and "all this test wanted" in flat(served.output)
+    assert served.exit_code == 1 and "all this test wanted" in one_line(served.output)
     assert asked == ["generic"]
 
 
@@ -225,7 +222,7 @@ def test_a_remembered_board_nothing_provides_says_so(
     signed = runner.invoke(
         app, ["onboard", "sign", "--dir", str(home), "--passphrase-file", str(secret)]
     )
-    assert signed.exit_code == 1 and "no board called 'gone-plugin'" in flat(signed.output)
+    assert signed.exit_code == 1 and "no board called 'gone-plugin'" in one_line(signed.output)
 
 
 def adapter_opened(home: Path, monkeypatch: pytest.MonkeyPatch, **asked: Any) -> str | None:
@@ -520,7 +517,7 @@ def test_an_adapter_that_exits_ends_no_command_that_reads_it(
     assert said in status_said(home)["robot.yaml"]
     signing = ["onboard", "sign", "--board", "sim", "--dir", str(home)]
     done = runner.invoke(app, [*signing, "--passphrase-file", str(secret)])
-    assert done.exit_code == 1 and said in flat(done.output)
+    assert done.exit_code == 1 and said in one_line(done.output)
 
 
 def test_sign_says_so_when_the_running_service_will_not_take_it(
@@ -536,11 +533,11 @@ def test_sign_says_so_when_the_running_service_will_not_take_it(
         return {"ok": True, "passport_refused": "signed on another computer"}
 
     monkeypatch.setattr("roboglot.cli._tell_service", refuses)
-    said = flat(runner.invoke(app, argv).output)
+    said = one_line(runner.invoke(app, argv).output)
     assert "keeps the passport it had" in said and "signed on another computer" in said
     assert "serves it from now on" not in said
     monkeypatch.setattr("roboglot.cli._tell_service", lambda _home, _op: {"ok": True})
-    assert "serves it from now on" in flat(runner.invoke(app, argv).output)
+    assert "serves it from now on" in one_line(runner.invoke(app, argv).output)
 
 
 def test_sign_says_so_when_the_running_service_could_not_serve_it(
@@ -560,10 +557,10 @@ def test_sign_says_so_when_the_running_service_could_not_serve_it(
         return {"ok": True, "pins": 0, "unserved": why}
 
     monkeypatch.setattr("roboglot.cli._tell_service", unserved)
-    said = flat(runner.invoke(app, argv).output)
+    said = one_line(runner.invoke(app, argv).output)
     assert f"the running service does not serve it: {why}" in said
     assert "serves it from now on" not in said
-    wizard = flat(onboard(tmp_path / "another", robot_file, secret).output)
+    wizard = one_line(onboard(tmp_path / "another", robot_file, secret).output)
     assert f"the running service does not serve it: {why}" in wizard
 
 
@@ -574,7 +571,7 @@ def test_the_wizard_says_so_when_the_running_service_will_not_take_it(
         return {"ok": True, "passport_refused": "signed on another computer"}
 
     monkeypatch.setattr("roboglot.cli._tell_service", refuses)
-    said = flat(onboard(tmp_path / "robot", robot_file, secret).output)
+    said = one_line(onboard(tmp_path / "robot", robot_file, secret).output)
     assert "keeps the passport it had" in said and "signed on another computer" in said
 
 
@@ -865,7 +862,7 @@ def test_the_wizard_says_why_it_cannot_sign_a_file_a_passport_refuses(
     )
     assert again.exit_code == 1
     assert isinstance(again.exception, SystemExit), "said plainly, not a traceback"
-    assert "mass_kg" in flat(again.output)
+    assert "mass_kg" in one_line(again.output)
 
 
 def test_a_passport_file_that_is_not_text_does_not_check_out_everywhere_it_is_read(
@@ -889,7 +886,7 @@ def test_a_passport_file_that_is_not_text_does_not_check_out_everywhere_it_is_re
     for how in ([], ["--json"], ["--jws"]):
         shown = runner.invoke(app, ["onboard", "show", "--dir", str(home), *how])
         assert shown.exit_code == 1 and isinstance(shown.exception, SystemExit), how
-        assert "does not check out" in flat(shown.output), how
+        assert "does not check out" in one_line(shown.output), how
     started = service.Service(
         OnboardDir(home),
         facts=boards.detect("sim")[1],
@@ -960,8 +957,8 @@ def test_the_wizard_and_sign_say_why_they_cannot_sign_for_a_body_they_cannot_rea
     )
     assert done.exit_code == 1
     assert isinstance(done.exception, SystemExit), "said plainly, not a traceback"
-    assert "the body robot.yaml names cannot be read here" in flat(done.output)
-    assert told in flat(done.output)
+    assert "the body robot.yaml names cannot be read here" in one_line(done.output)
+    assert told in one_line(done.output)
     assert not (home / "passport.jws").exists()
 
 
@@ -984,7 +981,7 @@ def test_a_flag_before_a_command_is_refused_and_not_dropped(
     default folder."""
     refused = runner.invoke(app, ["onboard", *before, *command])
     assert refused.exit_code == 1
-    assert said in flat(refused.output)
+    assert said in one_line(refused.output)
 
 
 def test_a_flag_before_a_command_signs_nothing(
@@ -1034,7 +1031,7 @@ def test_a_flag_after_a_command_and_a_flag_with_no_command_still_work(
     )
     assert signed.exit_code == 0, signed.output
     bare = runner.invoke(app, ["onboard", "status", "--dir", str(home)])
-    assert "goes after the command" not in flat(bare.output)
+    assert "goes after the command" not in one_line(bare.output)
 
 
 def test_a_robot_on_a_board_with_no_kind_of_its_own_is_not_named_other_by_default(
@@ -1065,7 +1062,7 @@ def test_the_wizard_from_a_file_writes_the_robot_signs_it_and_says_how_to_start_
     home = tmp_path / "robot"
     first = onboard(home, robot_file, secret)
     assert first.exit_code == 0, first.output
-    said = flat(first.output)
+    said = one_line(first.output)
     assert "sim" in said and "signed" in said
     # a long path wraps at the terminal's width, so the command is read without its spaces
     assert f"roboglotonboardserve--dir{home}--boardsim" in "".join(first.output.split())
@@ -1074,7 +1071,7 @@ def test_the_wizard_from_a_file_writes_the_robot_signs_it_and_says_how_to_start_
     assert reading.owner_id != reading.id
     again = onboard(home, robot_file, secret)
     assert again.exit_code == 0, again.output
-    assert "its passport is signed and current" in flat(again.output)
+    assert "its passport is signed and current" in one_line(again.output)
 
 
 def test_the_wizard_refuses_root(
@@ -1082,7 +1079,7 @@ def test_the_wizard_refuses_root(
 ) -> None:
     monkeypatch.setattr(os, "geteuid", lambda: 0, raising=False)
     refused = onboard(tmp_path / "robot", robot_file, secret)
-    assert refused.exit_code == 1 and "not as root" in flat(refused.output)
+    assert refused.exit_code == 1 and "not as root" in one_line(refused.output)
     assert not (tmp_path / "robot" / "robot.yaml").exists()
 
 
@@ -1157,7 +1154,7 @@ def test_what_the_unit_would_refuse_is_refused_before_any_sudo_line_runs(
         ],
     )
     assert result.exit_code == 1, result.output
-    assert said in flat(result.output)
+    assert said in one_line(result.output)
     assert ran == [], f"sudo lines ran before the refusal: {ran}"
 
 
@@ -1205,14 +1202,14 @@ def test_a_wizard_with_nothing_to_refuse_offers_privacy_then_installs_the_unit_a
         *privacy.install_commands(str(staged / "main.conf"), backup_exists=False),
         *systemd.install_commands(staged / systemd.UNIT_NAME),
     ]
-    assert "the service is running" in flat(result.output)
+    assert "the service is running" in one_line(result.output)
 
 
 def test_a_laptop_is_no_robot_and_is_told_how_to_try_it_as_a_simulation(tmp_path: Path) -> None:
     refused = runner.invoke(app, ["onboard", "--dir", str(tmp_path / "robot")])
     if refused.exit_code == 0:  # pragma: no cover - a test machine that is a Jetson
         pytest.skip("this machine is a robot's own computer")
-    said = flat(refused.output)
+    said = one_line(refused.output)
     assert refused.exit_code == 1 and "--board sim" in said
 
 
@@ -1270,7 +1267,7 @@ def test_pin_trusts_a_robot_met_and_forget_takes_it_back(
     assert forgot.exit_code == 0, forgot.output
     assert config.load(home / "robot.yaml").trust.pins == []
     nobody = runner.invoke(app, ["onboard", "pin", "beef", "--yes", "--dir", str(home)])
-    assert nobody.exit_code == 1 and "met no robot" in flat(nobody.output)
+    assert nobody.exit_code == 1 and "met no robot" in one_line(nobody.output)
 
 
 def test_forget_never_says_forgot_for_a_pin_it_left_trusted(
@@ -1293,7 +1290,7 @@ def test_forget_never_says_forgot_for_a_pin_it_left_trusted(
     assert [pin.id for pin in config.load(yaml).trust.pins] == [other]
     forgot = runner.invoke(app, ["onboard", "forget", other, "--dir", str(home)])
     assert forgot.exit_code == 1, forgot.output
-    assert "forgot robot" not in flat(forgot.output) and "by hand" in flat(forgot.output)
+    assert "forgot robot" not in one_line(forgot.output) and "by hand" in one_line(forgot.output)
     assert [pin.id for pin in config.load(yaml).trust.pins] == [other]
 
 
@@ -1490,7 +1487,7 @@ def test_a_brain_on_a_server_of_your_own_needs_no_key(
     ran = runner.invoke(app, ["onboard", "demo", "--llm", "ollama:qwen3:8b", "--json"])
     assert ran.exit_code == 0, ran.output
     refused = runner.invoke(app, ["onboard", "demo", "--llm", "gemini:gemini-3-flash"])
-    assert refused.exit_code == 1 and "needs GEMINI_API_KEY" in flat(refused.output)
+    assert refused.exit_code == 1 and "needs GEMINI_API_KEY" in one_line(refused.output)
     assert started == ["ollama:qwen3:8b"]
 
 
@@ -1503,7 +1500,7 @@ def test_what_needs_a_service_says_none_is_running(
         answered = runner.invoke(app, ["onboard", *words, "--dir", str(home)])
         assert answered.exit_code == 1, (words, answered.output)
     served = runner.invoke(app, ["onboard", "serve", "--board", "sim", "--dir", str(tmp_path)])
-    assert served.exit_code == 1 and "no robot here" in flat(served.output)
+    assert served.exit_code == 1 and "no robot here" in one_line(served.output)
 
 
 def test_stop_says_the_run_stopped_only_once_the_service_saw_it_end(
@@ -1528,14 +1525,14 @@ def test_stop_says_the_run_stopped_only_once_the_service_saw_it_end(
         monkeypatch.setattr(cli, "_tell_service", lambda _home, _op, reply=reply: reply)
         answered = runner.invoke(app, ["onboard", "stop", "--dir", str(tmp_path / "robot")])
         assert answered.exit_code == 0, answered.output
-        assert flat(answered.output).endswith(said), (reply, answered.output)
+        assert one_line(answered.output).endswith(said), (reply, answered.output)
 
 
 def test_the_demo_asks_which_brain_before_it_starts_anything(tmp_path: Path) -> None:
     asked = runner.invoke(app, ["onboard", "demo", "--keep", str(tmp_path / "kept")])
-    assert asked.exit_code == 1 and "--offline" in flat(asked.output)
+    assert asked.exit_code == 1 and "--offline" in one_line(asked.output)
     unknown = runner.invoke(app, ["onboard", "demo", "--offline", "--act", "dance"])
-    assert unknown.exit_code == 1 and "no act called 'dance'" in flat(unknown.output)
+    assert unknown.exit_code == 1 and "no act called 'dance'" in one_line(unknown.output)
     assert not (tmp_path / "kept").exists()
 
 
@@ -1564,9 +1561,9 @@ def test_a_robot_pin_names_its_owner_and_a_warning_reaches_met_and_pin(
     (home / "met.jsonl").write_text(json.dumps(row) + "\n", encoding="utf-8")
     met = runner.invoke(app, ["onboard", "met", "--dir", str(home)])
     # in a cell of the table, which wraps it between the borders
-    assert met.exit_code == 0 and "another key" in flat(met.output)
+    assert met.exit_code == 0 and "another key" in one_line(met.output)
     pinned = runner.invoke(app, ["onboard", "pin", "5647", "--yes", "--dir", str(home)])
-    assert pinned.exit_code == 0 and warning in flat(pinned.output)
+    assert pinned.exit_code == 0 and warning in one_line(pinned.output)
     pins = config.load(home / "robot.yaml").trust.pins
     assert [(p.kind, p.id, p.owner) for p in pins] == [("robot", other, owner)]
 

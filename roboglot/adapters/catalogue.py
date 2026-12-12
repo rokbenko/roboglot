@@ -588,8 +588,9 @@ _CONNECT: dict[str, dict[str, Connect]] = {
             "own. `lerobot-find-cameras opencv` saves a picture from each index, so you can tell "
             "which is which. No other body reads a second camera.",
             on_robot="Nothing: the SO-101 is on USB, and LeRobot runs inside Roboglot.",
-            first="Python 3.12 and `roboglot[lerobot]`. LeRobot's calibration, `lerobot-calibrate "
-            "--robot.type=so101_follower --robot.port=COM5 --robot.id=arm-01`, with the id the "
+            first="Python 3.12 or 3.13 and `roboglot[lerobot]`. LeRobot's calibration, "
+            "`lerobot-calibrate --robot.type=so101_follower --robot.port=COM5 "
+            "--robot.id=arm-01`, with the id the "
             "robot's registered name. Then `roboglot robot add arm-01 lerobot:real --address COM5` "
             "and `roboglot robot rest-pose arm-01`: with no rest pose recorded a run is refused, "
             "because the arm would fall where it ended.",

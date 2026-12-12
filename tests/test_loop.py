@@ -98,6 +98,7 @@ from roboglot_microduck import MicroduckAdapter
 from roboglot_open_duck import OpenDuckAdapter
 from roboglot_open_duck.mock import OpenDuckMock
 from tests import sdk_errors as sdk
+from tests.support import HANG_S
 
 # the verdict comes first on every run now: the scripted pilot answers it as a rule, and the
 # duck's own three verbs follow exactly as they did
@@ -1072,12 +1073,14 @@ async def test_a_cancelled_run_ends_as_an_abort_that_still_stops_and_records(
     """`KeyboardInterrupt` and `CancelledError` are not `Exception`, so neither reached the
     error branch and `run_end` kept its default, `loop exited unexpectedly` — the very string
     the log work claimed to have removed. The CLI's second Ctrl-C is this path."""
+    asked = asyncio.Event()
 
     class Stalling:
         name, llm_id, supports_vision = "stalling", "test", False
 
         async def step(self, system: str, history: Any, tools: Any) -> ProviderTurn:
-            await asyncio.sleep(10)
+            asked.set()
+            await asyncio.Event().wait()
             raise AssertionError("never reached")
 
     run_dir = tmp_path / "cancelled"
@@ -1094,7 +1097,7 @@ async def test_a_cancelled_run_ends_as_an_abort_that_still_stops_and_records(
             )
         )
     )
-    await asyncio.sleep(0.05)
+    await asyncio.wait_for(asked.wait(), HANG_S)  # the run is under way, on its first call
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await task

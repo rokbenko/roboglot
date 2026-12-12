@@ -151,12 +151,16 @@ rules will not make.
      it the event kinds a run's transcript holds and the keys of a run's `policy` block, which fail
      when docs/concepts/architecture.md leaves one out;
    - `tests/test_workspace.py`, which fails when the eleven versions or the windows between them
-     disagree.
+     disagree;
+   - `tests/test_public_surface.py`, which holds every command, flag and default, every MCP tool,
+     the adapter interface, the variables, the extras, the wire protocols' versions and what
+     `--json` prints where a command needs no robot to the list in
+     `tests/golden/public_surface.txt`. A change to one is a line of the pull request's diff.
 
    None of those proves that an older script still works:
-   - **The exit codes, the refusals scripts match on, the keys `--json` prints and the safety
-     behaviour** are tested case by case, and none of them is written down as one list that a
-     test holds a change to.
+   - **The exit codes, the refusals scripts match on, the keys `--json` prints where a command
+     needs a robot, and the safety behaviour** are tested case by case, and none of them is written
+     down as one list that a test holds a change to.
    - **The registry** has tests that a robot with no board and one with a single camera are
      written the way an older Roboglot reads them. Nothing covers the rest of it, or the memory
      files.
@@ -295,6 +299,9 @@ v=0.16.1 last=0.16.0 out="$(mktemp -d)"
    the correction in before the `add`.
 5. **Read the note against the code.** Every release so far has found claims that went stale
    between writing and tagging.
+   - **Read the surface's own diff.** `git diff v$last..HEAD -- tests/golden/public_surface.txt`
+     lists every flag, default, tool and key that moved, once the last tag is 0.35.0 or later, the
+     first with that file. Each line has an entry under the heading it needs.
    - **Read your corrections again after.** A correction made during the read is the likeliest
      sentence in the file to be wrong.
    - **Sweep every `used to`, `no longer` and `now`** against the last tag and not the commit
