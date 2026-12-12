@@ -81,8 +81,8 @@ This project builds on, interoperates with, and is grateful to:
 
   * XLeRobot (Vector-Wangel/XLeRobot) - the open source dual-arm mobile
     manipulator the xlerobot adapter targets. Apache-2.0. Roboglot speaks its
-    ZeroMQ host protocol and imports none of it: upstream is not an
-    installable package. Nothing vendored, no kinematics copied, no CAD and
+    ZeroMQ host protocol and imports none of it: upstream publishes no
+    package to an index. Nothing vendored, no kinematics copied, no CAD and
     no meshes distributed. Names, ports and wire keys are cited as facts.
     https://github.com/Vector-Wangel/XLeRobot
 

@@ -5,8 +5,8 @@ the other: `rosbridge` is a base, `lerobot` is an arm. So this manifest is the f
 `twist` alongside `joint` and `gripper`, and `move` here can strafe, because the base is three
 omniwheels rather than two differential ones.
 
-Roboglot never imports XLeRobot. It is not an installable package - its documented install is
-copying files into an existing lerobot tree - so the adapter speaks its ZeroMQ host protocol
+Roboglot never imports XLeRobot. Its documented install is from a clone of its repository, as
+LeRobot plugins that bring LeRobot with them, so the adapter speaks its ZeroMQ host protocol
 directly and depends on `pyzmq` alone (ADR-0026, `upstream_api.py`). Two backends: `mock`
 (offline, scripted) and `zmq` (the real host behind `roboglot[xlerobot]`, never run against a
 robot by us).

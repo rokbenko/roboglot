@@ -6,12 +6,12 @@ is `docs/adapters/moss/README.md`, which names every ref here.
 
 Two upstreams, both pinned by commit because neither has a software release:
 
-- MOSS, https://github.com/metrox-eth/moss at e6c46cf6a50f047e56420feb861a8e11794131b0 (main,
-  2026-11-25, read 2026-12-03). Its own CHANGELOG says nothing is frozen, and some of its docs
+- MOSS, https://github.com/metrox-eth/moss at 36477d076e90b16d63efb7d385741e7d9a813a04 (main,
+  2026-12-05, read 2026-12-12). Its own CHANGELOG says nothing is frozen, and some of its docs
   lag its code, so every ref below is read from code, but for the maker's own words and
   figures, which come from MOSS's README, its BOM, one of its docs and an issue, and say so.
 - dimOS, https://github.com/dimensionalOS/dimos at a7d19f76158b01739b26e7a17390f89764aaef83,
-  the commit MOSS's own Software.md installs (Software.md:53), as it did at the last pin.
+  the commit MOSS's own Software.md installs (Software.md:57), as it did at the last pin.
   dimOS's own main has moved on since, and a rover runs it only once Software.md moves, so the
   nightly drift job compares these refs with the commit Software.md names (`INSTALLED_BY`).
 
@@ -36,8 +36,8 @@ from typing import Literal, cast
 from roboglot.upstream import UpstreamRef
 
 REPO = "https://github.com/metrox-eth/moss"
-PIN = "e6c46cf6a50f047e56420feb861a8e11794131b0"  # main, 2026-11-25
-READ_ON = "2026-12-03"
+PIN = "36477d076e90b16d63efb7d385741e7d9a813a04"  # main, 2026-12-05
+READ_ON = "2026-12-12"
 
 DIMOS_REPO = "https://github.com/dimensionalOS/dimos"
 DIMOS_PIN = "a7d19f76158b01739b26e7a17390f89764aaef83"  # what MOSS's Software.md installs
@@ -87,7 +87,7 @@ _CAMERA_INFO = "dimos/msgs/sensor_msgs/CameraInfo.py"
 LICENCE = "Apache-2.0"
 """MOSS's code. Its hardware designs are CC BY-NC-SA 4.0 from 1 November 2026, where copies
 given out before then keep the CERN-OHL-S-2.0 they came with, and its documentation is CC BY
-4.0 (README.md:92 and 94). Roboglot copies none of it."""
+4.0 (README.md:106 and 108). Roboglot copies none of it."""
 
 # ── the cockpit: MOSS's only network surface ─────────────────────────────────────────────
 
@@ -932,15 +932,15 @@ TWIST_MSG_NAME = UpstreamRef(
 # ── the body ────────────────────────────────────────────────────────────────────────────
 
 STATUS_LINE = UpstreamRef(
-    "Autonomous litter picking and the full field test are not yet demonstrated",
+    "Autonomous outdoor collection is the next field milestone",
     "VERIFIED",
-    src("README.md", 14),
+    src("README.md", 18),
     "the maker's own word on where MOSS stands.",
 )
 BLOCKS_FIRST = UpstreamRef(
     "Put it on blocks for the first run",
     "VERIFIED",
-    src("README.md", 88),
+    src("README.md", 102),
     "a prototype with a lithium battery and no certified protection. The checklist starts here.",
 )
 MASS = UpstreamRef(

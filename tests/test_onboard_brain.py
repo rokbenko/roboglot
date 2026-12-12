@@ -289,6 +289,62 @@ def test_a_meeting_its_robots_left_ends_after_the_linger() -> None:
     assert s.state() == {"run": "idle"}
 
 
+def logged_slot(clock: Clock, lines: list[str], release: threading.Event) -> RunSlot:
+    """A slot on `clock` whose meetings are `Stuck` until `release`, its lines kept in `lines`."""
+    return RunSlot(
+        robot_file(),
+        lambda glot, kind, front: Stuck(glot, kind, release),
+        safe_verbs=lambda: ["report_state", "stop"],
+        log=lines.append,
+        clock=clock,
+    )
+
+
+#: What the slot says when it ends a meeting its robots left.
+EVERYONE_LEFT_LINE = f"the meeting is stopping: {brain.EVERYONE_LEFT}"
+
+
+def test_a_meeting_its_robots_left_is_told_to_stop_once() -> None:
+    """Each tick past the linger told the emptied meeting to stop again and said so, for as long
+    as the meeting took to end and on after it had: a service left running filled its journal
+    with the line, at every tick. The meeting is told once, and an ended one is not told again."""
+    clock, lines, release = Clock(), [], threading.Event()
+    s = logged_slot(clock, lines, release)
+    try:
+        s.robot_near("did:a", "known")
+        s.robot_left("did:a")
+        clock.now += LINGER_S
+        for _ in range(3):
+            s.tick()
+        meeting = s.running
+        assert meeting is not None and meeting.thread is not None and meeting.thread.is_alive()
+        assert lines.count(EVERYONE_LEFT_LINE) == 1
+    finally:
+        release.set()
+        wait_idle(s)
+    for _ in range(3):
+        s.tick()
+    assert lines.count(EVERYONE_LEFT_LINE) == 1
+    assert s.state() == {"run": "idle"}
+
+
+def test_a_meeting_that_ended_on_its_own_is_not_told_to_stop() -> None:
+    """A meeting that ended before its robots left, then kept by the slot as its last run, was
+    told to stop at every tick past the linger, and each tick said a meeting was stopping when
+    none ran."""
+    clock, lines, release = Clock(), [], threading.Event()
+    release.set()
+    s = logged_slot(clock, lines, release)
+    s.robot_near("did:a", "known")
+    wait_idle(s)
+    s.robot_left("did:a")
+    clock.now += LINGER_S
+    for _ in range(3):
+        s.tick()
+    assert EVERYONE_LEFT_LINE not in lines
+    assert lines == ["the meeting ended: aborted"]
+
+
 # ── the control connection ──────────────────────────────────────────────────────────────
 
 
