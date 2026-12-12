@@ -278,6 +278,16 @@ class XLerobotZmq:
         with self._lock:
             self._require_link().send(json.dumps(payload))
 
+    def _stop_locked(self) -> None:
+        """Write a stop, built here, as it is written: what Roboglot wants of the arms as it stands
+        then (`_desired`), with the wheels at zero. A payload is built before it waits for the
+        lock, and stops at once wait for it in turn: one built before the other stop held an arm,
+        and written after, sent the arm on to the goal it had just been stopped short of."""
+        with self._lock:
+            payload = dict(self._desired)
+            payload.update(dict.fromkeys(_VEL_KEYS, 0.0))
+            self._require_link().send(json.dumps(payload))
+
     def _recv_locked(self, timeout_ms: int) -> dict[str, Any] | None:
         """The newest observation waiting, parsed, or None for none or one that does not parse.
         Parsed here, in the worker that received it: an observation carries every camera as
@@ -508,7 +518,10 @@ class XLerobotZmq:
             case _:
                 return Ack(accepted=False, reason=f"an XLeRobot cannot {intent.kind}")
         try:
-            await self._call(self._send_locked, dict(self._desired))
+            if intent.kind == "stop":
+                await self._send_stop()
+            else:
+                await self._call(self._send_locked, dict(self._desired))
         except TransportError as e:
             return Ack(accepted=False, reason=str(e))
         return Ack()
@@ -516,6 +529,10 @@ class XLerobotZmq:
     def _halt_base(self) -> None:
         for key in _VEL_KEYS:
             self._desired[key] = 0.0
+
+    async def _send_stop(self) -> None:
+        """Every word of a stop goes out this way, built as it is written (`_stop_locked`)."""
+        await self._call(self._stop_locked)
 
     async def _stopping(self) -> None:
         """Stop zeroes the wheels and holds the arm where it stands.
@@ -530,7 +547,7 @@ class XLerobotZmq:
         fresh = False
         if self._unheld:
             with contextlib.suppress(Exception):
-                await self._call(self._send_locked, dict(self._desired))
+                await self._send_stop()
             fresh = await self._reading_from_now_on()
         self._hold_the_arms(fresh)
 
@@ -617,7 +634,7 @@ class XLerobotZmq:
         if self._link is None:
             return
         try:
-            await self._call(self._send_locked, dict(self._desired))
+            await self._send_stop()
         except Exception as e:
             # Deliberately broad. A dead socket raises its own library's error, not ours.
             # Raising here would turn a stop into a failed verb and hide that the stop failed

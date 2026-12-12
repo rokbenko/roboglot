@@ -148,8 +148,10 @@ is stopped again as it takes it before the connect is over.
    last measured height. And since one step would leave it running back the way it came, the stop is
    said again after each answer, until two answers running find the wheels still, the lift where it
    is held and its servo hardly turning. The height is the first the host answers with after the stop
-   began, kept while the lift travels, and where it reads once it is at rest. A robot that stands
-   still takes two answers. A height is as old as the request it answers, and one asked for more than
+   began, kept while the lift travels, and where it reads once it is at rest, and stops at once
+   share it: one that comes while another is still being said again holds the lift where that one
+   does, holds an arm that has moved since as one stop alone does (below), and ends with it. A robot
+   that stands still takes two answers. A height is as old as the request it answers, and one asked for more than
    1000 ms ago is none: an answer that waited out an outage would send a lift off that has come to
    rest since. One answer lost is asked for again after 200 ms. And a command can wait out a lost
    packet and land after answers that show everything still, so the stop is not over while the host

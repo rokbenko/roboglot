@@ -1923,6 +1923,13 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   was decoded in full. A frame whose header claims more than 33,177,600 pixels, an 8K UHD frame,
   the largest a robot's camera sends, is no frame now, as one that does not decode is, and nothing
   of it is decoded. A frame within the bound decodes as it did.
+- **An XLeRobot's two stops at once no longer send an arm on after one of them has held it.** A
+  stop says the goals at once, waits for readings of its own, and holds a joint on its way where it
+  reads. The heartbeat's stop and the executor's come together on a link that fails, and they wait
+  for the link in turn, so what one had built before the other held the joint could be written
+  after the hold, and the arm went on toward the goal it had just been stopped short of until the
+  later stop said the hold again. Every word of a stop is built as it is written now, from what
+  Roboglot wants of the arms then, with the wheels at zero.
 - **An XLeRobot's or an AlohaMini's stop to a host that has gone silent no longer reads as
   stopped.** Their command sockets take a send whether anything reads it or not, so a stop to a
   host stuck in a cycle said `stopped (velocity zeroed)` while its wheels kept turning, and the

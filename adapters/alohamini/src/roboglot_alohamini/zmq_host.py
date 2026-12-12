@@ -24,7 +24,8 @@ real:
   velocity (`up.COMMAND_IS_CHECKED_WHOLE`), and writes a zero only for a height within a millimetre
   of where the lift is in that cycle. So there it is stopped as upstream's own client stops it
   (`up.CLIENT_HOLDS_THE_LIFT_WHERE_IT_READS`), held at its last measured height, and the host is
-  told again until it is still (`_settling`). `_payload()` is the only place the key is chosen.
+  told again until it is still (`_settling`). `_payload()` is the only place the key is chosen, and
+  a height the lift is held at is read again as it is written (`_send_locked`).
 - **The newer host takes one client's commands at a time**, drops another's without a word, and
   says who has control (`up.CONTROL_OWNER`). Roboglot gives no name, as every client before did, so
   one Roboglot can stop what another started, and reads whose the robot is before it says it did
@@ -340,6 +341,29 @@ class _Reply:
     left_out: int
 
 
+@dataclass
+class _Stop:
+    """A stop that a settle on a newer host is for (`_settling`), the one that began it or one that
+    came while it went on: the last request asked before it began, when that was, until when it
+    gives the host to answer, and how many answers since have been to a request sent after it
+    began. The arms are held from the second of those (`HOLD_READ_ANSWERS`)."""
+
+    asked: int
+    began: float
+    by: float
+    answers: int = 0
+
+
+@dataclass
+class _Settle:
+    """A settle under way on a newer host: the stops it is for, the first the one that began it, and
+    what it found as it ended, `stop_error` and `stop_unconfirmed`, or None where it was cut short
+    (`AlohaMiniZmq._stop_a_newer_host`)."""
+
+    stops: list[_Stop]
+    ended: asyncio.Future[tuple[str | None, bool] | None]
+
+
 def _read(parts: list[bytes] | None) -> _Reply | None:
     """What a reply says, read in the worker that received it, or None for no reply or one that
     does not decode: the state is JSON as long as a host makes it, and parsed on the event loop it
@@ -445,6 +469,9 @@ class AlohaMiniZmq:
         """How long before its newest answer such a host last took a command (`_taken_ago`)."""
         self._lift_hold_mm: float | None = None
         """Where a stop under way holds the lift on such a host (`_settling`)."""
+        self._settle: _Settle | None = None
+        """The settle under way on such a host, which a stop that comes meanwhile joins
+        (`_stop_a_newer_host`)."""
         self._settled = False
         """Whether the last stop to such a host found the lift still."""
         self._stop_said: tuple[int, float] | None = None
@@ -512,11 +539,15 @@ class AlohaMiniZmq:
             payload[LIFT_HEIGHT_KEY] = float(self._lift_target_mm)
         elif not self.guarded:
             payload[LIFT_VEL_KEY] = 0
-        else:
-            held = self._to_hold() if self._lift_hold_mm is None else self._lift_hold_mm
-            if held is not None:
-                payload[LIFT_HEIGHT_KEY] = held
+        elif (held := self._held()) is not None:
+            payload[LIFT_HEIGHT_KEY] = held
         return payload
+
+    def _held(self) -> float | None:
+        """The height a newer host is told to hold the lift at where nothing sends it anywhere:
+        where a stop under way holds it (`_settling`), or else where it was last measured
+        (`_to_hold`)."""
+        return self._to_hold() if self._lift_hold_mm is None else self._lift_hold_mm
 
     def _arm_goals_stand(self) -> bool:
         """Whether the arms were last asked for something so short a time ago that what is said now
@@ -576,11 +607,23 @@ class AlohaMiniZmq:
             raise TransportError("alohamini: not connected")
         return self._link
 
-    def _send_locked(self, payload: dict[str, float], ends: bool = False) -> None:
+    def _send_locked(
+        self, payload: dict[str, float], ends: bool = False, holds: bool = False
+    ) -> None:
         """Write `payload`, and note it as it is written: a cancel ends whoever waits for this and
         not this, so a note taken out there said that a stop was the last word where a twist had
-        been written behind it. `ends` is whether it leaves nothing going (`_send`)."""
+        been written behind it. `ends` is whether it leaves nothing going (`_send`).
+
+        `holds` is whether it holds the lift rather than sending it somewhere, and then the height
+        is read again here, as it is written (`_held`). A payload is built before it waits for the
+        lock, and stops at once wait for it in turn: one built before another stop moved the hold,
+        and written after, held the lift where that stop had moved it from, and the lift swung
+        between the two."""
         with self._lock:
+            if holds:
+                payload = {key: value for key, value in payload.items() if key != LIFT_HEIGHT_KEY}
+                if (held := self._held()) is not None:
+                    payload[LIFT_HEIGHT_KEY] = held
             self._stop_said = None
             self._require_link().send(json.dumps(payload))
             self._said_at = time.monotonic()
@@ -636,7 +679,8 @@ class AlohaMiniZmq:
         payload = self._payload(stop=stop)
         driven = self._lift_target_mm is not None or any(payload[key] for key in VEL_KEYS)
         ends = stop and not driven and LIFT_VEL_KEY not in payload
-        await self._call(self._send_locked, payload, ends)
+        holds = self.guarded and self._lift_target_mm is None  # as `_payload` chose
+        await self._call(self._send_locked, payload, ends, holds)
 
     async def _pump(self, timeout_ms: int = POLL_MS) -> bool:
         """One request/reply round. Returns True only when a reply actually decoded. A reply behind
@@ -1006,7 +1050,17 @@ class AlohaMiniZmq:
     async def _stop_a_newer_host(self) -> None:
         """`stop`, to a host that refuses the lift's velocity zero (`guarded`): the wheels at zero
         and the lift held at its last measured height, at once, and then again after each answer
-        until both are still (`_settling`)."""
+        until both are still (`_settling`).
+
+        Stops at once, the heartbeat's, the verb's and the executor's on a link that fails, share
+        one settle. Each says the stop at once all the same, and one that comes while another
+        settles joins that one and takes what it found: both end then, stopped or with the same
+        `stop_error`. That settle holds the arms again for the one that joined, and goes on for as
+        long as that one would have alone (`_settling`). Each settled on its own before, and two
+        split the host's answers between them, each moved the one hold on answers of its own, and
+        the first to end cleared it under the other: the lift swung between their holds, and
+        neither saw it still within its second. One that comes once the settle is over settles on
+        its own, as one stop alone does."""
         self._halt()
         if self._said_at is not None and time.monotonic() - self._said_at >= STOP_STANDS_S:
             # its watchdog has put where they read in the place of every arm goal by now, and held
@@ -1020,17 +1074,40 @@ class AlohaMiniZmq:
                 self._hold_the_arms(False)
                 self.stop_error = f"the stop could not be sent ({e}). {self._watchdog()}"
                 return
-        unsettled = await self._settling()
-        # of two stops at once, what the one that ends last has found
-        self.stop_error, self.stop_unconfirmed = None, False
-        if self._unheard():
-            return  # and has said so
-        if self._anothers():
-            # refused, and known to be: not a stop that may have landed
-            self.stop_error = another_client(self.stale_limit_ms)
-        elif unsettled is not None:
-            self.stop_unconfirmed = True
-            self.stop_error = f"{unsettled}. {self._watchdog()}"
+        while (settle := self._settle) is not None:
+            settle.stops.append(self._a_stop())
+            found = await asyncio.shield(settle.ended)
+            if found is not None:
+                self.stop_error, self.stop_unconfirmed = found
+                return
+            # cut short by a cancel of the stop it was for: the next is this one's own, or that of
+            # a stop that woke before this one did
+        ended = asyncio.get_running_loop().create_future()
+        self._settle = settle = _Settle([self._a_stop()], ended)
+        found = None
+        try:
+            unsettled = await self._settling(settle.stops)
+            self.stop_error, self.stop_unconfirmed = None, False
+            if not self._unheard():  # which says so itself where it is
+                if self._anothers():
+                    # refused, and known to be: not a stop that may have landed
+                    self.stop_error = another_client(self.stale_limit_ms)
+                elif unsettled is not None:
+                    self.stop_unconfirmed = True
+                    self.stop_error = f"{unsettled}. {self._watchdog()}"
+            found = (self.stop_error, self.stop_unconfirmed)
+        finally:
+            # cleared before it is answered, so a stop that wakes on a settle cut short begins one
+            self._settle = None
+            ended.set_result(found)
+
+    def _a_stop(self) -> _Stop:
+        """A stop to a newer host that begins to wait for answers now. A host nothing was heard
+        from for a while is given as long to answer it as an older one is (`HOLD_READ_S`), and the
+        whole of `LIFT_SETTLE_S` once it has answered (`_settling`)."""
+        began = time.monotonic()
+        stale = self._stale_ms() > self.stale_limit_ms
+        return _Stop(self._token, began, began + (HOLD_READ_S if stale else LIFT_SETTLE_S))
 
     def _stop_stands(self) -> bool:
         """Whether a stop is the last thing a newer host was told, less than `STOP_STANDS_S` ago,
@@ -1046,7 +1123,7 @@ class AlohaMiniZmq:
         sequence, said_at = self._stop_said
         return sequence == self.sequence and time.monotonic() - said_at < STOP_STANDS_S
 
-    async def _settling(self) -> str | None:
+    async def _settling(self, stops: list[_Stop]) -> str | None:
         """Say the stop again after each answer, which is a cycle of the host's or more, until
         `LIFT_STILL_ANSWERS` of them running find the wheels still, the lift still where it is held
         (`_going`), and the host taking what Roboglot says, or `LIFT_SETTLE_S` is up. None where
@@ -1065,6 +1142,13 @@ class AlohaMiniZmq:
 
         The arms are held from the second answer, as on an older host (`_hold_the_arms`).
 
+        A stop that comes meanwhile is one more of `stops`, and this is its settle as well: the
+        arms are held again from the second answer after it began, and this is not over before
+        then, nor is its time up before it would have been on its own, counted from its own start.
+        Held only from the first stop's answers, an arm sent somewhere after that hold went on to
+        its goal, and nothing said so. What is said of the stops is said of the last of them, which
+        the host has answered least since.
+
         A word can wait out a lost packet and land after answers that show everything still, by the
         words before it. So the stop is not over while the host has written nothing since what
         stands was first said, the arms' holds and about this height (`_has_taken`), and what comes
@@ -1073,10 +1157,6 @@ class AlohaMiniZmq:
         Each command puts the host's watchdog off by another second. So one that would name no
         height, for want of any that can be used, is not said again while the lift is not known to
         be still: that watchdog is what stops it then."""
-        began = time.monotonic()
-        end = began + LIFT_SETTLE_S
-        # one that nothing was heard from for a while is given as long to answer as an older one
-        by = end if self._stale_ms() <= self.stale_limit_ms else began + HOLD_READ_S
         self._settled = False
         last = self._lift_hold_mm = self._to_hold()
         about, since = last, self._said_at
@@ -1085,9 +1165,18 @@ class AlohaMiniZmq:
         not_still = going
         trouble = ""
         try:
-            while time.monotonic() < by and await self._answered_by(by):
-                by, answers = end, answers + 1
-                holds = answers == HOLD_READ_ANSWERS and self._hold_the_arms(True)
+            # until the latest any of the stops gives the host, which one that comes meanwhile can
+            # make later, and does where `_answered_by` has given up
+            while time.monotonic() < (by := max(stop.by for stop in stops)):
+                if not await self._answered_by(by):
+                    continue
+                answers += 1
+                due = False
+                for stop in stops:
+                    if self._answered > stop.asked:  # to a request sent after it began
+                        stop.answers, stop.by = stop.answers + 1, stop.began + LIFT_SETTLE_S
+                        due = due or stop.answers == HOLD_READ_ANSWERS
+                holds = due and self._hold_the_arms(True)
                 if self._anothers() or not self.guarded:
                     break
                 height, held = self._height(), self._lift_hold_mm
@@ -1105,18 +1194,18 @@ class AlohaMiniZmq:
                     await self._send(stop=True)  # after the last answer too: held where it was
                 if holds or moved:
                     about, since = held, self._said_at
-                elif still >= LIFT_STILL_ANSWERS:
+                elif still >= LIFT_STILL_ANSWERS and stops[-1].answers >= HOLD_READ_ANSWERS:
                     self._settled = True
                     break
         except Exception as e:
             trouble = f" ({e})"  # a stop never raises: what it met is in what it says
         finally:
             self._lift_hold_mm = None
-        if answers < HOLD_READ_ANSWERS:
+        if stops[-1].answers < HOLD_READ_ANSWERS:
             self._hold_the_arms(False)
         if self._settled:
             return None
-        if not answers:
+        if not stops[-1].answers:
             return (
                 f"the host has answered nothing since this stop was asked for{trouble}, so this "
                 "stop is not known to have reached it"
@@ -1181,7 +1270,8 @@ class AlohaMiniZmq:
 
         A newer host (`guarded`) is asked every time, since there a stop is over only once the lift
         is still, and its answers say whether it took the stop at all: where another client has
-        control it did not, and `stop_error` says that (`_stop_a_newer_host`)."""
+        control it did not, and `stop_error` says that (`_stop_a_newer_host`). Stops at once to
+        such a host share one settle, and end together on what it found."""
         self.stop_error, self.stop_unconfirmed = None, False
         if self.guarded:
             await self._stop_a_newer_host()

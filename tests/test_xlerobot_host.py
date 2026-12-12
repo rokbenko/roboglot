@@ -15,7 +15,9 @@ from __future__ import annotations
 import asyncio
 import json
 import math
+import random
 import time
+from collections.abc import Callable
 from functools import partial
 from types import SimpleNamespace
 from typing import Any
@@ -342,6 +344,46 @@ async def test_a_stop_that_finds_only_what_was_waiting_holds_nothing_and_says_so
     await link.stop()
     assert wire.said[-1][key] == pytest.approx(80.0), "a goal built from the old reading"
     assert link.stop_left_going == ("left_arm_elbow_flex",)
+
+
+ORDERS_SEEDS = 300
+"""How many orders of their socket calls two stops at once are run in, at each most a call waits:
+as many as the AlohaMini's were searched in when its two stops at once were found to race."""
+
+
+@pytest.mark.usefixtures("_a_slow_machine_is_no_stale_link")
+@pytest.mark.parametrize("most", [1, 3, 7], ids=["a-step", "three-steps", "seven-steps"])
+async def test_two_stops_at_once_never_send_an_arm_on_after_one_of_them_has_held_it(
+    most: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Each stop says the goals at once, waits for readings of its own and holds a joint on its way
+    where it reads, once for each goal. Two at once, as the heartbeat's and the executor's, wait for
+    the link's lock in turn, and what one had built before the other held the joint, written after
+    the hold, sent the arm on to the goal it had just been stopped short of. Each socket call is
+    made on the event loop here after up to `most` of its steps, which a seed draws, so a seed is
+    one order of the two stops' calls, the same on any machine."""
+    key, goal = "left_arm_elbow_flex.pos", 80.0
+    failed: dict[int, list[float]] = {}
+    for seed in range(ORDERS_SEEDS):
+        # an arm on its way, a degree further at each reading, and more readings than two stops take
+        wire = _Wire(*({key: 10.0 + at} for at in range(50)))
+        link = XLerobotZmq(client=wire)
+        link._desired[key] = goal
+        link._unheld.add(key)
+        draw = random.Random(seed)
+
+        async def call(fn: Callable[..., Any], *args: Any, draw: random.Random = draw) -> Any:
+            for _ in range(draw.randrange(most + 1)):
+                await asyncio.sleep(0)
+            return fn(*args)
+
+        monkeypatch.setattr(link, "_call", call)
+        await asyncio.gather(link.stop(), link.stop())
+        said = [payload[key] for payload in wire.said]
+        held = next((at for at, value in enumerate(said) if value != goal), len(said))
+        if goal in said[held:]:
+            failed[seed] = said
+    assert not failed, f"{len(failed)} of {ORDERS_SEEDS} orders, by seed: {failed}"
 
 
 async def test_the_wheels_do_not_wait_on_a_reading() -> None:

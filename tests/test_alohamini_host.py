@@ -9,8 +9,10 @@ its fail-safe is a Python process that may have exited.
 from __future__ import annotations
 
 import asyncio
+import copy
 import json
 import math
+import random
 import threading
 import time
 from collections.abc import Awaitable, Callable
@@ -1427,13 +1429,100 @@ async def test_two_stops_at_once_bring_the_lift_to_rest_between_them(in_step: In
         assert host.lift_goal_velocity == 0 and link.stop_error is None, link.stop_error
 
 
-async def test_of_two_stops_at_once_the_one_that_ends_last_says_how_it_went(
+ORDERS_SEEDS = 300
+"""How many orders of their socket calls the stops above are run in, at each most a call waits: the
+900 the stand-in was searched in when the test above was found failing on CI, eleven of which failed
+then, seeds 178 and 205 among them."""
+
+
+def _a_copy(link: AlohaMiniZmq, step: _InStep) -> tuple[AlohaMiniZmq, _InStep]:
+    """The link and its host in step as they stand, copied, which is what making both anew and
+    doing all of it again gives. They share the host's sockets, which nothing in step reaches, and
+    the link's lock: binding two sockets for each order was most of the time the orders took."""
+    host = step.host
+    shared: dict[int, Any] = {id(it): it for it in (host.ctx, host.cmd, host.obs, link._lock)}
+    return copy.deepcopy((link, step), shared)
+
+
+async def _two_stops_in_an_order(
+    under_way: tuple[AlohaMiniZmq, _InStep], monkeypatch: pytest.MonkeyPatch, seed: int, most: int
+) -> str | None:
+    """What went wrong where the two stops and the heartbeat of the test above make their socket
+    calls in the order `seed` draws, from a copy of a link with the lift `under_way`, or None. Each
+    call is made on the event loop after up to `most` of its steps, so a seed is one order, the same
+    on any machine, and each call still costs what it costs in the host's turns: which caller
+    waiting for the link's lock goes next is all it chooses, as the machine does for threads."""
+    link, step = _a_copy(*under_way)
+    host = step.host
+    monkeypatch.setattr(zmq_host, "time", step)
+    stale: list[str] = []
+    send = step.send
+
+    def written(text: str) -> None:
+        # under the link's lock, as it is written: where a stop holds the lift as it goes out
+        said, held = json.loads(text).get(LIFT_HEIGHT_KEY), link._lift_hold_mm
+        if held is not None and said != held:
+            stale.append(f"{said} mm said at turn {host.turns}, with the lift held at {held}")
+        send(text)
+
+    monkeypatch.setattr(step, "send", written)
+    draw = random.Random(seed)
+
+    async def call(fn: Callable[..., Any], *args: Any) -> Any:
+        for _ in range(draw.randrange(most + 1)):
+            await asyncio.sleep(0)
+        return fn(*args)
+
+    monkeypatch.setattr(link, "_call", call)
+
+    async def stopped() -> tuple[str | None, bool]:
+        await link.stop()
+        return link.stop_error, link.stop_unconfirmed
+
+    first, _, second = await asyncio.gather(stopped(), link.heartbeat(), stopped())
+    step.turn(step.there)
+    if stale:
+        return stale[0]
+    if host.lift_goal_velocity != 0 or link.stop_error is not None:
+        return f"the lift's register is {host.lift_goal_velocity}: {link.stop_error}"
+    if first != second:
+        return f"one stop said {first} and the other {second}"
+    return None
+
+
+@pytest.mark.parametrize("most", [1, 3, 7], ids=["a-step", "three-steps", "seven-steps"])
+async def test_two_stops_at_once_hold_the_lift_at_one_height_whatever_the_order_of_their_calls(
+    most: int, in_step: InStep, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The test above failed once on CI, and it was the link and not the test. Each stop and the
+    heartbeat wait for the link's lock in a thread of their own, and which goes next is the
+    machine's to say. In some orders a stop wrote a height it had built before the other moved the
+    hold, the second moved the hold on its own first answer, and the two split the answers between
+    them and cleared the hold under each other: the lift swung between their holds, and neither saw
+    it still within its second. So in each of these orders nothing is said of the lift but the
+    height it is held at while a stop holds it, the lift comes to rest, and the two stops say the
+    same, since they wait for the one settle."""
+    with FakeAlohaMiniMainHost() as host:
+        link, step = await in_step(host, back=4, in_order=True)
+        await _lift_under_way(link, step)
+        failed = {
+            seed: why
+            for seed in range(ORDERS_SEEDS)
+            if (why := await _two_stops_in_an_order((link, step), monkeypatch, seed, most))
+            is not None
+        }
+    assert not failed, f"{len(failed)} of {ORDERS_SEEDS} orders, by seed: {failed}"
+
+
+async def test_of_two_stops_at_once_neither_gives_up_while_the_other_still_waits_for_the_host(
     in_step: InStep,
 ) -> None:
-    """Both say how they went in the same two fields. One that begins just before the host's window
-    is up gives it a second to answer. One that begins just after gives it a fifth of one, and gives
-    up. The host answers then, and the first hears it out and finds the lift still, and what the
-    other had said stood: a stop that had landed was not known to have reached the robot."""
+    """Both say how they went in the same two fields. One that began just before the host's window
+    was up gave it a second to answer, and one that began just after gave it a fifth of one, and
+    gave up. The host answered then, and the first heard it out and found the lift still, and
+    whichever ended last said how it went: had the other ended last, a stop that had landed was not
+    known to have reached the robot. Two stops at once share one settle now, so the second waits
+    for the first's, past its own fifth of a second, and both say what that one found."""
     with FakeAlohaMiniMainHost() as host:
         link, step = await in_step(host)
         step.mute = True
@@ -1441,11 +1530,94 @@ async def test_of_two_stops_at_once_the_one_that_ends_last_says_how_it_went(
         first = asyncio.ensure_future(link.stop())
         # the host turns while the first one waits for it, so this looks again at every chance
         await until_async(lambda: link._stale_ms() > link.stale_limit_ms, READ_WITHIN_S, every_s=0)
-        await link.stop()
-        assert link.stop_unconfirmed and not first.done(), "the test's own premise"
+        second = asyncio.ensure_future(link.stop())
+        alone, began = round(zmq_host.HOLD_READ_S * host.loop_hz), host.turns
+        await until_async(lambda: host.turns > began + alone, READ_WITHIN_S, every_s=0)
+        assert not first.done() and not second.done(), "one gave up while the other waited"
         step.mute = False
-        await first
+        await asyncio.gather(first, second)
         assert (link.stop_error, link.stop_unconfirmed) == (None, False)
+
+
+async def test_a_stop_that_joins_a_settle_holds_an_arm_sent_somewhere_after_that_one_held_them(
+    in_step: InStep,
+) -> None:
+    """A stop that comes while another settles takes that one's settle, which held the arms at its
+    own second answer. An arm sent somewhere after that and then stopped went on to its goal, and
+    the stop said nothing of it, where the stop's own settle had held it at the second answer after
+    it began. The settle holds the arms again for the one that joined, so the arm is held short of
+    its goal and stays there."""
+    elbow, goal = "arm_left_elbow_flex", 80.0
+    with FakeAlohaMiniMainHost() as host:
+        link, step = await in_step(host, in_order=True, back=4)
+        await _lift_under_way(link, step)
+        first = asyncio.ensure_future(link.stop())
+        # the stop, and once more after each answer: past the second, its arms are held
+        held = len(step.said) + 1 + zmq_host.HOLD_READ_ANSWERS
+        await until_async(lambda: len(step.said) >= held, ANSWERED_WITHIN_S, every_s=0)
+        assert (await link.send_intent(Intent.joint({elbow: goal}, 2.0))).accepted
+        assert not first.done(), "the test's own premise: the first stop still settles"
+        await asyncio.gather(first, link.stop())
+        step.turn(int(host.loop_hz))  # a second on
+        at = host.arm_goals[f"{elbow}.pos"]
+        assert link.stop_left_going == () and at != goal, f"the elbow went on to {at}"
+        assert host.state[f"{elbow}.pos"] == pytest.approx(at), "the elbow was not held there"
+        assert link.stop_error is None, link.stop_error
+
+
+async def test_a_settle_a_stop_joins_is_not_over_before_it_has_held_the_arms_for_that_stop(
+    in_step: InStep,
+) -> None:
+    """With the lift at rest a settle is over two answers after the host has taken what it was last
+    told, and that can come before the second answer after a stop that joined began. Over then, it
+    held nothing for that stop, and an arm sent somewhere after the first hold went on to its goal,
+    named as going on. The settle is not over before it has held the arms for the last stop to
+    join, so that arm is held short of its goal."""
+    first_arm, later_arm, goal = "arm_left_elbow_flex", "arm_right_elbow_flex", 80.0
+    with FakeAlohaMiniMainHost() as host:
+        link, step = await in_step(host, in_order=True, back=4)
+        # an arm on its way as the first stop begins, held at its second answer, so the stop is
+        # said once more and over two answers after the host has taken that
+        assert (await link.send_intent(Intent.joint({first_arm: goal}, 2.0))).accepted
+        step.turn(2)
+        first = asyncio.ensure_future(link.stop())
+        held = len(step.said) + 1 + zmq_host.HOLD_READ_ANSWERS
+        await until_async(lambda: len(step.said) >= held, ANSWERED_WITHIN_S, every_s=0)
+        assert not link._unheld, "the test's own premise: the first stop has held its arm"
+        assert (await link.send_intent(Intent.joint({later_arm: goal}, 2.0))).accepted
+        assert not first.done(), "the test's own premise: the first stop still settles"
+        await asyncio.gather(first, link.stop())
+        step.turn(int(host.loop_hz))  # a second on
+        at = host.arm_goals[f"{later_arm}.pos"]
+        assert link.stop_left_going == () and at != goal, f"{later_arm} went on to {at}"
+        assert link.stop_error is None, link.stop_error
+
+
+async def test_a_stop_that_joins_a_settle_late_gives_the_host_as_long_to_answer_as_it_would_alone(
+    in_step: InStep,
+) -> None:
+    """A stop that joined a settle ended on that one's clock. One that began halfway through the
+    first's second gave the host only the rest of it, and a host that answered just after that read
+    as one neither stop was known to have reached, though it had the second stop's own time left.
+    It is given as long as it would have had alone, from its own start, so that answer is heard and
+    the lift found still."""
+    with FakeAlohaMiniMainHost() as host:
+        link, step = await in_step(host, in_order=True)
+        await link.get_state()  # just heard from, so the second stop is not one to a silent host
+        window = round(zmq_host.LIFT_SETTLE_S * host.loop_hz)
+        step.mute, began = True, host.turns
+        first = asyncio.ensure_future(link.stop())
+        await until_async(lambda: host.turns >= began + window // 2, ANSWERED_WITHIN_S, every_s=0)
+        second = asyncio.ensure_future(link.stop())
+        # the host answers again only once the first's own time is up
+        await until_async(
+            lambda: host.turns > began + window or (first.done() and second.done()),
+            ANSWERED_WITHIN_S,
+            every_s=0,
+        )
+        step.mute = False
+        await asyncio.gather(first, second)
+        assert (link.stop_error, link.stop_unconfirmed) == (None, False), link.stop_error
 
 
 async def test_a_stop_a_host_from_main_never_took_does_not_read_as_one_that_landed(
