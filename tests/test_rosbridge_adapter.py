@@ -1398,17 +1398,24 @@ async def _noticed_within(
     """Beat every `BEAT_S` on the transport's clock until the heartbeat fails, and say how long
     that took; a link still unnoticed past `limit_s` fails the test. With `waits_for_nothing`,
     a beat must come back within half the transport's own request deadline, which a beat that
-    waits for an ask held unanswered cannot."""
+    waits for an ask held unanswered cannot.
+
+    How long is the beats counted, times `BEAT_S`, and never the clock's own difference: the
+    clock starts where the machine's monotonic clock stood, and a sum of beats on that base
+    rounds, so a link noticed on the bound's own beat read one rounding over it on a runner
+    whose clock stood at a few hundred seconds."""
     start = clock.t
-    while clock.t - start <= limit_s:
-        clock.t += BEAT_S
+    beats = 0
+    while beats * BEAT_S <= limit_s:
+        beats += 1
+        clock.t = start + beats * BEAT_S
         try:
             if waits_for_nothing:
                 await asyncio.wait_for(ws.heartbeat(), ws.timeout_s / 2)
             else:
                 await ws.heartbeat()
         except HeartbeatError:
-            return clock.t - start
+            return beats * BEAT_S
     pytest.fail(f"a dead link went unnoticed for {limit_s:.1f} s")
 
 

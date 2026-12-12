@@ -1100,13 +1100,13 @@ roboglot serve-mcp --team pair                                # the same team be
 
 ```
 robots (--robot NAME)
-+--------------------------------------------------------------------------------+
-| name  | robot            | address             | teams | reachable             |
-|-------+------------------+---------------------+-------+-----------------------|
-| arm   | lerobot:mock     |                     | pair  | + ok                  |
-| duck  | microduck:mock   |                     | pair  | + ok, battery 88%     |
-| scout | open_duck:bridge | tcp://10.0.0.5:9871 |       | x timed out after 5 s |
-+--------------------------------------------------------------------------------+
+┌───────┬──────────────────┬─────────────────────┬───────┬───────────────────────┐
+│ name  │ robot            │ address             │ teams │ reachable             │
+├───────┼──────────────────┼─────────────────────┼───────┼───────────────────────┤
+│ arm   │ lerobot:mock     │                     │ pair  │ ✓ ok                  │
+│ duck  │ microduck:mock   │                     │ pair  │ ✓ ok, battery 88%     │
+│ scout │ open_duck:bridge │ tcp://10.0.0.5:9871 │       │ ✗ timed out after 5 s │
+└───────┴──────────────────┴─────────────────────┴───────┴───────────────────────┘
 ```
 
 A mock always answers. `scout` is a real robot's address with nothing at it, which is what a robot that is switched off looks like, and it makes the command exit 1 so a script can branch on it.
@@ -1170,8 +1170,8 @@ $ roboglot robot add duck microduck:mock && roboglot robot rest-pose duck --yes
   a rest pose is for an arm: roboglot list-adapters
 
 $ roboglot robot add cart xlerobot:mock && roboglot robot rest-pose cart --yes   # it HAS joints
-✗ error: cart (xlerobot:mock) has joints, and Roboglot does not drive it to a rest pose yet: only the
-LeRobot arm does today
+✗ error: cart (xlerobot:mock) has joints, and Roboglot does not drive it to a rest pose yet: only
+         the LeRobot arm does today
 ```
 
 ### The `.glot` file
@@ -1499,10 +1499,10 @@ A computer that is not a robot's is refused, and on Linux the refusal names `--b
 
 ```
 $ roboglot onboard
-✗ error: roboglot onboard runs on a robot's own computer, and this is not one it 
-supports: it found no NVIDIA Jetson (this computer runs Windows). To try it 
-here as a simulation, which its passport will say, run roboglot onboard --board 
-sim.
+✗ error: roboglot onboard runs on a robot's own computer, and this is not one it
+         supports: it found no NVIDIA Jetson (this computer runs Windows). To
+         try it here as a simulation, which its passport will say, run roboglot
+         onboard --board sim.
 ```
 
 **The generic board** takes the computer's word for its name, from its device tree or DMI, and its passport says `other` with that name beside it. It refuses a computer whose firmware says it is a laptop or the like, and it leaves a Jetson to the Jetson board. Named once, it is kept in the robot's folder, so nothing later needs the flag.

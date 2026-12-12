@@ -116,12 +116,12 @@ The run's header says so when play is on, and when a run turned a file's play of
 
 ```console
 $ roboglot run --goal "You are a T-rex. Show me." --robot lerobot:mock --llm fake --play --no-memory
-+- goal --------------------------------------------------------------+
-| provider  fake (scripted:goal)                                      |
-| robot     lerobot:mock                                              |
-| detector  color_blob on this machine                                |
-| play      on, from --play                                           |
-+- Ctrl-C or q stops the robot. Ctrl-C twice quits at once. ----------+
+┌─ 💬 goal ───────────────────────────────────────────────────────────────────────────────────────┐
+│ provider  fake (scripted:goal)                                                                  │
+│ robot     lerobot:mock                                                                          │
+│ detector  color_blob on this machine                                                            │
+│ play      on, from --play                                                                       │
+└─ Ctrl-C stops the robot. Ctrl-C twice quits at once. ───────────────────────────────────────────┘
 ```
 
 The row reads `on, from the task file`, `on, from --play` or `off, from --no-play`, and a run that

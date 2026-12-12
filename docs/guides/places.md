@@ -31,9 +31,9 @@ exact    forward: move(duration_s=1, vx=0.15) (0.304 ms)
 result   ok: walked vx=0.15 vy=-0.00 wz=0.00 for 1.0s
 exact    map (0.317 ms)
 result   ok: where: odometry(0.41, 0.11, 0.79 rad, walked 0.5 m), by the mock base's odometry
-places:
-- sofa: 0.42 m away, 150° to the left
-no map to draw: the mock base's odometry keeps none, only a position
+         places:
+         - sofa: 0.42 m away, 150° to the left
+         no map to draw: the mock base's odometry keeps none, only a position
 exact    go_to_place(name='sofa') (0.366 ms)
 result   ok: go_to_place: 0.02 m from 'sofa' by its odometry, which drifts, facing within 4° of the way it faced there; walked 0.4 m in 8 s, 1 stop, 0 re-plans
 session  quit (0.215 ms)

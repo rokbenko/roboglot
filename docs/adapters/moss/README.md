@@ -161,17 +161,17 @@ This is the mock's, refused as the rover would be:
 
 ```
 ✗ error: moss:mock at mock://rover?stack=moss-litter&bridge=0&arm=0: moss: on moss-litter the mission listens to no stop the cockpit can send, and only Roboglot's bridge can call the mission's own:
-start the bridge on the rover (bridge/moss/README.md) (the mock was built with no bridge)
+         start the bridge on the rover (bridge/moss/README.md) (the mock was built with no bridge)
 ```
 
 And this is a laptop with no tunnel up, on Windows:
 
 ```
 ✗ error: moss:cockpit at http://127.0.0.1:8904: moss: nothing answers at
-http://127.0.0.1:8904/state.json (http://127.0.0.1:8904 did not answer GET /state.json: [WinError
-10061] No connection could be made because the target machine actively refused it). Start the
-cockpit on the rover (tools/moss-fly.sh cockpit) and reach it through the tunnel: ssh -L
-8904:127.0.0.1:8904 -L 9876:127.0.0.1:9876 <rover>
+         http://127.0.0.1:8904/state.json (http://127.0.0.1:8904 did not answer GET /state.json:
+         [WinError 10061] No connection could be made because the target machine actively refused
+         it). Start the cockpit on the rover (tools/moss-fly.sh cockpit) and reach it through the
+         tunnel: ssh -L 8904:127.0.0.1:8904 -L 9876:127.0.0.1:9876 <rover>
 ```
 
 **The preconditions**, each derived from an upstream constant and tested with synthetic values:
