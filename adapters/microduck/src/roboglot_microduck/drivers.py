@@ -1,0 +1,115 @@
+"""What Roboglot sends a robot that one of its own drivers has: one rule, for every verb and call.
+
+robotd can drive its duck beside its clients, or without any: its autonomous mode, its soccer and
+its laser tracking (`upstream_api.STATE_AUTONOMOUS`, `STATE_SOCCER`, `STATE_LASER`). The drivers are
+of two kinds and so are the verbs, and this is the one place that tells either apart.
+
+* **A driver gives way, or it does not** (`OwnDriver.past`). robotd puts what a client asks of the
+  legs before the dot and before the ball, and neither of those two stands a seated duck up.
+  Autonomous mode is a client like any other, fifty twists a second to Roboglot's ten, and gives way
+  to nothing Roboglot sends.
+* **A verb does what it was asked, as it was asked** (`AS_ASKED`), **or it looks first and goes by
+  what it saw.** A walk for a second and a sit are of the first kind: nothing in them depends on
+  where the head points, or on where the duck was a moment ago. A walk to a ball, a look round, a
+  gaze and a kick at where the ball is are of the second, and between two of their steps the head
+  or the legs are the driver's.
+
+So while a driver that gives way has the robot, a verb of the first kind goes through and one of the
+second is refused, or ended where it finds out. While one that does not has it, or a state frame
+says something there that nobody can read, everything that moves the robot is refused, and a stop
+alone goes out. A verb added to the family later is of the second kind until `AS_ASKED` names it,
+and so is a call made outside any verb.
+
+Where the rule is asked: as a verb starts (`verbs.conditions_for`), before every call that moves the
+robot is written, and on every state frame that comes while a verb walks
+(`transports.jsonrpc_unix`).
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import functools
+from contextvars import ContextVar
+from typing import Any, NamedTuple
+
+from roboglot.verbs.registry import Verb, VerbContext, VerbResult
+
+AS_ASKED = frozenset({"move", "sit", "stand", "stand_up"})
+"""The verbs that do what they were asked, as it was asked, and go by nothing they saw: they go past
+a driver that gives way. `move` is the one a nudge, a preset and every alias of it come to. What
+`sit` does is what halts a duck a dot or a ball walks. `stand` and `stand_up` get it on its feet,
+which neither of the two does, and both say what has it then."""
+
+_AS_ASKED: ContextVar[bool] = ContextVar("roboglot_microduck_as_asked", default=False)
+"""Whether the verb running now is one of `AS_ASKED`. The executor runs each verb in a task of its
+own, so it is that verb's alone, and no call made beside it goes out on it."""
+
+
+class Driver(NamedTuple):
+    """One of the robot's own drivers that has it, as a state frame says, or a frame that leaves it
+    open whether one has. `extras.own_driver` carries it, field by field."""
+
+    name: str
+    """The key its frame says it under: `autonomous`, `soccer` or `laser`."""
+    what: str
+    """What has the robot, in the body's words (`OwnDriver.what`), or the value nobody can read."""
+    past: str
+    """What Roboglot can still do with a robot it has (`OwnDriver.past`), or nothing for one that
+    gives way to nothing Roboglot sends."""
+    end: str
+    """What ends it, for whoever the pilot can ask (`OwnDriver.end`)."""
+    sure: bool = True
+    """False where the robot's state leaves it open whether it has the robot. Nothing goes past one
+    like that."""
+
+    @property
+    def gives_way(self) -> bool:
+        return bool(self.past)
+
+    @property
+    def said(self) -> str:
+        """What has the robot, and what can be done about it: what a stop that does not end it
+        answers with, a walk that is over, and doctor."""
+        return ". ".join(part for part in (self.what, self.past, self.end) if part)
+
+    def refusal(self, noun: str) -> str:
+        """Why a verb, or a call, is refused while it has the robot, whose name is `noun`."""
+        so = (
+            "so Roboglot runs nothing that looks first or goes by what it saw"
+            if self.gives_way
+            else f"so Roboglot sends nothing that moves {noun}"
+        )
+        return self._replace(what=f"{self.what}, {so}").said
+
+
+def goes_past(driver: Driver, *, asked: bool | None = None) -> bool:
+    """Whether what a verb sends goes past `driver`: the verb is one of `AS_ASKED`, as `asked` says
+    or, left out, as the verb making this very call is, and the driver gives way."""
+    return driver.gives_way and (runs_as_asked() if asked is None else asked)
+
+
+def runs_as_asked() -> bool:
+    """Whether the verb making this very call is one of `AS_ASKED`."""
+    return _AS_ASKED.get()
+
+
+def as_asked(verb: Verb) -> Verb:
+    """`verb`, one of `AS_ASKED`, as a robot of this family runs it. What it sends is marked for
+    what it is, and where a driver it went past has the robot on its feet once it is over, its
+    answer says so: the walk was made, and the duck is walking again."""
+
+    @functools.wraps(verb.execute)
+    async def run(ctx: VerbContext, params: Any) -> VerbResult:
+        mark = _AS_ASKED.set(True)
+        try:
+            result = await verb.execute(ctx, params)
+        finally:
+            _AS_ASKED.reset(mark)
+        # A transport that reads no such thing has no such attribute, a mock among them.
+        driver = getattr(ctx.transport, "driver_on_its_feet", None)
+        if not isinstance(driver, Driver) or not driver.gives_way:
+            return result
+        summary = f"{result.summary.removesuffix('.')}, and now {driver.said}"
+        return result.model_copy(update={"summary": summary})
+
+    return dataclasses.replace(verb, execute=run)

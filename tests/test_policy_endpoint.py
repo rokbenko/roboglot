@@ -488,6 +488,55 @@ def test_preflight_refuses_before_anything_is_created(
     assert all(r.method == "GET" for r in hf.requests), "nothing was created"
 
 
+@pytest.mark.parametrize("past", [1, 100_000], ids=["one past the bound", "past any parser"])
+@pytest.mark.parametrize(
+    ("opens", "closes"), [(b"[", b"]"), (b'{"a":', b"}")], ids=["lists", "objects"]
+)
+def test_a_config_nested_too_deep_is_refused_before_anything_is_created(
+    hf: FakeAPI, monkeypatch: pytest.MonkeyPatch, past: int, opens: bytes, closes: bytes
+) -> None:
+    """The Hub's `config.json` was read with `json.loads`, and nothing caught the
+    `RecursionError` it raises on nesting deeper than it follows, so such a config ended `up`
+    in a traceback, and how deep one could be before that was each Python's own. It is bounded
+    as the server bounds every file it downloads, in the same words on every Python."""
+    from roboglot_lerobot.policy import pipeline
+
+    levels = pipeline.JSON_LEVELS + past
+    body = opens * levels + b"1" + closes * levels
+    monkeypatch.setattr(
+        FakeAPI, "_raw", lambda self, repo, name: (200, {"Content-Type": "text/plain"}, body)
+    )
+    said = f"more than {pipeline.JSON_LEVELS} deep"
+    with pytest.raises(
+        E.EndpointError, match=f"config.json is not JSON Roboglot can read: .*{said}"
+    ):
+        _preflight()
+    assert all(r.method == "GET" for r in hf.requests), "nothing was created"
+
+
+def test_an_answer_or_a_record_nested_past_the_parser_is_no_traceback(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Each read of JSON here caught `ValueError` and not the `RecursionError` that `json.loads`
+    raises on nesting deeper than it follows, so such an answer from Hugging Face or from an
+    endpoint, or such a record on disk, ended the command in a traceback, the arm's `reach`
+    among them. Each is now what an answer or a record that is not JSON is. A million levels is
+    past the parser on every Python, the stack of 3.14's included."""
+    deep = b"[" * 1_000_000 + b"]" * 1_000_000
+    monkeypatch.setattr(E, "_request", lambda *a, **kw: E.Reply(200, deep, "application/json"))
+    api = E.HFEndpoints(ACCOUNT_TOKEN)
+    with pytest.raises(E.EndpointError, match="with something that is not JSON"):
+        api.whoami()
+    assert api.health(GOOD_URL) is False
+    assert [line[:3] for line in api.logs("rok", "arm")] == ["[[["]
+    assert E._said(E.Reply(500, deep, "application/json"), ()).startswith("[[[")
+    store = E.EndpointStore(tmp_path)
+    store.path.parent.mkdir(parents=True, exist_ok=True)
+    store.path.write_bytes(deep)
+    with pytest.raises(E.EndpointError, match=r"cannot be read \(RecursionError\)"):
+        store.read()
+
+
 @pytest.mark.parametrize(
     ("where", "shape", "needle"),
     [

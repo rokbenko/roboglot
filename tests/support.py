@@ -19,6 +19,7 @@ import asyncio
 import importlib.util
 import io
 import os
+import selectors
 import socket
 import subprocess
 import sys
@@ -159,8 +160,8 @@ class SteppedLoop(asyncio.SelectorEventLoop):
     A timer due later on this clock is waited for in real time once nothing else is ready, so a
     test drives the loop by letting it turn (`turns`), never by awaiting a timer."""
 
-    def __init__(self) -> None:
-        super().__init__()
+    def __init__(self, selector: selectors.BaseSelector | None = None) -> None:
+        super().__init__(selector)
         self.now = 0.0
 
     def time(self) -> float:
@@ -170,6 +171,36 @@ class SteppedLoop(asyncio.SelectorEventLoop):
         """Let the loop go `count` times round, with nothing waited for on any clock."""
         for _ in range(count):
             await asyncio.sleep(0)
+
+
+class _NoWait(selectors.DefaultSelector):
+    """The selector under a `SkippingLoop`: asked to wait until the next timer, it moves the loop's
+    clock to it in place of waiting."""
+
+    loop: SkippingLoop
+
+    def select(self, timeout: float | None = None) -> list[Any]:
+        if timeout is None:
+            raise AssertionError("nothing is left to run and no timer to skip to: it would hang")
+        self.loop.now += max(0.0, timeout)
+        return super().select(0)
+
+
+class SkippingLoop(SteppedLoop):
+    """A `SteppedLoop` that moves its own clock. Whenever nothing is left to run it skips to the
+    next timer, at once, so everything that waits on the loop, sleeps, deadlines and the tasks that
+    wait on one another, happens in the order its times give it and takes no time at all. No stall
+    of the machine can put one of them before another, and none can make a deadline pass.
+
+    Nothing on it may wait for a socket, a thread or a child process: the clock waits for none of
+    them, and would run ahead. `tests.fake_robotd.in_no_time` runs a test on one, with the robot's
+    end of the link held in memory."""
+
+    def __init__(self) -> None:
+        selector = _NoWait()
+        super().__init__(selector)
+        selector.loop = self
+        self.now = 1000.0  # no clock of a machine that is up reads nought, which robotd's can say
 
 
 class UnreadWriter:

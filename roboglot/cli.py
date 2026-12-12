@@ -4312,7 +4312,7 @@ _MAP_ADDR = typer.Option(
     help="Where the Microduck's own map, mapd, answers beside its robotd: "
     "unix:///run/mapd/map.sock on the robot, or tcp://host:port through a tunnel. Without it, "
     "mapd's own socket is tried when robotd is on one. microduck:jsonrpc, one robot. "
-    "UNVERIFIED: mapd was read from a branch, in no release.",
+    "UNVERIFIED: mapd was read on a branch, before a release carried it.",
     rich_help_panel="Robot",
 )
 _TOKEN = typer.Option(

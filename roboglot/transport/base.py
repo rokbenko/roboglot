@@ -9,9 +9,10 @@ from __future__ import annotations
 
 import io
 import math
-from collections.abc import AsyncIterator, Iterator, Sequence
+from collections.abc import AsyncIterator, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
+from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Literal, Protocol, runtime_checkable
 
 from PIL import Image, UnidentifiedImageError
@@ -59,6 +60,30 @@ WENT_OUT = "went out but is not known to have reached the body"
 why beside `stop_unconfirmed`. The core says it of the stop a verb ends on, the executor of the
 stop it owes a verb it ended (`verbs.core.stop_fate`), and the record of the stop's row
 (`log.intent_log_line`), and none of them says such a stop failed or was refused."""
+
+DRIVEN_ON = "went out, and the robot may still be driving itself"
+"""What is said, in the same places, of a stop the robot took and that does not end what moves it:
+one of the robot's own drivers has it, as a duck that follows a laser dot or goes about as it likes.
+Its `stop_error` says what has the robot and what ends that, beside `stop_driven_on`. Said to have
+stopped the body, it was the one line a pilot, a person at the brake and a robot met planned on."""
+
+STOP_FATES: Mapping[str, str] = MappingProxyType(
+    {"stop_unconfirmed": WENT_OUT, "stop_driven_on": DRIVEN_ON}
+)
+"""What is said of a stop that went out and is not known to have stopped the body, by the flag its
+transport sets beside `stop_error`. The stop's row in the record and the data of a verb that ends
+on it carry the same flag. A `stop_error` beside none of them is of a stop that did not go out."""
+
+
+def stop_flag(transport: Any) -> str | None:
+    """Which of `STOP_FATES` the transport says its last stop met, or None for neither."""
+    return next((flag for flag in STOP_FATES if getattr(transport, flag, False) is True), None)
+
+
+def stop_fate_in(row: Mapping[str, Any]) -> str | None:
+    """What is said of the stop a row of the record is about, by the flag it carries, or None for
+    one that stopped the body or did not go out."""
+    return next((said for flag, said in STOP_FATES.items() if row.get(flag)), None)
 
 
 DEFAULT_CAMERA_NAME = "camera"
@@ -117,6 +142,12 @@ class RobotState(BaseModel):
             parts.append("fall-blind=nothing-detects-falls")
         if self.extras.get("state_stale"):
             parts.append("state=UNREADABLE")
+        # A robot that drives itself reads as one that stands and walks like any other: a duck
+        # going about as it liked was `posture=standing policy=walk`, and a pilot learned of it
+        # from its first refused verb. `sure` is false where the robot's state leaves it open.
+        if isinstance(driver := self.extras.get("own_driver"), dict):
+            does = "drives-itself" if driver.get("sure", True) else "may-drive-itself"
+            parts.append(f"{does}={driver.get('name')}-more-in-extras.own_driver")
         # A pointer, not the list. The agent loop puts the sentences in the system prompt,
         # where there is room for them, but `mcp_server.py` has no system prompt at all: a
         # Claude Desktop pilot reads tool results only, and `report_state` returns this line
