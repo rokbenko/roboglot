@@ -10,9 +10,9 @@ address `OPENAI_BASE_URL` gives `--llm openai` when it is asked for no other.
 `roboglot.agent.providers.openai_headers` holds the rule, and `OpenAIProvider._build_client` builds
 every one of those clients by it.
 
-Nothing here needs the `openai` package: CI installs no provider SDK, and every test that builds a
-client builds `tests/fake_openai_sdk.py` in its place, whose model of each kind of release the
-extras allow is what holds the rule to all of them. `tests/test_openai_headers_wire.py` drives
+Nothing here needs the `openai` package: CI's test jobs install no provider SDK, and every test that
+builds a client builds `tests/fake_openai_sdk.py` in its place, whose model of each kind of release
+the extras allow is what holds the rule to all of them. `tests/test_openai_headers_wire.py` drives
 the real SDK wherever it is installed.
 """
 

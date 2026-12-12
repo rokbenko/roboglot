@@ -931,7 +931,7 @@ def test_pausing_when_nothing_is_up_is_allowed() -> None:
 
 
 def test_a_spinner_stands_aside_for_a_status_line_already_on_screen() -> None:
-    """Rich 13.7, which is the floor this project declares, refuses a second live region on
+    """Rich 13.8, which is the floor this project declares, refuses a second live region on
     one console."""
     console, buf = wide(force_terminal=True)
     with ui.RunStatus(console), ui.spinner("probing", target=console) as say:

@@ -281,8 +281,8 @@ class TeeConsole(Console):
         Rich found without VT when it was built, which is every pipe, is written by Rich's
         legacy renderer, which takes the segments from the buffer and never calls
         `_render_buffer`. This runs before either road is chosen, and changes nothing about
-        which. Read against Rich 15.0.0, the only Rich on this machine and the one the lock
-        holds; the project allows 13.7 and later, which could not be read here.
+        which. Read against Rich 15.0.0, the one the lock holds, and 13.8.0, the floor: 13.7
+        has no `_write_buffer`, so there nothing was filtered.
         `tests/test_ui.py` fails if Rich stops calling this: through a buffer, and through a
         real pipe on each platform's own road."""
         with self._lock:
@@ -1789,7 +1789,7 @@ def _install_state(row: Mapping[str, Any]) -> tuple[str, str]:
 # ── waiting ─────────────────────────────────────────────────────────────────────────────
 
 _ACTIVE: list[RunStatus] = []
-"""The status lines in flight. Rich 13.7 refuses a second live region on one console, so
+"""The status lines in flight. Rich 13.8 refuses a second live region on one console, so
 everything that would open one asks here first."""
 
 _SLOW_S = 1.0
@@ -2052,7 +2052,7 @@ def asking_a_person() -> Iterator[None]:
 def spinner(text: str, *, target: Console | None = None) -> Iterator[Callable[[str], None]]:
     """A spinner around one blocking call, yielding a way to say what it is doing now.
 
-    Never around a print: on Rich 13.7, which is the floor this project declares, a second
+    Never around a print: on Rich 13.8, which is the floor this project declares, a second
     live region on one console raises, so this stands aside when a run status is already up,
     and it draws nothing at all when nobody is watching the stream. Nor while a command's
     writer is on (`writing`), whose thread alone starts and stops a live region then."""

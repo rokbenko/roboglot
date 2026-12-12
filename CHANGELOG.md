@@ -496,6 +496,25 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   which deprecates an endpoint's vendor for a region of `us` or `eu` alone. CI's policy job
   installs LeRobot 0.7.1. Both releases were read at their tags, and no wheel of either was
   installed to compare.
+- **Roboglot needs Typer 0.16 and Rich 13.8 or later, where it said Typer 0.12 and Rich 13.7 would
+  do.** No Typer before 0.15.4 builds Roboglot's command line beside the Click an installer picks
+  for it today: Click 8.2 changed how an option names its value and which flags may have an
+  opposite, so with an older Typer every command stopped at start with a `TypeError` before it read
+  a flag. Typer 0.15.4 runs, but only by holding Click below 8.2, where the tests cannot read what a
+  command writes to stderr apart from stdout. 0.16.0 is the first that reads Click 8.2 and later.
+  Rich 13.7 has no `Console._write_buffer`, the one place Roboglot's consoles write out every
+  control character in the text they print, so on Rich 13.7 an escape sequence in what an LLM
+  said, what a robot sent or what a stored run holds reached your terminal as it was, where it can
+  clear the screen or retitle the window. 13.8.0 is the first Rich with it. An install that has an
+  older Typer or Rich gets a newer one with this release. For a checkout, the `dev` group needs
+  `pytest-asyncio` 0.23.6 or later, where it said 0.23: under pytest 8, 0.23.0 to 0.23.3 stop
+  pytest before it runs a test, 0.23.4 refuses pytest 8, and 0.23.5 fails every test that uses an
+  async fixture before it starts. The group also needs hatchling 1.27 or later, where it said
+  1.25, the floor the build already declares: an older hatchling cannot read `license-files` as a
+  list, so the test that builds the package from its sdist failed. And it needs pytest 8.2.1 or
+  later, where it said 8.2: 8.2.0 cannot collect a test file kept outside the checkout under a
+  folder that holds another it may not read, as a CI runner's `/tmp` does, and one test runs a
+  pytest session on such a file. Installing each floor, as CI's new `lowest` job does, found all five.
 
 ### Removed
 
@@ -2133,6 +2152,11 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   the check refuses the answer, as one whose length is not a number, is padded with zeros, or is
   more than it sent, and the server answers `400` to a length with a zero in front, however few
   the zeros, where it read one that fit its limit, and `413` to a length past its limit.
+- **A policy server's reply whose length runs to thousands of digits is the server's fault on
+  Python 3.15.3 too.** 3.15.3 converts a Content-Length of digits without catching what that
+  raises, so a length past the 4,300 digits Python converts raised a ValueError out of the policy
+  client, where earlier releases left such a length unread and the client refused the reply as the
+  server's. The client leaves it unread on 3.15.3 as well, and says the same.
 - **A passport fetch keeps to its five seconds from the name's lookup to the last byte.** The
   clock was read again only while the answer was read: the name was looked up with no timeout,
   each address it resolved to got the whole timeout again, and the TLS handshake ran under a
