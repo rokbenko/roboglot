@@ -67,12 +67,12 @@ ms. None goes out:
 
 * while the duck's posture is not `standing`
 * while [a driver of the duck's own](#when-the-duck-drives-itself) has it, unless a `move` asks for
-  motion past a laser dot or a ball
+  motion past a laser dot, a ball or the follower
 * once robotd's state has [not shown a twist](#how-roboglot-knows-a-walk-was-taken) it was sent.
 
 When one of these comes about while a verb walks, `robot.move` is held back for every verb that has
-walked, but for a `move` going past a dot or a ball, until each ends. Each of the three verbs stops
-at its first twist held back, and fails saying why.
+walked, but for a `move` going past a dot, a ball or the follower, until each ends. Each of the
+three verbs stops at its first twist held back, and fails saying why.
 
 * **No stop lifts the hold.** It is each verb's own and lasts until that verb ends. A `stop` from
   another call does not lift it, the pilot's among them, and neither does the verb's own stop
@@ -148,9 +148,10 @@ Roboglot is not the only one to change `move.requested`.
 
 * **`robot.stop`** zeroes it, and robotd answers the stop at once. The deadman does not.
 * **A gamepad** [sends its own](#a-gamepad-beside-roboglot).
-* **Laser tracking**, from `daemon-v0.19.0`, and later soccer, put a twist of their own there on
-  every tick they have the legs, and the same frame says so. Roboglot reads that first, since their
-  twist stands there in place of its own and used to read as another client's.
+* **Laser tracking**, from `daemon-v0.19.0`, later soccer, and the follower from `daemon-v0.23.2`,
+  put a twist of their own there on every tick they have the legs, and the same frame says so.
+  Roboglot reads that first, since their twist stands there in place of its own and used to read as
+  another client's.
 * **An emotion**, a head, body and beak timeline with a sound, which `robot.do` plays from
   `daemon-v0.18.8`. While it plays, robotd puts a zero twist in place of the one asked for on every
   tick, and `requested` reports that zero.
@@ -240,9 +241,10 @@ client's twist that moves before the dot's, and walks no duck on its seat.
 * **`extras.own_driver`** says which driver has the duck, what it is and what ends it, and `doctor`
   prints an `own_driver` row under health.
 
-**A `stop` goes out, and the duck walks on after it.** Laser tracking and soccer put a twist of
-their own in place of the stop's zero on the same tick, and `autod` sends its next one within a
-fiftieth of a second. Roboglot does not switch a driver off: whoever switched it on is the one to.
+**A `stop` goes out, and the duck walks on after it.** Laser tracking, soccer and the follower put
+a twist of their own in place of the stop's zero on the same tick, and `autod` sends its next one
+within a fiftieth of a second. Roboglot does not switch a driver off: whoever switched it on is the
+one to.
 
 So the stop's answer, read off the frames after it, is not `stopped`, but that the stop went out,
 what has the duck and what ends that. In autonomous mode it answers that the duck may still be
@@ -364,8 +366,8 @@ to:
 * any duck while a walk is held back for a verb still running.
 
 It sends nothing either to a duck already standing, which it says, or to one on its seat, which it
-points at `stand`. A dot or a ball gets no duck up and keeps none down, so neither is asked about,
-before the request or in the wait.
+points at `stand`. A dot, a ball or the follower gets no duck up and keeps none down, so none of
+them is asked about, before the request or in the wait.
 
 **How long it waits.** It reads the duck every quarter second, with nothing more sent, for up to
 ten seconds. On a robotd that names `daemon-v0.21.0` or later in its `hello`, the wait is as long
@@ -794,7 +796,7 @@ Sources: [duck-ipc-proto/src/lib.rs](https://github.com/pollen-robotics/microduc
 | `robot.move` | **notification** `{vx, vy, vyaw}` m/s, rad/s, trunk frame, x forward, y left, +vyaw left | `move`, `go_to`, `search_scan` (re-sent every 100 ms). [When none goes out, and when one is held back](#when-a-walk-goes-out) |
 | `robot.state.move.requested` | the twist robotd was last asked for, as it was asked: `robot.move` stores it untouched and every state frame reports it beside `applied`, the twist the control loop hands its controller: the one asked for, or zero once the deadman finds it stale, smoothed toward each new value and held at zero through robotd's limp-fall sequence. robotd's own test holds `requested` to what was asked, "what the client asked for must survive to the stream", so the deadman does not zero it. `robot.stop`, an emotion and the duck's own drivers [do change it](#what-else-changes-the-twist). `move.source`, from API v60, is the name the client gave itself whose `robot.move` is in the slot, absent when it gave none | the only place Roboglot can see a `robot.move` was taken, and [what it does when one was not](#how-roboglot-knows-a-walk-was-taken) |
 | `robot.stop` | request; zero velocity, *not* limp. robotd never refuses one. It zeroes the one twist robotd's clients share and does nothing else, so it ends nothing that one of the duck's own drivers is doing | `stop`, every run's final stop. It goes out whatever has the duck, and no hold and no refusal stands in its way. A duck one of its own drivers has [walks on after it, and the stop's answer says so](#when-the-duck-drives-itself) |
-| `robot.head` | notification `{neck_pitch, head_pitch, head_yaw, head_roll, alpha?}`, in joint space. `alpha`, from API v60, is a smoothing rate for that one target, which Roboglot does not send. robotd keeps one head slot, which this and `robot.look` both write, from any client, and `robot.state.head` reports it smoothed toward each new value a little every control tick. While the idle look-around runs it takes the head over: the slot's head is scaled down as the look-around fades in, and its glances are added. An emotion has the head while it plays, and so has the laser's dot or the ball while one of them has it | holding a gaze after a `robot.look`: [how often, until when, and whose head it lets be](#a-held-gaze-and-robotds-own-glances) |
+| `robot.head` | notification `{neck_pitch, head_pitch, head_yaw, head_roll, alpha?}`, in joint space. `alpha`, from API v60, is a smoothing rate for that one target, which Roboglot does not send. robotd keeps one head slot, which this and `robot.look` both write, from any client, and `robot.state.head` reports it smoothed toward each new value a little every control tick. While the idle look-around runs it takes the head over: the slot's head is scaled down as the look-around fades in, and its glances are added. An emotion has the head while it plays, and so has the laser's dot, the ball or the follower while one of them has it | holding a gaze after a `robot.look`: [how often, until when, and whose head it lets be](#a-held-gaze-and-robotds-own-glances) |
 | `robot.look` | request `{x, y, z, neck_pitch}` → `{head, clamped}`. `head` is what went down the path `robot.head` feeds, and upstream's word on it is "resend these to hold the gaze" | `gaze`, and centring the head before `go_to` and `search_scan` steer. None goes out while one of the duck's own drivers has it. Its answer starts the gaze hold (`robot.head`, above). A `head` that is not exactly the four joints, each a number, starts none, since every re-send would zero or guess a joint |
 | `robot.do` | request `{skill}` → `{accepted, reason?}`, answered on accept/refuse rather than on completion. `Skill` is now `String`, "a name, not an enumeration", and `ground_pick \| kick_left \| kick_right \| sit_toggle \| roulade` are the skills a *stock* robot answers to; a robot's skills are config, and an unknown one is refused with the list it does know. From `daemon-v0.18.8` it plays an emotion as well, a head, body and beak timeline with a sound, and a release ships thirteen: `angry`, `curious`, `defiant`, `devastated`, `excited`, `impatient`, `laugh`, `mmh`, `mock`, `no`, `sad`, `yes` and `yes_fast` | `kick`, `grab`, `sit`/`stand`. Roboglot sends no emotion |
 | `robot.pose` | notification `{z, roll, pitch, active}` | `pose` intent (no verb yet) |
