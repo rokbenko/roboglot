@@ -53,20 +53,20 @@ roboglot robot remove NAME [--force]            # forget it
 
 ```
 $ roboglot robot add duck-a microduck:mock --note "the cream one"
-+ added duck-a: microduck:mock
+✓ added duck-a: microduck:mock
   roboglot run <task> --robot duck-a
 ```
 
 ```
 $ roboglot robot list
 robots (--robot NAME)
-+-------------------------------------------------+
-| name   | robot          | pilot | note          |
-|--------+----------------+-------+---------------|
-| arm    | lerobot:mock   | fake  |               |
-| duck-a | microduck:mock |       | the cream one |
-| duck-b | microduck:mock |       |               |
-+-------------------------------------------------+
+┌────────┬────────────────┬───────┬───────────────┐
+│ name   │ robot          │ pilot │ note          │
+├────────┼────────────────┼───────┼───────────────┤
+│ arm    │ lerobot:mock   │ fake  │               │
+│ duck-a │ microduck:mock │       │ the cream one │
+│ duck-b │ microduck:mock │       │               │
+└────────┴────────────────┴───────┴───────────────┘
 ```
 
 A column nobody has filled is left out, so the table stays readable on a narrow terminal.
@@ -76,8 +76,8 @@ A column nobody has filled is left out, so the table stays readable on a narrow 
 $ roboglot robot show arm
 name         arm
 robot        lerobot:mock
-body         lerobot-so101 (arm, mobility none) 8 verbs: observe, report_state, stop,
-             move_joints, gripper, place, pick, manipulate
+body         lerobot-so101 (arm, mobility none) 8 verbs: observe, report_state, stop, move_joints,
+             gripper, place, pick, manipulate
 address      -
 map address  -
 robot type   -
@@ -93,7 +93,7 @@ host         -
 host token   -
 pilot        fake
 note         -
-teams       -
+teams        -
 added        2026-09-25T10:13:26Z
 updated      2026-09-25T10:13:29Z
 memory       0 notes, 0 runs  ~/.roboglot/memory/arm.jsonl
@@ -127,14 +127,14 @@ The LeRobot arm on the desk can have more than one camera. Give `--camera-url` o
 ```
 $ roboglot robot add arm-01 lerobot:real --address COM5 \
     --camera-url "opencv://1?name=top" --camera-url "opencv://2?name=side"
-+ added arm-01: lerobot:real at COM5
+✓ added arm-01: lerobot:real at COM5
   roboglot run <task> --robot arm-01
 ```
 
 ```
 $ roboglot robot show arm-01     # the camera rows
-camera     opencv://1?name=top
-           opencv://2?name=side
+camera       opencv://1?name=top
+             opencv://2?name=side
 ```
 
 **The first is the primary,** and order is kept. The primary is the camera `--fov-deg`
@@ -147,7 +147,7 @@ registered, rather than opening the first and dropping the rest:
 
 ```
 $ roboglot robot add duck-a microduck:mock --camera-url a --camera-url b
-x error: microduck:mock takes one camera url; only lerobot:real takes several
+✗ error: microduck:mock takes one camera url; only lerobot:real takes several
 ```
 
 **The rules the urls keep** are the arm's: a `?name=` on each, unique names and no index used
@@ -168,7 +168,7 @@ running Roboglot's host daemon. It brings the LLM server, the camera and the det
 
 ```
 $ roboglot robot add bench lerobot:real --address COM5 --host jetson.local --host-token 3b9a...
-+ added bench: lerobot:real at COM5, host jetson.local
+✓ added bench: lerobot:real at COM5, host jetson.local
   roboglot run <task> --robot bench
 ```
 
@@ -178,8 +178,8 @@ gains a `host` column once some robot has one.
 
 ```
 $ roboglot robot show bench     # the host rows
-host        jetson.local
-host token  set
+host         jetson.local
+host token   set
 ```
 
 **Nothing asks the board anything while you register it.** `add` and `edit` check that the host
@@ -196,11 +196,11 @@ reached another way.
 
 ```
 $ roboglot robot edit bench --clear host
-+ updated bench: host, host-token
+✓ updated bench: host, host-token
 
 $ roboglot robot edit bench --host-token 3b9a...
-x error: bench would have a host token and no host: the token is for one board's daemon, so give
---host too, or --clear host-token
+✗ error: bench would have a host token and no host: the token is for one board's daemon, so give
+         --host too, or --clear host-token
 ```
 
 **Older releases on the same machine.** Both fields are left out of `robots.json` while they are
@@ -216,7 +216,7 @@ robotd release carries `mapd` yet.
 
 ```
 $ roboglot robot add duck microduck:jsonrpc --address tcp://127.0.0.1:9870 --map-address tcp://127.0.0.1:9871
-+ added duck: microduck:jsonrpc at tcp://127.0.0.1:9870
+✓ added duck: microduck:jsonrpc at tcp://127.0.0.1:9870
   roboglot run <task> --robot duck
 ```
 
@@ -255,7 +255,7 @@ elbow_flex     90.0
 wrist_flex     0.0
 wrist_roll     0.0
 gripper        100.0
-+ recorded arm's rest pose (6 joints)
+✓ recorded arm's rest pose (6 joints)
   roboglot run <task> --robot arm starts from it and returns to it before letting go
 ```
 
@@ -291,7 +291,7 @@ other door:
 
 ```
 $ roboglot robot rest-pose arm --clear
-+ cleared arm's rest pose
+✓ cleared arm's rest pose
   a run now leaves the arm where it stands, and torque drops there
 ```
 
@@ -300,7 +300,7 @@ That is the mock's line. A real arm's says what clearing costs now, and names th
 
 ```
 $ roboglot robot rest-pose arm-01 --clear
-+ cleared arm-01's rest pose
+✓ cleared arm-01's rest pose
   a run, a dry run or an MCP session of arm-01 is now refused until a pose is recorded again
   roboglot robot rest-pose arm-01
 ```
@@ -324,12 +324,12 @@ than keeping it and ignoring it:
 
 ```
 $ roboglot robot rest-pose duck --yes
-x error: duck (microduck:mock) has no joints, so there is no rest pose to record
+✗ error: duck (microduck:mock) has no joints, so there is no rest pose to record
   a rest pose is for an arm: roboglot list-adapters
 
 $ roboglot robot rest-pose cart --yes
-x error: cart (xlerobot:mock) has joints, and Roboglot does not drive it to a rest pose yet: only the
-LeRobot arm does today
+✗ error: cart (xlerobot:mock) has joints, and Roboglot does not drive it to a rest pose yet: only
+         the LeRobot arm does today
 ```
 
 <a id="releasing-the-arm-where-it-stands"></a>
@@ -347,9 +347,9 @@ has `shoulder_pan` at 30 while the mock stands at 0, so the fold has somewhere t
 
 ```
 $ roboglot robot release arm-01
-⚠ connecting takes torque off every motor for a moment, because LeRobot configures them with it
-off, and the arm then folds to its rest pose, closes its gripper and is let go of there: support it
-while it connects, then take your hands away when it says so, before it folds
+⚠ connecting takes torque off every motor for a moment, because LeRobot configures them with it off,
+  and the arm then folds to its rest pose, closes its gripper and is let go of there: support it
+  while it connects, then take your hands away when it says so, before it folds
 fold arm-01 to its rest pose, close its gripper and release torque there? [y/N]: y
 arm-01 (lerobot:mock) is at
 shoulder_pan   0.0
@@ -403,8 +403,7 @@ A body that is never handed to a person refuses by name:
 
 ```
 $ roboglot robot release duck --yes
-x error: duck (microduck:mock) is not a body Roboglot takes torque off: only the
-LeRobot arm is
+✗ error: duck (microduck:mock) is not a body Roboglot takes torque off: only the LeRobot arm is
   roboglot list-adapters
 ```
 
@@ -429,14 +428,15 @@ folding arm-01 to its rest pose in 3 s: take your hands away from it now. Ctrl-C
 before it moves
 folding arm-01 to its rest pose and closing its gripper: keep your hands out of its way
 the arm did not reach its rest pose (shoulder_pan stopped 30 deg short), so it is holding itself up
-where it stopped. Clear whatever is in its way and keep your hands out of its path, then press
-Enter and it tries the fold once more. Leave it, and after 60 s it stays that way
+  where it stopped. Clear whatever is in its way and keep your hands out of its path, then press
+  Enter and it tries the fold once more. Leave it, and after 60 s it stays that way
 the arm did not reach its rest pose the second time either (shoulder_pan stopped 30 deg short), so
-it is holding itself up where it stopped. Pressing Enter now takes torque off where it stands, and
-the arm will drop: hold it first, or it can be damaged. Leave it, and after 60 s torque stays on
+  it is holding itself up where it stopped. Pressing Enter now takes torque off where it stands,
+  and the arm will drop: hold it first, or it can be damaged. Leave it, and after 60 s torque stays
+  on
 ✓ torque reads off on every joint of arm-01
 ⚠ the arm is limp and in your hands (torque was taken off where it stood, because you asked for
-it): put it down before you let go of it, because nothing is holding it up
+  it): put it down before you let go of it, because nothing is holding it up
 ```
 
 **Anything but Enter at either question keeps torque on and exits 1:** a wait that runs out
@@ -458,7 +458,7 @@ folding arm-01 to its rest pose in 3 s: take your hands away from it now. Ctrl-C
 before it moves
 folding arm-01 to its rest pose and closing its gripper: keep your hands out of its way
 ✗ error: the arm did not reach its rest pose (shoulder_pan stopped 30 deg short), so torque stays
-on, and with no terminal to ask on nothing more is tried
+         on, and with no terminal to ask on nothing more is tried
 ```
 
 #### An arm with no rest pose
@@ -470,12 +470,12 @@ pose, at a terminal:
 
 ```
 $ roboglot robot release arm-02
-⚠ connecting takes torque off every motor for a moment, because LeRobot configures them with it
-off, and with no rest pose recorded there is nothing to fold it to: you are asked before anything
-connects
+⚠ connecting takes torque off every motor for a moment, because LeRobot configures them with it off,
+  and with no rest pose recorded there is nothing to fold it to: you are asked before anything
+  connects
 arm-02 has no rest pose recorded, so there is nothing to fold it to. Pressing Enter connects to it
-and takes torque off where it stands, and the arm will drop: hold it first, or it can be damaged.
-Leave it, and after 60 s nothing is connected
+  and takes torque off where it stands, and the arm will drop: hold it first, or it can be damaged.
+  Leave it, and after 60 s nothing is connected
 ```
 
 Enter connects and releases the arm into your hands, and the command ends as the release after
@@ -486,7 +486,7 @@ the second question does above. Anything else ends on
 ```
 $ roboglot robot release arm-02 --yes
 ✗ error: arm-02 has no rest pose recorded, so there is nothing to fold it to, and taking torque off
-where it stands drops it, which only Enter at a terminal may do
+         where it stands drops it, which only Enter at a terminal may do
   run it from a terminal, or hold the arm and cut its power
 ```
 
@@ -505,13 +505,13 @@ rest move missed, is
 ```
 $ roboglot robot list --probe
 robots (--robot NAME)
-+---------------------------------------------------------------------+
-| name   | robot          | pilot | note          | reachable         |
-|--------+----------------+-------+---------------+-------------------|
-| arm    | lerobot:mock   | fake  |               | + ok              |
-| duck-a | microduck:mock |       | the cream one | + ok, battery 88% |
-| duck-b | microduck:mock |       |               | + ok, battery 88% |
-+---------------------------------------------------------------------+
+┌────────┬────────────────┬───────┬───────────────┬───────────────────┐
+│ name   │ robot          │ pilot │ note          │ reachable         │
+├────────┼────────────────┼───────┼───────────────┼───────────────────┤
+│ arm    │ lerobot:mock   │ fake  │               │ ✓ ok              │
+│ duck-a │ microduck:mock │       │ the cream one │ ✓ ok, battery 88% │
+│ duck-b │ microduck:mock │       │               │ ✓ ok, battery 88% │
+└────────┴────────────────┴───────┴───────────────┴───────────────────┘
 ```
 
 A robot that did not answer shows the reason and the command exits 1, so a script can branch
@@ -520,7 +520,7 @@ always answers, which is what the rows above are.
 
 **A probe reads and lets go.** It never drives an arm to its rest pose. So an arm that is not at
 that pose ends a probe holding itself up rather than sagging, and the same row says so:
-`+ ok, torque left on: not at its rest pose`. `roboglot doctor` is the other way round and parks
+`✓ ok, torque left on: not at its rest pose`. `roboglot doctor` is the other way round and parks
 the arm it probed ([concepts/safety.md](../concepts/safety.md)).
 
 **Four rarer endings** read differently:
@@ -685,9 +685,9 @@ team, `doctor`, `serve-mcp` or `robot list --probe`, refuses it by name with the
 
 ```
 $ roboglot run hello-world --robot kitchen
-x error: kitchen is registered as microduck:websocket, which this Roboglot cannot build (unknown
-backend 'websocket' for microduck; choose one of mock, jsonrpc): roboglot robot edit kitchen --spec
-microduck:<backend>, or roboglot robot remove kitchen
+✗ error: kitchen is registered as microduck:websocket, which this Roboglot cannot build (unknown
+         backend 'websocket' for microduck; choose one of mock, jsonrpc): roboglot robot edit
+         kitchen --spec microduck:<backend>, or roboglot robot remove kitchen
 ```
 
 For an adapter that is missing, it says to install the package that provides it first. `add` and
@@ -733,7 +733,7 @@ roboglot team delete NAME
 
 ```
 $ roboglot team create kitchen --robot duck-a --robot arm --description "the two by the sink"
-+ created team kitchen: duck-a, arm (2 robots)
+✓ created team kitchen: duck-a, arm (2 robots)
   roboglot run <task> --team kitchen
 ```
 
@@ -742,15 +742,15 @@ With no `--robot` it prints what you have registered, numbered, and asks:
 ```
 $ roboglot team create pair
 robots you have registered
-+------------------------------------------------+
-| # | name   | robot          | note             |
-|---+--------+----------------+------------------|
-| 1 | arm    | lerobot:mock   |                  |
-| 2 | duck-a | microduck:mock | the cream one    |
-| 3 | duck-b | microduck:mock |                  |
-+------------------------------------------------+
+╭───┬────────┬────────────────┬───────────────╮
+│ # │ name   │ robot          │ note          │
+├───┼────────┼────────────────┼───────────────┤
+│ 1 │ arm    │ lerobot:mock   │               │
+│ 2 │ duck-a │ microduck:mock │ the cream one │
+│ 3 │ duck-b │ microduck:mock │               │
+╰───┴────────┴────────────────┴───────────────╯
 which robots? (numbers or names, comma separated, empty to cancel): 2, 3
-+ created team pair: duck-a, duck-b (2 robots)
+✓ created team pair: duck-a, duck-b (2 robots)
 ```
 
 Numbers and names can be mixed, a bad answer says what was wrong and asks again up to three
@@ -760,11 +760,11 @@ it says so and tells you to pass `--robot` instead.
 ```
 $ roboglot team list
 teams (--team NAME)
-+-------------------------------------------------------+
-| name    | robots       | status | description         |
-|---------+--------------+--------+---------------------|
-| kitchen | duck-a - arm | ok     | the two by the sink |
-+-------------------------------------------------------+
+┌─────────┬──────────────┬────────┬─────────────────────┐
+│ name    │ robots       │ status │ description         │
+├─────────┼──────────────┼────────┼─────────────────────┤
+│ kitchen │ duck-a · arm │ ok     │ the two by the sink │
+└─────────┴──────────────┴────────┴─────────────────────┘
 ```
 
 Order is kept, because it is the order the members are listed and coloured in when the team
@@ -796,13 +796,13 @@ Hand-editing the file can still create it, so every read reports it and running 
 ```
 $ roboglot team list
 teams (--team NAME)
-+---------------------------------------------------------------+
-| name    | robots          | status                 | description |
-|---------+-----------------+------------------------+-------------|
-| kitchen | ! duck-a - arm  | ! duck-a not registered|             |
-+---------------------------------------------------------------+
-a robot marked as not registered was removed by hand: roboglot robot add it back, or
-roboglot team edit NAME --remove it
+┌─────────┬────────────────┬─────────────────────────┬─────────────┐
+│ name    │ robots         │ status                  │ description │
+├─────────┼────────────────┼─────────────────────────┼─────────────┤
+│ kitchen │ ⚠ duck-a · arm │ ⚠ duck-a not registered │             │
+└─────────┴────────────────┴─────────────────────────┴─────────────┘
+a robot marked as not registered was removed by hand: roboglot robot add it back, or roboglot team
+edit NAME --remove it
 ```
 
 Either repair works. Roboglot will not quietly run the smaller team, because a member you put

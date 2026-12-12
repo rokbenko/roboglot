@@ -49,15 +49,15 @@ roboglot run team-hello --team trio --llm fake
 ```
 
 ```
-+- team-hello -----------------------------------------------------------+
-| provider   fake (scripted:team-hello)                                  |
-| team       duck  microduck:mock                                        |
-|            arm   lerobot:mock                                          |
-|            cart  rosbridge:mock                                        |
-| stored as  trio                                                        |
-| status     EXPERIMENTAL                                                |
-| memory     0 notes across 3 robots  --no-memory to run fresh           |
-+- Ctrl-C or q stops every robot. Ctrl-C twice quits at once. -----------+
+┌─ 💬 team-hello ─────────────────────────────────────────────────────────────────────────────────┐
+│ provider   fake (scripted:team-hello)                                                           │
+│ team       duck  microduck:mock                                                                 │
+│            arm   lerobot:mock                                                                   │
+│            cart  rosbridge:mock                                                                 │
+│ stored as  trio                                                                                 │
+│ status     EXPERIMENTAL                                                                         │
+│ memory     0 notes across 3 robots  --no-memory to run fresh                                    │
+└─ Ctrl-C stops every robot. Ctrl-C twice quits at once. ─────────────────────────────────────────┘
 ```
 
 A task file's own `team.members` plus `robots:` or `--robots` works too, with no registry in
@@ -141,11 +141,11 @@ Pilots talk with `tell`, a tool beside `assess_task`, `declare_success` and `rem
 nothing and costs no step, one LLM call, and reaches the addressee in its next observation:
 
 ```
-duck  #  talk    duck -> all: duck here and ready; say hello back
+duck  ◆  talk    duck -> all: duck here and ready; say hello back
 arm              Messages from your team (newest last):
 arm              - duck -> all: duck here and ready; say hello back
 arm              - cart -> all: cart here and ready; say hello back
-arm   #  talk    arm -> all: arm here and ready; say hello back
+arm   ◆  talk    arm -> all: arm here and ready; say hello back
 ```
 
 A pilot never hears its own words back. `to` is a member name or `all`. Every message is a
@@ -159,7 +159,7 @@ The runner speaks too, under the name `team`, when a member's loop ends. Without
 pilot waiting on somebody who has already stopped would wait until its budget ran out:
 
 ```
-team  #  talk    team -> all: duck declared success: said hello and heard back from cart
+team  ◆  talk    team -> all: duck declared success: said hello and heard back from cart
 ```
 
 ## What each pilot is told about the others
@@ -188,10 +188,12 @@ nothing.
 Every pilot declares for itself. The team succeeds only when all of them declared success:
 
 ```
-+- + SUCCESS --------------------------------------------------------------------------------------+
-| every member declared success: duck, arm, cart                                                   |
-| members 3/3 succeeded - talk 3 - steps 0 - LLM calls 9 - tokens 19537+144 - time 1.2 s - cost $0 |
-+--------------------------------------------------------------------------------------------------+
+┌─ ✓ SUCCESS ─────────────────────────────────────────────────────────────────────────────────────┐
+│ every member declared success: duck, arm, cart                                                  │
+│ members 3/3 succeeded · talk 3 · steps 0 · LLM calls 9 · tokens 20430+144 · time 1.2 s · cost   │
+│ $0                                                                                              │
+│ run dir  runs\20261212-191255-team-hello                                                        │
+└─────────────────────────────────────────────────────────────────────────────────────────────────┘
 ```
 
 **When it did not succeed,** the worst outcome wins, in the order `error`, `aborted`,
