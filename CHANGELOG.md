@@ -1355,6 +1355,12 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   thousand on 3.12, and a hundred thousand on 3.14 on Linux, where such a file passed and went on to
   the checks and the build. It is refused past 500 levels now, on all of them. A real model's files
   nest a handful.
+- **`roboglot policy endpoint` meets JSON nested too deep with a sentence, not a traceback.** The
+  checkpoint's `config.json` that `up` reads from the Hub, an answer from Hugging Face or from an
+  endpoint, and the record of this machine's endpoints, which a run given `--policy-url` reads too,
+  were each parsed with nothing to catch nesting deeper than Python follows. The config is refused
+  past 500 levels now, in the words `roboglot policy serve` uses, and the rest are read as anything
+  that is not JSON is.
 - **The line under the run panel names `q` only where `q` is read.** It said `Ctrl-C or q stops the
   robot` whatever stdin was, and a team run made the same promise for every robot, while keys are
   read only at a terminal. With stdin a pipe or a file it says `Ctrl-C stops the robot. Ctrl-C
