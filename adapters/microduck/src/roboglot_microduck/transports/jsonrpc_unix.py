@@ -135,7 +135,7 @@ from roboglot.transport.base import (
 )
 from roboglot_microduck import upstream_api as up
 from roboglot_microduck.body import DEFAULT_ADDRESS, MICRODUCK, Body
-from roboglot_microduck.drivers import Driver, goes_past, runs_as_asked
+from roboglot_microduck.drivers import Driver, goes_past, joined, runs_as_asked
 from roboglot_microduck.rl_upstream_api import CMD_MAX_VX, CMD_MAX_VY
 from roboglot_microduck.webrtc import WebRtcCamera, is_webrtc_url
 
@@ -792,8 +792,9 @@ def _unreadable(safety: dict[str, Any], *, body: Body = MICRODUCK) -> str | None
 #: Where a state frame says that one of the robot's own drivers has it on that tick, each flag by
 #: the keys that lead to it (`up.STATE_AUTONOMOUS`, `up.STATE_SOCCER`, `up.STATE_LASER`,
 #: `up.STATE_FOLLOW`). Each is absent while its driver is off, and on a robotd from before it. In
-#: the order they are named in: autonomous mode comes first, since it switches soccer and the laser
-#: on, and off again with itself, and the follower last, which robotd's loop puts after both.
+#: the order they are named in, after the one whose twist robotd goes by (`_has_the_legs`):
+#: autonomous mode comes first, since it switches soccer and the laser on, and off again with
+#: itself, and the follower last, which robotd's loop puts after both.
 OWN_DRIVER_FLAGS = (
     ("autonomous",),
     ("soccer", "autonomous"),
@@ -804,22 +805,63 @@ OWN_DRIVER_FLAGS = (
 )
 
 
+def _on(value: Any) -> bool:
+    """Whether a value a state frame gives one of the robot's own drivers, under its key or one of
+    its flags, says it is on: one that is there and is neither null nor false. robotd sends a
+    driver's block only while the driver is on and leaves a false flag out, so an empty block is a
+    driver that is on and has neither part on that tick, and any value that is neither a block nor
+    true is one Roboglot cannot read, which may be one that is on (`_own_driver`). Asked by identity
+    and never of the value's truth: Python takes `0`, `[]`, `""` and `{}` for false, and `0` equals
+    `False`, so `0 in (None, False)` is true, and a stop read each of them as a driver that was off
+    (`_still_driven`)."""
+    return value is not None and value is not False
+
+
+#: The flag a driver's block says, on a tick, that the twist robotd goes by is the driver's own.
+#: robotd's loop asks laser tracking, soccer and then the follower (`LOOP_ORDER`), and each takes
+#: the twist where the one before it left none that is fresh and moves, a zero included
+#: (robotd/src/main.rs:2914-3072 at the pin), so where two blocks say it, the twist a frame's
+#: `move.requested` carries is the later one's.
+LEGS = "walk"
+
+#: The blocks of the robot's own drivers that robotd's loop offers the legs to, in its order.
+#: Soccer's says `LEGS` as the other two do, though whether soccer drives itself is read from
+#: `soccer.autonomous`, and autonomous mode has no block: autod writes its twist as any client does,
+#: and leaves the legs to autonomous soccer while it plays with a ball (autod/src/brain.rs:385).
+LOOP_ORDER = ("laser", "soccer", "follow")
+
+
+def _has_the_legs(state: dict[str, Any]) -> str | None:
+    """The key of the robot's own driver whose twist a frame's tick went by, as the frame says, or
+    None where no block says so: the last block robotd's loop asks (`LOOP_ORDER`) whose `LEGS` is
+    true."""
+    legs = None
+    for key in LOOP_ORDER:
+        block = state.get(key)
+        if isinstance(block, dict) and block.get(LEGS) is True:
+            legs = key
+    return legs
+
+
 def _own_driver(state: dict[str, Any], *, body: Body = MICRODUCK) -> Driver | None:
-    """Which of the robot's own drivers has it, as one state frame says, or None when none has.
+    """Which of the robot's own drivers have it, as one state frame says, or None when none has.
 
     Only what says that the robot drives itself is read, and not that a mode is on. Laser tracking
     with no dot in sight asks for nothing, and upstream means it to be left on while somebody
     drives, the follower with nothing in sight is the same, and soccer by hand is a gamepad's. A
-    flag that is true is a driver, and one that is absent, null or false is none. Any other value
-    is neither: a word, a number, or a block whose shape moved in a release Roboglot has not read
-    may be the robot driving itself, so it is sent nothing that moves it, as on a safety flag that
-    cannot be read (`_unreadable`), and the value is quoted.
+    flag that is true is a driver, and one that is absent, null or false is none (`_on`). Any other
+    value is neither: a word, a number, or a block whose shape moved in a release Roboglot has not
+    read may be the robot driving itself, so it is sent nothing that moves it, as on a safety flag
+    that cannot be read (`_unreadable`), and the value is quoted.
 
-    Where a frame says more than one, the one that lets the least through is told: a driver that
-    gives way to nothing, then a value that cannot be read, then one that gives way. Another value
-    in the block of a driver that has the robot anyway says nothing more."""
-    gives_way: Driver | None = None
-    unread: Driver | None = None
+    Where a frame says more than one, each is told, with what ends it, since ending one leaves the
+    others driving the robot (`drivers.joined`): the one whose twist robotd goes by first
+    (`_has_the_legs`), and the others in the order they are named in. It told one alone, and of a
+    dot and the follower the dot, though the follower had the legs, so done as it said, the duck
+    walked on. What is refused still goes by the one that lets the least through: a driver that
+    gives way to nothing, or a value that cannot be read, lets nothing past whatever else has a
+    part. Another value in the block of a driver that has the robot anyway says nothing more."""
+    named: dict[str, Driver] = {}
     for path in OWN_DRIVER_FLAGS:
         value: Any = state
         read = 0
@@ -828,24 +870,22 @@ def _own_driver(state: dict[str, Any], *, body: Body = MICRODUCK) -> Driver | No
                 break
             value = value.get(key)
             read += 1
-        if value is None or value is False:
+        if not _on(value):
             continue
         words = body.words.own_drivers[path[0]]
         if value is True and read == len(path):
-            driver = Driver(path[0], words.what, words.past, words.end)
-            if not driver.gives_way:
-                return driver
-            gives_way = gives_way or driver
-        elif unread is None:
+            named[path[0]] = Driver(path[0], words.what, words.past, words.end)
+        elif path[0] not in named:
             said = (
                 f"{body.words.peer_s} state frame says {'.'.join(path[:read])} is "
                 f"{_quoted(json.dumps(value))}, which Roboglot cannot read, and leaves it open "
                 f"whether {body.words.noun} drives itself"
             )
-            unread = Driver(path[0], said, "", words.end, sure=False)
-    if unread is None or (gives_way is not None and gives_way.name == unread.name):
-        return gives_way
-    return unread
+            named[path[0]] = Driver(path[0], said, "", words.end, sure=False)
+    if not named:
+        return None
+    legs = _has_the_legs(state)
+    return joined(*sorted(named.values(), key=lambda driver: driver.name != legs))
 
 
 #: How many state frames read after robotd has answered a stop say who has the duck once it is
@@ -2304,9 +2344,10 @@ class JsonRpcUnixTransport:
                 # JSON boolean nor null, or None. `stand_up` refuses while it is set.
                 "safety_unread": read.unread,
                 # Which of the robot's own drivers has it, its autonomous mode, its soccer, its
-                # laser tracking or its follower, with what that is, what still goes past it and
-                # what ends it, or None while none has. What moves the robot is refused on it by
-                # one rule (`roboglot_microduck.drivers`), and posture says nothing of it.
+                # laser tracking or its follower, every one where more than one has a part, with
+                # what each is, what still goes past them and what ends each, or None while none
+                # has (`_own_driver`). What moves the robot is refused on it by one rule
+                # (`roboglot_microduck.drivers`), and posture says nothing of it.
                 "own_driver": None if read.driver is None else read.driver._asdict(),
                 # Whether this robotd tries a stand-up that stalls again by itself, and whether the
                 # duck is up by the measure it goes by then, both for `stand_up`. False and None on
@@ -3159,14 +3200,20 @@ class JsonRpcUnixTransport:
         """Which of the robot's own drivers has it, now that robotd has answered a stop, or None.
 
         Nothing is waited for where no frame says one of them is on, so a stop there ends as it is
-        answered. Anywhere else the newest frame was built before robotd zeroed the twist, and a dot
-        or a ball that a walk kept from the legs takes them on the tick that did, so it is read off
-        the frames after the answer (`STOP_SHOWN_FRAMES`), for as long as a frame is believed. If
-        they do not come it is left open, as it is on a value that cannot be read: a duck that one
-        of them was on a second ago is not one to call stopped."""
+        answered. On is its key in the frame with a value that is neither null nor false (`_on`),
+        a block with no flag in it and a value that cannot be read among them. Anywhere else the
+        newest frame was built before robotd zeroed the twist, and a dot, a ball or the follower
+        that a walk kept from the legs takes them on the tick that did, so it is read off the frames
+        after the answer (`STOP_SHOWN_FRAMES`), for as long as a frame is believed. If they do not
+        come it is left open, as it is on a value that cannot be read: a duck that one of them was
+        on a second ago is not one to call stopped. Every one that was on is named then, each with
+        what ends it, the one whose twist robotd went by first: the first of them alone was, and
+        the end it gave left the others to take the legs once the stop had zeroed the twist."""
         state = self._last_state or {}
-        on = next((path[0] for path in OWN_DRIVER_FLAGS if state.get(path[0])), None)
-        if on is None:
+        legs = _has_the_legs(state)
+        keys = dict.fromkeys(path[0] for path in OWN_DRIVER_FLAGS)
+        on = sorted((key for key in keys if _on(state.get(key))), key=lambda key: key != legs)
+        if not on:
             return None
         enough = self._frames_read + STOP_SHOWN_FRAMES
         with contextlib.suppress(TimeoutError):
@@ -3177,11 +3224,16 @@ class JsonRpcUnixTransport:
         if driver is not None or self._frames_read >= enough:
             return driver
         words = self.body.words
+        one = len(on) == 1
+        listed = on[0] if one else ", ".join(on[:-1]) + " and " + on[-1]
+        are, they = ("is", "it has") if one else ("are", "they have")
         said = (
-            f"{words.peer_s} state frames said that {on} is on, and none has come since the stop "
-            f"to say whether it has {words.noun}"
+            f"{words.peer_s} state frames said that {listed} {are} on, and none has come since the "
+            f"stop to say whether {they} {words.noun}"
         )
-        return Driver(on, said, "", words.own_drivers[on].end, sure=False)
+        # one sentence for all of them, and what ends each, as `joined` says it of a frame
+        each = [Driver(key, said, "", words.own_drivers[key].end, sure=False) for key in on]
+        return joined(*each)._replace(what=said)
 
     # ── the gaze hold ───────────────────────────────────────────────────────────────
 

@@ -1095,8 +1095,11 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
     included, and a caller that checked nothing is refused the same calls;
   - each refusal names what has the duck, that `sit` halts it where it does, and what ends it: a
     command on the robot, or for the follower, which has none, `[follow] enabled = false` in the
-    robot's config. `extras.own_driver` says it too, the line a pilot reads each step has
-    `drives-itself=`, and `roboglot doctor` prints it under health as a warning.
+    robot's config. Where more than one of them has a part of the duck, as a dot it is parked on
+    and the follower walking it, each is named with what ends it, the one whose twist the legs go by
+    first, since ending one leaves the others driving it. `extras.own_driver` says it too, the line
+    a pilot reads each step has `drives-itself=`, and `roboglot doctor` prints it under health as a
+    warning.
 
   Laser tracking with no dot in sight, the follower with nothing in sight and soccer played by hand
   refuse nothing, and a robotd from before them is driven as it was. A Huebot whose shim sends the
@@ -1107,13 +1110,24 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   the twist robotd's clients share and ends none of the four, and `stop` answered `stopped (velocity
   zeroed)` all the same: to a pilot, to a person at the brake of `roboglot drive`, and to a robot met
   over Robot Passport, which had asked for a pause and planned on it. The stop goes out as it did. Its
-  answer is a failure now, which says that the stop went out, what goes on driving the duck and what
-  ends that, off a frame from after it, and the pause is declined. `go_to` and `go_to_place` no longer
-  say `so the body stopped` of a duck that walks on, and what the executor says of the stop it sends
-  after a verb it ended, what a chat's close says and what an onboard service says are the same words.
+  answer is a failure now, which says that the stop went out, what goes on driving the duck, each of
+  the four that has a part of it, and what ends each, off a frame from after it, and the pause is
+  declined. `go_to` and `go_to_place` no longer say `so the body stopped` of a duck that walks on,
+  and what the executor says of the stop it sends after a verb it ended, what a chat's close says
+  and what an onboard service says are the same words.
   `roboglot drive` prints the answer to a brake that did not stop the body, whatever the body, where
   only the record had it. A run's record has such a stop as sent, with `stop_driven_on: true`, and
   `roboglot log` and the page draw it as a warning of its own.
+- **A `stop` no longer says that it stopped a duck whose state frame says of its own drivers what
+  Roboglot cannot read.** Four fields of robotd's state frame say whether one of its own drivers has
+  the duck, `autonomous`, `soccer`, `laser` and `follow`, and a value there that Roboglot cannot
+  read, a number, a word or a list where robotd writes true or a block, may be one that has it.
+  `stop` answered `stopped (velocity zeroed)` on such a frame. The stop goes out as it did, and its
+  answer is a failure now, which quotes the value, says that it leaves open whether the duck drives
+  itself, and says what ends the driver it may be. That holds for a `0`, an empty list and an empty
+  word as well. Every verb that moves the duck is refused on such a frame, and the line a pilot
+  reads each step leaves it open too, with `may-drive-itself=`. A Huebot whose shim sends the same
+  fields is read the same way.
 - **`search_scan` ends when the look that centres the head between two of its turns is refused.** A
   Microduck's head is centred again after every turn, and the answer to that look was thrown away,
   where the look the scan opens with ends it. With a laser dot on the head, a ball in the next picture
