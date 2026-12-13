@@ -13,7 +13,6 @@ from __future__ import annotations
 import ast
 import base64
 import io
-import warnings
 from collections.abc import Awaitable, Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
@@ -25,7 +24,7 @@ from PIL import Image, ImageFile
 from roboglot.agent.images import FORMATS, TaskImageError, load_task_images
 from roboglot.host import HostClient, HostError
 from roboglot.transport.base import MAX_FRAME_PIXELS, camera_url_frame, check_frame_pixels
-from tests.support import jpeg_claiming, png_claiming
+from tests.support import jpeg_claiming, png_claiming, terminal_warnings
 
 REPO = Path(__file__).resolve().parent.parent
 SIZE = (16, 16)
@@ -300,10 +299,8 @@ def test_a_camera_url_frame_claiming_more_pixels_than_a_frame_may_have_is_refuse
     assert MAX_FRAME_PIXELS <= Image.MAX_IMAGE_PIXELS, "past Pillow's warning, a frame warns"
     width, height = size
     said = f"the camera sent a frame that claims {width}x{height} pixels"
-    with warnings.catch_warnings(record=True) as warned:
-        warnings.simplefilter("always")
-        with pytest.raises(ValueError, match=said):
-            camera_url_frame(claiming(width, height))
+    with terminal_warnings() as warned, pytest.raises(ValueError, match=said):
+        camera_url_frame(claiming(width, height))
     assert decoded == [] and [w.category.__name__ for w in warned] == []
 
 
@@ -328,8 +325,7 @@ async def test_a_zmq_hosts_frame_claiming_more_pixels_than_a_frame_may_have_is_r
         raise OSError("decoded")
 
     monkeypatch.setattr(ImageFile.ImageFile, "load", no_decode)
-    with warnings.catch_warnings(record=True) as warned:
-        warnings.simplefilter("always")
+    with terminal_warnings() as warned:
         assert await site.read(jpeg_claiming(*size), monkeypatch, tmp_path) is None
     assert decoded == [] and [w.category.__name__ for w in warned] == []
 
