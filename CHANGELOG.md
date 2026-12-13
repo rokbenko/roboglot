@@ -64,8 +64,8 @@ another machine a token of its own. In code, use the new Python names, `RobotTra
 **The SO-101 arm and learned policies**
 
 - **`roboglot policy list` names GR00T 2, Praxis-1 and the Cosmos 3 policies, and why none is
-  served.** GR00T 2 has no weights to fetch yet, Praxis-1 is a LeRobot type only on LeRobot's main
-  branch, and the Cosmos 3 policies are types Roboglot has not read, whose base checkpoints' action
+  served.** GR00T 2 has no weights to fetch yet, Praxis-1 is in LeRobot 0.7.1 but its processors are
+  unread, and the Cosmos 3 policies are types Roboglot has not read, whose base checkpoints' action
   modules, by LeRobot's own page, "are not trained for a robot yet". GR00T N1.7 is still the GR00T
   Roboglot serves.
 
@@ -81,9 +81,9 @@ another machine a token of its own. In code, use the new Python names, `RobotTra
 
 - **`--decision-key` and `ROBOGLOT_DECISION_KEY` give a decision server of your own its key.** On
   `run` and `drive` it is sent as the bearer token in place of the word `local`, and hidden
-  wherever Roboglot prints or writes. TypeSafe's hosted API and OpenAI's hosts are never sent it:
+  wherever Roboglot prints or writes. TypeSafe's hosted API and OpenAI's own API are never sent it:
   typed for one of those, for `laya` or for a plugin, it stops the run. Without either, nothing
-  changes.
+  changes. Tested against stand-ins only.
 
 **For adapter authors and contributors**
 
@@ -99,8 +99,9 @@ another machine a token of its own. In code, use the new Python names, `RobotTra
 - **The warning about a project's `.env` covers more.** It was said on stderr only for an API key
   you exported going to a `.env` address. It is said now for `ANTHROPIC_AUTH_TOKEN` and
   `ANTHROPIC_CUSTOM_HEADERS`, for an `OPENAI_CUSTOM_HEADERS` line that holds a credential, for a
-  key typed as `--api-key` or `--host-token`, and for a `ROBOGLOT_MEMORY_DIR`, which picks what
-  the robot remembers. Typing the address, `--memory-dir` or `--no-memory` ends the line.
+  key typed as `--api-key`, `--host-token` or `--decision-key`, and for a
+  `ROBOGLOT_MEMORY_DIR`, which picks what the robot remembers. Typing the address, `--memory-dir`
+  or `--no-memory` ends the line.
 - **A proxy, a trust store or a TLS key log set by a project's `.env` is said on stderr.** A
   proxy in effect gets a line naming the host your requests go through, `SSL_CERT_FILE`,
   `SSL_CERT_DIR`, `REQUESTS_CA_BUNDLE` and `CURL_CA_BUNDLE` one saying certificates there are
@@ -172,7 +173,7 @@ another machine a token of its own. In code, use the new Python names, `RobotTra
 - **LeRobot 0.7.1 is allowed, and locked.** `roboglot[lerobot]` and `roboglot[lerobot-vla]` take
   LeRobot 0.7.0 or 0.7.1, where they stopped below 0.7.1, and `uv.lock` holds 0.7.1, with
   huggingface_hub 2.7.0 on the Pythons LeRobot does not install on. Roboglot was read against
-  0.7.1's source, and no 0.7.1 wheel has been installed or run.
+  0.7.1's source, and CI's policy job runs 0.7.1, but no arm has.
 - **The policy server says no to a repository's own code itself.** LeRobot 0.7.0 trusted the code
   GR00T's backbone brings, and 0.7.1 made that consent a config field, false unless given. The
   server sets it false on every checkpoint now, and on 0.7.1 nothing that loads changes. Its
@@ -202,9 +203,9 @@ another machine a token of its own. In code, use the new Python names, `RobotTra
   carries the earlier tag, so `roboglot policy endpoint list` shows it as `gone`, and `pause`, `up`,
   `delete` and a run on `hf:NAME` refuse it while it stays on your account. Delete it before you
   upgrade, with 0.34.0's `policy endpoint delete NAME` or on huggingface.co.
-- **`roboglot policy list` says what LeRobot 0.7.1 changed.** Pi0-FAST's row says its tokenizer
-  code runs only with the policy config's consent since 0.7.1, and Praxis-1's that it is in 0.7.1
-  and not only on LeRobot's main.
+- **`roboglot policy list` says what LeRobot 0.7.1 changed for Pi0-FAST.** Its row says the code the
+  FAST tokenizer's repository brings runs only with the policy config's consent since 0.7.1, where
+  0.34.0's row said it ran hard-wired.
 
 **The Microduck and Huebot**
 
@@ -337,8 +338,8 @@ another machine a token of its own. In code, use the new Python names, `RobotTra
 - **The `kev` and `openjev` install lines get Kev 1.0 and OpenJev 0.7.0.** Kev's clones its
   `kev-1.0` tag and runs the `jaredpalmer/kev-4b@v1.0` weights, where it took `main`, and no
   longer sets `KEV_DTYPE=bf16`. OpenJev's runs `razorback16/openjev:0.7.0`, where it ran `0.3.0`.
-  The addresses and the LLM ids are unchanged. Roboglot still sends `local` as the key, so a Kev
-  or an OpenJev started with a key of its own refuses it.
+  The addresses and the LLM ids are unchanged. A Kev or an OpenJev started with a key of its own
+  wants it from `--decision-key` or `ROBOGLOT_DECISION_KEY`.
 
 **Cameras, detectors and places**
 
@@ -1330,7 +1331,7 @@ another machine a token of its own. In code, use the new Python names, `RobotTra
   has run on a robot.
 - **The documentation is rewritten, and the README's first section is a try on a mock.** The SO-101
   quickstart follows, the reference tables are folded, and the README went from 42,480 words to
-  38,769. The pages are short paragraphs, lists and steps that say the robot. Tables several pages
+  38,894. The pages are short paragraphs, lists and steps that say the robot. Tables several pages
   share, and the SO-101's history, are written from the catalogues the commands read. Quoted output
   that needs no robot was run again.
 - **The documentation says nothing of the robot simulators.** The pages offer the mocks, the guide
@@ -1368,9 +1369,9 @@ another machine a token of its own. In code, use the new Python names, `RobotTra
 - **E126's card counts the monkey on this release.** Seed 1 reads `999 calls, 301 of them ran`,
   where 0.30.3 read 998 and 300, because the verb the last allowed LLM call chose now runs.
   Nothing ran outside the contract either way.
-- **The arm's pages and the VLA table catch up with LeRobot 0.7.1.** The first run's `doctor` rows
-  are a run on 0.7.1, and the hardware checklist says no arm has run it. The VLA table is written
-  from the rows `roboglot policy list` prints.
+- **The arm's pages and the VLA table catch up with LeRobot 0.7.1.** The LeRobot guide's `doctor`
+  rows are a run on 0.7.1, and the hardware checklist says no arm has run it. The VLA table is
+  written from the rows `roboglot policy list` prints.
 
 **The XLeRobot and the AlohaMini**
 
