@@ -28,9 +28,10 @@ and every other address is sent `NO_KEY`, the word every server you run is sent:
 `--decision-url http://127.0.0.1:8765` is a server that speaks this format on your own machine,
 and a company's key has no business there. A server of your own that wants a key is sent the one
 `--decision-key` or `ROBOGLOT_DECISION_KEY` gives in the word's place, the same way, and no host of
-OpenAI's is ever sent that one, by any scheme (`openai_headers.names_an_openai_host`): handed it
-there, the client is not built. The SDK reads more than the key out of the environment, and every
-piece of it is answered here rather than left to its defaults:
+OpenAI's or TypeSafe's is ever sent that one, by any scheme, nor a host written beyond ASCII
+(`base.refuses_your_key`), and the host the built client will reach is read back as its HTTP
+client parsed it: handed it there, the client is not built. The SDK reads more than the key out of
+the environment, and every piece of it is answered here rather than left to its defaults:
 
 - `OPENAI_BASE_URL`, which it follows whenever it is handed no address. Roboglot's own local
   presets read the same variable as the address of an LLM server on your own machine
@@ -95,7 +96,10 @@ from roboglot.agent.decision.base import (
     UnreadableReply,
     clean_key,
     client_timeout,
+    host_reached,
+    refuses_your_key,
     state_text,
+    vendor_host,
 )
 from roboglot.agent.providers.openai_headers import (
     CUSTOM_HEADERS_ENV,
@@ -105,7 +109,6 @@ from roboglot.agent.providers.openai_headers import (
     foreign_headers,
     is_openai_host,
     is_sdk_own_header,
-    names_an_openai_host,
     own_headers,
     request_headers,
     sdk_parts,
@@ -482,7 +485,8 @@ class DecisionsAPILLM:
     `key` is a key of your own, which a server of your own is sent in place of `NO_KEY`
     (`factory.resolve_decision_key`). It is the mirror of `frames`: refused at OpenAI's own hosts,
     which are sent `OPENAI_API_KEY` and nothing else, so a key meant for your own server never
-    goes to OpenAI.
+    goes to OpenAI, and refused at TypeSafe's and at a host written beyond ASCII as well, read as
+    written and again as the built client reads it.
     """
 
     def __init__(
@@ -523,19 +527,18 @@ class DecisionsAPILLM:
                 f"{redacted_url(address)} is not one of its hosts"
             )
         own_key = clean_key(key, "--decision-key")
-        if own_key is not None and (at_openai or names_an_openai_host(address)):
-            # Before the SDK is asked for anything too, for the same reason: a key meant for a
-            # server of your own goes to no host of OpenAI's, whose API is sent its own key alone,
-            # and plain HTTP to one of those hosts is no server of yours either.
-            whose = (
-                f"OpenAI's own API, which is sent {spec.key_env or 'OPENAI_API_KEY'} alone"
-                if at_openai
-                else "one of OpenAI's own hosts, which is sent no key of yours"
-            )
+        # Before the SDK is asked for anything too, for the same reason: a key meant for a server
+        # of your own goes to no host of OpenAI's, whose API is sent its own key alone, and plain
+        # HTTP to one of those hosts is no server of yours either; nor to TypeSafe's, or to a
+        # host written beyond ASCII, which the HTTP client may read as one of them.
+        if own_key is not None and at_openai:
             raise DecisionError(
                 f"--decision-key goes to a decision server of your own, and "
-                f"{redacted_url(address)} is {whose}"
+                f"{redacted_url(address)} is OpenAI's own API, which is sent "
+                f"{spec.key_env or 'OPENAI_API_KEY'} alone"
             )
+        if own_key is not None and (why := refuses_your_key(address)) is not None:
+            raise DecisionError(f"--decision-key goes to a decision server of your own, and {why}")
         self.frames: bool = bool(frames)
         """Whether it was built to be shown the camera, at OpenAI's own address."""
         sdk = _sdk_parts(spec)
@@ -596,6 +599,21 @@ class DecisionsAPILLM:
                 f"--decision-llm {spec.name} would send to {redacted_url(used)} rather than "
                 f"{redacted_url(address)} with openai {sdk.version}, so it is not built"
             )
+        if own_key is not None:
+            # The host as the SDK's HTTP client parsed it, by either scheme, which the check above
+            # asks of https alone: the checks before the build read the address as written, and
+            # the host a request reaches is the one httpx makes of it.
+            reached = host_reached(self._client.base_url)
+            if reached is None:
+                raise DecisionError(
+                    f"--decision-llm {spec.name} cannot read back where openai {sdk.version} "
+                    "would send a key of your own, so it is not built"
+                )
+            if (whose := vendor_host(reached)) is not None:
+                raise DecisionError(
+                    f"--decision-llm {spec.name} would send a key of your own to {reached}, "
+                    f"{whose}, with openai {sdk.version}, so it is not built"
+                )
         if handed is not None and foreign_authorization(built, bearer, sdk.omit):
             # Read back rather than trusted, because `request_headers` answers the releases
             # somebody read, and the extra allows ones nobody has. The value is never quoted:

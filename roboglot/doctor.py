@@ -254,7 +254,8 @@ class ProviderRow:
     extra: str
     version: str | None
     key: str
-    """Masked, or empty when there is none."""
+    """Masked, or empty when there is none. `set` for a key of your own (`key_from`), which is
+    shown nowhere, not even masked."""
     key_env: str
     key_optional: bool
     """A local server does not need one; a cloud provider cannot run without it."""
@@ -1880,9 +1881,12 @@ def collect(
     for decision_name in preset_names():
         spec = find_preset(decision_name)
         decision_key = os.environ.get(spec.key_env, "") if spec.key_env else ""
-        # A key of your own is shown, masked as every key here is, on the rows a run with no
+        # A key of your own is said to be set, and where it came from, on the rows a run with no
         # --decision-url would send it to in place of the word, and on no other: a vendor's
         # hosted API is sent its own key, and the row's own cell says whether that one is set.
+        # None of it is shown, not even masked as a vendor's key is: it is a key somebody chose
+        # for a server of their own, short enough perhaps that its ends are most of it, and this
+        # screen is pasted into issues.
         own_key_goes = bool(own_key) and sends_your_key(spec)
         where = resolve_decision_url(spec) or ""
         if spec.backend == IN_PROCESS:
@@ -1906,9 +1910,7 @@ def collect(
                 # definition and has no import to probe: "?" is this file's word for "here,
                 # and it did not say which version".
                 version=_installed(spec.sdk) if spec.sdk else "?",
-                key=_mask(own_key)
-                if own_key_goes
-                else (_mask(decision_key) if decision_key else ""),
+                key="set" if own_key_goes else (_mask(decision_key) if decision_key else ""),
                 key_env=spec.key_env or "",
                 # A server you run yourself wants no key and is sent NO_KEY, so an empty cell
                 # there is not a machine with something missing.
@@ -2355,8 +2357,7 @@ def _steppers_table(report: DoctorReport) -> Any:
     # unwrapped, with the hint on a line of its own: a hint is pasted as a url is, so it is never
     # cut, and `(roboglot[decision])` is wider than the column a hundred columns would leave it
     table.add_column("extra", no_wrap=True)
-    # folded, not elided, for the variable a key of your own came from, which a reader looks up
-    table.add_column("key", overflow="fold")
+    table.add_column("key")
     table.add_column("LLM", overflow="fold")
     # folded, not elided: a url with an ellipsis through it cannot be pasted into --decision-url
     table.add_column("url", overflow="fold")
@@ -2368,11 +2369,11 @@ def _steppers_table(report: DoctorReport) -> Any:
         )
         key: Any
         if row.key and row.key_from:
-            # a key of your own, said where it came from as the providers table says a key's
-            # second name, so a reader sees it is the one a server of their own will be sent
-            key = Text.assemble(
-                (row.key, ui.STYLES["ok"]), (f" from {row.key_from}", ui.STYLES["muted"])
-            )
+            # a key of your own, said to be set by the name of the variable it came from, in the
+            # words the cells around it use for a vendor's, and none of it shown. That one cell
+            # folds rather than elides, because the name is what a reader looks up, and every
+            # other cell is cut where it always was
+            key = Text(f"{row.key_from} set", style=ui.STYLES["ok"], overflow="fold")
         elif row.key:
             key = ui.plain(row.key, style=ui.STYLES["ok"])
         elif row.key_optional:

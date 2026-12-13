@@ -290,7 +290,7 @@ see, and a server of your own may want a key.
 |---|---|---|
 | `--decision-llm NAME[:LLM]` | which one answers, and optionally which LLM id it answers as | none, and then none of the rest of this happens |
 | `--decision-url URL` | where it listens: your own server, or for `openai` one of OpenAI's regional hosts. On a System One row a path is kept and the client adds `/v1/systemone` after it. `openai`'s client adds `/v1/decisions` to the host alone, and a path there stops the run | whatever the row says |
-| `--decision-key KEY` | the key a server of your own wants, sent as its bearer token in the word `local`'s place, in a header and never in a URL. Only a server you run is sent it, so typed for `jev` with no `--decision-url`, for any row at one of OpenAI's hosts, `openai` at its own API among them, for `laya`, for a plugin or with no decision LLM named, it stops the run before anything is sent | none, and the word `local` goes |
+| `--decision-key KEY` | the key a server of your own wants, sent as its bearer token in the word `local`'s place, in a header and never in a URL. Only a server you run is sent it, so typed for `jev` with no `--decision-url`, for any row at one of OpenAI's or TypeSafe's hosts, `openai` at its own API among them, or at a host not written in ASCII, for `laya`, for a plugin or with no decision LLM named, it stops the run before anything is sent | none, and the word `local` goes |
 | `--decision-mode off\|shadow\|on` | what its answer is allowed to do | `on` once you have named one, `off` when you have not |
 | `--decision-frames` | whether it is shown the robot's primary camera beside the state on each turn it is asked about, which only `openai` may be, at OpenAI's own hosts alone ([openai](openai.md#showing-it-the-camera---decision-frames)). `--no-decision-frames` says no | off |
 
@@ -362,7 +362,8 @@ $ roboglot run arm-grip-check --robot lerobot:mock --llm fake --decision-llm kev
 ```
 
 **A key where no key of yours may go** stops it as well. `--decision-key` is for a server you
-run, so typed for `jev` with no `--decision-url`, for any of OpenAI's hosts, for `laya`, for a
+run, so typed for `jev` with no `--decision-url`, for any of OpenAI's or TypeSafe's hosts, for a
+host not written in ASCII, which an HTTP client may rewrite into one of theirs, for `laya`, for a
 plugin or with no decision LLM named, it is a key about to go somewhere it was not meant for. The
 sentence never quotes it, and `ROBOGLOT_DECISION_KEY` in the same places is simply not read:
 
@@ -1191,7 +1192,7 @@ Five flags and six variables. The flag always beats the variable.
 |---|---|---|---|
 | Which decision LLM answers, as `NAME[:LLM]` | `--decision-llm` | `ROBOGLOT_DECISION_LLM` | none, and then none of this runs. `off` in either place is off |
 | Where your own server listens | `--decision-url` | `ROBOGLOT_DECISION_URL` | whatever the preset's row says. `local` has none and refuses without one. The variable is not read for `jev` or `openai`, the two rows that send a key |
-| The key your own server wants | `--decision-key` | `ROBOGLOT_DECISION_KEY` | none, and the word `local` is sent. It goes only to a server you run: typed for `jev` with no `--decision-url`, for one of OpenAI's hosts, for `laya`, for a plugin or with nothing named, it stops the run, and the variable is not read there |
+| The key your own server wants | `--decision-key` | `ROBOGLOT_DECISION_KEY` | none, and the word `local` is sent. It goes only to a server you run: typed for `jev` with no `--decision-url`, for one of OpenAI's or TypeSafe's hosts, for a host not written in ASCII, for `laya`, for a plugin or with nothing named, it stops the run, and the variable is not read there |
 | What its answer may do, `off\|shadow\|on` | `--decision-mode` | `ROBOGLOT_DECISION_MODE` | `on` once one is named, `off` when none is |
 | Whether it is shown the robot's primary camera | `--decision-frames`, `--no-decision-frames` | `ROBOGLOT_DECISION_FRAMES`: `1`, `true`, `yes` or `on`, or `0`, `false`, `no` or `off`, and any other word stops the run | off. Only `openai` may be shown a frame, and only at OpenAI's own hosts. Asked for anywhere else, the run stops before it connects. `--decision-llm off` turns it off, and it is independent of the mode and of `--vision`. On a Microduck it also gives the pilot `watch`, which shows that row a frame a look whatever the mode |
 | What a question is costed at, written `in=0.042,out=0` in USD per million tokens | none | `ROBOGLOT_DECISION_PRICE` | the row's published rate for `jev` with no `--decision-url`, and for `openai` at OpenAI's own address, and the self-hosted $0 for every server you run, either of those two at an address of yours included |

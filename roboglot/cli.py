@@ -4147,9 +4147,9 @@ _DECISION_KEY = typer.Option(
     help="The key a decision server of your own wants, sent as its bearer token in place of "
     "the word local. It travels in a header, never in a URL, and never reaches the run record. "
     "Only a server you run is sent it: typed for `jev` with no --decision-url, for one of "
-    "OpenAI's hosts, for `laya`, a plugin or no decision LLM at all, it stops the run before "
-    "anything is sent. ROBOGLOT_DECISION_KEY does the same when the flag is absent, and is not "
-    "read where the key could not go.",
+    "OpenAI's or TypeSafe's hosts, for a host not written in ASCII, for `laya`, a plugin or no "
+    "decision LLM at all, it stops the run before anything is sent. ROBOGLOT_DECISION_KEY does "
+    "the same when the flag is absent, and is not read where the key could not go.",
     rich_help_panel="Pilot",
 )
 _DECISION_MODE = typer.Option(

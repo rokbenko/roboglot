@@ -26,9 +26,10 @@ from roboglot.agent.decision.base import (
     DecisionNotInstalled,
     clean_key,
     client_timeout,
+    host_reached,
+    refuses_your_key,
+    vendor_host,
 )
-from roboglot.agent.providers.openai_headers import names_an_openai_host
-from roboglot.command import redacted_url
 
 if TYPE_CHECKING:
     from roboglot.agent.decision.catalogue import DecisionSpec
@@ -40,6 +41,27 @@ if TYPE_CHECKING:
 # `--decision-key` or `ROBOGLOT_DECISION_KEY` gives in its place.
 
 MAX_RETRIES = 1
+
+PATH = "/v1/systemone"
+"""Where the SDK posts every question, on the end of its base URL: `SYSTEM_ONE_PATH`, which its
+transport adds to the address it kept at every request (typesafe-sdk 0.7.0 to 0.7.6,
+`typesafe_sdk/_core/transport.py`, read 2026-12-13)."""
+
+
+def host_it_reaches(client: Any) -> str | None:
+    """The host the SDK's client sends every request to, read the way it sends one: the base URL
+    it kept for itself, with `PATH` on the end, built into a request by the HTTP client it built,
+    which is what its transport does at every request, so a host httpx2 reads differently from the
+    string it was handed is read here as httpx2 reads it (`base.host_reached`).
+
+    None where the client keeps either somewhere else, as no release from 0.7.0 to 0.7.6 does, or
+    where its HTTP client cannot read the address at all, which it would refuse on the first turn.
+    Nothing is sent: building a request is not sending it."""
+    try:
+        request = client._http_client.build_request("POST", f"{client._config.base_url}{PATH}")
+    except Exception:
+        return None
+    return host_reached(request.url)
 
 
 class SystemOneLLM:
@@ -69,13 +91,11 @@ class SystemOneLLM:
                 f"{spec.name} with no --decision-url is its vendor's hosted API, which is sent "
                 f"{spec.key_env} alone"
             )
-        if own_key is not None and url and names_an_openai_host(url):
-            # OpenAI's hosts are sent no key of yours by any row, this one included, which
-            # sends them the word as it always has
-            raise DecisionError(
-                f"--decision-key goes to a decision server of your own, and {redacted_url(url)} "
-                "is one of OpenAI's own hosts, which is sent no key of yours"
-            )
+        if own_key is not None and url and (why := refuses_your_key(url)) is not None:
+            # OpenAI's hosts and TypeSafe's are sent no key of yours by any row, this one
+            # included, which sends them the word as it always has, and a host written beyond
+            # ASCII may be read as one of them by the HTTP client
+            raise DecisionError(f"--decision-key goes to a decision server of your own, and {why}")
         try:
             sdk = importlib.import_module("typesafe_sdk")
         except ImportError as e:  # pragma: no cover - exercised by tests/test_extras_absent
@@ -129,6 +149,24 @@ class SystemOneLLM:
             timeout=client_timeout(TIMEOUT_S),
             retry=sdk.RetryPolicy(max_retries=MAX_RETRIES, backoff_max=0.2, timeout=TIMEOUT_S),
         )
+        if own_key is not None:
+            # Read back from the client, as its HTTP client will read it, before anything is
+            # sent: the checks above read the address as written, and the host a request reaches
+            # is the one httpx2 makes of it. A key of yours goes to neither OpenAI's hosts nor
+            # TypeSafe's, and to no host this cannot read.
+            version = getattr(sdk, "__version__", "?")
+            reached = host_it_reaches(self._client)
+            if reached is None:
+                raise DecisionError(
+                    f"--decision-llm {spec.name} cannot read back where typesafe-sdk {version} "
+                    "would send a key of your own, so it is not built: run it without the key, "
+                    'or install a release Roboglot reads (uv pip install -U "roboglot[decision]")'
+                )
+            if (whose := vendor_host(reached)) is not None:
+                raise DecisionError(
+                    f"--decision-llm {spec.name} would send a key of your own to {reached}, "
+                    f"{whose}, with typesafe-sdk {version}, so it is not built"
+                )
 
     async def decide(
         self, state: Mapping[str, str], questions: Mapping[str, Mapping[str, Any]]

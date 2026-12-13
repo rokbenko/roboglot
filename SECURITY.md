@@ -114,10 +114,12 @@ the `openai` preset reads it
   all.
 * **The key of a decision server of your own,** `--decision-key` or `ROBOGLOT_DECISION_KEY`, goes
   in the placeholder's place, as the server's bearer token in a header and never in a URL, to the
-  address the run names and nowhere else. It never goes to TypeSafe's hosted API, which `jev`
-  reaches with no `--decision-url`, or to any of OpenAI's hosts, by any scheme or port. Typed for
-  one of those, or for a decision LLM in this process, a plugin or none at all, it stops the run
-  before anything is sent, and the variable is not read there.
+  address the run names and nowhere else.
+* **That key never goes to TypeSafe's hosted API,** which `jev` reaches with no `--decision-url`,
+  or to any of OpenAI's hosts, by any scheme or port. Typed for one of those, for a host not
+  written in ASCII, which an HTTP client may rewrite into one of them, or for a decision LLM in
+  this process, a plugin or none at all, it stops the run before anything is sent, and the
+  variable is not read there.
 * **Over plain HTTP that key can be read on its way.** Like `--api-key` beside `--base-url`, it
   goes to an `http://` address as it was typed, so on its way to another machine anyone on the
   network between can read it.
@@ -382,7 +384,7 @@ OpenAI's own hosts, the ones its key goes to.
   where argv redaction would never see it.
 * **The key of a server of your own** is not there at all: `run_start.decision_llm` has no field
   for it, and `--decision-key` on the command line is `***` like every secret flag.
-  `roboglot doctor` shows it masked, as it shows every key.
+  `roboglot doctor` says only that `ROBOGLOT_DECISION_KEY` is set, and shows none of it.
 
 ### What `roboglot drive` sends with a line you type
 

@@ -29,6 +29,7 @@ from roboglot.agent.decision.base import (
     DecisionMissingKey,
     DecisionNotInstalled,
     clean_key,
+    refuses_your_key,
 )
 from roboglot.agent.decision.catalogue import DECISIONS_API, IN_PROCESS, SYSTEM_ONE
 from roboglot.agent.decision.catalogue import ENTRY_POINT_GROUP as ENTRY_POINT_GROUP
@@ -362,21 +363,21 @@ def sends_your_key(spec: DecisionSpec, url: str | None = None) -> bool:
     """Whether a run of this row at this address is sent a key of your own, `--decision-key` or
     `ROBOGLOT_DECISION_KEY`, in place of the word (`resolve_decision_key`).
 
-    Wherever the word goes (`sends_the_word`), but for an address on one of OpenAI's own hosts,
-    by any scheme or port (`openai_headers.names_an_openai_host`): a System One row pointed there
-    is sent the word as it always was, and never a key of yours. `openai` itself is sent
-    `OPENAI_API_KEY` alone at OpenAI's own API, which `sends_the_word` has already said."""
+    Wherever the word goes (`sends_the_word`), but for an address on one of OpenAI's own hosts or
+    TypeSafe's, by any scheme or port, or on a host written beyond ASCII, which the HTTP client
+    may read as one of those (`base.refuses_your_key`): a row pointed there is sent the word as it
+    always was, and never a key of yours. `openai` itself is sent `OPENAI_API_KEY` alone at OpenAI's
+    own API, which `sends_the_word` has already said."""
     if not sends_the_word(spec, url):
         return False
-    from roboglot.agent.providers.openai_headers import names_an_openai_host
-
-    return not names_an_openai_host(resolve_decision_url(spec, url) or "")
+    return refuses_your_key(resolve_decision_url(spec, url) or "") is None
 
 
 def _no_place_for_a_key(spec: DecisionSpec, url: str | None) -> str:
     """Why `--decision-key` can go nowhere on a run of this row at this address, in the sentence
-    the run stops on: the address is OpenAI's, or the row's vendor's own, where its own key goes,
-    or the row has no server for Roboglot to send one to."""
+    the run stops on: the address is OpenAI's or TypeSafe's, or the row's vendor's own, where its
+    own key goes, or its host is written beyond ASCII, or the row has no server for Roboglot to
+    send one to."""
     said = "--decision-key goes to a decision server of your own, and "
     if spec.backend == IN_PROCESS:
         return said + (
@@ -389,14 +390,13 @@ def _no_place_for_a_key(spec: DecisionSpec, url: str | None) -> str:
             "drop --decision-key"
         )
     from roboglot.agent.decision.decisions_api import is_openai_host
-    from roboglot.agent.providers.openai_headers import names_an_openai_host
 
     address = resolve_decision_url(spec, url) or ""
     shown = redacted_url(address) if readable_url(address) else "that address"
     if spec.backend == DECISIONS_API and is_openai_host(address):
         where = f"{shown} is OpenAI's own API, which is sent {spec.key_env} alone"
-    elif names_an_openai_host(address):
-        where = f"{shown} is one of OpenAI's own hosts, which is sent no key of yours"
+    elif (why := refuses_your_key(address)) is not None:
+        return said + why
     else:
         where = (
             f"--decision-llm {spec.name} with no --decision-url is its vendor's hosted API, "
@@ -418,7 +418,8 @@ def resolve_decision_key(
     own is sent in place of the word `base.NO_KEY`, or None, which leaves the word to go as it
     always has, byte for byte.
 
-    It goes only where the word goes, and never to one of OpenAI's own hosts (`sends_your_key`).
+    It goes only where the word goes, and never to one of OpenAI's own hosts or TypeSafe's, or to
+    a host written beyond ASCII, which the HTTP client may read as one of them (`sends_your_key`).
     A vendor's hosted API is sent that vendor's key alone, `openai` at OpenAI's own hosts and
     `jev` with no address; a row in this process is sent nothing; a plugin's client sends what it
     sends. A key typed on the line for one of those, or with no decision LLM named at all, has

@@ -3,10 +3,12 @@ in place of the word `local`, and only there.
 
 Unset, every client is built as it always was, the word and all. A vendor's hosted API changes
 nothing: OpenAI's own hosts for `openai`, and TypeSafe's for `jev` with no address, are each sent
-their vendor's key alone. A key typed for one of those, for a decision LLM in this process, a plugin
-or none at all, stops the run before anything is sent, in a sentence that says why, and the
-variable is simply not read there. Wherever Roboglot prints or writes, the key is hidden as every
-key is: these tests look for it in every file a run leaves and in everything it prints.
+their vendor's key alone. No host of OpenAI's or TypeSafe's is sent a key of yours by any row, nor
+a host written beyond ASCII, which the HTTP client may read as one of them. A key typed for one of
+those, for a decision LLM in this process, a plugin or none at all, stops the run before anything
+is sent, in a sentence that says why, and the variable is simply not read there. Wherever Roboglot
+prints or writes, the key is hidden: these tests look for it in every file a run leaves and in
+everything it prints, and doctor says only that it is set.
 """
 
 from __future__ import annotations
@@ -229,6 +231,23 @@ def test_a_key_no_header_can_carry_is_refused_by_where_it_came_from_and_never_qu
 
 OWN_API = "is OpenAI's own API, which is sent OPENAI_API_KEY alone"
 ITS_HOSTS = "is one of OpenAI's own hosts, which is sent no key of yours"
+TYPESAFES = "is TypeSafe's hosted API, which is sent no key of yours"
+DOTS = {"U+3002": "\u3002", "U+FF0E": "\uff0e", "U+FF61": "\uff61"}
+"""The three characters IDNA reads as a full stop, as httpx2 does before it connects, each by the
+name a refusal gives it."""
+
+
+def _dotted(scheme: str, dot: str, where: str) -> str:
+    """OpenAI's host spelled with `dot`: in place of each of its full stops, or after its last
+    letter, where a full stop names the same host to a resolver."""
+    if where == "inside":
+        return f"{scheme}://api{dot}openai{dot}com"
+    return f"{scheme}://api.openai.com{dot}"
+
+
+def _beyond_ascii(dot: str) -> str:
+    """The words a refusal for a host written beyond ASCII has to say, `dot` among them."""
+    return f"is not plain ASCII ({dot} is in it)"
 
 
 @pytest.mark.parametrize(
@@ -280,10 +299,34 @@ def test_a_system_one_row_pointed_at_openai_is_sent_the_word_and_never_a_key_of_
     [
         (lambda: SystemOneLLM(PRESETS["jev"], key=SECRET), "is its vendor's hosted API"),
         (lambda: SystemOneLLM(PRESETS["kev"], url="https://api.openai.com", key=SECRET), ITS_HOSTS),
+        (
+            lambda: SystemOneLLM(
+                PRESETS["kev"], url=_dotted("http", "\uff0e", "inside"), key=SECRET
+            ),
+            _beyond_ascii("U+FF0E"),
+        ),
+        (
+            lambda: SystemOneLLM(PRESETS["local"], url="https://api.typesafe.ai", key=SECRET),
+            TYPESAFES,
+        ),
         (lambda: DecisionsAPILLM(OPENAI, url="https://api.openai.com", key=SECRET), OWN_API),
         (lambda: DecisionsAPILLM(OPENAI, url="http://api.openai.com", key=SECRET), ITS_HOSTS),
+        (
+            lambda: DecisionsAPILLM(OPENAI, url=_dotted("http", "\u3002", "inside"), key=SECRET),
+            _beyond_ascii("U+3002"),
+        ),
+        (lambda: DecisionsAPILLM(OPENAI, url="https://api.typesafe.ai", key=SECRET), TYPESAFES),
     ],
-    ids=["jev, hosted", "kev at openai", "openai", "openai over plain http"],
+    ids=[
+        "jev, hosted",
+        "kev at openai",
+        "kev at openai beyond ascii",
+        "local at typesafe",
+        "openai",
+        "openai over plain http",
+        "openai beyond ascii",
+        "openai at typesafe",
+    ],
 )
 def test_each_client_refuses_it_for_whoever_builds_one_directly(
     build: Any, said: str, monkeypatch: pytest.MonkeyPatch
@@ -298,6 +341,145 @@ def test_each_client_refuses_it_for_whoever_builds_one_directly(
         build()
     assert SECRET not in str(refused.value)
     assert openai.kwargs == {} and system_one.timeout is None, "a client was built"
+
+
+@pytest.mark.parametrize("name", [*SYSTEM_ONE_ROWS, "openai"])
+@pytest.mark.parametrize("scheme", ["http", "https"])
+@pytest.mark.parametrize("where", ["inside", "trailing"])
+@pytest.mark.parametrize("dot", [*DOTS])
+def test_a_host_written_beyond_ascii_stops_a_typed_key_and_is_sent_the_word_from_the_variable(
+    dot: str, where: str, scheme: str, name: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """OpenAI's host spelled with a full stop from another script is `api.openai.com` to httpx2,
+    which reads U+3002, U+FF0E and U+FF61 as full stops before it connects, and another string to
+    every check that reads the address as written. Typed for such a host, by either scheme and on
+    every row a key of yours could go to, the key stops the build in a sentence that names the
+    character and the ASCII spelling that works. The variable is not read there, and the row is
+    sent the word as it always was."""
+    url = _dotted(scheme, DOTS[dot], where)
+    spec = PRESETS[name]
+    openai = _openai(monkeypatch)
+    system_one = _system_one(monkeypatch)
+    with pytest.raises(DecisionError) as refused:
+        make_decision_llm(spec, url=url, key=SECRET)
+    said = str(refused.value)
+    assert _beyond_ascii(dot) in said and "in its xn-- form" in said, said
+    assert SECRET not in said
+    assert openai.kwargs == {} and system_one.timeout is None, "a client was built"
+    monkeypatch.setenv(ENV_KEY, FROM_ENV)
+    assert resolve_decision_key(None, spec=spec, url=url) is None
+    make_decision_llm(spec, url=url)
+    sent = openai.kwargs["api_key"] if spec.backend == DECISIONS_API else system_one.api_key
+    assert sent == NO_KEY, url
+
+
+@pytest.mark.parametrize("name", [n for n in SYSTEM_ONE_ROWS if PRESETS[n].key_env is None])
+def test_the_variable_address_beyond_ascii_is_sent_the_word_and_a_typed_key_stops(
+    name: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`ROBOGLOT_DECISION_URL` moves the rows with no key of their vendor's, and the key is
+    decided on the address it moved them to, as written and as the HTTP client will read it."""
+    monkeypatch.setenv("ROBOGLOT_DECISION_URL", _dotted("https", "\u3002", "inside"))
+    monkeypatch.setenv(ENV_KEY, FROM_ENV)
+    system_one = _system_one(monkeypatch)
+    make_decision_llm(PRESETS[name])
+    assert system_one.api_key == NO_KEY
+    monkeypatch.setenv(ENV_KEY, "")
+    with pytest.raises(DecisionError, match=re.escape(_beyond_ascii("U+3002"))):
+        resolve_decision_key(SECRET, spec=PRESETS[name])
+
+
+@pytest.mark.parametrize("name", [*SYSTEM_ONE_ROWS, "openai"])
+@pytest.mark.parametrize(
+    "url",
+    ["https://api.typesafe.ai", "http://api.typesafe.ai:8080", "https://API.TypeSafe.ai./"],
+    ids=["its own", "plain http and a port", "spelled otherwise"],
+)
+def test_typesafes_hosted_api_by_its_address_is_sent_the_word_and_never_a_key_of_yours(
+    name: str, url: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`jev` with no address is TypeSafe's hosted API by its row, and the same API named by its
+    address is TypeSafe's all the same, for every row and by any scheme or port: it is sent the
+    word as it always was and never a key of yours, which typed stops the build."""
+    spec = PRESETS[name]
+    openai = _openai(monkeypatch)
+    system_one = _system_one(monkeypatch)
+    with pytest.raises(DecisionError, match=re.escape(TYPESAFES)) as refused:
+        make_decision_llm(spec, url=url, key=SECRET)
+    assert SECRET not in str(refused.value)
+    assert openai.kwargs == {} and system_one.timeout is None, "a client was built"
+    monkeypatch.setenv(ENV_KEY, FROM_ENV)
+    make_decision_llm(spec, url=url)
+    sent = openai.kwargs["api_key"] if spec.backend == DECISIONS_API else system_one.api_key
+    assert sent == NO_KEY, url
+
+
+class _Unreadable(fake_systemone.FakeDecisionLLM):
+    """A client that keeps its address where no release from 0.7.0 to 0.7.6 does."""
+
+    def __call__(self, **kwargs: Any) -> fake_systemone.FakeDecisionLLM:
+        built = super().__call__(**kwargs)
+        del built._config
+        return built
+
+
+class _ReadsAs(fake_api.FakeOpenAI):
+    """An OpenAI client that reads its address as `reads`, whatever it was handed."""
+
+    def __init__(self, reads: str) -> None:
+        super().__init__(answers=fake_api.turn("stop"))
+        self.reads = reads
+
+    @property
+    def base_url(self) -> str:
+        return self.reads
+
+
+@pytest.mark.parametrize(
+    ("reaches", "said"),
+    [
+        ("http://api.openai.com", "to api.openai.com, one of OpenAI's own hosts"),
+        ("https://eu.api.openai.com.", "to eu.api.openai.com., one of OpenAI's own hosts"),
+        ("https://api.typesafe.ai", "to api.typesafe.ai, TypeSafe's hosted API"),
+        (None, "cannot read back where typesafe-sdk"),
+    ],
+    ids=["openai", "a regional host with its dot", "typesafe", "unreadable"],
+)
+def test_a_system_one_client_is_read_back_before_it_is_built_with_your_key(
+    reaches: str | None, said: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The checks before the build read the address as written, and the client is read back as
+    its HTTP client will read it, before anything is sent: one that would reach a host of OpenAI's
+    or TypeSafe's, or one whose address cannot be read back, is not built with a key of yours.
+    Without one, it is built as it always was, the word and all."""
+    fake = _Unreadable() if reaches is None else fake_systemone.FakeDecisionLLM(reaches=reaches)
+    fake_systemone.install(monkeypatch, fake)
+    with pytest.raises(DecisionError, match=re.escape(said)) as refused:
+        SystemOneLLM(PRESETS["local"], url=YOURS, key=SECRET)
+    assert SECRET not in str(refused.value) and not fake.calls
+    SystemOneLLM(PRESETS["local"], url=YOURS)
+    assert fake.api_key == NO_KEY
+
+
+@pytest.mark.parametrize(
+    ("reads", "said"),
+    [
+        ("http://api.openai.com/v1/", "to api.openai.com, one of OpenAI's own hosts"),
+        ("https://api.typesafe.ai/v1/", "to api.typesafe.ai, TypeSafe's hosted API"),
+    ],
+    ids=["openai over plain http", "typesafe"],
+)
+def test_an_openai_client_is_read_back_by_either_scheme_before_it_is_built_with_your_key(
+    reads: str, said: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The read-back that holds the address to OpenAI's own API asks of https alone; a key of
+    yours is held to the host the client reads by either scheme as well."""
+    fake = fake_api.install(monkeypatch, _ReadsAs(reads))
+    with pytest.raises(DecisionError, match=re.escape(said)) as refused:
+        DecisionsAPILLM(OPENAI, url=YOURS, key=SECRET)
+    assert SECRET not in str(refused.value) and not fake.posts
+    DecisionsAPILLM(OPENAI, url=YOURS)
+    assert fake.kwargs["api_key"] == NO_KEY
 
 
 @pytest.mark.parametrize("url", [None, "https://eu.api.openai.com"], ids=["own", "regional"])
@@ -365,7 +547,15 @@ def test_decision_llm_off_said_on_the_line_is_refused_nothing() -> None:
 
 @pytest.mark.parametrize(
     "url",
-    [None, YOURS, "https://api.openai.com", "https://eu.api.openai.com", "http://api.openai.com"],
+    [
+        None,
+        YOURS,
+        "https://api.openai.com",
+        "https://eu.api.openai.com",
+        "http://api.openai.com",
+        "https://api.typesafe.ai",
+        _dotted("http", "\u3002", "inside"),
+    ],
 )
 @pytest.mark.parametrize("name", [*PRESETS])
 def test_the_rule_for_a_key_of_your_own_is_what_each_client_sends(
@@ -451,10 +641,29 @@ def _left_nothing(tmp_path: Path) -> bool:
             {},
             f"https://api.openai.com {ITS_HOSTS}",
         ),
+        (
+            ("--decision-llm", "kev", "--decision-url", _dotted("http", "\uff0e", "inside")),
+            {},
+            _beyond_ascii("U+FF0E"),
+        ),
+        (
+            ("--decision-llm", "jev", "--decision-url", "https://api.typesafe.ai"),
+            {"TYPESAFE_API_KEY": VENDOR},
+            f"https://api.typesafe.ai {TYPESAFES}",
+        ),
         (("--decision-llm", "laya"), {}, "--decision-llm laya runs in this process"),
         ((), {}, "--decision-key is the key of a decision server of your own, and no decision"),
     ],
-    ids=["openai", "openai, a regional host", "jev, hosted", "kev at openai", "laya", "none named"],
+    ids=[
+        "openai",
+        "openai, a regional host",
+        "jev, hosted",
+        "kev at openai",
+        "kev at openai beyond ascii",
+        "jev at typesafe by address",
+        "laya",
+        "none named",
+    ],
 )
 def test_a_key_typed_where_it_cannot_go_stops_the_run_before_anything_is_sent(
     argv: tuple[str, ...],
@@ -531,6 +740,57 @@ def test_the_variable_where_the_key_cannot_go_stops_nothing_and_goes_nowhere(
     assert SECRET not in repr(openai.kwargs) and system_one.api_key is None
     assert SECRET not in _squeezed(result.output)
     _nowhere(SECRET, tmp_path)
+
+
+@pytest.mark.parametrize("command", ["run", "drive"])
+def test_decision_llm_off_beside_a_typed_key_runs_and_sends_nothing(
+    command: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, _home_in_tmp: Path
+) -> None:
+    """`--decision-llm off` sends nothing anywhere, so a key typed beside it, as an alias may keep
+    one, is no mistake: the command runs as it would without either, no client is built, and the
+    key is printed nowhere and written nowhere."""
+    openai = _openai(monkeypatch)
+    system_one = _system_one(monkeypatch)
+    off = ("--decision-llm", "off", "--decision-key", SECRET)
+    if command == "run":
+        result = _run(monkeypatch, tmp_path, *off)
+    else:
+        result = runner.invoke(
+            app,
+            [
+                *("--no-color", "drive", "--robot", "microduck:mock", "--llm", "fake", *off),
+                *("--runs-dir", str(tmp_path / "runs")),
+            ],
+            input="quit\n",
+        )
+    assert result.exit_code == 0, result.output
+    assert openai.kwargs == {} and system_one.timeout is None, "a client was built"
+    assert SECRET not in _squeezed(result.output)
+    _nowhere(SECRET, tmp_path, _home_in_tmp.parent)
+
+
+def test_the_variable_address_at_openai_takes_the_word_and_a_typed_key_stops_the_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, _home_in_tmp: Path
+) -> None:
+    """`ROBOGLOT_DECISION_URL` moves `kev`, and the key is decided on the address it moved it to.
+    At one of OpenAI's hosts the variable key is not read, and the run goes on with the word sent
+    as it always was; the same key typed stops the run before anything is sent."""
+    monkeypatch.setenv("ROBOGLOT_DECISION_URL", "http://api.openai.com")
+    monkeypatch.setenv(ENV_KEY, SECRET)
+    system_one = _system_one(monkeypatch)
+    result = _run(monkeypatch, tmp_path, "--decision-llm", "kev", "--decision-mode", "shadow")
+    assert result.exit_code == 0, result.output
+    assert system_one.base_url == "http://api.openai.com"
+    assert system_one.api_key == NO_KEY and system_one.calls, "never asked"
+    assert SECRET not in _squeezed(result.output)
+    _nowhere(SECRET, tmp_path, _home_in_tmp.parent)
+    monkeypatch.setenv(ENV_KEY, "")
+    typed = tmp_path / "typed"
+    result = _run(monkeypatch, typed, "--decision-llm", "kev", "--decision-key", SECRET)
+    assert result.exit_code == 1, result.output
+    assert f"http://api.openai.com {ITS_HOSTS}" in plain_text(result.output), result.output
+    assert SECRET not in _squeezed(result.output)
+    assert _left_nothing(typed), "the run started before the refusal"
 
 
 @pytest.mark.parametrize(
@@ -610,10 +870,12 @@ def test_help_names_the_flag_and_never_the_variables_value(
     command: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Listed as an option of its own, with its sentence and the variable it reads, and never
-    the value the variable holds."""
+    the value the variable holds. Typer 0.16, the floor `lowest` installs, prints no metavar
+    between the flag and its sentence, a later one `<str>`, and Click's own `TEXT`."""
     monkeypatch.setenv(ENV_KEY, SECRET)
     said = help_text([command, "--help"])
-    assert "--decision-key <str> The key a decision server of your own wants" in said
+    flag = r"--decision-key (?:<str> |TEXT )?The key a decision server of your own wants"
+    assert re.search(flag, said), said
     assert f"{ENV_KEY} does the same when the flag is absent" in said
     assert SECRET not in _squeezed(said)
 
@@ -665,32 +927,96 @@ def test_drive_refuses_a_key_typed_for_openais_own_api_before_anything_is_made(
 # ── doctor and the page ─────────────────────────────────────────────────────────────────
 
 
-def test_doctor_shows_the_key_masked_on_the_rows_it_goes_to_and_on_no_other(
+MINE = "Qz7XvKw2Rj5Yp8Hn"
+"""A key of your own for doctor to say is set, with no run of four characters a screen of doctor's
+holds otherwise, so any piece of it shown would be found."""
+YOUR_ROWS = {"kev", "openjev", "opendecision", "local"}
+"""The rows a run with no `--decision-url` sends a key of your own to."""
+KEY_WORDS = {"none", "needed", "unset", "OPENAI_API_KEY", "TYPESAFE_API_KEY"}
+"""Every word the key column holds where no key is set: `none needed` and each vendor's variable
+beside `unset`."""
+
+
+def _key_cells(width: int) -> dict[str, list[str]]:
+    """Each decision LLM's key cell, line by line, as `roboglot doctor` prints its table `width`
+    columns wide, read off the rows between the table's head and its foot by the bar between
+    columns, in either of the boxes Rich draws."""
+    printed = runner.invoke(app, ["--no-color", "doctor"], env={"COLUMNS": str(width)})
+    assert printed.exit_code == 0, printed.output
+    lines = printed.output.splitlines()
+    head = next(i for i, line in enumerate(lines) if re.search(r"[│|] decision llm +[│|]", line))
+    cells: dict[str, list[str]] = {}
+    name = ""
+    for line in lines[head + 1 :]:
+        parts = re.split(r"[│|]", line)
+        if len(parts) != 7:
+            if cells:
+                break
+            continue
+        name = parts[1].strip() or name
+        cells.setdefault(name, []).append(parts[3].strip())
+    assert set(PRESETS) <= set(cells), printed.output
+    return cells
+
+
+def _cut_where_it_always_was(name: str, cell: list[str]) -> None:
+    """Hold that every line of `cell` is whole words of the column's, or one cut short with an
+    ellipsis, as the column cuts a cell too wide for it, and never a piece of a word folded onto
+    the next line."""
+    for word in " ".join(cell).split():
+        whole = word in KEY_WORDS
+        cut = word.endswith("…") and any(w.startswith(word[:-1]) for w in KEY_WORDS)
+        assert whole or cut, f"{name}: {cell}"
+
+
+def test_doctor_says_a_key_of_your_own_is_set_on_the_rows_it_goes_to_and_shows_none_of_it(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Masked as every key doctor shows, and said where it came from, on the rows a run with no
-    `--decision-url` would send it to: never beside a vendor's hosted API, whose own cell says
-    whether its own key is set."""
-    monkeypatch.setenv(ENV_KEY, SECRET)
+    """Said to be set, and where it came from, on the rows a run with no `--decision-url` would
+    send it to, in the table and in `--json`: never beside a vendor's hosted API, whose own cell
+    says whether its own key is set, and none of the key itself, not even the ends a vendor's key
+    is shown by."""
+    monkeypatch.setenv(ENV_KEY, MINE)
     shown = runner.invoke(app, ["--no-color", "doctor", "--json"])
     assert shown.exit_code == 0, shown.output
     rows = {row["name"]: row for row in json.loads(shown.stdout)["steppers"]}
-    masked = SECRET[:4] + "…" + SECRET[-2:]
     for name, row in rows.items():
         goes = sends_your_key(PRESETS[name]) if name in PRESETS else False
-        assert (row["key"], row["key_from"]) == ((masked, ENV_KEY) if goes else (None, None)), row
-    assert {name for name, row in rows.items() if row["key_from"]} == {
-        "kev",
-        "openjev",
-        "opendecision",
-        "local",
-    }
+        assert (row["key"], row["key_from"]) == (("set", ENV_KEY) if goes else (None, None)), row
+    assert {name for name, row in rows.items() if row["key_from"]} == YOUR_ROWS
     # wide enough that no cell is folded, so the words of one cell read in a row
     printed = runner.invoke(app, ["--no-color", "doctor"], env={"COLUMNS": "200"})
     assert printed.exit_code == 0, printed.output
-    said = plain_text(printed.output)
-    assert said.count(f"from {ENV_KEY}") == 4 and SECRET[:4] in said, said
-    assert SECRET not in _squeezed(printed.output) and SECRET not in shown.output
+    assert plain_text(printed.output).count(f"{ENV_KEY} set") == 4, printed.output
+    for said in (shown.output, _squeezed(printed.output)):
+        assert not any(MINE[i : i + 4] in said for i in range(len(MINE) - 3)), said
+        assert "…" + MINE[-2:] not in said
+
+
+@pytest.mark.parametrize("width", [60, 80])
+def test_doctor_with_no_key_of_your_own_cuts_the_key_column_where_it_always_has(
+    width: int,
+) -> None:
+    """With no key of your own, the key column is drawn as it was before there was one, at a
+    width a terminal may have and at the eighty columns Rich draws for a file or a pipe: a word
+    too wide for it is cut with an ellipsis, and none is folded across two lines. Held as a
+    property of what each Rich release `lowest` and the lock install draws, not as its bytes."""
+    for name, cell in _key_cells(width).items():
+        _cut_where_it_always_was(name, cell)
+
+
+@pytest.mark.parametrize("width", [60, 80])
+def test_doctor_folds_the_cell_of_a_key_of_your_own_and_no_other(
+    width: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The one cell that names the variable a key of your own came from folds, so the name a
+    reader looks up is whole across its lines, and every other cell is cut where it always was."""
+    monkeypatch.setenv(ENV_KEY, MINE)
+    for name, cell in _key_cells(width).items():
+        if name in YOUR_ROWS:
+            assert "".join(cell).replace(" ", "") == f"{ENV_KEY}set", f"{name}: {cell}"
+        else:
+            _cut_where_it_always_was(name, cell)
 
 
 def test_the_page_offers_the_key_on_the_rows_a_server_of_your_own_answers_for() -> None:

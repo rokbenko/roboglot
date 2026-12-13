@@ -136,9 +136,9 @@ What was read, what is assumed, and where the page stands.
 * Without the extra, `roboglot doctor` prints this row as `missing (roboglot[decision])`,
   `none needed` for the key, `auto (the server names it)` for the LLM and
   `unset: --decision-url or ROBOGLOT_DECISION_URL` for the url.
-* With `ROBOGLOT_DECISION_KEY` set to `dk-example-key-0123`, the key cell reads
-  `dk-e…23 from ROBOGLOT_DECISION_KEY` instead, on this row and on every other one a server of
-  your own answers for, and `jev` and `openai` still name their own vendor's key.
+* With `ROBOGLOT_DECISION_KEY` set, the key cell names that variable and says it is set instead,
+  showing none of the key, on this row and on every other one a server of your own answers for,
+  and `jev` and `openai` still name their own vendor's key.
 
 ## How to help
 

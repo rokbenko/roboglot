@@ -80,12 +80,29 @@ class SystemOneResult:
     usage: Usage | None = None
 
 
+DEFAULT_BASE_URL = "https://api.typesafe.ai"
+"""The SDK's own address when it is handed none (`typesafe_sdk.constants.DEFAULT_BASE_URL`, the same
+from 0.7.0 to 0.7.6)."""
+
+
+class HTTPClient:
+    """The one thing Roboglot asks of the SDK's HTTP client before anything is sent: a request
+    built for an address and never sent, for the host it would reach
+    (`systemone.host_it_reaches`). Built by httpx2 itself, which the SDK is built on and the MCP SDK
+    brings into every install, so the host is read the way the real client reads it."""
+
+    def build_request(self, method: str, url: str) -> Any:
+        return importlib.import_module("httpx2").Request(method, url)
+
+
 class FakeDecisionLLM:
     """One scripted decision LLM.
 
     `answers` is what every turn returns unless `script` has something left, which is how a
     test says "choose `report_state` first and then be done". `raises` makes the call fail,
-    which is the path that has to cost a turn rather than a run.
+    which is the path that has to cost a turn rather than a run. `reaches` is the address the
+    client keeps whatever it was handed, as a release that read its address somewhere else would,
+    for the read-back that has to catch one.
     """
 
     def __init__(
@@ -98,11 +115,13 @@ class FakeDecisionLLM:
         name: str = "fake",
         llm_id: str = "",
         url: str | None = None,
+        reaches: str | None = None,
     ) -> None:
         self.answers = answers or {}
         self.script = list(script or [])
         self.raises = raises
         self.usage = usage
+        self.reaches = reaches
         """What every turn reports spending, or None for a backend that reported nothing,
         which is the path where Roboglot has to estimate the size of its own question."""
         self.calls: list[tuple[dict[str, Any], dict[str, Any]]] = []
@@ -138,6 +157,11 @@ class FakeDecisionLLM:
         self.llm_id = llm_id or self.llm_id
         self.retry = retry
         self.timeout = timeout
+        # Where the real client keeps the address it sends every request to, as its `Config`
+        # resolves it, the slash off its end, and the HTTP client that reads it
+        kept = self.reaches or base_url or DEFAULT_BASE_URL
+        self._config = types.SimpleNamespace(base_url=kept.rstrip("/"))
+        self._http_client = HTTPClient()
         return self
 
     async def system_one(self, state: Any, questions: dict[str, Any]) -> SystemOneResult:
@@ -218,11 +242,15 @@ class SystemOneServer:
         self.reads_zstd = reads_zstd
         self.requests: list[tuple[str, str | None, Any]] = []
         """(path, content encoding, the body read, or None for one refused) per request."""
+        self.authorizations: list[list[str]] = []
+        """Every `Authorization` line of each request, in the order sent, so a second one beside
+        the first would show."""
         outer = self
 
         class Handler(BaseHTTPRequestHandler):
             def do_POST(self) -> None:
                 raw = self.rfile.read(int(self.headers["Content-Length"]))
+                outer.authorizations.append(self.headers.get_all("Authorization") or [])
                 encoding = self.headers.get("Content-Encoding")
                 if encoding is not None and not (encoding == "zstd" and outer.reads_zstd):
                     outer.requests.append((self.path, encoding, None))
