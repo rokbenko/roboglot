@@ -62,7 +62,7 @@ becomes its own package under `adapters/<name>/`, with its own `pyproject.toml`,
 `roboglot-rosbridge`, `roboglot-open-duck`, `roboglot-xlerobot`, `roboglot-alohamini`,
 `roboglot-toddlerbot`. `[tool.uv.workspace]` and `[tool.uv.sources]` make them members, so one
 checkout, one lock and one test suite still cover all eight. An adapter depends on the core with
-a narrow window (`roboglot>=0.34.0,<0.35`), and the core never imports an adapter.
+a narrow window (`roboglot>=0.35.0,<0.36`), and the core never imports an adapter.
 
 **The extras are still the front door, and they now buy the robot.** `roboglot[microduck]`,
 `roboglot[lerobot]`, `roboglot[rosbridge]`, `roboglot[open_duck]`, `roboglot[xlerobot]`,

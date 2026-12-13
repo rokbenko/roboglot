@@ -25,7 +25,7 @@ classifiers = [
   "Topic :: Scientific/Engineering :: Artificial Intelligence",
   "Typing :: Typed",
 ]
-dependencies = ["roboglot>=0.34.0,<0.35"]
+dependencies = ["roboglot>=0.35.0,<0.36"]
 
 [project.optional-dependencies]
 sdk = ["roslibpy>=2,<3"]

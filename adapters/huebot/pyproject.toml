@@ -27,7 +27,7 @@ classifiers = [
 ]
 # A body of the Microduck's family (ADR-0075): its verbs and its transport are that package's, so
 # both move with this one, and scripts/set_version.py moves both windows.
-dependencies = ["roboglot>=0.34.0,<0.35", "roboglot-microduck>=0.34.0,<0.35"]
+dependencies = ["roboglot>=0.35.0,<0.36", "roboglot-microduck>=0.35.0,<0.36"]
 
 [project.entry-points."roboglot.adapters"]
 huebot = "roboglot_huebot"

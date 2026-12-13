@@ -9,6 +9,8 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
 
 ## [Unreleased]
 
+## [0.35.0] — 2026-12-13
+
 0.35.0 is the first release under the name Roboglot. Nothing in it reads the earlier name: the
 command, the packages, the variables, the home folder, a task file's first key and every program
 Roboglot puts on a robot are renamed, and installing it removes nothing of 0.34.0. Robot Passport's
@@ -25,8 +27,8 @@ A task file connects a robot that is not a mock only after you say yes. A projec
 longer choose the registry, the policy server's token goes to no other machine, a policy is served
 at a commit or a tag and never a branch, and nothing an LLM, a robot or a server writes can act on
 your terminal. Claude and Gemini need `anthropic` 2 and `google-genai` 3 and follow no redirect,
-seventeen LLM ids their vendors retired or are closing are refused, Python 3.13 to 3.15 are
-supported, and the documentation is rewritten.
+seventeen LLM ids their vendors retired or are closing are refused, a decision server of your own
+can be given its key, Python 3.13 to 3.15 join 3.11 and 3.12, and the documentation is rewritten.
 
 No change in this release has run on a robot. The one robot Roboglot has run on, an SO-101, last ran
 on 2026-11-14, on 0.34.0. Known limitations says what waits for each robot.
@@ -41,9 +43,10 @@ the default there, and answer yes, or pass `--yes`, before a task file's robot t
 connects. Use a mock where you used a simulator, and drop the simulators' commands, flags, verbs and
 coordinator team, and the bundled tasks that went with them. The team hello is `team-hello`. Use
 `list-models` for `list-llms`, `--decision-llm local` for `von`, a commit or a tag for a policy's
-branch, `anthropic` 2 and `google-genai` 3, and an LLM id the refusal lists. Give an Open Duck,
-Jetson or ToddlerBot daemon on a wide address a token, or pass `--allow-no-token`. Give an Open Duck
-bridge a token file that holds a token, and speed limits above 0. Export `ROBOGLOT_REGISTRY_DIR` in
+branch, `anthropic` 2 and `google-genai` 3, and an LLM id the refusal lists. Give an Open Duck
+bridge, a Jetson daemon or a ToddlerBot daemon on a wide address a token, or pass
+`--allow-no-token`, which the Open Duck's camera server needs there. Give an Open Duck bridge a
+token file that holds a token, and speed limits above 0. Export `ROBOGLOT_REGISTRY_DIR` in
 your shell, or pass `--registry-dir`, where a project's `.env` set it, and give a policy server on
 another machine a token of its own. In code, use the new Python names, `RobotTransport` and
 `RobotState`, `make()` with no `seed` or `live`, and `uv sync` for the `dev` extra.
@@ -199,6 +202,9 @@ another machine a token of its own. In code, use the new Python names, `RobotTra
   carries the earlier tag, so `roboglot policy endpoint list` shows it as `gone`, and `pause`, `up`,
   `delete` and a run on `hf:NAME` refuse it while it stays on your account. Delete it before you
   upgrade, with 0.34.0's `policy endpoint delete NAME` or on huggingface.co.
+- **`roboglot policy list` says what LeRobot 0.7.1 changed.** Pi0-FAST's row says its tokenizer
+  code runs only with the policy config's consent since 0.7.1, and Praxis-1's that it is in 0.7.1
+  and not only on LeRobot's main.
 
 **The Microduck and Huebot**
 
@@ -1362,10 +1368,9 @@ another machine a token of its own. In code, use the new Python names, `RobotTra
 - **E126's card counts the monkey on this release.** Seed 1 reads `999 calls, 301 of them ran`,
   where 0.30.3 read 998 and 300, because the verb the last allowed LLM call chose now runs.
   Nothing ran outside the contract either way.
-- **The arm's pages, the VLA table and `roboglot policy list` catch up with LeRobot 0.7.1.** The
-  first run's `doctor` rows are a run on 0.7.1, and the hardware checklist says no arm has run
-  it. Pi0-FAST's row says its tokenizer code runs only with the policy config's consent since
-  0.7.1, and Praxis-1's that it is in 0.7.1 and not only on LeRobot's main.
+- **The arm's pages and the VLA table catch up with LeRobot 0.7.1.** The first run's `doctor` rows
+  are a run on 0.7.1, and the hardware checklist says no arm has run it. The VLA table is written
+  from the rows `roboglot policy list` prints.
 
 **The XLeRobot and the AlohaMini**
 
@@ -12715,7 +12720,8 @@ First release: sim-first, honest about hardware.
 - The README hero is a scripted-pilot recording; a real-model recording needs an API key.
 - Non-Anthropic default model IDs are unverified; override with `ROBOGLOT_MODEL`.
 
-[Unreleased]: https://github.com/rokbenko/roboglot/compare/v0.34.0...HEAD
+[Unreleased]: https://github.com/rokbenko/roboglot/compare/v0.35.0...HEAD
+[0.35.0]: https://github.com/rokbenko/roboglot/compare/v0.34.0...v0.35.0
 [0.34.0]: https://github.com/rokbenko/roboglot/compare/v0.33.0...v0.34.0
 [0.33.0]: https://github.com/rokbenko/roboglot/compare/v0.32.0...v0.33.0
 [0.32.0]: https://github.com/rokbenko/roboglot/compare/v0.31.3...v0.32.0
