@@ -1,6 +1,6 @@
 {
   "sections": {
-    "0.35.0": "9e1f60dac9a757a43c90af328ce226da9078ef7483e89a04d56c20135d3e09f3",
+    "0.35.0": "222477a785da9cd3e4fcb73c30f94af61022f0240587f5f2353fd1c820c9c2b9",
     "0.34.0": "712d5f64fa7d9d9200a574d19f33bd2fe733ef7638f9dea1de2215e597469690",
     "0.33.0": "7a749941aa143500d775e855fd1f816f675f12d15abbf37e533ea806a73cb31a",
     "0.32.0": "60be712ec150322d56456f10437899118c58cb636d811fb93884d52f830c29a6",
@@ -102,6 +102,13 @@
       "old": "10c2dd2eef7d0aed419e7f78deb5ebabe48bd54ddfa529ed068f3f6ba362c863",
       "new": "234da1f28303f0932d62c014a906eda424cfa14667e349dee800908d9c73aa59",
       "reason": "the rename put the new name on things that never carried it, the project's website and the website's repository, a passport key and the first one-liner's file extension, so those lines now say what was true without the earlier name",
+      "date": "2026-12-13"
+    },
+    {
+      "version": "0.35.0",
+      "old": "9e1f60dac9a757a43c90af328ce226da9078ef7483e89a04d56c20135d3e09f3",
+      "new": "222477a785da9cd3e4fcb73c30f94af61022f0240587f5f2353fd1c820c9c2b9",
+      "reason": "corrected before the tag: a last read against the tree found eight sentences untrue or overstated, among them where LeRobot 0.7.1 runs, what a keyed Kev takes and the README's word count, and added that the decision key was tested against stand-ins only",
       "date": "2026-12-13"
     }
   ]
