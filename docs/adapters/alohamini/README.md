@@ -108,7 +108,9 @@ not hold an arm even if it wanted to.
 Roboglot ships
 [`bridge/alohamini/roboglot_alohamini_host.py`](../../../bridge/alohamini/roboglot_alohamini_host.py),
 a small wrapper. It runs upstream's own host loop with the lift stopped and then torque enabled, and
-adds three `roboglot_` fields to every observation. Run it **instead of** upstream's host:
+adds three `roboglot_` fields to every observation. A robot running an earlier release's wrapper
+replaces it as [guides/upgrading.md](../../guides/upgrading.md#the-alohamini) says. Run it
+**instead of** upstream's host:
 
 ```bash
 # on the robot, in upstream's environment

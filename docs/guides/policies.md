@@ -376,7 +376,9 @@ and Roboglot starts the server on it for you ([below](#on-a-hugging-face-endpoin
 One command, `roboglot policy endpoint up`, rents a GPU from Hugging Face by the hour instead of
 a machine of your own. It is an
 [Inference Endpoint](https://huggingface.co/docs/inference-endpoints), it runs the same
-`roboglot policy serve` behind Hugging Face's TLS, and it bills your account by the minute.
+`roboglot policy serve` behind Hugging Face's TLS, and it bills your account by the minute. An
+endpoint an earlier release started is deleted with that release, as
+[guides/upgrading.md](upgrading.md#before-you-upgrade) says: this one leaves it as it is.
 
 * **The arm's process** stays on the laptop and reaches it with `--policy-url hf:NAME`. The arm
   checks it before any torque, as it checks any server.

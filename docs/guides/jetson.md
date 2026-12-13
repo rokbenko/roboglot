@@ -236,7 +236,8 @@ itself, those three included ([SECURITY.md](../../SECURITY.md)).
 
 The daemon is one file, `bridge/jetson/roboglot_jetson_hostd.py`, run by systemd under the
 board's own `/usr/bin/python3`. It is not in Roboglot's wheel, so clone the repository on the
-board or copy the file and its unit across.
+board or copy the file and its unit across. A board running an earlier release's daemon replaces
+it as [guides/upgrading.md](upgrading.md#the-jetson-host-daemon) says.
 
 [bridge/jetson/README.md](../../bridge/jetson/README.md#install) has the install written out,
 with the reason for each step. It installs the file, writes a random token readable by the
@@ -625,7 +626,8 @@ adapter ([ADR-0073](../adr/0073-a-robot-carries-its-own-passport-and-its-owner-s
 > advertising and accepting a link at once, address privacy and the unit across a reboot are
 > untested on a Jetson.
 
-Three commands, on the board:
+A board running an earlier release's onboard service replaces it as
+[guides/upgrading.md](upgrading.md#a-robot-with-a-passport) says. Three commands, on the board:
 
 ```bash
 curl -LsSf https://astral.sh/uv/install.sh | sh
