@@ -226,3 +226,21 @@ async def test_the_real_client_is_read_back_as_its_http_client_reads_the_host(
         llm = SystemOneLLM(PRESETS["kev"], llm_id="fake", url=url, key=MINE)
         await llm.decide(SHORT, QUESTIONS)
     assert _sends_caught == []
+
+
+@pytest.mark.parametrize("character", ["\x00", "\x7f"], ids=["NUL", "DEL"])
+async def test_an_address_the_real_http_client_refuses_is_read_back_as_the_fault(
+    character: str, _sends_caught: list[str]
+) -> None:
+    """A control character after the host, which `urlsplit` reads as part of it, so every check
+    before the build lets it through, and httpx2 refuses as it builds a request: the real client
+    is read back, the address is named as the fault rather than the release, and nothing is
+    sent."""
+    sdk = pytest.importorskip("typesafe_sdk")
+    url = f"http://api.openai.com{character}"
+    assert systemone.host_it_reaches(sdk.AsyncTypeSafeClient(api_key="local", base_url=url)) is None
+    said = "because the address given is not one its HTTP client can read, so it is not built"
+    with pytest.raises(DecisionError, match=re.escape(said)):
+        llm = make_decision_llm(PRESETS["kev"], llm_id="fake", url=url, key=MINE)
+        await llm.decide(SHORT, QUESTIONS)
+    assert _sends_caught == []

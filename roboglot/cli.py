@@ -4139,17 +4139,19 @@ _DECISION_URL = typer.Option(
     rich_help_panel="Pilot",
 )
 # No `envvar=`, as `--host-token` has none: Roboglot reads ROBOGLOT_DECISION_KEY itself, where the
-# key could go and nowhere else (`factory.resolve_decision_key`), and a refusal names which of the
-# two it came from. The value is hidden wherever the command line is written (`SECRET_FLAGS`).
+# address as written lets the key go and nowhere else (`factory.resolve_decision_key`), and a
+# refusal names which of the two it came from. The value is hidden wherever the command line is
+# written (`SECRET_FLAGS`).
 _DECISION_KEY = typer.Option(
     None,
     "--decision-key",
     help="The key a decision server of your own wants, sent as its bearer token in place of "
     "the word local. It travels in a header, never in a URL, and never reaches the run record. "
     "Only a server you run is sent it: typed for `jev` with no --decision-url, for one of "
-    "OpenAI's or TypeSafe's hosts, for a host not written in ASCII, for `laya`, a plugin or no "
-    "decision LLM at all, it stops the run before anything is sent. ROBOGLOT_DECISION_KEY does "
-    "the same when the flag is absent, and is not read where the key could not go.",
+    "OpenAI's or TypeSafe's hosts, for a host not written in ASCII or a host name with a "
+    "percent sign in it, for an address with no host Roboglot can read, for `laya`, a plugin or "
+    "no decision LLM at all, it stops the run before anything is sent. ROBOGLOT_DECISION_KEY "
+    "does the same when the flag is absent, and is not read in any of those places.",
     rich_help_panel="Pilot",
 )
 _DECISION_MODE = typer.Option(

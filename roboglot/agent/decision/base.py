@@ -16,11 +16,12 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import ipaddress
 import json
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Protocol, runtime_checkable
-from urllib.parse import urlsplit
+from urllib.parse import SplitResult, urlsplit
 
 TIMEOUT_S = 1.0
 """How long one turn may wait for an answer, whoever is answering.
@@ -175,11 +176,34 @@ def beyond_ascii(url: str) -> str | None:
     return None
 
 
+def _an_ipv6_address(host: str) -> bool:
+    """Whether `host`, as `urlsplit` takes it out of an address's brackets, is an IPv6 address, a
+    zone id after its `%` included: the one host a percent sign belongs in."""
+    try:
+        return ipaddress.ip_address(host).version == 6
+    except ValueError:
+        return False
+
+
 def refuses_your_key(url: str) -> str | None:
     """Why a key of your own may not go to `url` as written, as the end of the sentence that
     refuses it, or None where it may: a host written beyond ASCII (`beyond_ascii`), one of OpenAI's
     hosts by any scheme or port (`openai_headers.names_an_openai_host`), or TypeSafe's
-    (`TYPESAFE_HOSTS`).
+    (`TYPESAFE_HOSTS`); an address whose host or port `urlsplit` cannot read, or in which it finds
+    no host at all; and a host name written with a percent sign.
+
+    An address whose host or port `urlsplit` cannot read, or in which it finds none, leaves no host
+    for any check here to hold a key to, so a key of yours is refused there, in a sentence that
+    names the address and never the SDK, and the variable is not read: a System One row there is
+    built as it is with no key, and its turns fail to the pilot LLM as they always have. A percent
+    sign in a host is a character written as its code, which httpx2 keeps as written:
+    `api%2eopenai%2ecom` is another name to every check here and to the client, and a proxy on the
+    way that decodes it reads OpenAI's. The one host a percent sign belongs in is an IPv6 address
+    with a zone id, `[fe80::1%25eth0]`, a server on this machine's own link, and that is let
+    through.
+
+    A blank `url` is no address at all, and is refused nothing here: a row with none is its
+    vendor's hosted API, or `local`, which is not built without one, each in a sentence of its own.
 
     Read before any client exists, by `factory.sends_your_key` and by each client again for whoever
     builds one directly. Each client then reads the host back from the client it built, as its HTTP
@@ -187,6 +211,9 @@ def refuses_your_key(url: str) -> str | None:
     from roboglot.agent.providers.openai_headers import names_an_openai_host
     from roboglot.command import readable_url, redacted_url
 
+    written = url.strip()
+    if not written:
+        return None
     shown = redacted_url(url) if readable_url(url) else "that address"
     character = beyond_ascii(url)
     if character is not None:
@@ -197,20 +224,36 @@ def refuses_your_key(url: str) -> str | None:
             "reach a host other than the one written: write the host in ASCII, a name in another "
             "script in its xn-- form, or drop --decision-key"
         )
+    parts: SplitResult | None
     try:
-        host = urlsplit(url.strip()).hostname
+        parts = urlsplit(written)
+        host = parts.hostname
     except ValueError:
-        host = None
+        parts, host = None, None
     if names_an_openai_host(url):
         whose: str | None = "one of OpenAI's own hosts"
     else:
         whose = vendor_host(host) if host is not None else None
-    if whose is None:
-        return None
-    return (
-        f"{shown} is {whose}, which is sent no key of yours: drop --decision-key, or give "
-        "--decision-url the address of your own server"
-    )
+    if whose is not None:
+        return (
+            f"{shown} is {whose}, which is sent no key of yours: drop --decision-key, or give "
+            "--decision-url the address of your own server"
+        )
+    form = "give it as https://host or http://host:port, or drop --decision-key"
+    if parts is None or not (parts.scheme and parts.netloc):
+        return f"the address given is not one an HTTP client can read: {form}"
+    try:
+        _ = parts.port  # read for the ValueError a port out of range or not a number raises
+    except ValueError:
+        return f"{shown} has a port that is not a number from 0 to 65535: {form}"
+    if not host:
+        return f"{shown} has no host: {form}"
+    if "%" in host and not _an_ipv6_address(host):
+        return (
+            f"the host in {shown} is written with a percent sign, which a proxy on the way may "
+            "decode into another host: write the host without one, or drop --decision-key"
+        )
+    return None
 
 
 def host_reached(url: Any) -> str | None:

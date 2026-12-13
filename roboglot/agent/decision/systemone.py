@@ -48,19 +48,34 @@ transport adds to the address it kept at every request (typesafe-sdk 0.7.0 to 0.
 `typesafe_sdk/_core/transport.py`, read 2026-12-13)."""
 
 
+class KeptElsewhere(LookupError):
+    """The SDK's client keeps its address, or the HTTP client it sends through, somewhere
+    `host_it_reaches` does not look, so where it would send a key cannot be read back. The release
+    is at fault rather than the address, and the sentence says so."""
+
+
 def host_it_reaches(client: Any) -> str | None:
     """The host the SDK's client sends every request to, read the way it sends one: the base URL
     it kept for itself, with `PATH` on the end, built into a request by the HTTP client it built,
     which is what its transport does at every request, so a host httpx2 reads differently from the
     string it was handed is read here as httpx2 reads it (`base.host_reached`).
 
-    None where the client keeps either somewhere else, as no release from 0.7.0 to 0.7.6 does, or
-    where its HTTP client cannot read the address at all, which it would refuse on the first turn.
-    Nothing is sent: building a request is not sending it."""
+    None where the address is at fault: its HTTP client refuses it as one it cannot read, with its
+    own `InvalidURL`, as it would on the first turn, or reads no host in it. `KeptElsewhere` where
+    the release is: the client keeps either somewhere else, as no release from 0.7.0 to 0.7.6 does,
+    or its HTTP client fails to build the request for any other reason. Nothing is sent: building a
+    request is not sending it."""
     try:
-        request = client._http_client.build_request("POST", f"{client._config.base_url}{PATH}")
-    except Exception:
-        return None
+        build = client._http_client.build_request
+        kept = client._config.base_url
+    except AttributeError:
+        raise KeptElsewhere from None
+    try:
+        request = build("POST", f"{kept}{PATH}")
+    except Exception as e:
+        if any(kind.__name__ == "InvalidURL" for kind in type(e).__mro__):
+            return None
+        raise KeptElsewhere from e
     return host_reached(request.url)
 
 
@@ -94,7 +109,8 @@ class SystemOneLLM:
         if own_key is not None and url and (why := refuses_your_key(url)) is not None:
             # OpenAI's hosts and TypeSafe's are sent no key of yours by any row, this one
             # included, which sends them the word as it always has, and a host written beyond
-            # ASCII may be read as one of them by the HTTP client
+            # ASCII, or a host name with a percent sign, may be read as one of them on the way;
+            # nor is an address no host can be read in, where no check can say where it would go
             raise DecisionError(f"--decision-key goes to a decision server of your own, and {why}")
         try:
             sdk = importlib.import_module("typesafe_sdk")
@@ -153,14 +169,23 @@ class SystemOneLLM:
             # Read back from the client, as its HTTP client will read it, before anything is
             # sent: the checks above read the address as written, and the host a request reaches
             # is the one httpx2 makes of it. A key of yours goes to neither OpenAI's hosts nor
-            # TypeSafe's, and to no host this cannot read.
+            # TypeSafe's, and to no host this cannot read, which is the address's fault where the
+            # HTTP client cannot read one in it and the release's where it is kept elsewhere.
             version = getattr(sdk, "__version__", "?")
-            reached = host_it_reaches(self._client)
-            if reached is None:
+            try:
+                reached = host_it_reaches(self._client)
+            except KeptElsewhere:
                 raise DecisionError(
                     f"--decision-llm {spec.name} cannot read back where typesafe-sdk {version} "
                     "would send a key of your own, so it is not built: run it without the key, "
                     'or install a release Roboglot reads (uv pip install -U "roboglot[decision]")'
+                ) from None
+            if reached is None:
+                raise DecisionError(
+                    f"--decision-llm {spec.name} cannot read back where a key of your own would "
+                    "go, because the address given is not one its HTTP client can read, so it is "
+                    "not built: give the address as https://host or http://host:port, or run it "
+                    "without the key"
                 )
             if (whose := vendor_host(reached)) is not None:
                 raise DecisionError(

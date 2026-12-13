@@ -530,7 +530,8 @@ class DecisionsAPILLM:
         # Before the SDK is asked for anything too, for the same reason: a key meant for a server
         # of your own goes to no host of OpenAI's, whose API is sent its own key alone, and plain
         # HTTP to one of those hosts is no server of yours either; nor to TypeSafe's, or to a
-        # host written beyond ASCII, which the HTTP client may read as one of them.
+        # host written beyond ASCII or a host name written with a percent sign, which the HTTP
+        # client or a proxy on the way may read as one of them.
         if own_key is not None and at_openai:
             raise DecisionError(
                 f"--decision-key goes to a decision server of your own, and "

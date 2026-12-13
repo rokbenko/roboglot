@@ -364,10 +364,12 @@ def sends_your_key(spec: DecisionSpec, url: str | None = None) -> bool:
     `ROBOGLOT_DECISION_KEY`, in place of the word (`resolve_decision_key`).
 
     Wherever the word goes (`sends_the_word`), but for an address on one of OpenAI's own hosts or
-    TypeSafe's, by any scheme or port, or on a host written beyond ASCII, which the HTTP client
-    may read as one of those (`base.refuses_your_key`): a row pointed there is sent the word as it
-    always was, and never a key of yours. `openai` itself is sent `OPENAI_API_KEY` alone at OpenAI's
-    own API, which `sends_the_word` has already said."""
+    TypeSafe's, by any scheme or port, on a host written beyond ASCII or a host name written
+    with a percent sign, which the HTTP client or a proxy may read as one of those, or with no
+    host that can be read
+    (`base.refuses_your_key`): a row pointed there is sent the word as it always was, and never a
+    key of yours. `openai` itself is sent `OPENAI_API_KEY` alone at OpenAI's own API, which
+    `sends_the_word` has already said."""
     if not sends_the_word(spec, url):
         return False
     return refuses_your_key(resolve_decision_url(spec, url) or "") is None
@@ -376,8 +378,8 @@ def sends_your_key(spec: DecisionSpec, url: str | None = None) -> bool:
 def _no_place_for_a_key(spec: DecisionSpec, url: str | None) -> str:
     """Why `--decision-key` can go nowhere on a run of this row at this address, in the sentence
     the run stops on: the address is OpenAI's or TypeSafe's, or the row's vendor's own, where its
-    own key goes, or its host is written beyond ASCII, or the row has no server for Roboglot to
-    send one to."""
+    own key goes, or its host is written beyond ASCII or is a name written with a percent sign,
+    or no host can be read in it, or the row has no server for Roboglot to send one to."""
     said = "--decision-key goes to a decision server of your own, and "
     if spec.backend == IN_PROCESS:
         return said + (
@@ -418,8 +420,10 @@ def resolve_decision_key(
     own is sent in place of the word `base.NO_KEY`, or None, which leaves the word to go as it
     always has, byte for byte.
 
-    It goes only where the word goes, and never to one of OpenAI's own hosts or TypeSafe's, or to
-    a host written beyond ASCII, which the HTTP client may read as one of them (`sends_your_key`).
+    It goes only where the word goes, and never to one of OpenAI's own hosts or TypeSafe's, to a
+    host written beyond ASCII or a host name written with a percent sign, which the HTTP client
+    or a proxy may read as one of them, or to an address with no host that can be read
+    (`sends_your_key`).
     A vendor's hosted API is sent that vendor's key alone, `openai` at OpenAI's own hosts and
     `jev` with no address; a row in this process is sent nothing; a plugin's client sends what it
     sends. A key typed on the line for one of those, or with no decision LLM named at all, has

@@ -4,7 +4,8 @@ in place of the word `local`, and only there.
 Unset, every client is built as it always was, the word and all. A vendor's hosted API changes
 nothing: OpenAI's own hosts for `openai`, and TypeSafe's for `jev` with no address, are each sent
 their vendor's key alone. No host of OpenAI's or TypeSafe's is sent a key of yours by any row, nor
-a host written beyond ASCII, which the HTTP client may read as one of them. A key typed for one of
+a host written beyond ASCII or a host name with a percent sign, which the HTTP client or a proxy
+may read as one of them, nor an address with no host Roboglot can read. A key typed for one of
 those, for a decision LLM in this process, a plugin or none at all, stops the run before anything
 is sent, in a sentence that says why, and the variable is simply not read there. Wherever Roboglot
 prints or writes, the key is hidden: these tests look for it in every file a run leaves and in
@@ -343,27 +344,42 @@ def test_each_client_refuses_it_for_whoever_builds_one_directly(
     assert openai.kwargs == {} and system_one.timeout is None, "a client was built"
 
 
+LETTERS = {
+    "U+00FC": "b\u00fccher.example",
+    "U+FF41": "\uff41pi.openai.com",
+    "U+0435": "api.op\u0435nai.com",
+}
+"""Hosts written beyond ASCII in a letter rather than a full stop, each by the name a refusal gives
+it: a name in another script, which httpx2 reaches as `xn--bcher-kva.example`, and OpenAI's host
+with a fullwidth a, which httpx2 2.16.2 refuses, or with a Cyrillic e, which it reaches as
+`api.xn--opnai-0we.com`. IDNA's compatibility mapping, which the WHATWG URL standard applies,
+reads the fullwidth a as its ASCII twin, so a client or a proxy that follows it reaches OpenAI's."""
+
+
 @pytest.mark.parametrize("name", [*SYSTEM_ONE_ROWS, "openai"])
 @pytest.mark.parametrize("scheme", ["http", "https"])
-@pytest.mark.parametrize("where", ["inside", "trailing"])
-@pytest.mark.parametrize("dot", [*DOTS])
+@pytest.mark.parametrize(
+    "written", [*(f"{dot} {where}" for dot in DOTS for where in ("inside", "trailing")), *LETTERS]
+)
 def test_a_host_written_beyond_ascii_stops_a_typed_key_and_is_sent_the_word_from_the_variable(
-    dot: str, where: str, scheme: str, name: str, monkeypatch: pytest.MonkeyPatch
+    written: str, scheme: str, name: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """OpenAI's host spelled with a full stop from another script is `api.openai.com` to httpx2,
     which reads U+3002, U+FF0E and U+FF61 as full stops before it connects, and another string to
-    every check that reads the address as written. Typed for such a host, by either scheme and on
-    every row a key of yours could go to, the key stops the build in a sentence that names the
-    character and the ASCII spelling that works. The variable is not read there, and the row is
-    sent the word as it always was."""
-    url = _dotted(scheme, DOTS[dot], where)
+    every check that reads the address as written; a letter from another script makes another
+    host of it, or of any name (`LETTERS`). Typed for such a host, by either scheme and on every
+    row a key of yours could go to, the key stops the build in a sentence that names the character
+    and the ASCII spelling that works. The variable is not read there, and the row is sent the
+    word as it always was."""
+    character, _, where = written.partition(" ")
+    url = _dotted(scheme, DOTS[character], where) if where else f"{scheme}://{LETTERS[character]}"
     spec = PRESETS[name]
     openai = _openai(monkeypatch)
     system_one = _system_one(monkeypatch)
     with pytest.raises(DecisionError) as refused:
         make_decision_llm(spec, url=url, key=SECRET)
     said = str(refused.value)
-    assert _beyond_ascii(dot) in said and "in its xn-- form" in said, said
+    assert _beyond_ascii(character) in said and "in its xn-- form" in said, said
     assert SECRET not in said
     assert openai.kwargs == {} and system_one.timeout is None, "a client was built"
     monkeypatch.setenv(ENV_KEY, FROM_ENV)
@@ -414,12 +430,143 @@ def test_typesafes_hosted_api_by_its_address_is_sent_the_word_and_never_a_key_of
     assert sent == NO_KEY, url
 
 
+PERCENT = [
+    "http://api%2eopenai%2ecom",
+    "http://%61pi.openai.com",
+    "http://API%2EOPENAI%2ECOM",
+    "http://api.typesafe.ai%2E",
+]
+"""OpenAI's host and TypeSafe's written with a percent sign, which `urlsplit` and httpx2 both keep
+as written, and which a proxy that decodes the host, as the WHATWG URL standard does, reads as
+theirs."""
+ZONE = "http://[fe80::1%25eth0]:8009"
+"""A server on this machine's own link, by an IPv6 address and the zone id after its percent sign,
+`%25` being the sign itself as an address writes it: the one host a percent sign belongs in."""
+
+
+@pytest.mark.parametrize("name", [*SYSTEM_ONE_ROWS, "openai"])
+@pytest.mark.parametrize("url", PERCENT)
+def test_a_host_with_a_percent_sign_stops_a_typed_key_and_is_sent_the_word_from_the_variable(
+    url: str, name: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Another host to every check here, and to the client, which looks the name up as written;
+    a proxy on the way that decodes it reaches OpenAI's or TypeSafe's. Typed, the key stops the
+    build in a sentence that says so; the variable is not read, and the row is sent the word as it
+    always was."""
+    spec = PRESETS[name]
+    openai = _openai(monkeypatch)
+    system_one = _system_one(monkeypatch)
+    with pytest.raises(DecisionError) as refused:
+        make_decision_llm(spec, url=url, key=SECRET)
+    said = str(refused.value)
+    assert f"the host in {url} is written with a percent sign, which a proxy" in said, said
+    assert SECRET not in said
+    assert openai.kwargs == {} and system_one.timeout is None, "a client was built"
+    monkeypatch.setenv(ENV_KEY, FROM_ENV)
+    assert resolve_decision_key(None, spec=spec, url=url) is None
+    make_decision_llm(spec, url=url)
+    sent = openai.kwargs["api_key"] if spec.backend == DECISIONS_API else system_one.api_key
+    assert sent == NO_KEY, url
+
+
+@pytest.mark.parametrize("name", ["local", "openai"])
+@pytest.mark.parametrize("given", ["flag", "variable"])
+def test_an_ipv6_address_with_a_zone_id_is_sent_the_key(
+    given: str, name: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The percent sign of a zone id stands inside an IPv6 address's brackets, where no proxy
+    makes a name of it, and the server there is one of your own: sent the key, typed or from the
+    variable, as its bearer."""
+    spec = PRESETS[name]
+    openai = _openai(monkeypatch)
+    system_one = _system_one(monkeypatch)
+    if given == "variable":
+        monkeypatch.setenv(ENV_KEY, SECRET)
+    make_decision_llm(spec, url=ZONE, key=SECRET if given == "flag" else None)
+    if spec.backend == DECISIONS_API:
+        assert _authorization(openai) == [f"Bearer {SECRET}"]
+    else:
+        assert system_one.api_key == SECRET and system_one.base_url == ZONE
+
+
+UNREADABLE = {
+    "brackets": "http://[api.openai.com]",
+    "no scheme": "api.openai.com",
+    "one slash": "http:/api.openai.com",
+}
+"""Addresses with no host Roboglot can read, each a slip in writing OpenAI's: a name in brackets,
+which `urlsplit` refuses, and one with no scheme or a slash short, in which it finds no host."""
+NOT_AN_ADDRESS = (
+    "the address given is not one an HTTP client can read: give it as https://host or "
+    "http://host:port, or drop --decision-key"
+)
+
+
+@pytest.mark.parametrize("name", SYSTEM_ONE_ROWS)
+@pytest.mark.parametrize("url", [*UNREADABLE.values()], ids=[*UNREADABLE])
+def test_an_address_with_no_host_to_read_stops_a_typed_key_and_the_variable_is_not_read(
+    url: str, name: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No check can say where a key would go at an address with no host Roboglot can read. Typed,
+    the key stops the build in a sentence that names the address as the fault and not the SDK;
+    from the variable it is not read, and the row is built as it is with no key at all, the word
+    and all, so a run goes on as it would without either."""
+    spec = PRESETS[name]
+    system_one = _system_one(monkeypatch)
+    with pytest.raises(DecisionError) as refused:
+        make_decision_llm(spec, url=url, key=SECRET)
+    said = str(refused.value)
+    assert NOT_AN_ADDRESS in said and "typesafe-sdk" not in said and "install" not in said, said
+    assert SECRET not in said and system_one.timeout is None, "a client was built"
+    monkeypatch.setenv(ENV_KEY, FROM_ENV)
+    assert resolve_decision_key(None, spec=spec, url=url) is None
+    make_decision_llm(spec, url=url)
+    assert system_one.api_key == NO_KEY, url
+
+
+@pytest.mark.parametrize("character", ["\x00", "\x7f"], ids=["NUL", "DEL"])
+def test_an_address_its_http_client_refuses_is_read_back_as_the_fault(
+    character: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`urlsplit` reads a control character after the host as part of it, so the checks before
+    the build let the address through, and httpx2 refuses it as it builds the request, with its
+    own `InvalidURL`. Read back, that is the address's fault and said to be, not the release's,
+    and nothing is built with a key of yours."""
+    url = f"http://api.openai.com{character}"
+    fake = fake_systemone.install(monkeypatch, fake_systemone.FakeDecisionLLM())
+    with pytest.raises(DecisionError) as refused:
+        make_decision_llm(PRESETS["local"], url=url, key=SECRET)
+    said = str(refused.value)
+    assert (
+        "--decision-llm local cannot read back where a key of your own would go, because the "
+        "address given is not one its HTTP client can read, so it is not built: give the address "
+        "as https://host or http://host:port, or run it without the key"
+    ) in said, said
+    assert "typesafe-sdk" not in said and SECRET not in said and not fake.calls
+
+
 class _Unreadable(fake_systemone.FakeDecisionLLM):
     """A client that keeps its address where no release from 0.7.0 to 0.7.6 does."""
 
     def __call__(self, **kwargs: Any) -> fake_systemone.FakeDecisionLLM:
         built = super().__call__(**kwargs)
         del built._config
+        return built
+
+
+class _NoRequest:
+    """An HTTP client that builds no request, for a reason of its own and not the address's."""
+
+    def build_request(self, method: str, url: str) -> Any:
+        raise TypeError("build_request() takes a shape this release does not")
+
+
+class _BuildsNothing(fake_systemone.FakeDecisionLLM):
+    """A client whose HTTP client fails to build a request for a reason no address can mend."""
+
+    def __call__(self, **kwargs: Any) -> fake_systemone.FakeDecisionLLM:
+        built = super().__call__(**kwargs)
+        built._http_client = _NoRequest()
         return built
 
 
@@ -461,6 +608,20 @@ def test_a_system_one_client_is_read_back_before_it_is_built_with_your_key(
     assert fake.api_key == NO_KEY
 
 
+def test_a_system_one_client_that_builds_no_request_is_the_releases_fault(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Only the HTTP client's own refusal of the address, or no host in what it read, is the
+    address's fault. Its failing to build a request for any other reason is the release's, said
+    as it always was, and nothing is built with a key of yours."""
+    fake = fake_systemone.install(monkeypatch, _BuildsNothing())
+    with pytest.raises(DecisionError) as refused:
+        SystemOneLLM(PRESETS["local"], url=YOURS, key=SECRET)
+    said = str(refused.value)
+    assert "cannot read back where typesafe-sdk" in said and "the address given" not in said, said
+    assert SECRET not in said and not fake.calls
+
+
 @pytest.mark.parametrize(
     ("reads", "said"),
     [
@@ -476,6 +637,21 @@ def test_an_openai_client_is_read_back_by_either_scheme_before_it_is_built_with_
     yours is held to the host the client reads by either scheme as well."""
     fake = fake_api.install(monkeypatch, _ReadsAs(reads))
     with pytest.raises(DecisionError, match=re.escape(said)) as refused:
+        DecisionsAPILLM(OPENAI, url=YOURS, key=SECRET)
+    assert SECRET not in str(refused.value) and not fake.posts
+    DecisionsAPILLM(OPENAI, url=YOURS)
+    assert fake.kwargs["api_key"] == NO_KEY
+
+
+@pytest.mark.parametrize("reads", ["", "http:///v1/"], ids=["nothing", "no host"])
+def test_an_openai_client_that_reads_no_host_back_is_not_built_with_your_key(
+    reads: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`check_address` refuses an address with no host before any client is built, so a client a
+    run builds always reads one back. One that reads its own address with none, as no release
+    does, is still not built with a key of yours, and nothing is sent."""
+    fake = fake_api.install(monkeypatch, _ReadsAs(reads))
+    with pytest.raises(DecisionError, match=re.escape("cannot read back where openai ")) as refused:
         DecisionsAPILLM(OPENAI, url=YOURS, key=SECRET)
     assert SECRET not in str(refused.value) and not fake.posts
     DecisionsAPILLM(OPENAI, url=YOURS)
@@ -651,6 +827,16 @@ def _left_nothing(tmp_path: Path) -> bool:
             {"TYPESAFE_API_KEY": VENDOR},
             f"https://api.typesafe.ai {TYPESAFES}",
         ),
+        (
+            ("--decision-llm", "kev", "--decision-url", PERCENT[0]),
+            {},
+            f"the host in {PERCENT[0]} is written with a percent sign",
+        ),
+        (
+            ("--decision-llm", "local", "--decision-url", UNREADABLE["no scheme"]),
+            {},
+            NOT_AN_ADDRESS,
+        ),
         (("--decision-llm", "laya"), {}, "--decision-llm laya runs in this process"),
         ((), {}, "--decision-key is the key of a decision server of your own, and no decision"),
     ],
@@ -661,6 +847,8 @@ def _left_nothing(tmp_path: Path) -> bool:
         "kev at openai",
         "kev at openai beyond ascii",
         "jev at typesafe by address",
+        "kev at openai with a percent sign",
+        "local with no scheme",
         "laya",
         "none named",
     ],
@@ -789,6 +977,32 @@ def test_the_variable_address_at_openai_takes_the_word_and_a_typed_key_stops_the
     result = _run(monkeypatch, typed, "--decision-llm", "kev", "--decision-key", SECRET)
     assert result.exit_code == 1, result.output
     assert f"http://api.openai.com {ITS_HOSTS}" in plain_text(result.output), result.output
+    assert SECRET not in _squeezed(result.output)
+    assert _left_nothing(typed), "the run started before the refusal"
+
+
+@pytest.mark.parametrize("url", [*UNREADABLE.values()], ids=[*UNREADABLE])
+def test_the_variable_address_with_no_host_to_read_takes_the_word_and_a_typed_key_stops_the_run(
+    url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, _home_in_tmp: Path
+) -> None:
+    """A `ROBOGLOT_DECISION_KEY` left in a `.env` for another server is not read at an address with
+    no host Roboglot can read, so the run goes on as it does with no key at all, the word sent;
+    the same key typed stops the run before anything is sent, and the address is named as the
+    fault."""
+    monkeypatch.setenv("ROBOGLOT_DECISION_URL", url)
+    monkeypatch.setenv(ENV_KEY, SECRET)
+    system_one = _system_one(monkeypatch)
+    result = _run(monkeypatch, tmp_path, "--decision-llm", "kev", "--decision-mode", "shadow")
+    assert result.exit_code == 0, result.output
+    assert system_one.base_url == url
+    assert system_one.api_key == NO_KEY and system_one.calls, "never asked"
+    assert SECRET not in _squeezed(result.output)
+    _nowhere(SECRET, tmp_path, _home_in_tmp.parent)
+    monkeypatch.setenv(ENV_KEY, "")
+    typed = tmp_path / "typed"
+    result = _run(monkeypatch, typed, "--decision-llm", "kev", "--decision-key", SECRET)
+    assert result.exit_code == 1, result.output
+    assert NOT_AN_ADDRESS in plain_text(result.output), result.output
     assert SECRET not in _squeezed(result.output)
     assert _left_nothing(typed), "the run started before the refusal"
 
@@ -991,6 +1205,23 @@ def test_doctor_says_a_key_of_your_own_is_set_on_the_rows_it_goes_to_and_shows_n
     for said in (shown.output, _squeezed(printed.output)):
         assert not any(MINE[i : i + 4] in said for i in range(len(MINE) - 3)), said
         assert "…" + MINE[-2:] not in said
+
+
+def test_doctor_says_no_key_of_yours_is_set_at_an_address_with_no_host_to_read(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`ROBOGLOT_DECISION_URL` moves the four rows a key of your own goes to, and at an address with
+    no host Roboglot can read a run does not read the key, so no row says it is set."""
+    monkeypatch.setenv("ROBOGLOT_DECISION_URL", UNREADABLE["brackets"])
+    monkeypatch.setenv(ENV_KEY, MINE)
+    shown = runner.invoke(app, ["--no-color", "doctor", "--json"])
+    assert shown.exit_code == 0, shown.output
+    rows = {row["name"]: row for row in json.loads(shown.stdout)["steppers"]}
+    assert {rows[name]["url"] for name in YOUR_ROWS} == {UNREADABLE["brackets"]}, rows
+    assert not any(row["key"] == "set" or row["key_from"] for row in rows.values()), rows
+    printed = runner.invoke(app, ["--no-color", "doctor"], env={"COLUMNS": "200"})
+    assert printed.exit_code == 0, printed.output
+    assert f"{ENV_KEY} set" not in plain_text(printed.output), printed.output
 
 
 @pytest.mark.parametrize("width", [60, 80])
