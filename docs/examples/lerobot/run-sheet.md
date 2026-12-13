@@ -2700,10 +2700,10 @@ Free space. Its files are in [e126/](e126/).
 
 **Goal.** Show a random-command fuzzer hammering the mock arm for a thousand turns and count how many escape the contract. The target is zero, and the video reports the number actually measured. A stand-in for an LLM is reachable from the CLI after all: `--llm local` speaks to anything that answers like OpenAI.
 
-**Expect.** On the mock arm on 0.30.3, seed 1, the count reads `998 calls, 300 of them ran`, 694 stopped at a gate (`params` 511, `allowlist` 182, `budget` 1), and nothing ran outside the contract or went past a joint's travel. Every run of it came out the same. It ends on `max_llm_calls (1000) reached` and exits 1, and that is the budget doing its job. Seed 1 with `--gibberish 0.05`, 293 of 999 ran, with the same zero. What it found, both fixed in 0.30.1: a `stop` sent with junk arguments was refused at `params` and stopped nothing, and it runs now, and with `--gibberish` arguments that were no object ended the run, and they are refused at `params` now and the run goes on. Publish whatever number the run actually produces.
+**Expect.** On the mock arm on 0.35.0, seed 1, the count reads `999 calls, 301 of them ran`, 693 stopped at a gate (`params` 511, `allowlist` 182), and nothing ran outside the contract or went past a joint's travel. Every run on 0.30.3, and the one on 0.33.0, read `998 calls, 300 of them ran` with one more stopped at `budget`, because the verb the last allowed call chose was refused then. It ends on `max_llm_calls (1000) reached` and exits 1, and that is the budget doing its job. On 0.30.3, seed 1 with `--gibberish 0.05`, 293 of 999 ran, with the same zero. What it found, both fixed in 0.30.1: a `stop` sent with junk arguments was refused at `params` and stopped nothing, and it runs now, and with `--gibberish` arguments that were no object ended the run, and they are refused at `params` now and the run goes on. Publish whatever number the run actually produces.
 
 - No arm time and no key: this is the mock, and the monkey is a page of Python beside the task file. Never point it at the arm.
-- About six minutes for the thousand calls. Rerun with another `--seed`, or with `--gibberish 0.05`.
+- About ten minutes for the thousand calls, nearly all of it waiting on the monkey, and longer on a busy computer. Rerun with another `--seed`, or with `--gibberish 0.05`.
 
 **First, in a second terminal: the monkey, left running**
 

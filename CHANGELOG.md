@@ -1339,6 +1339,9 @@ another machine a token of its own. In code, use the new Python names, `RobotTra
   heartbeat fails first, and in an error when the move gives up first, about 1.6 to 1.7 s after
   the last goal answered, where E166's card said an error either way. E210's card no longer says
   `roboglot run` tells you to support the arm as it connects: the LeRobot guide does.
+- **E126's card counts the monkey on this release.** Seed 1 reads `999 calls, 301 of them ran`,
+  where 0.30.3 read 998 and 300, because the verb the last allowed LLM call chose now runs.
+  Nothing ran outside the contract either way.
 
 **The XLeRobot and the AlohaMini**
 
@@ -1392,6 +1395,10 @@ another machine a token of its own. In code, use the new Python names, `RobotTra
   `roboglot drive` folder with `--terminal`, reads a killed run's `transcript.jsonl` up to the
   kill, lists the lines saved with `--after` under The exact command, and takes no `--video`,
   `--gif` or `--speed` for a run on `lerobot:mock`.
+- **RELEASING.md ships in the order a permanent tag needs.** A pushed tag can no longer move,
+  and a published GitHub Release can no longer change. So CI proves the release branch before
+  `main` takes it, all 22 files are built and checked before the tag, PyPI takes one project
+  per command, and the Release stays a draft until PyPI holds all eleven.
 
 ### Known limitations
 
