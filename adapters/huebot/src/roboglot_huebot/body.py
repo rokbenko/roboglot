@@ -211,7 +211,7 @@ HUEBOT = Body(
             "Ask the robot to get up after a fall. It may not manage: the result says whether it "
             "is upright within 10 s, or that it is still answering the fall itself."
         ),
-        # robotd's three, which a shim that answers as robotd does says the same way
+        # robotd's four, which a shim that answers as robotd does says the same way
         # (`up.SHIM_BEHAVIOURS`). What a stop does about one on Huebot nobody has said, so these
         # say nothing of it, where the Microduck's do. Nor has anybody said that its shim puts a
         # client's twist before any of them, so none gives way to Roboglot (`OwnDriver.past`).
@@ -237,6 +237,13 @@ HUEBOT = Body(
                         "Ask whoever is with Huebot to take the laser away or to switch the "
                         "tracking off"
                     ),
+                ),
+                "follow": OwnDriver(
+                    what=(
+                        "Huebot's state says its follower has it, with its legs or its head "
+                        "following what it sees"
+                    ),
+                    end="Ask whoever is with Huebot to switch the following off",
                 ),
             }
         ),

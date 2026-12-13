@@ -1119,43 +1119,60 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   picture under the first's summary and detections, or left the first words with no picture.
   Each call returns what its own `observe` captured.
 - **A Microduck that drives itself is sent only what goes past what drives it, and the refusal says
-  what has it.** From `daemon-v0.19.0` robotd can walk the duck to a laser dot, and from
-  `daemon-v0.21.0` play soccer with it or let it go about as it likes, its autonomous mode, and its
-  policy label goes on saying `walk` while it does. Roboglot read none of it, so such a duck took
-  every verb. In autonomous mode a walk's twists took turns on the legs with the duck's own, and it
-  ended some frames later blaming another client, and a `stand_up` went out in the middle of the
-  duck's own way of getting up. With a dot or a ball in sight a `go_to` steered by a head the dot had
-  turned, and a kick went out from wherever the ball had the duck. What happens now:
+  what has it.** From `daemon-v0.19.0` robotd can walk the duck to a laser dot, from
+  `daemon-v0.21.0` play soccer with it or let it go about as it likes, its autonomous mode, and from
+  `daemon-v0.23.2` walk it after a duck or a person, and its policy label goes on saying `walk`
+  while it does. Roboglot read none of it, so such a duck took every verb. In autonomous mode a
+  walk's twists took turns on the legs with the duck's own, and it ended some frames later blaming
+  another client, and a `stand_up` went out in the middle of the duck's own way of getting up. With
+  a dot or a ball in sight a `go_to` steered by a head the dot had turned, and a kick went out from
+  wherever the ball had the duck. What happens now:
   - while autonomous mode is on, every verb that moves the duck is refused, since the duck's own
     brain sends its twists as any client does, five to each of Roboglot's;
-  - a dot and a ball are different, since robotd puts a client's moving twist before both and neither
-    gets a seated duck up. A `move` goes through and has the legs for as long as it lasts, and says
-    once it is over that the dot or the ball has the duck again. `sit` goes through, which is what
-    halts such a duck, and so do `stand` and `stand_up`;
-  - what looks first or goes by what it saw is refused with a dot or a ball as well, `go_to`,
-    `go_to_place`, `search_scan`, `approach_and`, `gaze`, `watch`, `kick` and `grab`, since the head
-    or the legs are not its own between two of its steps;
+  - a dot, a ball and the follower are different, since robotd puts a client's moving twist before
+    all three and none of them gets a seated duck up. A `move` goes through and has the legs for as
+    long as it lasts, and says once it is over that the dot, the ball or the follower has the duck
+    again. `sit` goes through, which is what halts such a duck, and so do `stand` and `stand_up`;
+  - what looks first or goes by what it saw is refused with a dot, a ball or the follower as well,
+    `go_to`, `go_to_place`, `search_scan`, `approach_and`, `gaze`, `watch`, `kick` and `grab`, since
+    the head or the legs are not its own between two of its steps;
   - a verb that one of them takes over ends at its next twist, a `go_to` that was waiting for a frame
     included, and a caller that checked nothing is refused the same calls;
-  - each refusal names what has the duck, that `sit` halts it where it does, and the command on the
-    robot that ends it. `extras.own_driver` says it too, the line a pilot reads each step has
-    `drives-itself=`, and `roboglot doctor` prints it under health as a warning.
+  - each refusal names what has the duck, that `sit` halts it where it does, and what ends it: a
+    command on the robot, or for the follower, which has none, `[follow] enabled = false` in the
+    robot's config. Where more than one of them has a part of the duck, as a dot it is parked on
+    and the follower walking it, each is named with what ends it, the one whose twist the legs go by
+    first, since ending one leaves the others driving it. `extras.own_driver` says it too, the line
+    a pilot reads each step has `drives-itself=`, and `roboglot doctor` prints it under health as a
+    warning.
 
-  Laser tracking with no dot in sight and soccer played by hand refuse nothing, and a robotd from
-  before them is driven as it was. A Huebot whose shim sends the same fields is refused everything
-  that moves it while any of the three has it, since nobody has said that its shim puts a client
-  first. This was read in robotd's source at `daemon-v0.23.1`, and nothing of it has run on a duck.
+  Laser tracking with no dot in sight, the follower with nothing in sight and soccer played by hand
+  refuse nothing, and a robotd from before them is driven as it was. A Huebot whose shim sends the
+  same fields is refused everything that moves it while any of the four has it, since nobody has
+  said that its shim puts a client first. This was read in robotd's source at `daemon-v0.24.2`, and
+  nothing of it has run on a duck.
 - **A `stop` no longer says that it stopped a duck that goes on driving itself.** `robot.stop` zeroes
-  the twist robotd's clients share and ends none of the three, and `stop` answered `stopped (velocity
+  the twist robotd's clients share and ends none of the four, and `stop` answered `stopped (velocity
   zeroed)` all the same: to a pilot, to a person at the brake of `roboglot drive`, and to a robot met
   over Robot Passport, which had asked for a pause and planned on it. The stop goes out as it did. Its
-  answer is a failure now, which says that the stop went out, what goes on driving the duck and what
-  ends that, off a frame from after it, and the pause is declined. `go_to` and `go_to_place` no longer
-  say `so the body stopped` of a duck that walks on, and what the executor says of the stop it sends
-  after a verb it ended, what a chat's close says and what an onboard service says are the same words.
+  answer is a failure now, which says that the stop went out, what goes on driving the duck, each of
+  the four that has a part of it, and what ends each, off a frame from after it, and the pause is
+  declined. `go_to` and `go_to_place` no longer say `so the body stopped` of a duck that walks on,
+  and what the executor says of the stop it sends after a verb it ended, what a chat's close says
+  and what an onboard service says are the same words.
   `roboglot drive` prints the answer to a brake that did not stop the body, whatever the body, where
   only the record had it. A run's record has such a stop as sent, with `stop_driven_on: true`, and
   `roboglot log` and the page draw it as a warning of its own.
+- **A `stop` no longer says that it stopped a duck whose state frame says of its own drivers what
+  Roboglot cannot read.** Four fields of robotd's state frame say whether one of its own drivers has
+  the duck, `autonomous`, `soccer`, `laser` and `follow`, and a value there that Roboglot cannot
+  read, a number, a word or a list where robotd writes true or a block, may be one that has it.
+  `stop` answered `stopped (velocity zeroed)` on such a frame. The stop goes out as it did, and its
+  answer is a failure now, which quotes the value, says that it leaves open whether the duck drives
+  itself, and says what ends the driver it may be. That holds for a `0`, an empty list and an empty
+  word as well. Every verb that moves the duck is refused on such a frame, and the line a pilot
+  reads each step leaves it open too, with `may-drive-itself=`. A Huebot whose shim sends the same
+  fields is read the same way.
 - **`search_scan` ends when the look that centres the head between two of its turns is refused.** A
   Microduck's head is centred again after every turn, and the answer to that look was thrown away,
   where the look the scan opens with ends it. With a laser dot on the head, a ball in the next picture
@@ -1166,10 +1183,11 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   robotd gives the head to the dot once a client's last word on it is a second old, and a held gaze
   went out once a second, so the head went over to the dot whenever the link was a moment late. It
   goes out twice a second to a robotd from API 52 up, the version that brought laser tracking, and
-  once a second to an older one, as it did. Once the dot has the duck's legs, or a ball game or
-  autonomous mode has the duck, the gaze is let go of and the head is sent nothing more, which
-  `extras.gaze_released` names, where the hold pulled the head back against it. This too is read in
-  the source, and has not run on a duck.
+  once a second to an older one, as it did. The follower, from `daemon-v0.23.2`, takes the head by
+  the same rule, and is kept from it the same way. Once the dot or the follower has the duck's legs,
+  or a ball game or autonomous mode has the duck, the gaze is let go of and the head is sent nothing
+  more, which `extras.gaze_released` names, where the hold pulled the head back against it. This too
+  is read in the source, and has not run on a duck.
 - **`stand_up` waits for as long as a newer robotd keeps at it, and says when the duck is parked.**
   From `daemon-v0.21.0` robotd tries a stand-up that stalls again, three times over, and then parks
   the duck until somebody stands it on its feet. `stand_up` gave up after ten seconds, in the middle
@@ -1183,11 +1201,12 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   said to be `already upright`, and the request goes out for it now. A robotd from before that release
   and a Huebot are waited for and judged as they were. How long robotd's tries take on a real duck has
   not been seen.
-- **The Microduck's protocol is read at `daemon-v0.23.1`, API 68.** It was read at `daemon-v0.18.8`,
+- **The Microduck's protocol is read at `daemon-v0.24.2`, API 75.** It was read at `daemon-v0.18.8`,
   API 50. A robotd on any version from API 23 up is driven as before, and every version other than
   the one read is warned about, in the log, in `roboglot doctor` and in `extras.robotd`, so a robot
-  still on API 50 is now, and one on API 68 no longer is. Huebot's pages, which still asked its shim
-  to answer `hello` with 41, ask for the version Roboglot read.
+  still on API 50 is now, and one on API 75 no longer is. Huebot's pages, which still asked its shim
+  to answer `hello` with 41, ask for the version Roboglot read. The walk's training ranges, read in
+  `microduck_rl`, are read again at `5cb94ac` of 2026-12-08, and have not moved.
 - **A Microduck's WebRTC camera converts only the frame it hands out.** Every frame off a
   `webrtc://` track was converted to a picture as it arrived, on the event loop that the heartbeat,
   the twists and the stop share, though only the newest is ever handed out, and a backlog on the

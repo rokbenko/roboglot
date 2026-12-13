@@ -483,8 +483,8 @@ POSIX-only. Forward it with `ssh -L 9870:/run/robotd.sock <robot>` and use
 `--dry-run`, read [adapters/microduck/README.md](adapters/microduck/README.md), and tell us
 what happened.
 
-It speaks `duck-ipc-proto` as Roboglot read it at daemon-v0.23.1, API v68, and serves a robot
-on any version from API v23 up, with a warning when it is not v68.
+It speaks `duck-ipc-proto` as Roboglot read it at daemon-v0.24.2, API v75, and serves a robot
+on any version from API v23 up, with a warning when it is not v75.
 
 ## Driving it from somewhere else
 

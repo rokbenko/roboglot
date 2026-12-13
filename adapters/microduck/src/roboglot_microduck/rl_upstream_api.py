@@ -12,6 +12,12 @@ assumption of ours, with what Roboglot does about it), and `tests/test_upstream_
 each UNVERIFIED name out of every other file. Read at the commit below on the day below, on
 `develop`, the repository's default branch.
 
+The read before, on 2026-11-08, pinned bae39f5 of 2026-10-27, 44 commits earlier. Between the two
+the velocity task's twist is the same. What it trains on besides changed: a mouth command, in the
+mouth family's wider observation, and a head yaw command of up to 2.96 rad either way, the joint's
+whole travel, where it was 1.40, since 'past ~90° the robot walked BACKWARD' on a policy trained
+to the narrower range (`HEAD_YAW_CMD_MAX`). Roboglot reads neither, and sends no mouth command.
+
 Roboglot never imports `microduck_rl`: it requires Python 3.12 exactly, pulls torch, warp and
 mjlab, and needs a CUDA GPU to train.
 """
@@ -21,11 +27,11 @@ from __future__ import annotations
 from roboglot.upstream import Status, UpstreamRef
 
 REPO = "https://github.com/pollen-robotics/microduck_rl"
-PIN = "bae39f5900b318f7e87fc485c30a31213cfa14eb"  # develop, 2026-10-27
+PIN = "5cb94acc14fdaeca0e0e2b20e076b18761db0aaf"  # develop, 2026-12-08
 BRANCH = "develop"
 """The branch the pin sits on, which is also the repository's default: what the nightly drift
 job (`scripts/upstream_drift.py`) compares the pin against, whatever the default becomes."""
-READ_ON = "2026-11-08"
+READ_ON = "2026-12-12"
 
 _VELOCITY_TASK = "src/mjlab_microduck/tasks/microduck_velocity_env_cfg.py"
 

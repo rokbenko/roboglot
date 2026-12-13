@@ -504,8 +504,8 @@ class WebRtcCamera:
 
         A `mediad` started with `--flip-in-pipeline` turns the pixels in its pipeline, so the
         track it encodes is upright, and still reports the mount as `rotate` and the size the
-        camera takes as `media.video`'s width and height (mediad/src/main.rs:557-594 and
-        :614-615, `up.CAMERA_MOUNT`). Turned again here, every frame was on its side, measured
+        camera takes as `media.video`'s width and height (mediad/src/main.rs:594-644 and
+        :664-665, `up.CAMERA_MOUNT`). Turned again here, every frame was on its side, measured
         through the upright lens, so a ball's height in the room read as its bearing. A frame
         that is tall where `media.video` describes a wide one, or wide where it describes a tall
         one, is the turn already made. Its shape is compared rather than its size, since the

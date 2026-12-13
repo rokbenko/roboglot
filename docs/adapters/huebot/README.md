@@ -51,7 +51,7 @@ the transport in `roboglot-microduck`, which `roboglot[huebot]` installs with it
 ## What Huebot's shim must answer
 
 This is what Roboglot needs from the shim, call by call, in the shapes robotd uses at
-`daemon-v0.23.1`, where Roboglot read them. The maker named six calls, and Roboglot needs four
+`daemon-v0.24.2`, where Roboglot read them. The maker named six calls, and Roboglot needs four
 more.
 
 | Call | What it is | Named by the maker |
@@ -108,11 +108,11 @@ maker put it. Forward the shim's socket over ssh, `ssh -L 9870:<socket> <huebot>
 ### `hello`
 
 ```json
-{"jsonrpc": "2.0", "id": 1, "method": "hello", "params": {"api_version": 68}}
-{"jsonrpc": "2.0", "id": 1, "result": {"api_version": 68, "daemon_version": "0.1.0", "revision": null}}
+{"jsonrpc": "2.0", "id": 1, "method": "hello", "params": {"api_version": 75}}
+{"jsonrpc": "2.0", "id": 1, "result": {"api_version": 75, "daemon_version": "0.1.0", "revision": null}}
 ```
 
-- **`api_version`** has to be an integer. Answer 68, the version Roboglot read. A shim on any
+- **`api_version`** has to be an integer. Answer 75, the version Roboglot read. A shim on any
   version from 23 up is served, with a warning in the log, in `roboglot doctor` and in every state.
   One below 23, or one whose answer names no integer version, is refused.
 - **`daemon_version` and `revision`** are the shim's own build and commit, or `null`, and
@@ -228,8 +228,8 @@ is optional, and a shim that sends none of it is read as before.
 
 - **`"autonomous": true`** for as long as behaviours of its own drive it, and no such key, or
   `false`, while none does.
-- **`soccer` with `"autonomous": true` in it, and `laser` with `"walk": true` or `"head": true`,**
-  are read the same way, since robotd has those two drivers as well.
+- **`soccer` with `"autonomous": true` in it, and `laser` or `follow` with `"walk": true` or
+  `"head": true`,** are read the same way, since robotd has those three drivers as well.
 - **Any other value** in one of them, a word or a number, may be a driver, so Roboglot takes it for
   one and quotes it.
 
@@ -385,9 +385,9 @@ roboglot doctor --robot huebot:jsonrpc --address tcp://127.0.0.1:9870 \
 
 ## Upstream API
 
-The protocol was read on 2026-12-03, in the Microduck's own source, pinned at
-[`93b26bb`](https://github.com/pollen-robotics/microduck/tree/93b26bbf2acf73babb53cd6b47e800d2661f54f4)
-(`daemon-v0.23.1`), **API v68**, the pin the [Microduck adapter](../microduck/README.md) reads it
+The protocol was read on 2026-12-12, in the Microduck's own source, pinned at
+[`db5f4b2`](https://github.com/pollen-robotics/microduck/tree/db5f4b2ce7f9e383420119d63979983b07b3eb2b)
+(`daemon-v0.24.2`), **API v75**, the pin the [Microduck adapter](../microduck/README.md) reads it
 at. Every name Roboglot spells lives in
 [`adapters/huebot/src/roboglot_huebot/upstream_api.py`](../../../adapters/huebot/src/roboglot_huebot/upstream_api.py),
 which imports the protocol's from the Microduck's by name, so a re-pin of the one moves the other.
@@ -404,7 +404,7 @@ daemon serves an HTTP control page on port 8938 with no JSON-RPC, and Roboglot d
 
 | Thing | Value | Used for |
 |---|---|---|
-| API version | `68` | `hello`: the version Roboglot read, and the one it sends. A shim on any other version from the floor up is served, with a warning in the log, in `doctor` and in `extras.shim` |
+| API version | `75` | `hello`: the version Roboglot read, and the one it sends. A shim on any other version from the floor up is served, with a warning in the log, in `doctor` and in `extras.shim` |
 | API floor | `23` | the oldest protocol Roboglot has read end to end. A `hello` answered below it, or with no integer version, is refused at connect |
 | `No daemon refuses a call because this number differs` | upstream's rule for two peers on different versions: what refuses instead is the call, `METHOD_NOT_FOUND` naming a method a release does not have, `INVALID_PARAMS` naming a member it does not know | why Roboglot serves a shim on a version it has not read. A verb whose call is refused either way fails naming the call and both versions |
 | Framing | `NDJSON: one JSON-RPC 2.0 object per line` | the wire. No one line ends the link: one Roboglot cannot read is skipped, and only the shim closing the socket, or the socket failing, ends it |
@@ -419,10 +419,11 @@ daemon serves an HTTP control page on port 8938 with no JSON-RPC, and Roboglot d
 | `robot.sound` | request `{tag, hold?}`; tags `alarm \| greet \| inquire \| peck \| chirp \| coo \| wheee`, no TTS | `quack` and `say`, text mapped to a tag |
 | `robot.enable` | request `{on, toggle?}` → `{accepted, reason?}`. Policy execution, **not a flag**: it "can bring a limp robot up as a side effect of being asked to drive" | `stand_up` |
 | `robot.init` / `robot.relax` | power the joints and ramp to the home pose, moving every joint / torque **off**, and the robot collapses | **never sent by Roboglot** |
-| `robot.subscribe` → `robot.state` | request `{hz?}`, then notifications `{t, move{requested,applied,limited_by}, head[4], policy, safety{fallen,limp,gravity,gain?,picked_up}, loop{hz,missed}, joints, targets, laser?, soccer?, autonomous?, ...}` | state, at 10 Hz |
+| `robot.subscribe` → `robot.state` | request `{hz?}`, then notifications `{t, move{requested,applied,limited_by}, head[4], policy, safety{fallen,limp,gravity,gain?,picked_up}, loop{hz,missed}, joints, targets, laser?, soccer?, follow?, autonomous?, ...}` | state, at 10 Hz |
 | `robot.state.autonomous` | true while the robot is switched to driving itself, from API v60, and absent while it is not | every verb that moves Huebot [is refused](#a-robot-that-drives-itself) while a frame says so. `extras.own_driver` says which driver has the robot and what ends it |
 | `robot.state.soccer` | what soccer mode is doing, from API v58. Its `autonomous` is true while the robot plays by itself | the same, while its `autonomous` is true |
 | `robot.state.laser` | what laser tracking does, from API v52. Its `walk` and `head` say which of the two is following the dot | the same, while either is true |
+| `robot.state.follow` | what the follower does, from API v71. Its `walk` and `head` say which of the two is following the duck or the person it sees | the same, while either is true |
 | `robot.state is not pushed until robot.subscribe` | a connection that never subscribes learns nothing about the robot | why the transport subscribes inside `connect()` |
 | `safety.picked_up` | somebody is holding the robot; absent from a robotd older than its pick-up detector, "which reads as never picked up" | read before `safety.fallen`, and nothing that moves the robot goes out while it is true. Its absence is recorded as `extras.pickup_detection`, and `stand_up` refuses then |
 | `walk, stand, ground_pick, sit, rise, <skill>, <skill>:unwind, skill` | the labels of a tick a network drove | `walk` and `stand` read as standing and `sit`, matched exactly, as sitting. Every other label is `unknown`, a skill's own name included, and refuses every verb that walks |
