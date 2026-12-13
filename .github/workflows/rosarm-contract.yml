@@ -63,10 +63,10 @@ jobs:
 
       # The uv the container runs is this one, the runner's, mounted read only: the script fetches
       # uv's installer only for a person running it by hand, and refuses to in CI.
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           # the release tests/rosarm_contract/run.sh pins, as in every workflow here
-          version: "0.12.21"
+          version: "0.13.15"
           # uv runs in the container, with a cache of its own there, so the runner has none to save
           enable-cache: false
 

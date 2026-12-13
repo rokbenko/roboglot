@@ -2550,7 +2550,7 @@ Some of what is next waits for hardware, and the rest is code.
 **The tests need no network and no keys:** `uv sync && uv run pytest`. `uv sync` installs the core and all ten adapters as editable workspace members, and not one robot SDK.
 
 <details>
-<summary>Before a push: what CI's test job runs, in its order</summary>
+<summary>Before a push: what CI's <code>lint</code>, <code>types</code> and <code>test</code> jobs run, in that order</summary>
 
 ```bash
 uv lock --check
@@ -2562,7 +2562,7 @@ uv run pytest -m serial
 uv run roboglot validate tasks/*.glot
 ```
 
-One Python on your own machine is enough before a push. CI runs them on Python 3.11, 3.12, 3.13, 3.14 and 3.15 on Linux, and on 3.11 and 3.15 on macOS and Windows. A bare `uv sync` builds the environment on 3.12, the Python `.python-version` names, and [CONTRIBUTING.md](CONTRIBUTING.md) says how to keep a 3.11 one beside it.
+One Python on your own machine is enough before a push. CI runs the tests on Python 3.11, 3.12, 3.13, 3.14 and 3.15 on Linux, and on 3.11 and 3.15 on macOS and Windows. A bare `uv sync` builds the environment on 3.12, the Python `.python-version` names, and [CONTRIBUTING.md](CONTRIBUTING.md) says how to keep a 3.11 one beside it.
 
 </details>
 

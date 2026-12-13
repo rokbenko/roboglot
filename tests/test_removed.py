@@ -102,9 +102,11 @@ FLAGS = [
 @pytest.mark.parametrize("flag", FLAGS, ids=[f[0] for f in FLAGS])
 def test_a_removed_flag_is_no_option(command: list[str], flag: list[str]) -> None:
     """`--help` comes last, so a flag that came back would print the help and exit 0 here
-    rather than start a run, a drive or a server."""
+    rather than start a run, a drive or a server. Typer from 0.26 words the refusal `No such
+    option: --seed`, and Click itself, under an older Typer, `No such option '--seed'.`"""
     said = _refused([*command, *flag, "--help"], 2)
-    assert f"No such option: {flag[0]}" in said, said
+    worded = (f"No such option: {flag[0]}", f"No such option '{flag[0]}'.")
+    assert any(words in said for words in worded), said
 
 
 @pytest.mark.parametrize(

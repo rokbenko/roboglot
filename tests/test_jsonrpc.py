@@ -97,6 +97,7 @@ from tests.fake_robotd import (
     PARAMS,
     STOCK_POLICIES,
     STOCK_SKILLS,
+    THEIR_HEAD,
     THEIR_TWIST,
     UPRIGHT,
     Chase,
@@ -222,13 +223,22 @@ def _follows_a_dot(fake: FakeRobotd) -> None:
     fake.laser = Chase(head=[0.0, 0.2, 0.3, 0.0], twist=[0.1, 0.0, 0.0])
 
 
+def _follows_a_duck(fake: FakeRobotd) -> None:
+    fake.follow = Chase(head=[0.0, 0.1, -0.3, 0.0], twist=[0.1, 0.0, -0.2])
+
+
 def _on_its_own_no_more(fake: FakeRobotd) -> None:
     """Every driver of the robot's own off again."""
-    fake.autonomous, fake.laser, fake.soccer = False, None, None
+    fake.autonomous, fake.laser, fake.soccer, fake.follow = False, None, None, None
 
 
 #: What puts each of the robot's own drivers on it, by the key its state frame says so under.
-DRIVERS = {"autonomous": _drives_itself, "soccer": _plays_by_itself, "laser": _follows_a_dot}
+DRIVERS = {
+    "autonomous": _drives_itself,
+    "soccer": _plays_by_itself,
+    "laser": _follows_a_dot,
+    "follow": _follows_a_duck,
+}
 
 #: What a refusal has to say while one has the robot, on each body: what has it, and what a person
 #: beside it does about that, since nothing Roboglot sends ends one.
@@ -236,16 +246,18 @@ SAYS = {
     ("microduck", "autonomous"): ("robotd's autonomous mode is on", "`robotctl autonomous off`"),
     ("microduck", "soccer"): ("robotd is playing soccer by itself", "`robotctl soccer off`"),
     ("microduck", "laser"): ("robotd's laser tracking has the duck", "`robotctl laser-track off`"),
+    ("microduck", "follow"): ("robotd's follower has the duck", "`[follow] enabled = false`"),
     ("huebot", "autonomous"): ("Huebot's own behaviours are on", "Ask whoever is with Huebot"),
     ("huebot", "soccer"): ("it is playing soccer by itself", "Ask whoever is with Huebot"),
     ("huebot", "laser"): ("laser tracking has it", "Ask whoever is with Huebot"),
+    ("huebot", "follow"): ("its follower has it", "Ask whoever is with Huebot"),
 }
 
-#: The two that robotd's own loop puts a client's moving twist before: "a client stick that is
-#: deflected wins over the dot", and soccer shares the duck the same way (`up.STATE_LASER`,
-#: `up.STATE_SOCCER`). Autonomous mode is a client like any other, and of a Huebot's three nobody
-#: has said that its shim puts anything before them.
-GIVE_WAY = ("soccer", "laser")
+#: The three that robotd's own loop puts a client's moving twist before: "a client stick that is
+#: deflected wins over the dot", and soccer and the follower share the duck the same way
+#: (`up.STATE_LASER`, `up.STATE_SOCCER`, `up.STATE_FOLLOW`). Autonomous mode is a client like any
+#: other, and of a Huebot's four nobody has said that its shim puts anything before them.
+GIVE_WAY = ("soccer", "laser", "follow")
 
 #: Each robot of the family and each driver of its own that gives way to nothing Roboglot sends.
 TO_NOTHING = [
@@ -384,11 +396,11 @@ async def test_the_version_roboglot_was_written_against_is_the_one_upstream_ship
     and so does the floor, the oldest read: 16 stays refused, and so does the version just
     below the floor, in words that name both numbers.
     """
-    # Named, not `>= 68`: a bump has to come past this line and past a fresh read of upstream,
+    # Named, not `>= 75`: a bump has to come past this line and past a fresh read of upstream,
     # rather than sailing through because the number only went up. 41 was daemon-v0.16.1's, read
-    # on 2026-10-08, 50 was daemon-v0.18.8's, read on 2026-11-08, and 68 is daemon-v0.23.1's, read
-    # on 2026-12-03.
-    assert CURRENT_API == 68, "re-read duck-ipc-proto at a new pin before changing this"
+    # on 2026-10-08, 50 was daemon-v0.18.8's, read on 2026-11-08, 68 was daemon-v0.23.1's, read on
+    # 2026-12-03, and 75 is daemon-v0.24.2's, read on 2026-12-12.
+    assert CURRENT_API == 75, "re-read duck-ipc-proto at a new pin before changing this"
     assert FLOOR == 23, "the floor is the oldest contract Roboglot has read end to end"
     for below in (16, FLOOR - 1):
         fake = member.fake(api_version=below)
@@ -1791,8 +1803,8 @@ OF_A_PARKED_DUCK = ("given up on", "hands it back to its policy", "Asking again 
 async def test_a_policy_waiting_for_its_filter_is_not_said_to_be_a_parked_duck() -> None:
     """A robotd that has only just come up drives nothing until its orientation filter has settled,
     a few seconds of samples: "IMU converging (keep the robot still) - the policy starts when it is
-    ready" (robotd/src/main.rs:4125-4134). An enable ramps the joints home, labelled `homing`, and
-    every tick after that and before the filter is ready is `held` (main.rs:4201-4215, :4370). Then
+    ready" (robotd/src/main.rs:4226-4235). An enable ramps the joints home, labelled `homing`, and
+    every tick after that and before the filter is ready is `held` (main.rs:4302-4316, :4480). Then
     the policy takes the duck and stands it up, with nobody's hand. `stand_up` gave such a duck a
     second and said that robotd had given up on it and that a person should stand it on its feet,
     which sent somebody's hands to a duck about to get up by itself. It waits, and says it is up."""
@@ -1830,8 +1842,8 @@ async def test_a_duck_at_home_is_parked_only_once_its_filter_has_settled(ready: 
 async def test_a_policy_somebody_switched_off_is_not_said_to_be_a_parked_duck() -> None:
     """A person with the gamepad switches the policy off with Start at any moment, and a duck
     thrashing on the floor is when they do. robotd then holds it with nothing driving it
-    (`robot.enable {on: false}`, main.rs:6434-6461), which is not a duck it has given up on: that
-    one it poses first (main.rs:3757-3773). `stand_up` said it was, after a second, and that asking
+    (`robot.enable {on: false}`, main.rs:6658-6685), which is not a duck it has given up on: that
+    one it poses first (main.rs:3854-3870). `stand_up` said it was, after a second, and that asking
     again would change nothing, where asking again is what starts a policy that is off. It is waited
     for like any duck that is still down, and asked again, it gets up."""
     duck = FakeRobotd(**TRYING)
@@ -1911,7 +1923,7 @@ async def test_a_duck_on_the_floor_with_its_policy_off_can_be_asked_up_past_a_do
 async def test_a_dot_seen_for_a_moment_does_not_end_the_wait_for_a_duck_getting_up() -> None:
     """Laser tracking is meant to be left on, and a duck being worked upright sweeps its camera
     across the room, so a red lamp can be its dot for a moment. robotd's own tries go on through it
-    (main.rs:3702-3714), and `stand_up`, which sends nothing more anyway, ended its wait at that
+    (main.rs:3799-3811), and `stand_up`, which sends nothing more anyway, ended its wait at that
     frame and answered that it had failed over a duck that was up a second later."""
     duck = FakeRobotd(**TRYING)
     duck.laser = Chase()  # on, with no dot in sight
@@ -1926,7 +1938,7 @@ def test_a_duck_rocking_through_vertical_over_a_late_link_is_not_upright(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """robotd calls a duck up once it has been up for a fifth of a second by its own clock, "so a
-    robot rocking through vertical on its way up is not called standing" (main.rs:242-243). Roboglot
+    robot rocking through vertical on its way up is not called standing" (main.rs:244-245). Roboglot
     counted that fifth between the moments frames came. Here the duck is up in two frames a tenth of
     a second apart and down in the one before, and the second of the two is held up on the way by as
     long as a resent segment is: it was upright for as long as the next frame took to come. Every
@@ -3357,15 +3369,16 @@ async def test_a_robot_one_of_its_own_drivers_has_is_sent_nothing_that_moves_it(
     member: Member, robot: FakeRobotd, driver: str
 ) -> None:
     """A robotd from daemon-v0.21.0 can let the duck do as it likes, and one from daemon-v0.19.0 and
-    after it can have it follow a laser dot or a ball (`up.STATE_AUTONOMOUS`, `up.STATE_LASER`,
-    `up.STATE_SOCCER`). Its frames say so in blocks Roboglot did not read, and the label goes on
+    after it can have it follow a laser dot or a ball, and from daemon-v0.23.2 a duck or a person
+    (`up.STATE_AUTONOMOUS`, `up.STATE_LASER`, `up.STATE_SOCCER`, `up.STATE_FOLLOW`). Its frames
+    say so in blocks Roboglot did not read, and the label goes on
     saying `walk`, so a duck walking about by itself read as standing and took every verb: a walk
     whose twists took turns on the legs with its own brain's, a kick from wherever it had wandered.
     While a driver that gives way to nothing has the robot, every verb that moves it is refused
     before anything goes out, in words that name what has it and what a person beside it can do,
     and so are a move and a look from a caller that never checked. What only speaks goes on, and a
     stop goes out whoever has the robot, since no robotd refuses one. Once the driver is off, the
-    robot walks for Roboglot again. On a Huebot all three are such drivers, since nobody has said
+    robot walks for Roboglot again. On a Huebot all four are such drivers, since nobody has said
     that its shim puts anything before one."""
     adapter = await member.connected(robot)
     t = _transport(adapter)
@@ -3615,6 +3628,35 @@ async def test_what_looks_first_or_goes_by_what_it_saw_is_refused_past_a_dot_or_
         await adapter.disconnect()
 
 
+@pytest.mark.parametrize("driver", ["laser", "follow"])
+@in_no_time
+async def test_a_dot_or_the_follower_that_has_the_head_alone_keeps_a_look_from_starting(
+    driver: str,
+) -> None:
+    """Laser tracking and the follower each take the head and the legs as two halves, and either
+    half can be switched off on the robot (`[laser] walk`, `[follow] walk`), so a block can say
+    `head` and no `walk` (`up.STATE_LASER`, `up.STATE_FOLLOW`). A look the head was turned for is
+    off by what the driver turned, so a verb that looks first is refused then as it is while the
+    driver has the legs, in words that name what has the duck and what ends it, and nothing that
+    moves the duck goes out."""
+    async with serving(FakeRobotd()) as duck:
+        t = _seeing(duck)
+        adapter = MicroduckAdapter(t)
+        await adapter.connect()
+        ex = executor_for(adapter, with_manifest=True, detector=_BallAhead(distance_m=1.0))
+        whose, ends = SAYS["microduck", driver]
+        setattr(duck, driver, Chase(head=[0.0, 0.1, -0.3, 0.0]))
+        await _frames(t, lambda s: (s.get(driver) or {}).get("head") is True)
+        assert "walk" not in (t._last_state or {})[driver], "the driver has the legs as well"
+        for verb, params in (("gaze", {"direction": "left"}), ("go_to", {"target": "ball"})):
+            said = (await ex.run_verb(verb, params)).summary
+            assert said.startswith(f"cannot {verb}: ") and whose in said and ends in said, said
+            assert "nothing that looks first or goes by what it saw" in said, said
+        assert not (MOVING_CALLS | {up.ROBOT_POSE.name}) & set(duck.methods()), duck.methods()
+        _on_its_own_no_more(duck)
+        await adapter.disconnect()
+
+
 def test_every_verb_of_the_family_is_told_what_it_may_do_past_a_driver() -> None:
     """The set of names is the one place that says which kind a verb is, so a name in it that no
     body has would let nothing through, and a verb the core gains, or an adapter does, has to be of
@@ -3730,7 +3772,7 @@ async def test_a_walk_a_driver_took_after_its_last_twist_says_so() -> None:
 async def test_a_stop_says_what_goes_on_driving_the_robot_and_what_ends_that(
     member: Member, driver: str
 ) -> None:
-    """`robot.stop` zeroes the twist robotd's clients share and ends none of the three
+    """`robot.stop` zeroes the twist robotd's clients share and ends none of the four
     (`up.ROBOT_STOP`), and the frames Roboglot itself reads say which has the robot and go on
     showing its twist. The stop answered `ok: stopped (velocity zeroed)` all the same, to a pilot,
     to a person at `roboglot drive` and at the page, each of whom had nothing more to reach for.
@@ -3770,9 +3812,11 @@ MEMBER_ENDS = {
     ("microduck", "autonomous"): "`robotctl autonomous off` on it",
     ("microduck", "soccer"): "or to press any button of its gamepad",
     ("microduck", "laser"): "or to run `robotctl laser-track off` on it",
+    ("microduck", "follow"): "with `sudo robotctl configure` on it, which needs no restart",
     ("huebot", "autonomous"): "Ask whoever is with Huebot to switch its own behaviours off",
     ("huebot", "soccer"): "Ask whoever is with Huebot to end the game",
     ("huebot", "laser"): "to take the laser away or to switch the tracking off",
+    ("huebot", "follow"): "Ask whoever is with Huebot to switch the following off",
 }
 
 
@@ -3827,6 +3871,296 @@ async def test_a_stop_waits_for_a_frame_only_where_a_driver_is_on() -> None:
         await t.stop()
         assert t.now() - began == pytest.approx(state_stale_after_s(STATE_HZ))
         assert t.stop_driven_on and "none has come since the stop to say" in (t.stop_error or "")
+        await adapter.disconnect()
+
+
+@pytest.mark.parametrize("bare", [False, True], ids=["robotds-block", "a-bare-block"])
+@in_no_time
+async def test_a_stop_while_the_followers_block_says_it_is_on_waits_to_see_who_has_the_legs(
+    member: Member, bare: bool
+) -> None:
+    """A walk has the legs, so the follower, on with a target and `[follow] head = false`, has
+    neither part, and its block carries no flag. The pilot's stop zeroes the twist, and the follower
+    takes the legs on the next tick. A stop waits for the frames after it where a frame says one of
+    the robot's own drivers is on, and it asked that of the block's truth: robotd's block has
+    `camera` in it and was waited on, but a block with no `camera`, `{}`, as a shim that sends the
+    two flags alone sends it, read as off, and the stop answered `stopped (velocity zeroed)` of a
+    duck the follower walked on. robotd sends the block only while the follower is on
+    (`up.STATE_FOLLOW`), so it is on whatever is in it."""
+    async with serving(member.fake()) as robot:
+        if bare:
+            driven = robot._driven
+
+            def flags_alone() -> tuple[list[float], list[float], dict[str, Any]]:
+                head, twist, says = driven()
+                if isinstance(block := says.get("follow"), dict):
+                    says["follow"] = {k: v for k, v in block.items() if k in ("walk", "head")}
+                return head, twist, says
+
+            robot._driven = flags_alone  # type: ignore[method-assign]
+        adapter = await member.connected(robot)
+        t = _transport(adapter)
+        ex = _executor(adapter)
+        robot.follow = Chase()  # on, with nothing in sight yet
+        walking = asyncio.create_task(ex.run_verb("walk", {"vx": 0.1, "duration_s": 5.0}))
+        await _frames(t, lambda s: "follow" in s and _legs(s) == [0.1, 0.0, 0.0])
+        robot.follow = Chase(twist=[0.0, 0.0, 0.4])  # a target, and the legs alone
+        await _next_frames(t, 2)
+        block = (t._last_state or {})["follow"]
+        assert not {"walk", "head"} & set(block) and (block == {}) is bare, block
+        stopped = await ex.run_verb("stop", {})
+        after = await _next_frames(t, 1)
+        assert after[0]["follow"].get("walk") is True and _legs(after[0]) == [0.0, 0.0, 0.4]
+        whose, ends = SAYS[member.body.name, "follow"]
+        said = stopped.summary
+        assert not stopped.ok and whose in said and ends in said, said
+        walking.cancel()
+        with contextlib.suppress(BaseException):
+            await walking
+        await adapter.disconnect()
+
+
+#: What each driver's end alone asks of whoever is with the robot, which an answer that names more
+#: than one driver says for each of them.
+ASKS = {
+    ("microduck", "autonomous"): "`robotctl autonomous off`",
+    ("microduck", "soccer"): "`robotctl soccer off`",
+    ("microduck", "laser"): "`robotctl laser-track off`",
+    ("microduck", "follow"): "`[follow] enabled = false`",
+    ("huebot", "autonomous"): "to switch its own behaviours off",
+    ("huebot", "soccer"): "to end the game",
+    ("huebot", "laser"): "to take the laser away or to switch the tracking off",
+    ("huebot", "follow"): "to switch the following off",
+}
+
+FOLLOWERS = [0.1, 0.0, -0.2]
+"""The follower's twist, where it walks the duck that another driver has a part of as well."""
+
+
+def _parked_on_a_dot(fake: FakeRobotd) -> None:
+    """A dot under the beak: laser tracking keeps the head on it and asks for a zero twist
+    (robotd/src/laser.rs:303-306), and its block says `walk` all the same (`up.STATE_LASER`)."""
+    fake.laser = Chase(head=list(THEIR_HEAD), twist=[0.0, 0.0, 0.0])
+
+
+def _a_dot_the_head_alone_follows(fake: FakeRobotd) -> None:
+    """`[laser] walk = false`: the dot asks for the head and no twist at all."""
+    fake.laser = Chase(head=list(THEIR_HEAD))
+
+
+def _a_ball_lined_up(fake: FakeRobotd) -> None:
+    """Soccer standing the duck still to line a kick up: a zero twist
+    (robotd/src/soccer.rs:420-486)."""
+    fake.soccer = Chase(head=list(THEIR_HEAD), twist=[0.0, 0.0, 0.0])
+
+
+def _autod_standing_still(fake: FakeRobotd) -> None:
+    """autod standing the duck still and looking aside, as it does with `cmd = [0.0; 3]`
+    (autod/src/brain.rs:956). robotd's autonomous-off switches the laser and soccer off with it, and
+    leaves the follower on (robotd/src/main.rs:6346-6362)."""
+    fake.autonomous = True
+    fake.autod([0.0, 0.0, 0.0], list(THEIR_HEAD))
+
+
+#: Each way another of the robot's own drivers keeps a part of the duck while it leaves the legs to
+#: the follower, by the key that driver's frame says it under. robotd's loop asks the follower last,
+#: and it takes a twist the one before it left zero (robotd/src/main.rs:3034-3072 at the pin), so
+#: the frame says both have the duck and the twist robotd goes by (`move.requested`) is the
+#: follower's.
+SPLITS: dict[str, tuple[str, Callable[[FakeRobotd], None]]] = {
+    "a-dot-parked-on": ("laser", _parked_on_a_dot),
+    "a-dot-the-head-alone-follows": ("laser", _a_dot_the_head_alone_follows),
+    "a-ball-lined-up": ("soccer", _a_ball_lined_up),
+    "autod-standing-still": ("autonomous", _autod_standing_still),
+}
+
+
+async def _split(fake: FakeRobotd, t: JsonRpcUnixTransport, how: str) -> str:
+    """Put the follower and the driver `how` names on the duck, wait for a frame that says both have
+    it and goes by the follower's twist, and return that driver's key."""
+    other, put = SPLITS[how]
+    put(fake)
+    fake.follow = Chase(head=[0.0, 0.1, -0.3, 0.0], twist=list(FOLLOWERS))
+
+    def both(s: dict[str, Any]) -> bool:
+        return other in s and (s.get("follow") or {}).get("walk") is True
+
+    await _frames(t, both)
+    assert _legs(t._last_state or {}) == FOLLOWERS, t._last_state
+    return other
+
+
+def _names_both_the_follower_first(said: str, body: str, other: str) -> None:
+    """`said` names the follower and `other`, the follower first, since its twist is the one robotd
+    goes by, with what ends each, and the request every end opens with is made once."""
+    first, second = SAYS[body, "follow"][0], SAYS[body, other][0]
+    assert first in said and second in said, said
+    assert said.index(first) < said.index(second), said
+    assert ASKS[body, "follow"] in said and ASKS[body, other] in said, said
+    assert said.count("Ask whoever is with") == 1, said
+
+
+@pytest.mark.parametrize("how", SPLITS)
+@in_no_time
+async def test_a_stop_names_every_driver_that_has_a_part_the_one_with_the_legs_first(
+    member: Member, how: str
+) -> None:
+    """The pilot's stop lands on a duck whose legs go by the follower's twist while a dot, a ball or
+    autod keeps a part of it. Its answer is all a person beside the duck is told: what has it, and
+    what ends that. It named the one robotd's loop asks first alone, a dot on the floor, the ball
+    or autonomous mode, and gave `robotctl laser-track off`, `robotctl soccer off` or `robotctl
+    autonomous off` as the end, and done as it said the follower went on walking the duck after a
+    person. It names both, the follower first, with what ends each. On a Huebot the same, through
+    the same frames and its own words."""
+    async with serving(member.fake()) as robot:
+        adapter = await member.connected(robot)
+        t = _transport(adapter)
+        other = await _split(robot, t, how)
+        stopped = await _executor(adapter).run_verb("stop", {})
+        assert not stopped.ok and stopped.data == {"stop_driven_on": True}, stopped.summary
+        _names_both_the_follower_first(stopped.summary, member.body.name, other)
+        await adapter.disconnect()
+
+
+@pytest.mark.parametrize("how", SPLITS)
+@in_no_time
+async def test_a_refusal_and_the_state_name_every_driver_that_has_a_part(
+    member: Member, how: str
+) -> None:
+    """The same split, as a pilot reads it each step, in `extras.own_driver` and the state line,
+    and in the refusal of a verb that moves the duck. Each named the driver the loop asks first
+    alone. What is refused still goes by the one that lets the least through: past a dot or a ball
+    and the follower a `move` goes, and past autonomous mode nothing."""
+    async with serving(member.fake()) as robot:
+        adapter = await member.connected(robot)
+        t = _transport(adapter)
+        other = await _split(robot, t, how)
+        body = member.body.name
+        state = await adapter.get_state()
+        told = state.extras["own_driver"]
+        assert told["name"] == f"follow+{other}" and told["sure"] is True, told
+        _names_both_the_follower_first(told["what"] + ". " + told["end"], body, other)
+        gives_way = body == "microduck" and other in GIVE_WAY
+        assert bool(told["past"]) is gives_way, told
+        assert f"drives-itself=follow+{other}-more-in-extras.own_driver" in state.summary()
+        refused = await _executor(adapter).run_verb("kick", {"leg": "left"})
+        assert not refused.ok and refused.summary.startswith("cannot kick: "), refused.summary
+        _names_both_the_follower_first(refused.summary, body, other)
+        moved = await _executor(adapter).run_verb("walk", {"vx": -0.1, "duration_s": 0.2})
+        assert moved.ok is gives_way, moved.summary
+        await adapter.disconnect()
+
+
+@pytest.mark.parametrize("how", [how for how, (other, _) in SPLITS.items() if other in GIVE_WAY])
+@in_no_time
+async def test_a_walk_past_two_drivers_says_both_have_the_duck_once_it_is_over(how: str) -> None:
+    """A `move` goes past a dot or a ball and the follower at once, and once it is over its answer
+    says what has the duck, off a frame from after its stop (`drivers.as_asked`). The legs go by the
+    follower's twist then, and it said that a dot on the floor, or the ball, had them."""
+    async with serving(FakeRobotd()) as duck:
+        adapter = await MEMBERS[0].connected(duck)
+        t = _transport(adapter)
+        other = await _split(duck, t, how)
+        walked = await _executor(adapter).run_verb("walk", {"vx": -0.1, "duration_s": 0.5})
+        assert walked.ok and _legs(t._last_state or {}) == FOLLOWERS, walked.summary
+        over, _, now = walked.summary.partition(", and now ")
+        assert over == "walked vx=-0.10 vy=0.00 wz=0.00 for 0.5s", walked.summary
+        _names_both_the_follower_first(now, "microduck", other)
+        assert now.count("`sit` halts the duck's legs") == 1, now
+        await adapter.disconnect()
+
+
+@in_no_time
+async def test_doing_what_a_stop_says_ends_it_leaves_nothing_walking_the_duck() -> None:
+    """What a person beside the duck does with a stop's answer: what it says ends what has the duck.
+    The answer named the dot alone, and with laser tracking switched off as it said, the follower
+    went on walking the duck after its target."""
+    async with serving(FakeRobotd()) as duck:
+        adapter = await MEMBERS[0].connected(duck)
+        t = _transport(adapter)
+        await _split(duck, t, "a-dot-parked-on")
+        said = (await _executor(adapter).run_verb("stop", {})).summary
+        assert ASKS["microduck", "laser"] in said, said
+        duck.laser = None  # done, as the stop said
+        await _frames(t, lambda s: "laser" not in s and "follow" in s)
+        assert _legs(t._last_state or {}) == FOLLOWERS, "the follower walks the duck on"
+        assert ASKS["microduck", "follow"] in said, said
+        duck.follow = None  # and that done as well
+        await _frames(t, lambda s: "follow" not in s)
+        assert (await _executor(adapter).run_verb("stop", {})).ok
+        await adapter.disconnect()
+
+
+@in_no_time
+async def test_a_stop_no_frame_follows_names_every_driver_that_is_on(member: Member) -> None:
+    """Laser tracking is on with no dot in sight, and the follower with a target and `[follow] head
+    = false`, so while a walk has the legs neither block says a part. The stream ends as the
+    pilot's stop goes out, so no frame says which takes the legs once the stop has zeroed the
+    twist. The answer named the first block present alone, the laser, and gave its end, and nothing
+    of the follower, which is what takes them. It names every block present, with each one's end."""
+    async with serving(member.fake()) as robot:
+        adapter = await member.connected(robot)
+        t = _transport(adapter)
+        robot.laser = Chase()  # on, with nothing in sight
+        robot.follow = Chase(twist=list(FOLLOWERS))  # a target, and the legs alone
+        walking = asyncio.create_task(
+            _executor(adapter).run_verb("walk", {"vx": -0.1, "duration_s": 5.0})
+        )
+        await _frames(t, lambda s: _legs(s) == [-0.1, 0.0, 0.0] and {"laser", "follow"} <= set(s))
+        assert not {"walk", "head"} & set((t._last_state or {})["follow"]), t._last_state
+        assert robot._stream is not None
+        robot._stream.cancel()  # the last frame there will be
+        await t.stop()
+        said = t.stop_error or ""
+        assert t.stop_driven_on and "none has come since the stop" in said, said
+        body = member.body.name
+        assert "laser and follow are on" in said, said
+        assert ASKS[body, "laser"] in said and ASKS[body, "follow"] in said, said
+        assert said.count("Ask whoever is with") == 1, said
+        walking.cancel()
+        with contextlib.suppress(BaseException):
+            await walking
+        await adapter.disconnect()
+
+
+def _the_follower_has_a_part(state: dict[str, Any]) -> bool:
+    block = state.get("follow")
+    return isinstance(block, dict) and (block.get("walk") is True or block.get("head") is True)
+
+
+def _twists_that_move_after(fake: FakeRobotd, mark: int) -> list[dict[str, Any]]:
+    """The `robot.move` notifications that reached `fake` after its first `mark` and ask for one."""
+    sent = (n["params"] for n in fake.notifications[mark:] if n["method"] == up.ROBOT_MOVE.name)
+    return [twist for twist in sent if any(twist.values())]
+
+
+@pytest.mark.parametrize("verb", ["go_to", "search_scan"])
+@in_no_time
+async def test_a_verb_that_steers_ends_where_the_follower_takes_the_duck_in_the_middle(
+    verb: str,
+) -> None:
+    """The follower comes on with a target in the middle of a walk to a ball a metre and a half
+    ahead, or of a scan that finds nothing. `go_to` centred the head, which is nobody's, so the
+    follower takes it at once and the bearing it steers by is off by what it turned, and the scan's
+    stop after each turn zeroes the twist and gives the follower the legs. Each ends there, naming
+    the follower and what ends it, and no twist that moves goes out after the frame that showed it
+    but the one already on its way: neither turns on over a duck the follower walks."""
+    async with serving(FakeRobotd()) as duck:
+        t = _seeing(duck)
+        adapter = MicroduckAdapter(t)
+        await adapter.connect()
+        seen = _BallAhead(distance_m=1.5) if verb == "go_to" else _NothingThere()
+        ex = executor_for(adapter, with_manifest=True, detector=seen)
+        going = asyncio.create_task(ex.run_verb(verb, {"target": "ball"}))
+        await _frames(t, lambda s: any(_legs(s)) and not _the_follower_has_a_part(s))
+        duck.follow = Chase(head=[0.0, 0.1, -0.3, 0.0], twist=list(FOLLOWERS))
+        await _frames(t, _the_follower_has_a_part)
+        shown = len(duck.notifications)
+        ended = await going
+        whose, ends = SAYS["microduck", "follow"]
+        said = ended.summary
+        assert not ended.ok and whose in said and ends in said, said
+        assert len(_twists_that_move_after(duck, shown)) <= 1, duck.notifications[shown:]
         await adapter.disconnect()
 
 
@@ -4038,18 +4372,20 @@ async def test_somebody_holding_the_duck_is_said_before_what_drives_it(
         {"laser": {"camera": "looking at 1 Hz"}},
         {"laser": {"camera": "looking at 15 Hz", "walk": False, "head": None}},
         {"soccer": {"autonomous": False, "phase": "manual", "camera": "", "kicks": 0}},
-        {"autonomous": False, "laser": None, "soccer": None},
+        {"follow": {"seen": {"duck": 0, "person": 0}}},
+        {"autonomous": False, "laser": None, "soccer": None, "follow": None},
     ],
-    ids=["no-dot", "dot-not-followed", "soccer-by-hand", "off-and-said"],
+    ids=["no-dot", "dot-not-followed", "soccer-by-hand", "nothing-to-follow", "off-and-said"],
 )
 async def test_a_mode_that_moves_nothing_takes_nothing_from_roboglot(
     registry: VerbRegistry, robotd: FakeRobotd, state: dict[str, Any]
 ) -> None:
     """Laser tracking is meant to be left on while somebody drives: with no dot in sight it asks for
-    nothing, and the duck does what it was asked to. Soccer by hand moves nothing either, the pad
-    does. Reading the mode for a driver would refuse every walk for as long as either is on, so only
-    the parts that say the robot is driving itself are read, and a duck with a mode on and nothing
-    driving it walks, looks and holds its gaze."""
+    nothing, and the duck does what it was asked to, and the follower with nothing in sight is the
+    same (`up.STATE_FOLLOW`). Soccer by hand moves nothing either, the pad does. Reading the mode
+    for a driver would refuse every walk for as long as one is on, so only the parts that say the
+    robot is driving itself are read, and a duck with a mode on and nothing driving it walks, looks
+    and holds its gaze."""
     robotd.extra_state = state
     t = JsonRpcUnixTransport(f"tcp://127.0.0.1:{robotd.port}", gaze_hold_s=HOLD_S)
     await t.connect()
@@ -4079,6 +4415,14 @@ async def test_a_mode_that_moves_nothing_takes_nothing_from_roboglot(
         ({"laser": {"walk": 1}}, "laser.walk is 1"),
         ({"soccer": {"autonomous": "true"}}, 'soccer.autonomous is "true"'),
         ({"soccer": ["a ball"] * 100}, 'soccer is ["a ball", '),
+        ({"follow": True}, "follow is true"),
+        ({"follow": {"head": "yes"}}, 'follow.head is "yes"'),
+        ({"follow": 0}, "follow is 0"),
+        ({"follow": []}, "follow is []"),
+        ({"follow": ""}, 'follow is ""'),
+        ({"laser": 0}, "laser is 0"),
+        ({"autonomous": 0}, "autonomous is 0"),
+        ({"soccer": []}, "soccer is []"),
     ],
 )
 async def test_a_driver_roboglot_cannot_read_moves_nothing(
@@ -4088,7 +4432,10 @@ async def test_a_driver_roboglot_cannot_read_moves_nothing(
     read, may be the duck driving itself. Read for true it would have to be guessed, and for false
     it was a duck nothing drives. It is neither: what moves the robot is refused, with the value
     quoted, cut as every other value a frame carries is. A stop goes out, and its answer leaves open
-    what it ended, where it used to say that the robot had stopped."""
+    what it ended, where it used to say that the robot had stopped. A value Python reads as false,
+    a `0`, an empty list or an empty word, is one of them as well: the walk was refused on it, and
+    the stop after it waited for nothing and said `stopped`, since it asked whether a driver was on
+    by the value's truth."""
     robot.extra_state = state
     adapter = await member.connected(robot)
     t = _transport(adapter)
@@ -4109,26 +4456,170 @@ async def test_a_driver_roboglot_cannot_read_moves_nothing(
     await adapter.disconnect()
 
 
+#: What a Huebot's shim may say under `follow`, which nobody has read one send, and what Roboglot
+#: makes of each: nothing has the robot, its follower has it, or a value nobody can read leaves it
+#: open whether anything has.
+SHIM_FOLLOWS: list[tuple[Any, str]] = [
+    (False, "free"),
+    (None, "free"),
+    ({}, "free"),
+    ({"camera": "off"}, "free"),
+    ({"walk": False, "head": False}, "free"),
+    ({"walk": None}, "free"),
+    ({"walk": True}, "driven"),
+    ({"head": True}, "driven"),
+    ({"walk": True, "head": "yes"}, "driven"),
+    (True, "open"),
+    (1, "open"),
+    ("on", "open"),
+    ({"walk": "yes"}, "open"),
+    ({"head": 1}, "open"),
+]
+
+
 @pytest.mark.parametrize(
-    ("state", "told"),
+    ("value", "verdict"), SHIM_FOLLOWS, ids=[json.dumps(value) for value, _ in SHIM_FOLLOWS]
+)
+@in_no_time
+async def test_what_a_huebot_shim_says_of_its_follower_is_read_as_robotds_is(
+    value: Any, verdict: str
+) -> None:
+    """Huebot's shim says what drives it the way robotd does, and nobody has said that it puts a
+    client's twist before its follower, so where a frame says the follower has a part, a walk is
+    refused before anything goes out, and the stop after it says what has the robot. A value that
+    is neither a block, true, false nor null leaves it open, and a block with no flag in it, or
+    with its flags false or null, is a follower that has nothing, as on a Microduck: the walk goes,
+    and the stop, which waits to see, says it stopped."""
+    huebot = next(member for member in MEMBERS if member.body is HUEBOT)
+    async with serving(huebot.fake()) as shim:
+        shim.extra_state = {"follow": value}
+        adapter = await huebot.connected(shim)
+        t = _transport(adapter)
+        ex = _executor(adapter)
+        await _frames(t, lambda s: "follow" in s)
+        walked = await ex.run_verb("walk", {"vx": 0.1, "duration_s": 0.3})
+        stopped = await ex.run_verb("stop", {})
+        moves = _move_calls(shim)
+        if verdict == "free":
+            assert walked.ok and moves > 0, walked.summary
+            assert stopped.ok and stopped.summary == "stopped (velocity zeroed)", stopped.summary
+        else:
+            whose = "its follower has it" if verdict == "driven" else "which Roboglot cannot read"
+            assert not walked.ok and whose in walked.summary, walked.summary
+            assert "switch the following off" in walked.summary and moves == 0, walked.summary
+            told = whose if verdict == "driven" else "leaves it open whether"
+            assert not stopped.ok and told in stopped.summary, stopped.summary
+        await adapter.disconnect()
+
+
+@pytest.mark.parametrize(
+    ("state", "told", "goes_past"),
     [
-        ({"laser": {"walk": True}}, "laser"),
-        ({"laser": {"walk": True, "head": 1}}, "laser"),
-        ({"laser": {"walk": True}, "soccer": {"autonomous": 1}}, "soccer?"),
-        ({"laser": {"head": True}, "autonomous": "on"}, "autonomous?"),
-        ({"laser": {"head": True}, "autonomous": True, "soccer": 1}, "autonomous"),
+        ({"laser": {"walk": True}}, "laser", True),
+        ({"laser": {"walk": True, "head": 1}}, "laser", True),
+        ({"laser": {"walk": True}, "soccer": {"autonomous": 1}}, "laser+soccer?", False),
+        ({"laser": {"head": True}, "autonomous": "on"}, "autonomous?+laser", False),
+        (
+            {"laser": {"head": True}, "autonomous": True, "soccer": 1},
+            "autonomous+soccer?+laser",
+            False,
+        ),
+        ({"follow": {"head": True}}, "follow", True),
+        ({"follow": {"walk": True}, "laser": {"head": True}}, "follow+laser", True),
+        ({"follow": {"walk": True}, "laser": {"walk": True, "head": True}}, "follow+laser", True),
+        ({"laser": {"walk": True}, "follow": {"head": True}}, "laser+follow", True),
+        ({"follow": {"walk": True}, "soccer": {"autonomous": 1}}, "follow+soccer?", False),
+        ({"follow": {"head": True}, "autonomous": True}, "autonomous+follow", False),
+        ({"follow": {"walk": True}, "autonomous": True}, "follow+autonomous", False),
+        (
+            {"autonomous": True, "soccer": {"autonomous": True, "walk": True}},
+            "soccer+autonomous",
+            False,
+        ),
+        (
+            {"autonomous": True, "soccer": {"autonomous": True, "head": True}},
+            "autonomous+soccer",
+            False,
+        ),
+        (
+            {"soccer": {"autonomous": True, "walk": True}, "follow": {"walk": True}},
+            "follow+soccer",
+            True,
+        ),
+        ({"soccer": 1}, "soccer?", False),
     ],
 )
-def test_of_what_a_frame_says_the_driver_that_lets_the_least_through_is_told(
-    state: dict[str, Any], told: str
+def test_of_what_a_frame_says_every_driver_with_a_part_is_told_and_the_least_let_through_goes(
+    state: dict[str, Any], told: str, goes_past: bool
 ) -> None:
-    """A dot lets a walk past and a value nobody can read lets nothing past, so a frame that says
-    both was told by the dot and took the walk. What lets the least through comes first. Another
-    value in the block of a dot that has the duck anyway says nothing more."""
+    """Where a frame says that more than one of the robot's own drivers has a part of it, the one
+    told was the one that lets the least through, and of a dot and the follower the dot, the one
+    robotd's loop asks first, though the follower had the legs: done as it said, the duck walked on.
+    Each is told now, the one whose twist robotd goes by first, which is the last its loop asks that
+    says `walk`, soccer's as well, which has the legs while autonomous mode plays with a ball, and
+    the others in the order they are named in. What is refused still goes by the one that lets the
+    least through: a value nobody can read and a driver that gives way to nothing let nothing past,
+    so neither does a frame that says one of them beside a dot. It is sure where one of them is.
+    Another value in the block of a dot that has the duck anyway says nothing more."""
     driver = jsonrpc_unix._own_driver(state)
     assert driver is not None
-    assert driver.name + ("" if driver.sure else "?") == told
-    assert driver.gives_way is (told == "laser")
+    names = told.split("+")
+    assert driver.name == "+".join(name.removesuffix("?") for name in names)
+    unread = sum(name.endswith("?") for name in names)
+    assert driver.what.count("which Roboglot cannot read") == unread, driver.what
+    assert driver.sure is (unread < len(names))
+    assert driver.gives_way is goes_past
+
+
+def test_an_answer_that_names_more_than_one_driver_says_what_they_share_once() -> None:
+    """Each driver is told in its own words and with its own end, as one answer a person reads,
+    and what every one of them says is said once: a sentence two share, and the request every end
+    opens with. A note that one of them has, as autonomous mode's that a stop does not switch it
+    off, comes before the request."""
+    said: dict[str, str] = {}
+    for key, value in (
+        ("laser", {"head": True}),
+        ("soccer", {"autonomous": True}),
+        ("autonomous", True),
+    ):
+        driver = jsonrpc_unix._own_driver({"follow": {"walk": True}, key: value})
+        assert driver is not None, key
+        said[key] = driver.said
+    follower = (
+        "robotd's follower has the duck: its legs or its head are following a duck or a person, "
+        "and "
+    )
+    stays = "`sit` halts the duck's legs, and a `move` has them for as long as it lasts"
+    configure = (
+        "Ask whoever is with the duck to set `[follow] enabled = false` with `sudo robotctl "
+        "configure` on it, which needs no restart, and to "
+    )
+    assert said["laser"] == (
+        f"{follower}robotd's laser tracking has the duck: its legs or its head are following a dot "
+        f"on the floor. A stop does not end it. {stays}. {configure}take the laser away, or to run "
+        "`robotctl laser-track off` on it"
+    )
+    assert said["soccer"] == (
+        f"{follower}robotd is playing soccer by itself: it walks the duck after the ball, turns "
+        f"its head and kicks. A stop does not end it. A stop does not end the game. {stays}. "
+        f"{configure}run `robotctl soccer off` on it, or to press any button of its gamepad"
+    )
+    assert said["autonomous"] == (
+        f"{follower}robotd's autonomous mode is on: the duck drives itself, its legs and its head, "
+        f"and makes way for nobody but a gamepad in use. A stop does not switch it off. "
+        f"{configure}run `robotctl autonomous off` on it"
+    )
+    huebot = jsonrpc_unix._own_driver(
+        {"autonomous": True, "laser": {"head": True}, "follow": {"walk": True}}, body=HUEBOT
+    )
+    assert huebot is not None and huebot.said == (
+        "Huebot's state says its follower has it, with its legs or its head following what it "
+        "sees, and Huebot's own behaviours are on, as its state says (autonomous), so it drives "
+        "itself, "
+        "and Huebot's state says laser tracking has it, with its legs or its head following a dot. "
+        "Ask whoever is with Huebot to switch the following off, and to switch its own behaviours "
+        "off, and to take the laser away or to switch the tracking off"
+    )
 
 
 def test_doctor_says_when_one_of_the_robots_own_drivers_has_it() -> None:
@@ -5979,8 +6470,8 @@ async def test_only_mediads_frame_says_when_it_was_taken(
 ) -> None:
     """mediad's `/frame` takes its picture after the request reaches it, so the request's moment
     is one the picture is no older than. Any other HTTP camera may hand out a picture it took
-    before it was asked, so its frames say nothing of when, and nor does a WebRTC frame, which
-    comes some unknown while after the camera took it."""
+    before it was asked, so its frames say nothing of when, and nor does a WebRTC frame here: from
+    daemon-v0.23.2 the track says when each was taken, in a header Roboglot does not read."""
     with SnapshotServer((200, _png(720, 1280))) as camera:
         t = JsonRpcUnixTransport(
             f"tcp://127.0.0.1:{robotd.port}", camera_url=camera.url(path), camera_wait_s=60.0

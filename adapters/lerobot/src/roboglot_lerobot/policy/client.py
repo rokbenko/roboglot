@@ -214,6 +214,20 @@ def _bounded_reply(deadline: _Deadline) -> type[http.client.HTTPResponse]:
             super().__init__(sock, *args, **kwargs)
             self.fp = io.BufferedReader(_BoundedReader(self.fp.detach(), sock, deadline))
 
+        def begin(self, *args: Any, **kwargs: Any) -> None:
+            """From 3.15.3 `http.client` reads a Content-Length with a bare `int()`, and one longer
+            than Python's limit on an int's digits raises a ValueError once the headers are read.
+            Earlier Pythons left such a length unread, and `_whole` refuses the header itself as
+            the server's fault: so here too. Without headers the error is not about them."""
+            try:
+                super().begin(*args, **kwargs)
+            except ValueError:
+                if self.headers is None:
+                    raise
+                # what `begin` makes of a reply with no length it can use: read to the close
+                self.length = None
+                self.will_close = True
+
     return BoundedReply
 
 

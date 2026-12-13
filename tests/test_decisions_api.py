@@ -6,9 +6,9 @@ translated out and its answers back, and its client is an SDK that reads half it
 out of the environment, so where the key goes and which headers ride along are decided by Roboglot
 rather than left to that SDK's defaults.
 
-Nothing here needs the `openai` package: CI installs no provider SDK, and every test that builds a
-client builds `tests/fake_decisions_api.py` in its place. Nothing here reaches the network, and the
-last section proves the guard that makes sure of it (`tests/conftest.py`) fires.
+Nothing here needs the `openai` package: CI's test jobs install no provider SDK, and every test that
+builds a client builds `tests/fake_decisions_api.py` in its place. Nothing here reaches the
+network, and the last section proves the guard that makes sure of it (`tests/conftest.py`) fires.
 """
 
 from __future__ import annotations

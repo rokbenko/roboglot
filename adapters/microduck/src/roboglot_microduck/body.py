@@ -30,9 +30,9 @@ KICK_SKILLS: dict[str, Literal["kick_left", "kick_right"]] = {
 @dataclass(frozen=True)
 class OwnDriver:
     """One of the robot's own drivers in this body's words: what drives it without any client, or
-    beside them all (`upstream_api.STATE_AUTONOMOUS`, `STATE_SOCCER`, `STATE_LASER`). Each line that
-    says it has the body is built from these (`drivers.Driver`), so a refusal, a verb cut short, a
-    stop that does not end it and a gaze let go of name it alike."""
+    beside them all (`upstream_api.STATE_AUTONOMOUS`, `STATE_SOCCER`, `STATE_LASER`,
+    `STATE_FOLLOW`). Each line that says it has the body is built from these (`drivers.Driver`), so
+    a refusal, a verb cut short, a stop that does not end it and a gaze let go of name it alike."""
 
     what: str
     """What has the body, and what it does with it: the clause a refusal opens with."""
@@ -132,7 +132,7 @@ class Words:
     """`stand_up`'s description."""
     own_drivers: Mapping[str, OwnDriver]
     """The robot's own drivers, each by the key its state frame names it under, which are the same
-    three for every body: `autonomous`, `soccer`, `laser`."""
+    four for every body: `autonomous`, `soccer`, `laser`, `follow`."""
 
 
 def _always(_backend: str) -> bool:
@@ -429,8 +429,9 @@ MICRODUCK = Body(
             "itself."
         ),
         # What ends each is what ends it at the pin, and no call of Roboglot's does: whoever
-        # switched one on is the one to switch it off. What goes past the last two is what robotd's
-        # loop puts before them, a client's moving twist, and the seat neither of them leaves.
+        # switched one on is the one to switch it off. What goes past the last three is what
+        # robotd's loop puts before them, a client's moving twist, and the seat none of them leaves.
+        # The follower has no switch but its line in robotd's config (`up.STATE_FOLLOW`).
         own_drivers=MappingProxyType(
             {
                 "autonomous": OwnDriver(
@@ -469,6 +470,20 @@ MICRODUCK = Body(
                     end=(
                         "Ask whoever is with the duck to take the laser away, or to run `robotctl "
                         "laser-track off` on it"
+                    ),
+                ),
+                "follow": OwnDriver(
+                    what=(
+                        "robotd's follower has the duck: its legs or its head are following a "
+                        "duck or a person"
+                    ),
+                    past=(
+                        "A stop does not end it. `sit` halts the duck's legs, and a `move` has "
+                        "them for as long as it lasts"
+                    ),
+                    end=(
+                        "Ask whoever is with the duck to set `[follow] enabled = false` with "
+                        "`sudo robotctl configure` on it, which needs no restart"
                     ),
                 ),
             }
