@@ -140,7 +140,7 @@ requires-python = ">=3.11"
 dependencies = ["roboglot>=0.34.0,<0.35"]
 
 [project.optional-dependencies]
-sdk = ["lerobot[feetech]>=0.7,<0.7.1; python_version >= '3.12' and python_version < '3.14'"]
+sdk = ["lerobot[feetech]>=0.7,<0.7.2; python_version >= '3.12' and python_version < '3.14'"]
 
 [project.entry-points."roboglot.adapters"]
 lerobot = "roboglot_lerobot"
