@@ -480,7 +480,9 @@ class AlohaMiniZmq:
         """Advances only when a reply actually decoded, which is the one honest freshness
         signal on this wire."""
         self._arm_goals: dict[str, float] = {}
-        """What the arms were last asked for, by the wire's keys (`_ask_the_arms`)."""
+        """What the arms were last asked for, by the wire's keys (`_ask_the_arms`). A stop after a
+        quiet while takes out of them, where no word has carried them, any goal a newer host's
+        watchdog has put a reading in the place of (`_stop_a_newer_host`)."""
         self._arm_goals_said: tuple[dict[str, float], float] | None = None
         """The goals as the first word that carried them went out, and when (`_arm_goals_stand`).
         Noted by the thread that wrote it."""
@@ -1218,9 +1220,17 @@ class AlohaMiniZmq:
             # held once more from there a loaded one would sink again (`_hold_the_arms`). A goal no
             # word has carried out is none it had, though it was sent before the last went out, as
             # where that one was built before it: its own word may still be on its way, and the
-            # joint is held as by a stop alone
+            # joint is held as by a stop alone. A goal it had is not said again either, where goals
+            # that no word has carried keep it, which stand until one does (`_arm_goals_stand`): a
+            # stop named the joint at it there, and sent on an arm the watchdog had stopped short
+            # of it, while the stop said none was left going. The goals lose such joints before the
+            # joints come off what is on its way, as at a hold (`_arms_said`)
             asked, out = self._asked_for, self._carried
-            self._unheld -= {key for key in self._unheld if asked.get(key, 0) <= out.get(key, 0)}
+            had = {key for key in self._unheld if asked.get(key, 0) <= out.get(key, 0)}
+            goals, said = self._arm_goals, self._arm_goals_said
+            if had & goals.keys() and (said is None or said[0] is not goals):
+                self._arm_goals = {key: goal for key, goal in goals.items() if key not in had}
+            self._unheld -= had
         if not self._stop_stands():
             try:
                 await self._send(stop=True)

@@ -2146,6 +2146,83 @@ async def test_a_stop_after_a_quiet_while_holds_an_arm_whose_goal_no_word_has_ca
     assert goal != ELBOW_GOAL, f"the stop said it held the elbow, and it went on to {at:.2f}"
 
 
+@pytest.mark.parametrize("opened", ["carried", "untried", "overtaken"])
+async def test_a_stop_after_a_quiet_while_sends_on_no_arm_the_hosts_watchdog_stopped(
+    opened: str, in_step: InStep, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The elbow is sent somewhere, as slowly as a loaded arm goes, and a hand opened while its goal
+    is still said, so the goals asked for then keep the elbow's beside the hand's. Nothing is
+    written for longer than a stop stands, and the host's watchdog holds both short of their goals.
+    Where the open's word carried those goals, they lapsed half a second on. Where none is taken to
+    have, as the open's was cancelled before it was tried, or the last word written was a drive's
+    built before the open, which noted the goals it was built from as the ones said, they stood
+    until one would: a stop took the watchdog to hold the elbow, and named it at its goal all the
+    same, so the arm went on while the stop said none was left going. A goal the watchdog has put a
+    reading in the place of is said no more, an open no word has carried still goes with the stop's
+    words, and goals that lapsed stay so."""
+    key, hand = f"{ELBOW}.pos", "arm_right_gripper.pos"
+    with FakeAlohaMiniMainHost() as host:
+        # a quarter of the way to a goal in the host's watchdog window, so it is stopped short
+        host.arm_units_s = ELBOW_GOAL / 4 / host.watchdog_s
+        link, step = await in_step(host, in_order=True)
+        await link.get_state()
+        assert await _its_own_word(link) == (None, False), "the test's own premise"
+        assert (await link.send_intent(Intent.joint({ELBOW: ELBOW_GOAL}, 2.0))).accepted
+        step.turn(2)
+        call, wrote = link._call, len(step.said)
+        if opened == "carried":
+            assert (await link.send_intent(Intent.gripper(open=True))).accepted
+            last = step.said[-1]
+            assert last.get(key) == ELBOW_GOAL, f"the test's own premise: {last}"
+            assert last.get(hand) == GRIPPER_OPEN, f"the test's own premise: {last}"
+        elif opened == "untried":
+            opening = asyncio.ensure_future(link.send_intent(Intent.gripper(open=True)))
+            await asyncio.sleep(0)  # the open is asked for, and its word waits for its turn
+            opening.cancel()
+            await asyncio.wait({opening})
+            assert opening.cancelled() and len(step.said) == wrote, "the test's own premise"
+        else:
+            release = asyncio.Event()
+
+            async def overtaken(fn: Callable[..., Any], *args: Any) -> Any:
+                if fn == link._send_locked and asyncio.current_task() is drive:
+                    await release.wait()  # its thread waits for the lock until the open's is out
+                return await call(fn, *args)
+
+            monkeypatch.setattr(link, "_call", overtaken)
+            drive = asyncio.ensure_future(link.send_intent(Intent.move(vx=0.0)))
+            await asyncio.sleep(0)  # its word is built before the open, and waits for the lock
+            assert (await link.send_intent(Intent.gripper(open=True))).accepted
+            step.turn(2)
+            release.set()
+            assert (await drive).accepted
+            monkeypatch.setattr(link, "_call", call)
+            last = step.said[-1]
+            assert last.get(key) == ELBOW_GOAL and hand not in last, f"the premise: {last}"
+        step.turn(2)
+        while step.monotonic() - (link._said_at or 0.0) <= zmq_host.STOP_STANDS_S:
+            await link.heartbeat()  # answered, and nothing said
+        held, at, hand_at = host.arm_goals.get(key), host.state[key], host.state[hand]
+        before = len(step.said)
+        told = await _told_of_the_arms(link)
+        step.turn(int(2 * host.loop_hz))  # two seconds on
+        now, hand_now = host.state[key], host.state[hand]
+        hands = [word.get(hand) for word in step.said[before:]]
+    assert held == at < ELBOW_GOAL / 2, f"the test's own premise: the watchdog held it at {held}"
+    assert now == pytest.approx(at), (
+        f"the host's watchdog had stopped the elbow at {at:.2f}, short of {ELBOW_GOAL}, and a stop "
+        f"whose caller was told {list(told)} were left going sent it on to {now:.2f}"
+    )
+    if opened == "carried":
+        assert hand_at < GRIPPER_OPEN / 2, f"the test's own premise: the hand is at {hand_at}"
+        assert hand_now == pytest.approx(hand_at), (
+            f"the hand's open had lapsed and the watchdog had stopped the hand at {hand_at:.2f}, "
+            f"and a stop whose words named it at {hands} sent it on to {hand_now:.2f}"
+        )
+    if opened == "untried":
+        assert GRIPPER_OPEN in hands, f"the uncarried open went with no stop word: {hands}"
+
+
 async def _a_settle_cut_short_as_its_time_runs_out(
     link: AlohaMiniZmq, step: _InStep, monkeypatch: pytest.MonkeyPatch, *, more: bool
 ) -> tuple[tuple[str | None, bool], int, bool]:

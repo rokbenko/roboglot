@@ -275,12 +275,15 @@ same on every one, and moves nothing on one that leaves the arms alone:
   and comes no nearer for half a second, is stopped, held where it stands and said: `the left arm did
   not get there: shoulder_pan stopped at 40 of 100`. `home_arms` does not send the second arm then.
   One that still comes nearer is given up to two seconds more.
-- **A goal is never said again later.** It goes out with the command that asks for it and with what is
-  said in the half second after, since the host's socket keeps the newest message alone. A goal its
-  host had put another in the place of set off an arm that stood still, as the base drove off, a hand
-  opened or a stop went out. A stop that began before a joint's goal was asked for leaves that goal
-  out, as no stop's to send, but names a hand at the goal it has as each word is written, so a hand
-  opened meanwhile opens.
+- **A goal that went out is never said again later.** It goes out with the command that asks for it
+  and with what is said in the half second after, since the host's socket keeps the newest message
+  alone. A goal its host had put another in the place of set off an arm that stood still, as the
+  base drove off, a hand opened or a stop went out.
+- **A goal whose command never went out goes with the next command instead.** So do the goals of the
+  half second before it, even for a joint the host has stopped since, unless a stop went out first.
+- **A stop never sends a joint on to a later goal.** One that began before a joint's goal was asked
+  for leaves that goal out, as no stop's to send, but names a hand at the goal it has as each word
+  is written, so a hand opened meanwhile opens.
 - **A closed hand is not told to squeeze for long.** A second after Roboglot's last command the goal
   of a hand closed on something is where that hand stands. Whether it lets go then is the first thing
   to find out with a real one, before it holds anything that matters.
