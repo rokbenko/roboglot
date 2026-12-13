@@ -4734,7 +4734,7 @@ camera = [
 
 [package.metadata]
 requires-dist = [
-    { name = "aiortc", marker = "extra == 'camera'", specifier = ">=1.9" },
+    { name = "aiortc", marker = "extra == 'camera'", specifier = ">=1.17.1" },
     { name = "av", marker = "extra == 'camera'", specifier = ">=12" },
     { name = "roboglot", editable = "." },
     { name = "websockets", marker = "extra == 'camera'", specifier = ">=13" },
