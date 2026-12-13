@@ -717,3 +717,13 @@ def test_the_record_leaves_out_the_page_front_and_keeps_every_other_word() -> No
         "fake",
     ]
     assert without_front(["--goal", "find the front door"]) == ["--goal", "find the front door"]
+
+
+def test_a_scheme_is_read_only_at_the_very_start_of_a_value() -> None:
+    """The scheme's pattern is anchored where it is written, not only by `match`: a search with
+    it finds no scheme past the start. Tried at every start of a long value with no `:`, as a
+    search tries it, the unanchored pattern took time growing with the square of the length."""
+    from roboglot import command
+
+    assert command._SCHEME.search("not a scheme: here") is None
+    assert command._SCHEME.match("https://example.org") is not None
