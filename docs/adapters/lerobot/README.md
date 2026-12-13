@@ -1471,7 +1471,8 @@ was read at.
 
 A learned policy runs in a server you start, in a terminal of its own, on the laptop or on a
 rented GPU you reach through `ssh -L`. The arm's side reaches it over HTTP on port 9875, with a
-client that needs no torch and no LeRobot.
+client that needs no torch and no LeRobot. Both run the same release: a server an earlier release
+started is replaced as [guides/upgrading.md](../../guides/upgrading.md#the-policy-server) says.
 
 **Why it is apart.** A checkpoint's processors are code: loading one imports whatever class its
 JSON names (`PROCESSOR_CLASS_IMPORT` in

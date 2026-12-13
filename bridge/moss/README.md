@@ -28,9 +28,11 @@ does nothing else.
 ## Install it on the rover
 
 `bridge/` ships in Roboglot's sdist and in the repository, never in the wheel, so installing
-Roboglot does not give you this file. Copy `roboglot_moss_bridge.py` and `roboglot-moss-bridge.service`
-to the rover. Then, from the directory that holds them, as the user that runs MOSS's stack, with
-MOSS checked out at `~/moss`:
+Roboglot does not give you this file. A rover running an earlier release's bridge replaces it as
+[docs/guides/upgrading.md](../../docs/guides/upgrading.md#the-moss-rover) says. Copy
+`roboglot_moss_bridge.py` and `roboglot-moss-bridge.service` to the rover. Then, from the
+directory that holds them, as the user that runs MOSS's stack, with MOSS checked out at
+`~/moss`:
 
 ```bash
 sudo install -m 0755 -D roboglot_moss_bridge.py /opt/roboglot/roboglot_moss_bridge.py

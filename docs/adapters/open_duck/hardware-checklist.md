@@ -28,11 +28,13 @@ Drive the duck with its gamepad, the way its README says, with Roboglot nowhere 
 
 ```bash
 pgrep -af v2_rl_walk_mujoco.py
-systemctl status roboglot-duck-bridge
+systemctl status '*duck-bridge*'
 ```
 
 The Feetech bus has exactly one owner, and Roboglot's daemon **replaces** however you started
-the walk script before.
+the walk script before. The pattern finds the bridge's unit under the name an earlier release
+gave it as well, and that one goes as
+[guides/upgrading.md](../../guides/upgrading.md#stop-the-earlier-units) says.
 
 > Abort if anything is still holding `/dev/ttyACM0`.
 

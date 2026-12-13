@@ -45,7 +45,8 @@ It runs **in upstream's own environment**, because upstream hard-pins `numpy==1.
 `jax==0.4.28`, `jaxlib==0.4.28`, `setuptools==75.6.0`, `moviepy==1.0.3` and
 `opencv-python==4.9.0.80`. Those cannot share a process with Roboglot's own dependencies, and
 Roboglot is not going to ask anyone to downgrade numpy to drive a robot. This runs over there
-and speaks a socket, so neither side has to win.
+and speaks a socket, so neither side has to win. A robot running an earlier release's daemon
+replaces it as [docs/guides/upgrading.md](../../docs/guides/upgrading.md#the-toddlerbot) says.
 
 ```bash
 git clone https://github.com/hshi74/toddlerbot ~/toddlerbot

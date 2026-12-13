@@ -35,8 +35,9 @@ Three rules it lives by, the same as the other daemons under `bridge/`:
 ## Install
 
 `bridge/` ships in Roboglot's sdist and in the repository, never in the wheel, so `pip install
-roboglot` does not give you this file. Clone the repository on the board, or copy the two files
-across, then from this directory:
+roboglot` does not give you this file. A board running an earlier release's daemon replaces it as
+[docs/guides/upgrading.md](../../docs/guides/upgrading.md#the-jetson-host-daemon) says. Clone the
+repository on the board, or copy the two files across, then from this directory:
 
 ```bash
 sudo install -m 0755 -D roboglot_jetson_hostd.py /opt/roboglot/roboglot_jetson_hostd.py
