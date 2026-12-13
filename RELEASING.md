@@ -499,10 +499,12 @@ v=0.16.1 last=0.16.0 out="$(mktemp -d)"
     skips a file PyPI already has, so the loop can run again after a partial upload, and it
     stops at the first name that fails.
 
-    **A `429 Too many new projects created`** is PyPI limiting how fast an account creates
-    projects, which a release that brings new names meets around the fifth of them. Wait 15
-    minutes and run the loop again, then 30, 60 and 120 between the refusals after it. A release
-    whose projects all exist already meets no such limit.
+    **A `429 Too many new projects created`** is PyPI's limit on new projects: four in any 24
+    hours for one account, and four from one address, each slot free again a day after the
+    project that took it. A refused upload spends nothing. So a release that brings more than
+    four new names runs the loop again a day after the fourth went up, once a day until the last
+    is on PyPI, and the Release stays a draft until then. A release whose projects all exist
+    already meets no such limit.
 13. **Compare every hash in three places, then publish the Release.**
 
     ```bash
