@@ -139,7 +139,7 @@ have a log.
     name. On 2026-09-23 it was, when its rest pose was recorded.
   - **The hardware checklist's *What to report*,** six things still chosen against Feetech's
     documentation rather than measured ([ADR-0036](docs/adr/0036-what-the-arm-does-not-say.md)).
-- ⬜ **The SO-101 again, for what 0.14.0 to 0.34.0 changed and no log shows.** An arm of Rok's
+- ⬜ **The SO-101 again, for what 0.14.0 to 0.35.0 changed and no log shows.** An arm of Rok's
   own arrived on 2026-10-30, and `e166` to `e181` and `e208` to `e219` in
   [docs/examples/lerobot](docs/examples/lerobot/README.md) put these bench steps on the run
   sheet.
@@ -192,6 +192,11 @@ have a log.
     energised.
   - **0.34.0:** a gripper left open that the release or the end of a `--by-hand` run then
     closes.
+  - **0.35.0:** LeRobot 0.7.1's bus, a move that goes on when its time runs out with every joint
+    closing on its goal, one that ends on the tick a servo loses its torque or runs hot, a
+    `pick` pressed against the desk ending on a stall, a fold, gripper or release stopped while
+    it may still move, the 3 seconds a Ctrl-C gives the hands in a `--by-hand` wait, and an
+    Enter typed before its question.
 - ⬜ **A learned policy on the real SO-101.** Nobody has handed the arm to a policy through
   Roboglot. `manipulate`, `pick` through a policy server and `--controller vla` have run against
   stand-ins for the arm, and nowhere else
@@ -447,18 +452,19 @@ What is left to build in this repository, or to run and measure with it.
   lines on the LeRobot mock's scripted policy alone. Owed: a session on the arm with
   `roboglot policy serve --policy scripted:sweep`, three lines with a brake mid-segment, from the
   keyboard and from the page, then the same with a trained checkpoint.
-- ⬜ **LeRobot 0.7.0 on the arm.** An arm has run it since 2026-11-10 (`e166` first), and it
-  shipped in 0.34.0.
+- ⬜ **LeRobot 0.7.0 and 0.7.1 on the arm.** An arm has run 0.7.0 since 2026-11-10 (`e166`
+  first), and it shipped in 0.34.0. 0.7.1, which 0.35.0 allows and locks, has run on no arm.
   - **Owed:** the steps CHANGELOG.md's Known limitations lists that no log shows, with a release
-    over silent motors timed against `TORQUE_CALL_S`.
-  - **`roboglot-lerobot`'s extras** take LeRobot 0.7.0 and nothing past it, below 0.7.1, with
-    rustypot below 1.14, the motor bus 0.7.0 puts under one `SerialMotorsBus` (its #4672).
-  - **What is done.** Both `upstream_api.py` files were read at the `v0.7.0` tag, `doctor` has a
-    rustypot row and `real.py` names the joints in 0.7.0's words. Dependabot's ignore moved with
-    the ceiling, `override-dependencies` is gone and the core's Pillow floor is 13, so
-    `roboglot[lerobot]` is off Pillow 12.3.0.
-  - **The lock** moved past the last five Dependabot alerts in the same release, to torch
-    2.15.0, setuptools 84.2.1 and transformers 5.22.2, on Rok's word.
+    over silent motors timed against `TORQUE_CALL_S`, and the same on 0.7.1.
+  - **`roboglot-lerobot`'s extras** take LeRobot 0.7.0 or 0.7.1 and nothing past it, below
+    0.7.2, with rustypot below 1.14, the motor bus 0.7.0 puts under one `SerialMotorsBus`
+    (its #4672).
+  - **What is done.** Both `upstream_api.py` files were read at the `v0.7.0` tag, and at
+    `v0.7.1` again for 0.35.0, `doctor` has a rustypot row and `real.py` names the joints in
+    0.7.0's words. Dependabot's ignore moved with the ceiling, `override-dependencies` is gone
+    and the core's Pillow floor is 13, so `roboglot[lerobot]` is off Pillow 12.3.0.
+  - **The lock** moved past the last five Dependabot alerts in 0.34.0, to torch 2.15.0,
+    setuptools 84.2.1 and transformers 5.22.2, on Rok's word.
 
 ### Policies Roboglot does not serve
 
