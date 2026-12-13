@@ -160,7 +160,7 @@ in a terminal.
   robots serve theirs. So either the robot's own host serves a page for people beside its passport
   (`roboglot passport serve` and the single-file server answering `text/html` at the well-known URL,
   or a page at `/`), or the page lives on a public site, such as the one the browser demo is served
-  from (https://www.roboglot.org/simulator), and reads only passports served over HTTPS, which is what
+  from (the project's website), and reads only passports served over HTTPS, which is what
   a level 0 sticker pointing at a static host has. Likely both.
 - **Code:** a page under `web/` beside the browser demo, verifying the signature in the browser
   with WebCrypto's Ed25519 where it has it, and plain HTML from the robot's host for the local case.

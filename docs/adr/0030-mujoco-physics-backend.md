@@ -188,16 +188,16 @@ Apple Silicon, and no GPU. There is no Intel Mac wheel.
   *Since:* `tests/test_web.py` runs in the ordinary suite and holds what can be held without a
   browser — the ids, the classes, the rule that was hiding nothing, the pins and gait numbers
   shared with Python, `node --check` on each module, and the argument validator executed under
-  Node. The page is deployed from `web/` by Vercel at www.roboglot.org rather than by Pages, and
+  Node. The page is deployed from `web/` by Vercel at the project's website rather than by Pages, and
   `vercel.json` serves the directory with no build step. The sentence that still stands is the
   last one: nobody has opened it.
 
   *Since 0.8 — this supersedes the note above on all three counts, the address, the test list
   and the last sentence:* that address and that list have both moved on. The page is mounted at `/simulator`
   rather than at a domain root — `vercel.json` rewrites `/simulator/*` into `web/`, still with
-  no build step, and roboglot-web serves the mount from its own build, which fetches this
+  no build step, and the project's website serves the mount from its own build, which fetches this
   directory at a pinned commit — so every local reference in `index.html` is absolute, because a
-  relative one resolves off the mount and 404s. It answers at www.roboglot.org/simulator, and
+  relative one resolves off the mount and 404s. It answers at `/simulator` on the project's website, and
   `/simulator/source.json` records the commit the deployed copy was cut from.
   Locally it runs under `python web/serve.py`,
   which serves `web/` under the same prefix the deploy uses; `python -m http.server --directory
