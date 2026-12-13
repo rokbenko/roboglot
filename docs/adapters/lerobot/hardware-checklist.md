@@ -33,8 +33,9 @@ have a log.
   what fell over, and [the arm's Status](README.md#status) which features the logs show.
 * Four of [the questions at the foot of this page](#what-to-report) came back from the first
   afternoon still unanswered, and the second added more.
-* Roboglot now installs LeRobot 0.7.0, whose motor bus is new from the port it opens to the
-  words a failure raises. The questions at the foot say what only an arm on it can answer.
+* Roboglot now installs LeRobot 0.7.0 or 0.7.1, whose motor bus is new from the port it opens to the
+  words a failure raises. An arm has run 0.7.0 and none has run 0.7.1. The questions at the foot say
+  what only an arm on it can answer.
 
 ## Before you power anything
 

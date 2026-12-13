@@ -1,7 +1,7 @@
 # Decisions API (OpenAI)
 
 OpenAI's Decisions API, hosted: gpt-6-luna over POST /v1/decisions. It is made by OpenAI
-([platform.openai.com](https://platform.openai.com/)), in public beta since 2026-10-06, and the
+([platform.openai.com](https://platform.openai.com/)), generally available as of 2026-12-13, and the
 only interface is an API. So what Roboglot installs is not the LLM but its client, the `openai` SDK
 the pilots already use. It is the one row on the table whose wire format is not System One's, so
 its client, [`decisions_api.py`](../../../roboglot/agent/decision/decisions_api.py), translates.
@@ -26,7 +26,7 @@ than prose: the same kind of thing as every other row on the table.
 
 * **A key.** `OPENAI_API_KEY`, the one the `openai` pilot reads. It goes to OpenAI's own API alone
   ([below](#what-to-know-before-you-point-a-robot-at-it)).
-* **The extra.** `roboglot[openai]`, which the lock carries at **3.22.1** over a floor of 1.66.
+* **The extra.** `roboglot[openai]`, which the lock carries at **3.68.0** over a floor of 1.66.
 * **What was read.** OpenAI's Decisions guide, its API reference and openai-python on 2026-10-08,
   against the LLM id `gpt-6-luna`, and openai-python's 1.66.0 and 3.22.1 on 2026-10-09.
 
@@ -125,8 +125,8 @@ measurement.
     release sends in place of the key.
   * At any other `--decision-url` none of them goes, and an authorization line of the variable, in
     whatever spelling, carries the word instead, or the key `--decision-key` gives.
-  * That rests on the eleven releases of the SDK read from the extra's floor, 1.66.0, to the locked
-    3.22.1, and the built client is read back for the rest: one that would still send a line of the
+  * That rests on the sixteen releases of the SDK read from the extra's floor, 1.66.0, to the locked
+    3.68.0, and the built client is read back for the rest: one that would still send a line of the
     variable, or an account header, to a server of your own stops the run and is named.
 - **It follows no redirect.** Followed, one would carry the account headers, and on a 307 or a 308
   the whole request with the robot's state in it, to wherever it pointed. A redirect is a turn the
@@ -240,7 +240,7 @@ What was read, what is assumed, and where the page stands.
 | Usage | `input_tokens`, `input_tokens_details` (`cached_tokens`, `cache_write_tokens`), `output_tokens`, `output_tokens_details` (`reasoning_tokens`), `total_tokens` | passed through, so a turn is billed on the `input_tokens` OpenAI counted rather than on an estimate |
 | Price | $0.10 per million input tokens, no output, cache-read or cache-write charges, and *"regional processing premiums and long-context input pricing multipliers apply"*, neither published for this endpoint ([the guide](https://developers.openai.com/api/docs/guides/decisions)) | `Price(input=0.10, output=0.0)`, dated 2026-10-08 on the record; a regional host is costed at this rate too, and `ROBOGLOT_DECISION_PRICE` is how to say otherwise |
 | Data | not used for training, kept 30 days in abuse-monitoring logs, eligible for zero data retention. *"Images may also be uploaded to `/v1/decisions`. Image and file inputs are scanned for CSAM content upon submission"*, and one the classifier flags is kept for manual review even under zero data retention | nothing to do; [SECURITY.md](../../../SECURITY.md) says what a run sends, and [Showing it the camera](#showing-it-the-camera---decision-frames) when it sends a picture |
-| The SDK's resource | `client.decisions` arrived in openai 3.26.0, on 2026-10-06; the lock carries 3.22.1, which has none | not used. The client makes the SDK's generic request, `post(path, cast_to=object, body=..., options=...)`, which hands back the decoded JSON body unchanged in 1.66.0 and in 3.22.1, so no floor moves |
+| The SDK's resource | `client.decisions` arrived in openai 3.26.0, on 2026-10-06. The lock carried 3.22.1, which has none, when this was read, and carries 3.68.0, which has it, now | not used. The client makes the SDK's generic request, `post(path, cast_to=object, body=..., options=...)`, which hands back the decoded JSON body unchanged in 1.66.0 and in 3.22.1, so no floor moves |
 | The SDK's address | given none, it reads `OPENAI_BASE_URL`, else `https://api.openai.com/v1`, and it appends a request's path after making sure the address ends in a slash. Its own regional choice, in 3.22.1, names four hosts: `api`, `us.api`, `eu.api` and `ae.api.openai.com` | handed `<url>/v1` on every build, built from the scheme and the authority the key was decided on |
 | Regional hosts | the data controls page lists ten regions, each with a host, `us`, `eu`, `au`, `ca`, `jp`, `in`, `sg`, `kr`, `gb` and `ae` in front of `.api.openai.com`, and `/v1/decisions` among the endpoints each stores in its region; it says *"The Decisions API is available in all supported API regions"*, that a project with data residency adds its region's prefix to every request, and that *"Availability in a region does not imply that inference is performed in that region"*, while the Decisions guide says *"Data residency and regional processing are supported in the United States and Europe (EEA + Switzerland)"* | the key goes to `api.openai.com` and to each of those ten, and to no host OpenAI have not named, however much it looks like theirs (`openai_headers.OPENAI_HOSTS`) |
 | The SDK's headers | it adds `OpenAI-Organization` and `OpenAI-Project` from `OPENAI_ORG_ID` and `OPENAI_PROJECT_ID`, and an `Omit` in place of a value drops a header. What it does with `OPENAI_CUSTOM_HEADERS` depends on the release: 1.66.0 and 1.83.0 do not read it; 3.1.0 adds every line, split on newlines with the name before the first colon, and lets a header the caller names replace a line only when both are spelled alike; the releases read from 3.6.0 to 3.19.0 also drop the variable's authorization lines when the caller names one in any spelling; 3.22.1 also merges every name without regard to case | at OpenAI's own API Roboglot hands the client none of it, and the SDK sends what it sends by itself; at any other address an authorization line of the variable, in any spelling, carries the word under that spelling, with `Authorization` itself omitted first when there is one, a line naming a header the SDK sends by itself carries the SDK's own value, and every other name is omitted, and so are both account headers (`openai_headers.request_headers`). The built client's headers are read back there, and a value Roboglot did not write, under any name it answered, refuses the build, naming the release. Each of the eleven releases in that range that uv had cached was driven against a socket on 127.0.0.1 with the variable's authorization line spelled three ways, and sent one authorization line every time, Roboglot's |
@@ -264,7 +264,7 @@ What was read, what is assumed, and where the page stands.
 | `REGIONAL_RATE` | the premium on the regional hosts and the long-context multiplier, which apply and are published for no Decisions row | the published rate everywhere OpenAI is reached; `ROBOGLOT_DECISION_PRICE` for a rate of your own |
 | `MODEL_ALIAS_MOVES` | whether `gpt-6-luna` names one fixed LLM or moves under a run | nothing; the record names the id Roboglot asked for |
 | `GENERIC_POST_ACROSS_VERSIONS` | that the generic request keeps handing back the decoded body unchanged in every SDK between the floor and the cap. It was read in 1.66.0 and 3.22.1, and the wire tests, which read every body back through it, have run against those two and 3.1.0 | a body that is not a JSON object is a turn the record calls an error, in Roboglot's own words rather than the body's, `UnreadableReply: POST /v1/decisions answered str rather than a JSON object` for a page of text, and the pilot LLM takes it |
-| `BETA_SHAPE` | that the shapes above survive the beta | the reader is strict by name and by type, and leaves unanswered an answer of a type it does not know, of a type its question was not asked as, or without its type's field, so a renamed field costs a turn on `unreadable`, where a counter of gates sees it, and never the run |
+| `BETA_SHAPE` | that the shapes above, read in the beta, are the ones the API kept at general availability, whose guide on 2026-12-13 lists only additions since the beta | the reader is strict by name and by type, and leaves unanswered an answer of a type it does not know, of a type its question was not asked as, or without its type's field, so a renamed field costs a turn on `unreadable`, where a counter of gates sees it, and never the run |
 
 ## Status
 
@@ -279,10 +279,11 @@ It has never answered a real robot, and this page says so until somebody reports
   [`tests/test_decisions_api_wire.py`](../../../tests/test_decisions_api_wire.py)). It shows the
   headers the SDK actually sends where the key is meant to go and where it is not. Both prove
   Roboglot's half of the conversation and not OpenAI's.
-* **Which releases.** The stand-in's tests have run against three releases of the SDK, 3.22.1,
-  which the lock carries, 3.1.0 and 1.66.0, the extra's floor, and against no other. The ones that
-  send a camera frame are the exception: the stand-in checks them against the reference's shape for
-  an image and keeps them, and they have run against 3.22.1 alone.
+* **Which releases.** The stand-in's tests ran here against three releases of the SDK, 3.22.1, which
+  the lock carried then, 3.1.0 and 1.66.0, the extra's floor, and the ones that send a camera frame
+  against 3.22.1 alone. The stand-in checks those against the reference's shape for an image and
+  keeps them. CI now runs every one of them, on the release the lock carries, 3.68.0, in its
+  `vendors` job, and on the floor in `lowest`.
 * **No request has reached OpenAI.** The tests that would,
   [`tests/test_live_decision.py`](../../../tests/test_live_decision.py), wait for a key. Any test
   without the `live_decision` or `live_llm` marker that sends a request through the SDK to a host

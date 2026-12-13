@@ -257,3 +257,50 @@ def test_the_readmes_passport_section_keeps_its_size_against_the_pages_it_sums_u
         check=False,
     )
     assert ran.returncode == 0, ran.stdout + ran.stderr
+
+
+_CLONE = re.compile(
+    r"git clone\s+(?:-\S+\s+)*(?P<url>(?:https://|git@)\S+?)(?:\.git)?(?=[\s\"'\\]|$)"
+    r"(?:[ \t]+(?P<into>[^\s&#\"'\\]+))?"
+)
+_CD = re.compile(r"(?:^|&&|;)\s*cd\s+(?P<to>[^\s&;\"'\\]+)")
+
+
+def _clones() -> Iterator[tuple[str, int, str, str]]:
+    """Each `git clone` of an address in a living page or in code that a `cd` follows, on the same
+    line after `&&` or on the next, with the folder the clone makes and the one the `cd` names."""
+    listed = subprocess.run(
+        ["git", "ls-files"], cwd=REPO, capture_output=True, text=True, check=True
+    ).stdout.splitlines()
+    for name in listed:
+        if not name.endswith((".md", ".py", ".sh", ".yml", ".yaml")):
+            continue
+        if name.startswith(HISTORY) or name == "CHANGELOG.md":
+            continue
+        lines = (REPO / name).read_text(encoding="utf-8").splitlines()
+        for number, line in enumerate(lines, start=1):
+            clone = _CLONE.search(line)
+            if clone is None:
+                continue
+            made = clone["into"] or clone["url"].rstrip("/").rsplit("/", 1)[-1]
+            then = _CD.search(line[clone.end() :])
+            if then is None and number < len(lines):
+                then = _CD.search(lines[number].strip().strip("\"'"))
+            if then is not None:
+                yield name, number, made.rstrip("/"), then["to"]
+
+
+def test_a_clone_line_goes_into_the_folder_its_clone_makes() -> None:
+    """The rename left the clone lines going into a folder no clone makes: `cd Roboglot`, after a
+    clone of the repository under its earlier name. Each `git clone` of an address in a living page
+    or in code that a `cd` follows goes into the folder that clone makes, or one inside it, which
+    is the address's last part unless the line names a folder of its own."""
+    clones = list(_clones())
+    pages = {name for name, *_ in clones}
+    assert {"README.md", "CONTRIBUTING.md"} <= pages, f"no clone line found in {pages}"
+    wrong = [
+        f"{name}:{number}: the clone makes {made}/ and the cd after it goes into {to}"
+        for name, number, made, to in clones
+        if to != made and not to.startswith(made + "/")
+    ]
+    assert not wrong, "\n".join(wrong)

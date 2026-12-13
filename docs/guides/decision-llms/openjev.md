@@ -24,10 +24,12 @@ DiffusionGemma 26B-A4B, a discrete-diffusion LLM rather than an autoregressive o
 * **On Apple silicon,** about 16 GB free. MLX reads one request at a time, "for local use, not
   for serving".
 * **Python 3.10 or later,** and on Roboglot's side `roboglot[decision]`.
-* **The pin.** The row is pinned to the docker image `razorback16/openjev:0.7.0`, the newest tag
-  of that image, pushed minutes after that commit. GitHub carries no tag for it, and the 0.7.1
-  and 0.7.2 that `main` has released since are images of other backends. Never `:latest`, which
-  Docker Hub still points at 0.2.0.
+* **The pin.** The row is pinned to the docker image `razorback16/openjev:0.7.0`, the newest tag of
+  that image when this page read it on 2026-11-14, pushed minutes after that commit. GitHub carries
+  no tag for it, and the 0.7.1 and 0.7.2 that `main` had released by then are images of other
+  backends. Docker Hub has carried 1.0.0, 1.0.1 and 1.1.0 since, pushed on 2026-12-04 and
+  2026-12-05, which this page has not read. Never `:latest`, which moves: it was 0.2.0 on 2026-11-14
+  and 1.1.0 on 2026-12-13.
 
 ## The shortest way to try it
 

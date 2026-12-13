@@ -160,8 +160,8 @@ Five steps with the arm unplugged. Step 3 spends a little on an LLM, and the oth
    ```
 
    ```
-   ✓ lerobot                         0.7.0
-   ✓ lerobot (feetech bus)           1.13.1
+   ✓ lerobot                           0.7.1
+   ✓ lerobot (feetech bus)             1.13.1
    ```
 
    <details>

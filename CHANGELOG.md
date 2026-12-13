@@ -1327,6 +1327,10 @@ another machine a token of its own. In code, use the new Python names, `RobotTra
   say models where 0.32.0 wrote LLMs and policies. Links that PyPI pages of 0.26.0 to 0.31.3 make
   into `docs/models/` resolve again, and those of 0.32.0 to 0.34.0 into `docs/llms/` or to
   `docs/guides/vlas.md` no longer do. The README no longer says an LLM pilots every run.
+- **The released notes and the records that named a website, a repository or a file extension by
+  a name it never had now say what was true.** They say the project's website where they gave its
+  address or its repository's name, and quote the first one-liner with [task] in place of its
+  file extension. The 0.29.0 notes no longer name a passport key that no release wrote.
 
 **The SO-101 arm and learned policies**
 
@@ -1347,6 +1351,13 @@ another machine a token of its own. In code, use the new Python names, `RobotTra
   heartbeat fails first, and in an error when the move gives up first, about 1.6 to 1.7 s after
   the last goal answered, where E166's card said an error either way. E210's card no longer says
   `roboglot run` tells you to support the arm as it connects: the LeRobot guide does.
+- **E126's card counts the monkey on this release.** Seed 1 reads `999 calls, 301 of them ran`,
+  where 0.30.3 read 998 and 300, because the verb the last allowed LLM call chose now runs.
+  Nothing ran outside the contract either way.
+- **The arm's pages, the VLA table and `roboglot policy list` catch up with LeRobot 0.7.1.** The
+  first run's `doctor` rows are a run on 0.7.1, and the hardware checklist says no arm has run
+  it. Pi0-FAST's row says its tokenizer code runs only with the policy config's consent since
+  0.7.1, and Praxis-1's that it is in 0.7.1 and not only on LeRobot's main.
 
 **The XLeRobot and the AlohaMini**
 
@@ -1388,6 +1399,10 @@ another machine a token of its own. In code, use the new Python names, `RobotTra
 - **The Jetson guide puts `opendecision` on the board, and Kev's page says what Kev's README now
   does.** `--host 0.0.0.0` moves Kev off `127.0.0.1`, and `KEV_API_KEY` makes it ask for a key,
   which `--decision-key` sends. SECURITY.md says the same.
+- **The decision LLM pages say what holds now where they said what held when read.** OpenAI's
+  names the openai 3.68.0 the lock carries, where it named 3.22.1, and the Decisions API as
+  generally available. Jev's asks for Python 3.11, which `typesafe-sdk` 0.7.6 needs, and
+  OpenJev's says its pin was the newest tag on 2026-11-14 and that `:latest` moves.
 
 **For adapter authors and contributors**
 
@@ -1400,6 +1415,10 @@ another machine a token of its own. In code, use the new Python names, `RobotTra
   `roboglot drive` folder with `--terminal`, reads a killed run's `transcript.jsonl` up to the
   kill, lists the lines saved with `--after` under The exact command, and takes no `--video`,
   `--gif` or `--speed` for a run on `lerobot:mock`.
+- **RELEASING.md ships in the order a permanent tag needs.** A pushed tag can no longer move,
+  and a published GitHub Release can no longer change. So CI proves the release branch before
+  `main` takes it, all 22 files are built and checked before the tag, PyPI takes one project
+  per command, and the Release stays a draft until PyPI holds all eleven.
 
 ### Known limitations
 
@@ -3851,7 +3870,7 @@ their makers' published figures, are what has run.
   is the robot's own key. `owner` is required, with an `id`, and so are `issued` and `expires`,
   at most 400 days apart and 365 unless `--days` says otherwise. `board` is new and Roboglot writes
   it, never the robot's file. `stamps`, `talk`, `software` and `ttl_s` are gone, Roboglot writes no
-  `ext.org.roboglot`, and a host serves one robot's passport and no index of several. A reader
+  `ext` member of its own, and a host serves one robot's passport and no index of several. A reader
   refuses a passport signed by its own robot, by a key `owner.id` does not name, or by an owner
   key that is its robot key, and one read outside its `issued` and `expires`. The specification is
   1.0, so a 0.x reader refuses these passports at its version rule, and Roboglot refuses a 0.1
@@ -10653,9 +10672,9 @@ model or by a robot, and the two nightly jobs that watch upstream have been red 
 
 ### Changed
 
-- **The README and the social card wear the duck head roboglot.org uses, and `logo.svg` is
+- **The README and the social card wear the duck head the project's website uses, and `logo.svg` is
   gone.** The README opened with a flat biped and a wordmark that set `quack` in yellow and
-  the `d` in purple. It opens with the 3D duck head instead, the same drawing roboglot.org
+  the `d` in purple. It opens with the 3D duck head instead, the same drawing the project's website
   shows in a browser tab, over a plain `<h1>` in whatever colour the reader's GitHub theme
   uses for a heading. The two marks had been diverging since the landing page shipped, and a
   project whose front door and whose website do not look like the same project is paying for
@@ -10695,7 +10714,7 @@ model or by a robot, and the two nightly jobs that watch upstream have been red 
   [ADR-0036](docs/adr/0036-what-the-arm-does-not-say.md).
 
 - **The one-liner changed, and every place that carried the old one followed.**
-  It was *Give your Microduck a brain. Any LLM, one `.glot` file.* It is now *One CLI for all your
+  It was *Give your Microduck a brain. Any LLM, one [task] file.* It is now *One CLI for all your
   robots. Connect them, command them, and let them work together, each with an LLM for a brain.*
   That sentence was accurate for 0.3, when Roboglot was a brain for exactly one robot. 0.4 made the
   robot an adapter that declares a manifest, and the registry and the pilot team in this same
@@ -10931,14 +10950,14 @@ model or by a robot, and the two nightly jobs that watch upstream have been red 
   took the chin, the lower jaw and the orange mouth with it. Opaque pixels sat on the last row
   of each file, which is the tell. The README has opened with that mark since earlier in this
   release and the social card is built around it, so the same slice showed up in three places
-  at once. Both are re-cut from roboglot-web's `src/assets/duck-source.png`, the only original
+  at once. Both are re-cut from the website's `src/assets/duck-source.png`, the only original
   there is, by a new `web/make_mark.py` that exists because the answer to "how was this made"
   was nothing at all. It keeps the old scale deliberately, recovering it by measuring the dark
   visor panel in both images rather than trusting a number, so the mark's weight on the README
   and on the card is unchanged and only the missing part is new. It drops the body at the neck,
   lifts out the heart speech bubble, and refuses to write a file whose ink reaches an edge,
   which is the check that would have caught this. `web/assets/apple-touch-icon.png` was already
-  whole and is left alone. roboglot-web carries its own copies of the two bad exports and needs
+  whole and is left alone. The website carries its own copies of the two bad exports and needs
   the same fix, which is a separate repository and a manual follow-up.
 
 - **`roboglot[lerobot]` installed a LeRobot that could not open a serial port.**
@@ -10968,7 +10987,7 @@ model or by a robot, and the two nightly jobs that watch upstream have been red 
 
 - **The browser demo can drive a model that will not take function tools on Chat
   Completions.** 0.8 taught the Python provider to read that 400, move the whole run to the
-  Responses API and stay there. The demo at <https://www.roboglot.org/simulator> has an OpenAI
+  Responses API and stay there. The demo on the project's website has an OpenAI
   client of its own — the page calls the vendor straight from the browser and there is no
   server here to proxy it through — and that client never learned any of it. So picking
   `gpt-6-astra` in the page ended the run at the first call with the raw vendor message in
@@ -11075,7 +11094,7 @@ model or by a robot, and the two nightly jobs that watch upstream have been red 
   viewer must own the main thread.
 
 - **Outside this repository.** The social preview GitHub serves is a version behind, and there
-  is no API that would let a commit here replace it. roboglot-web carries its own copies of the
+  is no API that would let a commit here replace it. The website carries its own copies of the
   two mark files this release re-cut, so the chinless duck is still live there, and its landing
   copy was written around 0.5.
 
@@ -11088,8 +11107,8 @@ happens, in a `trace` list on every MCP result, and replayable afterwards with `
 And there is a physics simulator, `--robot microduck:mujoco`, which is MuJoCo with upstream's
 own Microduck in it: its meshes, its trained walking policy, its 50 Hz loop and now its scene,
 with Roboglot supplying a twist and a head pose and writing no gait at all. A third strand landed
-in the last day: the browser demo is live at <https://www.roboglot.org/simulator>, rebuilt in the
-roboglot-web design language, with the keyboard and a model driving one duck at the same time and
+in the last day: the browser demo is live on the project's website, rebuilt in the
+website's design language, with the keyboard and a model driving one duck at the same time and
 neither taking turns with the other.
 
 Still nothing has run on a robot, on any of the eight adapters, and the Microduck's own hardware
@@ -11221,8 +11240,8 @@ Known limitations, below, says what each of those leaves open.
   rather than on a stopwatch, so a body that delivers half of what it was asked still walks the
   shape. That is also the correction a model makes, which is the point of them being here.
 - **A browser demo, so trying Roboglot costs nobody an install** (`web/`, a static page with no
-  build step, live at `www.roboglot.org/simulator`). roboglot-web, the separate project that owns
-  that domain, builds it by fetching this directory at a pinned commit, and `vercel.json` here
+  build step, live at `/simulator` on the project's website). The website, a separate project that
+  owns its domain, builds it by fetching this directory at a pinned commit, and `vercel.json` here
   rewrites `/simulator/*` so this project also answers on the mount if it is ever deployed on
   its own. Locally it is `python web/serve.py`, then <http://localhost:8000/simulator/> — a
   stdlib server that mounts the directory the way the deploy does. `python -m http.server
@@ -11243,9 +11262,9 @@ Known limitations, below, says what each of those leaves open.
   job that is the demo's whole argument — whether anything here reads English — and no longer
   decides whether you may drive at all.
 - **The page wears Roboglot's own mark, and points back at what it is a demo of.** It is in the
-  roboglot-web design language rather than an emoji and a default stylesheet. The brand lockup is
+  website's design language rather than an emoji and a default stylesheet. The brand lockup is
   the way home, and "What is this?" answers with the product page rather than a build guide.
-  Both are absolute `https://www.roboglot.org/` URLs rather than a bare `/`, because this file is
+  Both are absolute URLs on the project's website rather than a bare `/`, because this file is
   fetched into another project's build and `web/serve.py` redirects the local root straight back
   to `/simulator/`.
 - **The demo is one screen, and its bays have names.** A first-time visitor landed, saw the
@@ -11400,7 +11419,7 @@ Known limitations, below, says what each of those leaves open.
   enabled, and it was never the deployment this project uses: the address it promised was a
   github.io one that would have 404ed. `vercel.json` replaces it, with the install and the build
   stubbed out because there is nothing to build — every dependency in that directory is a CDN URL
-  the page fetches at run time. And because roboglot-web fetches this directory at build time, a
+  the page fetches at run time. And because the website fetches this directory at build time, a
   push to `main` touching `web/` pings a deploy hook
   (`.github/workflows/refresh-the-simulator.yml`) asking that site to rebuild. It is inert until
   `VERCEL_DEPLOY_HOOK` exists — a missing secret says so and exits zero, rather than showing a

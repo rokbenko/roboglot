@@ -30,7 +30,8 @@ A hosted System One LLM, and the one every other row is imitating.
   of a server of your own, typed for this row with no `--decision-url` stops the run before
   anything is sent, and `ROBOGLOT_DECISION_KEY` is not read here.
 * **The extra.** `roboglot[decision]`, the client and nothing else.
-* **Python 3.10 or newer,** the client's floor: `typesafe-sdk` 0.7.1 needs it.
+* **Python 3.11 or newer,** Roboglot's own floor, and the client's since `typesafe-sdk`
+  0.7.6. The 0.7.1 this page read needed 3.10.
 * **The client.** `typesafe-sdk` is MIT-licensed, read here at **0.7.1** (published to PyPI
   2026-09-21, read 2026-09-22), against the LLM id `jev-1.13.0` the row then pinned. The row pins
   `jev-1.14.0`, TypeSafe's newest, since 2026-11-14.
@@ -150,7 +151,7 @@ What was read, what is assumed, and where the page stands.
 | `CONFIDENCE_MEANS_THE_SAME` | that its confidence is comparable to the one Roboglot's floors were set against. Here it is the same LLM those numbers came from, which is as close as this gets | nothing automatic; `--decision-mode shadow` records what it would have chosen without letting it act, which is how the floors get re-tuned |
 | `LATENCY_UNDER_ONE_SECOND` | that 0.114 s on TypeSafe's own task holds on a robot's state over your own network. Nobody has measured it against a robot | `TIMEOUT_S` is 1.0 s, enforced with `asyncio.timeout` around `decide()` in `stepper.py` so it holds whatever the backend is; a turn that runs out escalates to the pilot LLM and the record says how long it waited |
 | `USAGE_REPORTED` | whether the token counts come back on a real call. Both are typed optional and documented as absent where the API did not report one | where a count is missing or is not a measurement, Roboglot estimates the request at four characters to the token and marks the turn `usage_estimated`; at $0.042 per million the money either way is a rounding error, and the flag is there so nobody reads the estimate as an invoice |
-| `PYTHON_FLOOR` | that the SDK's own 3.10 floor is the SDK's problem | nothing; `roboglot[decision]` is a small HTTP client that runs on Roboglot's own Python, and the LLM runs on TypeSafe's machines |
+| `PYTHON_FLOOR` | that the SDK's own floor, 3.10 up to 0.7.5 and 3.11 from 0.7.6, is the SDK's problem | nothing; `roboglot[decision]` is a small HTTP client that runs on Roboglot's own Python, and the LLM runs on TypeSafe's machines |
 | `PATH_IS_HARDCODED` | that `/v1/systemone` stays where it is | nothing it can do, and nothing a gateway under a prefix of its own needs: a path on the address is kept, with the constant after it. The routes out of reach, and why OpenRouter would need a row of its own, are under [What to know](#what-to-know-before-you-point-a-robot-at-it). The SDK's issue #7 asking for the path to be configurable was closed unresolved |
 
 ## Status
