@@ -79,9 +79,12 @@ class DefaultAsyncHttpxClient:
 # (`openai_headers.own_headers`). 3.43.0 and 3.46.0, which the lock held next, were
 # run against this model on 2026-11-09 and are the kind 3.22.1 is. So is 3.51.0, which the lock
 # held from 2026-11-16: its `openai/_client.py` and `openai/_base_client.py` are 3.46.0's byte for
-# byte, and it was run against this model that day. So is 3.59.0, the release the lock holds since:
-# its `openai/_client.py` is 3.51.0's byte for byte, nothing in its `openai/_base_client.py` that
-# touches a header changed, and it was run against this model on 2026-12-03.
+# byte, and it was run against this model that day. So is 3.59.0, which the lock held next: its
+# `openai/_client.py` is 3.51.0's byte for byte, nothing in its `openai/_base_client.py` that
+# touches a header changed, and it was run against this model on 2026-12-03. So is 3.68.0, the
+# release the lock holds since 2026-12-13: its `openai/_client.py` is 3.59.0's byte for byte,
+# nothing in its `openai/_base_client.py` that touches a header changed, and it was run against
+# this model that day.
 
 RELEASES = ("1.66", "3.1", "3.6", "3.22")
 """Four kinds of release inside the extras' range, by the first cached release of each. `1.66`,
@@ -107,6 +110,7 @@ READ = {
     "3.46.0": "3.22",
     "3.51.0": "3.22",
     "3.59.0": "3.22",
+    "3.68.0": "3.22",
 }
 """Each release that was read, and the kind of release it is. A release that is not here has
 not been read, and nothing says which kind it is."""
