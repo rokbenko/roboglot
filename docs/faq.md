@@ -66,7 +66,7 @@ No, and that is the whole reason it is allowed near a robot.
 TypeSafe, whose Jev was the first of them and gave the wire format its name, put it as *"LLMs
 produce words for people. Jev produces typed decisions"*. The same holds for OpenAI's
 Decisions API, the open servers you run yourself, the checkpoint that loads into this process,
-and anything else you point `--decision-url` at.
+and anything else you point `--decision-url` at, with `--decision-key` for one that checks a key.
 
 [guides/decision-llms/README.md](guides/decision-llms/README.md) says what they do, what they
 deliberately cannot, and roughly what they save.

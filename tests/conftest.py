@@ -419,13 +419,15 @@ def _no_llm_override(monkeypatch: pytest.MonkeyPatch) -> None:
     every run, and `ROBOGLOT_DECISION_FRAMES` shows it the camera. The CLI loads a developer's
     `.env` in its root callback, so one line in an untracked file could make half this suite
     assert against a pilot nobody chose, pay for a stepper nobody asked for, or refuse a run
-    for frames nobody asked for. Empty reads as unset everywhere any of them is consumed, and
-    unlike `delenv` it survives `load_dotenv`, which does not overwrite a name already in the
+    for frames nobody asked for. `ROBOGLOT_DECISION_KEY` would send a key where the suite
+    asserts the word. Empty reads as unset everywhere any of them is consumed, and unlike
+    `delenv` it survives `load_dotenv`, which does not overwrite a name already in the
     environment. The tests that exercise them set them themselves."""
     monkeypatch.setenv("ROBOGLOT_LLM", "")
     monkeypatch.setenv("ROBOGLOT_DECISION_LLM", "")
     monkeypatch.setenv("ROBOGLOT_DECISION_MODE", "")
     monkeypatch.setenv("ROBOGLOT_DECISION_URL", "")
+    monkeypatch.setenv("ROBOGLOT_DECISION_KEY", "")
     monkeypatch.setenv("ROBOGLOT_DECISION_FRAMES", "")
 
 

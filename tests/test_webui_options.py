@@ -17,6 +17,7 @@ from roboglot.perception import DETECTOR_CHOICES
 from roboglot.webui.options import (
     LEFT_OUT,
     PANELS,
+    SECRET_ENV,
     _kind,
     argv_for,
     body_refusal,
@@ -107,11 +108,29 @@ def test_an_earlier_typers_option_is_read_by_its_click_type(name: str, kind: str
 
 
 def test_a_secret_never_reaches_the_command_line() -> None:
-    secrets = {"api_key": "sk-live", "token": "t0k", "host_token": "h0st", "policy_token": "p0l"}
+    secrets = {
+        "api_key": "sk-live",
+        "token": "t0k",
+        "host_token": "h0st",
+        "policy_token": "p0l",
+        "decision_key": "d3c",
+    }
     argv = argv_for("run", {**secrets, "goal": "wave"})
     assert argv == ["run", "--goal", "wave"]
     assert not set(argv) & set(SECRET_FLAGS)
     assert {o.name for o in options("run") if o.secret} == set(secrets)
+
+
+@pytest.mark.parametrize("command", ["run", "drive"])
+def test_a_decision_servers_key_reaches_a_run_by_its_variable_alone(command: str) -> None:
+    """`--decision-key` is offered as a session key, handed to a run as `ROBOGLOT_DECISION_KEY`,
+    which both commands read when the flag is absent, and never put on the command line, beside
+    the decision LLM it goes with or not."""
+    option = next(o for o in options(command) if o.name == "decision_key")
+    assert option.secret and SECRET_ENV["decision_key"] == "ROBOGLOT_DECISION_KEY"
+    chosen = {"decision_llm": "local", "decision_url": "http://127.0.0.1:8000", "decision_key": "d"}
+    argv = argv_for(command, chosen)
+    assert "--decision-llm" in argv and not any("--decision-key" in a or a == "d" for a in argv)
 
 
 @pytest.mark.parametrize("command", ["run", "drive"])

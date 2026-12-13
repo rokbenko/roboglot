@@ -51,6 +51,8 @@ post to.
 
 A test reads the address, the LLM id, the key, the install line and the extra back off this page.
 `--decision-url` overrides the address, and `--decision-llm opendecision:<id>` the LLM id.
+`--decision-key` would send a key in place of the word `local`, which this server never asks for:
+it checks no key at all (Auth, below).
 
 ## What it costs
 

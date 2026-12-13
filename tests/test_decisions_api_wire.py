@@ -33,6 +33,7 @@ import asyncio
 import contextlib
 import dataclasses
 import hashlib
+import importlib
 import io
 import json
 import re
@@ -51,9 +52,9 @@ from PIL import Image
 from typer.testing import CliRunner
 
 from roboglot.agent.decision import decisions_api
-from roboglot.agent.decision.base import TIMEOUT_S
+from roboglot.agent.decision.base import TIMEOUT_S, DecisionError
 from roboglot.agent.decision.catalogue import PRESETS
-from roboglot.agent.decision.factory import make_decision_llm, resolve_decision_price
+from roboglot.agent.decision.factory import ENV_KEY, make_decision_llm, resolve_decision_price
 from roboglot.agent.decision.stepper import Call, Stepper, build_questions
 from roboglot.agent.providers.pricing import cost_usd
 from roboglot.agent.transcript import Transcript
@@ -383,6 +384,106 @@ async def test_a_redirect_is_never_followed_so_nothing_reaches_where_it_points(
         assert e.value.status_code == 307
         assert len(stand_in.requests) == 1
         assert elsewhere.requests == [], "the redirect was followed"
+
+
+# ── a key of your own (`--decision-key`) ────────────────────────────────────────────────
+
+MINE = "dk-wire-not-a-real-key-4242"
+"""A key of your own, never a real one: every request here reaches 127.0.0.1 or nothing."""
+
+
+@pytest.fixture
+def _sends_caught(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Every request the SDK's HTTP client would send, caught in this process before any name is
+    looked up or any connection made, and answered 418 there, by httpx2 and, under the floor's
+    SDK, httpx: each kept as its method, where it would have gone and its authorization line."""
+    caught: list[str] = []
+
+    def catching(library: Any) -> Any:
+        async def send(self: Any, request: Any, **kwargs: Any) -> Any:
+            caught.append(f"{request.method} {request.url} {request.headers.get('authorization')}")
+            return library.Response(418, request=request)
+
+        return send
+
+    for name in ("httpx2", "httpx"):
+        try:
+            library = importlib.import_module(name)
+        except ImportError:
+            continue
+        monkeypatch.setattr(library.AsyncClient, "send", catching(library))
+    return caught
+
+
+async def test_a_key_of_your_own_is_the_one_authorization_a_server_you_run_is_sent(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Through the real SDK, beside the gateway's `Authorization` line this module keeps in
+    `OPENAI_CUSTOM_HEADERS`: the key of your own, typed or from the variable, is the one line that
+    arrives, where the word went without it, and nothing the SDK reads for itself rides along."""
+    questions = {"done": {"type": "noul", "instructions": "i"}}
+    with FakeOpenAIDecisions() as stand_in:
+        await make_decision_llm(OPENAI, url=stand_in.url, key=MINE).decide({"goal": "g"}, questions)
+        monkeypatch.setenv(ENV_KEY, f"{MINE}-env")
+        await make_decision_llm(OPENAI, url=stand_in.url).decide({"goal": "g"}, questions)
+    typed, from_the_variable = stand_in.posts()
+    assert typed.every("authorization") == [f"Bearer {MINE}"]
+    assert from_the_variable.every("authorization") == [f"Bearer {MINE}-env"]
+    for post in (typed, from_the_variable):
+        for name in AMBIENT_NAMES[1:]:
+            assert post.every(name) == [], name
+
+
+@pytest.mark.usefixtures("_nothing_leaves_the_machine")
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://api\u3002openai.com",
+        "https://api\uff0eopenai\uff0ecom",
+        "http://eu.api.openai.com\uff61",
+        "https://api.typesafe.ai",
+        "http://api.typesafe.ai",
+    ],
+    ids=["U+3002", "U+FF0E", "U+FF61 at the end", "typesafe", "typesafe over plain http"],
+)
+async def test_a_key_of_your_own_is_refused_before_any_request_to_a_vendors_host(
+    url: str, _sends_caught: list[str], _no_request_reaches_openai: list[str]
+) -> None:
+    """OpenAI's host spelled with a full stop from another script, which httpx reads as OpenAI's,
+    and TypeSafe's hosted API: the real client is never built with a key of yours for either, and
+    nothing is sent. Were it built, its request would be caught here, in the process."""
+    with pytest.raises(DecisionError):
+        llm = make_decision_llm(OPENAI, url=url, key=MINE)
+        await llm.decide({"goal": "g"}, {"done": {"type": "noul", "instructions": "i"}})
+    assert _sends_caught == [] and _no_request_reaches_openai == []
+
+
+@pytest.mark.usefixtures("_nothing_leaves_the_machine")
+@pytest.mark.parametrize(
+    ("url", "reached"),
+    [
+        ("http://api\u3002openai.com", "api.openai.com"),
+        ("http://eu\uff0eapi\uff0eopenai\uff0ecom", "eu.api.openai.com"),
+        ("https://api.typesafe.ai", "api.typesafe.ai"),
+    ],
+    ids=["U+3002", "U+FF0E, a regional host", "typesafe"],
+)
+async def test_the_real_client_is_read_back_by_either_scheme_as_its_http_client_reads_it(
+    url: str,
+    reached: str,
+    monkeypatch: pytest.MonkeyPatch,
+    _sends_caught: list[str],
+    _no_request_reaches_openai: list[str],
+) -> None:
+    """The checks before the build read the address as written. With them taken away, the client
+    the real SDK built is read back as its HTTP client reads the host, by either scheme, before
+    anything is sent, and a key of yours still goes to no host of OpenAI's or TypeSafe's."""
+    monkeypatch.setattr(decisions_api, "refuses_your_key", lambda url: None)
+    said = f"would send a key of your own to {reached}, "
+    with pytest.raises(DecisionError, match=re.escape(said)):
+        llm = decisions_api.DecisionsAPILLM(OPENAI, url=url, key=MINE)
+        await llm.decide({"goal": "g"}, {"done": {"type": "noul", "instructions": "i"}})
+    assert _sends_caught == [] and _no_request_reaches_openai == []
 
 
 def test_the_state_and_the_questions_on_the_wire_are_the_ones_the_record_describes(

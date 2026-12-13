@@ -74,6 +74,14 @@ another machine a token of its own. In code, use the new Python names, `RobotTra
   Ember and Muse Wonder (a preview), and Claude Fable 5.2 and Gemini 4 Hydrogen on OpenRouter.
   `roboglot list-models` prints them all.
 
+**Decision LLMs**
+
+- **`--decision-key` and `ROBOGLOT_DECISION_KEY` give a decision server of your own its key.** On
+  `run` and `drive` it is sent as the bearer token in place of the word `local`, and hidden
+  wherever Roboglot prints or writes. TypeSafe's hosted API and OpenAI's hosts are never sent it:
+  typed for one of those, for `laya` or for a plugin, it stops the run. Without either, nothing
+  changes.
+
 **For adapter authors and contributors**
 
 - **`roboglot.adapters.base` names the Pythons LeRobot installs on.** `LEROBOT_PYTHONS` is
@@ -1397,8 +1405,8 @@ another machine a token of its own. In code, use the new Python names, `RobotTra
 **Decision LLMs**
 
 - **The Jetson guide puts `opendecision` on the board, and Kev's page says what Kev's README now
-  does.** `--host 0.0.0.0` moves Kev off `127.0.0.1`, and `KEV_API_KEY` makes it ask for a key
-  Roboglot has no way to send. SECURITY.md says the same.
+  does.** `--host 0.0.0.0` moves Kev off `127.0.0.1`, and `KEV_API_KEY` makes it ask for a key,
+  which `--decision-key` sends. SECURITY.md says the same.
 - **The decision LLM pages say what holds now where they said what held when read.** OpenAI's
   names the openai 3.68.0 the lock carries, where it named 3.22.1, and the Decisions API as
   generally available. Jev's asks for Python 3.11, which `typesafe-sdk` 0.7.6 needs, and

@@ -254,7 +254,8 @@ class ProviderRow:
     extra: str
     version: str | None
     key: str
-    """Masked, or empty when there is none."""
+    """Masked, or empty when there is none. `set` for a key of your own (`key_from`), which is
+    shown nowhere, not even masked."""
     key_env: str
     key_optional: bool
     """A local server does not need one; a cloud provider cannot run without it."""
@@ -271,7 +272,9 @@ class ProviderRow:
     vendor's default and not what the environment asked for."""
     key_from: str = ""
     """The second name the key was found under (`KEY_FALLBACKS`), when `key_env` was empty: the
-    provider reads it there too, so a row that said `key_env unset` would be wrong about a run."""
+    provider reads it there too, so a row that said `key_env unset` would be wrong about a run.
+    For a decision LLM, `ROBOGLOT_DECISION_KEY`, on a row a server of your own answers for, which
+    is sent that key in place of the word."""
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -1866,15 +1869,25 @@ def collect(
     # listing endpoint to knock on.
     from roboglot.agent.decision.catalogue import IN_PROCESS, SYSTEM_ONE
     from roboglot.agent.decision.factory import (
+        ENV_KEY,
         find_preset,
         preset_names,
         resolve_decision_llm,
         resolve_decision_url,
+        sends_your_key,
     )
 
+    own_key = (os.environ.get(ENV_KEY) or "").strip()
     for decision_name in preset_names():
         spec = find_preset(decision_name)
         decision_key = os.environ.get(spec.key_env, "") if spec.key_env else ""
+        # A key of your own is said to be set, and where it came from, on the rows a run with no
+        # --decision-url would send it to in place of the word, and on no other: a vendor's
+        # hosted API is sent its own key, and the row's own cell says whether that one is set.
+        # None of it is shown, not even masked as a vendor's key is: it is a key somebody chose
+        # for a server of their own, short enough perhaps that its ends are most of it, and this
+        # screen is pasted into issues.
+        own_key_goes = bool(own_key) and sends_your_key(spec)
         where = resolve_decision_url(spec) or ""
         if spec.backend == IN_PROCESS:
             # It has no address at all, and a blank cell there reads as an address somebody
@@ -1897,7 +1910,7 @@ def collect(
                 # definition and has no import to probe: "?" is this file's word for "here,
                 # and it did not say which version".
                 version=_installed(spec.sdk) if spec.sdk else "?",
-                key=_mask(decision_key) if decision_key else "",
+                key="set" if own_key_goes else (_mask(decision_key) if decision_key else ""),
                 key_env=spec.key_env or "",
                 # A server you run yourself wants no key and is sent NO_KEY, so an empty cell
                 # there is not a machine with something missing.
@@ -1905,6 +1918,7 @@ def collect(
                 llm_id=resolve_decision_llm(spec) or "auto (the server names it)",
                 url=where,
                 pinned=bool(spec.llm_env and os.environ.get(spec.llm_env)),
+                key_from=ENV_KEY if own_key_goes else "",
             )
         )
 
@@ -2354,7 +2368,13 @@ def _steppers_table(report: DoctorReport) -> Any:
             else Text.assemble(("missing", ui.STYLES["warn"]), "\n", (f"({row.extra})", ""))
         )
         key: Any
-        if row.key:
+        if row.key and row.key_from:
+            # a key of your own, said to be set by the name of the variable it came from, in the
+            # words the cells around it use for a vendor's, and none of it shown. That one cell
+            # folds rather than elides, because the name is what a reader looks up, and every
+            # other cell is cut where it always was
+            key = Text(f"{row.key_from} set", style=ui.STYLES["ok"], overflow="fold")
+        elif row.key:
             key = ui.plain(row.key, style=ui.STYLES["ok"])
         elif row.key_optional:
             key = Text("none needed", style=ui.STYLES["muted"])

@@ -59,8 +59,9 @@ A decision LLM has no `upstream_api.py`, so every name Roboglot spells lives in
 | `sdk` | `typesafe_sdk`, the import that says whether that extra is here |
 
 A test checks that this page carries the row's url, LLM id, install line and extra, so a row that
-changes without its page fails the suite. `--decision-url` overrides the address and
-`--decision-llm openjev:openjev-0.1` the LLM id.
+changes without its page fails the suite. `--decision-url` overrides the address,
+`--decision-llm openjev:openjev-0.1` the LLM id, and `--decision-key` the word `local` the key
+field carries.
 
 ## What it costs
 
@@ -95,7 +96,9 @@ changes without its page fails the suite. `--decision-url` overrides the address
 > `OPENJEV_HOST=0.0.0.0` inside the container but its README's command publishes
 > `127.0.0.1:8080:8080`. Move either off it and you have put an unauthenticated inference server on
 > a network: there is no key unless `OPENJEV_API_KEY` is set, and Roboglot sends this row the literal
-> `local`, so an OpenJev started with `OPENJEV_API_KEY` refuses Roboglot.
+> `local` unless `--decision-key` or `ROBOGLOT_DECISION_KEY` gives another, so an OpenJev started
+> with `OPENJEV_API_KEY` refuses Roboglot until it is given the same value. `OPENJEV_ORIGIN_SECRET`
+> is still out of reach, because Roboglot never sends `X-Origin-Secret`.
 
 ## How it was checked
 
@@ -105,7 +108,7 @@ What was read, what is assumed, and where the page stands.
 
 | Thing | Value | What Roboglot does with it |
 |---|---|---|
-| Address and auth | `OPENJEV_HOST` 127.0.0.1 and `OPENJEV_PORT` 8080 (`openjev/__main__.py`); `docker/Dockerfile` sets `OPENJEV_HOST=0.0.0.0` inside the container, and the README's command publishes `127.0.0.1:8080:8080`, so it is reachable from the host either way. No auth unless `OPENJEV_API_KEY` is set, then `Authorization: Bearer`, with an optional second gate, `X-Origin-Secret`, when `OPENJEV_ORIGIN_SECRET` is; `GET /health` is behind neither, because the middleware guards only `/v1/` | the row's `url` is `http://127.0.0.1:8080` and `--decision-url` is how you say otherwise; the row has no `key_env`, so `systemone.py` hands the SDK `NO_KEY`, the literal word `local`, which it sends as `Authorization: Bearer local`: a keyed OpenJev answers that with a 401, and no `X-Origin-Secret` is ever sent |
+| Address and auth | `OPENJEV_HOST` 127.0.0.1 and `OPENJEV_PORT` 8080 (`openjev/__main__.py`); `docker/Dockerfile` sets `OPENJEV_HOST=0.0.0.0` inside the container, and the README's command publishes `127.0.0.1:8080:8080`, so it is reachable from the host either way. No auth unless `OPENJEV_API_KEY` is set, then `Authorization: Bearer`, with an optional second gate, `X-Origin-Secret`, when `OPENJEV_ORIGIN_SECRET` is; `GET /health` is behind neither, because the middleware guards only `/v1/` | the row's `url` is `http://127.0.0.1:8080` and `--decision-url` is how you say otherwise; the row has no `key_env`, so `systemone.py` hands the SDK `NO_KEY`, the literal word `local`, which it sends as `Authorization: Bearer local`: a keyed OpenJev answers that with a 401 unless `--decision-key` or `ROBOGLOT_DECISION_KEY` hands it the key instead, and no `X-Origin-Secret` is ever sent |
 | LLM ids | `MODEL_ALIASES` is `openjev-latest` and `openjev-0.1`, and `SDK_ALIASES` is `jev-latest` and `jev-preview`, "accepted so TypeSafe's SDKs work unchanged"; anything else is 400 `{"detail": {"error_type": "api_usage_error", "message": "Unknown model: <name>"}}`, unless `OPENJEV_MODEL_ROUTES` forwards that name to another container. The response `model` is always the literal `openjev-0.1` (`MODEL_VERSION`) whichever alias you sent, and `GET /v1/models` lists `openjev-latest`, `openjev-0.1` and `diffusiongemma-26b`, and any name `OPENJEV_MODEL_ROUTES` adds -- not the `jev-*` aliases, which do work -- in a `{"models": [...]}` shape rather than OpenAI's `{"object":"list","data":[...]}` | the row pins `openjev-latest` rather than inheriting Jev's own pinned id, which would be a 400 on every single request; nothing reads `/v1/models`, so a record naming `openjev-latest` and an answer naming `openjev-0.1` are the same turn |
 | Caps | a choice takes as many options as the tokenizer has one-token labels, at most `MAX_CHOICES` 255, "Jev's limit on one choice's options", and more is 400 `Too many choices. Must have at most <n> choices.`; a score takes at most 10 levels; one read takes at most `MAX_LABEL_IDS` 512 label tokens, "the image raises it from 128"; a request takes at most 256 questions (`OPENJEV_MAX_QUESTIONS`), 8 images and a 64 MiB body; and a single-option choice or single-level score is answered locally at probability 1.0 and bills no tokens (`engine.build_schema` puts them in `forced`) | theoretical here: Roboglot's largest Choice on any shipped body is 28 options, every core and body verb that can be one plus `escalate`, far under every one of these; and every Choice Roboglot sends has at least two options, `next_verb` with `escalate` and `feasible` with its three answers, so none is `forced` |
 | Confidence, noise and the seed | confidence is `1 - H(p)/ln K`, clamped to 0..1; a request with a slot whose entropy exceeds `OPENJEV_AUTO_THRESHOLD` (0.1) is read again with fresh noise, up to `OPENJEV_AUTO_MAX` (4) reads in all, and averaged, and "re-reads are the server's own policy and are not billed", while `samples`, a field Roboglot never sends, bills every read it asks for; the seed is sha256 over the state, the questions and any image URLs, "Same request, same noise draws: answers are reproducible." | the confidence is compared against `FLOORS` in `stepper.py`, two of them numbers TypeSafe publish and two of them Roboglot's own and not this server's; identical turns get identical answers, which is what makes a shadow-mode bench replayable |

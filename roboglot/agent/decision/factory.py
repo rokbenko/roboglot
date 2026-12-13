@@ -1,7 +1,7 @@
-"""`--decision-llm jev`, `--decision-url`, `--decision-mode`, `--decision-frames` to something
-that answers.
+"""`--decision-llm jev`, `--decision-url`, `--decision-key`, `--decision-mode`, `--decision-frames`
+to something that answers.
 
-Four flags and five variables resolve here, in one place, so that a refusal can name where a
+Five flags and six variables resolve here, in one place, so that a refusal can name where a
 value came from: a flag somebody has just typed and a line in a `.env` they have forgotten
 want different sentences. Nothing in this module imports a backend until a run has named one,
 and nothing imports `typesafe_sdk`, `openai` or `laya` at all -- the classes that do are one
@@ -28,6 +28,8 @@ from roboglot.agent.decision.base import (
     DecisionLLM,
     DecisionMissingKey,
     DecisionNotInstalled,
+    clean_key,
+    refuses_your_key,
 )
 from roboglot.agent.decision.catalogue import DECISIONS_API, IN_PROCESS, SYSTEM_ONE
 from roboglot.agent.decision.catalogue import ENTRY_POINT_GROUP as ENTRY_POINT_GROUP
@@ -42,6 +44,10 @@ from roboglot.command import readable_url, redacted_url
 ENV_LLM = "ROBOGLOT_DECISION_LLM"
 """Which decision LLM, in the shape `--decision-llm` takes. `off` here is off."""
 ENV_URL = "ROBOGLOT_DECISION_URL"
+ENV_KEY = "ROBOGLOT_DECISION_KEY"
+"""The key a decision server of your own is sent in place of the word `base.NO_KEY`, as
+`--decision-key` gives it, and the flag beats it. Read only where the word would go
+(`resolve_decision_key`), so a line of it left in a `.env` never reaches a vendor's hosted API."""
 ENV_MODE = "ROBOGLOT_DECISION_MODE"
 ENV_FRAMES = "ROBOGLOT_DECISION_FRAMES"
 """Whether the decision LLM is shown the robot's camera, as `--decision-frames` says it: one of
@@ -343,6 +349,112 @@ def sends_key(spec: DecisionSpec, url: str | None = None) -> bool:
     return True
 
 
+def sends_the_word(spec: DecisionSpec, url: str | None = None) -> bool:
+    """Whether a run of this row at this address is sent `base.NO_KEY`, the word.
+
+    Every row reached over the network whose vendor's key does not go there (`sends_key`): a System
+    One server you run, `jev` at a `--decision-url` among them, and `openai` at any address that
+    is not one of OpenAI's own hosts. Never a row in this process, which sends nothing anywhere,
+    and never a plugin, whose client sends whatever it sends."""
+    return spec.backend in (SYSTEM_ONE, DECISIONS_API) and not sends_key(spec, url)
+
+
+def sends_your_key(spec: DecisionSpec, url: str | None = None) -> bool:
+    """Whether a run of this row at this address is sent a key of your own, `--decision-key` or
+    `ROBOGLOT_DECISION_KEY`, in place of the word (`resolve_decision_key`).
+
+    Wherever the word goes (`sends_the_word`), but for an address on one of OpenAI's own hosts or
+    TypeSafe's, by any scheme or port, on a host written beyond ASCII or a host name written
+    with a percent sign, which the HTTP client or a proxy may read as one of those, or with no
+    host that can be read
+    (`base.refuses_your_key`): a row pointed there is sent the word as it always was, and never a
+    key of yours. `openai` itself is sent `OPENAI_API_KEY` alone at OpenAI's own API, which
+    `sends_the_word` has already said."""
+    if not sends_the_word(spec, url):
+        return False
+    return refuses_your_key(resolve_decision_url(spec, url) or "") is None
+
+
+def _no_place_for_a_key(spec: DecisionSpec, url: str | None) -> str:
+    """Why `--decision-key` can go nowhere on a run of this row at this address, in the sentence
+    the run stops on: the address is OpenAI's or TypeSafe's, or the row's vendor's own, where its
+    own key goes, or its host is written beyond ASCII or is a name written with a percent sign,
+    or no host can be read in it, or the row has no server for Roboglot to send one to."""
+    said = "--decision-key goes to a decision server of your own, and "
+    if spec.backend == IN_PROCESS:
+        return said + (
+            f"--decision-llm {spec.name} runs in this process, with no server to send it to: "
+            "drop --decision-key"
+        )
+    if spec.backend not in (SYSTEM_ONE, DECISIONS_API):
+        return said + (
+            f"--decision-llm {spec.name} is a plugin, whose own client decides what it sends: "
+            "drop --decision-key"
+        )
+    from roboglot.agent.decision.decisions_api import is_openai_host
+
+    address = resolve_decision_url(spec, url) or ""
+    shown = redacted_url(address) if readable_url(address) else "that address"
+    if spec.backend == DECISIONS_API and is_openai_host(address):
+        where = f"{shown} is OpenAI's own API, which is sent {spec.key_env} alone"
+    elif (why := refuses_your_key(address)) is not None:
+        return said + why
+    else:
+        where = (
+            f"--decision-llm {spec.name} with no --decision-url is its vendor's hosted API, "
+            f"which is sent {spec.key_env} alone"
+        )
+    return said + (
+        f"{where}: drop --decision-key, or give --decision-url the address of your own server"
+    )
+
+
+def resolve_decision_key(
+    flag: str | None,
+    *,
+    spec: DecisionSpec | None,
+    url: str | None = None,
+    refused: bool = False,
+) -> str | None:
+    """`--decision-key`, then `ROBOGLOT_DECISION_KEY`, then none: the key a decision server of your
+    own is sent in place of the word `base.NO_KEY`, or None, which leaves the word to go as it
+    always has, byte for byte.
+
+    It goes only where the word goes, and never to one of OpenAI's own hosts or TypeSafe's, to a
+    host written beyond ASCII or a host name written with a percent sign, which the HTTP client
+    or a proxy may read as one of them, or to an address with no host that can be read
+    (`sends_your_key`).
+    A vendor's hosted API is sent that vendor's key alone, `openai` at OpenAI's own hosts and
+    `jev` with no address; a row in this process is sent nothing; a plugin's client sends what it
+    sends. A key typed on the line for one of those, or with no decision LLM named at all, has
+    nowhere to go that it was meant for, so it stops the run before anything is sent, in a
+    sentence that says why. The variable is simply not read there, and is no mistake: it may be
+    set for another server, as `ROBOGLOT_DECISION_URL` may.
+
+    `url` is the address the run was given, read the way every other rule here reads it
+    (`resolve_decision_url`), so the key is decided on the one address the price and the frames
+    are decided on. A blank flag is a shell saying unset, as a blank `--decision-mode` is, and
+    lets the variable behind it be heard. `refused` is `--decision-llm off` said on the line,
+    which sends nothing anywhere and so is refused nothing. A key that is kept is held to
+    `base.clean_key`, whose refusal names where it came from and never quotes it."""
+    typed = (flag or "").strip()
+    raw = typed or (os.environ.get(ENV_KEY) or "").strip()
+    if refused or not raw:
+        return None
+    if spec is None:
+        if typed:
+            raise DecisionError(
+                "--decision-key is the key of a decision server of your own, and no decision LLM "
+                f"is named: name the server with --decision-llm (or {ENV_LLM})"
+            )
+        return None
+    if not sends_your_key(spec, url):
+        if typed:
+            raise DecisionError(_no_place_for_a_key(spec, url))
+        return None
+    return clean_key(raw, "--decision-key" if typed else ENV_KEY)
+
+
 def resolve_decision_price(spec: DecisionSpec, url: str | None = None) -> Price:
     """What one question is costed at: `ROBOGLOT_DECISION_PRICE`, then the row's published rate,
     then the self-hosted rate.
@@ -403,6 +515,7 @@ def make_decision_llm(
     llm_id: str | None = None,
     url: str | None = None,
     frames: bool = False,
+    key: str | None = None,
 ) -> DecisionLLM:
     """The thing that answers, built before the robot connects.
 
@@ -414,12 +527,18 @@ def make_decision_llm(
     (`DecisionSpec.sees`), and that row's client refuses again at an address that is not
     OpenAI's. Every other backend is built as it always was and never hears of it, a plugin's
     `make` included.
+
+    `key` is `--decision-key` as it was typed, with `ROBOGLOT_DECISION_KEY` read behind it, as
+    `url` is the flag with its variable behind it (`resolve_decision_key`). A server of your own
+    is handed it in place of the word, and with neither the flag nor the variable every client is
+    built exactly as it was before either existed.
     """
     if frames and not spec.sees:
         raise DecisionError(
             f"--decision-llm {spec.name} is sent text alone, so it cannot be built to be shown "
             "the camera"
         )
+    own_key = resolve_decision_key(key, spec=spec, url=url)
     llm_id = resolve_decision_llm(spec, llm_id)
     url = resolve_decision_url(spec, url)
     if spec.backend == SYSTEM_ONE:
@@ -433,13 +552,13 @@ def make_decision_llm(
             )
         from roboglot.agent.decision.systemone import SystemOneLLM
 
-        return SystemOneLLM(spec, llm_id=llm_id, url=url)
+        return SystemOneLLM(spec, llm_id=llm_id, url=url, key=own_key)
     if spec.backend == DECISIONS_API:
         # Before the plugin lookup below, which would otherwise take this row for a plugin and
         # fail with a `KeyError` the CLI does not catch.
         from roboglot.agent.decision.decisions_api import DecisionsAPILLM
 
-        return DecisionsAPILLM(spec, llm_id=llm_id, url=url, frames=frames)
+        return DecisionsAPILLM(spec, llm_id=llm_id, url=url, frames=frames, key=own_key)
     if spec.backend == IN_PROCESS:
         from roboglot.agent.decision.laya import LayaLLM
 

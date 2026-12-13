@@ -465,13 +465,15 @@ row reuses the pilot's own `roboglot[openai]` rather than adding an extra.
 
 Most of them share a wire format, `POST /v1/systemone`, rather than a vendor. One that speaks
 it needs no new file under `roboglot/`, no new client and no new flag: `systemone.py` already
-talks to it and `--decision-url` already moves it off the port its row expects. It needs four
-things, and a test reads the first three:
+talks to it, `--decision-url` already moves it off the port its row expects, and
+`--decision-key` already carries the key a server of your own may check. It needs four things,
+and a test reads the first three:
 
 1. **The row itself,** one `DecisionSpec` in `PRESETS` in
    `roboglot/agent/decision/catalogue.py`, in the position `roboglot doctor` should print it.
    It holds the name, summary, install line, default url, default LLM id, key variable if it
-   wants one, and price if anybody publishes one.
+   wants one, and price if anybody publishes one. The key variable is a vendor's, for a hosted
+   API: a server people run themselves leaves it out, and `--decision-key` gives it its key.
 2. **`docs/guides/decision-llms/<name>.md`**, copied in shape from an existing page under
    `docs/guides/decision-llms/` ([`local.md`](docs/guides/decision-llms/local.md) is the
    smallest):
@@ -698,7 +700,7 @@ Use the issue templates, and attach:
 > Read the first line of `terminal.txt` before you paste it. Three things are replaced with
 > `***` there:
 >
-> - the values of `--api-key`, `--token`, `--host-token` and `--policy-token`
+> - the values of `--api-key`, `--token`, `--host-token`, `--policy-token` and `--decision-key`
 > - a password or a credential-named query parameter in `--base-url`, `--address`,
 >   `--map-address`, `--camera-url`, `--decision-url` and `--policy-url`
 > - a credential-named key in `--extra-body`.

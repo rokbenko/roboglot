@@ -31,16 +31,19 @@ Why it exists, how a turn is decided and what it is never allowed to do are in
 
 <!-- end generated: decision-rows -->
 
-The four flags:
+The five flags:
 
 * `--decision-llm NAME[:LLM]` names one.
 * `--decision-url` moves its address.
+* `--decision-key` gives a server of your own the key it wants, sent in place of the word `local`
+  and never to TypeSafe's hosted API or one of OpenAI's hosts.
 * `--decision-mode off|shadow|on` says what its answers may do.
 * `--decision-frames` lets the one row that may see be shown the camera, at OpenAI's own hosts
   and only on a run that asks.
 
 Each has a variable of its own (`ROBOGLOT_DECISION_LLM`, `ROBOGLOT_DECISION_URL`,
-`ROBOGLOT_DECISION_MODE`, `ROBOGLOT_DECISION_FRAMES`), and the flags win. How to get each
+`ROBOGLOT_DECISION_KEY`, `ROBOGLOT_DECISION_MODE`, `ROBOGLOT_DECISION_FRAMES`), and the flags
+win. How to get each
 server running is on its own page, the last column, and in the guide's table, which quotes each
 row's install line.
 

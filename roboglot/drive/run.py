@@ -126,6 +126,9 @@ class DriveArgs:
     llm: str | None = None
     decision_llm: str | None = None
     decision_url: str | None = None
+    decision_key: str | None = None
+    """`--decision-key`, the key a decision server of your own is sent in place of the word, as
+    typed: `ROBOGLOT_DECISION_KEY` is read behind it where the decision LLM is resolved."""
     glotfile: str | None = None
     map_address: str | None = None
     yes: bool = False
@@ -480,6 +483,7 @@ async def run_drive(
         parse_decision_llm,
         resolve_decision_address,
         resolve_decision_frames,
+        resolve_decision_key,
         resolve_decision_mode,
         resolve_decision_price,
     )
@@ -611,6 +615,15 @@ async def run_drive(
         # an address the named row can never be handed is a typo, refused on every machine, as
         # `roboglot run` refuses it before it asks whether the decision LLM is here at all
         resolve_decision_address(named[0], args.decision_url)
+    # a key of your own, refused on every machine where it was typed and could go nowhere a key
+    # of your own goes, as `roboglot run` refuses it, before it asks whether the decision LLM is
+    # here at all
+    resolve_decision_key(
+        args.decision_key,
+        spec=named[0] if named is not None else None,
+        url=args.decision_url,
+        refused=said_off,
+    )
     chooser_llm = None
     decision_price = None
     if named is not None:
@@ -622,13 +635,15 @@ async def run_drive(
         else:
             # one client, the fast lane's and every goal's stepper's: a closed question each,
             # and the in-process one takes them one at a time (`LayaLLM._predict`). Built to be
-            # shown frames only where they were asked for, so every other session builds it as
-            # a session always has
+            # shown frames only where they were asked for, and handed a key only where one was
+            # typed, so every other session builds it as a session always has
+            built_with: dict[str, Any] = {}
+            if frames:
+                built_with["frames"] = True
+            if args.decision_key is not None:
+                built_with["key"] = args.decision_key
             chooser_llm = make_decision_llm(
-                spec,
-                llm_id=decision_llm_id,
-                url=args.decision_url,
-                **({"frames": True} if frames else {}),
+                spec, llm_id=decision_llm_id, url=args.decision_url, **built_with
             )
             if stepper:
                 try:

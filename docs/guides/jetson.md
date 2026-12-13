@@ -499,7 +499,9 @@ memory serves everything, that is another tenant, so it belongs in the same budg
 [the table above](#which-llm-fits-which-board).
 
 `--host` does not move a decision LLM. `--decision-url` does, and it already reaches a server
-anywhere.
+anywhere. A server there that checks a key is given it with `--decision-key` or
+`ROBOGLOT_DECISION_KEY`, as its bearer token, and over plain `http://` that key crosses the
+network as readable as the state beside it.
 
 **`opendecision`** is the one that wants neither a GPU nor a key. It is an encoder of about
 400M parameters rather than a generator, small beside the LLM doing the piloting. It does want

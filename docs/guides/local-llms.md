@@ -55,8 +55,9 @@ what they serve. An Ollama that answers is also asked where it put each loaded L
 > * **Several are servers you run on your own machine too,** each with a page under
 >   [the hub's table](decision-llms/README.md#the-ones-roboglot-names). A System One server
 >   speaks `POST /v1/systemone` rather than OpenAI's Chat Completions, so neither `--base-url`
->   nor `--host` reaches one. `--decision-url` does, on a Jetson too, and `--decision-llm`
->   names which one.
+>   nor `--host` reaches one. `--decision-url` does, on a Jetson too, `--decision-llm` names
+>   which one, and `--decision-key` is its key where it checks one, as `--api-key` is the
+>   pilot's.
 >
 > A decision LLM sits in front of whichever provider you did pick, for the turns whose answer
 > is a choice rather than a number. It is off unless you name one:

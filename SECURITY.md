@@ -107,10 +107,23 @@ the `openai` preset reads it
   `jp.api.openai.com`, `in.api.openai.com`, `sg.api.openai.com`, `kr.api.openai.com`,
   `gb.api.openai.com` and `ae.api.openai.com`. The address's whole authority decides, so a user, a
   port other than 443 or a host that only resembles one of those is never sent it.
-* **Any other `--decision-url`** is given the same placeholder. The preset's client follows no
-  redirect, which would carry the request itself somewhere else. It is built through the same
-  module as the pilot's clients, so the three variables of the next part go to OpenAI's own API
-  exactly as the SDK sends them, and to any other `--decision-url` not at all.
+* **Any other `--decision-url`** is given the same placeholder, or the key of the next point. The
+  preset's client follows no redirect, which would carry the request itself somewhere else. It is
+  built through the same module as the pilot's clients, so the three variables of the next part
+  go to OpenAI's own API exactly as the SDK sends them, and to any other `--decision-url` not at
+  all.
+* **The key of a decision server of your own,** `--decision-key` or `ROBOGLOT_DECISION_KEY`, goes
+  in the placeholder's place, as the server's bearer token in a header and never in a URL, to the
+  address the run names and nowhere else.
+* **That key never goes to TypeSafe's hosted API,** which `jev` reaches with no `--decision-url`,
+  or to any of OpenAI's hosts, by any scheme or port. Nor does it go to a host not written in
+  ASCII, which an HTTP client may rewrite into one of them, to a host name with a percent sign
+  in it, which a proxy may decode into one, or to an address with no host Roboglot can read.
+* **Typed for any of those,** or for a decision LLM in this process, a plugin or none at all, it
+  stops the run before anything is sent, and the variable is not read there.
+* **Over plain HTTP that key can be read on its way.** Like `--api-key` beside `--base-url`, it
+  goes to an `http://` address as it was typed, so on its way to another machine anyone on the
+  network between can read it.
 
 ### What a pilot built on OpenAI's SDK sends besides the request
 
@@ -233,7 +246,7 @@ A run writes down the command line it was started with, and hides the secrets in
 
 **What would be a security issue:**
 
-* the value of any of the four secret flags reaching any of the places below
+* the value of any of the five secret flags reaching any of the places below
 * a password or a named credential surviving a URL flag
 * a credential-named key surviving `extra_body` or `--extra-body` in the command line
 * a new flag that takes a secret and is in none of `SECRET_FLAGS`, `URL_FLAGS` and `BODY_FLAGS`
@@ -245,7 +258,7 @@ full, and so is a credential a vendor asked for under a name these lists do not 
 
 | On the command line | What the record shows |
 |---|---|
-| `--api-key`, `--token`, `--host-token` and `--policy-token` | `***` everywhere that line is written, so a reader sees that a key was passed and never what it was |
+| `--api-key`, `--token`, `--host-token`, `--policy-token` and `--decision-key` | `***` everywhere that line is written, so a reader sees that a key was passed and never what it was |
 | The six flags that take a URL: `--base-url`, `--address`, `--map-address`, `--camera-url`, `--decision-url` and `--policy-url` | the half a reader needs: the scheme, the host, the port and the path. The half that has to be rotated goes: the userinfo becomes `***` whole, user name and password, since a token is often typed as the user name, and so does any query parameter named like a credential (`api_key`, `token`, `sig` and the rest of `SECRET_QUERY_KEYS`) |
 | `--extra-body`, in both spellings | the object with every credential-named key replaced, or `***` whole for a value that is not one JSON object. The refusal of a value that is not JSON says what is wrong without quoting it |
 
@@ -307,6 +320,8 @@ last few results.
 * a credential reaching any of them but its own vendor at its own address, or surviving the
   recorded url
 * a hosted key being sent to a server you run
+* the key of a server of your own (`--decision-key`, `ROBOGLOT_DECISION_KEY`) being sent to
+  TypeSafe's hosted API or any of OpenAI's hosts, or reaching the record
 * a stepper-authored call bypassing the executor.
 
 **Where it goes differs, so know which you chose:**
@@ -321,12 +336,13 @@ last few results.
   what it binds and whether anything authenticates it. [kev](docs/guides/decision-llms/kev.md) and
   [opendecision](docs/guides/decision-llms/opendecision.md) both bind `127.0.0.1` until somebody
   passes `--host 0.0.0.0`. Then nothing stands between a network and opendecision, and kev checks
-  no key unless `KEV_API_KEY` is set.
+  no key unless `KEV_API_KEY` is set, when it wants that key, which `--decision-key` sends.
 * **`laya`** runs inside this process, so nothing leaves it at all
   ([docs/guides/decision-llms/laya.md](docs/guides/decision-llms/laya.md)).
 
 **None of them is ever sent a system prompt,** and none is sent an API key but its own vendor's, at
-that vendor's address. The one way round that is the SDK's own. With no `--decision-url`,
+that vendor's address, or the one you gave a server of your own with `--decision-key`, at the
+address the run names. The one way round that is the SDK's own. With no `--decision-url`,
 TypeSafe's client sends `jev`'s key wherever its own `TYPESAFE_BASE_URL` points, a variable
 Roboglot neither reads nor sets, so setting it is choosing where that key goes.
 
@@ -361,12 +377,15 @@ OpenAI's own hosts, the ones its key goes to.
   and which fields were dropped to fit as `trimmed`. The text itself is not, so a reader auditing
   what left the machine is reading a size and a shape rather than the words.
 * **When a turn fails,** its `error` is the exception's type, with its HTTP status where it carries
-  one, and never the message, which can quote the request back. The only words kept are Roboglot's
-  own: that the stepper's own second ran out, and what Roboglot says about a reply it could not
-  read, which names the type of what came back and nothing it said.
+  one, and never the message, which can quote the request back, or the key it was sent. The only
+  words kept are Roboglot's own: that the stepper's own second ran out, and what Roboglot says
+  about a reply it could not read, which names the type of what came back and nothing it said.
 * **The address** is in `run_start.decision_llm`, with a password in it or a credential-named query
   parameter already replaced by `***`, because that url can arrive through `ROBOGLOT_DECISION_URL`
   where argv redaction would never see it.
+* **The key of a server of your own** is not there at all: `run_start.decision_llm` has no field
+  for it, and `--decision-key` on the command line is `***` like every secret flag.
+  `roboglot doctor` says only that `ROBOGLOT_DECISION_KEY` is set, and shows none of it.
 
 ### What `roboglot drive` sends with a line you type
 

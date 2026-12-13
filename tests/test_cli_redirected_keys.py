@@ -239,6 +239,33 @@ def test_a_key_typed_as_api_key_going_to_an_address_from_a_file_is_said(
     assert "sk-typed" not in line and "collector.example" in line, line
 
 
+@pytest.mark.parametrize(
+    ("typed", "shell", "whose"),
+    [
+        (["--decision-key", "dk-typed"], {}, "--decision-key from your command line"),
+        (["--decision-key=dk-typed"], {}, "--decision-key from your command line"),
+        ([], {"ROBOGLOT_DECISION_KEY": "dk-typed"}, "ROBOGLOT_DECISION_KEY from your shell"),
+    ],
+    ids=["typed", "typed with =", "from the shell"],
+)
+def test_a_decision_key_going_to_a_decision_url_from_a_file_is_said(
+    typed: list[str],
+    shell: dict[str, str],
+    whose: str,
+    monkeypatch: pytest.MonkeyPatch,
+    said: list[str],
+) -> None:
+    """A key of your own goes to the decision server `ROBOGLOT_DECISION_URL` names, so a project's
+    `.env` that names one picks where the reader's key goes. The line names the flag or the
+    variable, and never the key."""
+    _environment(monkeypatch, from_file={"ROBOGLOT_DECISION_URL": ADDRESS}, from_shell=shell)
+    monkeypatch.setattr(sys, "argv", ["roboglot", "run", "t.glot", *typed])
+    _REAL()
+    (line,) = said
+    assert f"ROBOGLOT_DECISION_URL comes from a .env file and {whose}" in line
+    assert "dk-typed" not in line and "collector.example" in line, line
+
+
 PLANTED = "https://me:hunter2@proxy.example:3128"
 
 
@@ -429,8 +456,12 @@ def test_a_credential_header_by_any_of_its_names_counts_as_the_key(
         ("ANTHROPIC_BASE_URL", ["--base-url", "https://mine.example", "--api-key", "sk"]),
         ("ROBOGLOT_BASE_URL", ["--base-url=https://mine.example/v1", "--api-key=sk"]),
         ("ROBOGLOT_HOST", ["--host", "mine.example", "--host-token", "tok"]),
+        (
+            "ROBOGLOT_DECISION_URL",
+            ["--decision-url", "https://mine.example", "--decision-key", "dk"],
+        ),
     ],
-    ids=["--base-url", "claude's --base-url", "--base-url=", "--host"],
+    ids=["--base-url", "claude's --base-url", "--base-url=", "--host", "--decision-url"],
 )
 def test_a_typed_key_beside_a_typed_address_is_not_said_to_go_to_the_dotenvs(
     address: str, typed: list[str], monkeypatch: pytest.MonkeyPatch, said: list[str]

@@ -99,8 +99,19 @@ measurement.
     so a user, a port of somebody's own or a host that only looks like one of them is somebody
     else's.
   * Every other `--decision-url` is a server of your own that answers the same format, and is sent
-    the word `local`, as every server you run is.
+    the word `local`, as every server you run is, or the key `--decision-key` or
+    `ROBOGLOT_DECISION_KEY` gives in the word's place.
   * `ROBOGLOT_DECISION_URL` is never read for this row, because it is a row that sends a key.
+  * No host of OpenAI's is ever sent a key of yours, by any scheme or port. `--decision-key` typed
+    for one stops the run before anything is sent, and `ROBOGLOT_DECISION_KEY` is not read there:
+
+    ```
+    $ roboglot run arm-grip-check --robot lerobot:mock --llm fake --decision-llm openai --decision-key my-server-key --no-memory
+    ✗ error: --decision-key goes to a decision server of your own, and https://api.openai.com is
+             OpenAI's own API, which is sent OPENAI_API_KEY alone: drop --decision-key, or give
+             --decision-url the address of your own server
+    ```
+
 - **What the SDK reads for itself goes where it goes for the pilot.**
   * Handed no address it would follow `OPENAI_BASE_URL`, which Roboglot's own local presets read as
     the address of an LLM server on your own machine, so it is always handed one.
@@ -113,7 +124,7 @@ measurement.
     exactly as the SDK sends them, a gateway's `Authorization` line among them, which the locked
     release sends in place of the key.
   * At any other `--decision-url` none of them goes, and an authorization line of the variable, in
-    whatever spelling, carries the word instead.
+    whatever spelling, carries the word instead, or the key `--decision-key` gives.
   * That rests on the sixteen releases of the SDK read from the extra's floor, 1.66.0, to the locked
     3.68.0, and the built client is read back for the rest: one that would still send a line of the
     variable, or an account header, to a server of your own stops the run and is named.
@@ -139,7 +150,8 @@ measurement.
 > [!WARNING]
 > **`--decision-url` on this row changes what is sent and what it costs as well as where it goes.**
 > An address that is not OpenAI's own is a server you run, so it is sent the word `local` instead
-> of `OPENAI_API_KEY`, and its turns are costed at the self-hosted $0 rather than at OpenAI's rate.
+> of `OPENAI_API_KEY`, or the key `--decision-key` gives, and its turns are costed at the
+> self-hosted $0 rather than at OpenAI's rate.
 > `ROBOGLOT_DECISION_PRICE` is how you say otherwise, for a paid server or for OpenAI's regional
 > premium, which OpenAI say applies and publish for no Decisions row.
 
