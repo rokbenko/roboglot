@@ -9,6 +9,13 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
 
 ## [Unreleased]
 
+### Documentation
+
+- **`RELEASING.md` says how many new projects PyPI takes in a day.** One account can create four
+  in any 24 hours, and as many from one address, each slot free again a day after the project
+  that took it. RELEASING.md said to wait 15 minutes and then up to two hours, far short of a
+  day: 0.35.0 brought eleven new projects, and PyPI refused the fifth until the next day.
+
 ## [0.35.0] — 2026-12-13
 
 0.35.0 is the first release under the name Roboglot. Nothing in it reads the earlier name: the
