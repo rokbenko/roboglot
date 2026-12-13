@@ -177,6 +177,10 @@ what each act expected, and what happened
 every record is in /home/robot/demo
 ```
 
+In a run where the household's robot dials first, the `tampered` cell reads `refused: 6.3: the
+hello's answer was refused: 4.4: the signature does not verify with the key
+did:key:z6MkgMbARpC4FnGpbG…`, the same refusal under rule 4.4 inside the answer to its hello.
+
 `--offline` flies both brains on a scripted pilot, so it needs no key and costs nothing, and CI runs
 it that way on Windows, macOS and Linux. Without it, `--llm` and `--base-url` choose the brain both
 robots use, as they do for `roboglot run`. The five acts:
@@ -223,9 +227,13 @@ nothing recovers it)
 start it with: roboglot onboard serve --dir /home/robot/sim/one --board sim
 ```
 
-and again with `--dir ~/sim/two`. On the sim board it installs no service and offers no address
-privacy. It prints the command that runs the service in a terminal instead, and here each robot is
-given a place in the simulated room, one standing still and one walking toward it from 6 m:
+and again with `--dir ~/sim/two`, answering with its own name, `two`, and another owner,
+`Another lab`: the two robots stand for two owners' robots, strangers to each other until one pins
+the other. A second robot of one's own is set up with `--owner-key` instead
+([roboglot.md](roboglot.md#a-second-robot-of-the-same-owner)). On the sim board the wizard installs
+no service and offers no address privacy. It prints the command that runs the service in a terminal
+instead, and here each robot is given a place in the simulated room, one standing still and one
+walking toward it from 6 m:
 
 ```bash
 roboglot onboard serve --board sim --dir ~/sim/one --path 0,0@0
@@ -238,7 +246,6 @@ Each prints what it does, one line at a time. Robot one, then robot two, until t
 20:18:05 onboard one: its passport checks out
 20:18:17 radio: 2ef01e9a77341d05 is near, about 1.52 m (-63.0 >= -65.6 dBm for 1.2 s)
 20:18:17 two (stranger, stranger-0406f179 to the pilot) met
-20:18:17 two: it says its owner is Example lab, which is what your owner calls itself, and another key signed it
 20:18:18 two: a meeting starts
 20:18:18 two (stranger, stranger-0406f179 to the pilot) said: hello from a Roboglot robot, staying where I am
 20:18:21 the meeting ended: success
@@ -249,7 +256,6 @@ Each prints what it does, one line at a time. Robot one, then robot two, until t
 20:18:17 radio: 55fb788ac8f66da8 is near, about 1.45 m (-62.5 >= -65.6 dBm for 1.0 s)
 20:18:17 radio: meeting 55fb788ac8f66da8
 20:18:18 one (stranger, stranger-00a1a74a to the pilot) met
-20:18:18 one: it says its owner is Example lab, which is what your owner calls itself, and another key signed it
 20:18:18 one (stranger, stranger-00a1a74a to the pilot) said: hello from a Roboglot robot, staying where I am
 20:18:18 one: a meeting starts
 20:18:18 radio: met 55fb788ac8f66da8 over the LAN
@@ -287,14 +293,11 @@ $ roboglot onboard status --dir ~/sim/one
 ╰──────────────────────────────────────────────────────────────────────────────╯
 $ roboglot onboard met --dir ~/sim/one
 met by one (1)
-╭──────────────────┬───────┬──────────┬────────────────────────────────────────╮
-│ when             │ robot │ short id │ tier or refusal                        │
-├──────────────────┼───────┼──────────┼────────────────────────────────────────┤
-│ 2026-10-28 20:18 │ two   │ 0406f179 │ stranger                               │
-│                  │       │          │ it says its owner is Example lab,      │
-│                  │       │          │ which is what your owner calls itself, │
-│                  │       │          │ and another key signed it              │
-╰──────────────────┴───────┴──────────┴────────────────────────────────────────╯
+╭──────────────────┬───────┬──────────┬─────────────────╮
+│ when             │ robot │ short id │ tier or refusal │
+├──────────────────┼───────┼──────────┼─────────────────┤
+│ 2026-10-28 20:18 │ two   │ 0406f179 │ stranger        │
+╰──────────────────┴───────┴──────────┴─────────────────╯
 ```
 
 They are strangers to each other, so neither brain hears what the other says. `roboglot onboard pin`

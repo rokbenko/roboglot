@@ -291,7 +291,7 @@ async def test_what_an_llm_refuses_is_asked_again_once_without_it_and_then_never
 @pytest.mark.parametrize(
     ("answer", "says", "asked_again"),
     [
-        (error(400, "max_tokens: too many"), "bad request — Error code: 400", None),
+        (error(400, "max_tokens: too many"), "bad request — ", None),
         (error(401, "invalid x-api-key"), "invalid or missing API key (ANTHROPIC_API_KEY", None),
         (error(403, "no"), "this key lacks permission for the requested LLM", None),
         (error(404, "no such LLM"), "LLM not found — check --llm", None),
@@ -307,17 +307,28 @@ async def test_what_an_llm_refuses_is_asked_again_once_without_it_and_then_never
         ),
         (error(500, "oops"), "API error 500", Transient("a server error (500)", 500, None)),
         (error(529, "Overloaded"), "API error 529", Transient("overloaded (529)", 529, None)),
-        (DROPPED, "network error — Connection error.", Transient("no connection", None, None)),
+        (DROPPED, "network error — ", Transient("no connection", None, None)),
     ],
     ids=["400", "401", "403", "404", "429", "429 with a cause", "500", "529", "dropped"],
 )
 async def test_a_failure_is_said_in_words_and_marked_as_worth_asking_again_or_not(
     answer: Answer, says: str, asked_again: Transient | None
 ) -> None:
-    """One request for each: the library is built to retry nothing of its own."""
+    """One request for each: the library is built to retry nothing of its own.
+
+    What is asserted is what Roboglot owns: its own words before the dash, the API's own sentence
+    for a 400, and whether the failure is worth asking again. Not the library's phrasing around
+    them, which `anthropic` 2.17.0 changed: a 400 read `Error code: 400 - {the whole body}` and
+    now reads `400 <the API's message> (request_id: ...)`, and a dropped connection read
+    `Connection error.` and now names the host and the cause. Pinning that phrasing failed this
+    test on every release from 2.17.0 with Roboglot unchanged, and the floor CI's `lowest` job
+    installs, 2.0, still has the old phrasing, so the test holds on both."""
     with FakeAnthropicAPI([answer, STOP]) as api, pytest.raises(ProviderError) as failed:
         await _step(api)
-    assert str(failed.value).startswith(f"anthropic: {says}")
+    said = str(failed.value)
+    assert said.startswith(f"anthropic: {says}")
+    if answer.status == 400:
+        assert answer.body["error"]["message"] in said, "the API's own sentence is passed on"
     assert transient_failure(failed.value) == asked_again
     assert len(api.requests) == 1
 
