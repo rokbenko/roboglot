@@ -84,9 +84,9 @@ Roboglot has no default address for the shim. Without `--address` it refuses as 
 before anything is opened or a run directory written, and says what to do:
 
 ```text
-huebot:jsonrpc needs --address: Roboglot knows no default for Huebot's shim, which is wherever its
-maker put it. Forward the shim's socket over ssh, `ssh -L 9870:<socket> <huebot>`, then pass
---address tcp://127.0.0.1:9870
+✗ error: huebot:jsonrpc needs --address: Roboglot knows no default for Huebot's shim, which is
+         wherever its maker put it. Forward the shim's socket over ssh, `ssh -L 9870:<socket>
+         <huebot>`, then pass --address tcp://127.0.0.1:9870
 ```
 
 ### The wire
