@@ -12,7 +12,7 @@
     "0.30.1": "0bb551478121ad9bc3131e9d435479e96726dcf9f21e136f70afcf0e19f36f91",
     "0.30.0": "e4d79f169a474bbb3462b2c11dc9dcf6878258edfc59a5a66a8e42f2b47d5be0",
     "0.29.1": "66ce97d6a13c8053bda093d50638663c9941b974eea4e33f10471bc9486c902f",
-    "0.29.0": "b5804b64a16699a520b21865239623ed8b55fd8535639b1ee96d8d1ddfc51cd4",
+    "0.29.0": "bacd9b429c6db40844e1a465e342b223d10ab7724e76de3e0459df635d2ab87f",
     "0.28.0": "d7d5f392f95494a03c121e605e895b8609a34c6cb02efb8f0c90198000cc48e6",
     "0.27.0": "df026ca9a137069944bf5eb04eb3651111f6c69fa914323bccefa26ec645920c",
     "0.26.0": "eb6cca7b6fe9cb45f684c89244d609e5458acfb99030a9aa9eacbd9e1553a2c2",
@@ -36,8 +36,8 @@
     "0.12.0": "117900d2b699e016e97c98fd2a049ed3fa0b8886c06093faac3f36a4fb4a4b84",
     "0.11.0": "678fd1106c534043a62e413cfd08e931db7f9d0f74d53c0178a5c0f0e2de4c5a",
     "0.10.0": "7136854b7f2e1f312efb758d59c5fb96119630b0313e99762eb56e7fbe6fe008",
-    "0.9.0": "c4882f1c4cdc75add0b4163ff0ea6f7ad44e5420c804f9a275e9738be6e31fb9",
-    "0.8.0": "10c2dd2eef7d0aed419e7f78deb5ebabe48bd54ddfa529ed068f3f6ba362c863",
+    "0.9.0": "ad56fa7b765126f4d79cd8c233d6a7f25deba05d5bc6b6f82c5d2007461deb3d",
+    "0.8.0": "234da1f28303f0932d62c014a906eda424cfa14667e349dee800908d9c73aa59",
     "0.7.0": "3a4805f8d5bce125b85f59977ee605ac178a6361af3353f591c91d708457cf18",
     "0.6.0": "dfa220a42fd22e94f7636a434474ea736c6f7de5c13629fb0530dc6e77406b55",
     "0.5.0": "7fb8bd689676be7d6429514924db64f6d70812fcbc7aa796666915241fd9c267",
@@ -81,6 +81,27 @@
       "new": "b7dff42cffbb095f70edd9e9516853485af72e1c7f7726ab9ee8001b88603384",
       "reason": "the repository took the new name in December 2026, and the links here carry its address",
       "date": "2026-12-02"
+    },
+    {
+      "version": "0.29.0",
+      "old": "b5804b64a16699a520b21865239623ed8b55fd8535639b1ee96d8d1ddfc51cd4",
+      "new": "bacd9b429c6db40844e1a465e342b223d10ab7724e76de3e0459df635d2ab87f",
+      "reason": "the rename put the new name on things that never carried it, the project's website and the website's repository, a passport key and the first one-liner's file extension, so those lines now say what was true without the earlier name",
+      "date": "2026-12-13"
+    },
+    {
+      "version": "0.9.0",
+      "old": "c4882f1c4cdc75add0b4163ff0ea6f7ad44e5420c804f9a275e9738be6e31fb9",
+      "new": "ad56fa7b765126f4d79cd8c233d6a7f25deba05d5bc6b6f82c5d2007461deb3d",
+      "reason": "the rename put the new name on things that never carried it, the project's website and the website's repository, a passport key and the first one-liner's file extension, so those lines now say what was true without the earlier name",
+      "date": "2026-12-13"
+    },
+    {
+      "version": "0.8.0",
+      "old": "10c2dd2eef7d0aed419e7f78deb5ebabe48bd54ddfa529ed068f3f6ba362c863",
+      "new": "234da1f28303f0932d62c014a906eda424cfa14667e349dee800908d9c73aa59",
+      "reason": "the rename put the new name on things that never carried it, the project's website and the website's repository, a passport key and the first one-liner's file extension, so those lines now say what was true without the earlier name",
+      "date": "2026-12-13"
     }
   ]
 }

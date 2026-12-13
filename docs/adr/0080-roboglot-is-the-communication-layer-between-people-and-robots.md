@@ -83,7 +83,7 @@ the project is for, and "coordination layer" leads with its least proven part.
 **Nothing keeps the old name but the repository.** The GitHub repository keeps its name until it
 is renamed, because many people know the project by that link and a rename would break it for
 them. Everything else changed, and nothing reads the old names. The browser simulator's domain is
-roboglot.org.
+the one the project's website uses.
 
 **ADR-0035's other decisions stand.** Roboglot is never called a brain. The LLM is, one per robot,
 and `pilot` is the word for the LLM inside the loop. The word is LLM.
