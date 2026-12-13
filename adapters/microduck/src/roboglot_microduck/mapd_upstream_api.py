@@ -6,7 +6,7 @@ is in it, or why it does not know. It was read on one upstream branch, `maploc-v
 below on the day below, when no robotd release had it: daemon-v0.17.9, tagged that day, is API 44
 and has no `map.*`. Releases have had it since daemon-v0.21.0, where `map.*` is API 59, and it has
 not been read again at one. The five calls and the members of their answers are the same at
-daemon-v0.23.1, the Microduck's own pin, as on the branch; what the mapper does behind them, whose
+daemon-v0.24.2, the Microduck's own pin, as on the branch; what the mapper does behind them, whose
 numbers and words half of these refs are, nobody has compared. So every ref here is still
 UNVERIFIED: read from a branch, and never answered by a robot Roboglot has spoken to. Once they
 are read at a release's tag the rows say VERIFIED.

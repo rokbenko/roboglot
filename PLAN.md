@@ -49,22 +49,23 @@ The other eight:
   Re-read `robotd` at the release the duck arrives on before its first walk. Pre-orders opened
   2026-08-27, earliest arrivals estimated around Christmas 2026 and later orders four to six
   months out.
-  - **The path is built and audited:** read at daemon-v0.23.1 on API v68, a `robotd` on any
-    version from API v23 up served with a warning when it is not v68. The handshake used to
+  - **The path is built and audited:** read at daemon-v0.24.2 on API v75, a `robotd` on any
+    version from API v23 up served with a warning when it is not v75. The handshake used to
     refuse every release from daemon-v0.12.0 on. Posture fails closed on every label but `walk`,
     `stand` and `sit`, and state is actually subscribed to. Frames come from `mediad`'s
     `GET /frame` or its WebRTC track, since `robotd`'s socket carries none.
-  - **What upstream changed.** Between that read, on 2026-12-03, and the first one at a release,
+  - **What upstream changed.** Between that read, on 2026-12-12, and the first one at a release,
     at daemon-v0.16.1, nothing Roboglot sends or reads changed shape, and what `robotd` does by
     itself grew. From daemon-v0.16.2 it goes limp by default when it predicts a fall. From
-    daemon-v0.19.0 it can walk the duck to a laser dot, and from daemon-v0.21.0 play soccer with
-    it or let it go about by itself, which a `stop` does not end. In autonomous mode every verb
-    that moves such a duck is refused. Past a laser dot or a ball, `move`, `sit`, `stand` and
-    `stand_up` go through, and a verb that looks first or goes by what it saw is refused. Whether
-    a real duck's frames say so is a thing to see.
+    daemon-v0.19.0 it can walk the duck to a laser dot, from daemon-v0.21.0 play soccer with it
+    or let it go about by itself, and from daemon-v0.23.2 follow a duck or a person, none of
+    which a `stop` ends. In autonomous mode every verb that moves such a duck is refused. Past a
+    laser dot, a ball or the follower, `move`, `sit`, `stand` and `stand_up` go through, and a
+    verb that looks first or goes by what it saw is refused. Whether a real duck's frames say so
+    is a thing to see.
   - **0.20.0's `watch`** has never turned a real duck's head. There it needs `mediad`'s
-    `/frame`, since the WebRTC track says nothing of when a frame was taken. The numbers its
-    head is held to are starting values to measure on the duck.
+    `/frame`, since Roboglot reads no capture time off the WebRTC track. The numbers its head is
+    held to are starting values to measure on the duck.
   - **`stand_up`** waits up to ten seconds for the duck to stand, and 16.5 seconds where
     `robotd` tries again by itself, from daemon-v0.21.0. How long the policy takes to get a real
     duck up is the number to measure against it.

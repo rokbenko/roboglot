@@ -129,9 +129,10 @@ def _unread(state: RobotState) -> str | None:
 
 def _own_driver(state: RobotState) -> Driver | None:
     """Which of the robot's own drivers has it, as the state says, or None when none has. Only
-    `jsonrpc` says, in `own_driver`: robotd's autonomous mode, its soccer and its laser tracking
-    each drive the duck with no client, or beside them (`up.STATE_AUTONOMOUS`, `up.STATE_SOCCER`,
-    `up.STATE_LASER`), and the label goes on saying `walk` while they do."""
+    `jsonrpc` says, in `own_driver`: robotd's autonomous mode, its soccer, its laser tracking and
+    its follower each drive the duck with no client, or beside them (`up.STATE_AUTONOMOUS`,
+    `up.STATE_SOCCER`, `up.STATE_LASER`, `up.STATE_FOLLOW`), and the label goes on saying `walk`
+    while they do."""
     driver = state.extras.get("own_driver")
     return Driver(**driver) if isinstance(driver, dict) else None
 
@@ -147,8 +148,9 @@ def _driven(body: Body, state: RobotState) -> str | None:
     while the duck's own brain sends it as well, and a kick or a scoop would go out from wherever
     its own mind had taken the duck. A `stop` is refused by nothing, and what only speaks goes on.
 
-    A dot or a ball does none of that to the posture, so a duck one of them has is told by it like
-    any other, and what those two keep a verb from is asked after it (`_not_driven`)."""
+    A dot, a ball or the follower does none of that to the posture, so a duck one of them has is
+    told by it like any other, and what those three keep a verb from is asked after it
+    (`_not_driven`)."""
     driver = _own_driver(state)
     if driver is None or driver.gives_way:
         return None

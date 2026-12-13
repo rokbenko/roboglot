@@ -459,9 +459,11 @@ def test_the_head_vocabulary_and_the_idle_numbers_are_the_ones_read() -> None:
 
 def test_robotds_own_drivers_are_read_where_the_refs_say_robotd_says_them() -> None:
     """Roboglot refuses every verb that moves a duck one of its own drivers has, and finds out by
-    four flags in the state frame. A key spelled as robotd does not spell it is a driver nobody
+    six flags in the state frame. A key spelled as robotd does not spell it is a driver nobody
     sees, with a frame that reads as it always did, so each is the one its VERIFIED ref names, each
-    body has words for each, and a held gaze goes by the second the ref on it read."""
+    body has words for each, and a held gaze goes by the second the ref on it read. The follower,
+    from daemon-v0.23.2, is the fourth driver, and was one nobody saw until the read that found
+    it."""
     from roboglot_huebot.body import HUEBOT
     from roboglot_microduck.body import MICRODUCK
     from roboglot_microduck.transports.jsonrpc_unix import OWN_DRIVER_FLAGS
@@ -471,6 +473,7 @@ def test_robotds_own_drivers_are_read_where_the_refs_say_robotd_says_them() -> N
         "autonomous": api.STATE_AUTONOMOUS,
         "soccer": api.STATE_SOCCER,
         "laser": api.STATE_LASER,
+        "follow": api.STATE_FOLLOW,
     }
     assert {path[0] for path in OWN_DRIVER_FLAGS} == refs.keys()
     for path in OWN_DRIVER_FLAGS:
