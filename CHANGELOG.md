@@ -715,6 +715,14 @@ another machine a token of its own. In code, use the new Python names, `RobotTra
 
 **The XLeRobot and the AlohaMini**
 
+- **An XLeRobot's two stops at once no longer send an arm on after one has held it.** The
+  heartbeat's stop and the executor's wait in turn for a failing link, so a word one built before
+  the other's hold could go out after it, and the arm went on though said to be held. A stop's words
+  are built as each is written now.
+- **An AlohaMini's two stops at once no longer send an arm on after one has held it.** The
+  heartbeat's stop and the executor's wait in turn for a failing link, so the first word of one,
+  built as it began, could go out right after the other's hold, and the arm went on though said to
+  be held. A stop's words name the arms as each is written now.
 - **Roboglot's AlohaMini host zeroes the lift before it turns any torque on.** The lift met torque
   with homing's full-speed descent still in its register, and a failure on the right bus or a
   robot with no left bus skipped the zero while the log said `lift stopped`. The zero goes out
@@ -1450,6 +1458,10 @@ another machine a token of its own. In code, use the new Python names, `RobotTra
 - **No XLeRobot or AlohaMini change in this release has run on a robot.** What upstream's hosts
   do was read in their source, the XLeRobot's at `7af6d56` and the AlohaMini's at `d78dd5c`
   (main, 2026-11-19), which its pages and Roboglot's own host name now.
+- **A verb's word built before a stop's hold can still send an XLeRobot's or an AlohaMini's arm
+  on.** A word that is not a stop's is built before it waits for the link. One built before the
+  hold and written after the stop's last word sends the joint on toward the goal it was held short
+  of, until the next word. 0.34.0 did the same.
 
 **Rosbridge and industrial arms**
 

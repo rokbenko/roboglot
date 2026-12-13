@@ -31,7 +31,7 @@ import json
 import math
 import threading
 import time
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterator
 from io import BytesIO
 from typing import Any, Protocol
 from urllib.parse import parse_qs, urlsplit
@@ -256,8 +256,15 @@ class XLerobotZmq:
         self.holding: dict[str, bool] = dict.fromkeys(ARMS, False)
         self._unheld: set[str] = set()
         """The arm joints sent a goal that no stop has held since (`_hold_the_arms`)."""
+        self._stop_holds: dict[str, float] = {}
+        """Where the stops under way have held joints, which every word of theirs names whatever
+        has been asked for since (`_stop_locked`). Made anew at each hold, and emptied as the last
+        of those stops ends (`_under_way`)."""
+        self._stops = 0
+        """How many stops are under way."""
         self.stop_left_going: tuple[str, ...] = ()
-        """The joints the last stop could not hold, for want of a recent reading."""
+        """The joints the last stop could not hold, for want of a recent reading, and those sent a
+        goal again while it went on: any of them may go on to its goal."""
         self.stop_error: str | None = None
         """Why the last stop could not be sent, or is not known to have reached the host, or
         None. A stop never raises: the core verbs and the executor read this instead."""
@@ -276,6 +283,48 @@ class XLerobotZmq:
 
     def _send_locked(self, payload: dict[str, float]) -> None:
         with self._lock:
+            self._require_link().send(json.dumps(payload))
+
+    def _stop_locked(self, began: dict[str, float]) -> None:
+        """Write a stop, built here, as it is written, with the wheels at zero: what Roboglot wants
+        of the arms as it stands then (`_desired`), where that is a hold (`_hold_the_arms`), a
+        gripper's goal, or the goal the joint had as the stop began (`began`). A payload is built
+        before it waits for the lock, and stops at once wait for it in turn: one built before the
+        other stop held an arm, and written after, sent the arm on to the goal it had just been
+        stopped short of.
+
+        Built as it is written, it carried a goal a verb had set while it waited for the lock, which
+        is no stop's to send for a joint: a joint so is left out, and the host keeps the goal it
+        has. A gripper is never held, and is named at the goal it has as this is written: a
+        hand-back opens a hand past the executor, after a stop that went on by itself, and said at
+        its old goal the hand was shut again on whoever had reached in.
+
+        A joint that a stop under way has held is named at that hold, though a goal was asked for
+        it since (`_stop_holds`). A verb's goal set between a hold and the hold's word put the joint
+        on its way again, and the word left it out, or named the goal again where it was the one
+        the joint had as the stop began: the host kept or took the goal the stop had just held the
+        joint short of.
+
+        The loop may change the goals, what is on its way and the holds while this reads them. A
+        hold notes itself among the holds and puts the goals in place whole before it takes the
+        joints to be held (`_hold_the_arms`), and all are read again where the goals were put in
+        place between the reads, so goals from before a hold are never read with what is on its way
+        after it. A joint is taken to be on its way before its goal is set (`send_intent`), so
+        neither a goal set meanwhile nor the goal a joint has just been held short of is read as a
+        hold."""
+        with self._lock:
+            while True:
+                seen = self._desired
+                desired, unheld, holds = dict(seen), set(self._unheld), self._stop_holds
+                if self._desired is seen:
+                    break
+            payload = {
+                key: goal
+                for key, goal in desired.items()
+                if key not in unheld or goal == began.get(key)
+            }
+            payload.update(holds)
+            payload.update(dict.fromkeys(_VEL_KEYS, 0.0))
             self._require_link().send(json.dumps(payload))
 
     def _recv_locked(self, timeout_ms: int) -> dict[str, Any] | None:
@@ -473,14 +522,16 @@ class XLerobotZmq:
                 # Roboglot speaks rad/s, the wire is deg/s (upstream_api.THETA_VEL_IS_DEGPS)
                 self._desired["theta.vel"] = math.degrees(float(p.get("wz", 0.0)))
             case "stop":
-                await self._stopping()
+                with self._under_way():
+                    return await self._stop_intent(dict(self._desired))
             case "joint":
                 goals = {str(k): float(v) for k, v in dict(p.get("positions", {})).items()}
                 unknown = sorted(set(goals) - set(JOINTS))
                 if unknown:
                     return Ack(accepted=False, reason=f"unknown joints {unknown}")
-                self._desired.update({f"{k}.pos": v for k, v in goals.items()})
+                # on its way before it has the goal, so a stop's thread never reads it as held
                 self._unheld.update(f"{k}.pos" for k in goals if not k.endswith("gripper"))
+                self._desired.update({f"{k}.pos": v for k, v in goals.items()})
                 self._halt_base()  # upstream writes the wheels on every action
             case "gripper":
                 open_ = bool(p.get("open", True))
@@ -513,12 +564,44 @@ class XLerobotZmq:
             return Ack(accepted=False, reason=str(e))
         return Ack()
 
+    async def _stop_intent(self, began: dict[str, float]) -> Ack:
+        """A `stop` intent: the wheels at once, then the arms where they stand (`_stopping`), and
+        that said once more, `began` being what Roboglot wanted as it began (`_stop_locked`)."""
+        await self._stopping(began)
+        try:
+            await self._send_stop(began)
+        except TransportError as e:
+            return Ack(accepted=False, reason=str(e))
+        return Ack()
+
+    @contextlib.contextmanager
+    def _under_way(self) -> Iterator[None]:
+        """A stop under way, for as long as this lasts. The holds of the stops under way are said by
+        each of their words until the last of them ends (`_stop_holds`), and as each ends it says
+        which joints may go on (`stop_left_going`): those it could not hold, and those sent a goal
+        again while it went on, which the verb's own word can still carry once the stops are over.
+        Worked out only at the hold, it left those out, and a stop said such an arm was held."""
+        self._stops += 1
+        try:
+            yield
+        finally:
+            self._stops -= 1
+            if not self._stops:
+                self._stop_holds = {}
+            self.stop_left_going = tuple(sorted(k.removesuffix(".pos") for k in self._unheld))
+
     def _halt_base(self) -> None:
         for key in _VEL_KEYS:
             self._desired[key] = 0.0
 
-    async def _stopping(self) -> None:
-        """Stop zeroes the wheels and holds the arm where it stands.
+    async def _send_stop(self, began: dict[str, float]) -> None:
+        """Every word of a stop goes out this way, built as it is written (`_stop_locked`), `began`
+        being what Roboglot wanted as the stop began."""
+        await self._call(self._stop_locked, began)
+
+    async def _stopping(self, began: dict[str, float]) -> None:
+        """Stop zeroes the wheels and holds the arm where it stands, `began` being what Roboglot
+        wanted as the stop began (`_stop_locked`).
 
         A stop that left the goals alone was a stop only for the wheels: an arm on its way
         somewhere got there, with a person's hand in the way or not, as upstream's `stop_base`
@@ -530,7 +613,7 @@ class XLerobotZmq:
         fresh = False
         if self._unheld:
             with contextlib.suppress(Exception):
-                await self._call(self._send_locked, dict(self._desired))
+                await self._send_stop(began)
             fresh = await self._reading_from_now_on()
         self._hold_the_arms(fresh)
 
@@ -566,10 +649,16 @@ class XLerobotZmq:
 
         A gripper is never held: sending it what it reads would open a hand that is squeezing
         something against its goal. The goal it has stands, as on the SO-101, and the head has
-        no goal here unless a verb sent it one."""
+        no goal here unless a verb sent it one.
+
+        The goals are made anew and put in place whole. A stop's thread copies them as it writes
+        (`_stop_locked`), and one written a joint at a time could be copied halfway, one joint held
+        and the next still on its way. A hold is one of the holds every word of the stops under way
+        names (`_stop_holds`), noted there first."""
         if fresh:
-            for key in self._unheld & set(self._state):
-                self._desired[key] = self._state[key]
+            held = {key: self._state[key] for key in self._unheld & set(self._state)}
+            self._stop_holds = {**self._stop_holds, **held}
+            self._desired = {**self._desired, **held}
             self._unheld -= set(self._state)
         self.stop_left_going = tuple(sorted(k.removesuffix(".pos") for k in self._unheld))
 
@@ -611,38 +700,48 @@ class XLerobotZmq:
         peer that has gone. What can be known is whether the host still publishes: the newest
         observation waiting is taken, which sends nothing, and one older than the window says
         the host has stopped reading too. One that waited in the socket since the host went
-        quiet reads as fresh once, as it does to the heartbeat."""
-        self.stop_error, self.stop_unconfirmed = None, False
-        await self._stopping()
+        quiet reads as fresh once, as it does to the heartbeat.
+
+        It says so as it ends, in the step it returns in: `stop_error` and `stop_unconfirmed` are
+        what the last stop to end found, set together then, so the caller of each stop reads its
+        own, however many overlap. Set as each went, a stop that began while another read cleared
+        the other's flag, which then read as a stop that did not go out, and a stop that ended well
+        left the other's failure standing in them. So is `stop_left_going`, which joints may go on
+        (`_under_way`)."""
+        began = dict(self._desired)
+        with self._under_way():
+            word = await self._stopped(began)
+        self.stop_error, self.stop_unconfirmed = word
+
+    async def _stopped(self, began: dict[str, float]) -> tuple[str | None, bool]:
+        """`stop`, and what it says of itself, its `stop_error` and its `stop_unconfirmed`,
+        `began` being what Roboglot wanted as it began (`_stop_locked`)."""
+        await self._stopping(began)
         if self._link is None:
-            return
+            return None, False
         try:
-            await self._call(self._send_locked, dict(self._desired))
+            await self._send_stop(began)
         except Exception as e:
             # Deliberately broad. A dead socket raises its own library's error, not ours.
             # Raising here would turn a stop into a failed verb and hide that the stop failed
-            self.stop_error = f"the stop could not be sent ({e}). {self._watchdog()}"
-            return
+            return f"the stop could not be sent ({e}). {self._watchdog()}", False
         # from here on it went out, and what is not known is only whether the host read it
-        self.stop_unconfirmed = True
         try:
             await self._pump(0)
         except TransportError as e:
-            self.stop_error = (
+            return (
                 f"the stop was sent and no observation could be read after it ({e}), so it is not "
                 f"known to have reached the host. {self._watchdog()}"
-            )
-            return
+            ), True
         if (stale := self._stale_ms()) > self.stale_limit_ms:
             heard = "since it connected" if self._rx_at is None else f"for {stale:.0f} ms"
             why = "" if (refused := self._refused()) is None else f"{refused} "
-            self.stop_error = (
+            return (
                 f"no observation has come from the host {heard}, past its "
                 f"{self.stale_limit_ms:.0f} ms watchdog window, so this stop is not known to have "
                 f"reached it. {why}{self._watchdog()}"
-            )
-        else:
-            self.stop_unconfirmed = False  # a host still publishing: nothing to say
+            ), True
+        return None, False  # a host still publishing: nothing to say
 
     def now(self) -> float:
         return time.monotonic()

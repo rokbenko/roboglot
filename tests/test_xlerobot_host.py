@@ -15,7 +15,9 @@ from __future__ import annotations
 import asyncio
 import json
 import math
+import random
 import time
+from collections.abc import Callable
 from functools import partial
 from types import SimpleNamespace
 from typing import Any
@@ -342,6 +344,209 @@ async def test_a_stop_that_finds_only_what_was_waiting_holds_nothing_and_says_so
     await link.stop()
     assert wire.said[-1][key] == pytest.approx(80.0), "a goal built from the old reading"
     assert link.stop_left_going == ("left_arm_elbow_flex",)
+
+
+ORDERS_SEEDS = 300
+"""How many orders of their socket calls two stops at once are run in, at each most a call waits:
+as many as the AlohaMini's were searched in when its two stops at once were found to race."""
+
+
+@pytest.mark.usefixtures("_a_slow_machine_is_no_stale_link")
+@pytest.mark.parametrize("most", [1, 3, 7], ids=["a-step", "three-steps", "seven-steps"])
+async def test_two_stops_at_once_never_send_an_arm_on_after_one_of_them_has_held_it(
+    most: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Each stop says the goals at once, waits for readings of its own and holds a joint on its way
+    where it reads, once for each goal. Two at once, as the heartbeat's and the executor's, wait for
+    the link's lock in turn, and what one had built before the other held the joint, written after
+    the hold, sent the arm on to the goal it had just been stopped short of. Each socket call is
+    made on the event loop here after up to `most` of its steps, which a seed draws, so a seed is
+    one order of the two stops' calls, the same on any machine."""
+    key, goal = "left_arm_elbow_flex.pos", 80.0
+    failed: dict[int, list[float]] = {}
+    for seed in range(ORDERS_SEEDS):
+        # an arm on its way, a degree further at each reading, and more readings than two stops take
+        wire = _Wire(*({key: 10.0 + at} for at in range(50)))
+        link = XLerobotZmq(client=wire)
+        link._desired[key] = goal
+        link._unheld.add(key)
+        draw = random.Random(seed)
+
+        async def call(fn: Callable[..., Any], *args: Any, draw: random.Random = draw) -> Any:
+            for _ in range(draw.randrange(most + 1)):
+                await asyncio.sleep(0)
+            return fn(*args)
+
+        monkeypatch.setattr(link, "_call", call)
+        await asyncio.gather(link.stop(), link.stop())
+        said = [payload[key] for payload in wire.said]
+        held = next((at for at, value in enumerate(said) if value != goal), len(said))
+        if goal in said[held:]:
+            failed[seed] = said
+    assert not failed, f"{len(failed)} of {ORDERS_SEEDS} orders, by seed: {failed}"
+
+
+async def _in_order(fn: Callable[..., Any], *args: Any) -> Any:
+    """A socket call made on the event loop, in the order it is asked for."""
+    await asyncio.sleep(0)
+    return fn(*args)
+
+
+async def _its_own_word(link: XLerobotZmq) -> tuple[str | None, bool]:
+    """A stop, and what its caller reads of it as it ends, in the step it ends in."""
+    await link.stop()
+    return link.stop_error, link.stop_unconfirmed
+
+
+async def test_a_stop_that_went_out_reads_as_one_that_did_where_another_begins_as_it_reads(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A stop to a host that publishes nothing went out, set `stop_unconfirmed`, and read what was
+    waiting. Another began as it read, the heartbeat's beside the executor's, and its first line
+    set both fields back. The first found nothing and said that no observation had come, with the
+    flag false beside it, and the core read that as a stop that did not go out (`STOP_FATES`), of
+    one that did. Each stop sets both as it ends, from what it found."""
+    wire = _Wire()
+    link = XLerobotZmq(client=wire)
+    later: list[asyncio.Future[tuple[str | None, bool]]] = []
+
+    async def call(fn: Callable[..., Any], *args: Any) -> Any:
+        await asyncio.sleep(0)
+        if fn == link._recv_locked and not later:
+            later.append(asyncio.ensure_future(_its_own_word(link)))
+            await asyncio.sleep(0)  # it begins, and reads as soon as that is done
+        return fn(*args)
+
+    monkeypatch.setattr(link, "_call", call)
+    first = await _its_own_word(link)
+    await later[0]
+    assert wire.said, "the test's own premise: the first stop was written"
+    assert first[0] is not None and "no observation" in first[0], first
+    assert first[1], f"a stop that went out reads as one that did not: {first[0]}"
+
+
+@pytest.mark.usefixtures("_a_slow_machine_is_no_stale_link")
+async def test_of_two_stops_at_once_each_caller_reads_its_own_where_one_could_not_be_sent(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """One stop's words could not be written, the other's could, to a host still publishing. The
+    one link's fields said what each stop had found so far, as it went: the one that went out was
+    told the other could not be sent, or the one that could not was read as gone out. Each sets
+    both as it ends, from what it found, and its caller reads them then."""
+    key, goal = "left_arm_elbow_flex.pos", 80.0
+    wire = _Wire(*({key: 10.0 + at} for at in range(40)))
+    link = XLerobotZmq(client=wire)
+    link._desired[key] = goal
+    link._unheld.add(key)
+    failing: list[asyncio.Future[tuple[str | None, bool]]] = []
+    send = wire.send
+
+    def gone_for_one(text: str) -> None:
+        if failing and asyncio.current_task() is failing[0]:
+            raise OSError("the cable went")
+        send(text)
+
+    monkeypatch.setattr(wire, "send", gone_for_one)
+    monkeypatch.setattr(link, "_call", _in_order)
+    went_out = asyncio.ensure_future(_its_own_word(link))
+    failing.append(asyncio.ensure_future(_its_own_word(link)))
+    landed, lost = await asyncio.gather(went_out, failing[0])
+    assert wire.said[-1][key] != goal, "the test's own premise: the one that went out held it"
+    assert lost[0] is not None and "could not be sent" in lost[0] and not lost[1], lost
+    assert landed == (None, False), landed
+
+
+@pytest.mark.parametrize(
+    ("key", "before", "intent", "named"),
+    [
+        ("left_arm_elbow_flex.pos", 30.0, Intent.joint({"left_arm_elbow_flex": 80.0}), None),
+        ("right_arm_gripper.pos", GRIPPER_CLOSED, Intent.gripper(open=True), GRIPPER_OPEN),
+    ],
+    ids=["a-joint", "a-hand"],
+)
+async def test_a_goal_set_while_a_stops_word_waited_is_left_out_for_a_joint_and_said_for_a_hand(
+    key: str,
+    before: float,
+    intent: Intent,
+    named: float | None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A stop's word is built as it is written, which can be after a verb set a goal while it
+    waited for the link's lock: a hand-back opens a hand after a stop that went on by itself, past
+    the executor. Built so, the stop said a joint's goal first, a stop that sent the arm somewhere.
+    It names a joint at its hold or at the goal it had as the stop began, and leaves out one set
+    since, which the host keeps as it has it. A hand is never held, so no stop has a goal of its
+    own for one, and it is named at the goal it has: said at its old goal, it was shut again on
+    whoever had reached in."""
+    wire = _Wire(*({key: before} for _ in range(10)))
+    link = XLerobotZmq(client=wire)
+    link._connected = True
+    link._desired[key] = before
+    stop_said: list[dict[str, float]] = []
+
+    async def call(fn: Callable[..., Any], *args: Any) -> Any:
+        if fn == link._stop_locked and not stop_said:
+            verb = asyncio.ensure_future(link.send_intent(intent))
+            # its thread waits for the lock while the verb sets a goal
+            await until_async(lambda: link._desired[key] != before, HANG_S, every_s=0)
+            out = fn(*args)
+            stop_said.append(wire.said[-1])
+            assert (await verb).accepted
+            return out
+        if fn == link._send_locked:  # the verb's own word goes after the stop's
+            await until_async(lambda: stop_said, HANG_S, every_s=0)
+        return await _in_order(fn, *args)
+
+    monkeypatch.setattr(link, "_call", call)
+    await link.stop()
+    assert stop_said and stop_said[0].get(key) == named, stop_said[0]
+
+
+async def test_a_goal_sent_between_a_hold_and_its_word_is_not_sent_on_by_the_stop(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The elbow on its way, and a stop holds it. Before the stop's last word is written a verb
+    running beside it says the elbow's goal again, as one that says its goal each tick does, so the
+    elbow is on its way once more, to the goal it had as the stop began. The stop's word named it
+    there, sent it on to the goal it had just been held short of, and said it was held. Every word
+    of a stop under way names its holds, and the elbow is said to be one that may go on, since the
+    verb's own word can still come after the stop's."""
+    key, goal = "left_arm_elbow_flex.pos", 80.0
+    wire = _Wire(*({key: 10.0 + at} for at in range(10)))
+    link = XLerobotZmq(client=wire)
+    link._connected = True
+    link._desired[key] = goal
+    link._unheld.add(key)
+    verb: list[Any] = []
+
+    async def call(fn: Callable[..., Any], *args: Any) -> Any:
+        if fn == link._stop_locked and link._stops and not link._unheld and not verb:
+            # the hold is made, and the stop's last word is next: the verb says the goal again
+            verb.append(await link.send_intent(Intent.joint({"left_arm_elbow_flex": goal})))
+        return await _in_order(fn, *args)
+
+    monkeypatch.setattr(link, "_call", call)
+    await link.stop()
+    assert verb and verb[0].accepted, "the test's own premise: the verb's word went out"
+    assert wire.said[-1][key] != goal, f"the stop's last word: {wire.said[-1]}"
+    assert link.stop_left_going == ("left_arm_elbow_flex",), link.stop_left_going
+
+
+def test_a_hold_puts_the_goals_in_place_whole_so_a_thread_copying_them_has_one_state() -> None:
+    """A stop's thread copies the goals as it writes, and the loop may hold the arms meanwhile.
+    Held a joint at a time in place, a copy taken then could have one joint held and the next still
+    on its way. The goals are made anew and put in place whole, so what a thread has in hand is all
+    of them as they were before the hold, and the next copy all of them after it."""
+    elbow, pan = "left_arm_elbow_flex.pos", "left_arm_shoulder_pan.pos"
+    link = XLerobotZmq(client=_Wire())
+    link._desired.update({elbow: 80.0, pan: 80.0})
+    link._unheld.update({elbow, pan})
+    link._state = {elbow: 30.0, pan: 40.0}
+    in_hand = link._desired
+    before = dict(in_hand)
+    link._hold_the_arms(True)
+    assert in_hand == before, "the goals a thread had in hand were changed under it"
+    assert (link._desired[elbow], link._desired[pan]) == (30.0, 40.0)
 
 
 async def test_the_wheels_do_not_wait_on_a_reading() -> None:
