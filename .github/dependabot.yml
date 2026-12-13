@@ -67,11 +67,11 @@ updates:
     # group. Drop an entry once what holds it back moves. hatchling, the last, is the build
     # backend, which the updater cannot move.
     ignore:
-      # roboglot-lerobot's extras stop below lerobot 0.7.1, which nobody here has read, and below
+      # roboglot-lerobot's extras stop below lerobot 0.7.2, which nobody here has read, and below
       # rustypot 1.14: what the arm rests on was read up to 1.16 and run on none of them
       # (adapters/lerobot/pyproject.toml). A person moves them together, with upstream_api.py.
       - dependency-name: "lerobot"
-        versions: [">=0.7.1"]
+        versions: [">=0.7.2"]
       - dependency-name: "rustypot"
         versions: [">=1.14"]
       # lerobot 0.7, the arm's SDK on Python 3.12 and later, pins numpy>=2.0.0,<2.3.0.
@@ -112,7 +112,8 @@ updates:
       interval: "weekly"
     cooldown:
       default-days: 7
-  # The hooks .pre-commit-config.yaml fetches by tag. ruff's hook is local, run from uv.lock, so
+  # The hooks .pre-commit-config.yaml fetches, by commit with the release in a `# frozen:` comment,
+  # as the actions are. ruff's hook is local, run from uv.lock, so
   # it moves with the tooling group above.
   - package-ecosystem: "pre-commit"
     directory: "/"

@@ -212,10 +212,11 @@ executor. A pilot mid-verb is cancelled and sent a stop. A pilot waiting on its 
 its next turn, exactly as a solo run does. The first exception any member raises stops the others
 with a reason that names it.
 
-**The token count** in that panel is from a `--no-memory` run, and not the same on every run. The
-mock arm's calls to its follower run on threads of their own, as an arm's do, so how long its
-connect takes varies. The others' first messages then reach its pilot before its first turn on
-some runs and after it on others. One run in eight said `19546+144`.
+**The token count** in that panel is from a first run, with nothing remembered yet, and not the
+same on every run. The mock arm's calls to its follower run on threads of their own, as an arm's
+do, so how long its connect takes varies. The others' first messages then reach its pilot before
+its first turn on some runs and after it on others. Of ten such runs, eight said `20428+144`, one
+`20444+144` and one `20458+144`.
 
 With memory on it climbs by whatever each robot has remembered, because every note and every past
 outcome goes into that pilot's next prompt. The cost is the team's, summed over its members. It

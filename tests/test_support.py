@@ -2,8 +2,8 @@
 
 Each helper here stood in for a copy in several test modules, so a change to one now reaches
 all of them at once. These tests pin what those modules rely on: when a wait looks and when it
-gives up, what a failure says, what a loaded script is registered as, and which executor a
-test gets when it asks for nothing more.
+gives up, what a failure says, which warnings a test records, what a loaded script is
+registered as, and which executor a test gets when it asks for nothing more.
 """
 
 from __future__ import annotations
@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import socket
 import sys
+import warnings
 from pathlib import Path
 
 import pytest
@@ -25,6 +26,7 @@ from tests.support import (
     executor_for,
     load_script,
     one_line,
+    terminal_warnings,
     until,
     until_async,
     unused_port,
@@ -128,6 +130,35 @@ def test_one_line_undoes_a_terminals_wrapping_and_nothing_else() -> None:
     `plain_text`, whose job they are."""
     wrapped = "  no robot\n   answered\tat\r\n  \x1b[1mCOM3\x1b[0m  \n"
     assert one_line(wrapped) == "no robot answered at \x1b[1mCOM3\x1b[0m"
+
+
+# ── terminal_warnings ───────────────────────────────────────────────────────────────────
+
+
+def test_terminal_warnings_records_every_other_warning_each_time_it_comes() -> None:
+    """Pillow's warning for a picture past its bound is the one the tests that use this look
+    for. A warning the filters in force would hide is recorded too, as often as it comes."""
+    from PIL import Image
+
+    with terminal_warnings() as warned:
+        warnings.warn("a frame past the bound", Image.DecompressionBombWarning, stacklevel=1)
+        for _ in range(2):
+            warnings.warn("hidden unless asked for", DeprecationWarning, stacklevel=1)
+    assert [w.category for w in warned] == [
+        Image.DecompressionBombWarning,
+        DeprecationWarning,
+        DeprecationWarning,
+    ]
+
+
+def test_terminal_warnings_leaves_out_a_socket_finalized_while_it_records() -> None:
+    """A socket nobody closed, finalized in the middle of a test that raised no warning of its
+    own, is what failed one of these tests on CI. CPython finalizes this one at the `del`, and
+    its finalizer warns that it was never closed."""
+    left_open = socket.socket()
+    with terminal_warnings() as warned:
+        del left_open
+    assert warned == []
 
 
 # ── load_script ─────────────────────────────────────────────────────────────────────────

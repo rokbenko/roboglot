@@ -751,6 +751,7 @@ robots you have registered
 ╰───┴────────┴────────────────┴───────────────╯
 which robots? (numbers or names, comma separated, empty to cancel): 2, 3
 ✓ created team pair: duck-a, duck-b (2 robots)
+  roboglot run <task> --team pair
 ```
 
 Numbers and names can be mixed, a bad answer says what was wrong and asks again up to three

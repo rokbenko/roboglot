@@ -6,13 +6,15 @@ human-readable version; `tests/test_upstream_api.py` proves UNVERIFIED names are
 reachable from the experimental `zmq` backend.
 
 Source of truth: https://github.com/Vector-Wangel/XLeRobot at commit
-3d14695e40c9c68229c0aacffca6053c75cd3eb6 (main, 2026-07-22; read 2026-09-04). The repository
+7af6d56384391a04f5e9ec4978639eb59c0bf113 (main, 2026-12-08; read 2026-12-12). The repository
 has **zero git tags and zero releases**, so a commit hash is the only honest pin there is.
 
-Roboglot never imports XLeRobot. It is not a package: no PyPI entry, no `pyproject.toml`, no
-`setup.py`, and it is absent from upstream `huggingface/lerobot`. Its documented install is
-copying files into an existing lerobot source tree, which is not a dependency Roboglot can
-express. So the adapter speaks the ZeroMQ host protocol below and imports nothing.
+Roboglot never imports XLeRobot. It is absent from upstream `huggingface/lerobot`, and its
+documented install is from a clone of its own repository, as LeRobot plugins: one small package
+per base under `software/plugins/`, each a `pyproject.toml` and a link back to `software/src/`,
+installed with `pip install -e` (`software/plugins/README.md`). The robot's plugin requires
+`lerobot[feetech]`. That is not a dependency Roboglot can express, so the adapter speaks the
+ZeroMQ host protocol below and imports nothing.
 
 Note the `/xlerobot/` path segment in every link. A sibling `software/src/robots/
 xlerobot_mecanum/` holds files with the same names and different content at the same line
@@ -26,8 +28,8 @@ from __future__ import annotations
 from roboglot.upstream import UpstreamRef
 
 REPO = "https://github.com/Vector-Wangel/XLeRobot"
-PIN = "3d14695e40c9c68229c0aacffca6053c75cd3eb6"  # main, 2026-07-22
-READ_ON = "2026-09-04"
+PIN = "7af6d56384391a04f5e9ec4978639eb59c0bf113"  # main, 2026-12-08
+READ_ON = "2026-12-12"
 
 
 def src(path: str, line: int | None = None) -> str:
@@ -48,15 +50,17 @@ LICENCE = "Apache-2.0"
 PORT_ZMQ_CMD = UpstreamRef(
     "5555",
     "VERIFIED",
-    src(_CONFIG, 90),
-    "XLerobotHostConfig.port_zmq_cmd. The host BINDS zmq.PULL here, so Roboglot CONNECTS PUSH.",
+    src(_HOST, 34),
+    "XLerobotHostConfig.port_zmq_cmd (config_xlerobot.py:96), which the host's main() builds "
+    "with no arguments (line 59) and BINDS zmq.PULL to, so Roboglot CONNECTS PUSH. Cited where "
+    "it is bound, since the client's config has a line that reads the same (config line 113).",
 )
 PORT_ZMQ_OBSERVATIONS = UpstreamRef(
     "5556",
     "VERIFIED",
-    src(_CONFIG, 91),
-    "XLerobotHostConfig.port_zmq_observations. The host BINDS zmq.PUSH here, so Roboglot "
-    "CONNECTS PULL.",
+    src(_HOST, 38),
+    "XLerobotHostConfig.port_zmq_observations (config_xlerobot.py:97), which the host BINDS "
+    "zmq.PUSH to, so Roboglot CONNECTS PULL.",
 )
 SOCKET_CONFLATE = UpstreamRef(
     "zmq.CONFLATE = 1",
@@ -75,13 +79,13 @@ WIRE_FORMAT = UpstreamRef(
 MAX_LOOP_FREQ_HZ = UpstreamRef(
     "30",
     "VERIFIED",
-    src(_CONFIG, 100),
+    src(_CONFIG, 106),
     "XLerobotHostConfig.max_loop_freq_hz; the host publishes one observation per cycle.",
 )
 WATCHDOG_TIMEOUT_MS = UpstreamRef(
     "500",
     "VERIFIED",
-    src(_CONFIG, 97),
+    src(_CONFIG, 103),
     "XLerobotHostConfig.watchdog_timeout_ms. This is the robot's only safety authority.",
 )
 WATCHDOG_ACTION = UpstreamRef(
@@ -94,7 +98,7 @@ WATCHDOG_ACTION = UpstreamRef(
 CONNECTION_TIME_S = UpstreamRef(
     "3600",
     "VERIFIED",
-    src(_CONFIG, 94),
+    src(_CONFIG, 100),
     "the host's own lifetime; `while duration < connection_time_s` at xlerobot_host.py:69, "
     "then it disconnects the robot and exits. There is no systemd unit or supervisor in the "
     "repo, so after an hour the socket simply stops answering.",
@@ -102,9 +106,10 @@ CONNECTION_TIME_S = UpstreamRef(
 OBSERVATION_DROPPED_WHEN_NO_CLIENT = UpstreamRef(
     "zmq.Again",
     "VERIFIED",
-    src(_HOST, 106),
-    "the host sends observations NOBLOCK and drops them when nobody is attached; a late "
-    "client is not owed the backlog.",
+    src(_HOST, 107),
+    "the host sends observations NOBLOCK and drops them when nobody is attached (`except "
+    "zmq.Again:` on the line before, which reads like line 77); a late client is not owed the "
+    "backlog.",
 )
 HOST_AND_CLIENT_COMMENTED_OUT = UpstreamRef(
     "# from .xlerobot_host import XLerobotHost",
@@ -141,9 +146,9 @@ OBSERVATION_FEATURES = UpstreamRef(
 SEND_ACTION_PARTIAL = UpstreamRef(
     "XLerobot.send_action",
     "VERIFIED",
-    src(_ROBOT, 567),
-    "filters by prefix and suffix (lines 583-586) and guards each bus write with `if <dict>:` "
-    "(lines 619-626), so a partial action is supported by design and a three-key velocity "
+    src(_ROBOT, 582),
+    "filters by prefix and suffix (lines 598-601) and guards each bus write with `if <dict>:` "
+    "(lines 637-644), so a partial action is supported by design and a three-key velocity "
     "push touches no arm joint. Roboglot sends a whole desired action anyway, not because "
     "the robot needs it but because the command socket is CONFLATE: two intents in one "
     "tick collapse into the newest, so the newest has to carry both.",
@@ -151,37 +156,43 @@ SEND_ACTION_PARTIAL = UpstreamRef(
 SEND_ACTION_ALWAYS_WRITES_BASE = UpstreamRef(
     "_body_to_wheel_raw(...)",
     "VERIFIED",
-    src(_ROBOT, 587),
+    src(_ROBOT, 602),
     "called unconditionally with .get(key, 0.0) defaults and always returning three wheels "
-    "(lines 436-440), so `if base_wheel_goal_vel:` at line 625 is always true. Every action "
+    "(lines 436-440), so `if base_wheel_goal_vel:` at line 643 is always true. Every action "
     "without velocity keys therefore commands zero base velocity: an arms-only command halts "
     "a driving base. Roboglot re-sends velocity while `move` runs.",
 )
 SEND_ACTION_NEVER_REFUSES = UpstreamRef(
     "return {**left_arm_pos, ...}",
     "VERIFIED",
-    src(_ROBOT, 627),
-    "send_action returns the possibly-clipped action and has no refusal channel, so Roboglot "
-    "synthesises its Ack: accepted when the command was written, refused only for what it "
-    "can actually detect (not connected, no observation yet, unknown joint, out of range).",
+    src(_ROBOT, 646),
+    "send_action returns the possibly-clipped action (lines 645-650) and has no refusal "
+    "channel. What it raises, such as a cap that names no value for a commanded motor (line "
+    "579), the host logs and goes past (xlerobot_host.py:80): nothing after the raise is "
+    "written, the wheels included, and nothing of it reaches the wire. So Roboglot synthesises "
+    "its Ack: accepted when the command was written, refused only for what it can actually "
+    "detect (not connected, no observation yet, unknown joint, out of range).",
 )
 GET_OBSERVATION = UpstreamRef(
     "XLerobot.get_observation",
     "VERIFIED",
     src(_ROBOT, 526),
-    "four sync_read round-trips plus one async_read per camera; base velocities are decoded "
-    "from wheel Present_Velocity through _wheel_raw_to_body.",
+    "four sync_read round-trips, each with up to num_read_retries more attempts when it fails "
+    "(2 by default, config_xlerobot.py:67), plus one async_read per camera; base velocities are "
+    "decoded from wheel Present_Velocity through _wheel_raw_to_body. The host calls it outside "
+    "the try around a command (xlerobot_host.py:91), so a read that fails on every attempt ends "
+    "the host's loop, and its finally is disconnect(), which lets the arms go limp.",
 )
 STOP_BASE = UpstreamRef(
     "XLerobot.stop_base",
     "VERIFIED",
-    src(_ROBOT, 634),
+    src(_ROBOT, 652),
     'sync_write("Goal_Velocity", {each base motor: 0}, num_retry=5). Wheels only.',
 )
 DISCONNECT_GOES_LIMP = UpstreamRef(
     "XLerobot.disconnect",
     "VERIFIED",
-    src(_ROBOT, 638),
+    src(_ROBOT, 656),
     "stop_base(), then bus.disconnect(disable_torque_on_disconnect) with that flag defaulting "
     "to True (config_xlerobot.py:56), so the arms go limp and drop what they hold. Roboglot "
     "never sends this: stop means stop, not collapse.",
@@ -216,7 +227,7 @@ WHEEL_RAW_TO_BODY_DOCSTRING_IS_WRONG = UpstreamRef(
 USE_DEGREES_DEFAULT = UpstreamRef(
     "use_degrees: bool = False",
     "VERIFIED",
-    src(_CONFIG, 66),
+    src(_CONFIG, 72),
     "so arm and head .pos are MotorNormMode.RANGE_M100_100 (xlerobot.py:62), a normalised "
     "-100..100, NOT degrees. Roboglot declares joint_norm rather than lerobot's joint_deg.",
 )
@@ -242,11 +253,19 @@ BASE_MAX_RAW = UpstreamRef(
     "than a clamp on one axis.",
 )
 MAX_RELATIVE_TARGET_DEFAULT = UpstreamRef(
-    "max_relative_target: int | None = None",
+    "max_relative_target: float | dict[str, float] | None = None",
     "VERIFIED",
     src(_CONFIG, 61),
-    "so there is no per-step clamp on the arms at all unless the owner sets one. Roboglot "
-    "validates every joint goal against the manifest before sending.",
+    "so there is no per-step clamp on the arms as upstream ships the host: its main() builds "
+    "XLerobotConfig(id=...) and nothing more (xlerobot_host.py:52). A cap the owner sets, one "
+    "number for every arm and head motor or a dict by motor name, moves each arm and head goal "
+    "at most that far from where the joint reads, once for each action (send_action, lines "
+    "609-630), and an action with a motor the dict has no value for raises (line 579) and is not "
+    "written. At 3d14695 any cap raised on every action that carried an arm goal, so a capped "
+    "host moved no arm; 5f39b35 made it clamp. Roboglot validates every joint goal against the "
+    "manifest before sending, and move_joints and gripper send theirs once, so on a capped host "
+    "a joint further from its goal than the cap ends the verb short and goes on by up to the cap "
+    "with each later action, a drive's included.",
 )
 
 # ── cameras ──────────────────────────────────────────────────────────────────────────────
@@ -330,7 +349,7 @@ BASE_VARIANT = UpstreamRef(
 OBSERVATION_STALENESS = UpstreamRef(
     "OBSERVATION_STALENESS",
     "UNVERIFIED",
-    src(_CLIENT, 237),
+    src(_CLIENT, 235),
     "nothing on the wire is timestamped, and upstream's own client returns its cached "
     "last_frames when nothing arrived within polling_timeout_ms (line 156). Roboglot does not "
     "copy that: "

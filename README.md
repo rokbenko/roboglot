@@ -89,6 +89,8 @@ The honest label for today is *LLM driven, goal directed control of one real arm
 - [How it works (the simple version)](#how-it-works-the-simple-version)
 - [Example](#example)
 - [Which robots work](#which-robots-work)
+  * [The ten robots](#the-ten-robots)
+  * [What has run on a real robot, and what has not](#what-has-run-on-a-real-robot-and-what-has-not)
 - [Which models work](#which-models-work)
   * [Pilot LLMs](#pilot-llms)
   * [Decision LLMs](#decision-llms)
@@ -891,6 +893,8 @@ You need Python 3.11 or newer and [`uv`](https://docs.astral.sh/uv/), on Windows
 - **Into your environment:** `uv pip install "roboglot[microduck,anthropic]"`
 - **Or installing nothing:** `uvx --from "roboglot[microduck,anthropic]" roboglot run ...`
 
+**Coming from 0.34.0?** Nothing in this release reads the earlier name, and [docs/guides/upgrading.md](docs/guides/upgrading.md) is what to move, rename and replace, on your computer and on each robot, in order.
+
 **`uv pip install roboglot` installs no robot.** It brings the core: the loop, the executor and the contract. Each of the ten bodies is its own package on PyPI (`roboglot-microduck`, `roboglot-lerobot` and eight more) that the extra of the same name pulls in, so the only robot code on your machine is the robot you own. `roboglot[robots]` is all of them. Until one is installed, every command that needs a body refuses and says what to install. Which one a command means when you name none is in [Configuration](#configuration).
 
 <details>
@@ -1365,7 +1369,7 @@ uvx --from "roboglot[microduck,lerobot]" roboglot serve-mcp --robots duck=microd
 | `roboglot[lerobot]` | LeRobot, the arm's own SDK | through that SDK |
 | `roboglot[rosbridge]` | roslibpy | through roslibpy |
 | `roboglot[rosarm]` | the rosbridge adapter it is built on, and roslibpy with it | the same way |
-| `roboglot[xlerobot]`, `roboglot[alohamini]` | a ZeroMQ client, because neither of those robots is an installable package | over the ZeroMQ host the robot already ships. The AlohaMini gets a host wrapper from Roboglot, because the one upstream ships leaves its arms limp |
+| `roboglot[xlerobot]`, `roboglot[alohamini]` | a ZeroMQ client, because neither of those robots publishes a package to an index | over the ZeroMQ host the robot already ships. The AlohaMini gets a host wrapper from Roboglot, because the one upstream ships leaves its arms limp |
 | `roboglot[open_duck]`, `roboglot[toddlerbot]` | no robot library at all | through a daemon Roboglot ships for the duck's Raspberry Pi and another for the ToddlerBot, since neither runtime has a network control API to talk to |
 | `roboglot[moss]` | no robot library at all | through its own cockpit over HTTP, which runs on the rover already. Roboglot's bridge, a file you copy beside it, does what the cockpit has no command for |
 | `roboglot[microduck]` | no robot library at all | through its `robotd`, which speaks JSON RPC 2.0 over a unix socket. Roboglot re-sends `robot.move` every 100 ms while walking on purpose, because the robot zeroes its velocity when those stop |
@@ -1515,7 +1519,7 @@ Read more: [docs/passport/compatibility.md](docs/passport/compatibility.md).
 
 ### Putting a passport on a robot
 
-Onboarding is three commands, run on the robot's own computer:
+A robot running an earlier release's onboard service replaces it as [docs/guides/upgrading.md](docs/guides/upgrading.md#a-robot-with-a-passport) says. Onboarding is three commands, run on the robot's own computer:
 
 ```bash
 curl -LsSf https://astral.sh/uv/install.sh | sh
@@ -2550,7 +2554,7 @@ Some of what is next waits for hardware, and the rest is code.
 **The tests need no network and no keys:** `uv sync && uv run pytest`. `uv sync` installs the core and all ten adapters as editable workspace members, and not one robot SDK.
 
 <details>
-<summary>Before a push: what CI's test job runs, in its order</summary>
+<summary>Before a push: what CI's <code>lint</code>, <code>types</code> and <code>test</code> jobs run, in that order</summary>
 
 ```bash
 uv lock --check
@@ -2562,7 +2566,7 @@ uv run pytest -m serial
 uv run roboglot validate tasks/*.glot
 ```
 
-One Python on your own machine is enough before a push. CI runs them on Python 3.11, 3.12, 3.13, 3.14 and 3.15 on Linux, and on 3.11 and 3.15 on macOS and Windows. A bare `uv sync` builds the environment on 3.12, the Python `.python-version` names, and [CONTRIBUTING.md](CONTRIBUTING.md) says how to keep a 3.11 one beside it.
+One Python on your own machine is enough before a push. CI runs the tests on Python 3.11, 3.12, 3.13, 3.14 and 3.15 on Linux, and on 3.11 and 3.15 on macOS and Windows. A bare `uv sync` builds the environment on 3.12, the Python `.python-version` names, and [CONTRIBUTING.md](CONTRIBUTING.md) says how to keep a 3.11 one beside it.
 
 </details>
 

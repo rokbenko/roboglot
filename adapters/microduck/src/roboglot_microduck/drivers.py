@@ -1,13 +1,14 @@
 """What Roboglot sends a robot that one of its own drivers has: one rule, for every verb and call.
 
-robotd can drive its duck beside its clients, or without any: its autonomous mode, its soccer and
-its laser tracking (`upstream_api.STATE_AUTONOMOUS`, `STATE_SOCCER`, `STATE_LASER`). The drivers are
-of two kinds and so are the verbs, and this is the one place that tells either apart.
+robotd can drive its duck beside its clients, or without any: its autonomous mode, its soccer, its
+laser tracking and its follower (`upstream_api.STATE_AUTONOMOUS`, `STATE_SOCCER`, `STATE_LASER`,
+`STATE_FOLLOW`). The drivers are of two kinds and so are the verbs, and this is the one place that
+tells either apart.
 
 * **A driver gives way, or it does not** (`OwnDriver.past`). robotd puts what a client asks of the
-  legs before the dot and before the ball, and neither of those two stands a seated duck up.
-  Autonomous mode is a client like any other, fifty twists a second to Roboglot's ten, and gives way
-  to nothing Roboglot sends.
+  legs before the dot, the ball and whatever the follower follows, and none of those three stands a
+  seated duck up. Autonomous mode is a client like any other, fifty twists a second to Roboglot's
+  ten, and gives way to nothing Roboglot sends.
 * **A verb does what it was asked, as it was asked** (`AS_ASKED`), **or it looks first and goes by
   what it saw.** A walk for a second and a sit are of the first kind: nothing in them depends on
   where the head points, or on where the duck was a moment ago. A walk to a ball, a look round, a
@@ -29,6 +30,8 @@ from __future__ import annotations
 
 import dataclasses
 import functools
+import itertools
+from collections.abc import Sequence
 from contextvars import ContextVar
 from typing import Any, NamedTuple
 
@@ -37,8 +40,8 @@ from roboglot.verbs.registry import Verb, VerbContext, VerbResult
 AS_ASKED = frozenset({"move", "sit", "stand", "stand_up"})
 """The verbs that do what they were asked, as it was asked, and go by nothing they saw: they go past
 a driver that gives way. `move` is the one a nudge, a preset and every alias of it come to. What
-`sit` does is what halts a duck a dot or a ball walks. `stand` and `stand_up` get it on its feet,
-which neither of the two does, and both say what has it then."""
+`sit` does is what halts a duck a dot, a ball or the follower walks. `stand` and `stand_up` get it
+on its feet, which none of the three does, and both say what has it then."""
 
 _AS_ASKED: ContextVar[bool] = ContextVar("roboglot_microduck_as_asked", default=False)
 """Whether the verb running now is one of `AS_ASKED`. The executor runs each verb in a task of its
@@ -47,10 +50,12 @@ own, so it is that verb's alone, and no call made beside it goes out on it."""
 
 class Driver(NamedTuple):
     """One of the robot's own drivers that has it, as a state frame says, or a frame that leaves it
-    open whether one has. `extras.own_driver` carries it, field by field."""
+    open whether one has, or every one of them a frame names, as one (`joined`).
+    `extras.own_driver` carries it, field by field."""
 
     name: str
-    """The key its frame says it under: `autonomous`, `soccer` or `laser`."""
+    """The key its frame says it under: `autonomous`, `soccer`, `laser` or `follow`, or the keys of
+    every one a frame names, joined by `+`."""
     what: str
     """What has the robot, in the body's words (`OwnDriver.what`), or the value nobody can read."""
     past: str
@@ -80,6 +85,67 @@ class Driver(NamedTuple):
             else f"so Roboglot sends nothing that moves {noun}"
         )
         return self._replace(what=f"{self.what}, {so}").said
+
+
+def joined(first: Driver, *others: Driver) -> Driver:
+    """Every driver of the robot's own that one state frame names, in the order they are told in,
+    as one that tells them all: ending one of them leaves the others driving the robot, so whoever
+    is beside it has to hear of each, and of what ends each.
+
+    Each is said in its own words and with its own end, as one answer: the names joined by `+`, what
+    each is joined by `, and`, and what Roboglot can still do past them, which is nothing unless
+    every one of them gives way, so that what is refused goes by the one that lets the least
+    through. What they share is said once (`_said_once`). It is sure where any of them is, since
+    the robot drives itself then, whatever else the frame leaves open."""
+    if not others:
+        return first
+    each = (first, *others)
+    every_one_gives_way = all(driver.gives_way for driver in each)
+    return Driver(
+        "+".join(driver.name for driver in each),
+        ", and ".join(driver.what for driver in each),
+        _said_once([driver.past for driver in each]) if every_one_gives_way else "",
+        _said_once([driver.end for driver in each]),
+        sure=any(driver.sure for driver in each),
+    )
+
+
+SENTENCE = ". "
+"""What ends one sentence of a driver's words and starts the next: they are full sentences each,
+joined as `Driver.said` joins its parts."""
+
+
+def _said_once(parts: Sequence[str]) -> str:
+    """The same kind of words of several drivers, what goes past each or what ends each, as one
+    passage that says what they share once: the first sentence of each in turn, then the second of
+    each, and so on, a sentence two of them share said once. The requests each end makes of whoever
+    is with the robot open alike, `Ask whoever is with the duck to`, so the sentences whose words
+    before their first ` to ` are the same are one sentence, at the place of the last of them, each
+    request in the parts' order and after the first one's with `, and` and the rest of its words."""
+    said: list[tuple[str, int]] = []
+    rows = itertools.zip_longest(*(part.split(SENTENCE) for part in parts), fillvalue="")
+    for row in rows:
+        for index, sentence in enumerate(row):
+            if sentence and all(sentence != other for other, _ in said):
+                said.append((sentence, index))
+    leads = [_lead(sentence) for sentence, _ in said]
+    passage: list[str] = []
+    for place, (sentence, _) in enumerate(said):
+        lead = leads[place]
+        if lead is None:
+            passage.append(sentence)
+            continue
+        alike = [other for other, its in enumerate(leads) if its == lead]
+        if place == alike[-1]:
+            first, *rest = sorted((said[other] for other in alike), key=lambda pair: pair[1])
+            passage.append(", and ".join([first[0], *(asks[len(lead) :] for asks, _ in rest)]))
+    return SENTENCE.join(passage)
+
+
+def _lead(sentence: str) -> str | None:
+    """The words a request opens with, up to its first ` to `, or None for a sentence with none."""
+    words, to, _ = sentence.partition(" to ")
+    return f"{words} " if to else None
 
 
 def goes_past(driver: Driver, *, asked: bool | None = None) -> bool:

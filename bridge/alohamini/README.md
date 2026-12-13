@@ -22,10 +22,10 @@ Three things happen around it:
 
 1. **Arm torque is enabled after connect**, on both buses.
 2. **The lift is stopped once, immediately, before any torque.** `home()` runs during connect,
-   drives the lift down at full speed, and the write that would zero that register afterwards
-   is commented out upstream. Until something writes a zero, the lift is still travelling, and
-   it shares the left arm bus, so its zero goes out before either arm bus is energised. If that
-   write fails, nothing is energised and the host stops with the error.
+   drives the lift down at full speed, and the write that would zero that register afterwards is
+   commented out upstream. Until something writes a zero, the lift is still travelling. It shares
+   the left arm bus, so its zero goes out before either arm bus is energised. If that write
+   fails, nothing is energised and the host stops with the error.
 3. **Every observation gains three fields** so Roboglot can tell this host from a stock one:
    `roboglot_arm_torque`, `roboglot_calibrated` and `roboglot_host_version`. Whether the robot is
    calibrated is asked of its motors once, with the first: upstream's `is_calibrated` reads three
@@ -48,7 +48,9 @@ lift is stopped by another message, which
 [the adapter's page](../../docs/adapters/alohamini/README.md) says more of. Neither has been run
 on a robot by us.
 
-Then, from that environment, with this file wherever you like:
+A robot running an earlier release's wrapper replaces it as
+[docs/guides/upgrading.md](../../docs/guides/upgrading.md#the-alohamini) says. Then, from that
+environment, with this file wherever you like:
 
 ```bash
 python roboglot_alohamini_host.py --robot_model alohamini2
@@ -72,11 +74,11 @@ robot fewer or smaller.
 
 ## Safety
 
-Enabling torque makes the arms hold their last commanded position. If an arm is somewhere
-awkward when you start this, it will stay there rather than sag, which is usually what you
-want and occasionally a surprise. Support anything heavy before you start it, and remember
-that upstream's `disconnect()` disables torque again, so a loaded arm falls when the host
-exits. The host also exits by itself after 6000 seconds and after an over-current that lasts.
+Enabling torque makes the arms hold their last commanded position. If an arm is somewhere awkward
+when you start this, it will stay there rather than sag, which is usually what you want and
+occasionally a surprise. Support anything heavy before you start it. Remember that upstream's
+`disconnect()` disables torque again, so a loaded arm falls when the host exits. The host also
+exits by itself after 6000 seconds and after an over-current that lasts.
 
 A second after the last command it took, upstream's host sends every arm joint to where it reads,
 the grippers among them. Roboglot sends commands only while a verb runs, so a hand it closed on

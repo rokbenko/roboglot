@@ -73,11 +73,11 @@ rather than a number. Every angle is still the pilot LLM's
 - [Upstream API](#upstream-api)
   * [VERIFIED (read from source at the pin)](#verified-read-from-source-at-the-pin)
   * [UNVERIFIED (our assumptions, and what Roboglot does about each)](#unverified-our-assumptions-and-what-roboglot-does-about-each)
-- [The policies' upstream: LeRobot 0.7.0](#the-policies-upstream-lerobot-070)
-  * [VERIFIED (read from source at the v0.7.0 tag)](#verified-read-from-source-at-the-v070-tag)
+- [The policies' upstream: LeRobot 0.7.1](#the-policies-upstream-lerobot-071)
+  * [VERIFIED (read from source at the v0.7.1 tag)](#verified-read-from-source-at-the-v071-tag)
   * [UNVERIFIED (our assumptions about policies, and what Roboglot does about each)](#unverified-our-assumptions-about-policies-and-what-roboglot-does-about-each)
 - [The endpoint's upstream: Hugging Face Inference Endpoints](#the-endpoints-upstream-hugging-face-inference-endpoints)
-  * [VERIFIED (read on the days above from the API, Hugging Face's pages and huggingface_hub 2.5.0 and 1.33.0)](#verified-read-on-the-days-above-from-the-api-hugging-faces-pages-and-huggingface_hub-250-and-1330)
+  * [VERIFIED (read on the days above from the API, Hugging Face's pages and huggingface_hub 2.7.0 and 1.33.0)](#verified-read-on-the-days-above-from-the-api-hugging-faces-pages-and-huggingface_hub-270-and-1330)
   * [UNVERIFIED (our assumptions about Hugging Face, and what Roboglot does about each)](#unverified-our-assumptions-about-hugging-face-and-what-roboglot-does-about-each)
 - [Status](#status)
   * [What one afternoon proved, and what it did not](#what-one-afternoon-proved-and-what-it-did-not)
@@ -694,7 +694,7 @@ Installing again changes nothing there. `doctor`'s rows and the arm's own refusa
 3.12 or 3.13`.
 
 > [!NOTE]
-> The extra asks for LeRobot 0.7.0, below 0.7.1, with rustypot below 1.14, and
+> The extra asks for LeRobot 0.7.0 or 0.7.1, below 0.7.2, with rustypot below 1.14, and
 > `roboglot[lerobot-vla]` asks for the same LeRobot. 0.7.0 replaced `feetech-servo-sdk` with
 > `rustypot`, under one bus for every Feetech and Dynamixel servo. Roboglot was read again
 > against it, and an SO-101 has run Roboglot on it since 2026-11-10 ([Status](#status)).
@@ -1471,11 +1471,12 @@ was read at.
 
 A learned policy runs in a server you start, in a terminal of its own, on the laptop or on a
 rented GPU you reach through `ssh -L`. The arm's side reaches it over HTTP on port 9875, with a
-client that needs no torch and no LeRobot.
+client that needs no torch and no LeRobot. Both run the same release: a server an earlier release
+started is replaced as [guides/upgrading.md](../../guides/upgrading.md#the-policy-server) says.
 
 **Why it is apart.** A checkpoint's processors are code: loading one imports whatever class its
 JSON names (`PROCESSOR_CLASS_IMPORT` in
-[the policies' table](#the-policies-upstream-lerobot-070)). So no Roboglot command loads a
+[the policies' table](#the-policies-upstream-lerobot-071)). So no Roboglot command loads a
 checkpoint in the process that owns the arm's serial bus
 ([ADR-0048](../../adr/0048-policies-are-the-arms-executor.md)).
 
@@ -1652,7 +1653,7 @@ roboglot policy serve --policy OWNER/NAME@REVISION --fps 30
 #### Which checkpoints
 
 It serves ACT, SmolVLA, pi05, pi0, X-VLA and GR00T N1.7 checkpoints, the types whose processors
-Roboglot has read at LeRobot 0.7.0. It refuses pi0-FAST, whose policy runs its tokenizer's own
+Roboglot has read at LeRobot 0.7.1. It refuses pi0-FAST, whose policy runs its tokenizer's own
 code ([guides/policies.md](../../guides/policies.md#pi0-and-why-not-pi0-fast)).
 
 - **An X-VLA** is served in its `auto` action mode alone
@@ -1672,7 +1673,7 @@ What has run, and what has not:
   through the client ([guides/policies.md](../../guides/policies.md#smolvla-and-act)).
 - **CI's `policy` job** serves a tiny random ACT and a tiny random X-VLA, offline and on the
   CPU, through the real server to the real client and an arm behind it (`POLICY_PIPELINE` in
-  [the policies' table](#the-policies-upstream-lerobot-070)).
+  [the policies' table](#the-policies-upstream-lerobot-071)).
 - **pi05, pi0, GR00T N1.7, a trained X-VLA and tick mode have not run at all** (`VLA_PIPELINE`,
   `TICK_MODE`).
 - **No policy has driven an arm** ([Status](#status)).
@@ -3729,13 +3730,14 @@ and [ADR-0036](../../adr/0036-what-the-arm-does-not-say.md) is why the adapter i
 is.
 
 - **LeRobot** is pinned at
-  [`410c095`](https://github.com/huggingface/lerobot/tree/410c095eacc0011d998a73383eb94abed2715af0),
-  the commit its `v0.7.0` tag names, read on 2026-11-08. The rows were first read on 2026-09-02
+  [`059f344`](https://github.com/huggingface/lerobot/tree/059f344f98de95cbe221819b7d62683f9a4a43c6),
+  the commit its `v0.7.1` tag names, read on 2026-12-12, where every line the rows cite reads as
+  it did at `v0.7.0`, read on 2026-11-08. The rows were first read on 2026-09-02
   and 2026-09-13 at `main` of 2026-09-01, and each again at the tag. An SO-101 ran that older
   read on LeRobot 0.6.1.
 - **rustypot** is what the bus speaks through below its Python. Its rows are read at
   [`662968d`](https://github.com/pollen-robotics/rustypot/tree/662968dbb920857047275619cd8c916724c28982)
-  (`v1.16.0`, on 2026-12-03 the newest release in the range LeRobot 0.7.0 allows, from 1.13.1
+  (`v1.16.0`, on 2026-12-03 the newest release in the range LeRobot 0.7.0 and 0.7.1 allow, from 1.13.1
   and below 2). The one under an arm is 1.13.1, at
   [`7aa85e1`](https://github.com/pollen-robotics/rustypot/tree/7aa85e13143594ea4fd4ed9f29e3e29d39b5de85).
   Every line the rows cite reads the same in both, most at other line numbers, and what the
@@ -3754,7 +3756,7 @@ is.
 |---|---|
 | `lerobot` | PyPI and import name |
 | `>=3.12` | requires-python, one end of [the extra's marker](#installing-it) |
-| `0.7.0` | the release the pin is, and PyPI's |
+| `0.7.1` | the release the pin is, and PyPI's |
 | `lerobot[feetech]` | the extra that brings rustypot and pyserial, neither of them a base dependency of lerobot ([Installing it](#installing-it)) |
 | `lerobot.robots.Robot` | the abstract base every robot implements |
 | `Robot.connect(calibrate=True)` | Roboglot passes False; connect() then writes no calibration into the motors |
@@ -3873,7 +3875,7 @@ is.
 ### UNVERIFIED (our assumptions, and what Roboglot does about each)
 
 A policy's names, and the assumptions about running one, are in
-[the policies' table](#the-policies-upstream-lerobot-070) below.
+[the policies' table](#the-policies-upstream-lerobot-071) below.
 
 | Name | What Roboglot does |
 |---|---|
@@ -3889,25 +3891,29 @@ A policy's names, and the assumptions about running one, are in
 | `WINDOWS_CAMERA_BACKEND` | which backend a Windows machine needs for a given webcam is not knowable in advance, so Roboglot keeps upstream's ANY and gives the owner `?backend=msmf` |
 
 <a id="the-policies-upstream-lerobot-061"></a>
+<a id="the-policies-upstream-lerobot-070"></a>
 
-## The policies' upstream: LeRobot 0.7.0
+## The policies' upstream: LeRobot 0.7.1
 
 What [a policy server](#a-policy-in-a-process-of-its-own-roboglot-policy-serve) relies on in
 LeRobot. Every name lives in
 [`adapters/lerobot/src/roboglot_lerobot/policy/upstream_api.py`](../../../adapters/lerobot/src/roboglot_lerobot/policy/upstream_api.py).
 
-The names are read against lerobot 0.7.0 at
-[`410c095`](https://github.com/huggingface/lerobot/tree/410c095eacc0011d998a73383eb94abed2715af0)
-(`v0.7.0`), the commit [the arm's own table](#upstream-api) is pinned to as well. They were
+The names are read against lerobot 0.7.1 at
+[`059f344`](https://github.com/huggingface/lerobot/tree/059f344f98de95cbe221819b7d62683f9a4a43c6)
+(`v0.7.1`), the commit [the arm's own table](#upstream-api) is pinned to as well. They were
 first read at 0.6.1, and again at 0.7.0 on 2026-11-08, when every file these rows cite was the
 same in the installed wheel and at the tag. `pyproject.toml` and `remote_inference/README.md`,
-which the wheel does not carry, were read at the tag.
+which the wheel does not carry, were read at the tag. On 2026-12-12 every file they cite was
+read again at the 0.7.1 tag beside its 0.7.0 self, and no wheel was installed.
 
 **No trained checkpoint has been loaded by Roboglot in CI or on a GPU.**
 [What has run](#which-checkpoints) is a tiny random ACT and X-VLA in CI, and two
 trained checkpoints on one laptop's CPU, both before LeRobot 0.7.0.
 
-### VERIFIED (read from source at the v0.7.0 tag)
+<a id="verified-read-from-source-at-the-v070-tag"></a>
+
+### VERIFIED (read from source at the v0.7.1 tag)
 
 <details>
 <summary>The table: each name LeRobot's policies go by, and why Roboglot relies on it</summary>
@@ -3930,10 +3936,11 @@ trained checkpoints on one laptop's CPU, both before LeRobot 0.7.0.
 | `ACTConfig.chunk_size and n_action_steps` | how many actions one inference predicts and how many of them are played, 100 and 100 for ACT and 50 and 50 for SmolVLA. The server reports both |
 | `ACTConfig.temporal_ensemble_coeff` | set, ACT is asked every step with `n_action_steps` 1, which is the loop's tick mode |
 | `a processor step named by class is imported by its module path` | a step without a registry name is imported from whatever module its `class` key names, so loading a checkpoint's processors can run any code the checkpoint points at: [why the server is apart](#a-policy-in-a-process-of-its-own-roboglot-policy-serve) |
-| `ActionTokenizerProcessorStep.trust_remote_code defaults to True` | the action tokenizer trusts a repository's code unless told not to, the observation tokenizer loads one by name at no revision, and SmolVLA names its backbone by an unpinned Hub name. The server allows no action tokenizer, and [No repository's own code](#no-repositorys-own-code) has what it pins and refuses. SmolVLA's build asks transformers for its backbone without saying `trust_remote_code` either way, or which attention to build it with, so a pinned model whose files name a way to code is refused |
+| `ActionTokenizerProcessorStep.trust_remote_code, True by default until 0.7.1` | the action tokenizer trusts a repository's code when told to, as it did unless told not to before 0.7.1, the observation tokenizer loads one by name at no revision unless the name carries one, and SmolVLA names its backbone by an unpinned Hub name. The server allows no action tokenizer, and [No repository's own code](#no-repositorys-own-code) has what it pins and refuses. SmolVLA's build asks transformers for its backbone without saying `trust_remote_code` either way, or which attention to build it with, so a pinned model whose files name a way to code is refused |
+| `PreTrainedConfig.trust_remote_code, False unless the caller says True` | new at 0.7.1: the consent to run the code a checkpoint brings, or a repository it names, which a checkpoint cannot give itself, and which the policy, both processors and every step that takes it go by. The server says False on the config it builds from, rather than leave what runs to LeRobot's default |
 | `a processor step's artifacts: directories inside the checkpoint that LeRobot loads in place of the config keys they name` | new at 0.7.0: a save writes what a step saved, a tokenizer step's tokenizer every time, into such a directory and declares it in the step's `artifacts`, and a load puts the directory in place of whatever the step names. Every SmolVLA, pi05, pi0 and X-VLA that LeRobot 0.7.0 saves names its tokenizer this way. Roboglot fetches and checks no such directory yet, so the server refuses any step that carries `artifacts`, before a pin or a weight, and with it every such checkpoint |
 | `config.json, model.safetensors, policy_preprocessor.json, policy_postprocessor.json, train_config.json` | the files a checkpoint is [read from](#what-loading-one-refuses), and nothing else of the repository |
-| `train_config.json's dataset.repo_id and dataset.revision; meta/info.json's fps` | where a checkpoint's rate is read when the server is given no `--fps`, and only at a commit or a tag, since the checkpoint chose that revision and a branch would give a rate that could change between two serves |
+| `train_config.json's dataset.repo_id and dataset.revision; meta/info.json's fps` | where a checkpoint's rate is read when the server is given no `--fps`, and only at a commit or a tag, since the checkpoint chose that revision and a branch would give a rate that could change between two serves. A dataset in a folder of its repository or in a Storage Bucket, which LeRobot 0.7.1 trains on, gives no rate |
 | `observation.state, observation.images.<name>, action` | the keys a policy's state, images and action go by. An image's frame is handed over under its key with `observation.images.` cut off, which is why each camera is the image of its own name |
 | `FeatureType: "STATE", "VISUAL", "ENV", "ACTION", "REWARD", "LANGUAGE"` | a checkpoint whose inputs are anything but one state and some images, or whose output is anything but one action, is refused, since an arm has nothing to give the rest from |
 | `"act", "smolvla", "pi05", "pi0", "xvla", "groot"` | the types whose processors the allowlist was read from, each its own, and any other is refused before its weights are fetched |
@@ -3946,7 +3953,7 @@ trained checkpoints on one laptop's CPU, both before LeRobot 0.7.0.
 | `X-VLA's action_mode: ee6d, joint, agibot_ee6d, franka_joint7, auto, so101_bimanual` | what an X-VLA's answer means, set in its config, `ee6d` unless it says otherwise. `auto` is the dataset's own action, an SO-101's joints, and the server serves it alone, refusing every other mode before a pin or a weight |
 | `groot_n1_7_pack_inputs_v1, groot_n1_7_vlm_encode_v1, groot_n1_7_action_decode_v1, groot_action_unpack_unnormalize_v2, relative_actions_processor, absolute_actions_processor` | the steps GR00T N1.7's processors are built from besides the default ones: the pack step, the backbone's encoder, one of two decode steps, and the relative and absolute steps one that learned relative actions without grouped statistics adds |
 | `GrootConfig.base_model_path, nvidia/GR00T-N1.7-3B unless it says otherwise` | the base a GR00T is built from before its own weights replace it, [pinned, or refused where a config names none](#no-repositorys-own-code). Its backbone is built from a config LeRobot carries only while the base names `nvidia/Cosmos-Reason2-2B`, so the pinned base's `config.json` is read before any weight and another backbone refused. The rest of the base is fetched at the commit that read found, so a tag that moves in between cannot hand the build a `config.json` nobody read. The backbone takes `flash_attention_2` when the checkpoint's own `use_flash_attention` is true and flash_attn imports, which is [a way to a kernel](#no-repositorys-own-code), so such a checkpoint is refused |
-| `GrootN17VLMEncodeStep loads its tokenizer and processors with trust_remote_code=True` | hard-wired, the first time the step runs. The server pins its `model_name`, fetches no `.py` and no weight of it, and refuses a directory that maps a class to code. A step that names no `model_name` gets LeRobot's own backbone, `nvidia/Cosmos-Reason2-2B`, loaded at no revision, so the server refuses one. LeRobot 0.6.1 filled it the same way, and until this release Roboglot let such a step through with no pin |
+| `GrootN17VLMEncodeStep loads its tokenizer and processors with the step's trust_remote_code, hard-wired True until 0.7.1` | the first time the step runs, trusting their code only with the consent the caller gives since 0.7.1. The server pins its `model_name`, fetches no `.py` and no weight of it, and refuses a directory that maps a class to code. A step that names no `model_name` gets LeRobot's own backbone, `nvidia/Cosmos-Reason2-2B`, loaded at no revision, so the server refuses one. LeRobot 0.6.1 filled it the same way, and until this release Roboglot let such a step through with no pin |
 | `groot_n1_7_action_decode_v1 unnormalises each action group and makes a relative one absolute against the state the pack step cached` | the decode of a checkpoint whose statistics come grouped, beside the one for a checkpoint that took its dataset's. An EEF group, LIBERO's gripper and a decode with no statistics are each refused, since the arm would take its actions as joints it never meant |
 | `a relative GR00T's chunk is decoded whole, against the state it was predicted from` | LeRobot refuses to decode one an action at a time, and the server decodes every chunk whole |
 | `a relative GR00T keeps its state's percentiles in the pack step's raw_stats` | where LeRobot's normaliser keeps none, so the server reads the state's and the action's q01 and q99 from there, group by group, and reports them for the arm's frame check |
@@ -3967,12 +3974,12 @@ trained checkpoints on one laptop's CPU, both before LeRobot 0.7.0.
 | `a pi05 with MEM keeps one observation each time it is asked, and looks back over them memory_stride apart` | new at 0.7.0: the stride is counted in frames, and LeRobot's own loop asks such a pi05 every tick. The server asks it once a chunk, so it would look back over chunks where it learned frames, and a pi05 with visual or proprioceptive memory is refused on its `config.json` |
 | `PI0Policy.from_pretrained returns the model without its weights when they do not load` | pi0's loader is pi05's, in 0.6.1's shape still, so the server loads a pi0's weights the same way, with pi0's own key fixes |
 | `PreTrainedPolicy renames a state dict's vision_tower.vision_model. keys to vision_tower. as it loads one` | new at 0.7.0, for a checkpoint saved before transformers 5.6 flattened SigLIP's vision tower. So the server's own strict load of a pi05 or a pi0 takes such a checkpoint as LeRobot's loaders do, and still refuses a weight the policy lacks |
-| `PI0FastPolicy loads the FAST tokenizer with trust_remote_code=True` | hard-wired in the policy rather than in a processor step an override could reach, so serving a pi0-FAST would run its tokenizer's repository's own Python. The server refuses the type on its `config.json` |
+| `PI0FastPolicy loads the FAST tokenizer trusting its code, hard-wired until 0.7.1` | in the policy rather than in a processor step an override could reach, and since 0.7.1 with the policy config's consent, so serving a pi0-FAST would run its tokenizer's repository's own Python, or fail without that consent. The server refuses the type on its `config.json` |
 | `LeRobot 0.6.1's async inference unpickled what it was sent, and 0.7.0's remote inference, which replaced it, decodes bounded MessagePack` | 0.6.1's `pickle.loads`, over an insecure port, is why Roboglot has a protocol of its own. 0.7.0's, over zenoh, refuses MessagePack's extensions. Roboglot has read no more of it than that and runs neither |
 | `LeRobot 0.6.1's async robot client imported torch, and 0.7.0's remote client does too` | and the arm's process is the one Roboglot keeps free of torch |
 | `LeRobot 0.6.1's async server skipped an observation near the last one, and 0.7.0's remote inference takes the newest observation each time it asks for a chunk` | Roboglot's server runs every step it is asked |
 | `LeRobot 0.6.1's async server took SUPPORTED_POLICIES = ["act", "smolvla", "diffusion", "tdmpc", "vqbet", "pi0", "pi05", "groot"], and 0.7.0's remote server takes any type it can build` | 0.6.1's refused anything else, an X-VLA among them. Roboglot's server takes the types it read, through allowlists of its own |
-| `POLICY_PIPELINE: build_inference_frame, the pre-processor, predict_action_chunk, the post-processor over the chunk, make_robot_action a row at a time` | exercised, not only read: CI's `policy` job builds a tiny random ACT and serves it from a Hub cache of its own at a commit and a tag, offline and with torchvision unable to fetch the backbone its config names, through the real server and client and an arm behind them. It checks every action of a chunk against what LeRobot's own `select_action` plays from the same files (`tests/test_policy_pipeline.py`). A tiny random X-VLA is served the same way, its Florence-2 built from its config and a tokenizer of a few words pinned at a commit. ACT and X-VLA on the CPU and nothing else, and random ones, so nothing about what a trained policy does to an arm follows from it. The job runs LeRobot 0.7.0 with torch 2.15 on the CPU, transformers 5.22.2 and huggingface-hub 2.4.0 |
+| `POLICY_PIPELINE: build_inference_frame, the pre-processor, predict_action_chunk, the post-processor over the chunk, make_robot_action a row at a time` | exercised, not only read: CI's `policy` job builds a tiny random ACT and serves it from a Hub cache of its own at a commit and a tag, offline and with torchvision unable to fetch the backbone its config names, through the real server and client and an arm behind them. It checks every action of a chunk against what LeRobot's own `select_action` plays from the same files (`tests/test_policy_pipeline.py`). A tiny random X-VLA is served the same way, its Florence-2 built from its config and a tokenizer of a few words pinned at a commit. ACT and X-VLA on the CPU and nothing else, and random ones, so nothing about what a trained policy does to an arm follows from it. The job installs LeRobot 0.7.1, and ran 0.7.0 with torch 2.15 on the CPU, transformers 5.22.2 and huggingface-hub 2.4.0 on 2026-11-08 |
 
 </details>
 
@@ -4005,15 +4012,18 @@ relies on lives in
 - **2026-11-09:** huggingface_hub 1.33.0 at
   [`9eeace5`](https://github.com/huggingface/huggingface_hub/tree/9eeace5e467939b8f6af6ff280a134bc7c22802f)
   (`v1.33.0`), the version `uv.lock` holds, where diffusers 0.39.0 keeps the hub below 2.
-- **2026-12-03:** huggingface_hub 2.5.0, its newest release, at
-  [`58c96d0`](https://github.com/huggingface/huggingface_hub/tree/58c96d05d1e7e5f2b0c9580954a73a896425d47d)
-  (`v2.5.0`). CI's policy job, where nothing holds the hub below 2, installs the newest LeRobot
-  allows.
+- **2026-12-12:** huggingface_hub 2.7.0, its newest release, at
+  [`b91bdbd`](https://github.com/huggingface/huggingface_hub/tree/b91bdbde14d47e2a80433e5c77d5a4bd2ed04ba4)
+  (`v2.7.0`), which `uv.lock` holds where LeRobot does not install. CI's policy job, where
+  nothing holds the hub below 2, installs the newest LeRobot allows. It was read at 2.5.0 on
+  2026-12-03.
 
-Of the 17 lines the rows cited at 1.33.0, 16 read the same at 2.4.0 and at 2.5.0, most at other
-line numbers. The other named a fourth endpoint type, `protected`, which both refuse. The rows
-cite 19 lines now, that one among them, and Roboglot's endpoint code imports neither release.
-Every file these rows cite was the same in each release's wheel the day it was read.
+Of the 17 lines the rows cited at 1.33.0, 16 read the same at 2.4.0, at 2.5.0 and at 2.7.0,
+most at other line numbers. The other named a fourth endpoint type, `protected`, which all three
+refuse. The rows cite that one still, and Roboglot's endpoint code imports no release of it. Every file these rows cite was the same in each release's wheel the day it was
+read, up to 2.5.0; 2.7.0 was read at its tag alone. 2.7.0 deprecates an endpoint's `vendor` for
+a region of `us` or `eu` alone and lists hardware from a route of its own, which the rows below
+say; Roboglot still sends a vendor and a region, as the API's document read on 2026-10-25 asks.
 
 </details>
 
@@ -4026,8 +4036,9 @@ worst: Roboglot's own token on the server is the lock, whatever the proxy in fro
 
 <a id="verified-read-on-the-day-from-the-api-hugging-faces-pages-and-huggingface_hub-1290"></a>
 <a id="verified-read-on-the-days-above-from-the-api-hugging-faces-pages-and-huggingface_hub-240-and-1330"></a>
+<a id="verified-read-on-the-days-above-from-the-api-hugging-faces-pages-and-huggingface_hub-250-and-1330"></a>
 
-### VERIFIED (read on the days above from the API, Hugging Face's pages and huggingface_hub 2.5.0 and 1.33.0)
+### VERIFIED (read on the days above from the API, Hugging Face's pages and huggingface_hub 2.7.0 and 1.33.0)
 
 <details>
 <summary>The table: each name of Hugging Face's, the Hub's, PyPI's and uv's, and why Roboglot relies on it</summary>

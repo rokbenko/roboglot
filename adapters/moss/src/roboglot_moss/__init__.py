@@ -3,8 +3,8 @@
 MOSS is Laurent Genoud's (Show Robotics) open rover, mostly 3D printed: two tracks, an SO-101
 derived arm with a parallel gripper widened to 90 mm, a RealSense nose camera, a wrist camera
 and a 2D lidar, on a Jetson or a Raspberry Pi. Its software is `moss_dimos`, a set of blueprints
-for Dimensional's dimOS. The maker's own status line says the rover drives and demonstrates pick
-and drop motions, and that autonomous litter picking and a field test are not yet demonstrated.
+for Dimensional's dimOS. Its maker says it drives outdoors by gamepad and collects litter by VR
+teleoperation, and that autonomous collection outdoors is the next field milestone.
 
 Roboglot imports neither MOSS nor dimOS. Two backends:
 
@@ -127,8 +127,8 @@ DATASHEET = Datasheet(
         "The jaws open to 90 mm",
         "The maker's own warning: a prototype with a lithium battery and no certified "
         "protection, to be put on blocks for its first run",
-        "Built for streets and beaches, but neither autonomous picking nor a field test has been "
-        "demonstrated",
+        "Built for streets and beaches: its maker drives it outdoors by gamepad and collects "
+        "litter by VR teleoperation, and no autonomous collection outdoors is demonstrated yet",
     ],
 )
 """Payload, reach, endurance and height are not published: the maker calls the battery bay

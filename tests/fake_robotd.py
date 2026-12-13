@@ -5,10 +5,10 @@ subscribe answer, a state frame of that release's shape every tick, reporting th
 last asked for, and params decoded the way robotd decodes them, where a member it does not know
 is refused by name. Switches make it a robotd of another release: another API version, calls it
 does not have, a `robot.move` it does not take, no pick-up detector, no `frames`. Others put one
-of robotd's own drivers on the duck, as its control loop does at the pin: laser tracking and
-autonomous soccer, which share the legs and the head with the clients, and the duck's own brain,
-which is a client. `FakeShim` is the same fake with what a Huebot's shim does not answer taken
-away.
+of robotd's own drivers on the duck, as its control loop does at the pin: laser tracking,
+autonomous soccer and the follower, which share the legs and the head with the clients, and the
+duck's own brain, which is a client. `FakeShim` is the same fake with what a Huebot's shim does
+not answer taken away.
 
 `tests/test_jsonrpc.py` and `tests/test_huebot.py` drive Roboglot against these, and what they
 prove is Roboglot's framing, handshake, deadman feeding and error handling against what upstream's
@@ -145,9 +145,9 @@ def camera_pose(yaw: float, pitch: float = 0.0) -> dict[str, list[float]]:
 
 
 class Chase(NamedTuple):
-    """What laser tracking or autonomous soccer asks robotd's loop for on every tick: a head to look
-    at its dot or its ball with, and a twist to walk there, each None while it asks for none, as
-    both are of laser tracking with no dot in sight."""
+    """What laser tracking, autonomous soccer or the follower asks robotd's loop for on every tick:
+    a head to look at its dot, its ball or its duck with, and a twist to walk there, each None
+    while it asks for none, as both are of laser tracking with no dot in sight."""
 
     head: list[float] | None = None
     twist: list[float] | None = None
@@ -341,6 +341,9 @@ class FakeRobotd:
         None while it does not."""
         self.soccer_by_hand = False
         """Soccer mode with nothing but the pad playing, whose block says only that it is on."""
+        self.follow: Chase | None = None
+        """What the follower asks for while it is on (`up.STATE_FOLLOW`), or None while it is off,
+        when no frame carries its block."""
         self.stand_after_s: float | None = None
         """Stand a fallen robot up this long after `robot.enable` arrives, as its own software
         getting it up would, or never."""
@@ -398,7 +401,7 @@ class FakeRobotd:
         self.sits = False
         """Whether `sit_toggle` seats a duck on its feet and gets a seated one up, as a robot's
         does. A seated one's label is `sit` and its legs follow no twist, whoever asks
-        (robotd/src/control.rs:627-648 at the pin). Most tests are about the call, and a duck that
+        (robotd/src/control.rs:740-761 at the pin). Most tests are about the call, and a duck that
         stays on its feet."""
         self.imu: dict[str, Any] | None = None
         """What `robot.health` answers in `imu`, which says whether the orientation filter has
@@ -547,20 +550,22 @@ class FakeRobotd:
 
     def _driven(self) -> tuple[list[float], list[float], dict[str, Any]]:
         """The head and the twist robotd's loop goes by on this tick, and what its frame says of
-        its own drivers, in the loop's order (robotd/src/main.rs:2856-2975 at the pin).
+        its own drivers, in the loop's order (robotd/src/main.rs:2914-3072 at the pin).
 
         Laser tracking takes each of the two unless a client is asking for it, and autonomous
-        soccer does the same after it. A twist is a client's while it is younger than the deadman
-        and not zero, and a head while it is younger than a second and not centred. The block
-        says which of them it took, and leaves the other out, as robotd leaves out a false one. A
-        driver that is off has no block, and neither has `autonomous` while it is off."""
+        soccer and then the follower do the same after it, so neither takes what one before it
+        took. A twist is a client's while it is younger than the deadman and not zero, and a head
+        while it is younger than a second and not centred. The block says which of them it took,
+        and leaves the other out, as robotd leaves out a false one. A driver that is off has no
+        block, and neither has `autonomous` while it is off."""
         now = self.clock()
         head, twist = list(self.head), list(self.twist)
         head_age = math.inf if self.headed_at is None else now - self.headed_at
         twist_age = math.inf if self.moved_at is None else now - self.moved_at
         says: dict[str, Any] = {}
         playing = {"autonomous": True, "phase": "approaching", "kicks": 0}
-        for name, chase in (("laser", self.laser), ("soccer", self.soccer)):
+        chasing = (("laser", self.laser), ("soccer", self.soccer), ("follow", self.follow))
+        for name, chase in chasing:
             if chase is None:
                 continue
             block: dict[str, Any] = {"camera": "looking at 15 Hz"}
@@ -850,8 +855,8 @@ async def serving(fake: FakeRobotd) -> AsyncIterator[FakeRobotd]:
 @contextlib.asynccontextmanager
 async def driven_by(fake: FakeRobotd, driver: str) -> AsyncIterator[None]:
     """One of the robot's own drivers walking it for as long as the block lasts, named by the key
-    its frames say so under. Laser tracking and soccer ask robotd's loop on every tick. Its own
-    brain is a client, and writes the twist and the head on every tick of its own."""
+    its frames say so under. Laser tracking, soccer and the follower ask robotd's loop on every
+    tick. Its own brain is a client, and writes the twist and the head on every tick of its own."""
     brain: asyncio.Task[None] | None = None
 
     async def autod() -> None:
@@ -866,7 +871,7 @@ async def driven_by(fake: FakeRobotd, driver: str) -> AsyncIterator[None]:
     try:
         yield
     finally:
-        fake.autonomous, fake.laser, fake.soccer = False, None, None
+        fake.autonomous, fake.laser, fake.soccer, fake.follow = False, None, None, None
         if brain is not None:
             brain.cancel()
             with contextlib.suppress(asyncio.CancelledError):

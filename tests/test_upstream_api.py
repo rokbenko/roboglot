@@ -459,9 +459,11 @@ def test_the_head_vocabulary_and_the_idle_numbers_are_the_ones_read() -> None:
 
 def test_robotds_own_drivers_are_read_where_the_refs_say_robotd_says_them() -> None:
     """Roboglot refuses every verb that moves a duck one of its own drivers has, and finds out by
-    four flags in the state frame. A key spelled as robotd does not spell it is a driver nobody
+    six flags in the state frame. A key spelled as robotd does not spell it is a driver nobody
     sees, with a frame that reads as it always did, so each is the one its VERIFIED ref names, each
-    body has words for each, and a held gaze goes by the second the ref on it read."""
+    body has words for each, and a held gaze goes by the second the ref on it read. The follower,
+    from daemon-v0.23.2, is the fourth driver, and was one nobody saw until the read that found
+    it."""
     from roboglot_huebot.body import HUEBOT
     from roboglot_microduck.body import MICRODUCK
     from roboglot_microduck.transports.jsonrpc_unix import OWN_DRIVER_FLAGS
@@ -471,6 +473,7 @@ def test_robotds_own_drivers_are_read_where_the_refs_say_robotd_says_them() -> N
         "autonomous": api.STATE_AUTONOMOUS,
         "soccer": api.STATE_SOCCER,
         "laser": api.STATE_LASER,
+        "follow": api.STATE_FOLLOW,
     }
     assert {path[0] for path in OWN_DRIVER_FLAGS} == refs.keys()
     for path in OWN_DRIVER_FLAGS:
@@ -857,9 +860,10 @@ def test_the_policy_families_are_the_types_the_server_serves() -> None:
 
 def test_the_endpoint_refs_say_what_the_code_takes_and_cite_huggingface_hub_at_its_tag() -> None:
     """Hugging Face's Inference Endpoints are read from the API's own document, its pages and
-    huggingface_hub at the commit its tag names, and again at the version `uv.lock` holds, where
-    diffusers keeps the hub below the newest, so a lock that moves huggingface_hub is a re-read
-    somebody has to make on purpose. The names the endpoint's code takes as data sit beside the
+    huggingface_hub at the commit its tag names, and again at the version `uv.lock` holds where
+    LeRobot installs, where diffusers keeps the hub below the newest. The lock holds those two
+    and no other, so a lock that moves huggingface_hub is a re-read somebody has to make on
+    purpose. The names the endpoint's code takes as data sit beside the
     refs that read them and say what those refs say, the image is pinned by its digest on both
     registries, and the UNVERIFIED rows are the ones a first real endpoint settles."""
     from roboglot_lerobot.policy import client
@@ -873,7 +877,9 @@ def test_the_endpoint_refs_say_what_the_code_takes_and_cite_huggingface_hub_at_i
             assert api.PIN in ref.source, ref
     lock = (PKG.parent / "uv.lock").read_text(encoding="utf-8")
     locked = set(re.findall(r'name = "huggingface-hub"\nversion = "([^"]+)"', lock))
-    assert locked == {api.LOCK_HUB_VERSION}, f"uv.lock moved huggingface_hub: re-read ({locked})"
+    read = {api.LOCK_HUB_VERSION, api.HUB_VERSION}
+    moved = f"uv.lock moved huggingface_hub: re-read ({locked})"
+    assert api.LOCK_HUB_VERSION in locked and locked <= read, moved
     assert api.ENDPOINT_STATES.name == ", ".join(f'"{s}"' for s in api.STATES)
     assert api.ENDPOINT_TYPES.name == ", ".join(f'"{t}"' for t in api.TYPES)
     assert api.CREATED_TYPE == "authenticated" and api.CREATED_TYPE in api.TYPES

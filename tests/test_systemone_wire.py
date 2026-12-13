@@ -4,9 +4,9 @@ From Python 3.14 on the standard library reads and writes zstd, and `typesafe-sd
 request body of 1,024 bytes or more compressed, with `Content-Encoding: zstd`. Roboglot leaves that
 to the SDK, so whoever writes a server has to read such a body (docs/guides/decision-llms/local.md).
 
-The tests that build the SDK's own client are skipped where it is not installed, which includes
-CI: nothing in the suite installs a provider SDK. To run them, sync an environment with the extra
-and run pytest there:
+The tests that build the SDK's own client are skipped where it is not installed, as in CI's test
+jobs. CI's `vendors` job installs it. To run them here, sync an environment with the extra and run
+pytest there:
 
     UV_PROJECT_ENVIRONMENT=<scratch> uv sync --locked --python 3.14 --extra decision
 """

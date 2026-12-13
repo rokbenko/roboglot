@@ -59,7 +59,7 @@ from tests.fake_jetson_hostd import (
     dead_address,
     jpeg_bytes,
 )
-from tests.support import HANG_S, UNTIL_WITHIN_S, jpeg_claiming
+from tests.support import HANG_S, UNTIL_WITHIN_S, jpeg_claiming, terminal_warnings
 
 TOKEN = "63d92f8974c051832d52dd04c78f314b01ef7436cc00e4a3805b9711e5318421"
 """Shaped like `openssl rand -hex 32`, the token bridge/jetson/README.md tells people to make,
@@ -634,8 +634,7 @@ def test_a_snapshot_claiming_more_pixels_than_a_frame_may_have_is_refused_before
     monkeypatch.setattr(ImageFile.ImageFile, "load", no_decode)
     hostd.snapshot_jpeg = jpeg_claiming(side, side)
     client = HostClient(hostd.address)
-    with warnings.catch_warnings(record=True) as warned:
-        warnings.simplefilter("always")
+    with terminal_warnings() as warned:
         error = _raises(client.snapshot)
     assert decoded == []
     assert f"{side}x{side} pixels" in str(error) and hostd.address in str(error), error

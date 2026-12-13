@@ -1,7 +1,7 @@
 """Every pilot that speaks OpenAI's API, through the real `openai` SDK, with the network shut.
 
-Skipped wherever the SDK is not installed, which includes CI: nothing in the suite installs a
-provider SDK. To run it, sync an environment with the extra and run pytest there:
+Skipped wherever the SDK is not installed, as in CI's test jobs. CI's `vendors` job installs it. To
+run it here, sync an environment with the extra and run pytest there:
 
     UV_PROJECT_ENVIRONMENT=<scratch> uv sync --frozen --extra openai
 

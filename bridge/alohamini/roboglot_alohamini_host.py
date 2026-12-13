@@ -38,7 +38,8 @@ import sys
 from typing import Any
 
 VERSION = "1"
-"""Bumped when the fields below change. Roboglot reads it and refuses a version it cannot read."""
+"""Stamped into every observation under FIELD_VERSION. Roboglot does not read it yet, so no
+version is refused, and it stayed "1" when 0.35.0 renamed the fields below."""
 DESCRIPTION = "Roboglot's AlohaMini host: upstream's own host, with the arms switched on."
 """What `--help` opens with: this module docstring's first line, spelled out because `python -OO`
 strips docstrings, and building it from `__doc__` died before a flag was parsed."""

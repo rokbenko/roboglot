@@ -30,7 +30,7 @@ A bare `uv sync` is the whole setup. It builds `.venv` on the Python `.python-ve
 
 ### What to run before a push
 
-Before a push, run what CI's test job runs, in its order:
+Before a push, run what CI's `lint`, `types` and `test` jobs run, in that order:
 
 ```bash
 uv lock --check
@@ -55,9 +55,10 @@ and Windows. One Python on your own machine is enough before a push.
 
 ### mypy on the other Python
 
-`uv run mypy` checks with whatever interpreter your venv has, and CI runs it under every Python
-its test job has. So a clean local run is one part of that gate. `[tool.mypy]` pins no
-`python_version` on purpose: pinning 3.11 made mypy reject numpy's stubs under 3.12.
+`uv run mypy` checks with whatever interpreter your venv has, and CI's `types` job runs it on
+3.11, 3.12 and 3.15, for Linux, macOS and Windows each. So a clean local run is one part of that
+gate. `[tool.mypy]` pins no `python_version` on purpose: pinning 3.11 made mypy reject numpy's
+stubs under 3.12.
 
 The part that differs most is 3.11's:
 

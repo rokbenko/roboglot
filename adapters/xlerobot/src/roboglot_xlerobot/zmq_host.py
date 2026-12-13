@@ -2,8 +2,8 @@
 
 Roboglot connects PUSH to the host's command port and PULL to its observation port, and speaks
 the flat JSON dict upstream's `send_action` and `get_observation` already use
-(`upstream_api.WIRE_FORMAT`). Nothing from XLeRobot is imported: it is not an installable
-package, so there is no name here that is not in `upstream_api.py`.
+(`upstream_api.WIRE_FORMAT`). Nothing from XLeRobot is imported: its documented install is from
+a clone of its repository, with LeRobot, so there is no name here that is not in `upstream_api.py`.
 
 Three properties of that protocol shape this file:
 

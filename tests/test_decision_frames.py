@@ -4,10 +4,10 @@ Rok's rule, which every test here holds a piece of: a camera frame reaches a dec
 when the run asks with the flag, only for a row that can see, and only at OpenAI's own hosts, and
 the record keeps what was sent, written before the request that carries it is sent (ADR-0053).
 
-Nothing here needs the `openai` package. CI installs no provider SDK, so every client that may
-see is Roboglot's own `DecisionsAPILLM` built on `tests/fake_decisions_api.py`, which records what
-it was handed and never builds a request. What the real SDK puts on the wire with a frame in it is
-`tests/test_decisions_api_wire.py`, wherever the SDK is installed.
+Nothing here needs the `openai` package. CI's test jobs install no provider SDK, so every client
+that may see is Roboglot's own `DecisionsAPILLM` built on `tests/fake_decisions_api.py`, which
+records what it was handed and never builds a request. What the real SDK puts on the wire with a
+frame in it is `tests/test_decisions_api_wire.py`, wherever the SDK is installed.
 """
 
 from __future__ import annotations

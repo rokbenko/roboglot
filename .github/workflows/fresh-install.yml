@@ -31,16 +31,20 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           # the release tests/rosarm_contract/run.sh pins, as in every workflow here; the uv
           # release decides nothing about which packages are newest
-          version: "0.12.21"
+          version: "0.13.15"
       - name: The newest of everything, with no lock
         shell: bash
+        # The environment lives outside the checkout. Inside it, it is a folder the sdist would
+        # take, and the suite's test of what the sdist holds asks hatchling that of the checkout,
+        # so every night failed on it (#224). The path is the runner's, with forward slashes.
         run: |
-          uv venv --python ${{ matrix.python }} .fresh
-          python_in() { if [ -x .fresh/bin/python ]; then echo .fresh/bin/python; else echo .fresh/Scripts/python.exe; fi; }
+          fresh="${RUNNER_TEMP//\\//}/fresh"
+          uv venv --python ${{ matrix.python }} "$fresh"
+          python_in() { if [ -x "$fresh/bin/python" ]; then echo "$fresh/bin/python"; else echo "$fresh/Scripts/python.exe"; fi; }
           echo "PY=$(python_in)" >> "$GITHUB_ENV"
           editable=(-e .)
           for adapter in adapters/*/; do editable+=(-e "$adapter"); done
@@ -76,9 +80,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          version: "0.12.21"
+          version: "0.13.15"
       - name: Build every package
         run: uv build --all-packages --out-dir dist
       - name: A core and one robot, in a clean environment

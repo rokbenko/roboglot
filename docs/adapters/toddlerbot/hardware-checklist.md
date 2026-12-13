@@ -30,6 +30,9 @@ shutdown path disables torque with no lowering and no ramp. Read
 
 ## The daemon, with no robot attached
 
+A robot running an earlier release's daemon replaces it as
+[guides/upgrading.md](../../guides/upgrading.md#the-toddlerbot) says.
+
 4. `python roboglot_toddlerbot_bridge.py --robot toddlerbot_2xc --fake --once` confirms the
    daemon imports and reports its capabilities. Nothing is energised.
 5. Run `python roboglot_toddlerbot_bridge.py --robot toddlerbot_2xc --fake` and, from your

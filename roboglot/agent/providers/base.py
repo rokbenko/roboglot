@@ -363,7 +363,7 @@ TIMED_OUT_ERRORS = frozenset({"APITimeoutError", "TimeoutException", "TimeoutErr
 """Class names, anywhere in a failure's MRO, of a request that got no answer in time: the
 anthropic and openai SDKs' `APITimeoutError`, httpx's `TimeoutException` (its `ReadTimeout`,
 `ConnectTimeout` and `PoolTimeout` among them) and Python's own `TimeoutError`. Names, not
-imports, because no SDK is imported here and CI installs none."""
+imports, because no SDK is imported here, and an install need not have one."""
 
 NO_CONNECTION_ERRORS = frozenset(
     {

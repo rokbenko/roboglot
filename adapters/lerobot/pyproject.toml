@@ -37,15 +37,16 @@ dependencies = ["roboglot>=0.34.0,<0.35"]
 # `[feetech]` is where the serial library lives: without it `import lerobot` succeeds and opening
 # the arm's port fails, which is a worse thing to find out at a bench than at an install. Since
 # 0.7.0 that library is rustypot, which replaced feetech-servo-sdk under one bus for every Feetech
-# and Dynamixel servo (LeRobot's #4672), and 0.7.0 is the release upstream_api.py was read at. The
-# floor is that release, because 0.6's bus is not the one Roboglot reads the arm through, and the
-# ceiling is its next patch: the arm's stop, release and close lean on the bus as it reads at
-# 0.7.0, and a patch may move it, so rustypot, the part that talks to the port, is held below its
-# next minor too. Raise them with upstream_api.py and with the ignores in .github/dependabot.yml;
-# PLAN.md says what an arm still owes the release before.
+# and Dynamixel servo (LeRobot's #4672), and 0.7.1 is the release upstream_api.py was read at,
+# where the bus reads as it did at 0.7.0. The floor is 0.7.0, because 0.6's bus is not the one
+# Roboglot reads the arm through, and the ceiling is the patch after 0.7.1: the arm's stop, release
+# and close lean on the bus as it reads at 0.7.1, and a patch may move it, so rustypot, the part
+# that talks to the port, is held below its next minor too. Raise them with upstream_api.py and
+# with the ignores in .github/dependabot.yml; PLAN.md says what an arm still owes the release
+# before.
 [project.optional-dependencies]
 sdk = [
-  "lerobot[feetech]>=0.7,<0.7.1; python_version >= '3.12' and python_version < '3.14'",
+  "lerobot[feetech]>=0.7,<0.7.2; python_version >= '3.12' and python_version < '3.14'",
   "rustypot>=1.13.1,<1.14; python_version >= '3.12' and python_version < '3.14'",
 ]
 # The policy server's, `roboglot policy serve --policy REPO@REVISION`, in a process of its own and
@@ -58,7 +59,7 @@ sdk = [
 # takes. No `[feetech]`, since the server never opens a serial port. A pi05, a pi0 or a GR00T
 # also wants a Hub token for its gated tokenizer (docs/adapters/lerobot/README.md).
 vla = [
-  "lerobot[smolvla,pi,xvla,diffusers-dep]>=0.7,<0.7.1; python_version >= '3.12' and python_version < '3.14'",
+  "lerobot[smolvla,pi,xvla,diffusers-dep]>=0.7,<0.7.2; python_version >= '3.12' and python_version < '3.14'",
   "dm-tree>=0.1.8,<1.0.0; python_version >= '3.12' and python_version < '3.14'",
 ]
 

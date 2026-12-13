@@ -135,20 +135,47 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   cite read as in 1.13.1, which is still the one Roboglot installs. The module names both, and a
   test holds the second to `uv.lock`. All of it was read and none of it was run, and nothing
   Roboglot sends to a robot or to Hugging Face changes.
-- **`uv.lock` moves 37 packages inside the ranges Roboglot already asks for, and the `dev` group
+- **XLeRobot and MOSS are read again at their newest commits, the ones `roboglot doctor` names.**
+  XLeRobot's pin moves from `3d14695` to `7af6d56` (2026-12-08). There each base is a LeRobot
+  plugin installed from a clone, a failed motor read is tried twice more, and a step cap set in
+  the host's config works, where before a cap made the host write nothing of an action that had
+  an arm goal, not even its wheels. A host as upstream ships it sets no cap, so nothing Roboglot
+  sends changes. On
+  one that sets a cap, `move_joints` and `gripper` send their goal once, so a joint further from
+  it than the cap ends the verb short and goes on with later commands: the XLeRobot's page and
+  checklist say so, and advise leaving the cap unset. MOSS's pin moves from `e6c46cf` to `36477d0`
+  (2026-12-05), where no file Roboglot cites changed but the maker's status line. MOSS's datasheet
+  said neither autonomous picking nor a field test had been demonstrated. It says now, as its
+  maker does, that the rover drives outdoors by gamepad and collects litter by VR teleoperation,
+  and that no autonomous collection outdoors is demonstrated yet. Its terrain is still rated a
+  flat indoor floor. All of it was read and none of it was run.
+- **`uv.lock` moves 43 packages inside the ranges Roboglot already asks for, and the `dev` group
   brings `pytest-cov` and `pytest-timeout`.** A refresh of the lock changes no requirement a user
-  installs against, so what it moves is a checkout and CI: `openai` 3.46.0 to 3.51.0, `laya` 0.4.26
-  to 0.4.35, `bleak` 3.0.2 to 3.1.0, `zeroconf` 0.153.0 to 0.154.0, `packaging` 25.0 to 26.3,
+  installs against, so what it moves is a checkout and CI: `openai` 3.46.0 to 3.68.0, `laya` 0.4.26
+  to 0.6.0, `bleak` 3.0.2 to 3.1.0, `zeroconf` 0.153.0 to 0.154.0, `packaging` 25.0 to 26.3,
   `watchdog` 6.0.0 to 7.1.0 under Streamlit, `pytest-asyncio` 1.4.1.post1 to 1.5.0 and `ruff`
-  0.17.4 to 0.17.5. `av`, which `aiortc` brings for the Microduck's WebRTC camera, goes from
-  17.1.0 to 18.1.0 on Python 3.11 and to 19.0.2 on 3.12 and later, since 19 needs 3.12. `dnspython`
-  2.9.1 to 2.9.2, which `aiortc` brings through `aioice`, closes the high advisory
-  GHSA-vvf4-9x63-8xvv. CI installs no provider SDK, so its checks say the lock resolves, and the
-  rest was checked by hand: the three OpenAI wire test files pass on 3.51.0, whose client and base
-  client are 3.46.0's unchanged, and laya's `Router` and `predict` take the same arguments they
-  did. The `dev` group asks for `pytest-cov>=7.1` and `pytest-timeout>=2.4`, the current releases,
-  and nothing configures either yet. The pre-commit hooks run `ruff check` and `ruff format`
-  through `uv run --no-sync`, so they are the `ruff` the lock holds where they were 0.6.9, and
+  0.17.4 to 0.17.6. `anthropic` goes to 2.20.0 and `google-genai` to 3.9.0, inside the majors an
+  entry below names, `cryptography` 50.0.2 to 51.0.1 with `pyopenssl` 26.4.0 to 26.5.1,
+  `streamlit` 1.67.0 to 1.68.0 and `filelock` 4.2.6 to 4.5.2. `aiortc`, which the Microduck's
+  WebRTC camera uses, goes from 1.16.0 to 1.17.2, past 1.17.1, the first release whose handshake
+  completes with `cryptography` 51. `av`, which `aiortc` brings, goes from 17.1.0 to 18.1.1 on
+  Python 3.11 and to 19.0.2 on 3.12 and later, since 19 needs 3.12. `dnspython` 2.9.1 to 2.9.2,
+  which `aiortc` brings through `aioice`, closes the high advisory GHSA-vvf4-9x63-8xvv. CI's
+  `vendors` job runs the six wire test files through the releases of `anthropic`, `openai`,
+  `google-genai` and `typesafe-sdk` the lock holds, against stand-ins on 127.0.0.1, on Python 3.11
+  and 3.15, and its `lowest` job runs the suite with every direct dependency at its floor. Neither
+  installs `laya`, and the rest was checked by hand: the three OpenAI wire test files passed on
+  3.51.0, whose client and base client are 3.46.0's unchanged, and laya's `Router` and `predict`
+  took the same arguments they did. At the second refresh a `hello-world` run on a mock Microduck
+  sent stand-ins for Claude, OpenAI and Gemini on this machine the same request bodies through the
+  new release of each library as through the old, laya 0.6.0's `Router` and `predict` take the
+  arguments 0.5.4's did and build an answer with 0.5.4's code unchanged, and the passport, onboard,
+  page and WebRTC camera tests pass on Python 3.11 and 3.12 with the new `cryptography`, Streamlit
+  and `aiortc`. From 2.17.0 `anthropic` words a refused request and a dropped connection its own new
+  way, and a run that fails on one says that after Roboglot's own words, as it said the old. The
+  `dev` group asks for `pytest-cov>=7.1` and `pytest-timeout>=2.4`, the current releases, and
+  nothing configures either yet. The pre-commit hooks run `ruff check` and `ruff format` through
+  `uv run --no-sync`, so they are the `ruff` the lock holds where they were 0.6.9, and
   pre-commit-hooks moves to v6.0.0, whose hooks do on this tree what v5.0.0's did. What changes
   for a contributor: `uv sync` again.
 - **The ToddlerBot daemon refuses to start on a wide address with no token.** Started with a
@@ -470,6 +497,45 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   moved, and to verify with a fresh frame or a person's word. The success line is as it was. This
   is one of the five `glot: 0` starters whose bytes `tests/golden/glot_hashes.json` holds, so its
   bytes changed on purpose, with its hash there, and the README's copy of it says the same.
+- **LeRobot 0.7.1 and huggingface_hub 2.7.0, read and locked.** roboglot-lerobot's extras ask for
+  LeRobot 0.7.0 or 0.7.1, below 0.7.2, where they stopped below 0.7.1, and `uv.lock` moves LeRobot
+  to 0.7.1 and adds huggingface_hub 2.7.0 on the Pythons LeRobot does not install on. Where it
+  does, diffusers 0.39.0 still holds the hub at 1.33.0, and nothing else in the lock moved. The
+  arm's refs were read again at the v0.7.1 tag, where every line they cite reads as it did at
+  0.7.0, many at other line numbers. The policies' refs were read there too, where the consent to
+  run a repository's own code became the caller's to give, a dataset may sit in a folder of its
+  repository or in a Storage Bucket, a checkpoint's weights may come in shards and a model's name
+  may carry its revision after an `@`. The endpoint's refs were read at huggingface_hub 2.7.0,
+  which deprecates an endpoint's vendor for a region of `us` or `eu` alone. CI's policy job
+  installs LeRobot 0.7.1. Both releases were read at their tags, and no wheel of either was
+  installed to compare.
+- **Roboglot needs Typer 0.16 and Rich 13.8 or later, where it said Typer 0.12 and Rich 13.7 would
+  do.** No Typer before 0.15.4 builds Roboglot's command line beside the Click an installer picks
+  for it today: Click 8.2 changed how an option names its value and which flags may have an
+  opposite, so with an older Typer every command stopped at start with a `TypeError` before it read
+  a flag. Typer 0.15.4 runs, but only by holding Click below 8.2, where the tests cannot read what a
+  command writes to stderr apart from stdout. 0.16.0 is the first that reads Click 8.2 and later.
+  Rich 13.7 has no `Console._write_buffer`, the one place Roboglot's consoles write out every
+  control character in the text they print, so on Rich 13.7 an escape sequence in what an LLM
+  said, what a robot sent or what a stored run holds reached your terminal as it was, where it can
+  clear the screen or retitle the window. 13.8.0 is the first Rich with it. An install that has an
+  older Typer or Rich gets a newer one with this release. For a checkout, the `dev` group needs
+  `pytest-asyncio` 0.23.6 or later, where it said 0.23: under pytest 8, 0.23.0 to 0.23.3 stop
+  pytest before it runs a test, 0.23.4 refuses pytest 8, and 0.23.5 fails every test that uses an
+  async fixture before it starts. The group also needs hatchling 1.27 or later, where it said
+  1.25, the floor the build already declares: an older hatchling cannot read `license-files` as a
+  list, so the test that builds the package from its sdist failed. And it needs pytest 8.2.1 or
+  later, where it said 8.2: 8.2.0 cannot collect a test file kept outside the checkout under a
+  folder that holds another it may not read, as a CI runner's `/tmp` does, and one test runs a
+  pytest session on such a file. Installing each floor, as CI's new `lowest` job does, found
+  all five.
+- **The Microduck's WebRTC camera needs aiortc 1.17.1 or later, where it said aiortc 1.9 would
+  do.** Roboglot allows `cryptography` 51, whose wheels carry OpenSSL 4.1, and aiortc's own
+  changelog says 1.17.1 fixes its DTLS handshake with `cryptography` 51. Beside `cryptography` 51
+  an older aiortc never connects, so the camera gives no picture: two aiortc 1.17.0 peers on one
+  machine stayed connecting, where 1.17.1 connected beside `cryptography` 51 and beside 44, the
+  oldest it installs with. An install that has an older aiortc gets a newer one with this
+  release, through `roboglot-microduck[camera]` or `roboglot[microduck-camera]`.
 
 ### Removed
 
@@ -1074,43 +1140,60 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   picture under the first's summary and detections, or left the first words with no picture.
   Each call returns what its own `observe` captured.
 - **A Microduck that drives itself is sent only what goes past what drives it, and the refusal says
-  what has it.** From `daemon-v0.19.0` robotd can walk the duck to a laser dot, and from
-  `daemon-v0.21.0` play soccer with it or let it go about as it likes, its autonomous mode, and its
-  policy label goes on saying `walk` while it does. Roboglot read none of it, so such a duck took
-  every verb. In autonomous mode a walk's twists took turns on the legs with the duck's own, and it
-  ended some frames later blaming another client, and a `stand_up` went out in the middle of the
-  duck's own way of getting up. With a dot or a ball in sight a `go_to` steered by a head the dot had
-  turned, and a kick went out from wherever the ball had the duck. What happens now:
+  what has it.** From `daemon-v0.19.0` robotd can walk the duck to a laser dot, from
+  `daemon-v0.21.0` play soccer with it or let it go about as it likes, its autonomous mode, and from
+  `daemon-v0.23.2` walk it after a duck or a person, and its policy label goes on saying `walk`
+  while it does. Roboglot read none of it, so such a duck took every verb. In autonomous mode a
+  walk's twists took turns on the legs with the duck's own, and it ended some frames later blaming
+  another client, and a `stand_up` went out in the middle of the duck's own way of getting up. With
+  a dot or a ball in sight a `go_to` steered by a head the dot had turned, and a kick went out from
+  wherever the ball had the duck. What happens now:
   - while autonomous mode is on, every verb that moves the duck is refused, since the duck's own
     brain sends its twists as any client does, five to each of Roboglot's;
-  - a dot and a ball are different, since robotd puts a client's moving twist before both and neither
-    gets a seated duck up. A `move` goes through and has the legs for as long as it lasts, and says
-    once it is over that the dot or the ball has the duck again. `sit` goes through, which is what
-    halts such a duck, and so do `stand` and `stand_up`;
-  - what looks first or goes by what it saw is refused with a dot or a ball as well, `go_to`,
-    `go_to_place`, `search_scan`, `approach_and`, `gaze`, `watch`, `kick` and `grab`, since the head
-    or the legs are not its own between two of its steps;
+  - a dot, a ball and the follower are different, since robotd puts a client's moving twist before
+    all three and none of them gets a seated duck up. A `move` goes through and has the legs for as
+    long as it lasts, and says once it is over that the dot, the ball or the follower has the duck
+    again. `sit` goes through, which is what halts such a duck, and so do `stand` and `stand_up`;
+  - what looks first or goes by what it saw is refused with a dot, a ball or the follower as well,
+    `go_to`, `go_to_place`, `search_scan`, `approach_and`, `gaze`, `watch`, `kick` and `grab`, since
+    the head or the legs are not its own between two of its steps;
   - a verb that one of them takes over ends at its next twist, a `go_to` that was waiting for a frame
     included, and a caller that checked nothing is refused the same calls;
-  - each refusal names what has the duck, that `sit` halts it where it does, and the command on the
-    robot that ends it. `extras.own_driver` says it too, the line a pilot reads each step has
-    `drives-itself=`, and `roboglot doctor` prints it under health as a warning.
+  - each refusal names what has the duck, that `sit` halts it where it does, and what ends it: a
+    command on the robot, or for the follower, which has none, `[follow] enabled = false` in the
+    robot's config. Where more than one of them has a part of the duck, as a dot it is parked on
+    and the follower walking it, each is named with what ends it, the one whose twist the legs go by
+    first, since ending one leaves the others driving it. `extras.own_driver` says it too, the line
+    a pilot reads each step has `drives-itself=`, and `roboglot doctor` prints it under health as a
+    warning.
 
-  Laser tracking with no dot in sight and soccer played by hand refuse nothing, and a robotd from
-  before them is driven as it was. A Huebot whose shim sends the same fields is refused everything
-  that moves it while any of the three has it, since nobody has said that its shim puts a client
-  first. This was read in robotd's source at `daemon-v0.23.1`, and nothing of it has run on a duck.
+  Laser tracking with no dot in sight, the follower with nothing in sight and soccer played by hand
+  refuse nothing, and a robotd from before them is driven as it was. A Huebot whose shim sends the
+  same fields is refused everything that moves it while any of the four has it, since nobody has
+  said that its shim puts a client first. This was read in robotd's source at `daemon-v0.24.2`, and
+  nothing of it has run on a duck.
 - **A `stop` no longer says that it stopped a duck that goes on driving itself.** `robot.stop` zeroes
-  the twist robotd's clients share and ends none of the three, and `stop` answered `stopped (velocity
+  the twist robotd's clients share and ends none of the four, and `stop` answered `stopped (velocity
   zeroed)` all the same: to a pilot, to a person at the brake of `roboglot drive`, and to a robot met
   over Robot Passport, which had asked for a pause and planned on it. The stop goes out as it did. Its
-  answer is a failure now, which says that the stop went out, what goes on driving the duck and what
-  ends that, off a frame from after it, and the pause is declined. `go_to` and `go_to_place` no longer
-  say `so the body stopped` of a duck that walks on, and what the executor says of the stop it sends
-  after a verb it ended, what a chat's close says and what an onboard service says are the same words.
+  answer is a failure now, which says that the stop went out, what goes on driving the duck, each of
+  the four that has a part of it, and what ends each, off a frame from after it, and the pause is
+  declined. `go_to` and `go_to_place` no longer say `so the body stopped` of a duck that walks on,
+  and what the executor says of the stop it sends after a verb it ended, what a chat's close says
+  and what an onboard service says are the same words.
   `roboglot drive` prints the answer to a brake that did not stop the body, whatever the body, where
   only the record had it. A run's record has such a stop as sent, with `stop_driven_on: true`, and
   `roboglot log` and the page draw it as a warning of its own.
+- **A `stop` no longer says that it stopped a duck whose state frame says of its own drivers what
+  Roboglot cannot read.** Four fields of robotd's state frame say whether one of its own drivers has
+  the duck, `autonomous`, `soccer`, `laser` and `follow`, and a value there that Roboglot cannot
+  read, a number, a word or a list where robotd writes true or a block, may be one that has it.
+  `stop` answered `stopped (velocity zeroed)` on such a frame. The stop goes out as it did, and its
+  answer is a failure now, which quotes the value, says that it leaves open whether the duck drives
+  itself, and says what ends the driver it may be. That holds for a `0`, an empty list and an empty
+  word as well. Every verb that moves the duck is refused on such a frame, and the line a pilot
+  reads each step leaves it open too, with `may-drive-itself=`. A Huebot whose shim sends the same
+  fields is read the same way.
 - **`search_scan` ends when the look that centres the head between two of its turns is refused.** A
   Microduck's head is centred again after every turn, and the answer to that look was thrown away,
   where the look the scan opens with ends it. With a laser dot on the head, a ball in the next picture
@@ -1121,10 +1204,11 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   robotd gives the head to the dot once a client's last word on it is a second old, and a held gaze
   went out once a second, so the head went over to the dot whenever the link was a moment late. It
   goes out twice a second to a robotd from API 52 up, the version that brought laser tracking, and
-  once a second to an older one, as it did. Once the dot has the duck's legs, or a ball game or
-  autonomous mode has the duck, the gaze is let go of and the head is sent nothing more, which
-  `extras.gaze_released` names, where the hold pulled the head back against it. This too is read in
-  the source, and has not run on a duck.
+  once a second to an older one, as it did. The follower, from `daemon-v0.23.2`, takes the head by
+  the same rule, and is kept from it the same way. Once the dot or the follower has the duck's legs,
+  or a ball game or autonomous mode has the duck, the gaze is let go of and the head is sent nothing
+  more, which `extras.gaze_released` names, where the hold pulled the head back against it. This too
+  is read in the source, and has not run on a duck.
 - **`stand_up` waits for as long as a newer robotd keeps at it, and says when the duck is parked.**
   From `daemon-v0.21.0` robotd tries a stand-up that stalls again, three times over, and then parks
   the duck until somebody stands it on its feet. `stand_up` gave up after ten seconds, in the middle
@@ -1138,11 +1222,12 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   said to be `already upright`, and the request goes out for it now. A robotd from before that release
   and a Huebot are waited for and judged as they were. How long robotd's tries take on a real duck has
   not been seen.
-- **The Microduck's protocol is read at `daemon-v0.23.1`, API 68.** It was read at `daemon-v0.18.8`,
+- **The Microduck's protocol is read at `daemon-v0.24.2`, API 75.** It was read at `daemon-v0.18.8`,
   API 50. A robotd on any version from API 23 up is driven as before, and every version other than
   the one read is warned about, in the log, in `roboglot doctor` and in `extras.robotd`, so a robot
-  still on API 50 is now, and one on API 68 no longer is. Huebot's pages, which still asked its shim
-  to answer `hello` with 41, ask for the version Roboglot read.
+  still on API 50 is now, and one on API 75 no longer is. Huebot's pages, which still asked its shim
+  to answer `hello` with 41, ask for the version Roboglot read. The walk's training ranges, read in
+  `microduck_rl`, are read again at `5cb94ac` of 2026-12-08, and have not moved.
 - **A Microduck's WebRTC camera converts only the frame it hands out.** Every frame off a
   `webrtc://` track was converted to a picture as it arrived, on the event loop that the heartbeat,
   the twists and the stop share, though only the newest is ever handed out, and a backlog on the
@@ -2103,6 +2188,11 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   the check refuses the answer, as one whose length is not a number, is padded with zeros, or is
   more than it sent, and the server answers `400` to a length with a zero in front, however few
   the zeros, where it read one that fit its limit, and `413` to a length past its limit.
+- **A policy server's reply whose length runs to thousands of digits is the server's fault on
+  Python 3.15.3 too.** 3.15.3 converts a Content-Length of digits without catching what that
+  raises, so a length past the 4,300 digits Python converts raised a ValueError out of the policy
+  client, where earlier releases left such a length unread and the client refused the reply as the
+  server's. The client leaves it unread on 3.15.3 as well, and says the same.
 - **A passport fetch keeps to its five seconds from the name's lookup to the last byte.** The
   clock was read again only while the answer was read: the name was looked up with no timeout,
   each address it resolved to got the whole timeout again, and the TLS handshake ran under a
@@ -2158,6 +2248,23 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   and the three GPT-5.6 LLMs, Gemini 3.8 Flash, Qwen3.7 Flash, Kimi K3 and the GLM-4.6V rows are
   `legacy` now, by where their vendors' pages place them, and Z.ai's GLM 5.3 on Mistral is `open`,
   generally available since 2026-09-28.
+- **The policy server says no to a repository's own code itself, rather than leave it to
+  LeRobot.** LeRobot 0.7.1 made the consent to run code that a checkpoint, or a model it names,
+  brings with it a field of the policy config, False unless the caller gives it, which the policy,
+  both processors and every step that takes it go by. 0.7.0 trusted that code in GR00T's backbone
+  tokenizer and processors and in its base, hard-wired. The server gave no consent either way, so
+  what ran hung on the installed LeRobot's default. It now sets the field False on the config
+  every checkpoint is built from. On LeRobot 0.7.1 nothing that loads changes, since the server
+  already fetched no `.py` of a model and refused one that maps a class to code. Its refusals of
+  pi0-FAST, of an action tokenizer and of a GR00T backbone LeRobot would fetch at no revision no
+  longer say that LeRobot trusts a repository's code unasked, which 0.7.1 does not, and give the
+  reasons that hold on both releases.
+- **A checkpoint trained on a dataset in a folder of its repository, or in a Storage Bucket, gives
+  no rate.** LeRobot 0.7.1 trains on a dataset kept in a folder of a repository that holds several,
+  or in a bucket, and says so in the checkpoint's `train_config.json` beside the repository's name.
+  Given no `--fps`, the server read the rate from the `meta/info.json` at that repository's root
+  all the same, another dataset's or none. It now refuses such a checkpoint and asks for `--fps`,
+  and a `train_config.json` that names a whole dataset repository reads its rate as before.
 
 ### Security
 
@@ -2593,6 +2700,10 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   be. Its Try it yourself section is the lines that ran, with their paths from a checkout, because
   they needed no arm. A trace too long for one README page is shown by its first and last 200
   lines, with links to the files that hold the whole of it.
+- **The safety page says what an XLeRobot's and an AlohaMini's stop do to the arms.** Its table of
+  stops said an XLeRobot's stop leaves every arm goal where it was, and said nothing of an
+  AlohaMini's arms. Each holds the arm joints sent a goal, grippers aside, where a reading taken
+  after the stop began puts them, and the table says so now.
 
 ## [0.34.0] — 2026-11-10
 

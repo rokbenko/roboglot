@@ -119,8 +119,10 @@ def _redacted_query(query: str) -> str:
     )
 
 
-_SCHEME = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*:")
-"""A URL's scheme and its `:`, at the very start of a value, as RFC 3986 spells one."""
+_SCHEME = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:")
+"""A URL's scheme and its `:`, at the very start of a value, as RFC 3986 spells one. Anchored in
+the pattern as well as by `match`: tried at every start of a long value with no `:`, as a search
+would try it, it would take time growing with the square of the value's length."""
 
 
 def _authority_start(value: str) -> int:

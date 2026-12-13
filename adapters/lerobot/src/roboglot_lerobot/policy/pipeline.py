@@ -107,8 +107,8 @@ classes, found in its registry, never imported by a path, and a type may name no
 type's: an ACT that names a VLA's step is code nobody read for an ACT."""
 REFUSED_STEPS: Mapping[str, str] = {
     "action_tokenizer_processor": (
-        "which loads its tokenizer trusting the repository's own code unless told not to, and "
-        "turns actions into tokens for training, which a server never does: serve a checkpoint "
+        "which loads a tokenizer that can bring its repository's own code with it, and turns "
+        "actions into tokens for training, which a server never does: serve a checkpoint "
         "whose processors tokenise no actions (upstream_api.TOKENIZER_TRUSTS_REMOTE_CODE)"
     ),
     "xvla_rotation_6d_to_axis_angle": (
@@ -129,8 +129,8 @@ the sentence that lists what a type allows, since that one would not say what is
 REFUSED_TYPES: Mapping[str, str] = {
     "pi0_fast": (
         "which turns its answer into actions with the FAST tokenizer's own Python code from the "
-        "Hub, loaded with trust_remote_code=True inside the policy, and Roboglot runs no code a "
-        "repository brings with it: serve a pi0 or pi05 instead (upstream_api.PI0_FAST_REMOTE_CODE)"
+        "Hub, and Roboglot runs no code a repository brings with it: serve a pi0 or pi05 instead "
+        "(upstream_api.PI0_FAST_REMOTE_CODE)"
     ),
 }
 """Types Roboglot has read and will not serve, each with why in the words its refusal goes on
@@ -466,7 +466,8 @@ def nested_models(
     `config.json` its type has (`NESTED_CONFIG_KEYS`) is refused when it is missing, since
     LeRobot would load its own default in its place, at no revision, and so is a GR00T VLM
     step's `model_name`, which LeRobot fills with a backbone of its own whose tokenizer and
-    processors it loads trusting their repository's code (`upstream_api.GROOT_VLM_PROCESSOR`).
+    processors it loads at no revision, on 0.7.0 trusting their repository's code
+    (`upstream_api.GROOT_VLM_PROCESSOR`).
     A tokenizer step's is not: one with no name loads nothing and fails to build."""
     found: dict[str, str] = {}
     for key in NESTED_CONFIG_KEYS.get(str(config.get("type")), ()):
@@ -482,9 +483,9 @@ def nested_models(
             raise PipelineRefused(
                 f"{spec}'s {up.GROOT_VLM_STEP} step names no model_name, and LeRobot would build "
                 f"it with {up.GROOT_BACKBONE} in its place, whose tokenizer and processors it "
-                "loads from the Hub at whatever revision it has that day, trusting its "
-                "repository's code: serve a copy of the checkpoint whose step names it, and pin "
-                "that with --pin REPO@REVISION (upstream_api.GROOT_VLM_PROCESSOR)"
+                "loads from the Hub at whatever revision it has that day: serve a copy of the "
+                "checkpoint whose step names it, and pin that with --pin REPO@REVISION "
+                "(upstream_api.GROOT_VLM_PROCESSOR)"
             )
     for key, value, _ in _named(config, steps):
         if value is None:
@@ -807,7 +808,7 @@ def check_groot_base(
 ) -> str:
     """A GR00T's pinned base, its `config.json` read before any weight: LeRobot builds the
     backbone from a config of its own only while the base names that backbone, and fetches any
-    other as an AutoConfig trusting its repository's code, at no revision
+    other as an AutoConfig at no revision, on 0.7.0 trusting its repository's code
     (`upstream_api.GROOT_BASE_MODEL`). It answers the commit the file was read at, and the rest
     of the base is fetched at that commit: a tag asked again could name another by then, one
     whose `config.json` nobody read. The Hub's cache keeps a commit's files in a directory named
@@ -826,7 +827,7 @@ def check_groot_base(
     if backbone != up.GROOT_BACKBONE:
         raise PipelineRefused(
             f"{base}@{revision}'s {up.CONFIG_FILE} names {str(backbone)[:80]!r} as its backbone, "
-            "which LeRobot would fetch at no revision and load trusting its repository's code: "
+            "which LeRobot would fetch at no revision: "
             f"serve a GR00T whose base is built on {up.GROOT_BACKBONE}, whose config LeRobot "
             "carries (upstream_api.GROOT_BASE_MODEL)"
         )
@@ -1225,6 +1226,13 @@ def resolve_rate(
             f"{spec} was trained on {str(name)[:80]!r}, which is not one dataset Roboglot can "
             f"read a rate from: {give}"
         )
+    # since LeRobot 0.7.1 the name may be a bucket's, or of a repository whose dataset is in a
+    # folder of it, and the meta/info.json at its root would be another dataset's or none
+    if dataset.get("repo_type", "dataset") != "dataset" or dataset.get("subfolder") is not None:
+        raise PipelineRefused(
+            f"{spec} was trained on a dataset in a folder of {name} or in a Storage Bucket, not "
+            f"a dataset repository of its own, the only kind Roboglot reads a rate from: {give}"
+        )
     if not isinstance(at, str) or not re.match(r"^[\w.\-/]+$", at, re.ASCII):
         raise PipelineRefused(
             f"{spec} was trained on {name} at no revision, so the rate read from it could "
@@ -1363,7 +1371,9 @@ def fetch_checkpoint(
     fetched = {m: hub.snapshot(m, at[m], patterns[m]) for m in nested}
     for m, where in fetched.items():
         check_pinned(where, f"{m}@{pinned[m]}")
-    config_overrides: dict[str, Any] = {"device": device}
+    # no consent to run a repository's code, said here rather than left to LeRobot's default,
+    # which the processors and every step that takes the key go by (up.CODE_CONSENT)
+    config_overrides: dict[str, Any] = {"device": device, TRUST_KEY: False}
     if shape.policy_type == "act":
         config_overrides["pretrained_backbone_weights"] = None  # up.ACT_BACKBONE_WEIGHTS
     for key in (key for keys in NESTED_CONFIG_KEYS.values() for key in keys):
