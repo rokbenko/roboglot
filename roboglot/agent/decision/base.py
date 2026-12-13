@@ -76,7 +76,11 @@ address that is not its vendor's. A word rather than nothing, because either SDK
 goes and reads its own variable for one, and that is the hosted key this exists to keep at
 home; and not the empty string, which TypeSafe's refuses. `local` is the word Kev's own example
 uses. Here rather than in either client because both send it, for the same reason: a hosted key
-sitting in somebody's `.env` never reaches a server on their own machine."""
+sitting in somebody's `.env` never reaches a server on their own machine.
+
+A server of your own that wants a key is sent the one `--decision-key` or
+`ROBOGLOT_DECISION_KEY` gives in the word's place, and only there (`factory.sends_your_key`): never
+a vendor's hosted API, where the vendor's own key goes, and never one of OpenAI's hosts."""
 
 
 class DecisionError(RuntimeError):
@@ -98,6 +102,27 @@ class DecisionMissingKey(DecisionError):
         super().__init__(
             f"--decision-llm {name} needs {env_var} (set it in .env or the environment)"
         )
+
+
+def clean_key(key: str | None, source: str) -> str | None:
+    """A key of your own as it goes in place of `NO_KEY`, or None for none, which leaves the word
+    to go as it always has.
+
+    The whitespace around it taken off, because a key read out of a file with `$(cat ...)` ends in
+    a newline, and blank is none. Refused where what is left is not one word of printable ASCII,
+    which is all a bearer token can be: TypeSafe's client refuses such a key with an error of its
+    own, which would reach a person as a traceback, and an HTTP library that refuses the header
+    may quote it. `source` names where it came from, the flag or the variable, and the sentence
+    never quotes the key."""
+    cleaned = (key or "").strip()
+    if not cleaned:
+        return None
+    if not (cleaned.isascii() and cleaned.isprintable()) or " " in cleaned:
+        raise DecisionError(
+            f"{source} holds a character a key cannot carry in an Authorization header: give it "
+            "as one word of printable ASCII, with no space in it"
+        )
+    return cleaned
 
 
 class UnreadableReply(ValueError):

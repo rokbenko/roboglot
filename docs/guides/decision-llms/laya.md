@@ -56,7 +56,9 @@ LLM having no `upstream_api.py`.
 
 A test reads the url, the LLM, the key, the install line and the extra back off this page.
 `--decision-url` overrides the address, which here overrides nothing because there is none to
-move, while `--decision-llm laya:multilingual` overrides the LLM id.
+move, while `--decision-llm laya:multilingual` overrides the LLM id. `--decision-key` has nowhere
+to go either, so typed beside `--decision-llm laya` it stops the run, and `ROBOGLOT_DECISION_KEY`
+is not read.
 
 ## What it costs
 

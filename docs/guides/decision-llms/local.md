@@ -21,6 +21,8 @@ about it, which is the whole point of the format being the abstraction.
 * **The extra.** `roboglot[decision]`, the System One client and the only install this row needs.
 * **A server of your own,** started on its own address, which you give with `--decision-url` or
   `ROBOGLOT_DECISION_URL`.
+* **Its key, if it wants one,** which you give with `--decision-key` or `ROBOGLOT_DECISION_KEY`.
+  It is sent as the server's bearer token in place of the word `local`.
 
 ## The shortest way to try it
 
@@ -67,7 +69,7 @@ and `ROBOGLOT_DECISION_PRICE`, in the same syntax as `ROBOGLOT_PRICE`, is how yo
 | A compressed request | a request body of 1,024 bytes or more arrives compressed, with `Content-Encoding: zstd`, when Roboglot runs on Python 3.14 or newer. Python's standard library has zstd from 3.14 on, and `typesafe-sdk` uses it where it is there, which is the library's own default and one Roboglot leaves as it is. On an older Python with no `backports.zstd` installed, and for a shorter body, it arrives as plain JSON. So your server has to read both: `zstd.decompress` from `compression.zstd` on Python 3.14, or the `backports.zstd` or `zstandard` package on an older one. A server that does not answers every long turn with an error, and Roboglot hands each of those turns to the pilot LLM |
 | A path on the address | the client appends `/v1/systemone` to whatever address it is handed, path and all, so a server behind a gateway that serves the format under a prefix of its own is reached by giving `--decision-url` that prefix. An address that already ends in `/v1` produces `/v1/v1/systemone` and a 404 that names nothing, and a test holds every row in the catalogue to an address with no path at all |
 | The response | `{model, answers, usage}`. The `model` and `usage` keys must be present or the SDK's parser raises: `model` is a string, and `usage` is an object whose counts may be null or missing, so `{}` will do and `null` will not. `answers` is keyed by the question names you were sent, and each one is a choice (`{type: "choice", choice, confidence}`, plus `probabilities` where you have them), a noul (`{type: "noul", noul}`) or a score (`type: "score"`). The `type` is not optional: the SDK tells the kinds of answer apart by it, so an answer without one fails validation, and Roboglot hands that turn to the pilot LLM |
-| The key | Roboglot sends the literal word `local`, `NO_KEY` in [`base.py`](../../../roboglot/agent/decision/base.py), because the SDK requires a non-empty printable ASCII key and a server you run wants none |
+| The key | Roboglot sends the literal word `local`, `NO_KEY` in [`base.py`](../../../roboglot/agent/decision/base.py), because the SDK requires a non-empty printable ASCII key and a server you run wants none. A server that does want one is sent the key `--decision-key` or `ROBOGLOT_DECISION_KEY` gives in the word's place, as `Authorization: Bearer <key>`. It has to be one word of printable ASCII, and anything else stops the run before it is sent |
 | The LLM id | `--decision-llm local:<id>` names what the server should answer as. With none given the SDK substitutes its own default, `jev-latest`, which a server that validates ids may refuse, so name one |
 | The budget, and the price | one second a turn: `TIMEOUT_S` is declared in [`base.py`](../../../roboglot/agent/decision/base.py) and enforced with `asyncio.timeout` around `decide()` in [`stepper.py`](../../../roboglot/agent/decision/stepper.py), at the seam rather than left to the client, and at most one retry inside it. A server you run is costed at the self-hosted $0 (see [What it costs](#what-it-costs)) |
 
@@ -84,10 +86,15 @@ and `ROBOGLOT_DECISION_PRICE`, in the same syntax as `ROBOGLOT_PRICE`, is how yo
   then stay in `--decision-mode shadow` until you have numbers of your own.
 
 > [!WARNING]
-> **Nothing in this shape authenticates anything.** Roboglot sends the word `local` in the key
-> field, so whatever can reach the port can ask your server questions and read back what your
-> robot is doing. A server bound to `0.0.0.0` rather than `127.0.0.1` is every interface, which on
-> a shared network is everyone on it: keep it on loopback, or reach it through an ssh tunnel.
+> **Nothing in this shape authenticates anything unless your server checks a key.** Roboglot sends
+> the word `local` in the key field, so whatever can reach the port can ask your server questions
+> and read back what your robot is doing. A server bound to `0.0.0.0` rather than `127.0.0.1` is
+> every interface, which on a shared network is everyone on it: keep it on loopback, or reach it
+> through an ssh tunnel.
+>
+> A server that does check one is sent it with `--decision-key`. Over plain `http://` that key is
+> as readable on the network as the state beside it, so a server on another machine is better
+> reached at an `https://` address or through the same tunnel.
 
 ## How it was checked
 
@@ -129,6 +136,9 @@ What was read, what is assumed, and where the page stands.
 * Without the extra, `roboglot doctor` prints this row as `missing (roboglot[decision])`,
   `none needed` for the key, `auto (the server names it)` for the LLM and
   `unset: --decision-url or ROBOGLOT_DECISION_URL` for the url.
+* With `ROBOGLOT_DECISION_KEY` set to `dk-example-key-0123`, the key cell reads
+  `dk-e…23 from ROBOGLOT_DECISION_KEY` instead, on this row and on every other one a server of
+  your own answers for, and `jev` and `openai` still name their own vendor's key.
 
 ## How to help
 

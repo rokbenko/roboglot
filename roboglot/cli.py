@@ -153,12 +153,14 @@ _ROUTES_A_KEY = (
     ("HF_ENDPOINT", ("HF_TOKEN",)),
     ("ROBOGLOT_BASE_URL", ("LOCAL_API_KEY",)),
     ("ROBOGLOT_HOST", ("ROBOGLOT_HOST_TOKEN", "LOCAL_API_KEY")),
+    ("ROBOGLOT_DECISION_URL", ("ROBOGLOT_DECISION_KEY",)),
 )
 """Where a credential goes, and the credential: each pair a project's `.env` could split, sending a
 key its reader exported in their shell to an address the project chose. The anthropic SDK sends
 `ANTHROPIC_AUTH_TOKEN` and `ANTHROPIC_CUSTOM_HEADERS` wherever `ANTHROPIC_BASE_URL` points
 (ADR-0010), and `OPENAI_CUSTOM_HEADERS` goes to `OPENAI_BASE_URL` for `--llm openai`, which is a
-key when a line of it carries a credential (`_holds_a_key`)."""
+key when a line of it carries a credential (`_holds_a_key`). `ROBOGLOT_DECISION_KEY` goes to the
+decision server `ROBOGLOT_DECISION_URL` names, for the rows that read it."""
 
 _CREDENTIAL_HEADER_WORDS = ("auth", "token", "key", "cookie", "secret")
 """What a header's name holds when the header carries a credential: `Authorization` and
@@ -171,10 +173,12 @@ _TYPED_KEYS = {
     "GOOGLE_GEMINI_BASE_URL": ("--api-key",),
     "ROBOGLOT_BASE_URL": ("--api-key",),
     "ROBOGLOT_HOST": ("--host-token", "--api-key"),
+    "ROBOGLOT_DECISION_URL": ("--decision-key",),
 }
 """The flags whose key goes to the address a variable names when no `--base-url` is given: the
 key `--api-key` replaces for Claude, `--llm openai`, Gemini and the local presets, whose ladder is
-`ROBOGLOT_HOST`, `ROBOGLOT_BASE_URL` and `OPENAI_BASE_URL`, and `--host-token`, the board's."""
+`ROBOGLOT_HOST`, `ROBOGLOT_BASE_URL` and `OPENAI_BASE_URL`, `--host-token`, the board's, and
+`--decision-key`, a decision server's of your own, when no `--decision-url` is given."""
 
 _TYPED_ADDRESSES = {
     "ANTHROPIC_BASE_URL": "--base-url",
@@ -182,6 +186,7 @@ _TYPED_ADDRESSES = {
     "GOOGLE_GEMINI_BASE_URL": "--base-url",
     "ROBOGLOT_BASE_URL": "--base-url",
     "ROBOGLOT_HOST": "--host",
+    "ROBOGLOT_DECISION_URL": "--decision-url",
 }
 """The flag that names each of those addresses on the command line instead: typed beside it, a
 key, typed or from the shell, goes to the typed address, and the `.env`'s takes nothing."""
@@ -458,12 +463,12 @@ def _warn_redirected_keys() -> None:
     command to fail. Through the file object and not Rich, which on a closed pipe takes the
     command's exit code with it, and the host made printable, since a stranger wrote it.
 
-    A key typed as `--api-key` or `--host-token` goes to the same address, and is said the same
-    way, naming the flag. Neither line is said where the address was typed too, where the key
-    goes instead. And a few settings move every key at once, or the robot itself, so a `.env`
-    that set one is said whatever key is about: a proxy for a scheme Roboglot's clients use, where
-    it is the one in effect, a trust store, the TLS key log, the Hub's address and cache, which
-    `roboglot policy serve` fetches the arm's checkpoint through with the account's token from
+    A key typed as `--api-key`, `--host-token` or `--decision-key` goes to the same address, and
+    is said the same way, naming the flag. Neither line is said where the address was typed too,
+    where the key goes instead. And a few settings move every key at once, or the robot itself, so a
+    `.env` that set one is said whatever key is about: a proxy for a scheme Roboglot's clients use,
+    where it is the one in effect, a trust store, the TLS key log, the Hub's address and cache,
+    which `roboglot policy serve` fetches the arm's checkpoint through with the account's token from
     wherever huggingface_hub finds it, an arm's calibration, the arm's step, and the robot's
     memory folder. Each line names the variable, its value with no credential, by the record's
     own rule, and the `.env` it came from, and refuses nothing. The host a line names, and the
@@ -2565,6 +2570,7 @@ def _run_impl(
     *,
     decision_llm: str | None = None,
     decision_url: str | None = None,
+    decision_key: str | None = None,
     decision_mode: str | None = None,
     decision_frames: bool | None = None,
     images: Sequence[str] = (),
@@ -2606,6 +2612,7 @@ def _run_impl(
         parse_decision_llm,
         resolve_decision_address,
         resolve_decision_frames,
+        resolve_decision_key,
         resolve_decision_mode,
         resolve_decision_price,
     )
@@ -3010,6 +3017,15 @@ def _run_impl(
             url=decision_url,
             refused=said_off,
         )
+        # A key of your own, refused here on every machine where it was typed and could go
+        # nowhere a key of your own goes: a vendor's hosted API, which is sent its own key, a row
+        # with no server, or no decision LLM at all. The client reads it again as it is built.
+        resolve_decision_key(
+            decision_key,
+            spec=named_decision[0] if named_decision is not None else None,
+            url=decision_url,
+            refused=said_off,
+        )
         if named_decision is not None and (decision != "off" or frames):
             # Here rather than when the client is built below, because the client is built only
             # on a machine that has the SDK and the key, and everywhere else the run would go
@@ -3300,7 +3316,11 @@ def _run_impl(
         else:
             try:
                 decision_pilot = make_decision_llm(
-                    chosen, llm_id=decision_llm_id, url=decision_url, frames=frames
+                    chosen,
+                    llm_id=decision_llm_id,
+                    url=decision_url,
+                    frames=frames,
+                    key=decision_key,
                 )
             except DecisionError as e:
                 _fail(str(e))
@@ -4079,8 +4099,8 @@ _DECISION_LLM = typer.Option(
     "`local` is any other System One server, with --decision-url. Needs "
     r"roboglot\[decision], or roboglot\[laya] for laya and roboglot\[openai] for openai,"
     " and whatever key the one you name asks for: TYPESAFE_API_KEY for jev, OPENAI_API_KEY "
-    "for openai, and none for one you run yourself. Off unless you name one. "
-    "ROBOGLOT_DECISION_LLM does the same.",
+    "for openai, and none for one you run yourself, or --decision-key where it wants one. Off "
+    "unless you name one. ROBOGLOT_DECISION_LLM does the same.",
     autocompletion=_complete_decision_llm,
     rich_help_panel="Pilot",
 )
@@ -4114,8 +4134,22 @@ _DECISION_URL = typer.Option(
     "--decision-llm local, and the way to move any other one off the address its row expects. "
     "`openai` sends OPENAI_API_KEY to OpenAI's own API alone, https://api.openai.com or a "
     "regional host OpenAI name for it (us., eu., au., ca., jp., in., sg., kr., gb. or ae. in "
-    "front of api.openai.com), and the word local anywhere else. ROBOGLOT_DECISION_URL does the "
-    "same for the rows that want no key.",
+    "front of api.openai.com), and the word local, or --decision-key, anywhere else. "
+    "ROBOGLOT_DECISION_URL does the same for the rows that want no key.",
+    rich_help_panel="Pilot",
+)
+# No `envvar=`, as `--host-token` has none: Roboglot reads ROBOGLOT_DECISION_KEY itself, where the
+# key could go and nowhere else (`factory.resolve_decision_key`), and a refusal names which of the
+# two it came from. The value is hidden wherever the command line is written (`SECRET_FLAGS`).
+_DECISION_KEY = typer.Option(
+    None,
+    "--decision-key",
+    help="The key a decision server of your own wants, sent as its bearer token in place of "
+    "the word local. It travels in a header, never in a URL, and never reaches the run record. "
+    "Only a server you run is sent it: typed for `jev` with no --decision-url, for one of "
+    "OpenAI's hosts, for `laya`, a plugin or no decision LLM at all, it stops the run before "
+    "anything is sent. ROBOGLOT_DECISION_KEY does the same when the flag is absent, and is not "
+    "read where the key could not go.",
     rich_help_panel="Pilot",
 )
 _DECISION_MODE = typer.Option(
@@ -4464,6 +4498,7 @@ def run(
     effort: str | None = _EFFORT,
     decision_llm: str | None = _DECISION_LLM,
     decision_url: str | None = _DECISION_URL,
+    decision_key: str | None = _DECISION_KEY,
     decision_mode: str | None = _DECISION_MODE,
     decision_frames: bool | None = _DECISION_FRAMES,
     controller: str | None = _CONTROLLER,
@@ -4514,6 +4549,7 @@ def run(
             effort=effort,
             decision_llm=decision_llm,
             decision_url=decision_url,
+            decision_key=decision_key,
             decision_mode=decision_mode,
             decision_frames=decision_frames,
             controller=controller,
@@ -4563,6 +4599,7 @@ def _run_command(
     effort: str | None,
     decision_llm: str | None,
     decision_url: str | None,
+    decision_key: str | None,
     decision_mode: str | None,
     decision_frames: bool | None,
     controller: str | None,
@@ -4596,6 +4633,7 @@ def _run_command(
             extra_body=extra_body,
             decision_llm=decision_llm,
             decision_url=decision_url,
+            decision_key=decision_key,
             decision_mode=decision_mode,
             decision_frames=decision_frames,
             team=team,
@@ -4798,6 +4836,7 @@ def drive_cmd(
     price: str | None = _PRICE,
     decision_llm: str | None = _DRIVE_DECISION_LLM,
     decision_url: str | None = _DECISION_URL,
+    decision_key: str | None = _DECISION_KEY,
     decision_mode: str | None = _DRIVE_DECISION_MODE,
     decision_frames: bool | None = _DRIVE_DECISION_FRAMES,
     glotfile: str | None = typer.Option(
@@ -4846,6 +4885,7 @@ def drive_cmd(
             price=price,
             decision_llm=decision_llm,
             decision_url=decision_url,
+            decision_key=decision_key,
             decision_mode=decision_mode,
             decision_frames=decision_frames,
             glotfile=glotfile,
@@ -4986,6 +5026,7 @@ def _drive_command(
     price: str | None,
     decision_llm: str | None,
     decision_url: str | None,
+    decision_key: str | None,
     decision_mode: str | None,
     decision_frames: bool | None,
     glotfile: str | None,
@@ -5063,6 +5104,7 @@ def _drive_command(
         llm=llm,
         decision_llm=decision_llm,
         decision_url=decision_url,
+        decision_key=decision_key,
         glotfile=glotfile,
         map_address=map_address,
         yes=yes,

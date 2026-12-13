@@ -196,6 +196,16 @@ def decision_llms() -> list[Any]:
     return [find_preset(name) for name in preset_names()]
 
 
+def decision_server(spec: Any) -> bool:
+    """Whether the decision LLM `spec` is reached over a network, where a server of your own may
+    answer for it and be sent `ROBOGLOT_DECISION_KEY` in place of the word: not a row in this
+    process, which sends nothing anywhere, and not a plugin, whose own client decides what it
+    sends (`factory.sends_your_key`)."""
+    from roboglot.agent.decision.catalogue import DECISIONS_API, SYSTEM_ONE
+
+    return bool(spec.backend in (SYSTEM_ONE, DECISIONS_API))
+
+
 def policy_families() -> tuple[Any, ...]:
     """The policy types Roboglot's policy server serves (`roboglot policy serve`)."""
     from roboglot.adapters.policies import FAMILIES

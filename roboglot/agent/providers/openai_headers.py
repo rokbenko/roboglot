@@ -159,6 +159,25 @@ def is_openai_host(url: str) -> bool:
     return parts.scheme == "https" and parts.netloc.lower() in OPENAI_AUTHORITIES
 
 
+def names_an_openai_host(url: str) -> bool:
+    """Whether `url` reaches one of `OPENAI_HOSTS` by any road at all: OpenAI's own API as
+    `is_openai_host` reads it, or one of those hosts as `urlsplit` reads the address, by any
+    scheme or port, with a user in front of it or a dot after it.
+
+    The other side of `is_openai_host`, for what must never go to OpenAI rather than for what may
+    go nowhere else: a key of your own for a decision server you run
+    (`decision.factory.sends_your_key`). Reading too much as OpenAI's there refuses a key, and
+    reading too little would send it, so the wider reading is the safe one. Anything that is not
+    an address at all names nobody."""
+    if is_openai_host(url):
+        return True
+    try:
+        host = urlsplit(url.strip()).hostname
+    except ValueError:
+        return False
+    return host is not None and host.rstrip(".") in OPENAI_HOSTS
+
+
 def sdks_own_address(url: str, *, from_its_variable: bool) -> bool:
     """Whether `url` is an address the SDK's own variables go to, exactly as the SDK sends them.
 

@@ -42,6 +42,7 @@ flag      roboglot drive --effort <str>
 flag      roboglot drive --price <str>
 flag      roboglot drive --decision-llm <str>
 flag      roboglot drive --decision-url <str>
+flag      roboglot drive --decision-key <str>
 flag      roboglot drive --decision-mode <str>
 flag      roboglot drive --decision-frames / --no-decision-frames <switch>
 flag      roboglot drive --glotfile <str>
@@ -338,6 +339,7 @@ flag      roboglot run --extra-body <str>
 flag      roboglot run --effort <str>
 flag      roboglot run --decision-llm <str>
 flag      roboglot run --decision-url <str>
+flag      roboglot run --decision-key <str>
 flag      roboglot run --decision-mode <str>
 flag      roboglot run --decision-frames / --no-decision-frames <switch>
 flag      roboglot run --controller <str>
@@ -566,6 +568,7 @@ variable  ROBOGLOT_ANTHROPIC_CACHE
 variable  ROBOGLOT_ANTHROPIC_FALLBACKS
 variable  ROBOGLOT_BASE_URL
 variable  ROBOGLOT_DECISION_FRAMES
+variable  ROBOGLOT_DECISION_KEY
 variable  ROBOGLOT_DECISION_LLM
 variable  ROBOGLOT_DECISION_MODE
 variable  ROBOGLOT_DECISION_PRICE

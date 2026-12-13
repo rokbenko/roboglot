@@ -48,6 +48,7 @@ CURATED = frozenset(
         "async_chunks",
         "decision_llm",
         "decision_url",
+        "decision_key",
         "decision_mode",
         "decision_frames",
     }
@@ -368,6 +369,11 @@ def _decision(controller: str) -> None:
         if option is not None:
             note = "goal only" if _option("drive", option_name) is None else ""
             widgets.option_widget(option, note=note)
+    if catalog.decision_server(preset):
+        # a row reached over the network, which a server of your own may answer for: its key
+        # goes in place of the word, and only to an address that is not the vendor's own
+        env = SECRET_ENV["decision_key"]
+        widgets.key_field(env, f"Your decision server's key ({env})")
 
 
 def _everything_else() -> None:

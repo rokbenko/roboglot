@@ -432,7 +432,9 @@ the run.
 * **`base.py`:** the one-method `DecisionLLM` protocol every backend answers, the
   `SeeingDecisionLLM` that may also be handed a camera frame, and the three ways one can be
   absent.
-* **`factory.py`** resolves the four flags and their five variables and builds one.
+* **`factory.py`** resolves the five flags and their six variables and builds one. Its
+  `sends_your_key` is the rule for the key of a server of your own, which goes in the word
+  `local`'s place and never to TypeSafe's hosted API or one of OpenAI's hosts.
 * **`frames.py`:** what a decision LLM that may see is shown, one JPEG of the primary camera a
   turn, and the copy kept of it. Its `may_send_frames` is the one gate every frame passes, true
   of `decisions_api.py`'s client alone, built to see, at OpenAI's own hosts.
@@ -770,8 +772,8 @@ writes:
 * **`run_name`:** what the run was called, the text as it was typed rather than the slug the
   directory got.
 * **`command`:** the command that started it, as a list. The value of `--api-key`, `--token`,
-  `--host-token` and `--policy-token` is replaced by `***`, and a URL flag's password and
-  credential-named query parameters with it (see [SECURITY.md](../../SECURITY.md)).
+  `--host-token`, `--policy-token` and `--decision-key` is replaced by `***`, and a URL flag's
+  password and credential-named query parameters with it (see [SECURITY.md](../../SECURITY.md)).
 * **`version`:** the version that ran it.
 * **`started_at`:** when `t = 0` was, the [one absolute time](#what-time-a-record-was-written)
   in the whole file.

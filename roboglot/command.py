@@ -7,10 +7,10 @@ gap the wall clock had, and it is closed the same way, by writing the thing down
 top.
 
 Secrets reach that line by more routes than one, and those are the reason this is a module
-rather than a line. `--api-key`, `--token`, `--host-token` and `--policy-token` carry one
-outright, a URL flag carries one in its userinfo or its query string, and `--extra-body` carries
-one in whatever field a vendor asked for. A run directory is pasted into issues, attached to bug
-reports and copied off a bench machine, and a key that reaches one is a key that has to be
+rather than a line. `--api-key`, `--token`, `--host-token`, `--policy-token` and `--decision-key`
+carry one outright, a URL flag carries one in its userinfo or its query string, and `--extra-body`
+carries one in whatever field a vendor asked for. A run directory is pasted into issues, attached to
+bug reports and copied off a bench machine, and a key that reaches one is a key that has to be
 rotated.
 """
 
@@ -25,12 +25,13 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 from urllib.parse import SplitResult, urlsplit
 
-SECRET_FLAGS = ("--api-key", "--token", "--host-token", "--policy-token")
+SECRET_FLAGS = ("--api-key", "--token", "--host-token", "--policy-token", "--decision-key")
 """Flags whose VALUE never appears in a record. The flag itself does, so a reader can see
 that one was given, which is often the thing they are checking. `--host-token` is the Jetson
 host daemon's, which guards a camera and a GPU rather than a body, and is hidden all the same:
 a run directory is copied off the bench whatever it holds. `--policy-token` is the policy
-server's, whose answers move the arm."""
+server's, whose answers move the arm. `--decision-key` is a decision server's of your own, sent
+in place of the word `local`."""
 
 URL_FLAGS = (
     "--base-url",

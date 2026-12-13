@@ -26,7 +26,9 @@ A hosted System One LLM, and the one every other row is imitating.
   raises `TypeSafeError` at construction. The validator rejects empty, non-ASCII, non-printable
   and whitespace-containing keys, and accepts the literal `local`, which is what every self-hosted
   row sends instead. Wanting a key is why `ROBOGLOT_DECISION_URL` is not read for it, as it is not
-  for `openai`, the one other row that wants one.
+  for `openai`, the one other row that wants one. For the same reason `--decision-key`, the key
+  of a server of your own, typed for this row with no `--decision-url` stops the run before
+  anything is sent, and `ROBOGLOT_DECISION_KEY` is not read here.
 * **The extra.** `roboglot[decision]`, the client and nothing else.
 * **Python 3.10 or newer,** the client's floor: `typesafe-sdk` 0.7.1 needs it.
 * **The client.** `typesafe-sdk` is MIT-licensed, read here at **0.7.1** (published to PyPI
@@ -88,9 +90,9 @@ repeats either as a Roboglot measurement.
   * No address reaches a route that ends any other way. The OpenRouter Decisions API, at
     `/api/alpha/decisions`, is out of reach by repointing it.
   * OpenRouter's System One endpoint, `/api/v1/systemone`, is within reach of the path and not of
-    the key, because an address typed for this row is sent the word `local` (the warning below).
-    So it would take a row of its own
-    ([What is not covered](README.md#what-is-not-covered-and-why)).
+    `TYPESAFE_API_KEY`, because an address typed for this row is sent the word `local`, or the key
+    `--decision-key` gives (the warning below). Reaching it as the vendor it is would take a row
+    of its own ([What is not covered](README.md#what-is-not-covered-and-why)).
 - **Two numbers, meaning different things.**
   * `RetryPolicy.timeout` (30.0 s) is the budget for the *whole retry sequence*, read only when an
     attempt fails, to decide whether to start another.
@@ -115,7 +117,8 @@ repeats either as a Roboglot measurement.
 > goes.** A keyed row reached at an address somebody typed is no longer the hosted service, so
 > `systemone.py` sends the word `local` instead of the key: posting a company's API key to
 > whatever is listening on `http://127.0.0.1:8009` is the thing `SECURITY.md` says must not
-> happen.
+> happen. A server there that wants a key of its own is given it with `--decision-key` or
+> `ROBOGLOT_DECISION_KEY`, in the word's place, and `TYPESAFE_API_KEY` still goes nowhere.
 >
 > So a run there wants no `TYPESAFE_API_KEY` and keeps its stepper without one, and its turns are
 > costed at the self-hosted $0 rather than TypeSafe's rate, the same rule `openai` keeps at an

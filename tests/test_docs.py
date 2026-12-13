@@ -1274,9 +1274,9 @@ def test_the_price_of_a_run_is_documented_where_it_is_configured() -> None:
 
 
 def test_the_decision_llm_is_documented_where_it_is_configured() -> None:
-    """The same rule again, for the four flags and the four variables that decide whether a
-    discrete stepper answers a turn before the pilot LLM is ever called, and whether it is shown the
-    camera when it does.
+    """The same rule again, for the five flags and the five variables that decide whether a
+    discrete stepper answers a turn before the pilot LLM is ever called, which key a server of
+    your own is sent, and whether it is shown the camera when it does.
 
     There are many decision LLMs now rather than one, so the names a reader has to be able to
     find are not a vendor's: they are `--decision-llm`, `--decision-mode` and `--decision-frames`
@@ -1284,11 +1284,13 @@ def test_the_decision_llm_is_documented_where_it_is_configured() -> None:
     the page itself the address for a server Roboglot has never heard of, the two extras that
     install the two ways of reaching one, the entry point group a third party publishes into, and
     the flag and the variable that send a picture of wherever the robot is off the machine, which
-    SECURITY.md names too.
+    SECURITY.md names too, and the flag and the variable that send a key of yours to a server of
+    your own, which it names as well.
 
-    `TYPESAFE_API_KEY=` and `ROBOGLOT_DECISION_FRAMES=` carry their `=` because each is also named
-    in the prose around it, and a variable nobody can find the line for is one nobody sets on
-    purpose."""
+    `TYPESAFE_API_KEY=`, `ROBOGLOT_DECISION_FRAMES=` and `ROBOGLOT_DECISION_KEY=` carry their `=`
+    because each is also named in the prose around it, and a variable nobody can find the line
+    for is one nobody sets on purpose."""
+    key, key_env = "--decision-key", "ROBOGLOT_DECISION_KEY"
     for path, needles in (
         ("README.md", ("--decision-llm", "--decision-mode", "--decision-frames")),
         (
@@ -1300,9 +1302,11 @@ def test_the_decision_llm_is_documented_where_it_is_configured() -> None:
                 "roboglot.decision_llms",
                 "--decision-frames",
                 "ROBOGLOT_DECISION_FRAMES",
+                key,
+                key_env,
             ),
         ),
-        ("SECURITY.md", ("--decision-frames", "frames/NNNN-decision.jpg")),
+        ("SECURITY.md", ("--decision-frames", "frames/NNNN-decision.jpg", key, key_env)),
         (
             ".env.example",
             (
@@ -1311,6 +1315,7 @@ def test_the_decision_llm_is_documented_where_it_is_configured() -> None:
                 "ROBOGLOT_DECISION_URL",
                 "ROBOGLOT_DECISION_FRAMES=",
                 "TYPESAFE_API_KEY=",
+                f"{key_env}=",
             ),
         ),
     ):

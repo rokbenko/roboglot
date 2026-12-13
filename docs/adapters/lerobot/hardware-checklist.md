@@ -900,8 +900,9 @@ shaped, and [M14 of the first run](first-run.md#m14-what-to-report) lists the fo
 stand in for it there.
 
 **Read the run's text file before you paste it** ([SECURITY.md](../../../SECURITY.md)). The
-command line at its top has the values of `--api-key`, `--token`, `--host-token` and
-`--policy-token` replaced, and a password or a credential-named query parameter taken out of
+command line at its top has the values of `--api-key`, `--token`, `--host-token`,
+`--policy-token` and `--decision-key` replaced, and a password or a credential-named query
+parameter taken out of
 `--base-url`, `--address`, `--camera-url`, `--decision-url` and `--policy-url`. Nothing else on
 the screen is.
 

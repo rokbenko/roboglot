@@ -20,7 +20,15 @@ from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
 
 from roboglot.agent.decision.base import NO_KEY as NO_KEY
-from roboglot.agent.decision.base import TIMEOUT_S, DecisionNotInstalled, client_timeout
+from roboglot.agent.decision.base import (
+    TIMEOUT_S,
+    DecisionError,
+    DecisionNotInstalled,
+    clean_key,
+    client_timeout,
+)
+from roboglot.agent.providers.openai_headers import names_an_openai_host
+from roboglot.command import redacted_url
 
 if TYPE_CHECKING:
     from roboglot.agent.decision.catalogue import DecisionSpec
@@ -28,7 +36,8 @@ if TYPE_CHECKING:
 # `NO_KEY` lives in `base.py` now, because `decisions_api.py` sends it too, and is re-exported
 # here so that everything which knew it as this module's still finds it. A row with a `key_env`
 # sends nothing instead and lets the SDK read the variable itself; every other row, and a keyed
-# one reached at an address somebody typed, sends the word.
+# one reached at an address somebody typed, sends the word, or the key of your own that
+# `--decision-key` or `ROBOGLOT_DECISION_KEY` gives in its place.
 
 MAX_RETRIES = 1
 
@@ -42,7 +51,31 @@ class SystemOneLLM:
     machine.
     """
 
-    def __init__(self, spec: DecisionSpec, *, llm_id: str | None = None, url: str | None = None):
+    def __init__(
+        self,
+        spec: DecisionSpec,
+        *,
+        llm_id: str | None = None,
+        url: str | None = None,
+        key: str | None = None,
+    ):
+        # Before the SDK is asked for anything, so the refusal is the same sentence on a machine
+        # without it. The vendor's hosted API is sent the vendor's key and nothing of yours.
+        own_key = clean_key(key, "--decision-key")
+        hosted = bool(spec.key_env and not url)
+        if own_key is not None and hosted:
+            raise DecisionError(
+                f"--decision-key goes to a decision server of your own, and --decision-llm "
+                f"{spec.name} with no --decision-url is its vendor's hosted API, which is sent "
+                f"{spec.key_env} alone"
+            )
+        if own_key is not None and url and names_an_openai_host(url):
+            # OpenAI's hosts are sent no key of yours by any row, this one included, which
+            # sends them the word as it always has
+            raise DecisionError(
+                f"--decision-key goes to a decision server of your own, and {redacted_url(url)} "
+                "is one of OpenAI's own hosts, which is sent no key of yours"
+            )
         try:
             sdk = importlib.import_module("typesafe_sdk")
         except ImportError as e:  # pragma: no cover - exercised by tests/test_extras_absent
@@ -61,10 +94,15 @@ class SystemOneLLM:
         # `SECURITY.md` lists as a thing that must not happen. An explicit address makes it a
         # server you run, and a server you run gets the word.
         #
+        # Or, where it wants a key of its own, that key in the word's place: `key`, which
+        # `factory.resolve_decision_key` read from `--decision-key` or `ROBOGLOT_DECISION_KEY`
+        # for a server of your own and for nothing else. The SDK sends it as the bearer, the one
+        # place the word went, and with none the word goes as it always has.
+        #
         # `factory.sends_key` states this same rule for the two questions asked before any
         # client exists, whether the key is wanted and what a turn costs, and
         # `tests/test_decision_llms.py` holds the two to each other.
-        api_key = None if (spec.key_env and not url) else NO_KEY
+        api_key = None if hosted else (own_key or NO_KEY)
         self._client: Any = sdk.AsyncTypeSafeClient(
             **({"api_key": api_key} if api_key is not None else {}),
             **({"base_url": url} if url else {}),

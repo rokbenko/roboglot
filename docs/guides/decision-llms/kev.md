@@ -29,7 +29,8 @@ Kev 1.0 is four checkpoints.
 * **Software.** It wants Python 3.12 or 3.13. Its `pyproject.toml` pins `transformers>=5.17,<6` and
   `torch>=2.6,<2.9`, and the server runs bf16 on a GPU and fp32 on a CPU unless `KEV_DTYPE` says
   otherwise.
-* **On Roboglot's side,** `roboglot[decision]`, and no key.
+* **On Roboglot's side,** `roboglot[decision]`, and no key, unless you started Kev with
+  `KEV_API_KEY`: then `--decision-key` or `ROBOGLOT_DECISION_KEY` gives Roboglot the same value.
 * **The pin.** The row pins Kev 1.0 twice, as this page read it: `git clone --branch kev-1.0` for
   the server, and `--run jaredpalmer/kev-4b@v1.0` for the weights, the `v1.0` tag Kev 1.0 put on
   each of its four checkpoints on Hugging Face.
@@ -120,9 +121,12 @@ LLM at, $0.
 > want `Authorization: Bearer <key>` and answer anything else with a 401. CORS allows every origin
 > either way.
 >
-> Roboglot sends this row the literal `local` as its key and has no way to send another, so a Kev
-> started with `KEV_API_KEY` refuses Roboglot, and one started with `--host 0.0.0.0` and no key
-> leaves nothing between a network and an unauthenticated LLM with a robot downstream of it.
+> Roboglot sends this row the literal `local` as its key unless you give it another, so a Kev
+> started with `KEV_API_KEY` refuses Roboglot until the same value is given with `--decision-key`
+> or `ROBOGLOT_DECISION_KEY`, and one started with `--host 0.0.0.0` and no key leaves nothing
+> between a network and an unauthenticated LLM with a robot downstream of it. Over plain `http://`
+> the key crosses the network as readable as the states it guards, so a keyed Kev on another
+> machine is better reached at an `https://` address in front of it.
 
 ## How it was checked
 
@@ -135,7 +139,7 @@ What was read, what is assumed, and where the page stands.
 | Weights and checkpoint | Kev 1.0: Qwen3.5 0.8B, 4B or 9B frozen, plus a rank-16 LoRA adapter and a small pointer head, and Kev-27B with every weight of Qwen3.8-27B trained; which one is fixed at startup by `--run`, a Hub revision after an `@`, and "Each Hub repo has a `v1.0` tag, so `--run jaredpalmer/kev-4b@v1.0` always loads the same weights", which for `kev-4b` is the commit `6cfce5c2` of 2026-10-01; they download from Hugging Face on first use | nothing is imported or vendored: Roboglot holds an address and an LLM id, and the row's install line serves `jaredpalmer/kev-4b@v1.0` |
 | Install and the name | clone only: its README installs it from a clone, `pip install kev` installs the unrelated K.E.V. ORM at 0.10.0, and it ships no console script, hence `python -m kev.serve`. Python `>=3.12,<3.14`, `transformers>=5.17,<6`, `torch>=2.6,<2.9`, and `mlx-lm` in its `serve` extra on Apple silicon | the row's install line clones the `kev-1.0` tag and pins the weights to `v1.0`, and the hub's table quotes it verbatim; the pins are the server's own business, `roboglot[decision]` being an HTTP client on Roboglot's Python |
 | Bind and port | `--host` defaults to `127.0.0.1` and `--port` to `8008` in `serve.py`'s `main()`, `0.0.0.0` being how it serves "beyond this machine", while every README command passes `--port 8009` | the row's `url` is `http://127.0.0.1:8009`, spelled `127.0.0.1` rather than `localhost` because a `localhost` resolving to `::1` first is refused with nothing useful said; `--decision-url http://127.0.0.1:8008` is how a reader who ran it bare says otherwise |
-| Auth and CORS | open while `KEV_API_KEY` is unset; once it is set, every path under `/v1` wants `Authorization: Bearer <key>` and anything else is a 401, "missing or invalid API key"; `allow_origins=["*"]`, all methods, all headers, either way | `systemone.py` sends `NO_KEY`, the literal `local`, which is what its own README and release notes do (`api_key="local"`), and has no way to send another, so a keyed Kev refuses Roboglot |
+| Auth and CORS | open while `KEV_API_KEY` is unset; once it is set, every path under `/v1` wants `Authorization: Bearer <key>` and anything else is a 401, "missing or invalid API key"; `allow_origins=["*"]`, all methods, all headers, either way | `systemone.py` sends `NO_KEY`, the literal `local`, which is what its own README and release notes do (`api_key="local"`), unless `--decision-key` or `ROBOGLOT_DECISION_KEY` gives another, which TypeSafe's client sends as `Authorization: Bearer <key>`, the header a keyed Kev wants |
 | Routes | `POST /v1/systemone`, `/v1/systemone/permute`, `/v1/systemone/separate`, `GET /v1/models`; no `/health`, and the listing is `{"models": [...]}` rather than OpenAI's | Roboglot sends the first and reads neither of the others; `roboglot doctor` reports the row, never the server |
 | Model field and response | `model: str = "kev-latest"` at `api.py`'s request model, echoed back at `serve.py`'s handler, with `MODEL_NAMES` (`kev-latest`, `jev-latest`) only what `/v1/models` lists; the response is `model`, `answers`, `usage`, `latency_ms`, and `truncated` as well from a server started with `KEV_TRUNCATE_STATES=1` | the record says what Roboglot asked for, which here is all the field can mean; `_answer` in `stepper.py` reads the mapping's `answers` directly, and there is no `id` or `created` to ignore |
 | Noul answers | `{"type": "noul", "noul": <p_true>}`, `api.py`'s noul answer: no confidence and no probabilities | `done` and `need_human` read the raw probability against 0.5, the one place Roboglot needs no confidence; false is `1 - noul`, as its own `RemotePredictor` derives it |

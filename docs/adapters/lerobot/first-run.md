@@ -2007,7 +2007,7 @@ Roboglot assumes about it. For a first look from this page:
 - **A server you start yourself:** [`kev`](../../guides/decision-llms/kev.md),
   [`openjev`](../../guides/decision-llms/openjev.md) and
   [`opendecision`](../../guides/decision-llms/opendecision.md). `--decision-url` points
-  Roboglot at one on any address.
+  Roboglot at one on any address, and `--decision-key` gives it its key where it checks one.
 
 If the extra or the key is missing, the run says so once, before it connects to the arm, and
 carries on without a stepper. The LLM you chose is the pilot either way.

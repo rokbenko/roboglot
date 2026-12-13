@@ -146,7 +146,9 @@ hatch near the bottom of the table exists for the ones Roboglot has never heard 
 * **Key** is `none needed` on every row but the two hosted ones, and that is structural rather
   than a convenience. A server you run yourself is sent the literal word `local` in the key field,
   so a `TYPESAFE_API_KEY` or an `OPENAI_API_KEY` sitting in the same `.env` is never posted to a
-  port on your own machine.
+  port on your own machine. A server of yours that does want a key is given one of its own with
+  `--decision-key` or `ROBOGLOT_DECISION_KEY`, sent in the word's place
+  ([the five flags](#the-five-flags)).
 * **Default LLM** is per row rather than shared, and [openjev](openjev.md) is what happens to
   anyone who assumes otherwise. Its accepted ids are a closed set, and a pinned Jev version is
   refused with a 400 on every request.
@@ -234,8 +236,10 @@ Neither is a row, and for two different reasons.
   and for System One LLMs such as Jev. That client appends `/v1/systemone` to whatever address it
   is handed, so the path is not what keeps it out. The key is. An address given with
   `--decision-url` is a server you run as far as Roboglot is concerned, so it is sent the word
-  `local` rather than a key. Reaching OpenRouter there would take a row of its own that sends
-  OpenRouter's key to OpenRouter and nowhere else, the way `openai` sends OpenAI's.
+  `local`, or a key of your own from `--decision-key`, and never `TYPESAFE_API_KEY`. A row would
+  send OpenRouter's key to OpenRouter and nowhere else, the way `openai` sends OpenAI's.
+  * An OpenRouter key typed with `--decision-key` makes OpenRouter one more server of yours,
+    costed at the self-hosted $0 and never tried here.
 * **The alpha Decisions API** answers at `/api/alpha/decisions`. The System One client's path is a
   fixed constant rather than something `--decision-url` can reach into, so a row for it would need
   a transport of its own, not a second address. The Luna it serves there,
@@ -277,15 +281,16 @@ Neither `roboglot[decision]` nor `roboglot[laya]` is part of `roboglot[all]`: `l
 and nobody should pay for a vendor that is not in their run. The `openai` row needs neither: its
 client is the pilot's own SDK, which `roboglot[all]` already carries.
 
-### The four flags
+### The five flags
 
-There are four flags, because there are many decision LLMs now rather than one, and one of them
-may see.
+There are five flags, because there are many decision LLMs now rather than one, one of them may
+see, and a server of your own may want a key.
 
 | Flag | What it says | Default |
 |---|---|---|
 | `--decision-llm NAME[:LLM]` | which one answers, and optionally which LLM id it answers as | none, and then none of the rest of this happens |
 | `--decision-url URL` | where it listens: your own server, or for `openai` one of OpenAI's regional hosts. On a System One row a path is kept and the client adds `/v1/systemone` after it. `openai`'s client adds `/v1/decisions` to the host alone, and a path there stops the run | whatever the row says |
+| `--decision-key KEY` | the key a server of your own wants, sent as its bearer token in the word `local`'s place, in a header and never in a URL. Only a server you run is sent it, so typed for `jev` with no `--decision-url`, for any row at one of OpenAI's hosts, `openai` at its own API among them, for `laya`, for a plugin or with no decision LLM named, it stops the run before anything is sent | none, and the word `local` goes |
 | `--decision-mode off\|shadow\|on` | what its answer is allowed to do | `on` once you have named one, `off` when you have not |
 | `--decision-frames` | whether it is shown the robot's primary camera beside the state on each turn it is asked about, which only `openai` may be, at OpenAI's own hosts alone ([openai](openai.md#showing-it-the-camera---decision-frames)). `--no-decision-frames` says no | off |
 
@@ -298,10 +303,12 @@ flag you also have to remember. The three modes:
 | `shadow` | it is asked on every turn and its answer is recorded beside the pilot LLM's. **The run is unchanged**: the pilot LLM still decides everything. This is the mode to start in, and the one that measures |
 | `on` | it takes the turns it is confident about, and hands back the rest. Switching it on prints one line saying it has never been measured against a robot, because that is still true |
 
-`ROBOGLOT_DECISION_LLM`, `ROBOGLOT_DECISION_URL`, `ROBOGLOT_DECISION_MODE` and
-`ROBOGLOT_DECISION_FRAMES` do the same when the flag is absent. The flag wins.
-`ROBOGLOT_DECISION_URL` is read only for a row that wants no key, so a line left in a `.env` after
-an afternoon with a server of your own never moves `jev` or `openai`.
+`ROBOGLOT_DECISION_LLM`, `ROBOGLOT_DECISION_URL`, `ROBOGLOT_DECISION_KEY`,
+`ROBOGLOT_DECISION_MODE` and `ROBOGLOT_DECISION_FRAMES` do the same when the flag is absent. The
+flag wins. `ROBOGLOT_DECISION_URL` is read only for a row that wants no key, so a line left in a
+`.env` after an afternoon with a server of your own never moves `jev` or `openai`.
+`ROBOGLOT_DECISION_KEY` is read only where `--decision-key` could go, so the same line never
+reaches TypeSafe's hosted API or any of OpenAI's hosts, and stops nothing there either.
 
 ### When the run cannot use it
 
@@ -317,7 +324,7 @@ $ roboglot run arm-grip-check --robot lerobot:mock --llm fake --decision-llm loc
   "roboglot[decision]"
 ```
 
-Four mistakes stop the run before anything connects. **A name nobody defined** is a typo rather
+Five mistakes stop the run before anything connects. **A name nobody defined** is a typo rather
 than a missing install:
 
 ```
@@ -352,6 +359,18 @@ wherever the robot is, so a typo here stops the run rather than being read eithe
 $ roboglot run arm-grip-check --robot lerobot:mock --llm fake --decision-llm kev --decision-frames --no-memory
 ✗ error: --decision-frames shows a decision LLM the camera, and --decision-llm kev is sent text
          alone: only openai may be shown a picture
+```
+
+**A key where no key of yours may go** stops it as well. `--decision-key` is for a server you
+run, so typed for `jev` with no `--decision-url`, for any of OpenAI's hosts, for `laya`, for a
+plugin or with no decision LLM named, it is a key about to go somewhere it was not meant for. The
+sentence never quotes it, and `ROBOGLOT_DECISION_KEY` in the same places is simply not read:
+
+```
+$ roboglot run arm-grip-check --robot lerobot:mock --llm fake --decision-llm jev --decision-key my-server-key --no-memory
+✗ error: --decision-key goes to a decision server of your own, and --decision-llm jev with no
+         --decision-url is its vendor's hosted API, which is sent TYPESAFE_API_KEY alone: drop
+         --decision-key, or give --decision-url the address of your own server
 ```
 
 ## The SO-101 arm, in four parts
@@ -911,6 +930,8 @@ comes only after that step's `llm` record.
   run shows it the camera. The url is load-bearing: `jev-1.14.0` names itself, but `kev-latest` on
   one machine and `kev-latest` on another are two different servers, and a transcript that
   recorded only the id could not tell a reader which of them answered.
+* **No key of yours** is in any of these. The `command` a run records shows `--decision-key ***`
+  where one was typed.
 * **`verb_start`** says `source: "decision"` for a call the stepper authored, and the tool call
   ids it mints are prefixed `decision-`.
 * **`summary.json`** grows a `decision` block when there was a stepper, and nothing when there was
@@ -1111,6 +1132,8 @@ Then:
 * `--decision-llm mydecider` reaches it.
 * `--decision-llm mydecider:some-id` names the LLM id.
 * `--decision-url` overrides your `URL`.
+* `--decision-key` is refused beside a plugin, whose own client decides what it sends, so read
+  your key from the variable your `KEY_ENV` names.
 
 A built-in name always wins over a plugin that took it, so a package called `jev` cannot quietly
 become the thing `--decision-llm jev` reaches.
@@ -1162,12 +1185,13 @@ shortest honest answer to "what do I have to write".
 
 ## Configuration
 
-Four flags and five variables. The flag always beats the variable.
+Five flags and six variables. The flag always beats the variable.
 
 | What | Flag | Variable | Default |
 |---|---|---|---|
 | Which decision LLM answers, as `NAME[:LLM]` | `--decision-llm` | `ROBOGLOT_DECISION_LLM` | none, and then none of this runs. `off` in either place is off |
 | Where your own server listens | `--decision-url` | `ROBOGLOT_DECISION_URL` | whatever the preset's row says. `local` has none and refuses without one. The variable is not read for `jev` or `openai`, the two rows that send a key |
+| The key your own server wants | `--decision-key` | `ROBOGLOT_DECISION_KEY` | none, and the word `local` is sent. It goes only to a server you run: typed for `jev` with no `--decision-url`, for one of OpenAI's hosts, for `laya`, for a plugin or with nothing named, it stops the run, and the variable is not read there |
 | What its answer may do, `off\|shadow\|on` | `--decision-mode` | `ROBOGLOT_DECISION_MODE` | `on` once one is named, `off` when none is |
 | Whether it is shown the robot's primary camera | `--decision-frames`, `--no-decision-frames` | `ROBOGLOT_DECISION_FRAMES`: `1`, `true`, `yes` or `on`, or `0`, `false`, `no` or `off`, and any other word stops the run | off. Only `openai` may be shown a frame, and only at OpenAI's own hosts. Asked for anywhere else, the run stops before it connects. `--decision-llm off` turns it off, and it is independent of the mode and of `--vision`. On a Microduck it also gives the pilot `watch`, which shows that row a frame a look whatever the mode |
 | What a question is costed at, written `in=0.042,out=0` in USD per million tokens | none | `ROBOGLOT_DECISION_PRICE` | the row's published rate for `jev` with no `--decision-url`, and for `openai` at OpenAI's own address, and the self-hosted $0 for every server you run, either of those two at an address of yours included |
@@ -1180,7 +1204,7 @@ month does not depend on the rate card not having moved.
 
 | What | How |
 |---|---|
-| Key | `TYPESAFE_API_KEY` for `jev` and `OPENAI_API_KEY` for `openai`, in the environment or a `.env`, the first sent by TypeSafe's own client only when no `--decision-url` is given and the second to OpenAI's own API and nowhere else. Every other row needs none, and is sent the word `local` instead, as `jev` is at a `--decision-url` and `openai` at any other address, where neither wants its key |
+| Key | `TYPESAFE_API_KEY` for `jev` and `OPENAI_API_KEY` for `openai`, in the environment or a `.env`, the first sent by TypeSafe's own client only when no `--decision-url` is given and the second to OpenAI's own API and nowhere else. Every other row needs none, and is sent the word `local` instead, as `jev` is at a `--decision-url` and `openai` at any other address, where neither wants its key. A server of yours that wants one is sent `--decision-key` or `ROBOGLOT_DECISION_KEY` in the word's place, and the vendor's key never goes there |
 | Install | `roboglot[decision]` for every System One row, `roboglot[openai]` for `openai` and `roboglot[laya]` for the in-process one. Only `roboglot[openai]`, the pilot's own, is in `roboglot[all]` |
 | LLM | in the spec: `--decision-llm jev:jev-latest`, `--decision-llm laya:multilingual` |
 
@@ -1194,7 +1218,7 @@ month does not depend on the rate card not having moved.
   when the spec names no LLM. Naming it in the spec is the way to say it, because that is the form
   every other row takes and the only one that reaches the record as a choice somebody made.
 
-The four flags are on `roboglot run` and `roboglot drive`, and nowhere else. They are not on
+The five flags are on `roboglot run` and `roboglot drive`, and nowhere else. They are not on
 `roboglot serve-mcp`, because there the pilot LLM is the client, and Roboglot has no think path to
 sit in front of.
 
