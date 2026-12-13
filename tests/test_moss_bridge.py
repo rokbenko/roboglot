@@ -136,6 +136,18 @@ def test_the_bridge_runs_with_upstream_absent() -> None:
     assert hello["fake"] is True
 
 
+def test_it_starts_under_python_dash_oo_which_strips_its_docstring() -> None:
+    """`--help` was built from `(__doc__ or "").splitlines()[0]`, and `python -OO` strips
+    docstrings, so the list was empty and the bridge died on an IndexError before it had parsed
+    a flag. The description it shows is the docstring's first line still, spelled out once."""
+    result = subprocess.run(
+        [sys.executable, "-OO", str(BRIDGE), "--help"], capture_output=True, text=True
+    )
+    assert result.returncode == 0, result.stderr
+    assert B.__doc__ is not None and B.__doc__.splitlines()[0] == B.DESCRIPTION
+    assert B.DESCRIPTION in " ".join(result.stdout.split())
+
+
 def test_it_ships_in_the_sdist_and_never_in_the_wheel() -> None:
     import tomllib
 

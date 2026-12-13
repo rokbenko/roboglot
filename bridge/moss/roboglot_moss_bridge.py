@@ -66,6 +66,11 @@ from typing import Any, Protocol
 from urllib.parse import parse_qs
 
 BRIDGE_VERSION = "0.1.0"
+DESCRIPTION = (
+    "Roboglot's bridge for a MOSS rover: what MOSS's cockpit cannot do, over HTTP, on the rover."
+)
+"""What `--help` opens with: this docstring's first line, spelled out because `python -OO` strips
+docstrings, and building it from `__doc__` died on an IndexError before a flag was parsed."""
 PROTOCOL = "roboglot-moss-bridge"
 PROTOCOL_VERSION = 1
 """Still 1 through every change so far, since nothing of the protocol has been released and no
@@ -3138,9 +3143,7 @@ def wide_bind_warning(bind: str, token: str | None) -> str | None:
 
 
 def parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(
-        prog="roboglot-moss-bridge", description=(__doc__ or "").splitlines()[0]
-    )
+    p = argparse.ArgumentParser(prog="roboglot-moss-bridge", description=DESCRIPTION)
     p.add_argument(
         "--bind", default="127.0.0.1", help="loopback by default: reach it through an ssh tunnel"
     )
