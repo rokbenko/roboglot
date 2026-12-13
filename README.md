@@ -89,6 +89,8 @@ The honest label for today is *LLM driven, goal directed control of one real arm
 - [How it works (the simple version)](#how-it-works-the-simple-version)
 - [Example](#example)
 - [Which robots work](#which-robots-work)
+  * [The ten robots](#the-ten-robots)
+  * [What has run on a real robot, and what has not](#what-has-run-on-a-real-robot-and-what-has-not)
 - [Which models work](#which-models-work)
   * [Pilot LLMs](#pilot-llms)
   * [Decision LLMs](#decision-llms)
