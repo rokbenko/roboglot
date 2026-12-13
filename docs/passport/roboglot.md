@@ -549,21 +549,16 @@ its next word:
 
 ```
 $ roboglot onboard pin 0406f179 --dir ~/sim/one
-⚠ it says its owner is Example lab, which is what your owner calls itself, and
-  another key signed it
 trust the robot two, so its words reach this robot's brain? [y/N]: y
 ✓ pinned the robot two in /home/robot/sim/one/robot.yaml
 ✓ the running service trusts it from now on
 $ roboglot onboard met --dir ~/sim/one
 met by one (1)
-╭──────────────────┬───────┬──────────┬────────────────────────────────────────╮
-│ when             │ robot │ short id │ tier or refusal                        │
-├──────────────────┼───────┼──────────┼────────────────────────────────────────┤
-│ 2026-10-28 20:18 │ two   │ 0406f179 │ stranger                               │
-│                  │       │          │ it says its owner is Example lab,      │
-│                  │       │          │ which is what your owner calls itself, │
-│                  │       │          │ and another key signed it              │
-╰──────────────────┴───────┴──────────┴────────────────────────────────────────╯
+╭──────────────────┬───────┬──────────┬─────────────────╮
+│ when             │ robot │ short id │ tier or refusal │
+├──────────────────┼───────┼──────────┼─────────────────┤
+│ 2026-10-28 20:18 │ two   │ 0406f179 │ stranger        │
+╰──────────────────┴───────┴──────────┴─────────────────╯
 ```
 
 `roboglot onboard forget WHICH` removes a pin the same way, and an open session with that robot is
