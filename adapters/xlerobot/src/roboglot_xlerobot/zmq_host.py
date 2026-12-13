@@ -31,7 +31,7 @@ import json
 import math
 import threading
 import time
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterator
 from io import BytesIO
 from typing import Any, Protocol
 from urllib.parse import parse_qs, urlsplit
@@ -256,8 +256,15 @@ class XLerobotZmq:
         self.holding: dict[str, bool] = dict.fromkeys(ARMS, False)
         self._unheld: set[str] = set()
         """The arm joints sent a goal that no stop has held since (`_hold_the_arms`)."""
+        self._stop_holds: dict[str, float] = {}
+        """Where the stops under way have held joints, which every word of theirs names whatever
+        has been asked for since (`_stop_locked`). Made anew at each hold, and emptied as the last
+        of those stops ends (`_under_way`)."""
+        self._stops = 0
+        """How many stops are under way."""
         self.stop_left_going: tuple[str, ...] = ()
-        """The joints the last stop could not hold, for want of a recent reading."""
+        """The joints the last stop could not hold, for want of a recent reading, and those sent a
+        goal again while it went on: any of them may go on to its goal."""
         self.stop_error: str | None = None
         """Why the last stop could not be sent, or is not known to have reached the host, or
         None. A stop never raises: the core verbs and the executor read this instead."""
@@ -280,36 +287,43 @@ class XLerobotZmq:
 
     def _stop_locked(self, began: dict[str, float]) -> None:
         """Write a stop, built here, as it is written, with the wheels at zero: what Roboglot wants
-        of the arms as it stands then (`_desired`), where that is a hold (`_hold_the_arms`) or the
-        goal the joint had as the stop began (`began`). A payload is built before it waits for the
-        lock, and stops at once wait for it in turn: one built before the other stop held an arm,
-        and written after, sent the arm on to the goal it had just been stopped short of.
+        of the arms as it stands then (`_desired`), where that is a hold (`_hold_the_arms`), a
+        gripper's goal, or the goal the joint had as the stop began (`began`). A payload is built
+        before it waits for the lock, and stops at once wait for it in turn: one built before the
+        other stop held an arm, and written after, sent the arm on to the goal it had just been
+        stopped short of.
 
         Built as it is written, it carried a goal a verb had set while it waited for the lock, which
-        is no stop's to send: a hand-back that opens a hand runs past the executor, after a stop
-        that went on by itself. Such a joint is left out, and the host keeps the goal it has. Said
-        in its old value it would be sent back, a hand shut again on whoever had reached in.
+        is no stop's to send for a joint: a joint so is left out, and the host keeps the goal it
+        has. A gripper is never held, and is named at the goal it has as this is written: a
+        hand-back opens a hand past the executor, after a stop that went on by itself, and said at
+        its old goal the hand was shut again on whoever had reached in.
 
-        The loop may change the goals and what is on its way while this reads them. A hold puts
-        the goals in place whole, before it takes the joints to be held (`_hold_the_arms`), and
-        both are read again where that happened between the reads, so goals from before a hold are
-        never read with what is on its way after it. A joint is taken to be on its way before its
-        goal is set (`send_intent`), so neither a goal set meanwhile nor the goal a joint has just
-        been held short of is read as a hold. Read halfway through a hold, a joint is left out of
-        that word, as one whose goal was set since the stop began is."""
+        A joint that a stop under way has held is named at that hold, though a goal was asked for
+        it since (`_stop_holds`). A verb's goal set between a hold and the hold's word put the joint
+        on its way again, and the word left it out, or named the goal again where it was the one
+        the joint had as the stop began: the host kept or took the goal the stop had just held the
+        joint short of.
+
+        The loop may change the goals, what is on its way and the holds while this reads them. A
+        hold notes itself among the holds and puts the goals in place whole before it takes the
+        joints to be held (`_hold_the_arms`), and all are read again where the goals were put in
+        place between the reads, so goals from before a hold are never read with what is on its way
+        after it. A joint is taken to be on its way before its goal is set (`send_intent`), so
+        neither a goal set meanwhile nor the goal a joint has just been held short of is read as a
+        hold."""
         with self._lock:
             while True:
                 seen = self._desired
-                desired, unheld = dict(seen), set(self._unheld)
+                desired, unheld, holds = dict(seen), set(self._unheld), self._stop_holds
                 if self._desired is seen:
                     break
             payload = {
                 key: goal
                 for key, goal in desired.items()
-                if key in _VEL_KEYS
-                or goal == began.get(key)
-                or (key not in unheld and not key.endswith("gripper.pos"))
+                if key not in unheld or goal == began.get(key)
             }
+            payload.update(holds)
             payload.update(dict.fromkeys(_VEL_KEYS, 0.0))
             self._require_link().send(json.dumps(payload))
 
@@ -494,7 +508,6 @@ class XLerobotZmq:
         if not self._connected:
             return Ack(accepted=False, reason="xlerobot: not connected")
         p = intent.params
-        began = dict(self._desired)  # what a stop names besides holds (`_stop_locked`)
         match intent.kind:
             case "move":
                 vy = float(p.get("vy", 0.0))
@@ -509,7 +522,8 @@ class XLerobotZmq:
                 # Roboglot speaks rad/s, the wire is deg/s (upstream_api.THETA_VEL_IS_DEGPS)
                 self._desired["theta.vel"] = math.degrees(float(p.get("wz", 0.0)))
             case "stop":
-                await self._stopping(began)
+                with self._under_way():
+                    return await self._stop_intent(dict(self._desired))
             case "joint":
                 goals = {str(k): float(v) for k, v in dict(p.get("positions", {})).items()}
                 unknown = sorted(set(goals) - set(JOINTS))
@@ -545,13 +559,36 @@ class XLerobotZmq:
             case _:
                 return Ack(accepted=False, reason=f"an XLeRobot cannot {intent.kind}")
         try:
-            if intent.kind == "stop":
-                await self._send_stop(began)
-            else:
-                await self._call(self._send_locked, dict(self._desired))
+            await self._call(self._send_locked, dict(self._desired))
         except TransportError as e:
             return Ack(accepted=False, reason=str(e))
         return Ack()
+
+    async def _stop_intent(self, began: dict[str, float]) -> Ack:
+        """A `stop` intent: the wheels at once, then the arms where they stand (`_stopping`), and
+        that said once more, `began` being what Roboglot wanted as it began (`_stop_locked`)."""
+        await self._stopping(began)
+        try:
+            await self._send_stop(began)
+        except TransportError as e:
+            return Ack(accepted=False, reason=str(e))
+        return Ack()
+
+    @contextlib.contextmanager
+    def _under_way(self) -> Iterator[None]:
+        """A stop under way, for as long as this lasts. The holds of the stops under way are said by
+        each of their words until the last of them ends (`_stop_holds`), and as each ends it says
+        which joints may go on (`stop_left_going`): those it could not hold, and those sent a goal
+        again while it went on, which the verb's own word can still carry once the stops are over.
+        Worked out only at the hold, it left those out, and a stop said such an arm was held."""
+        self._stops += 1
+        try:
+            yield
+        finally:
+            self._stops -= 1
+            if not self._stops:
+                self._stop_holds = {}
+            self.stop_left_going = tuple(sorted(k.removesuffix(".pos") for k in self._unheld))
 
     def _halt_base(self) -> None:
         for key in _VEL_KEYS:
@@ -616,9 +653,11 @@ class XLerobotZmq:
 
         The goals are made anew and put in place whole. A stop's thread copies them as it writes
         (`_stop_locked`), and one written a joint at a time could be copied halfway, one joint held
-        and the next still on its way."""
+        and the next still on its way. A hold is one of the holds every word of the stops under way
+        names (`_stop_holds`), noted there first."""
         if fresh:
             held = {key: self._state[key] for key in self._unheld & set(self._state)}
+            self._stop_holds = {**self._stop_holds, **held}
             self._desired = {**self._desired, **held}
             self._unheld -= set(self._state)
         self.stop_left_going = tuple(sorted(k.removesuffix(".pos") for k in self._unheld))
@@ -667,9 +706,12 @@ class XLerobotZmq:
         what the last stop to end found, set together then, so the caller of each stop reads its
         own, however many overlap. Set as each went, a stop that began while another read cleared
         the other's flag, which then read as a stop that did not go out, and a stop that ended well
-        left the other's failure standing in them."""
+        left the other's failure standing in them. So is `stop_left_going`, which joints may go on
+        (`_under_way`)."""
         began = dict(self._desired)
-        self.stop_error, self.stop_unconfirmed = await self._stopped(began)
+        with self._under_way():
+            word = await self._stopped(began)
+        self.stop_error, self.stop_unconfirmed = word
 
     async def _stopped(self, began: dict[str, float]) -> tuple[str | None, bool]:
         """`stop`, and what it says of itself, its `stop_error` and its `stop_unconfirmed`,

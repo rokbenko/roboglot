@@ -50,8 +50,8 @@ import re
 import threading
 import time
 from collections import deque
-from collections.abc import AsyncIterator
-from dataclasses import dataclass, field
+from collections.abc import AsyncIterator, Iterator
+from dataclasses import dataclass, field, replace
 from io import BytesIO
 from typing import Any, Protocol
 from urllib.parse import parse_qs, urlsplit
@@ -123,12 +123,15 @@ REQUESTS_KEPT = 64
 (`_height`): some seconds of them, and an answer to one from before that is as old as no height is
 held from."""
 ARM_GOALS_KEPT_S = WATCHDOG_MS / 2000.0
-"""How long an arm's goal goes on being said with whatever is said after it. The host's command
-socket keeps the newest message alone, so one that overtakes the goal there has to carry it, and
-half of the host's watchdog window is many of its cycles. After the whole of it a host from
-2026-09-08 on has put where the joint reads in the goal's place (`up.WATCHDOG_HOLDS_THE_ARMS`), and
-a goal said then would set an arm off that stands still. Every host keeps a goal it has taken by
-itself, until then or for good, so a joint nothing names goes on to it, or stays."""
+"""How long an arm's goal goes on being said with whatever is said after it, from the first word
+that carries it (`_arm_goals_stand`). The host's command socket keeps the newest message alone, so
+one that overtakes the goal there has to carry it, and half of the host's watchdog window is many
+of its cycles. Counted from when it was asked for, a hold whose word waited for the link that long
+was never said, and the stop that made it said the arm was held while it went on. After the whole
+of the window a host from 2026-09-08 on has put where the joint reads in the goal's place
+(`up.WATCHDOG_HOLDS_THE_ARMS`), and a goal said then would set an arm off that stands still. Every
+host keeps a goal it has taken by itself, until then or for good, so a joint nothing names goes on
+to it, or stays."""
 WHEELS_STILL = {"x.vel": 0.0075, "y.vel": 0.0075, "theta.vel": 2.25}
 """How fast the base may read for its wheels to be still, in the wire's m/s and degrees a second: a
 twentieth of the slowest that upstream's own client drives it (`up.SPEED_LEVELS`). It is the wheels'
@@ -373,15 +376,13 @@ class _Stop:
 @dataclass
 class _Settle:
     """A settle under way on a newer host (`AlohaMiniZmq._settling`): the stops it is for, the first
-    the one that began it, and what the arms were asked for as that one began. Then where it
-    stands, which each step goes on from: the height the last answer read, the height the lift was
-    last said to be held at and when what stands was first said, how many answers have come and how
-    many running found everything still, what the last and what any did not, what it met, and
-    whether it is over or was cut short. Last, whether one of its stops is taking a step, and what
-    the others wait on for it to end."""
+    the one that began it. Then where it stands, which each step goes on from: the height the last
+    answer read, the height the lift was last said to be held at and when what stands was first
+    said, how many answers have come and how many running found everything still, what the last and
+    what any did not, what it met, and whether it is over or was cut short. Last, whether one of its
+    stops is taking a step, and what the others wait on for it to end."""
 
     stops: list[_Stop]
-    began: dict[str, float]
     last: float | None
     about: float | None
     since: float | None
@@ -479,8 +480,18 @@ class AlohaMiniZmq:
         """Advances only when a reply actually decoded, which is the one honest freshness
         signal on this wire."""
         self._arm_goals: dict[str, float] = {}
-        """What the arms were last asked for, by the wire's keys, and when (`_ask_the_arms`)."""
-        self._arm_goals_at = -math.inf
+        """What the arms were last asked for, by the wire's keys (`_ask_the_arms`)."""
+        self._arm_goals_said: tuple[dict[str, float], float] | None = None
+        """The goals as the first word that carried them went out, and when (`_arm_goals_stand`).
+        Noted by the thread that wrote it."""
+        self._asks = 0
+        """How many goals the arm joints have been sent (`send_intent`)."""
+        self._asked_for: dict[str, int] = {}
+        """Which of those last sent each arm joint a goal, by that count."""
+        self._carried: dict[str, int] = {}
+        """For each arm joint, the most goals sent before a word was built that carried its goal
+        out (`_send_locked`), so a goal sent no later has gone out. Noted by the thread that wrote
+        it."""
         self._vel: dict[str, float] = dict.fromkeys(VEL_KEYS, 0.0)
         self._lift_target_mm: float | None = None
         self._state: dict[str, float] = {}
@@ -519,8 +530,15 @@ class AlohaMiniZmq:
         silent: an answer that waited out an outage came just now and is of before it."""
         self._unheld: set[str] = set()
         """The arm joints sent a goal that no stop has held since (`_hold_the_arms`)."""
+        self._stop_holds: dict[str, float] = {}
+        """Where the stops under way have held joints, which every word of theirs names whatever
+        has been asked for since (`_arms_said`). Made anew at each hold, and emptied as the last of
+        those stops ends (`_under_way`)."""
+        self._stops = 0
+        """How many stops are under way."""
         self.stop_left_going: tuple[str, ...] = ()
-        """The joints the last stop could not hold, for want of a recent reading."""
+        """The joints the last stop could not hold, for want of a recent reading, and those sent a
+        goal again while it went on: any of them may go on to its goal."""
         self.stop_error: str | None = None
         """Why the last stop could not be sent, or is not known to have reached the host, or
         None. A stop never raises: the core verbs and the executor read this instead."""
@@ -559,7 +577,8 @@ class AlohaMiniZmq:
         there is none to go by (`_to_hold`). It refuses one for any key it does not know as well, so
         an arm's goal goes only with a joint its newest answer shows: restarted without its arms, it
         would refuse every stop for the goals it had."""
-        arms = self._arm_goals if self._arm_goals_stand() and not stop else {}
+        goals = self._arm_goals
+        arms = goals if not stop and self._arm_goals_stand(goals) else {}
         payload = {
             key: goal for key, goal in arms.items() if key in self._state or not self.guarded
         }
@@ -572,37 +591,37 @@ class AlohaMiniZmq:
             payload[LIFT_HEIGHT_KEY] = held
         return payload
 
-    def _arms_said(self, began: dict[str, float]) -> dict[str, float]:
-        """What a stop says of the arms, read as it is written (`_send_locked`), `began` being what
-        they were asked for as it began: each joint where it is held (`_hold_the_arms`), and a
-        gripper, which is never held, at the goal it had then. A stop names no joint on its way,
-        since the host goes on to the goal it has without being told, and one that has stopped the
-        joint since would set it off again. Nor a goal set after it began, which is no stop's to
-        send, and which said in its old value would be a move back.
+    def _arms_said(self) -> tuple[dict[str, float], dict[str, float]]:
+        """What a stop says of the arms, read as it is written (`_send_locked`), and the goals it is
+        read from: each joint where it is held (`_hold_the_arms`), and a gripper, which is never
+        held, at the goal it has. A stop names no joint on its way, since the host goes on to the
+        goal it has without being told, and one that has stopped the joint since would set it off
+        again. Nor a joint's goal set after the stop began, which is no stop's to send.
 
-        The loop may change the goals, when they were asked for and what is on its way while this
-        reads them. The goals are put in place whole, before when they were asked for
-        (`_ask_the_arms`), and all three are read again where that happened between the reads. So
-        goals from before a hold are never read with what is on its way after it, nor taken to
-        stand by the time of goals asked for since. A joint is taken to be on its way before its
-        goal is set (`send_intent`), and a hold names the goal before the joint is taken to be held
+        A joint that a stop under way has held is named at that hold, though a goal was asked for
+        it since (`_stop_holds`). A verb's goal set between a hold and the hold's word put the joint
+        on its way again, so that word left it out, and where the host kept that word in the verb's
+        place, it kept the goal the stop had just held the joint short of. A hand is named at the
+        goal it has as this is written, which shuts no hand again. Left out where a hand-back had
+        opened it as a stop settled, it stayed shut, said to be open, where the host kept the stop's
+        word in the open's place.
+
+        The loop may change the goals, what is on its way and the holds while this reads them. The
+        goals are put in place whole (`_ask_the_arms`), and all are read again where that happened
+        between the reads, so goals from before a hold are never read with what is on its way after
+        it. A joint is taken to be on its way before its goal is set (`send_intent`), and a hold is
+        noted among the holds and in the goals before the joint is taken to be held
         (`_hold_the_arms`), so neither a goal set meanwhile nor the goal a joint has just been held
-        short of is read as a hold. Read halfway through a hold, a joint is left out of that word,
-        as one on its way is."""
+        short of is read as a hold."""
         while True:
-            goals, stand = self._arm_goals, self._arm_goals_stand()
-            unheld = set(self._unheld)
+            goals = self._arm_goals
+            stand, unheld, holds = self._arm_goals_stand(goals), set(self._unheld), self._stop_holds
             if self._arm_goals is goals:
                 break
-        arms = goals if stand else {}
+        said = {key: goal for key, goal in goals.items() if key not in unheld} if stand else {}
+        said.update(holds)
         state, guarded = self._state, self.guarded
-        return {
-            key: goal
-            for key, goal in arms.items()
-            if key not in unheld
-            and (key in state or not guarded)
-            and (not key.endswith("gripper.pos") or goal == began.get(key))
-        }
+        return {key: goal for key, goal in said.items() if key in state or not guarded}, goals
 
     def _held(self) -> float | None:
         """The height a newer host is told to hold the lift at where nothing sends it anywhere:
@@ -610,18 +629,20 @@ class AlohaMiniZmq:
         (`_to_hold`)."""
         return self._to_hold() if self._lift_hold_mm is None else self._lift_hold_mm
 
-    def _arm_goals_stand(self) -> bool:
-        """Whether the arms were last asked for something so short a time ago that what is said now
-        has to carry it (`ARM_GOALS_KEPT_S`)."""
-        return time.monotonic() - self._arm_goals_at < ARM_GOALS_KEPT_S
+    def _arm_goals_stand(self, goals: dict[str, float]) -> bool:
+        """Whether what is said now has to carry `goals`, the arms' last: until a word has carried
+        them, and for `ARM_GOALS_KEPT_S` after the first that did (`_send_locked`)."""
+        said = self._arm_goals_said
+        if said is None or said[0] is not goals:
+            return True
+        return time.monotonic() - said[1] < ARM_GOALS_KEPT_S
 
     def _ask_the_arms(self, goals: dict[str, float]) -> None:
         """Take `goals`, by their wire keys, beside what was asked of the arms just before. Made
         anew and put in place whole, so a stop's thread that reads them as it writes reads all of
-        one or all of the other (`_arms_said`)."""
-        kept = self._arm_goals if self._arm_goals_stand() else {}
+        one or all of the other (`_arms_said`), and no word has carried these yet."""
+        kept = self._arm_goals if self._arm_goals_stand(self._arm_goals) else {}
         self._arm_goals = {**kept, **goals}
-        self._arm_goals_at = time.monotonic()
 
     def _height(self) -> float | None:
         """The lift's last measured height, or None where there is none to go by: none has come, it
@@ -674,31 +695,45 @@ class AlohaMiniZmq:
         payload: dict[str, float],
         ends: bool = False,
         holds: bool = False,
-        began: dict[str, float] | None = None,
+        stop: bool = False,
+        goals: dict[str, float] | None = None,
+        asks: int = 0,
     ) -> None:
         """Write `payload`, and note it as it is written: a cancel ends whoever waits for this and
         not this, so a note taken out there said that a stop was the last word where a twist had
         been written behind it. `ends` is whether it leaves nothing going (`_send`).
 
-        A stop's (`began`, what the arms were asked for as it began) names the arms here, as it is
-        written (`_arms_said`), and `holds` is whether it holds the lift rather than sending it
-        somewhere, when the height is read again here as well (`_held`). A payload is built before
-        it waits for the lock, and stops at once wait for it in turn. One built before another stop
-        moved the hold, and written after, held the lift where that stop had moved it from, and the
-        lift swung between the two. One built before another held an arm, and written after in the
-        same cycle of the host's, was the newest word there, which the host's socket keeps alone:
-        the hold never reached it, and the arm went on to the goal it had just been held short of,
-        after that stop's caller was told it held."""
+        A `stop` names the arms here, as it is written (`_arms_said`), and `holds` is whether it
+        holds the lift rather than sending it somewhere, when the height is read again here as well
+        (`_held`). A payload is built before it waits for the lock, and stops at once wait for it
+        in turn. One built before another stop moved the hold, and written after, held the lift
+        where that stop had moved it from, and the lift swung between the two. One built before
+        another held an arm, and written after in the same cycle of the host's, was the newest word
+        there, which the host's socket keeps alone: the hold never reached it, and the arm went on
+        to the goal it had just been held short of, after that stop's caller was told it held.
+
+        Anything else carries the arms' `goals` as it was built from them, once `asks` goals had
+        been sent (`send_intent`). Whichever word first carries the goals, a stop's or another, is
+        noted here before it is written, so that one that fails has had its turn
+        (`_arm_goals_stand`). Once one that is not a stop's is written, so is each joint whose goal
+        it carried (`_carried`): a stop's never carries the goal of a joint on its way."""
         with self._lock:
-            if began is not None:
-                payload = {**self._arms_said(began), **payload}
+            if stop:
+                arms, goals = self._arms_said()
+                payload = {**arms, **payload}
             if holds:
                 payload = {key: value for key, value in payload.items() if key != LIFT_HEIGHT_KEY}
                 if (held := self._held()) is not None:
                     payload[LIFT_HEIGHT_KEY] = held
+            carried = [key for key, goal in (goals or {}).items() if payload.get(key) == goal]
+            said = self._arm_goals_said
+            if goals is not None and carried and (said is None or said[0] is not goals):
+                self._arm_goals_said = (goals, time.monotonic())
             self._stop_said = None
             self._require_link().send(json.dumps(payload))
             self._said_at = time.monotonic()
+            if not stop:
+                self._carried.update({key: max(self._carried.get(key, 0), asks) for key in carried})
             if ends:
                 self._stop_said = (self.sequence, self._said_at)
 
@@ -741,20 +776,23 @@ class AlohaMiniZmq:
                 "and also when a motor draws too much current, so check it on the robot."
             ) from e
 
-    async def _send(self, *, stop: bool = False, began: dict[str, float] | None = None) -> None:
+    async def _send(self, *, stop: bool = False) -> None:
         """Send what stands now, as a `stop` where it is one (`_payload`), whose arms are named as
-        it is written, `began` being what they were asked for as it began (`_arms_said`).
+        it is written (`_arms_said`).
 
         Whether it stops a newer host, which is not told that again at once while it answers nothing
         (`_stop_stands`), is read from what goes out. A stop that still settles while the next verb
         has begun says that verb's speed, and one in an older host's words, with the lift's velocity
         zero, is refused."""
+        # what `_payload` builds from, which nothing off the loop replaces
+        goals, asks = self._arm_goals, self._asks
         payload = self._payload(stop=stop)
         driven = self._lift_target_mm is not None or any(payload[key] for key in VEL_KEYS)
         ends = stop and not driven and LIFT_VEL_KEY not in payload
         holds = self.guarded and self._lift_target_mm is None  # as `_payload` chose
-        named = ({} if began is None else began) if stop else None
-        await self._call(self._send_locked, payload, ends, holds, named)
+        await self._call(
+            self._send_locked, payload, ends, holds, stop, None if stop else goals, asks
+        )
 
     async def _pump(self, timeout_ms: int = POLL_MS) -> bool:
         """One request/reply round. Returns True only when a reply actually decoded. A reply behind
@@ -816,6 +854,7 @@ class AlohaMiniZmq:
             # hand still what Roboglot last told it to be
             self._arm_goals = {}
             self._unheld.clear()
+            self._stop_holds = {}
             self._lift_target_mm = None
             self.holding = dict.fromkeys(ARMS, False)
         self._rx_at = time.monotonic()
@@ -977,7 +1016,6 @@ class AlohaMiniZmq:
         if intent.kind in ("move", "pose", "joint", "gripper") and self._anothers():
             # the host would drop it without a word, and this would answer that it was taken
             return Ack(accepted=False, reason=another_client(self.stale_limit_ms))
-        began = dict(self._arm_goals)  # what a stop names besides holds (`_arms_said`)
         match intent.kind:
             case "move":
                 self._vel["x.vel"] = float(p.get("vx", 0.0))
@@ -985,14 +1023,8 @@ class AlohaMiniZmq:
                 # Roboglot speaks rad/s, this wire is deg/s
                 self._vel["theta.vel"] = math.degrees(float(p.get("wz", 0.0)))
             case "stop":
-                if not self.guarded:
-                    await self._stopping(began)
-                if self.guarded:  # or the answer it waited for said so
-                    await self.stop()
-                    return Ack(
-                        accepted=self.stop_error is None or self.stop_unconfirmed,
-                        reason=self.stop_error,
-                    )
+                with self._under_way():
+                    return await self._stop_intent()
             case "pose":
                 target = p.get("lift_height_mm")
                 if target is None:
@@ -1014,7 +1046,10 @@ class AlohaMiniZmq:
                 if refused := [why for k, v in goals.items() if (why := goal_refused(k, v))]:
                     return Ack(accepted=False, reason="; ".join(refused))
                 # on its way before it has the goal, so a stop's thread never reads it as held
-                self._unheld.update(f"{k}.pos" for k in goals if not k.endswith("gripper"))
+                going = [f"{k}.pos" for k in goals if not k.endswith("gripper")]
+                self._asks += 1
+                self._unheld.update(going)
+                self._asked_for.update(dict.fromkeys(going, self._asks))
                 self._ask_the_arms({f"{k}.pos": v for k, v in goals.items()})
                 self._zero_base()
             case "gripper":
@@ -1054,10 +1089,44 @@ class AlohaMiniZmq:
             case _:
                 return Ack(accepted=False, reason=f"an AlohaMini cannot {intent.kind}")
         try:
-            await self._send(stop=intent.kind == "stop", began=began)
+            await self._send()
         except TransportError as e:
             return Ack(accepted=False, reason=str(e))
         return Ack()
+
+    async def _stop_intent(self) -> Ack:
+        """A `stop` intent: to an older host the wheels and the lift at once, then the arms where
+        they stand (`_stopping`), and that said once more. A newer host, or one whose answer says it
+        is one, is stopped as `stop` stops it, and the intent is taken where that stop went out."""
+        if not self.guarded:
+            await self._stopping()
+        if self.guarded:  # or the answer it waited for said so
+            await self.stop()
+            return Ack(
+                accepted=self.stop_error is None or self.stop_unconfirmed,
+                reason=self.stop_error,
+            )
+        try:
+            await self._send(stop=True)
+        except TransportError as e:
+            return Ack(accepted=False, reason=str(e))
+        return Ack()
+
+    @contextlib.contextmanager
+    def _under_way(self) -> Iterator[None]:
+        """A stop under way, for as long as this lasts. The holds of the stops under way are said by
+        each of their words until the last of them ends (`_stop_holds`), and as each ends it says
+        which joints may go on (`stop_left_going`): those it could not hold, and those sent a goal
+        again while it went on, which the verb's own word can still carry once the stops are over.
+        Worked out only at the hold, it left those out, and a stop said such an arm was held."""
+        self._stops += 1
+        try:
+            yield
+        finally:
+            self._stops -= 1
+            if not self._stops:
+                self._stop_holds = {}
+            self.stop_left_going = tuple(sorted(k.removesuffix(".pos") for k in self._unheld))
 
     def _zero_base(self) -> None:
         for key in VEL_KEYS:
@@ -1068,10 +1137,9 @@ class AlohaMiniZmq:
         self._zero_base()
         self._lift_target_mm = None  # so `_payload` says what stops the lift on this host
 
-    async def _stopping(self, began: dict[str, float]) -> bool:
+    async def _stopping(self) -> bool:
         """The wheels and the lift of an older host, at once, and then the arms where they stand;
-        whether it asked the host for a reading to hold them by. `began` is what the arms were asked
-        for as the stop began (`_arms_said`).
+        whether it asked the host for a reading to hold them by.
 
         A stop that left the goals alone was a stop only for the base: an arm on its way
         somewhere got there, with a person's hand in the way or not. A reading here takes a
@@ -1080,7 +1148,7 @@ class AlohaMiniZmq:
         fresh = asked = False
         if self._unheld:
             with contextlib.suppress(Exception):
-                await self._send(stop=True, began=began)
+                await self._send(stop=True)
             fresh, asked = await self._reading_from_now_on(), True
         self._hold_the_arms(fresh)
         return asked
@@ -1124,11 +1192,10 @@ class AlohaMiniZmq:
             self._took(await self._call(self._answer_locked, HOLD_READ_POLL_MS))
         return True
 
-    async def _stop_a_newer_host(self, began: dict[str, float]) -> _Word:
+    async def _stop_a_newer_host(self) -> _Word:
         """`stop`, to a host that refuses the lift's velocity zero (`guarded`): the wheels at zero
         and the lift held at its last measured height, at once, and then again after each answer
-        until both are still (`_settling`). What it says of itself, `began` being what the arms were
-        asked for as it began.
+        until both are still (`_settling`). What it says of itself.
 
         Stops at once, the heartbeat's, the verb's and the executor's on a link that fails, share
         one settle. Each says the stop at once all the same, and one that comes while another
@@ -1145,33 +1212,38 @@ class AlohaMiniZmq:
         last: stops that kept coming kept the first one's caller waiting past the `stop` verb's own
         time."""
         self._halt()
-        if self._said_at is not None and time.monotonic() - self._said_at >= STOP_STANDS_S:
-            # its watchdog has put where they read in the place of every arm goal by now, and held
-            # once more from there a loaded one would sink again (`_hold_the_arms`)
-            self._unheld.clear()
+        said_at = self._said_at
+        if said_at is not None and time.monotonic() - said_at >= STOP_STANDS_S:
+            # its watchdog has put where they read in the place of every arm goal it had by now, and
+            # held once more from there a loaded one would sink again (`_hold_the_arms`). A goal no
+            # word has carried out is none it had, though it was sent before the last went out, as
+            # where that one was built before it: its own word may still be on its way, and the
+            # joint is held as by a stop alone
+            asked, out = self._asked_for, self._carried
+            self._unheld -= {key for key in self._unheld if asked.get(key, 0) <= out.get(key, 0)}
         if not self._stop_stands():
             try:
-                await self._send(stop=True, began=began)
+                await self._send(stop=True)
             except Exception as e:
                 # Raising would turn a stop into a failed verb and hide that the stop failed
                 self._hold_the_arms(False)
                 return f"the stop could not be sent ({e}). {self._watchdog()}", False
-        stop = self._a_stop()
+        stop, cut = self._a_stop(), None
         while True:
             if (settle := self._settle) is None:
-                settle = self._settle = self._a_settle(stop, began)
+                settle = self._settle = self._a_settle(stop, cut)
             else:
                 settle.stops.append(stop)
-            stop.since = settle.since  # what stands as it joins, which its own words said again
+            if cut is None:
+                stop.since = settle.since  # what stands as it joins, which its own words said again
             word = await self._settling(settle, stop)
             if word is not None:
                 return word
             # cut short by a cancel of the stop that was taking its step: this one goes on in a
-            # settle of its own, which holds the arms again, until its own time is up
-            again = self._a_stop()
-            again.until = min(again.until, stop.until)
-            again.by = min(again.by, again.until)
-            stop = again
+            # settle of its own, which holds the arms again, until its own time is up, with what it
+            # has met so far. Begun anew, one at rest with its time all but up was told that the
+            # lift may still be moving
+            cut, stop = settle, replace(stop, waits=True)
 
     def _a_stop(self) -> _Stop:
         """A stop to a newer host that begins to wait for answers now. A host nothing was heard
@@ -1183,12 +1255,16 @@ class AlohaMiniZmq:
         until = began + LIFT_SETTLE_S
         return _Stop(self._token, began, began + HOLD_READ_S if stale else until, until)
 
-    def _a_settle(self, stop: _Stop, began: dict[str, float]) -> _Settle:
-        """A settle that `stop` begins (`_settling`), `began` being what the arms were asked for as
-        it began: the lift is held at its last measured height to begin with."""
+    def _a_settle(self, stop: _Stop, cut: _Settle | None) -> _Settle:
+        """A settle that `stop` begins (`_settling`): the lift is held at its last measured height
+        to begin with. One that goes on from a settle `cut` short begins with what that one last
+        found going and not still, which its stops' words are about (`_word`)."""
         self._settled = False
         held = self._lift_hold_mm = self._to_hold()
-        return _Settle([stop], began, held, held, self._said_at)
+        settle = _Settle([stop], held, held, self._said_at)
+        if cut is not None:
+            settle.going, settle.not_still = cut.going, cut.not_still
+        return settle
 
     def _end(self, settle: _Settle) -> None:
         """`settle` over: it holds nothing from now on, and a stop that comes next begins one of
@@ -1241,8 +1317,8 @@ class AlohaMiniZmq:
         them is cancelled or ends, the others go on with it. Each ends with what is true of itself
         (`_word`): all of them where it is over, and one whose own time is up (`_Stop.until`) at the
         end of the step it is up in, while the settle goes on for one that came later. A cancel of
-        the one taking a step cuts it short, as that step is left half done, and the others begin
-        settles of their own.
+        the one taking a step cuts it short, as that step is left half done, and the others go on in
+        settles of their own, each with its own answers, rest and time, and what this one found.
 
         A word can wait out a lost packet and land after answers that show everything still, by the
         words before it. So the stop is not over while the host has written nothing since what
@@ -1333,7 +1409,7 @@ class AlohaMiniZmq:
             moved = held is not None and (about is None or abs(held - about) > LIFT_HELD_MM)
             if holds or held is not None or "the lift" not in settle.going:
                 # after the last answer too: held where it was
-                await self._send(stop=True, began=settle.began)
+                await self._send(stop=True)
             if holds or moved:
                 settle.about, settle.since = held, self._said_at
             for stop in stops:
@@ -1412,9 +1488,13 @@ class AlohaMiniZmq:
         stop: held every time, an arm carrying something would walk down a stop at a time.
 
         A gripper is never held: sending it what it reads would open a hand that is squeezing
-        something against its goal, so the goal it has stands."""
+        something against its goal, so the goal it has stands.
+
+        A hold is one of the holds every word of the stops under way names (`_stop_holds`), as well
+        as the joint's goal, both before the joint is taken to be held (`_arms_said`)."""
         reads = {k: self._state[k] for k in self._unheld & set(self._state)} if fresh else {}
         if held := {k: reading for k, reading in reads.items() if math.isfinite(reading)}:
+            self._stop_holds = {**self._stop_holds, **held}
             self._ask_the_arms(held)
             self._unheld -= set(held)
         self.stop_left_going = tuple(sorted(k.removesuffix(".pos") for k in self._unheld))
@@ -1441,24 +1521,25 @@ class AlohaMiniZmq:
         It says so as it ends, in the step it returns in: `stop_error` and `stop_unconfirmed` are
         what the last stop to end found, set together then, so the caller of each stop reads its
         own, however many overlap. Set as each went, a stop that ended well left another's failure
-        standing in them, and a stop that could not be sent read as one that went out."""
-        began = dict(self._arm_goals)
-        self.stop_error, self.stop_unconfirmed = await self._stopped(began)
+        standing in them, and a stop that could not be sent read as one that went out. So is
+        `stop_left_going`, which joints may go on (`_under_way`)."""
+        with self._under_way():
+            word = await self._stopped()
+        self.stop_error, self.stop_unconfirmed = word
 
-    async def _stopped(self, began: dict[str, float]) -> _Word:
-        """`stop`, and what it says of itself, `began` being what the arms were asked for as it
-        began (`_arms_said`)."""
+    async def _stopped(self) -> _Word:
+        """`stop`, and what it says of itself."""
         if self.guarded:
-            word = await self._stop_a_newer_host(began)
+            word = await self._stop_a_newer_host()
             if self.guarded:
                 return word
             # restarted as an older one since, which takes other words
-        asked = await self._stopping(began)
+        asked = await self._stopping()
         if self._link is None:
             return None, False
         for sent in range(STOP_REPEATS):  # how many went out before this one
             try:
-                await self._send(stop=True, began=began)
+                await self._send(stop=True)
             except Exception as e:
                 # Raising would turn a stop into a failed verb and hide that the stop failed
                 if not sent:
@@ -1468,7 +1549,7 @@ class AlohaMiniZmq:
             await self._reading_from_now_on()  # asked after the stop went: what does it say now
         if self.guarded:
             # what answered is a newer host, which refused that stop whole for the lift's zero
-            return await self._stop_a_newer_host(began)
+            return await self._stop_a_newer_host()
         # it went out, and from a silent host only whether it read it is not known
         unheard = self._unheard()
         return unheard, unheard is not None

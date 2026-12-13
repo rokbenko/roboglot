@@ -457,21 +457,27 @@ async def test_of_two_stops_at_once_each_caller_reads_its_own_where_one_could_no
 
 
 @pytest.mark.parametrize(
-    ("key", "before", "intent"),
+    ("key", "before", "intent", "named"),
     [
-        ("left_arm_elbow_flex.pos", 30.0, Intent.joint({"left_arm_elbow_flex": 80.0})),
-        ("right_arm_gripper.pos", GRIPPER_CLOSED, Intent.gripper(open=True)),
+        ("left_arm_elbow_flex.pos", 30.0, Intent.joint({"left_arm_elbow_flex": 80.0}), None),
+        ("right_arm_gripper.pos", GRIPPER_CLOSED, Intent.gripper(open=True), GRIPPER_OPEN),
     ],
     ids=["a-joint", "a-hand"],
 )
-async def test_a_stop_names_no_goal_set_while_its_word_waited_for_the_link(
-    key: str, before: float, intent: Intent, monkeypatch: pytest.MonkeyPatch
+async def test_a_goal_set_while_a_stops_word_waited_is_left_out_for_a_joint_and_said_for_a_hand(
+    key: str,
+    before: float,
+    intent: Intent,
+    named: float | None,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A stop's word is built as it is written, which can be after a verb set a goal while it
     waited for the link's lock: a hand-back opens a hand after a stop that went on by itself, past
-    the executor. Built so, the stop said that goal first, a stop that sent the arm somewhere. It
-    names a joint at its hold or at the goal it had as the stop began, and leaves out one set
-    since, which the host keeps as it has it: said at its old goal it would be sent back."""
+    the executor. Built so, the stop said a joint's goal first, a stop that sent the arm somewhere.
+    It names a joint at its hold or at the goal it had as the stop began, and leaves out one set
+    since, which the host keeps as it has it. A hand is never held, so no stop has a goal of its
+    own for one, and it is named at the goal it has: said at its old goal, it was shut again on
+    whoever had reached in."""
     wire = _Wire(*({key: before} for _ in range(10)))
     link = XLerobotZmq(client=wire)
     link._connected = True
@@ -493,7 +499,37 @@ async def test_a_stop_names_no_goal_set_while_its_word_waited_for_the_link(
 
     monkeypatch.setattr(link, "_call", call)
     await link.stop()
-    assert stop_said and key not in stop_said[0], stop_said[0]
+    assert stop_said and stop_said[0].get(key) == named, stop_said[0]
+
+
+async def test_a_goal_sent_between_a_hold_and_its_word_is_not_sent_on_by_the_stop(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The elbow on its way, and a stop holds it. Before the stop's last word is written a verb
+    running beside it says the elbow's goal again, as one that says its goal each tick does, so the
+    elbow is on its way once more, to the goal it had as the stop began. The stop's word named it
+    there, sent it on to the goal it had just been held short of, and said it was held. Every word
+    of a stop under way names its holds, and the elbow is said to be one that may go on, since the
+    verb's own word can still come after the stop's."""
+    key, goal = "left_arm_elbow_flex.pos", 80.0
+    wire = _Wire(*({key: 10.0 + at} for at in range(10)))
+    link = XLerobotZmq(client=wire)
+    link._connected = True
+    link._desired[key] = goal
+    link._unheld.add(key)
+    verb: list[Any] = []
+
+    async def call(fn: Callable[..., Any], *args: Any) -> Any:
+        if fn == link._stop_locked and link._stops and not link._unheld and not verb:
+            # the hold is made, and the stop's last word is next: the verb says the goal again
+            verb.append(await link.send_intent(Intent.joint({"left_arm_elbow_flex": goal})))
+        return await _in_order(fn, *args)
+
+    monkeypatch.setattr(link, "_call", call)
+    await link.stop()
+    assert verb and verb[0].accepted, "the test's own premise: the verb's word went out"
+    assert wire.said[-1][key] != goal, f"the stop's last word: {wire.said[-1]}"
+    assert link.stop_left_going == ("left_arm_elbow_flex",), link.stop_left_going
 
 
 def test_a_hold_puts_the_goals_in_place_whole_so_a_thread_copying_them_has_one_state() -> None:

@@ -2008,21 +2008,14 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   was decoded in full. A frame whose header claims more than 33,177,600 pixels, an 8K UHD frame,
   the largest a robot's camera sends, is no frame now, as one that does not decode is, and nothing
   of it is decoded. A frame within the bound decodes as it did.
-- **An XLeRobot's two stops at once no longer send an arm on after one of them has held it.** A
-  stop says the goals at once, waits for readings of its own, and holds a joint on its way where it
-  reads. The heartbeat's stop and the executor's come together on a link that fails, and they wait
-  for the link in turn, so what one had built before the other held the joint could be written
-  after the hold, and the arm went on toward the goal it had just been stopped short of until the
-  later stop said the hold again. Every word of a stop is built as it is written now, with the
-  wheels at zero, from the holds as they stand then and the goals the arms had as the stop began.
-- **An AlohaMini's two stops at once no longer send an arm on after one of them has held it.** A
-  stop holds an arm on its way where it reads, at its second answer. The heartbeat's stop and the
-  executor's come together on a link that fails, and they wait for the link in turn, so the first
-  word of one, built as it began, could be written right after the other had held the arm and
-  said so. The host takes only the newest command of a cycle, so it took that word in the hold's
-  place, and the arm went on toward the goal it had just been stopped short of, after the stop
-  that held it had told its caller it was held, until the other stop said the hold again. A stop
-  names the arms as it is written now, from the holds as they stand then.
+- **An XLeRobot's two stops at once no longer send an arm on after one has held it.** The
+  heartbeat's stop and the executor's wait in turn for a failing link, so a word one built before
+  the other's hold could go out after it, and the arm went on though said to be held. A stop's words
+  are built as each is written now.
+- **An AlohaMini's two stops at once no longer send an arm on after one has held it.** The
+  heartbeat's stop and the executor's wait in turn for a failing link, so the first word of one,
+  built as it began, could go out right after the other's hold, and the arm went on though said to
+  be held. A stop's words name the arms as each is written now.
 - **An XLeRobot's or an AlohaMini's stop to a host that has gone silent no longer reads as
   stopped.** Their command sockets take a send whether anything reads it or not, so a stop to a
   host stuck in a cycle said `stopped (velocity zeroed)` while its wheels kept turning, and the

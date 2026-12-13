@@ -236,9 +236,9 @@ still runs.
 
 A stop goes to the base and the lift first, and then holds an arm on its way somewhere where it
 stands. A reading here takes a request and a reply, so that comes second, one request at a time, and
-the second answer after the stop began is the one used. Until then the stop names no joint that is on
-its way. The host goes on to the goal it has without being told, and one that has stopped the joint
-since would set it off again.
+the second answer after the stop began is the one used. Until then the stop says no goal of a joint
+that is on its way. The host goes on to the goal it has without being told, and one that has stopped
+the joint since would set it off again.
 
 The rules are the XLeRobot's:
 
@@ -278,8 +278,9 @@ same on every one, and moves nothing on one that leaves the arms alone:
 - **A goal is never said again later.** It goes out with the command that asks for it and with what is
   said in the half second after, since the host's socket keeps the newest message alone. A goal its
   host had put another in the place of set off an arm that stood still, as the base drove off, a hand
-  opened or a stop went out. A stop that began before a goal was asked for leaves it out, as no
-  stop's to send.
+  opened or a stop went out. A stop that began before a joint's goal was asked for leaves that goal
+  out, as no stop's to send, but names a hand at the goal it has as each word is written, so a hand
+  opened meanwhile opens.
 - **A closed hand is not told to squeeze for long.** A second after Roboglot's last command the goal
   of a hand closed on something is where that hand stands. Whether it lets go then is the first thing
   to find out with a real one, before it holds anything that matters.
