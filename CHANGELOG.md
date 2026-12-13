@@ -1346,6 +1346,10 @@ another machine a token of its own. In code, use the new Python names, `RobotTra
 - **E126's card counts the monkey on this release.** Seed 1 reads `999 calls, 301 of them ran`,
   where 0.30.3 read 998 and 300, because the verb the last allowed LLM call chose now runs.
   Nothing ran outside the contract either way.
+- **The arm's pages, the VLA table and `roboglot policy list` catch up with LeRobot 0.7.1.** The
+  first run's `doctor` rows are a run on 0.7.1, and the hardware checklist says no arm has run
+  it. Pi0-FAST's row says its tokenizer code runs only with the policy config's consent since
+  0.7.1, and Praxis-1's that it is in 0.7.1 and not only on LeRobot's main.
 
 **The XLeRobot and the AlohaMini**
 
@@ -1387,6 +1391,10 @@ another machine a token of its own. In code, use the new Python names, `RobotTra
 - **The Jetson guide puts `opendecision` on the board, and Kev's page says what Kev's README now
   does.** `--host 0.0.0.0` moves Kev off `127.0.0.1`, and `KEV_API_KEY` makes it ask for a key
   Roboglot has no way to send. SECURITY.md says the same.
+- **The decision LLM pages say what holds now where they said what held when read.** OpenAI's
+  names the openai 3.68.0 the lock carries, where it named 3.22.1, and the Decisions API as
+  generally available. Jev's asks for Python 3.11, which `typesafe-sdk` 0.7.6 needs, and
+  OpenJev's says its pin was the newest tag on 2026-11-14 and that `:latest` moves.
 
 **For adapter authors and contributors**
 
