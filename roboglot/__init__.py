@@ -8,4 +8,4 @@ controllers move, Roboglot enforces the contract. Everything else in the repo se
 sentence.
 """
 
-__version__ = "0.34.0"
+__version__ = "0.35.0"

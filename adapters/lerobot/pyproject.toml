@@ -28,7 +28,7 @@ classifiers = [
   "Topic :: Scientific/Engineering :: Artificial Intelligence",
   "Typing :: Typed",
 ]
-dependencies = ["roboglot>=0.34.0,<0.35"]
+dependencies = ["roboglot>=0.35.0,<0.36"]
 
 # The arm's own SDK. LeRobot needs Python 3.12 and pulls torch, and on 3.14 and newer what it
 # holds back has no wheels to install (numpy below 2.3), so the marker takes 3.12 and 3.13 and

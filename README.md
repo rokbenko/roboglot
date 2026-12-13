@@ -842,7 +842,7 @@ What each family needs, its licence, where it runs and what is not served and wh
 
 ## Status
 
-Version 0.34, one real arm and mocks for the rest. No team, no learned policy and no decision LLM has run on hardware, no local LLM on this project's machine, and nothing of Robot Passport on a Jetson. In the table ✅ says what is built and tested, and 🧪 how much has met the real thing.
+Version 0.35, one real arm and mocks for the rest. No team, no learned policy and no decision LLM has run on hardware, no local LLM on this project's machine, and nothing of Robot Passport on a Jetson. In the table ✅ says what is built and tested, and 🧪 how much has met the real thing.
 
 <details>
 <summary>Every piece, and how far each has actually been exercised</summary>

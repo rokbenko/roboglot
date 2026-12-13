@@ -25,7 +25,7 @@ classifiers = [
   "Topic :: Scientific/Engineering :: Artificial Intelligence",
   "Typing :: Typed",
 ]
-dependencies = ["roboglot>=0.34.0,<0.35", "pyzmq>=26"]
+dependencies = ["roboglot>=0.35.0,<0.36", "pyzmq>=26"]
 
 
 [project.entry-points."roboglot.adapters"]

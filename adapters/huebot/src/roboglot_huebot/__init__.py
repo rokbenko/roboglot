@@ -23,7 +23,7 @@ from roboglot_microduck import manifest_for as _manifest_for
 from roboglot_microduck import offered_skill_verbs as _offered_skill_verbs
 from roboglot_microduck.verbs import conditions_for, implementations_for, verbs_for
 
-__version__ = "0.34.0"
+__version__ = "0.35.0"
 """Kept in step with Roboglot's own version by scripts/set_version.py. It lives here
 rather than being read from the core, because this file is all an adapter's sdist
 contains."""

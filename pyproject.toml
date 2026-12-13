@@ -119,20 +119,20 @@ all = ["anthropic>=2.0,<3", "openai>=1.66,<4", "google-genai>=3.0,<4"]
 # Linux box has none. The core's own headless wheel used to answer `import cv2` there, so the wheel
 # comes with this extra now that the core has no use for it.
 yolo = ["ultralytics>=8.2", "opencv-python-headless>=4.9"]
-microduck = ["roboglot-microduck>=0.34.0,<0.35"]
+microduck = ["roboglot-microduck>=0.35.0,<0.36"]
 # Every robot Roboglot publishes, each with the SDK its real backend needs. The honest "all":
 # it pulls torch on Python 3.12 and 3.13 because the arm does.
 robots = [
-  "roboglot-microduck>=0.34.0,<0.35",
-  "roboglot-lerobot[sdk]>=0.34.0,<0.35",
-  "roboglot-rosbridge[sdk]>=0.34.0,<0.35",
-  "roboglot-open-duck>=0.34.0,<0.35",
-  "roboglot-xlerobot>=0.34.0,<0.35",
-  "roboglot-alohamini>=0.34.0,<0.35",
-  "roboglot-toddlerbot>=0.34.0,<0.35",
-  "roboglot-huebot>=0.34.0,<0.35",
-  "roboglot-moss>=0.34.0,<0.35",
-  "roboglot-rosarm[sdk]>=0.34.0,<0.35",
+  "roboglot-microduck>=0.35.0,<0.36",
+  "roboglot-lerobot[sdk]>=0.35.0,<0.36",
+  "roboglot-rosbridge[sdk]>=0.35.0,<0.36",
+  "roboglot-open-duck>=0.35.0,<0.36",
+  "roboglot-xlerobot>=0.35.0,<0.36",
+  "roboglot-alohamini>=0.35.0,<0.36",
+  "roboglot-toddlerbot>=0.35.0,<0.36",
+  "roboglot-huebot>=0.35.0,<0.36",
+  "roboglot-moss>=0.35.0,<0.36",
+  "roboglot-rosarm[sdk]>=0.35.0,<0.36",
 ]
 # LAN: zeroconf discovery and the MQTT team bus (docs/guides/lan.md). Never imported by default.
 lan = ["zeroconf>=0.132", "paho-mqtt>=2,<3"]
@@ -157,38 +157,38 @@ onboard = [
 # pyserial, which `lerobot-find-port` lists the ports with, neither of them a base dependency of
 # lerobot). Without it `import lerobot` succeeds and opening the arm's port fails, so it belongs
 # in the extra rather than in a paragraph somebody has to read.
-lerobot = ["roboglot-lerobot[sdk]>=0.34.0,<0.35"]
+lerobot = ["roboglot-lerobot[sdk]>=0.35.0,<0.36"]
 # The arm's policy server (`roboglot policy serve`), which loads LeRobot checkpoints in a process
 # of its own: LeRobot, torch and transformers on Python 3.12 or 3.13, and nothing the arm's own
 # process imports. Install it where the policy runs, on the laptop beside the arm or on a rented GPU.
-lerobot-vla = ["roboglot-lerobot[vla]>=0.34.0,<0.35"]
-rosbridge = ["roboglot-rosbridge[sdk]>=0.34.0,<0.35"]
+lerobot-vla = ["roboglot-lerobot[vla]>=0.35.0,<0.36"]
+rosbridge = ["roboglot-rosbridge[sdk]>=0.35.0,<0.36"]
 # An industrial arm on ROS 2 through rosbridge: a family over the rosbridge package's binding, so
 # it brings that package and, through its extra, the same roslibpy. Rehearsed only: its ws backend
 # refuses every arm until an owner names a date for its first hardware run (ADR-0076).
-rosarm = ["roboglot-rosarm[sdk]>=0.34.0,<0.35"]
+rosarm = ["roboglot-rosarm[sdk]>=0.35.0,<0.36"]
 # XLeRobot installs from a clone of its repository, as LeRobot plugins that bring LeRobot with
 # them. So Roboglot speaks its ZeroMQ host protocol instead and needs only pyzmq, which keeps
 # the 3.11 floor and works on Windows (ADR-0026, docs/adapters/xlerobot/README.md).
-xlerobot = ["roboglot-xlerobot>=0.34.0,<0.35"]
+xlerobot = ["roboglot-xlerobot>=0.35.0,<0.36"]
 # AlohaMini is a fork of LeRobot that calls itself lerobot and is not published, so it
 # cannot be a dependency at all. Roboglot speaks its ZeroMQ host protocol instead.
-alohamini = ["roboglot-alohamini>=0.34.0,<0.35"]
-open_duck = ["roboglot-open-duck>=0.34.0,<0.35"]
-toddlerbot = ["roboglot-toddlerbot>=0.34.0,<0.35"]
+alohamini = ["roboglot-alohamini>=0.35.0,<0.36"]
+open_duck = ["roboglot-open-duck>=0.35.0,<0.36"]
+toddlerbot = ["roboglot-toddlerbot>=0.35.0,<0.36"]
 # Huebot's own API is closed. Its maker is writing a shim for the robot that is to answer the
 # Microduck's JSON-RPC, which Roboglot speaks with the standard library, so there is no robot
 # library to pull.
-huebot = ["roboglot-huebot>=0.34.0,<0.35"]
+huebot = ["roboglot-huebot>=0.35.0,<0.36"]
 # MOSS runs dimOS on the rover, which Roboglot does not import. It speaks MOSS's own cockpit, and
 # a bridge Roboglot ships for the rover, over HTTP with the standard library, so there is no robot
 # library to pull.
-moss = ["roboglot-moss>=0.34.0,<0.35"]
+moss = ["roboglot-moss>=0.35.0,<0.36"]
 # The Microduck's WebRTC camera: mediad's H.264 video track, which takes being a WebRTC peer.
 # mediad also serves one PNG per GET /frame, which needs nothing installed, so this is for the
 # stream. Heavy (aiortc pulls av, which pulls FFmpeg), needed by nobody who is not pulling the
 # track off a real Microduck, and never imported unless --camera-url says webrtc://.
-microduck-camera = ["roboglot-microduck[camera]>=0.34.0,<0.35"]
+microduck-camera = ["roboglot-microduck[camera]>=0.35.0,<0.36"]
 
 [project.scripts]
 roboglot = "roboglot.cli:main"
