@@ -570,7 +570,9 @@ bundled `microduck-watch` does, is refused before anything connects:
 
 ```
 $ roboglot run microduck-watch --llm fake --no-memory
-✗ error: microduck-watch requires watch, and watch looks through a decision LLM that can see, and this run has none: run it with --decision-llm openai --decision-frames, and OPENAI_API_KEY set
+✗ error: microduck-watch requires watch, and watch looks through a decision LLM that can see, and
+         this run has none: run it with --decision-llm openai --decision-frames, and OPENAI_API_KEY
+         set
 ```
 
 **A camera that worked at connect,** as `observe` needs, and whose frames are two things:
