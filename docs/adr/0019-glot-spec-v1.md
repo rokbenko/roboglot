@@ -13,8 +13,8 @@ See the CHANGELOG's Unreleased entry.
 ADR-0005 fixed `.glot` v0: an enforced YAML contract plus a Markdown body, strict parsing,
 `glot: 0` as the only version. A multi-robot Roboglot needs a task to say which verbs it
 *needs* (not only which it *allows*), which robots it expects, and, for a team, which
-roles exist and what each requires. The format name does not change: `.glot` is the format
-the way `Dockerfile` is, whatever the robot.
+roles exist and what each requires. The format name does not change: it names the format
+the way `Dockerfile` does, whatever the robot.
 
 ## Decision
 

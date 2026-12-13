@@ -17,7 +17,7 @@ CHANGELOG's Unreleased entry.
 ## Context
 
 [ADR-0002](0002-name.md) picked the name and, in the same sentence, fixed the one-liner:
-*Give your Microduck a brain. Any LLM, one `.glot` file.* It said "one-liner everywhere", and
+*Give your Microduck a brain. Any LLM, one [task] file.* It said "one-liner everywhere", and
 everywhere is where it went: the README's first line, `pyproject.toml`'s description and
 therefore the PyPI page, the `roboglot --help` banner, `roboglot/__init__.py`'s docstring, the
 browser demo's title and meta tags, and the launch copy in `LAUNCH.md` written for the
@@ -84,7 +84,7 @@ reader who is not told that opens a CLI full of ducks for no reason.
   opening lines of [architecture.md](../concepts/architecture.md) and [mcp.md](../guides/mcp.md) change with
   them, because both opened by restating the old framing. The docs test that asserts the README
   carries the tagline asserts the new one.
-- GitHub's About text, the landing page at <https://www.roboglot.org/> and the uploaded social
+- GitHub's About text, the landing page on the project's website and the uploaded social
   preview all live outside this repository, so they are manual follow-ups that nothing in CI can
   catch, and [PLAN.md](../../PLAN.md) carries them. PyPI keeps showing the old description until
   the next release uploads a new one.

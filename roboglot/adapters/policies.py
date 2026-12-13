@@ -185,8 +185,10 @@ NOT_SERVED: tuple[NotServed, ...] = (
         maker="Physical Intelligence",
         type="pi0_fast",
         why=(
-            "its policy loads the FAST action tokenizer with trust_remote_code=True, hard-wired, "
-            "so serving it runs Python code the tokenizer's repository brings with it"
+            "its policy loads the FAST action tokenizer trusting its repository's code, "
+            "hard-wired until LeRobot 0.7.1 and with the policy config's consent since, so "
+            "serving it runs Python code the tokenizer's repository brings with it, or fails "
+            "without that consent"
         ),
         would_change="LeRobot loading the FAST tokenizer without the repository's own code",
     ),
@@ -209,7 +211,7 @@ NOT_SERVED: tuple[NotServed, ...] = (
         maker="the OpenVLA team (Stanford and partners)",
         type=None,
         why=(
-            "it is not a LeRobot policy type at 0.7.0, and it loads through transformers with "
+            "it is not a LeRobot policy type at 0.7.1, and it loads through transformers with "
             "its repository's own code (auto_map)"
         ),
         would_change="a LeRobot port of it",
@@ -243,7 +245,7 @@ NOT_SERVED: tuple[NotServed, ...] = (
         why=(
             "it was announced on 2026-11-09 with no weights to fetch: NVIDIA's page says its code "
             "comes in December, no licence has been named for it, and it is no LeRobot policy "
-            "type at 0.7.0"
+            "type at 0.7.1"
         ),
         would_change=(
             "NVIDIA publishing its weights under a licence that allows it, a LeRobot port in a "
@@ -256,14 +258,14 @@ NOT_SERVED: tuple[NotServed, ...] = (
         maker="Runway",
         type="praxis",
         why=(
-            "its open weights came on 2026-11-11, and it is a LeRobot policy type only on "
-            "LeRobot's main branch since that day, in no release Roboglot can pin; it needs one "
-            "GPU with 80 GB by LeRobot's own page, and its SO-101 checkpoint is in Runway's own "
-            "format, not LeRobot's"
+            "its open weights came on 2026-11-11, and it is a LeRobot policy type since that "
+            "day, on main first and in the 0.7.1 release Roboglot allows and locks, whose "
+            "processors for it Roboglot has not read. It needs one GPU with 80 GB by LeRobot's "
+            "own page, and its SO-101 checkpoint is in Runway's own format, not LeRobot's"
         ),
         would_change=(
-            "a LeRobot release that carries it, Roboglot's pin moving to that release and reading "
-            "its processors there, and an SO-101 checkpoint in LeRobot's format"
+            "Roboglot reading its processors at the pin, and an SO-101 checkpoint in LeRobot's "
+            "format"
         ),
     ),
     NotServed(

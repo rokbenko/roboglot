@@ -997,7 +997,7 @@ async def test_a_faulted_loop_fails_the_heartbeat_rather_than_looking_healthy() 
 
 
 @pytest.mark.serial
-async def test_a_stalled_tick_fails_the_heartbeat() -> None:
+async def test_a_stalled_tick_fails_the_heartbeat(monkeypatch: pytest.MonkeyPatch) -> None:
     """`bot.health` read `fault` and `loop_hz`, which the control thread writes only after a tick
     returns, so a tick blocked on the bus left health answering ok at the last rate, while the
     deadman, which lives in that same tick, could not fire either. Health judges the age of the
@@ -1005,6 +1005,9 @@ async def test_a_stalled_tick_fails_the_heartbeat() -> None:
 
     The stall is the fake body's read waiting on an Event, which lets go of the GIL as
     upstream's servo read does, so the socket's threads run on exactly as beside a wedged bus."""
+    # The stall needs the real loop, and a machine that ticks it under the client's floor would
+    # fail both heartbeats on the rate before the tick: the floor has a test of its own.
+    monkeypatch.setattr("roboglot_toddlerbot.bridge.MIN_LOOP_HZ", 0.0)
     with _Serving() as s:
         d = s.daemon
         link = ToddlerBotBridge(address=s.address)
@@ -1027,6 +1030,28 @@ async def test_a_stalled_tick_fails_the_heartbeat() -> None:
             assert health["ok"] is False and health["tick_age_ms"] >= 1000 * D.DEADMAN_S, health
         finally:
             released.set()
+            await link.close()
+
+
+@pytest.mark.parametrize(("hz", "fails"), [(37.0, True), (40.0, False), (0.0, False)])
+async def test_a_heartbeat_fails_a_control_loop_under_the_clients_floor(
+    hz: float, fails: bool
+) -> None:
+    """The gait is timed against fifty ticks a second, so a heartbeat fails a rate under the
+    client's floor, 40, and judges none where the daemon has no rate to give. The rate is set
+    by hand on a daemon serving without its loop, never read off one a machine happens to
+    tick: a full CI runner once ticked the real loop at 37 Hz."""
+    with _Serving(loop=False) as s:
+        s.daemon.loop_hz = hz
+        link = ToddlerBotBridge(address=s.address)
+        await link.connect()
+        try:
+            if fails:
+                with pytest.raises(HeartbeatError, match=r"fallen to 37 Hz \(needs 40\)"):
+                    await link.heartbeat()
+            else:
+                await link.heartbeat()
+        finally:
             await link.close()
 
 
@@ -1101,6 +1126,10 @@ async def test_after_a_stop_that_did_not_land_the_client_stops_keeping_the_robot
     The real daemon on the fake body, its connection up throughout: "no answer" loses the stop
     on the daemon's side, neither carried out nor answered, and "refused" stands in for a
     daemon that answers a stop with a refusal (this one accepts a stop in every state)."""
+    # The deadman lives in the real loop, which ticks as fast as its machine lets it: on a full
+    # CI runner it fell to 37 Hz, and the last heartbeat failed on the client's floor. The floor
+    # has a test of its own, on a rate set by hand.
+    monkeypatch.setattr("roboglot_toddlerbot.bridge.MIN_LOOP_HZ", 0.0)
     with _Serving(walk=True) as s:
         d = s.daemon
         d.walk_policy = _Walk()

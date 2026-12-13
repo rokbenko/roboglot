@@ -229,8 +229,10 @@ its adapter's the same way.
 
 ## Cutting a release
 
-Eighteen steps, in this order. Nothing is public until step 9 pushes the tag, and no file can be
-uploaded to PyPI twice.
+Eighteen steps, in this order. Nothing is released until step 9 pushes the tag. A tag cannot be
+moved or deleted, a published GitHub Release cannot be changed, and no file can be uploaded to
+PyPI twice. So CI proves the release branch before anything reaches `main`, all 22 files are
+built and checked before the tag exists, and the Release stays a draft until PyPI holds them all.
 
 The commands are for Git Bash on this project's Windows machine. A running MCP server holds
 `.venv`'s `roboglot.exe` open there, and a plain `uv run` fails trying to replace it, so every
@@ -362,7 +364,17 @@ v=0.16.1 last=0.16.0 out="$(mktemp -d)"
      colours `--help` because `GITHUB_ACTIONS` is set.
    - **The packaging check,** a core wheel installed alone that must refuse and say what to
      install, is CI's `packaging` job, and it runs in the next step.
-8. **Merge, push and wait.**
+8. **Push the release branch and wait, then merge, push and wait again.**
+
+   ```bash
+   git push -u origin release/$v
+   gh workflow run rosarm-contract.yml -R rokbenko/roboglot --ref release/$v
+   gh run watch -R rokbenko/roboglot
+   ```
+
+   CI runs every job on a push to a release branch, so the exact commit the tag will name is
+   proved before anything reaches `main`. The `rosarm contract` workflow runs on `main` and on
+   pull requests alone, so the second line starts it by hand on the branch. Wait for both runs.
 
    ```bash
    git switch main
@@ -371,8 +383,8 @@ v=0.16.1 last=0.16.0 out="$(mktemp -d)"
    gh run watch -R rokbenko/roboglot
    ```
 
-   **What has to pass:**
-   - every job of `main`'s run, which its `ok` row sums up: `changes`, `lint`, the three `types`
+   **What has to pass,** on the release branch and again on `main`:
+   - every job of the run, which its `ok` row sums up: `changes`, `lint`, the three `types`
      jobs, the eight test jobs, `coverage`, `lowest`, the two `vendors` jobs, `packaging`,
      `bridges`, `ui`, the two `onboard` jobs, `policy` and `workflows` (`docs` runs only on a
      pull request of pages alone)
@@ -384,29 +396,36 @@ v=0.16.1 last=0.16.0 out="$(mktemp -d)"
 
    A red one stops the release here, with nothing tagged.
 
-   **A patch cut from the last tag** skips those four commands, because `main` carries work the
-   patch leaves out and its merge would carry that work too. It pushes the release branch
-   instead, which CI runs every job on, and waits the same way:
+   **A patch cut from the last tag** stops after the first block, because `main` carries work
+   the patch leaves out and its merge would carry that work too. Step 9 then tags the release
+   commit, and the branch merges into `main` only at step 18.
+9. **Build and check all 22 files, then tag the merge commit**, or on a patch cut from the last
+   tag, the release commit. Either is the commit checked out after step 8, and a tag is there
+   for good, so what it would ship is built from that commit and checked first:
 
    ```bash
-   git push -u origin release/$v
-   gh run watch -R rokbenko/roboglot
+   mkdir "$out/try-src"
+   git archive HEAD | tar -x -C "$out/try-src"
+   (cd "$out/try-src" && uv build --all-packages --out-dir "$out/try")
+   uv run --no-sync python "$out/try-src/scripts/check_dist.py" "$out/try"
+   uvx twine check --strict "$out"/try/*
+   uv venv "$out/try-env" && uv pip install --python "$out/try-env" "$out"/try/*.whl
+   export UV_PUBLISH_TOKEN="$(grep '^UV_PUBLISH_TOKEN=' .env | cut -d= -f2-)"
+   uv publish --dry-run --check-url https://pypi.org/simple/ "$out"/try/*
    ```
 
-   Nothing starts the `rosarm contract` workflow there, since it runs on `main` and on pull requests
-   alone. Start it by hand on the branch, and wait for it as well:
+   **What proves it:** `check_dist.py` ends on 22 files and nothing wrong, as step 10 explains,
+   `twine` passes each README as PyPI will render it, the eleven wheels install together into
+   one environment, and the dry run refuses no file. A failure stops the release here, with
+   nothing tagged.
 
-   ```bash
-   gh workflow run rosarm-contract.yml -R rokbenko/roboglot --ref release/$v
-   ```
-
-   Step 9 then tags the release commit, and the branch merges into `main` only at step 18.
-9. **Tag the merge commit**, or on a patch cut from the last tag, the release commit. Either is
-   the commit checked out after step 8.
+   Then the tag. Read its first line back, and it is pushed only if it names the commit
+   checked out:
 
    ```bash
    git tag -a v$v -F "$out/tag.txt"
-   git push origin v$v
+   git tag -n1 -l "v$v"
+   test "$(git rev-parse "v$v^{commit}")" = "$(git rev-parse HEAD)" && git push origin v$v
    ```
 
    **The message** is, in this order:
@@ -453,28 +472,38 @@ v=0.16.1 last=0.16.0 out="$(mktemp -d)"
     **Why not the checkout.** The core's wheel takes `roboglot/` and `tasks/` whole, and its
     sdist takes those and `bridge/`, so a file the checkout has and no commit does would ship.
     The archive holds exactly what the tag names.
-11. **The GitHub Release**, with all twenty-two attached:
+11. **The GitHub Release, as a draft**, with all twenty-two attached:
 
     ```bash
-    gh release create "v$v" --verify-tag -R rokbenko/roboglot \
+    gh release create "v$v" --draft --verify-tag -R rokbenko/roboglot \
       --title "v$v <the tag's clause>" --notes-file "$out/body.md" "$out"/dist/*
     ```
 
     The title is the tag's first line without its colon. The body is in the tag's voice, with a
-    heading for each theme in a minor and a paragraph or two in a patch.
-12. **Publish to PyPI, the core first.** Every adapter depends on it, and a resolver that meets
-    `roboglot-lerobot` before `roboglot` has nothing to resolve against.
+    heading for each theme in a minor and a paragraph or two in a patch. It stays a draft until
+    step 13, because a published Release cannot be changed, and an upload that fails in step 12
+    must not leave a Release that offers files PyPI does not have.
+12. **Publish to PyPI, one name at a time, the core first.** Every adapter depends on it, and a
+    resolver that meets `roboglot-lerobot` before `roboglot` has nothing to resolve against.
+    Huebot needs the Microduck's package and rosarm needs rosbridge's, so each comes after the
+    one it needs.
 
     ```bash
     export UV_PUBLISH_TOKEN="$(grep '^UV_PUBLISH_TOKEN=' .env | cut -d= -f2-)"
-    uv publish --check-url https://pypi.org/simple/ "$out"/dist/roboglot-"$v"*
-    uv publish --check-url https://pypi.org/simple/ "$out"/dist/*
+    for n in roboglot roboglot_microduck roboglot_lerobot roboglot_rosbridge roboglot_rosarm roboglot_huebot roboglot_open_duck roboglot_xlerobot roboglot_alohamini roboglot_toddlerbot roboglot_moss; do
+      uv publish --check-url https://pypi.org/simple/ "$out"/dist/"$n"-"$v"[-.]* || break
+    done
     ```
 
     The token lives in the repository's ignored `.env`, and nothing echoes it. `--check-url`
-    skips a file PyPI already has, so the second command uploads the ten adapters, and either
-    can run again after a partial upload or a `429`.
-13. **Compare every hash in three places.**
+    skips a file PyPI already has, so the loop can run again after a partial upload, and it
+    stops at the first name that fails.
+
+    **A `429 Too many new projects created`** is PyPI limiting how fast an account creates
+    projects, which a release that brings new names meets around the fifth of them. Wait 15
+    minutes and run the loop again, then 30, 60 and 120 between the refusals after it. A release
+    whose projects all exist already meets no such limit.
+13. **Compare every hash in three places, then publish the Release.**
 
     ```bash
     names="roboglot roboglot-microduck roboglot-lerobot roboglot-rosbridge roboglot-open-duck roboglot-xlerobot roboglot-alohamini roboglot-toddlerbot roboglot-huebot roboglot-moss roboglot-rosarm"
@@ -486,6 +515,15 @@ v=0.16.1 last=0.16.0 out="$(mktemp -d)"
 
     **What proves it:** twenty-two lines, and no difference. PyPI's JSON is the verdict and the
     upload's output is not: it has reported files uploading that never appeared.
+
+    **Then publish the Release,** and read it back:
+
+    ```bash
+    gh release edit "v$v" --draft=false --latest -R rokbenko/roboglot
+    gh release view "v$v" -R rokbenko/roboglot --json isDraft,assets --jq '"draft \(.isDraft), \(.assets | length) files"'
+    ```
+
+    **What proves it:** `draft false, 22 files`. From here the Release cannot be changed.
 14. **Wait for PyPI's simple index**, which is what `uv` resolves from:
 
     ```bash
@@ -504,19 +542,22 @@ v=0.16.1 last=0.16.0 out="$(mktemp -d)"
 
     Nothing is wrong with a release that says that. Wait a minute and run the next step again
     from a new empty cache, and stop only if it outlasts the ten minutes.
-15. **Smoke the published release from an empty cache.**
+15. **Smoke the published release from an empty cache**, on the oldest Python the project
+    declares, on 3.12, which a real SO-101 can use, and on the newest, 3.15 as of 0.35.0.
 
     ```bash
     export UV_CACHE_DIR="$(mktemp -d)" ROBOGLOT_MEMORY_DIR="$(mktemp -d)"
-    uvx --refresh --from "roboglot[microduck]==$v" roboglot run hello-world --robot microduck:mock --llm fake
-    uvx --refresh --from "roboglot[microduck]==$v" roboglot run hello-world --robot microduck:mock --llm fake
+    for py in 3.11 3.12 3.15; do
+      uvx --python $py --refresh --from "roboglot[microduck]==$v" roboglot run hello-world --robot microduck:mock --llm fake
+    done
     uvx --refresh --from "roboglot==$v" roboglot run hello-world
     ```
 
     **What proves it:**
     - **The first run's** header says `0 notes, 0 earlier runs` on its `memory` line.
-    - **The second's** says `0 notes, 1 earlier runs`: it read the first one's episode.
-    - **The third** installs no body, so it must refuse with `no robot adapter is installed` and
+    - **The second's and the third's** say `0 notes, 1 earlier runs` and `0 notes, 2 earlier
+      runs`: each read the episodes of the runs before it.
+    - **The last** installs no body, so it must refuse with `no robot adapter is installed` and
       the line that installs one, and run nothing.
 
     The scratch memory keeps the smoke out of the maintainer's own.
@@ -533,8 +574,10 @@ v=0.16.1 last=0.16.0 out="$(mktemp -d)"
     gh workflow run upstream-drift.yml --ref main -R rokbenko/roboglot
     ```
 
-17. **The About text and the topics** change only for a minor or a major whose positioning
-    changed: `gh repo edit -R rokbenko/roboglot --description "..."`, within GitHub's 350
-    characters, and at most 20 topics.
+17. **The About text, the topics and the homepage** change only for a minor or a major whose
+    positioning changed: `gh repo edit -R rokbenko/roboglot --description "..."`, within
+    GitHub's 350 characters, at most 20 topics, and `--homepage`, which is the core's PyPI
+    page, `https://pypi.org/project/roboglot/`, while the project has no site of its own.
 18. **A patch cut from the last tag** merges `release/X.Y.Z` into `main` now, with `--no-ff`,
-    and `main`'s `[Unreleased]` loses the entries that shipped in it.
+    and `main`'s `[Unreleased]` loses the entries that shipped in it. Then, for every release,
+    the release branch leaves GitHub once `main` holds it: `git push origin --delete release/$v`.
