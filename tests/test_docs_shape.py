@@ -18,6 +18,8 @@ from pathlib import Path
 
 import pytest
 
+from roboglot.glotfile.parser import load_glot
+
 REPO = Path(__file__).resolve().parents[1]
 
 WALL = 100
@@ -207,6 +209,19 @@ def test_no_heading_of_the_readme_is_in_a_fold() -> None:
     assert not hidden, hidden
 
 
+def _robots_of_the_run(command: str) -> list[str]:
+    """Each robot a `roboglot run` drives, as `<adapter>[:<backend>]`: those its `--robot` names,
+    or else those of the task it names, read as Roboglot reads a task. The README's first run
+    names a starter task, which says its robot itself."""
+    named = re.findall(r"--robot[ =](\S+)", command)
+    if named:
+        return named
+    task = re.search(r"roboglot run (\S+)", command)
+    assert task is not None, command
+    robots = load_glot(task[1]).frontmatter.robots
+    return [robots] if isinstance(robots, str) else list((robots or {}).values())
+
+
 def test_the_first_command_of_the_readme_needs_no_robot_and_comes_early() -> None:
     """Somebody who has a minute and no robot decides here whether this is for them. The page once
     had some 6,650 words before the first command that needed no hardware, and nobody reads that
@@ -218,7 +233,11 @@ def test_the_first_command_of_the_readme_needs_no_robot_and_comes_early() -> Non
     tried = re.search(
         r"^```bash\n((?:(?!^```$).)*?roboglot run.*?)^```$", readme, flags=re.M | re.S
     )
-    assert tried is not None and ":mock" in tried[1], "the first run shown is one on a mock"
+    assert tried is not None, "the README shows no `roboglot run`"
+    robots = _robots_of_the_run(tried[1])
+    assert robots and all(robot.endswith(":mock") for robot in robots), (
+        f"the first run shown is one on a mock, and it drives {robots}"
+    )
     before = sum(
         len(words.split())
         for _line, words, folded in _paragraphs(readme[: first.start()])

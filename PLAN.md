@@ -59,10 +59,11 @@ The other eight:
     itself grew. From daemon-v0.16.2 it goes limp by default when it predicts a fall. From
     daemon-v0.19.0 it can walk the duck to a laser dot, from daemon-v0.21.0 play soccer with it
     or let it go about by itself, and from daemon-v0.23.2 follow a duck or a person, none of
-    which a `stop` ends. In autonomous mode every verb that moves such a duck is refused. Past a
-    laser dot, a ball or the follower, `move`, `sit`, `stand` and `stand_up` go through, and a
-    verb that looks first or goes by what it saw is refused. Whether a real duck's frames say so
-    is a thing to see.
+    which a `stop` ends.
+  - **What Roboglot lets through then.** In autonomous mode every verb that moves such a duck is
+    refused. Past a laser dot, a ball or the follower, `move`, `sit`, `stand` and `stand_up` go
+    through, and a verb that looks first or goes by what it saw is refused. Whether a real
+    duck's frames say so is a thing to see.
   - **0.20.0's `watch`** has never turned a real duck's head. There it needs `mediad`'s
     `/frame`, since Roboglot reads no capture time off the WebRTC track. The numbers its head is
     held to are starting values to measure on the duck.
