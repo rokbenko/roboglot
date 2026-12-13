@@ -3,10 +3,12 @@
 A small tracked rover that picks up litter: two tracks, a bin on top, and an arm derived from
 the SO-101 with a parallel gripper widened to 90 mm, which drops what it picks into the bin. It
 is mostly 3D printed and built by its owner from a bill of materials, by Laurent Genoud (Show
-Robotics, Thailand). The maker's own word on where it stands, in the README at
-[the pin](#upstream-api): "The physical rover drives outdoors by gamepad and collects litter by
-VR teleoperation. In a supervised workshop trial it grasped and lifted a crumpled piece of
-paper. Autonomous outdoor collection is the next field milestone."
+Robotics, Thailand).
+
+The maker's own word on where it stands, in the README at [the pin](#upstream-api): "The
+physical rover drives outdoors by gamepad and collects litter by VR teleoperation. In a
+supervised workshop trial it grasped and lifted a crumpled piece of paper. Autonomous outdoor
+collection is the next field milestone."
 
 **Roboglot has never driven a MOSS rover.** The `cockpit` backend is exercised against a fake of
 MOSS's cockpit and against Roboglot's own bridge in `--fake`, both over loopback, and by hand

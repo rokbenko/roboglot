@@ -1115,9 +1115,10 @@ just before a write says nothing about what that write did.
 - **The watchdog covers the base and the lift** (`base_and_lift_only`), a second after the last
   command the host took. Upstream's host since 2026-09-08 also sends every arm joint to where it
   reads then, which holds nothing on an arm with no torque, and leaves a hand that was closed on
-  something with no order to squeeze. So `move_joints` and `home_arms` say their goal for as long
-  as they wait, and end on what the joints read: an arm that has met something, or cannot get
-  there, is held where it stands and said. Nothing said later names a goal the host has replaced.
+  something with no order to squeeze.
+- **So `move_joints` and `home_arms` say their goal for as long as they wait**, and end on what
+  the joints read: an arm that has met something, or cannot get there, is held where it stands
+  and said. Nothing said later names a goal the host has replaced.
 - **`lift` ends on a stop**, once the lift stands at its height: the last step it was sent would
   go on for a second.
 - **`home()` leaves the lift travelling** at full speed, because the write that would zero that
