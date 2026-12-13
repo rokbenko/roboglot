@@ -25,7 +25,9 @@ import subprocess
 import sys
 import threading
 import time
-from collections.abc import Callable
+import warnings
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -353,6 +355,22 @@ def png_claiming(width: int, height: int) -> bytes:
     data[20:24] = height.to_bytes(4, "big")
     data[29:33] = zlib.crc32(bytes(data[12:29])).to_bytes(4, "big")
     return bytes(data)
+
+
+@contextmanager
+def terminal_warnings() -> Iterator[list[warnings.WarningMessage]]:
+    """Every warning raised inside, recorded as `warnings.catch_warnings(record=True)` records it,
+    but for `ResourceWarning`.
+
+    Python's own filters drop that one outside its development mode, so it never reaches a
+    terminal. And the one recorded here need not be the code's under test: a socket another test
+    left open can be finalized while this one runs, which is how four of them failed on CI a test
+    that had raised none.
+    """
+    with warnings.catch_warnings(record=True) as warned:
+        warnings.simplefilter("always")
+        warnings.simplefilter("ignore", ResourceWarning)
+        yield warned
 
 
 def load_script(path: Path, name: str) -> ModuleType:
