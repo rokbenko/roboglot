@@ -48,7 +48,9 @@ lift is stopped by another message, which
 [the adapter's page](../../docs/adapters/alohamini/README.md) says more of. Neither has been run
 on a robot by us.
 
-Then, from that environment, with this file wherever you like:
+A robot running an earlier release's wrapper replaces it as
+[docs/guides/upgrading.md](../../docs/guides/upgrading.md#the-alohamini) says. Then, from that
+environment, with this file wherever you like:
 
 ```bash
 python roboglot_alohamini_host.py --robot_model alohamini2

@@ -72,8 +72,9 @@ upstream imports to read a gamepad, then runs upstream's own script. Three thing
 ## Getting the files onto the Pi
 
 `bridge/` ships in the sdist and in the repository, never in the wheel, so `uvx roboglot` and
-`pip install roboglot` do not give you these files. Clone the repo on the Pi, or copy the two
-`.py` files across:
+`pip install roboglot` do not give you these files. A Pi running an earlier release's bridge
+replaces it as [docs/guides/upgrading.md](../../docs/guides/upgrading.md#the-open-duck-mini-v2)
+says. Clone the repo on the Pi, or copy the two `.py` files across:
 
 ```bash
 git clone https://github.com/rokbenko/roboglot

@@ -22,7 +22,9 @@ Everything else in Roboglot still runs on a laptop and reaches a Jetson with `--
 
 ## Onboarding
 
-Three commands, as the user the robot's software runs as:
+A robot running an earlier release's onboard service replaces it as
+[guides/upgrading.md](../guides/upgrading.md#a-robot-with-a-passport) says. Three commands, as
+the user the robot's software runs as:
 
 ```bash
 curl -LsSf https://astral.sh/uv/install.sh | sh
@@ -399,9 +401,10 @@ with the robot's folder as the only place it may write.
 Nobody has measured what a Bluetooth scanner and a brain's requests cost a robot's own control loop
 on a Jetson, and [guides/jetson.md](../guides/jetson.md) says what to watch.
 
-`roboglot onboard uninstall` stops and removes the service, and puts BlueZ's settings back if the
-wizard changed them and nobody changed them since. `--purge` removes the robot's folder as well,
-keys included.
+`roboglot onboard uninstall` stops and removes the service, and puts back BlueZ's settings if this
+release's wizard changed them and nobody changed them since. What an earlier release's wizard
+changed it leaves, and [guides/upgrading.md](../guides/upgrading.md#before-you-upgrade) says how
+to put that back. `--purge` removes the robot's folder as well, keys included.
 
 ## Status, preflight and show
 

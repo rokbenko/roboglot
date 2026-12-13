@@ -8,7 +8,8 @@
 ## On a robot's own computer
 
 Three commands, on the robot's Jetson, as the user the robot's software runs as. Not as root:
-`roboglot onboard` refuses root.
+`roboglot onboard` refuses root. A robot running an earlier release's onboard service replaces it
+as [guides/upgrading.md](../guides/upgrading.md#a-robot-with-a-passport) says.
 
 ```bash
 curl -LsSf https://astral.sh/uv/install.sh | sh

@@ -893,6 +893,8 @@ You need Python 3.11 or newer and [`uv`](https://docs.astral.sh/uv/), on Windows
 - **Into your environment:** `uv pip install "roboglot[microduck,anthropic]"`
 - **Or installing nothing:** `uvx --from "roboglot[microduck,anthropic]" roboglot run ...`
 
+**Coming from 0.34.0?** Nothing in this release reads the earlier name, and [docs/guides/upgrading.md](docs/guides/upgrading.md) is what to move, rename and replace, on your computer and on each robot, in order.
+
 **`uv pip install roboglot` installs no robot.** It brings the core: the loop, the executor and the contract. Each of the ten bodies is its own package on PyPI (`roboglot-microduck`, `roboglot-lerobot` and eight more) that the extra of the same name pulls in, so the only robot code on your machine is the robot you own. `roboglot[robots]` is all of them. Until one is installed, every command that needs a body refuses and says what to install. Which one a command means when you name none is in [Configuration](#configuration).
 
 <details>
@@ -1517,7 +1519,7 @@ Read more: [docs/passport/compatibility.md](docs/passport/compatibility.md).
 
 ### Putting a passport on a robot
 
-Onboarding is three commands, run on the robot's own computer:
+A robot running an earlier release's onboard service replaces it as [docs/guides/upgrading.md](docs/guides/upgrading.md#a-robot-with-a-passport) says. Onboarding is three commands, run on the robot's own computer:
 
 ```bash
 curl -LsSf https://astral.sh/uv/install.sh | sh

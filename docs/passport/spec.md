@@ -118,6 +118,15 @@ it does not know, unless the object has `"required": true`; then it MAY show the
 NOT talk to the robot on the strength of it. A `required` that is anything but `true` is read as not
 required. `org.roboglot` is reserved for Roboglot.
 
+> [!NOTE]
+> **Noted 2026-12-13.** The project was renamed on 2026-11-15, and the name this section reserves
+> for it changed with it. From 0.35.0 Roboglot reads a passport whose extension under the name
+> reserved before is `"required": true` as any reader reads one it does not know: it may show the
+> passport, and does not talk to the robot on the strength of it. Neither 0.34.0 nor 0.35.0 writes
+> an extension, so no passport either signed carries one. The UUIDs in section 5.6 are the ones
+> they were: its table fixes them now, where they were derived from this page's address, which
+> moved.
+
 ### 2.7 The index
 
 Removed in 1.0. A host serves one robot's passport, and a document with `robots` and no `id` is

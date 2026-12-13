@@ -35,6 +35,7 @@ How to do one thing with Roboglot.
 | [Team mode](guides/team.md) | several robots on one task, one LLM pilot each |
 | [Robots on a LAN](guides/lan.md) | discovery and the MQTT bus |
 | [An NVIDIA Jetson](guides/jetson.md) | a board Roboglot reaches with `--host`, and the one `roboglot onboard`, Robot Passport's service, runs on |
+| [Upgrading from 0.34.0](guides/upgrading.md) | what the new name asks of you, in order: before you upgrade, on your computer and on each robot |
 
 ## Models
 
