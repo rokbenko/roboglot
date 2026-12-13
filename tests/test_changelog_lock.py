@@ -35,6 +35,13 @@ def _changed_byte(text: str, version: str) -> str:
     return text[:at] + swapped + text[at + 1 :]
 
 
+def _dated(text: str) -> str:
+    """`text` with `[Unreleased]` released as 9.9.9 and given a line of its own. On a release
+    commit `[Unreleased]` is empty, and a 9.9.9 with no body would leave a changed byte nowhere
+    of its own to land."""
+    return text.replace("## [Unreleased]\n", "## [9.9.9] — 2099-01-01\n\nA line of its own.\n", 1)
+
+
 def test_the_released_changelog_is_as_its_lock_holds_it() -> None:
     """The release step adds the newest section's hash. A failure here names each section that
     moved, and says how to put it back or to accept it with a reason."""
@@ -77,7 +84,7 @@ def test_an_edit_to_unreleased_or_to_the_links_at_the_foot_is_not_the_locks() ->
 def test_a_released_section_left_without_a_hash_says_to_run_add() -> None:
     """Step 4 of RELEASING.md dates `[Unreleased]`; until `add` runs this fails, which is the
     step."""
-    dated = TEXT.replace("## [Unreleased]", "## [9.9.9] — 2099-01-01", 1)
+    dated = _dated(TEXT)
     (problem,) = lock_script.problems(dated, LOCK)
     assert problem.startswith("[9.9.9] is released and has no hash") and "add 9.9.9" in problem
     added = lock_script.add(dated, LOCK, "9.9.9")
@@ -86,7 +93,7 @@ def test_a_released_section_left_without_a_hash_says_to_run_add() -> None:
 
 
 def test_add_locks_only_the_newest_released_section_and_only_once() -> None:
-    dated = TEXT.replace("## [Unreleased]", "## [9.9.9] — 2099-01-01", 1)
+    dated = _dated(TEXT)
     with pytest.raises(SystemExit, match=r"\[0\.1\.0\] is not the newest"):
         lock_script.add(dated, {"sections": {}, "accepted": []}, "0.1.0")
     with pytest.raises(SystemExit, match="locked already"):
@@ -122,7 +129,7 @@ def test_the_command_line_checks_adds_and_accepts_on_the_files_it_is_given(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     changelog, lock = tmp_path / "CHANGELOG.md", tmp_path / "lock.json"
-    changelog.write_bytes(TEXT.replace("## [Unreleased]", "## [9.9.9] — 2099-01-01", 1).encode())
+    changelog.write_bytes(_dated(TEXT).encode())
     lock.write_text(json.dumps(LOCK), encoding="utf-8")
     paths = ["--changelog", str(changelog), "--lock", str(lock)]
 
