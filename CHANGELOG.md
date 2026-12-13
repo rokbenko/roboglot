@@ -1928,8 +1928,16 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   reads. The heartbeat's stop and the executor's come together on a link that fails, and they wait
   for the link in turn, so what one had built before the other held the joint could be written
   after the hold, and the arm went on toward the goal it had just been stopped short of until the
-  later stop said the hold again. Every word of a stop is built as it is written now, from what
-  Roboglot wants of the arms then, with the wheels at zero.
+  later stop said the hold again. Every word of a stop is built as it is written now, with the
+  wheels at zero, from the holds as they stand then and the goals the arms had as the stop began.
+- **An AlohaMini's two stops at once no longer send an arm on after one of them has held it.** A
+  stop holds an arm on its way where it reads, at its second answer. The heartbeat's stop and the
+  executor's come together on a link that fails, and they wait for the link in turn, so the first
+  word of one, built as it began, could be written right after the other had held the arm and
+  said so. The host takes only the newest command of a cycle, so it took that word in the hold's
+  place, and the arm went on toward the goal it had just been stopped short of, after the stop
+  that held it had told its caller it was held, until the other stop said the hold again. A stop
+  names the arms as it is written now, from the holds as they stand then.
 - **An XLeRobot's or an AlohaMini's stop to a host that has gone silent no longer reads as
   stopped.** Their command sockets take a send whether anything reads it or not, so a stop to a
   host stuck in a cycle said `stopped (velocity zeroed)` while its wheels kept turning, and the

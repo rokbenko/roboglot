@@ -150,7 +150,8 @@ is stopped again as it takes it before the connect is over.
    is held and its servo hardly turning. The height is the first the host answers with after the stop
    began, kept while the lift travels, and where it reads once it is at rest, and stops at once
    share it: one that comes while another is still being said again holds the lift where that one
-   does, holds an arm that has moved since as one stop alone does (below), and ends with it. A robot
+   does, holds an arm that has moved since as one stop alone does (below), and ends with it, or once
+   a second from its own start is up, as one alone would. Each says what is true of itself. A robot
    that stands still takes two answers. A height is as old as the request it answers, and one asked for more than
    1000 ms ago is none: an answer that waited out an outage would send a lift off that has come to
    rest since. One answer lost is asked for again after 200 ms. And a command can wait out a lost
@@ -252,7 +253,8 @@ same on every one, and moves nothing on one that leaves the arms alone:
 - **A goal is never said again later.** It goes out with the command that asks for it and with what is
   said in the half second after, since the host's socket keeps the newest message alone. A goal its
   host had put another in the place of set off an arm that stood still, as the base drove off, a hand
-  opened or a stop went out.
+  opened or a stop went out. A stop that began before a goal was asked for leaves it out, as no
+  stop's to send.
 - **A closed hand is not told to squeeze for long.** A second after Roboglot's last command the goal
   of a hand closed on something is where that hand stands. Whether it lets go then is the first thing
   to find out with a real one, before it holds anything that matters.
