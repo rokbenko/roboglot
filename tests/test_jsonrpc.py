@@ -1430,24 +1430,6 @@ def _polled(t: JsonRpcUnixTransport) -> None:
     t.now = lambda: waited[0]  # type: ignore[method-assign]
 
 
-class _Clock:
-    """`stand_up`'s sleeps on a clock of their own, which changes the duck once `at` seconds have
-    passed on it, and then waits for a frame that shows the change."""
-
-    def __init__(self, fake: FakeRobotd, at: float, **change: Any) -> None:
-        self.fake, self.at, self.change = fake, at, change
-        self.now = 0.0
-
-    async def sleep(self, seconds: float) -> None:
-        before, self.now = self.now, self.now + seconds
-        if before < self.at <= self.now:
-            for name, value in self.change.items():
-                setattr(self.fake, name, value)
-            await asyncio.sleep(0.25)
-        else:
-            await asyncio.sleep(0.005)
-
-
 @pytest.mark.parametrize(
     ("policy", "fallen", "recovers", "enabled", "ok", "summary"),
     [
@@ -1587,13 +1569,11 @@ async def test_stand_up_waits_for_a_duck_the_policy_gets_up_late(
     try:
         t = JsonRpcUnixTransport(f"tcp://127.0.0.1:{fake.port}")
         await t.connect()
-        clock = _Clock(fake, 6.0, fallen=False, policy="stand")
-        t.sleep = clock.sleep  # type: ignore[method-assign]
-        t.now = lambda: clock.now  # type: ignore[method-assign]
+        clock = _Tries(t, fake, {6.0: {"fallen": False, "policy": "stand"}})
         result = await Executor(registry, t, contract=MOVERS.frontmatter).run_verb("stand_up", {})
         assert result.ok and result.summary == f"upright after {clock.now:.1f} s", result.summary
         assert result.data["waited_s"] == round(clock.now, 2), result.data
-        assert 6.0 <= clock.now < STAND_UP_WAIT_S, clock.now
+        assert clock.now == 6.0 < STAND_UP_WAIT_S, clock.now
         methods = [r["method"] for r in fake.requests]
         assert methods.count("robot.enable") == 1
         assert not {"robot.move", "robot.do", "robot.look", "robot.head"} & set(methods), methods
@@ -1614,14 +1594,12 @@ async def test_stand_up_stops_waiting_for_a_duck_somebody_picks_up(
     try:
         t = JsonRpcUnixTransport(f"tcp://127.0.0.1:{fake.port}")
         await t.connect()
-        clock = _Clock(fake, 1.0, picked_up=True)
-        t.sleep = clock.sleep  # type: ignore[method-assign]
-        t.now = lambda: clock.now  # type: ignore[method-assign]
+        clock = _Tries(t, fake, {1.0: {"picked_up": True}})
         result = await Executor(registry, t, contract=MOVERS.frontmatter).run_verb("stand_up", {})
         assert not result.ok and result.summary.startswith("asked the policy to run, but"), (
             result.summary
         )
-        assert clock.now < STAND_UP_WAIT_S / 2, clock.now
+        assert clock.now == 1.0 < STAND_UP_WAIT_S, clock.now
         await t.close()
     finally:
         await fake.stop()
