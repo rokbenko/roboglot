@@ -927,6 +927,62 @@ def test_the_last_line_comes_before_any_walk_and_the_walk_is_bounded(
         closer.join(DEADLINE_S)
 
 
+def test_the_walk_for_the_files_goes_past_objects_whose_answers_raise(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The walk for the files open for writing asked each of the collector's objects whether it
+    was a file with `isinstance`, which reads the object's `__class__`. A library's lazy proxy
+    answers that by importing what it stands for (openai's, of pandas), and where that is not
+    installed it raised: the walk's thread ended there, before the files, and the line naming a
+    file the flush left never came (seen on CI's `lowest` job). A file object whose own answer
+    raised anything but an `OSError` or a `ValueError` ended it the same way. Each object is
+    asked by its own type now, and one whose answers raise is passed by. Both are first in the
+    collector's list here, before the file."""
+    import gc
+    import io
+
+    from roboglot.onboard import service as onboard_service
+
+    class Lazy:
+        @property
+        def __class__(self) -> type:  # type: ignore[override]
+            raise ModuleNotFoundError("No module named 'pandas'")
+
+    class Odd(io.BufferedWriter):
+        @property
+        def closed(self) -> bool:
+            raise RuntimeError("an answer nobody expected")
+
+    first, real = [Lazy(), Odd(io.BytesIO())], gc.get_objects
+    monkeypatch.setattr(gc, "get_objects", lambda *args, **kwargs: [*first, *real(*args, **kwargs)])
+    monkeypatch.setattr(onboard_service, "_LAST_WALK", None)
+    with open(tmp_path / "record.jsonl", "w", encoding="utf-8") as record:
+        files, done = onboard_service._find_files(DEADLINE_S)
+        assert done and any(found is record for found in files), files
+
+
+@pytest.mark.filterwarnings("ignore::pytest.PytestUnhandledThreadExceptionWarning")
+def test_a_walk_whose_thread_ended_early_is_not_done(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A walk was judged done once its thread was no longer alive, so one that ended on an
+    error, before the files, was done, and the files it had not reached were never said. It is
+    done now only once it got to its end. The collector's list raises here, outside anything the
+    walk passes by."""
+    import gc
+
+    from roboglot.onboard import service as onboard_service
+
+    def broken(*args: Any, **kwargs: Any) -> list[Any]:
+        raise RuntimeError("a list nobody could make")
+
+    monkeypatch.setattr(gc, "get_objects", broken)
+    monkeypatch.setattr(onboard_service, "_LAST_WALK", None)
+    assert onboard_service._find_files(DEADLINE_S) == ([], False)
+    assert onboard_service._flush_everything(fresh=True) == [
+        "any file a walk over the collector's objects had not reached in "
+        f"{onboard_service.WALK_S:g} s"
+    ]
+
+
 def test_a_flush_that_raises_anything_names_its_file_as_not_flushed() -> None:
     """A flush on its own thread that raised anything but an `OSError` or a `ValueError` ended
     that thread, and its file was counted as flushed. Whatever it raises, the file is named now,
@@ -1185,6 +1241,31 @@ now = [0.0]
 # a line is waited for as long as a busy machine takes to write it: past its bound the close takes
 # the stream for a held one and ends the process itself, which is another road than this one
 onboard_service.LINE_S = onboard_service.FLUSH_S = 30.0
+# the stop's own thread says the run is stopping while the close goes on beside it; with a second
+# argument that line is held in flight, as on a busy machine, until the close has put a line of
+# its own on the journal and been given it to wait for, which lets the held line go
+in_flight, let_go = threading.Event(), threading.Event()
+if len(sys.argv) > 2:
+    real_put = onboard_service._Lines.put
+
+    def put(self, work):
+        done = real_put(self, work)
+        if done is not None and self._name == "onboard-journal":
+            if threading.current_thread() is threading.main_thread():
+                let_go.set()
+        return done
+
+    onboard_service._Lines.put = put
+else:
+    in_flight.set()
+    let_go.set()
+
+
+def log(line):
+    if line.startswith("the goal is stopping"):
+        in_flight.set()
+        let_go.wait(20.0)
+    print("JOURNAL " + line, flush=True)
 
 
 class Stuck(Run):
@@ -1207,6 +1288,7 @@ class Clocked(onboard_service.Service):
         self._make_loop = lambda glot, kind, front: Stuck(glot, kind)
 
     def close(self):
+        assert in_flight.wait(20.0), "the stop's line never reached the journal"
         now[0] = onboard_service.CLOSE_S
         super().close()
 
@@ -1221,7 +1303,7 @@ try:
     onboard_service.serve(
         robot(Path(sys.argv[1]), HOUSEHOLD),
         board="sim",
-        log=lambda line: print("JOURNAL " + line, flush=True),
+        log=log,
         started=started,
     )
 finally:
@@ -1238,13 +1320,55 @@ def test_a_process_whose_run_holds_nothing_ends_by_itself_with_the_code_its_clos
     close says so in one line, journal and stderr, `serve` raises the exit code, and the process
     ends by itself with 70, the run's thread still alive at the end; the real `os._exit` is in
     reach there, and had it been used, `serve`'s caller would never have seen it end."""
+    from roboglot.onboard import service as onboard_service
+
+    code, journal, stderr = _serve_holding_nothing(tmp_path)
+    assert code == onboard_service.LEFT_EXIT, (journal, stderr[-600:])
+    assert "SERVE ENDED, ALIVE: onboard-goal" in journal, journal[-3:]
+    assert HELD_NOTHING_SAID in journal and HELD_NOTHING_SAID in stderr, (
+        journal[-3:],
+        stderr[-600:],
+    )
+
+
+def test_the_close_waits_for_its_own_lines_behind_the_stops_line_still_in_its_time(
+    tmp_path: Path,
+) -> None:
+    """The stop's own thread says the run is stopping while the close goes on beside it. A
+    stream counted as held any line not written yet, so the close, putting its lines behind
+    that one while it was still being written well inside its time, waited for none of them,
+    took the journal for one that had stopped draining, and ended the process itself with
+    `os._exit`: exit code 70 all the same, but not by the ordinary road its last line names,
+    and on a busy machine without its lines in the journal (seen on CI as a missing `finally`).
+    Only a line not written in its time holds the stream now. The stop's line is held here,
+    every time, until the close has a line of its own to wait for."""
+    from roboglot.onboard import service as onboard_service
+
+    code, journal, stderr = _serve_holding_nothing(tmp_path, "the stop's line in flight")
+    assert code == onboard_service.LEFT_EXIT, (journal, stderr[-600:])
+    stopping = "the goal is stopping: the service is stopping"
+    assert stopping in journal and HELD_NOTHING_SAID in journal, (journal, stderr[-600:])
+    assert journal.index(stopping) < journal.index(HELD_NOTHING_SAID), journal
+    assert journal[-1] == "SERVE ENDED, ALIVE: onboard-goal", (journal[-3:], stderr[-600:])
+    assert HELD_NOTHING_SAID in stderr, stderr[-600:]
+
+
+#: The close's last line of `CHILD_HOLDS_NOTHING`'s run.
+HELD_NOTHING_SAID = (
+    "the goal has not ended though it was told to stop: nothing is known of the stop the "
+    "body was sent; not known: the body's close, the run's end record; the service ends with "
+    "exit code 70, and the run's thread, which holds nothing, ends with it"
+)
+
+
+def _serve_holding_nothing(tmp_path: Path, *extra: str) -> tuple[int, list[str], str]:
+    """`CHILD_HOLDS_NOTHING` run in a process of its own: its exit code, its journal's lines
+    with the `finally`'s line after them, and its stderr."""
     import subprocess
     import sys
 
-    from roboglot.onboard import service as onboard_service
-
     child = subprocess.run(
-        [sys.executable, "-c", CHILD_HOLDS_NOTHING, str(tmp_path)],
+        [sys.executable, "-c", CHILD_HOLDS_NOTHING, str(tmp_path), *extra],
         cwd=Path(__file__).resolve().parents[1],
         env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"},
         capture_output=True,
@@ -1252,14 +1376,7 @@ def test_a_process_whose_run_holds_nothing_ends_by_itself_with_the_code_its_clos
         timeout=DEADLINE_S,
     )
     journal = [line.removeprefix("JOURNAL ") for line in child.stdout.splitlines()]
-    assert child.returncode == onboard_service.LEFT_EXIT, (journal, child.stderr[-600:])
-    assert "SERVE ENDED, ALIVE: onboard-goal" in journal, journal[-3:]
-    said = (
-        "the goal has not ended though it was told to stop: nothing is known of the stop the "
-        "body was sent; not known: the body's close, the run's end record; the service ends with "
-        "exit code 70, and the run's thread, which holds nothing, ends with it"
-    )
-    assert said in journal and said in child.stderr, (journal[-3:], child.stderr[-600:])
+    return child.returncode, journal, child.stderr
 
 
 @pytest.mark.parametrize("run", ["none", "stuck in an await"])
@@ -1745,6 +1862,58 @@ def test_the_close_ends_while_the_journal_has_stopped_draining(tmp_path: Path, l
         assert not closer.is_alive(), f"the close waits on the journal: {journal.held[-1:]}"
         code = onboard_service.LEFT_EXIT if left == "a run's thread" else 0
         assert ended == [code], (ended, journal.held)
+        assert service._journal.stuck
+    finally:
+        journal.release()
+        closer.join(DEADLINE_S)
+
+
+def test_the_close_ends_the_process_itself_once_the_stops_line_is_past_its_time(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The other side of a line still in its time: the stop's own line, put on a journal that
+    has stopped draining, is not written in its time, nor the close's line behind it in its
+    own. The close then takes the journal for held and ends the process itself with the code
+    it chose, as the interpreter's exit would wait on that stream. The journal is jammed before
+    the stop, so the stop's line is the first one held; a line's bound is short here, since it
+    is met."""
+    import asyncio
+
+    from roboglot.onboard import service as onboard_service
+    from tests.test_onboard_brain import Run
+
+    monkeypatch.setattr(onboard_service, "LINE_S", 0.5)
+
+    class Stuck(Run):
+        async def run(self) -> Any:
+            await self.executor.abort.wait()
+            await asyncio.Event().wait()
+
+    journal, now, ended = Jammed(), [0.0], []
+    service = Service(
+        robot(tmp_path, HOUSEHOLD),
+        facts=sim_facts(),
+        radio_side=lambda: _no_radio_side(),
+        log=journal,
+        clock=lambda: now[0],
+        end_process=ended.append,
+    )
+    service._make_loop = lambda glot, kind, front: Stuck(glot, kind)  # type: ignore[method-assign]
+    service.start()
+    closer = threading.Thread(target=service.close, name="close", daemon=True)
+    try:
+        assert service.slot is not None
+        assert service.slot.goal("Wait by the door.") is None
+        journal.jam()
+        service.stop()
+        assert service._stop.wait(DEADLINE_S)
+        assert journal.waiting.wait(DEADLINE_S), "the stop's line never reached the journal"
+        assert journal.held == ["the goal is stopping: the service is stopping"], journal.held
+        now[0] = onboard_service.CLOSE_S
+        closer.start()
+        closer.join(DEADLINE_S)
+        assert not closer.is_alive(), f"the close waits on the journal: {journal.held[-1:]}"
+        assert ended == [onboard_service.LEFT_EXIT], (ended, journal.held)
         assert service._journal.stuck
     finally:
         journal.release()

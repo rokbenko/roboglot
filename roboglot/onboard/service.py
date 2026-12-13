@@ -198,7 +198,8 @@ class _Lines:
     done in turn on a daemon thread of their own and waited for up to a bound: a stream whose
     pipe has stopped draining holds that thread, never the way to the end. Once a write has not
     been done in its time, none after it is waited for: each goes on the same thread, behind
-    it, and is done if the pipe drains again."""
+    it, and is done if the pipe drains again. A write still inside its time, which another
+    thread waits for, holds nothing: one put behind it is waited for as well, in its own time."""
 
     def __init__(self, name: str) -> None:
         self._name = name
@@ -206,33 +207,42 @@ class _Lines:
             queue.SimpleQueue()
         )
         self._writer: threading.Thread | None = None
-        #: the last write waited for: while it is not done, the stream is held
-        self._last: threading.Event | None = None
+        #: the last write whose wait ended before it was done: while it is still not done, the
+        #: stream is held
+        self._late: threading.Event | None = None
         #: held for a thread's start and never across a write
         self._starting = threading.Lock()
 
     @property
     def stuck(self) -> bool:
         """Whether a write waited for was not done in its time, and still is not."""
-        last = self._last
-        return last is not None and not last.is_set()
+        late = self._late
+        return late is not None and not late.is_set()
 
     def put(self, work: Callable[[], None]) -> threading.Event | None:
-        """`work` handed to the writer: what is set once it is done, or None where it is not to
-        be waited for, a write before it still not done, or no thread to be had."""
+        """`work` handed to the writer: what is set once it is done, to be waited for with
+        `wait`, or None where it is not to be waited for, a write before it not done in its
+        time and still not done, or no thread to be had."""
         held = self.stuck
         done = threading.Event()
         self._queue.put((work, done))
         if not self._running() or held:
             return None
-        self._last = done
         return done
+
+    def wait(self, done: threading.Event, within: float) -> bool:
+        """A write `put` handed out, waited for up to `within` seconds: whether it was done in
+        that time. One that was not holds the stream from then on, until it is done (`stuck`)."""
+        if done.wait(within):
+            return True
+        self._late = done
+        return False
 
     def say(self, work: Callable[[], None], within: float) -> bool:
         """`work` handed to the writer and waited for up to `within` seconds: whether it was
         done in that time."""
         done = self.put(work)
-        return done is not None and done.wait(within)
+        return done is not None and self.wait(done, within)
 
     def _running(self) -> bool:
         with self._starting:
@@ -1042,11 +1052,14 @@ class Service:
                 sys.stderr.write(said + "\n")
                 sys.stderr.flush()
 
-        writes = [self._journal.put(journal), self._stderr.put(stderr)]
+        writes = [
+            (lines, lines.put(work))
+            for lines, work in ((self._journal, journal), (self._stderr, stderr))
+        ]
         end = time.monotonic() + LINE_S
-        for done in writes:
+        for lines, done in writes:
             if done is not None:
-                done.wait(max(0.0, end - time.monotonic()))
+                lines.wait(done, max(0.0, end - time.monotonic()))
 
     def _stop_said(self, agent: Any) -> str:
         """What the run's own record says the body was sent since the service's stop came, the
@@ -1577,7 +1590,8 @@ _LAST_WALK: tuple[float, list[Any], bool] | None = None
 def _find_files(within: float) -> tuple[list[Any], bool]:
     """Every file this process has open for writing on disk, found by a walk over the
     collector's objects on a daemon thread of its own, waited for up to `within` seconds: what
-    it found by then, and whether it was done. On a heap of millions the walk takes seconds, and
+    it found by then, and whether it was done, which it is only once it got to its end, never
+    when its thread ended early, on an error say. On a heap of millions the walk takes seconds, and
     what it found by the bound is flushed all the same. Only files on disk: a pipe or a socket, a
     terminal that stopped reading, could hold a flush."""
     global _LAST_WALK
@@ -1589,7 +1603,10 @@ def _find_files(within: float) -> tuple[list[Any], bool]:
 
     def walk() -> None:
         for each in gc.get_objects():
-            if not isinstance(each, io.TextIOWrapper | io.BufferedWriter | io.BufferedRandom):
+            # by its own type, never by `isinstance`, which reads an object's `__class__`: a
+            # library's lazy proxy answers that by importing what it stands for (openai's, of
+            # pandas), raising where that is not installed, and the walk ended there
+            if not issubclass(type(each), (io.TextIOWrapper, io.BufferedWriter, io.BufferedRandom)):
                 continue
             try:
                 # none of these takes the file's lock, which a stuck write may hold: a flush does
@@ -1597,12 +1614,15 @@ def _find_files(within: float) -> tuple[list[Any], bool]:
                     continue
                 if not stat.S_ISREG(os.fstat(each.fileno()).st_mode):
                     continue
-            except (OSError, ValueError):  # gone, or not a file at all: nothing of it to keep
+            except Exception:  # gone, not a file at all, or one whose answer raised: passed by
                 continue
             found.append(each)
+        # its last act: a walk whose thread ended any other way, or was never had, is not done
+        finished.set()
 
-    walker = _within([walk], within)[0]
-    done = walker is not None and not walker.is_alive()
+    finished = threading.Event()
+    _within([walk], within)
+    done = finished.is_set()
     files = list(found)  # one copy, whatever the walk still adds
     _LAST_WALK = (time.monotonic(), files, done)
     return files, done
