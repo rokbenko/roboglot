@@ -1590,7 +1590,8 @@ _LAST_WALK: tuple[float, list[Any], bool] | None = None
 def _find_files(within: float) -> tuple[list[Any], bool]:
     """Every file this process has open for writing on disk, found by a walk over the
     collector's objects on a daemon thread of its own, waited for up to `within` seconds: what
-    it found by then, and whether it was done. On a heap of millions the walk takes seconds, and
+    it found by then, and whether it was done, which it is only once it got to its end, never
+    when its thread ended early, on an error say. On a heap of millions the walk takes seconds, and
     what it found by the bound is flushed all the same. Only files on disk: a pipe or a socket, a
     terminal that stopped reading, could hold a flush."""
     global _LAST_WALK
@@ -1602,7 +1603,10 @@ def _find_files(within: float) -> tuple[list[Any], bool]:
 
     def walk() -> None:
         for each in gc.get_objects():
-            if not isinstance(each, io.TextIOWrapper | io.BufferedWriter | io.BufferedRandom):
+            # by its own type, never by `isinstance`, which reads an object's `__class__`: a
+            # library's lazy proxy answers that by importing what it stands for (openai's, of
+            # pandas), raising where that is not installed, and the walk ended there
+            if not issubclass(type(each), (io.TextIOWrapper, io.BufferedWriter, io.BufferedRandom)):
                 continue
             try:
                 # none of these takes the file's lock, which a stuck write may hold: a flush does
@@ -1610,12 +1614,15 @@ def _find_files(within: float) -> tuple[list[Any], bool]:
                     continue
                 if not stat.S_ISREG(os.fstat(each.fileno()).st_mode):
                     continue
-            except (OSError, ValueError):  # gone, or not a file at all: nothing of it to keep
+            except Exception:  # gone, not a file at all, or one whose answer raised: passed by
                 continue
             found.append(each)
+        # its last act: a walk whose thread ended any other way, or was never had, is not done
+        finished.set()
 
-    walker = _within([walk], within)[0]
-    done = walker is not None and not walker.is_alive()
+    finished = threading.Event()
+    _within([walk], within)
+    done = finished.is_set()
     files = list(found)  # one copy, whatever the walk still adds
     _LAST_WALK = (time.monotonic(), files, done)
     return files, done

@@ -927,6 +927,62 @@ def test_the_last_line_comes_before_any_walk_and_the_walk_is_bounded(
         closer.join(DEADLINE_S)
 
 
+def test_the_walk_for_the_files_goes_past_objects_whose_answers_raise(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The walk for the files open for writing asked each of the collector's objects whether it
+    was a file with `isinstance`, which reads the object's `__class__`. A library's lazy proxy
+    answers that by importing what it stands for (openai's, of pandas), and where that is not
+    installed it raised: the walk's thread ended there, before the files, and the line naming a
+    file the flush left never came (seen on CI's `lowest` job). A file object whose own answer
+    raised anything but an `OSError` or a `ValueError` ended it the same way. Each object is
+    asked by its own type now, and one whose answers raise is passed by. Both are first in the
+    collector's list here, before the file."""
+    import gc
+    import io
+
+    from roboglot.onboard import service as onboard_service
+
+    class Lazy:
+        @property
+        def __class__(self) -> type:  # type: ignore[override]
+            raise ModuleNotFoundError("No module named 'pandas'")
+
+    class Odd(io.BufferedWriter):
+        @property
+        def closed(self) -> bool:
+            raise RuntimeError("an answer nobody expected")
+
+    first, real = [Lazy(), Odd(io.BytesIO())], gc.get_objects
+    monkeypatch.setattr(gc, "get_objects", lambda *args, **kwargs: [*first, *real(*args, **kwargs)])
+    monkeypatch.setattr(onboard_service, "_LAST_WALK", None)
+    with open(tmp_path / "record.jsonl", "w", encoding="utf-8") as record:
+        files, done = onboard_service._find_files(DEADLINE_S)
+        assert done and any(found is record for found in files), files
+
+
+@pytest.mark.filterwarnings("ignore::pytest.PytestUnhandledThreadExceptionWarning")
+def test_a_walk_whose_thread_ended_early_is_not_done(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A walk was judged done once its thread was no longer alive, so one that ended on an
+    error, before the files, was done, and the files it had not reached were never said. It is
+    done now only once it got to its end. The collector's list raises here, outside anything the
+    walk passes by."""
+    import gc
+
+    from roboglot.onboard import service as onboard_service
+
+    def broken(*args: Any, **kwargs: Any) -> list[Any]:
+        raise RuntimeError("a list nobody could make")
+
+    monkeypatch.setattr(gc, "get_objects", broken)
+    monkeypatch.setattr(onboard_service, "_LAST_WALK", None)
+    assert onboard_service._find_files(DEADLINE_S) == ([], False)
+    assert onboard_service._flush_everything(fresh=True) == [
+        "any file a walk over the collector's objects had not reached in "
+        f"{onboard_service.WALK_S:g} s"
+    ]
+
+
 def test_a_flush_that_raises_anything_names_its_file_as_not_flushed() -> None:
     """A flush on its own thread that raised anything but an `OSError` or a `ValueError` ended
     that thread, and its file was counted as flushed. Whatever it raises, the file is named now,
