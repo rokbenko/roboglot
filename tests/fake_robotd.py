@@ -1,4 +1,5 @@
-"""A fake robotd over TCP loopback, and the fake of Huebot's shim that is a robotd with less.
+"""A fake robotd over TCP loopback, and a stand-in body of its family with a shim that is a robotd
+with less.
 
 `FakeRobotd` answers as a robotd at the pin does (`upstream_api.RELEASE`): its hello and its
 subscribe answer, a state frame of that release's shape every tick, reporting the twist it was
@@ -7,12 +8,18 @@ is refused by name. Switches make it a robotd of another release: another API ve
 does not have, a `robot.move` it does not take, no pick-up detector, no `frames`. Others put one
 of robotd's own drivers on the duck, as its control loop does at the pin: laser tracking,
 autonomous soccer and the follower, which share the legs and the head with the clients, and the
-duck's own brain, which is a client. `FakeShim` is the same fake with what a Huebot's shim does
-not answer taken away.
+duck's own brain, which is a client.
 
-`tests/test_jsonrpc.py` and `tests/test_huebot.py` drive Roboglot against these, and what they
-prove is Roboglot's framing, handshake, deadman feeding and error handling against what upstream's
-source says, not that a real duck or a real Huebot agrees.
+The Microduck is the only robot of its family Roboglot ships, and the family's code is written
+for any body that answers robotd's calls. `STAND_IN` is such a body, which only the tests build:
+one with less, with no gaze, no pose, no mediad and no map, its skill verbs gated on what its
+robot lists, and words of its own. It keeps the generic code covered for a body that is not the
+Microduck. `FakeShim` is its fake, the robotd above with what the stand-in's shim does not answer
+taken away, and `StandInAdapter` drives it.
+
+`tests/test_jsonrpc.py` and `tests/test_microduck_body.py` drive Roboglot against these, and what
+they prove is Roboglot's framing, handshake, deadman feeding and error handling against what
+upstream's source says, not that a real duck agrees.
 
 A test about times runs on a clock that skips to whatever is due next (`in_no_time`), where the
 fake is reached over a link held in memory, as slow as the test says.
@@ -30,16 +37,25 @@ import sys
 import threading
 import time
 from collections.abc import AsyncIterator, Callable, Coroutine, Iterator
-from types import SimpleNamespace
+from types import MappingProxyType, SimpleNamespace
 from typing import Any, NamedTuple
 
 import pytest
 
-from roboglot_huebot import HuebotAdapter
-from roboglot_huebot.body import HUEBOT, SKILLS_OF
+from roboglot.adapters.manifest import Datasheet
 from roboglot_microduck import MicroduckAdapter
 from roboglot_microduck import upstream_api as up
-from roboglot_microduck.body import MICRODUCK, Body
+from roboglot_microduck.body import (
+    GO_TO_TEXT,
+    KICK_SKILLS,
+    MICRODUCK,
+    MOVE_TEXT,
+    SEARCH_SCAN_TEXT,
+    SIT_TOGGLE,
+    Body,
+    OwnDriver,
+    Words,
+)
 from roboglot_microduck.transports import jsonrpc_unix
 from roboglot_microduck.transports.jsonrpc_unix import JsonRpcUnixTransport
 from tests.support import SkippingLoop
@@ -763,19 +779,233 @@ class FakeRobotd:
         writer.close()
 
 
+# ── the stand-in: a second body of the family, which only the tests build ───────────────────
+
+STAND_IN_SKILLS: dict[str, tuple[str, ...]] = {
+    "sit": (SIT_TOGGLE,),
+    "stand": (SIT_TOGGLE,),
+    "kick": tuple(KICK_SKILLS.values()),
+}
+"""Each verb that sends `robot.do` on the stand-in, and every skill it can send. A connected
+stand-in offers one only when its shim's `robot.subscribe` answer lists every skill the verb
+sends, so `kick` needs both legs' kicks, since either may be asked for."""
+
+STAND_IN_LOOK_REFUSED = (
+    "the stand-in's shim does not answer robot.look, so Roboglot sends it no look"
+)
+"""What a look is answered with on the stand-in, before anything is written."""
+
+_NO_LOOK = "its shim does not answer robot.look, so Roboglot turns no head on it"
+
+#: What each of robotd's labels that neither stands nor seats it means, in words that name no duck.
+STAND_IN_NOT_STANDING = {
+    "rise": "the sit-stand network is getting the robot up off its seat",
+    "ground_pick": "the ground pick is scooping at the floor",
+    "skill": "a skill whose definition could not be found is running",
+    "held": "no network is driving the legs: none is enabled, a pick-up paused it, or it failed",
+    "homing": "the joints are ramping to the home pose",
+    "rest": "the robot is easing into its rest pose to shut down",
+    "limp_fall": "the robot is riding a fall down at limp gain",
+    "limp_pose": "the robot is ramping to its pose after a fall",
+}
+
+
+def _shim_line(shim: dict[str, Any]) -> str:
+    """`API v41, build 0.1.0, revision none`: the stand-in's own row on `doctor`'s screen, so a
+    body that words its health record otherwise than the Microduck's is tested to."""
+    build = jsonrpc_unix.peer_words(shim.get("daemon_version") or "none named")
+    revision = jsonrpc_unix.peer_words(shim.get("revision") or "none")
+    return f"API v{shim.get('api_version')}, build {build}, revision {revision}"
+
+
+def _claims_deadman(backend: str) -> bool:
+    """A robot nobody has seen stop by itself claims no deadman in its description, and the mock,
+    which is not a robot, claims what every offline backend claims."""
+    return backend == "mock"
+
+
+STAND_IN = Body(
+    name="standin",
+    vendor="roboglot-tests",
+    model="standin",
+    blurb="a stand-in for a small biped of the Microduck's family, which only the tests build",
+    datasheet=Datasheet(
+        manipulator="none",
+        tethered=None,
+        cannot=["carry or push anything: it has no arms", "climb or descend a step"],
+        notes=[
+            "The speed caps are Roboglot's own clamp on the twists it sends, not a measured "
+            "hardware maximum"
+        ],
+    ),
+    backends=("mock", "jsonrpc"),
+    intents=("twist", "skill", "sound"),
+    sensors=("tof", "microphone"),
+    limits=MappingProxyType({"max_vx": 0.15, "max_vy": 0.1, "max_wz": 0.75}),
+    # No `gaze` or `watch`, since its shim does not answer `robot.look`, and no `grab`, so that a
+    # body with less is offered less.
+    verbs=frozenset({"sit", "stand", "kick", "stand_up", "quack", "say"}),
+    core_texts=MappingProxyType(
+        {
+            "move": MOVE_TEXT,
+            "go_to": GO_TO_TEXT,
+            "search_scan": SEARCH_SCAN_TEXT,
+            # The core's wording offers `kick, grab`, and the stand-in has no `grab`.
+            "approach_and": (
+                "walk_to a target, then run another verb (e.g. kick), only once the camera puts "
+                "the target within stop_distance."
+            ),
+        }
+    ),
+    words=Words(
+        noun="the stand-in",
+        it="it",
+        peer="the shim",
+        peer_s="the shim's",
+        named_peer="the stand-in's shim",
+        this_peer="this shim",
+        skew_subject="the stand-in's shim",
+        a_peer="a peer",
+        build="build",
+        limp="the stand-in's gains are dropped so it yields (safety.limp)",
+        forward=(
+            "forward the shim's socket with `ssh -L 9870:<socket> <robot>` and use "
+            "--address tcp://127.0.0.1:9870"
+        ),
+        floor_advice=(
+            "the stand-in's shim is asked to answer with API v{version}, the version Roboglot "
+            "read at {release}"
+        ),
+        newer_advice="The shim is asked to answer with API v{version}.",
+        older_advice="The shim is asked to answer with API v{version}.",
+        no_hello="the stand-in's shim: point --address at the socket the shim listens on",
+        no_subscribe=(
+            " and not a shim Roboglot can drive: the stand-in's shim has to answer it, since no "
+            "state arrives until it does"
+        ),
+        same_version="so it does not answer this call as robotd does",
+        other_client="",
+        zero_twist="",
+        unhealthy="the stand-in's shim says it is unhealthy",
+        no_stop=(
+            "What stops the stand-in now is its own deadman, which zeroes velocity once "
+            "robot.move stops arriving, if its shim keeps one as robotd does."
+        ),
+        sit_unknown=(
+            "the protocol has one sit_toggle rather than a sit and a stand, so Roboglot would be "
+            "guessing which way it goes."
+        ),
+        ask="ask it to drive",
+        asked="asked the stand-in to drive",
+        no_pickup=(
+            "cannot stand_up: this robot does not report whether somebody is holding it (no "
+            "safety.picked_up), so Roboglot will not ask it to drive legs that may be in "
+            "somebody's hands. Stand it up by hand"
+        ),
+        fall=(
+            "asked the stand-in to drive, but it is still answering a fall itself ({fall}), "
+            "{waited} s on. Run stand_up again in a moment to see whether it is up"
+        ),
+        down=(
+            "asked the stand-in to drive, and it is still down {waited} s later: nobody has said "
+            "it gets up from a fall by itself, so it may need a hand"
+        ),
+        kick_text=(
+            "Kick forward with one leg, at a ball close and roughly ahead. How close is the "
+            "stand-in's own to say."
+        ),
+        kick_done="the kick finished; the robot reports nothing about the ball.",
+        stand_up_text=(
+            "Ask the robot to get up after a fall. It may not manage: the result says whether it "
+            "is upright within 10 s, or that it is still answering the fall itself."
+        ),
+        # robotd's four, said the stand-in's way. None says what a stop does about it, and none
+        # has a `past`, so none gives way to Roboglot (`OwnDriver.past`): that is the branch the
+        # Microduck's own drivers never take.
+        own_drivers=MappingProxyType(
+            {
+                "autonomous": OwnDriver(
+                    what=(
+                        "the stand-in's own behaviours are on, as its state says (autonomous), "
+                        "so it drives itself"
+                    ),
+                    end="Ask whoever is with the stand-in to switch its own behaviours off",
+                ),
+                "soccer": OwnDriver(
+                    what=(
+                        "the stand-in's state says it is playing soccer by itself "
+                        "(soccer.autonomous)"
+                    ),
+                    end="Ask whoever is with the stand-in to end the game",
+                ),
+                "laser": OwnDriver(
+                    what=(
+                        "the stand-in's state says laser tracking has it, with its legs or its "
+                        "head following a dot"
+                    ),
+                    end=(
+                        "Ask whoever is with the stand-in to take the laser away or to switch "
+                        "the tracking off"
+                    ),
+                ),
+                "follow": OwnDriver(
+                    what=(
+                        "the stand-in's state says its follower has it, with its legs or its "
+                        "head following what it sees"
+                    ),
+                    end="Ask whoever is with the stand-in to switch the following off",
+                ),
+            }
+        ),
+    ),
+    not_standing=MappingProxyType(STAND_IN_NOT_STANDING),
+    health_key="shim",
+    health_line=_shim_line,
+    assumptions=(
+        "stand_up asks the stand-in's shim to drive (robot.enable), which nobody has said gets "
+        "a fallen stand-in up",
+    ),
+    no_address=(
+        "standin:jsonrpc needs --address: Roboglot knows no default for the stand-in's shim. "
+        "Forward the shim's socket over ssh, `ssh -L 9870:<socket> <robot>`, then pass "
+        "--address tcp://127.0.0.1:9870"
+    ),
+    look_refused=STAND_IN_LOOK_REFUSED,
+    skill_verbs=MappingProxyType(STAND_IN_SKILLS),
+    claims_deadman=_claims_deadman,
+    withheld=MappingProxyType(
+        {
+            "gaze": _NO_LOOK,
+            "watch": _NO_LOOK,
+            "grab": "nobody has said what ground_pick does on the stand-in",
+        }
+    ),
+)
+"""A body of the Microduck's family with less than the Microduck: no gaze, no pose, no mediad, no
+map, no default address and no get-up, its skill verbs gated on its robot's list, and its own
+words. No robot of the family but the Microduck ships, so this is what holds the family's code to
+what it does for any other body."""
+
+
+class StandInAdapter(MicroduckAdapter):
+    """The family's adapter for the stand-in, as a package for another body would subclass it."""
+
+    name = "standin"
+    body = STAND_IN
+
+
 #: Every skill a verb sends, which a shim that has them all lists.
-ALL_SKILLS = sorted({skill for skills in SKILLS_OF.values() for skill in skills})
-#: The calls a Microduck's robotd answers that a Huebot's shim does not answer yet.
+ALL_SKILLS = sorted({skill for skills in STAND_IN_SKILLS.values() for skill in skills})
+#: The calls a Microduck's robotd answers that the stand-in's shim does not.
 _NOT_ON_THE_SHIM = frozenset({up.ROBOT_LOOK.name, up.ROBOT_HEAD.name, up.ROBOT_POSE.name})
 
 
 class FakeShim(FakeRobotd):
-    """Huebot's shim as its maker is asked to build it, over TCP loopback: the robotd above with
-    less of it. It answers what docs/adapters/huebot/README.md asks the shim to answer, as robotd
-    does at the pin Roboglot read it at, and nothing else: `robot.look`, `robot.head` and
-    `robot.pose` are `METHOD_NOT_FOUND` until the shim has them. Its state has no `frames` and no
-    odometry, its `skills` are every skill Huebot's verbs send, `sit_toggle` among them, and it
-    keeps a deadman of its own (`driving`), which is what the shim is asked to keep."""
+    """The stand-in's shim, over TCP loopback: the robotd above with less of it. It answers as
+    robotd does at the pin Roboglot read it at, and nothing else: `robot.look`, `robot.head` and
+    `robot.pose` are `METHOD_NOT_FOUND`. Its state has no `frames` and no odometry, its `skills`
+    are every skill the stand-in's verbs send, `sit_toggle` among them, and it keeps a deadman of
+    its own (`driving`), as robotd does."""
 
     def __init__(
         self,
@@ -799,8 +1029,8 @@ class FakeShim(FakeRobotd):
 
     def driving(self) -> list[float]:
         """The twist the legs are on now: the newest one asked for, until a stop, or until
-        robotd's deadman finds it older than `up.DEADMAN_S`, which is what the shim is asked to
-        keep (`up.SHIM_DEADMAN`)."""
+        robotd's deadman finds it older than `up.DEADMAN_S`, which a shim of the family keeps as
+        robotd does."""
         if self.moved_at is None or self.clock() - self.moved_at > up.DEADMAN_S:
             return [0.0, 0.0, 0.0]
         return list(self.twist)
@@ -814,8 +1044,9 @@ class FakeShim(FakeRobotd):
 
 
 class Member(NamedTuple):
-    """One body of the Microduck's family, for a test that holds both to one behaviour: the fake
-    that answers for it, its `Body`, and the adapter that drives it over its transport."""
+    """One body of the Microduck's family, for a test that holds the Microduck and the stand-in to
+    one behaviour: the fake that answers for it, its `Body`, and the adapter that drives it over
+    its transport."""
 
     fake: type[FakeRobotd]
     body: Body
@@ -830,9 +1061,10 @@ class Member(NamedTuple):
 
 MEMBERS = (
     Member(FakeRobotd, MICRODUCK, MicroduckAdapter),
-    Member(FakeShim, HUEBOT, HuebotAdapter),
+    Member(FakeShim, STAND_IN, StandInAdapter),
 )
-"""The bodies the family's transport drives, each with the fake that answers for it."""
+"""The bodies the family's transport drives, each with the fake that answers for it: the Microduck,
+and the stand-in for any other body of its family."""
 
 THEIR_TWIST = [0.1, 0.0, 0.2]
 """Where one of the robot's own drivers walks it (`driven_by`)."""

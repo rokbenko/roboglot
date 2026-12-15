@@ -9,7 +9,7 @@ says what is wrong with them, one line for each thing:
 
 What each file has to say is read from the tree this script sits in, so it is run from the tree
 the files were built from: a release runs the copy in the tag's own archive (RELEASING.md, step
-10). `tests/test_workspace.py` holds that tree's eleven `pyproject.toml` files to each other, and
+10). `tests/test_workspace.py` holds that tree's nine `pyproject.toml` files to each other, and
 this holds the files to the tree. Standard library only, so it runs on whatever Python is there.
 """
 

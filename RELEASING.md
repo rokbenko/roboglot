@@ -1,13 +1,13 @@
 # RELEASING.md — what a version says, and how Roboglot ships one
 
-Roboglot is eleven distributions with one version between them. This page is the rule that says
+Roboglot is nine distributions with one version between them. This page is the rule that says
 which release is a patch and which a minor, and then the order a maintainer ships one in. A
 contributor needs only the part about the changelog, and
 [CONTRIBUTING.md](CONTRIBUTING.md#versions-and-releases) says what that asks of a pull request.
 
-- **The eleven** are `roboglot`, and `roboglot-microduck`, `roboglot-lerobot`,
+- **The nine** are `roboglot`, and `roboglot-microduck`, `roboglot-lerobot`,
   `roboglot-rosbridge`, `roboglot-open-duck`, `roboglot-xlerobot`, `roboglot-alohamini`,
-  `roboglot-toddlerbot`, `roboglot-huebot`, `roboglot-moss` and `roboglot-rosarm`.
+  `roboglot-toddlerbot` and `roboglot-rosarm`.
 - **Why there is a rule.** Sixteen releases, 0.1.0 to 0.16.0, were all minors whatever each one
   held, so the number said only that something had shipped. 0.16.1 is the first patch.
   [ADR-0049](docs/adr/0049-a-version-says-what-changed.md) records why it was written down.
@@ -31,10 +31,10 @@ program relies on without reading Roboglot's source.
   `run_counters` reads back from them, which `roboglot log` and people's own scripts read.
 - **The wire protocols that carry a version of their own:** the policy server's
   `roboglot-policy`, the Jetson host daemon's `roboglot-jetson-hostd`, and the bridges that run on
-  the Open Duck Mini, the ToddlerBot and a MOSS rover, `roboglot-open-duck-bridge`,
-  `roboglot-toddlerbot-bridge` and `roboglot-moss-bridge`.
+  the Open Duck Mini and the ToddlerBot, `roboglot-open-duck-bridge` and
+  `roboglot-toddlerbot-bridge`.
 - **Packaging:** the extras' names, which adapters exist, the Python versions Roboglot supports,
-  and the windows that tie the eleven packages together.
+  and the windows that tie the nine packages together.
 - **Safety behaviour:** what the executor refuses, what it asks a person to confirm, and what it
   clips.
 
@@ -150,7 +150,7 @@ rules will not make.
      missing from [docs/guides/mcp.md](docs/guides/mcp.md) or a page counts them wrong, and beside
      it the event kinds a run's transcript holds and the keys of a run's `policy` block, which fail
      when docs/concepts/architecture.md leaves one out;
-   - `tests/test_workspace.py`, which fails when the eleven versions or the windows between them
+   - `tests/test_workspace.py`, which fails when the nine versions or the windows between them
      disagree;
    - `tests/test_public_surface.py`, which holds every command, flag and default, every MCP tool,
      the adapter interface, the variables, the extras, the wire protocols' versions and what
@@ -184,7 +184,7 @@ exception still holds.
 
 ## How the numbers move
 
-Eleven distributions, one version, released together, even when only one of them changed. So
+Nine distributions, one version, released together, even when only one of them changed. So
 nobody has to work out which `roboglot-lerobot` goes with which `roboglot`.
 
 ### The windows between the packages
@@ -193,8 +193,8 @@ nobody has to work out which `roboglot-lerobot` goes with which `roboglot`.
 release up to the next minor (`roboglot>=X.Y.Z,<X.Y+1`), and each of the core's extras allows
 its adapter's the same way.
 
-- **`scripts/set_version.py X.Y.Z`** writes both from the whole version, beside the eleven
-  `__version__` lines. A patch raises every floor in the eleven `pyproject.toml` files to
+- **`scripts/set_version.py X.Y.Z`** writes both from the whole version, beside the nine
+  `__version__` lines. A patch raises every floor in the nine `pyproject.toml` files to
   itself, and a minor or a major moves the whole window.
 - **The window quoted in prose** is edited by hand at every release
   ([Cutting a release](#cutting-a-release) names the three pages).
@@ -231,7 +231,7 @@ its adapter's the same way.
 
 Eighteen steps, in this order. Nothing is released until step 9 pushes the tag. A tag cannot be
 moved or deleted, a published GitHub Release cannot be changed, and no file can be uploaded to
-PyPI twice. So CI proves the release branch before anything reaches `main`, all 22 files are
+PyPI twice. So CI proves the release branch before anything reaches `main`, all 18 files are
 built and checked before the tag exists, and the Release stays a draft until PyPI holds them all.
 
 The commands are for Git Bash on this project's Windows machine. A running MCP server holds
@@ -268,7 +268,7 @@ v=0.16.1 last=0.16.0 out="$(mktemp -d)"
    uv lock
    ```
 
-   It changes the eleven `__version__` lines and every window in the eleven `pyproject.toml`
+   It changes the nine `__version__` lines and every window in the nine `pyproject.toml`
    files, each [moved as above](#the-windows-between-the-packages).
 
    **Then by hand:**
@@ -399,7 +399,7 @@ v=0.16.1 last=0.16.0 out="$(mktemp -d)"
    **A patch cut from the last tag** stops after the first block, because `main` carries work
    the patch leaves out and its merge would carry that work too. Step 9 then tags the release
    commit, and the branch merges into `main` only at step 18.
-9. **Build and check all 22 files, then tag the merge commit**, or on a patch cut from the last
+9. **Build and check all 18 files, then tag the merge commit**, or on a patch cut from the last
    tag, the release commit. Either is the commit checked out after step 8, and a tag is there
    for good, so what it would ship is built from that commit and checked first:
 
@@ -414,8 +414,8 @@ v=0.16.1 last=0.16.0 out="$(mktemp -d)"
    uv publish --dry-run --check-url https://pypi.org/simple/ "$out"/try/*
    ```
 
-   **What proves it:** `check_dist.py` ends on 22 files and nothing wrong, as step 10 explains,
-   `twine` passes each README as PyPI will render it, the eleven wheels install together into
+   **What proves it:** `check_dist.py` ends on 18 files and nothing wrong, as step 10 explains,
+   `twine` passes each README as PyPI will render it, the nine wheels install together into
    one environment, and the dry run refuses no file. A failure stops the release here, with
    nothing tagged.
 
@@ -431,7 +431,7 @@ v=0.16.1 last=0.16.0 out="$(mktemp -d)"
    **The message** is, in this order:
    - a first line that is `vX.Y.Z:` and a lowercase clause, the one the merge carries
    - paragraphs on what changed
-   - the line `Eleven distributions, one version between them:` naming all eleven
+   - the line `Nine distributions, one version between them:` naming all nine
    - last, `The full note is in CHANGELOG.md.`
 
    **Its voice.** It goes out under the maintainer's name, so it keeps the first two rules of
@@ -451,15 +451,15 @@ v=0.16.1 last=0.16.0 out="$(mktemp -d)"
     uv run --no-sync python "$out/src/scripts/check_dist.py" "$out/dist"
     ```
 
-    **What proves it:** the last line it prints says 22 files and nothing wrong. Otherwise the
+    **What proves it:** the last line it prints says 18 files and nothing wrong. Otherwise the
     script prints a line for each thing wrong and exits 1, and then none of the files is
     published.
 
-    **What the script checks.** It opens all of them, eleven wheels and eleven sdists, and holds
+    **What the script checks.** It opens all of them, nine wheels and nine sdists, and holds
     each to the tree it was run from, here the archive of the tag:
     - the names and the version
     - the licence, with LICENSE and NOTICE inside
-    - the windows between the eleven
+    - the windows between the nine
     - the classifiers and the addresses
     - `py.typed`
     - no test and no example's log
@@ -472,7 +472,7 @@ v=0.16.1 last=0.16.0 out="$(mktemp -d)"
     **Why not the checkout.** The core's wheel takes `roboglot/` and `tasks/` whole, and its
     sdist takes those and `bridge/`, so a file the checkout has and no commit does would ship.
     The archive holds exactly what the tag names.
-11. **The GitHub Release, as a draft**, with all twenty-two attached:
+11. **The GitHub Release, as a draft**, with all eighteen attached:
 
     ```bash
     gh release create "v$v" --draft --verify-tag -R rokbenko/roboglot \
@@ -485,12 +485,11 @@ v=0.16.1 last=0.16.0 out="$(mktemp -d)"
     must not leave a Release that offers files PyPI does not have.
 12. **Publish to PyPI, one name at a time, the core first.** Every adapter depends on it, and a
     resolver that meets `roboglot-lerobot` before `roboglot` has nothing to resolve against.
-    Huebot needs the Microduck's package and rosarm needs rosbridge's, so each comes after the
-    one it needs.
+    The rosarm package needs rosbridge's, so it comes after the one it needs.
 
     ```bash
     export UV_PUBLISH_TOKEN="$(grep '^UV_PUBLISH_TOKEN=' .env | cut -d= -f2-)"
-    for n in roboglot roboglot_microduck roboglot_lerobot roboglot_rosbridge roboglot_rosarm roboglot_huebot roboglot_open_duck roboglot_xlerobot roboglot_alohamini roboglot_toddlerbot roboglot_moss; do
+    for n in roboglot roboglot_microduck roboglot_lerobot roboglot_rosbridge roboglot_rosarm roboglot_open_duck roboglot_xlerobot roboglot_alohamini roboglot_toddlerbot; do
       uv publish --check-url https://pypi.org/simple/ "$out"/dist/"$n"-"$v"[-.]* || break
     done
     ```
@@ -508,14 +507,14 @@ v=0.16.1 last=0.16.0 out="$(mktemp -d)"
 13. **Compare every hash in three places, then publish the Release.**
 
     ```bash
-    names="roboglot roboglot-microduck roboglot-lerobot roboglot-rosbridge roboglot-open-duck roboglot-xlerobot roboglot-alohamini roboglot-toddlerbot roboglot-huebot roboglot-moss roboglot-rosarm"
+    names="roboglot roboglot-microduck roboglot-lerobot roboglot-rosbridge roboglot-open-duck roboglot-xlerobot roboglot-alohamini roboglot-toddlerbot roboglot-rosarm"
     (cd "$out/dist" && sha256sum *) | awk '{sub(/^\*/, "", $2); print "sha256:" $1, $2}' | sort > "$out/local.txt"
     for n in $names; do curl -s "https://pypi.org/pypi/$n/$v/json" | python -c "import json, sys; [print('sha256:' + u['digests']['sha256'], u['filename']) for u in json.load(sys.stdin)['urls']]"; done | tr -d '\r' | sort > "$out/pypi.txt"
     gh release view "v$v" -R rokbenko/roboglot --json assets --jq '.assets[] | "\(.digest) \(.name)"' | tr -d '\r' | sort > "$out/github.txt"
     (cd "$out" && wc -l < local.txt && diff local.txt pypi.txt && diff local.txt github.txt && echo "one hash each")
     ```
 
-    **What proves it:** twenty-two lines, and no difference. PyPI's JSON is the verdict and the
+    **What proves it:** eighteen lines, and no difference. PyPI's JSON is the verdict and the
     upload's output is not: it has reported files uploading that never appeared.
 
     **Then publish the Release,** and read it back:
@@ -525,7 +524,7 @@ v=0.16.1 last=0.16.0 out="$(mktemp -d)"
     gh release view "v$v" -R rokbenko/roboglot --json isDraft,assets --jq '"draft \(.isDraft), \(.assets | length) files"'
     ```
 
-    **What proves it:** `draft false, 22 files`. From here the Release cannot be changed.
+    **What proves it:** `draft false, 18 files`. From here the Release cannot be changed.
 14. **Wait for PyPI's simple index**, which is what `uv` resolves from:
 
     ```bash

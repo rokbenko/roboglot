@@ -90,11 +90,6 @@ MOVES_THE_BODY = frozenset(
         "lift",
         "home_arms",
         "perform",
-        "drive_to",
-        "explore",
-        "collect_litter",
-        "pick_and_drop",
-        "stow_arm",
         "go_to_place",
     }
 )
@@ -502,7 +497,7 @@ def solo_hint(needs: Mapping[str, Any], here: RobotManifest | None) -> str:
     Read from the static descriptions, so it costs no connection. It names only robots whose
     adapter is installed, because a manifest is built by the adapter and Roboglot cannot
     describe a body whose package is absent. So the answer is about this machine rather than
-    about the ten Roboglot publishes, and a machine with one robot can only speak for that
+    about the eight Roboglot publishes, and a machine with one robot can only speak for that
     one. A body whose maker never published the figure is not named: unknown is not a yes.
 
     The last sentence is about the pilot's own body and reads its sheet the way the verdict

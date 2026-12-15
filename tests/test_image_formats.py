@@ -109,12 +109,6 @@ async def _toddlerbot(raw: bytes, monkeypatch: pytest.MonkeyPatch, _: Path) -> A
     return await link.get_frame()
 
 
-async def _moss(raw: bytes, _: pytest.MonkeyPatch, __: Path) -> Any:
-    from roboglot_moss.cockpit import _decode
-
-    return _decode(raw)
-
-
 async def _open_duck(raw: bytes, monkeypatch: pytest.MonkeyPatch, _: Path) -> Any:
     from roboglot_open_duck.bridge import OpenDuckBridge
 
@@ -135,13 +129,15 @@ async def _microduck(raw: bytes, monkeypatch: pytest.MonkeyPatch, _: Path) -> An
         return None
 
 
-async def _huebot(raw: bytes, monkeypatch: pytest.MonkeyPatch, _: Path) -> Any:
-    from roboglot_huebot.body import HUEBOT
+async def _family_without_mediad(raw: bytes, monkeypatch: pytest.MonkeyPatch, _: Path) -> Any:
+    """Another body of the Microduck's family, which runs no `mediad` and so reads its
+    `--camera-url` as any snapshot server. No such body ships, so this is the suite's stand-in."""
     from roboglot_microduck.transports import jsonrpc_unix
+    from tests.fake_robotd import STAND_IN
 
     monkeypatch.setattr(jsonrpc_unix, "fetch_still", lambda *a, **k: raw)
     link = jsonrpc_unix.JsonRpcUnixTransport(
-        "tcp://127.0.0.1:9", body=HUEBOT, camera_url="http://127.0.0.1:9/still.jpg"
+        "tcp://127.0.0.1:9", body=STAND_IN, camera_url="http://127.0.0.1:9/still.jpg"
     )
     try:
         return await link._fetch_frame()
@@ -177,8 +173,9 @@ class Site:
 JPEG = ("JPEG",)
 JPEG_OR_PNG = ("JPEG", "PNG")
 """A `--camera-url` names a server of the person's own, and rosbridge's message says which of the
-two it holds. Microduck's `mediad` serves PNG, and Huebot's refusal already asks for one or the
-other. Every other wire below is defined as JPEG by the host at the far end of it."""
+two it holds. Microduck's `mediad` serves PNG, and a family body with no `mediad` refuses
+anything but one or the other. Every other wire below is defined as JPEG by the host at the far
+end of it."""
 
 SITES = [
     Site("the Jetson's snapshot", _host, JPEG),
@@ -186,10 +183,9 @@ SITES = [
     Site("alohamini", _alohamini, JPEG),
     Site("xlerobot", _xlerobot, JPEG),
     Site("toddlerbot", _toddlerbot, JPEG),
-    Site("moss", _moss, JPEG),
     Site("open_duck", _open_duck, JPEG_OR_PNG),
     Site("microduck", _microduck, JPEG_OR_PNG),
-    Site("huebot", _huebot, JPEG_OR_PNG),
+    Site("a family body with no mediad", _family_without_mediad, JPEG_OR_PNG),
     Site("rosbridge", _rosbridge, JPEG_OR_PNG),
     Site("--image", _task_image, FORMATS),
 ]

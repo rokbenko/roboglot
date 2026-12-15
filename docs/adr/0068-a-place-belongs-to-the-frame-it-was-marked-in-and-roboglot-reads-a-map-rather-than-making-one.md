@@ -8,6 +8,10 @@ and MOSS as below, and from a mock's scripted pose. Decision 5's reason, the tea
 was the coordinator team's and went with it, and a real robot's reading still goes in
 `extras["where"]`. See the CHANGELOG's Unreleased entry.
 
+**Amended 2026-12-15:** the MOSS adapter was removed, so places come from odometry, `mapd`,
+rosbridge's `/odom` and a mock's scripted pose. What this record says of MOSS is the record of
+0.35.0 and before. See the CHANGELOG's Unreleased entry.
+
 ## Context
 
 Pollen published two posts on 23 October 2026: contact odometry for the Microduck, read from its

@@ -12,7 +12,7 @@ Where to look, by what you have:
   page `roboglot ui` and the images.
 - **A key, or an LLM server of your own:**
   [something to run with one](#something-to-run-with-a-key-or-a-server).
-- **A robot:** [nine bodies Roboglot has never met](#nine-robots-roboglot-has-never-touched),
+- **A robot:** [seven bodies Roboglot has never met](#seven-robots-roboglot-has-never-touched),
   [the SO-101](#the-so-101), and [something to run on one](#something-to-run-on-a-robot).
 - **A Hugging Face account, a board or a phone:**
   [four bring-ups](#an-endpoint-a-board-and-a-phone).
@@ -21,19 +21,19 @@ Where to look, by what you have:
 
 Each of these needs hardware or an account.
 
-### Nine robots Roboglot has never touched
+### Seven robots Roboglot has never touched
 
-Nine bring-ups still need hardware Roboglot has never touched, one per body that has not met
-any: all of the ten but [the SO-101](#the-so-101). Each ends the same way: flip that backend's
+Seven bring-ups still need hardware Roboglot has never touched, one per body that has not met
+any: all of the eight but [the SO-101](#the-so-101). Each ends the same way: flip that backend's
 row in [`docs/adapters/status.md`](docs/adapters/status.md), and not before.
 
 **The industrial arm's starts earlier,** with an owner and a date for `rosarm:ws`, which only
 Rok can name, and a CI job against a real controller in a container, which can come first. The
 job that runs now, `rosarm contract`, meets a real rosbridge and a stand-in for the driver.
 
-The other eight:
+The other six:
 
-- ⏸ **An Open Duck Mini v2**, the most reachable of the nine because you can build it. Run
+- ⏸ **An Open Duck Mini v2**, the most reachable of the seven because you can build it. Run
   `open_duck:bridge` against a duck you built, work through
   [docs/adapters/open_duck/hardware-checklist.md](docs/adapters/open_duck/hardware-checklist.md), and
   confirm the deadman by pulling Wi-Fi mid-walk. Then the five numbers at the end of that checklist:
@@ -92,30 +92,13 @@ The other eight:
   host and point `alohamini-lookout` at it. What most needs a real robot: whether `+x` is
   physically forward, the camera colour order, how fast the lift travels in mm/s, and whether
   the wrapper really does leave the arms holding.
-- ⏸ **A Huebot**, a kit every order of which its maker's page says ships before Christmas. Its
-  own API is closed, and Roboglot speaks the Microduck's protocol to a shim its maker is writing
-  for it, which nobody has seen. Once the shim answers `hello`, run `huebot:jsonrpc` through
-  [docs/adapters/huebot/hardware-checklist.md](docs/adapters/huebot/hardware-checklist.md),
-  whose first steps test the deadman and `robot.stop` with the feet off the ground.
-  - **What most needs a real robot:** whether the shim answers what [its
-    page](docs/adapters/huebot/README.md#what-huebots-shim-must-answer) asks, the joint order
-    and the sign of the head yaw, which skills it lists, and how Roboglot gets a camera frame,
-    which is the maker's to say.
-  - **`gaze` and `watch`** wait for `robot.look` on Huebot's side.
-- ⏸ **A MOSS rover**, which anyone can print and build from its bill of materials today, and
-  whose kits its maker says are coming soon. Run `moss:cockpit` through
-  [docs/adapters/moss/hardware-checklist.md](docs/adapters/moss/hardware-checklist.md), which
-  starts on blocks as the maker asks. What most needs a real rover: how far one pulse of a turn
-  on the spot turns it, whether the stamp on a nose frame is on the rover's clock, whether the
-  litter mission's own stop ends it when Roboglot's bridge sends it, and whether the arm holds
-  after a cancel.
 - ⏸ **Any rosbridge base.** `rosbridge:ws` against a bridge. It is the one hardware backend
   with neither a lookout task nor a checklist. A team needs no distributed clock to span two
   machines, and has simply never been tried on two.
 
 ### The SO-101
 
-The tenth bring-up happened: an SO-101 arm running `lerobot:real`, first on 2026-09-15, which
+The eighth bring-up happened: an SO-101 arm running `lerobot:real`, first on 2026-09-15, which
 flipped its row in the status page.
 
 <!-- generated: arm-history, by scripts/hardware_docs.py from ARM_BENCH in roboglot/adapters/catalogue.py. Change a row there and run the script, not this block. -->
@@ -438,8 +421,7 @@ What is left to build in this repository, or to run and measure with it.
     while it waits and no longer.
   - **The one that matters near a robot:** whether an LLM server and the detector on a robot's
     own board leave its fifty hertz control loop alone, which on a humanoid is a fall if they do
-    not. A ToddlerBot carries a Jetson, and so does a MOSS rover built on its Jetson option, so
-    that is where it gets answered.
+    not. A ToddlerBot carries a Jetson, so that is where it gets answered.
   - **What to send back** from a board is listed at the end of
     [docs/guides/jetson.md](docs/guides/jetson.md#status).
 - ⏸ **Nobody has asked a real bridge what its robot is.** `rosbridge:ws` reads the topic list

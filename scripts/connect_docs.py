@@ -38,7 +38,7 @@ def _code(text: str) -> str:
 
 
 def connect_rows(page: str) -> str:
-    """One row per real backend of the ten, in the catalogue's order."""
+    """One row per real backend of the eight, in the catalogue's order."""
     rows = [
         [
             f"`{info.name}:{backend}`",
