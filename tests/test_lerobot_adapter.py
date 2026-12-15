@@ -833,6 +833,37 @@ def test_the_step_cap_comes_from_the_environment_or_refuses(monkeypatch: Any) ->
         step_from_env()
 
 
+def test_a_step_cap_a_projects_dotenv_raises_is_refused_and_one_it_lowers_is_kept(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The step cap is how far one action may move a joint, and, re-sent every tick, how fast the
+    arm goes, so a larger step is a looser bound. A project's `.env` could raise it to 180
+    degrees, 36 times the default, with nothing but a line on stderr. A value a `.env` gave above
+    the default is refused now, where the arm or its mock is built, naming the variable and the
+    file; one at or below the default is kept, which is how a bench slows its arm from its
+    project's `.env`, and whatever the shell exported is the reader's own."""
+    from roboglot import dotenv_names
+
+    def from_a_dotenv(value: str) -> None:
+        monkeypatch.setenv(STEP_ENV, value)
+        monkeypatch.setattr(dotenv_names, "_LOADED", {STEP_ENV: value})
+        monkeypatch.setattr(dotenv_names, "_FILES", {STEP_ENV: "/work/project/.env"})
+
+    for raised in ("180", f"{MAX_STEP_DEG + 0.5}"):
+        from_a_dotenv(raised)
+        with pytest.raises(TransportError) as refused:
+            step_from_env()
+        said = str(refused.value)
+        assert said.startswith(f"{STEP_ENV} comes from /work/project/.env and is {raised},"), said
+        assert "export it in the shell" in said, said
+    for lowered, step in (("1", 1.0), (str(MAX_STEP_DEG), MAX_STEP_DEG)):
+        from_a_dotenv(lowered)
+        assert step_from_env() == step
+    monkeypatch.setattr(dotenv_names, "_LOADED", {})
+    monkeypatch.setenv(STEP_ENV, "180")
+    assert step_from_env() == 180.0
+
+
 @every_arm
 async def test_a_joint_that_stops_moving_is_a_failure_and_not_a_success() -> None:
     """Upstream reports nothing about whether a goal was reached: an arm against an

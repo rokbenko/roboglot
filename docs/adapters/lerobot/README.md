@@ -843,8 +843,12 @@ degrees asked to take four seconds takes the four seconds.
 second, so nothing moves faster than 50 degrees a second, whatever `duration_s` says. A time too
 short for the distance is neither refused nor obeyed: the goal runs ahead of the arm, LeRobot
 clips every send to one step from where the joint is, and the joint travels at the cap until it
-is there, later than asked. `ROBOGLOT_LEROBOT_MAX_STEP_DEG` sets another step, above 0 and up to
-180 degrees.
+is there, later than asked.
+
+`ROBOGLOT_LEROBOT_MAX_STEP_DEG` sets another step, above 0 and up to 180 degrees. A project's
+`.env` may only lower it: a step above 5 from a `.env` stops the run before the arm is built,
+naming the file, and a lower one is said on stderr with the default beside it. Export a larger
+step in your shell.
 
 Four exceptions, each on purpose:
 

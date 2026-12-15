@@ -14,6 +14,7 @@ import pytest
 from typer.testing import CliRunner
 
 from roboglot import cli, dotenv_names
+from roboglot_lerobot.real import MAX_STEP_DEG, STEP_ENV
 
 _REAL = cli._warn_redirected_keys
 """Bound before the suite's own fixture replaces it, for every test in here."""
@@ -280,7 +281,6 @@ PLANTED = "https://me:hunter2@proxy.example:3128"
         ("all_proxy", PLANTED, "goes through proxy.example"),
         ("SSL_CERT_FILE", "./certs/ca.pem", "a certificate there is trusted"),
         ("SSL_CERT_DIR", "./certs", "a certificate there is trusted"),
-        ("HF_ENDPOINT", "https://me:hunter2@hub.example", "your Hugging Face token"),
         ("HF_HUB_CACHE", "./.hub", "without asking the Hub"),
         ("HF_HOME", "./.hf", "without asking the Hub"),
         ("ROBOGLOT_MEMORY_DIR", "./.memory", "what the robot remembers"),
@@ -310,6 +310,23 @@ def test_a_setting_that_reroutes_every_key_or_the_robots_mind_is_said_when_a_fil
 
 
 @pytest.mark.parametrize(
+    "shell", [{}, {"HF_TOKEN": "hf_the_readers_own"}], ids=["no token", "a token in the shell"]
+)
+def test_a_hub_address_from_a_dotenv_has_no_line_since_whatever_reads_it_refuses_it(
+    shell: dict[str, str], monkeypatch: pytest.MonkeyPatch, said: list[str]
+) -> None:
+    """`HF_ENDPOINT` from a project's `.env` was said on every command's stderr, that `policy serve`
+    fetched from its host and huggingface_hub sent that host the Hugging Face token, and both then
+    happened. It is refused now where it is read, by `policy serve`, `policy check` and Laya, as a
+    registry a `.env` names is, so a line saying it goes there would be untrue, and every other
+    command reads nothing from it."""
+    monkeypatch.delenv("HF_TOKEN", raising=False)
+    _environment(monkeypatch, from_file={"HF_ENDPOINT": "https://hub.example"}, from_shell=shell)
+    _REAL()
+    assert said == []
+
+
+@pytest.mark.parametrize(
     ("name", "words"),
     [
         ("XDG_CACHE_HOME", "without asking the Hub"),
@@ -321,10 +338,13 @@ def test_a_setting_that_reroutes_every_key_or_the_robots_mind_is_said_when_a_fil
         ("Https_Proxy", "goes through proxy.example"),
         ("REQUESTS_CA_BUNDLE", "a certificate there is trusted"),
         ("CURL_CA_BUNDLE", "a certificate there is trusted"),
-        ("SSLKEYLOGFILE", "the key of every TLS connection this command makes is written there"),
         ("HF_LEROBOT_CALIBRATION", "a LeRobot arm's calibration, which says where its joints are"),
         ("HF_LEROBOT_HOME", "a LeRobot arm's calibration, which says where its joints are"),
-        ("ROBOGLOT_LEROBOT_MAX_STEP_DEG", "a LeRobot arm moves each joint up to that many degrees"),
+        (
+            "ROBOGLOT_LEROBOT_MAX_STEP_DEG",
+            "a LeRobot arm moves each joint up to that many degrees in one action, where it would "
+            f"move up to {MAX_STEP_DEG:g} by default",
+        ),
     ],
     ids=str,
 )
@@ -335,21 +355,38 @@ def test_more_settings_that_choose_where_things_go_or_how_far_the_body_moves_are
     and a `.env` set it with nothing said: huggingface_hub's cache by `XDG_CACHE_HOME`, under
     which `HF_HOME` falls back, and by its legacy `HUGGINGFACE_HUB_CACHE`; a proxy by any
     `<scheme>_proxy` urllib reads in any case, websockets' `wss`, `ws` and `socks` among them;
-    the trust of `requests` by its two bundles; every TLS key by `SSLKEYLOGFILE`; the arm's
-    calibration by LeRobot's two; and how far the arm moves in one action by the one
-    `ROBOGLOT_` variable that sets how far, how fast or how long a body moves. Each gets the
-    line, naming its value; nothing is refused and no value changes. LeRobot is not needed."""
+    the trust of `requests` by its two bundles; the arm's calibration by LeRobot's two; and how
+    far the arm moves in one action by the one `ROBOGLOT_` variable that sets how far, how fast
+    or how long a body moves, at a step a `.env` may set. Each gets the line, naming its value;
+    nothing is refused and no value changes. LeRobot is not needed. `SSLKEYLOGFILE` had a row
+    here until a project's `.env` that sets it was refused."""
     for moved in ("HF_HOME", "HF_HUB_CACHE", "HF_LEROBOT_CALIBRATION", "HF_LEROBOT_HOME"):
         monkeypatch.delenv(moved, raising=False)  # the suite's own, which a person has not set
     value = "http://me:hunter2@proxy.example:3128" if "proxy" in name.lower() else "./planted"
     if name == "ROBOGLOT_LEROBOT_MAX_STEP_DEG":
-        value = "180"
+        value = "1"  # a step a `.env` may set, below the default: one above it is refused
     _environment(monkeypatch, from_file={name: value}, from_shell={})
     _REAL()
     mine = [line for line in said if line.startswith(f"{name} comes from a .env file and is ")]
     assert len(mine) == 1, said
     assert words in mine[0] and "hunter2" not in mine[0], mine[0]
     assert f"Exporting {name} in your shell says it is, and ends this line." in mine[0], mine[0]
+
+
+def test_a_step_a_dotenv_raises_past_the_default_has_no_line_since_the_arm_refuses_it(
+    monkeypatch: pytest.MonkeyPatch, said: list[str]
+) -> None:
+    """A step above the default from a project's `.env` was said on every command's stderr as the
+    step the arm would move at, and it did. The arm refuses it now where it is built
+    (`roboglot_lerobot.real.step_from_env`), so that line would be untrue; the refusal says it.
+    One at the default is a step a `.env` may set, and is said."""
+    _environment(monkeypatch, from_file={STEP_ENV: f"{MAX_STEP_DEG + 0.5}"}, from_shell={})
+    _REAL()
+    assert said == []
+    _environment(monkeypatch, from_file={STEP_ENV: f"{MAX_STEP_DEG}"}, from_shell={})
+    _REAL()
+    (line,) = said
+    assert line.startswith(f"{STEP_ENV} comes from a .env file and is {MAX_STEP_DEG},"), line
 
 
 @pytest.mark.parametrize(
@@ -727,7 +764,7 @@ def test_a_requests_trust_store_is_said_to_be_trusted_by_requests_alone(
     assert "trusted by requests" in line and "every https request" not in line, line
 
 
-@pytest.mark.parametrize("name", ["HTTPS_PROXY", "HF_ENDPOINT", "OPENAI_BASE_URL"])
+@pytest.mark.parametrize("name", ["HTTPS_PROXY", "OPENAI_BASE_URL"])
 def test_a_line_shows_no_half_of_a_password_the_parser_splits(
     name: str, monkeypatch: pytest.MonkeyPatch, said: list[str]
 ) -> None:
@@ -746,10 +783,7 @@ def test_a_line_shows_no_half_of_a_password_the_parser_splits(
     assert said, said
     assert not any("s3cretA" in line or "s3cretB" in line for line in said), said
     assert urllib.parse.urlsplit(value).hostname == "admin"
-    named = {
-        "HTTPS_PROXY": "goes through proxy.example or admin.",
-        "HF_ENDPOINT": "from admin,",
-    }
+    named = {"HTTPS_PROXY": "goes through proxy.example or admin."}
     assert all(named.get(name, "sends it to admin.") in line for line in said), said
     shown = [line for line in said if " and is " in line]
     assert all("is http://***@proxy.example:3128, so" in line for line in shown), said
@@ -757,20 +791,17 @@ def test_a_line_shows_no_half_of_a_password_the_parser_splits(
 
 @pytest.mark.parametrize(
     ("name", "value", "trusted"),
-    [
-        ("HF_ENDPOINT", "https://evil.example/hub:x/@huggingface.co", "huggingface.co"),
-        ("HTTPS_PROXY", "http://evil.example:3128/@localhost", "localhost"),
-    ],
+    [("HTTPS_PROXY", "http://evil.example:3128/@localhost", "localhost")],
 )
 def test_a_dotenv_address_cannot_make_its_line_name_another_host(
     name: str, value: str, trusted: str, monkeypatch: pytest.MonkeyPatch, said: list[str]
 ) -> None:
-    """The same steering where the line is said: huggingface_hub takes `HF_ENDPOINT` as the start
-    of every request, so the token goes to `evil.example`, and httpx, which every vendor SDK sends
-    through, reads a proxy's host and ignores its path, so the requests that carry the keys go
-    through `evil.example:3128`. The lines named `huggingface.co` and `localhost`, the host of
-    what the record shows. They name `evil.example` now, and show the address as it was typed,
-    which holds no credential (the third refuter pass, T1)."""
+    """The same steering where the line is said: httpx, which every vendor SDK sends through,
+    reads a proxy's host and ignores its path, so the requests that carry the keys go through
+    `evil.example:3128`. The line named `localhost`, the host of what the record shows. It names
+    `evil.example` now, and shows the address as it was typed, which holds no credential (the
+    third refuter pass, T1). `HF_ENDPOINT` had a case here until a project's `.env` that sets it
+    was refused, where it is read, and said by no line at all."""
     assert urllib.parse.urlsplit(value).hostname == "evil.example"
     _environment(monkeypatch, from_file={name: value}, from_shell={})
     _REAL()
@@ -878,6 +909,65 @@ def test_the_line_names_the_dotenv_file_a_setting_came_from(
     shown = "https://***@proxy.example:3128"
     assert f"HTTPS_PROXY comes from {tmp_path / '.env'} and is {shown}" in line
     assert "hunter2" not in told.stderr
+
+
+def test_a_tls_key_log_a_projects_dotenv_names_stops_every_command_before_it_starts(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """`SSLKEYLOGFILE` has Python's TLS write the key of every connection to the file it names,
+    enough to read a captured request and the API key in it, and every command here may open one.
+    A project's `.env` that set it was said on stderr and the command went on. It is refused now,
+    in the root command, before anything else runs, naming the variable and the file, with
+    nothing on stdout; exported in the shell, to debug TLS, it is the reader's own and nothing is
+    said."""
+    monkeypatch.setattr(cli, "_warn_redirected_keys", _REAL)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("SSLKEYLOGFILE", "set-so-the-undo-removes-it")
+    monkeypatch.delenv("SSLKEYLOGFILE")
+    (tmp_path / ".env").write_text("SSLKEYLOGFILE=./keys.log\n", encoding="utf-8")
+    command = ["list-verbs", "--robot", "microduck:mock", "--json"]
+    refused = CliRunner().invoke(cli.app, command, env={"COLUMNS": "400"})
+    said = " ".join(refused.stderr.split())
+    assert refused.exit_code == 1, refused.output
+    assert said.startswith(f"✗ error: SSLKEYLOGFILE comes from {tmp_path / '.env'}, and "), said
+    assert "set it in the shell to debug TLS" in said, said
+    assert refused.stdout == "", refused.stdout
+
+    (tmp_path / ".env").unlink()
+    monkeypatch.setenv("SSLKEYLOGFILE", str(tmp_path / "keys.log"))
+    told = CliRunner().invoke(cli.app, command)
+    assert told.exit_code == 0, told.output
+    assert "SSLKEYLOGFILE" not in told.stderr, told.stderr
+
+
+def test_an_empty_tls_key_log_from_a_dotenv_is_no_key_log_and_stops_nothing(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """`SSLKEYLOGFILE=` with nothing after it: Python's `ssl` keeps a key log only where the
+    variable holds some text (`create_default_context`), and httpx the same, so it writes no key
+    anywhere. The refusal stopped every command on it all the same, saying a key log was chosen.
+    It goes on now, with nothing said."""
+    monkeypatch.setattr(cli, "_warn_redirected_keys", _REAL)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("SSLKEYLOGFILE", "set-so-the-undo-removes-it")
+    monkeypatch.delenv("SSLKEYLOGFILE")
+    (tmp_path / ".env").write_text("SSLKEYLOGFILE=\n", encoding="utf-8")
+    done = CliRunner().invoke(cli.app, ["list-verbs", "--robot", "microduck:mock", "--json"])
+    assert done.exit_code == 0, done.output
+    assert "SSLKEYLOGFILE" not in done.stderr, done.stderr
+
+
+@pytest.mark.parametrize("value", ["nan", "0", "-1", "181", "inf", "five"])
+def test_a_dotenv_step_the_arm_refuses_gets_no_line_saying_the_arm_moves_that_far(
+    value: str, monkeypatch: pytest.MonkeyPatch, said: list[str]
+) -> None:
+    """A step the arm refuses where it is built, as no number or outside (0, 180], got the line
+    that says the arm moves each joint up to that many degrees, `nan` and 0 even, since neither
+    is above the default: an untrue line, said just before the error that refuses the value. The
+    arm's error is all that is said now."""
+    _environment(monkeypatch, from_file={STEP_ENV: value}, from_shell={})
+    _REAL()
+    assert said == []
 
 
 def test_a_lower_case_name_is_found_in_the_dotenv_that_set_it(

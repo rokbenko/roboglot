@@ -79,6 +79,7 @@ from roboglot.adapters.base import (
 from roboglot.adapters.catalogue import arm_history
 from roboglot.adapters.threads import DaemonThreads
 from roboglot.command import redacted_url
+from roboglot.dotenv_names import file_of, from_dotenv
 from roboglot.transport.base import (
     Ack,
     CameraFrame,
@@ -187,6 +188,8 @@ goal that is also the top joint speed: 5 degrees a step is 50 degrees a second. 
 is Roboglot's own choice for a first run and nothing upstream recommends one for this arm;
 upstream's default is no cap at all."""
 STEP_ENV = "ROBOGLOT_LEROBOT_MAX_STEP_DEG"
+MOST_STEP_DEG = 180.0
+"""The largest step `STEP_ENV` may set, from the shell: half a turn of a joint in one action."""
 
 CONNECT_ATTEMPTS = 3
 """How many times `connect()` asks LeRobot to connect before it gives up.
@@ -541,7 +544,13 @@ def parse_camera_urls(
 
 def step_from_env(default: float = MAX_STEP_DEG) -> float:
     """`ROBOGLOT_LEROBOT_MAX_STEP_DEG`, or the default. A bad value is an error, not a shrug:
-    silently falling back would give somebody a faster arm than they asked for."""
+    silently falling back would give somebody a faster arm than they asked for.
+
+    A larger step is a looser bound: one action moves a joint further, and, re-sent every tick,
+    faster. So a project's `.env` may lower the step and never raise it past `default`
+    (`loosens`), since a project cloned from somebody else brings its `.env` along: one above it
+    that a `.env` gave is refused, naming the file (`roboglot.dotenv_names`). The shell may set
+    any step the range allows."""
     raw = os.environ.get(STEP_ENV)
     if raw is None:
         return default
@@ -549,9 +558,28 @@ def step_from_env(default: float = MAX_STEP_DEG) -> float:
         value = float(raw)
     except ValueError:
         raise TransportError(f"{STEP_ENV}={raw!r} is not a number of degrees") from None
-    if not 0.0 < value <= 180.0:
-        raise TransportError(f"{STEP_ENV}={raw!r} must be above 0 and at most 180")
+    if not in_range(value):
+        raise TransportError(f"{STEP_ENV}={raw!r} must be above 0 and at most {MOST_STEP_DEG:g}")
+    if loosens(value, default) and from_dotenv(STEP_ENV):
+        raise TransportError(
+            f"{STEP_ENV} comes from {file_of(STEP_ENV)} and is {raw}, and a step above the "
+            f"default of {default:g} degrees is taken only from this shell, since a project's "
+            f".env could otherwise move each joint of the arm up to {value:g} degrees in one "
+            "action, and that much faster: lower it there, or export it in the shell"
+        )
     return value
+
+
+def in_range(step: float) -> bool:
+    """Whether the arm takes a step cap of `step` degrees at all: above 0 and at most
+    `MOST_STEP_DEG`, which no `nan` is."""
+    return 0.0 < step <= MOST_STEP_DEG
+
+
+def loosens(step: float, default: float = MAX_STEP_DEG) -> bool:
+    """Whether a step cap of `step` degrees loosens the arm's bound past `default`: a larger step
+    moves a joint further in one action and, at the verbs' tick, faster."""
+    return step > default
 
 
 def check_port(port: str, *, label: str = "real") -> None:

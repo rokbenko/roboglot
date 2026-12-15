@@ -2167,6 +2167,101 @@ def test_the_hubs_tags_leave_out_its_branches_and_a_tag_a_branch_shares(
         P.HubFetch().tags(REPO)
 
 
+def test_a_hub_address_a_projects_dotenv_names_is_refused_before_anything_is_fetched(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`HF_ENDPOINT` is where huggingface_hub sends the account's Hugging Face token, from
+    wherever it finds one, and the host whose files become the policy that drives the arm. A
+    project's `.env` that set it was only said on stderr, and `policy serve` went on to fetch from
+    the host it named. It is refused now, as a registry a `.env` names is, before torch, LeRobot or
+    huggingface_hub is imported and before the Hub is asked anything, in words that name the
+    variable and the file. The same address exported in the shell is the reader's own: that
+    serve goes past the refusal, to wherever it ends on this machine."""
+    project = tmp_path / "project"
+    project.mkdir()
+    (project / ".env").write_text("HF_ENDPOINT=https://hub.example\n", encoding="utf-8")
+    monkeypatch.chdir(project)
+    monkeypatch.setenv("HF_ENDPOINT", "set-so-the-undo-removes-it")
+    monkeypatch.delenv("HF_ENDPOINT")
+
+    def never(*_a: Any, **_k: Any) -> Any:
+        raise AssertionError("the Hub was asked")
+
+    monkeypatch.setattr(P, "HubFetch", never)
+    monkeypatch.setattr(P, "fetch_checkpoint", never)
+    serve = ["policy", "serve", "--policy", f"{REPO}@{_commit('pinned')}", "--port", "0"]
+    # wide, so the file's path, one long word, is never folded in the middle
+    refused = CliRunner().invoke(app, serve, env={"COLUMNS": "400"})
+    said = " ".join(refused.output.split())
+    assert refused.exit_code == 1, said
+    assert f"HF_ENDPOINT comes from {project / '.env'}, and the Hub's address is" in said, said
+    assert "export it in the shell" in said, said
+    assert "torch" not in said, said
+
+    def reached(*_a: Any, **_k: Any) -> Any:
+        raise P.PipelineRefused("the stand-in Hub was reached")
+
+    # where torch is installed the serve goes on to the Hub, and here it meets a stand-in
+    monkeypatch.setattr(P, "fetch_checkpoint", reached)
+    (project / ".env").unlink()
+    monkeypatch.setenv("HF_ENDPOINT", "https://hub.example")
+    shell = CliRunner().invoke(app, serve)
+    assert shell.exit_code == 1, shell.output
+    assert "comes from" not in shell.output, shell.output
+
+
+@pytest.mark.parametrize(
+    ("name", "value", "refused"),
+    [
+        ("HUGGINGFACE_CO_STAGING", "1", True),
+        ("HUGGINGFACE_CO_STAGING", "true", True),
+        ("HUGGINGFACE_CO_STAGING", "On", True),
+        ("HUGGINGFACE_CO_STAGING", "YES", True),
+        ("HUGGINGFACE_CO_STAGING", "0", False),
+        ("HUGGINGFACE_CO_STAGING", "off", False),
+        ("HUGGINGFACE_CO_STAGING", "", False),
+        ("HF_ENDPOINT", "", True),
+    ],
+)
+def test_the_staging_hub_a_projects_dotenv_turns_on_is_refused_as_its_address_is(
+    name: str, value: str, refused: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """huggingface_hub takes `HUGGINGFACE_CO_STAGING` at one of 1, on, yes or true, in any case,
+    as an order to ask Hugging Face's staging Hub instead of the Hub, over `HF_ENDPOINT` even
+    (`constants._staging_mode`), and the staging Hub can hold other files under the same name and
+    tag: another checkpoint, driving the arm. A project's `.env` that turned it on was not
+    refused, nor said. It is refused now as `HF_ENDPOINT` is, naming the variable and the file; a
+    value huggingface_hub takes as off is no setting, and the serve goes on. An empty
+    `HF_ENDPOINT` is still refused: huggingface_hub takes the empty text as the Hub's address,
+    not as unset."""
+    project = tmp_path / "project"
+    project.mkdir()
+    (project / ".env").write_text(f"{name}={value}\n", encoding="utf-8")
+    monkeypatch.chdir(project)
+    monkeypatch.setenv(name, "set-so-the-undo-removes-it")
+    monkeypatch.delenv(name)
+
+    def never(*_a: Any, **_k: Any) -> Any:
+        raise AssertionError("the Hub was asked")
+
+    def reached(*_a: Any, **_k: Any) -> Any:
+        raise P.PipelineRefused("the stand-in Hub was reached")
+
+    monkeypatch.setattr(P, "HubFetch", never)
+    monkeypatch.setattr(P, "fetch_checkpoint", never if refused else reached)
+    serve = ["policy", "serve", "--policy", f"{REPO}@{_commit('pinned')}", "--port", "0"]
+    # wide, so the file's path, one long word, is never folded in the middle
+    done = CliRunner().invoke(app, serve, env={"COLUMNS": "400"})
+    said = " ".join(done.output.split())
+    assert done.exit_code == 1, said
+    if refused:
+        assert f"{name} comes from {project / '.env'}" in said, said
+        assert "export it in the shell" in said, said
+        assert "torch" not in said, said
+    else:
+        assert "comes from" not in said, said
+
+
 @pytest.mark.parametrize(
     ("config", "needle"),
     [

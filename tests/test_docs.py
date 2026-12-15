@@ -2216,7 +2216,15 @@ def test_no_page_or_string_offers_what_went_with_the_simulators() -> None:
     """Every simulator went in one release, with the commands, flags, extras and variables only
     they had, and a page or a help string that still offers one sends a reader to a spelling
     that fails at `--robot`, or at the parser. Code is read as it is, comments and all, since a
-    comment that names a removed command is how one comes back."""
+    comment that names a removed command is how one comes back.
+
+    One place may spell the variables, once each: the CLI's table of what it says does nothing
+    when it finds one set (`cli._GONE_WITH_THE_SIMULATORS`), as `_REMOVED_ENV_NAMES` lets the
+    same warner spell `ROBOGLOT_TRACE`. A second spelling anywhere in `roboglot/cli.py` is found
+    as before, and that the warner says each does nothing is `tests/test_removed.py`'s to prove."""
+    from roboglot.cli import _GONE_WITH_THE_SIMULATORS
+
+    warner = REPO / "roboglot" / "cli.py"
     sources = [
         *_living_docs(),
         REPO / ".env.example",
@@ -2236,8 +2244,11 @@ def test_no_page_or_string_offers_what_went_with_the_simulators() -> None:
         text = path.read_text(encoding="utf-8")
         for spelling in _SIMULATOR_SPELLINGS:
             for match in re.finditer(spelling, text):
+                said = match.group(0)
+                if path == warner and said in _GONE_WITH_THE_SIMULATORS and text.count(said) == 1:
+                    continue
                 line = text.count("\n", 0, match.start()) + 1
-                found.append(f"{path.relative_to(REPO).as_posix()}:{line}: {match.group(0)}")
+                found.append(f"{path.relative_to(REPO).as_posix()}:{line}: {said}")
     assert not found, "these still offer what went with the simulators:\n" + "\n".join(found)
 
 
