@@ -278,6 +278,22 @@ same order. So does the page's Stop in a session the page drives:
 On an arm with a rest pose, which the session folds as it opens and as it closes, that press
 also brakes what it lands on.
 
+**Before the opening fold of an arm away from its pose,** the session counts 3 seconds for the
+hands that held it through the connect, as a run does, and names the one press it has then. Behind
+the page that is Stop in the page. At the keyboard, captured on `lerobot:mock` with its pose
+recorded away from where it stands:
+
+```
+note     folding the arm to its rest pose in 3 s: take your hands away from it
+         now. Ctrl-C stops it before it moves
+```
+
+A press in the count keeps the fold from starting, and nothing folds the arm in the close either:
+
+```
+brake    the session was stopped before its first fold: the arm was not moved, and nothing was released
+```
+
 **During either fold,** it stops that fold where the arm is. A stop holds the arm there, nothing
 folds it again, and drive says:
 

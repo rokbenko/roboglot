@@ -1448,6 +1448,142 @@ async def test_the_pages_stop_during_the_opening_fold_stops_it_as_a_press_does(
     )
 
 
+class _Count:
+    """The arm mock's clock, its sleeps written in `seen` beside the lines the session says, the
+    folds beside them (`_Folds`), and with `hold`, the count before the first fold held open until
+    a press cancels it, its start marked by `counting`."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch, *, hold: bool = False) -> None:
+        from roboglot.release import HANDS_AWAY_S
+        from roboglot_lerobot.mock import LeRobotMock, MockClock
+
+        self.seen: list[tuple[str, Any]] = []
+        self.counting = asyncio.Event()
+        self.arms: list[Any] = []
+        never = asyncio.Event()
+        own = MockClock.sleep
+        count = self
+
+        async def sleep(clock: Any, seconds: float) -> None:
+            count.seen.append(("sleep", seconds))
+            if hold and seconds == HANDS_AWAY_S:
+                count.counting.set()
+                await never.wait()
+            await own(clock, seconds)
+
+        async def drive_to_rest(
+            arm: Any, goal: dict[str, float], recorded: dict[str, float]
+        ) -> RestResult:
+            count.arms.append(arm)
+            count.seen.append(("fold", None))
+            return RestResult("arrived", "a stand-in fold")
+
+        monkeypatch.setattr(MockClock, "sleep", sleep)
+        monkeypatch.setattr(LeRobotMock, "_drive_to_rest", drive_to_rest)
+
+    def say(self, line: str) -> None:
+        self.seen.append(("said", line))
+
+    def said(self) -> list[str]:
+        return [line for kind, line in self.seen if kind == "said"]
+
+
+def _an_arm_in_its_fold(tmp_path: Path) -> Path:
+    """A registry holding the arm's mock with its rest pose where the mock stands."""
+    from roboglot.registry import Registry
+    from roboglot_lerobot.mock import REST
+
+    registry = tmp_path / "registry"
+    added = runner.invoke(
+        app, ["robot", "add", "arm-01", "lerobot:mock", "--registry-dir", str(registry)]
+    )
+    assert added.exit_code == 0, added.output
+    Registry(registry).update_robot("arm-01", {"rest_pose": dict(REST)})
+    return registry
+
+
+@pytest.mark.parametrize("front", [False, True], ids=["terminal", "page"])
+async def test_a_session_that_finds_the_arm_away_from_its_pose_counts_before_it_folds(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, front: bool
+) -> None:
+    """Connecting takes the arm's torque off for a moment, so a person supports an arm that is not
+    in its fold while it connects, and a run counts `HANDS_AWAY_S` for those hands before its first
+    fold. A session folded it at once after the connect, under them. It counts too now, in the
+    words of whoever hears it: at the terminal a Ctrl-C is the only press while it connects, and
+    behind the page its Stop is. Without the count the first fold comes on the connect's heels."""
+    from roboglot.front import Channel, Front
+    from roboglot.release import HANDS_AWAY_S, STOPS_ON_CTRL_C, STOPS_ON_THE_PAGE, folding_in
+
+    count = _Count(monkeypatch)
+    registry = _arm_with_a_rest_pose(tmp_path)
+    runs = tmp_path / "runs"
+    args = DriveArgs(robot="arm-01", registry_dir=str(registry), llm="fake", runs_dir=str(runs))
+    if front:
+        page = Front(Channel(io.StringIO()), "drive")
+        session = asyncio.ensure_future(run_drive(args, say=count.say, front=page))
+        await asyncio.wait_for(until_async(lambda: count.arms != [], _HANG_S), _HANG_S)
+        page.on_op({"op": "quit"})
+        await asyncio.wait({session}, timeout=_HANG_S)
+    else:
+        await run_drive(args, say=count.say, stream=io.StringIO("quit\n"), keyboard=False)
+    words = folding_in("the arm", STOPS_ON_THE_PAGE if front else STOPS_ON_CTRL_C)
+    said = f"{'note':<8} {words}"
+    assert said in count.said(), count.said()
+    at = count.seen.index(("said", said))
+    assert count.seen[at + 1 :][:2] == [("sleep", HANDS_AWAY_S), ("fold", None)], count.seen
+
+
+async def test_a_session_that_finds_the_arm_in_its_fold_starts_with_no_count(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The count is for an arm the first fold will move: one already lying in its fold, nearly
+    every session, opens as it always did, with no wait and nothing said about hands."""
+    from roboglot.release import HANDS_AWAY_S
+
+    count = _Count(monkeypatch)
+    registry = _an_arm_in_its_fold(tmp_path)
+    args = DriveArgs(
+        robot="arm-01", registry_dir=str(registry), llm="fake", runs_dir=str(tmp_path / "runs")
+    )
+    await run_drive(args, say=count.say, stream=io.StringIO("quit\n"), keyboard=False)
+    assert ("sleep", HANDS_AWAY_S) not in count.seen, count.seen
+    assert not [line for line in count.said() if "take your hands away" in line], count.said()
+
+
+@pytest.mark.parametrize("press", ["ctrl-c", "the page's stop"])
+async def test_a_press_during_the_sessions_count_moves_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, press: str
+) -> None:
+    """A press during the count is a person saying do not move it. The session's close used to
+    take a press made before the opening fold for a session ended before its fold, and folded the
+    arm, under the very hands the count was for. Nothing folds it now, at the start or in the
+    close, and the session says so."""
+    from roboglot.front import Channel, Front
+    from roboglot.mcp_server import COUNT_STOPPED
+
+    count = _Count(monkeypatch, hold=True)
+    registry = _arm_with_a_rest_pose(tmp_path)
+    runs = tmp_path / "runs"
+    args = DriveArgs(robot="arm-01", registry_dir=str(registry), llm="fake", runs_dir=str(runs))
+    page = Front(Channel(io.StringIO()), "drive") if press != "ctrl-c" else None
+    if page is None:
+        session = asyncio.ensure_future(
+            run_drive(args, say=count.say, stream=io.StringIO("quit\n"), keyboard=False)
+        )
+    else:
+        session = asyncio.ensure_future(run_drive(args, say=count.say, front=page))
+    await asyncio.wait_for(count.counting.wait(), _HANG_S)
+    if page is None:
+        session.cancel()
+    else:
+        page.on_op({"op": "stop"})
+    await asyncio.wait({session}, timeout=_HANG_S)
+    assert session.done(), "the session never ended"
+    assert ("fold", None) not in count.seen, "the arm was folded after the press"
+    assert f"{'brake':<8} {COUNT_STOPPED}" in count.said(), count.said()
+    assert _notes(_the_run(runs)).count(COUNT_STOPPED) == 1
+
+
 async def test_the_pages_stop_before_the_connect_says_nothing_of_an_arm(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

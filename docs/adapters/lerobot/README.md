@@ -2170,14 +2170,17 @@ power.
 `torque_disabled()`, so the arm is limp between the port opening and the configuration landing,
 whatever any rest pose says.
 
-- **Start a run with the arm lying in its fold and your hands out of its way.** A run folds the
-  arm once it has connected. Where the arm does not read at its rest pose, the run first says it
-  is folding it in 3 seconds and to take your hands away, the words and the seconds of
-  `roboglot robot release`, and Ctrl-C or q in them stops the run with nothing moved: the arm
-  keeps its torque where it stands, and the close says so. An arm lying in its fold starts with
-  no wait. `roboglot drive` and an MCP session fold it as soon as they have connected, with no
-  count for your hands. So put an arm that is holding itself up
+- **Start a run with the arm lying in its fold and your hands out of its way.** A run, a
+  `roboglot drive` session and an MCP session each fold the arm once it has connected. An arm
+  lying in its fold starts with no wait, so put an arm that is holding itself up
   [down first](#your-arm-is-holding-itself-up-right-now).
+- **Where the arm does not read at its rest pose,** each first says it is folding it in 3 seconds
+  and to take your hands away, the words and the seconds of `roboglot robot release`. A stop in
+  them ends it with nothing moved: the arm keeps its torque where it stands, and the close says
+  so.
+- **Each names its own stop:** Ctrl-C or q for a run at a terminal, Ctrl-C for drive's terminal,
+  and Stop in the page behind the page. An MCP session says it in its log and names none, since
+  nobody there has a key, and only a Ctrl-C where the server runs stops it.
 - **Support the arm for anything else that connects,** a dry run and a `doctor` probe included,
   unless it lies in its fold. `doctor` says so before it connects to a body that is handed to
   people, and says what follows the connect. Captured on `lerobot:mock` registered as `arm-01m`

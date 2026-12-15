@@ -507,10 +507,12 @@ From here the arm moves. There is no command that runs one verb, so either:
   with a fixed script that ignores it.
 
 **Both drive the arm to its rest pose once they have connected,** before you get a turn,
-and back to it before they let go. The MCP session does not count down for your hands first,
-and a run counts 3 seconds only where the arm is away from its pose, so start each with
-the arm lying in its fold and your hands out of its way. An MCP session refuses to start at all
-if it cannot get there, which is the same rule as the run's, moved to the moment the daemon
+and back to it before they let go. Each counts 3 seconds for your hands first, only where the
+arm is away from its pose: the MCP session says so in its log, and only a Ctrl-C where it runs
+stops it.
+
+So start each with the arm lying in its fold and your hands out of its way. An MCP session
+refuses to start at all if it cannot get there, which is the same rule as the run's, moved to the moment the daemon
 comes up.
 
 [Part 2 of the first run](first-run.md#part-2-from-claude-over-mcp) is that MCP session at

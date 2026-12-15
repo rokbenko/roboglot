@@ -1030,6 +1030,110 @@ async def test_a_session_starts_from_and_returns_to_the_rest_pose() -> None:
     assert arm.close_note is None
 
 
+class _Heard(logging.Handler):
+    """This server's log lines, beside the arm mock's sleeps and the start of its folds, in the
+    order they came. With `hold`, the count before the first fold is held open until a press
+    cancels it, its start marked by `counting`."""
+
+    def __init__(self, arm: LeRobotMock, *, hold: bool = False) -> None:
+        from roboglot.release import HANDS_AWAY_S
+
+        super().__init__(logging.INFO)
+        self.seen: list[tuple[str, Any]] = []
+        self.counting = asyncio.Event()
+        never = asyncio.Event()
+        clock, fold = arm.mock_clock, arm._drive_to_rest
+        own = clock.sleep
+
+        async def sleep(seconds: float) -> None:
+            self.seen.append(("sleep", seconds))
+            if hold and seconds == HANDS_AWAY_S:
+                self.counting.set()
+                await never.wait()
+            await own(seconds)
+
+        async def drive_to_rest(goal: dict[str, float], recorded: dict[str, float]) -> Any:
+            self.seen.append(("fold", None))
+            return await fold(goal, recorded)
+
+        clock.sleep = sleep  # type: ignore[method-assign]
+        arm._drive_to_rest = drive_to_rest  # type: ignore[method-assign]
+
+    def emit(self, record: logging.LogRecord) -> None:
+        self.seen.append(("said", record.getMessage()))
+
+    def said(self) -> list[str]:
+        return [str(line) for kind, line in self.seen if kind == "said"]
+
+
+@contextlib.contextmanager
+def _heard(arm: LeRobotMock, *, hold: bool = False) -> Any:
+    heard = _Heard(arm, hold=hold)
+    mcp = logging.getLogger("roboglot.mcp")
+    level = mcp.level
+    mcp.addHandler(heard)
+    mcp.setLevel(logging.INFO)
+    try:
+        yield heard
+    finally:
+        mcp.removeHandler(heard)
+        mcp.setLevel(level)
+
+
+async def test_an_mcp_session_counts_in_its_log_before_folding_an_arm_away_from_its_pose() -> None:
+    """Connecting takes the arm's torque off for a moment, so a person supports an arm that is not
+    in its fold while it connects, and a run counts `HANDS_AWAY_S` for those hands before its first
+    fold. A session folded it at once, under them. It counts too now, said where this server says
+    things, its log, and naming no way to stop it: nobody at an MCP session has a key to press,
+    and what stops the count is what ends the server. Without the count the fold comes at once."""
+    from roboglot.release import HANDS_AWAY_S, folding_in
+
+    arm = _arm_away_from_its_rest_pose()
+    _server, session = build_server(LeRobotAdapter(arm), heartbeat_period_s=0.05)
+    with _heard(arm) as heard:
+        await session.connect()
+        await session.close()
+    said = f"{session.name}: {folding_in('the arm', None)}"
+    assert said in heard.said(), heard.said()
+    assert "Ctrl-C" not in said and "Stop" not in said
+    at = heard.seen.index(("said", said))
+    assert heard.seen[at + 1 :][:2] == [("sleep", HANDS_AWAY_S), ("fold", None)], heard.seen
+
+
+async def test_an_mcp_session_whose_arm_lies_in_its_fold_starts_with_no_count() -> None:
+    """The count is for an arm the first fold will move. One already in its fold starts as it
+    always did, with no wait and nothing said about hands."""
+    from roboglot.release import HANDS_AWAY_S
+
+    arm = LeRobotMock(rest_pose=dict(REST))  # it starts there
+    _server, session = build_server(LeRobotAdapter(arm), heartbeat_period_s=0.05)
+    with _heard(arm) as heard:
+        await session.connect()
+        await session.close()
+    assert ("sleep", HANDS_AWAY_S) not in heard.seen, heard.seen
+    assert not [line for line in heard.said() if "take your hands away" in line], heard.said()
+
+
+async def test_a_press_during_an_mcp_sessions_count_moves_nothing() -> None:
+    """What stops a session at its connect is a cancel of the task serving it, a Ctrl-C where the
+    server runs at a terminal. One during the count left the arm to be folded by the close under
+    the hands the count was for. Nothing folds it now, the server says so, and the arm is closed
+    with its torque as the close decides for an arm away from its pose."""
+    from roboglot.mcp_server import COUNT_STOPPED, build_team_server
+
+    arm = _arm_away_from_its_rest_pose()
+    _server, team = build_team_server({"arm": LeRobotAdapter(arm)}, heartbeat_period_s=0.05)
+    with _heard(arm, hold=True) as heard:
+        connecting = asyncio.ensure_future(team.connect_all())
+        await asyncio.wait_for(heard.counting.wait(), 60)
+        connecting.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(connecting, 60)
+    assert ("fold", None) not in heard.seen, heard.seen
+    assert "rest" not in arm.sequence and arm.sequence[-1] == "close", arm.sequence
+    assert heard.said().count(f"arm: {COUNT_STOPPED}") == 1, heard.said()
+
+
 async def test_a_session_whose_rest_pose_lies_past_the_travel_says_so_once_and_starts(
     caplog: Any,
 ) -> None:

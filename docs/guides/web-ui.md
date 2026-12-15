@@ -342,6 +342,14 @@ network.
 - **In a chat** every Stop brakes, and the session goes on. While the chat's robot connects, or
   once the chat has quit, a Stop is a Ctrl-C there: it stops an arm's fold, and one while the
   robot connects ends the chat ([drive](drive.md)).
+- **Before the first fold of an arm away from its rest pose,** a goal or a chat counts 3 seconds
+  for the hands that held it through the connect, and names this button. A Stop in them ends it
+  with nothing moved:
+
+  ```text
+  folding the arm to its rest pose in 3 s: take your hands away from it now. Stop in the page stops it before it moves
+  ```
+
 - **It stops every goal and chat the page has going,** on every robot, none behind another.
 - **It waits for nothing on its screen.** A screen's own commands, such as reading a robot's
   memory or pausing an endpoint, run beside it, and the screen shows each answer when it comes.

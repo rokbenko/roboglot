@@ -307,7 +307,8 @@ async def _to_its_end(
 def _said_of_the_opening_fold(robot: RobotSession) -> tuple[str | None, str | None]:
     """What is said of the fold the session opened with, where a press ended the connect, and the
     refusal said before it, or None for each, read from what the connect saw
-    (`RobotSession.opening_fold`): `FOLD_STOPPED`; `FOLD_WENT_ON` for a fold told twice that had
+    (`RobotSession.opening_fold`): `COUNT_STOPPED` for a press in the count before it, which then
+    never began; `FOLD_STOPPED`; `FOLD_WENT_ON` for a fold told twice that had
     not ended; `FOLD_DID_NOT_STOP` for one that took the press and went on to its end; and for a
     press on the close the connect makes after a fold that missed, its refusal and then
     `CONNECTS_CLOSE_PRESSED`. A press before any fold began is said nothing of here, and the close
@@ -317,9 +318,12 @@ def _said_of_the_opening_fold(robot: RobotSession) -> tuple[str | None, str | No
     move, a stopped fold was said by the session's logger and by drive, and a fold that took the
     press and ended short of its pose was said to have been pressed on the connect's close, which
     the connect never reached."""
+    from roboglot.mcp_server import COUNT_STOPPED
     from roboglot.release import FOLD_STOPPED, FOLD_WENT_ON
 
     what = robot.opening_fold
+    if what == "counted":
+        return COUNT_STOPPED, None
     if what == "stopped":
         return FOLD_STOPPED, None
     if what == "went on":
@@ -496,6 +500,7 @@ async def run_drive(
     from roboglot.mcp_server import RobotSession, session_memory_key, team_from_flags
     from roboglot.memory import RobotMemory
     from roboglot.registry import Registry, resolve_robot_ref
+    from roboglot.release import STOPS_ON_CTRL_C, STOPS_ON_THE_PAGE
     from roboglot.safety import Budget, Executor, Heartbeat
     from roboglot.space.places import PlaceStore
     from roboglot.verbs.registry import default_registry
@@ -725,6 +730,11 @@ async def run_drive(
         heartbeat=heartbeat,
         detector=detector,
         event_log=event_log,
+        # the count before an arm's first fold, on the terminal or the page, naming the one press
+        # each has while the robot connects: a Ctrl-C, since no key reader runs yet, or the
+        # page's Stop (`release.count_hands_away`)
+        say_count=lambda said: say(f"{'note':<8} {said}"),
+        count_stops=STOPS_ON_THE_PAGE if front is not None else STOPS_ON_CTRL_C,
     )
     if adopted is not None:
         robot.adopt(adopted)

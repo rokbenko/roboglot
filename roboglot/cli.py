@@ -2644,6 +2644,7 @@ def _run_impl(
     )
     from roboglot.perception import DETECTOR_CHOICES, detector_for, explicit_detector
     from roboglot.registry import RegistryError, Resolved, no_rest_pose_refusal
+    from roboglot.release import STOPS_AT_THE_KEYS, STOPS_ON_THE_PAGE
     from roboglot.safety import Aborted, KillSwitch, allow_all
     from roboglot.team.pilots import ADVISORY_FIELDS, member_specs, roster_from_specs
     from roboglot.transport.base import TransportError
@@ -3439,6 +3440,8 @@ def _run_impl(
         task_images=task_images,
         hand_off=hand_off,
         person=person,
+        # the page reads no key, and a Ctrl-C there ends the page and every run
+        count_stops=STOPS_ON_THE_PAGE if front is not None else STOPS_AT_THE_KEYS,
         decision=decision,
         decision_llm=decision_pilot,
         decision_price=decision_price,

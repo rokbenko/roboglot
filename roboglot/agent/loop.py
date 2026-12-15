@@ -32,7 +32,6 @@ from roboglot.adapters.base import (
     close_gripper_if_any,
     go_to_rest_if_any,
     let_go_if_any,
-    reads_at_rest_if_any,
     take_hold_if_any,
 )
 from roboglot.adapters.manifest import RobotManifest, apply_datasheet_override
@@ -462,6 +461,11 @@ class RunConfig:
     prompt and the run is not a dry one, to the same object as `hand_off` when there is one.
     None is an MCP session, a team member, a test and a terminal-less run, and those keep
     torque on at a missed rest pose exactly as they always have."""
+    count_stops: str | None = release.STOPS_AT_THE_KEYS
+    """What stops the count before the arm's first fold (`release.count_hands_away`), in the
+    words of whoever hears it: the kill switch's keys at a terminal, the page's Stop behind the
+    page (`release.STOPS_ON_THE_PAGE`), or None where nobody who hears it has a stop to be told
+    of."""
     task_images: Sequence[NamedPng] = ()
     """Pictures handed to the task by `roboglot run --image`, already PNG and already sized
     (`roboglot.agent.images`). They ride on the first observation and are never trimmed, so a
@@ -1468,31 +1472,21 @@ class AgentLoop:
         Connecting takes torque off for a moment, so somebody supports an arm that is not lying
         in its fold through the connect, and the first fold then drove it to its pose at once,
         under those hands. `roboglot robot release` and `doctor` say they are about to fold and
-        give the same hands `HANDS_AWAY_S` first, and a run now does too, in the same words
-        (`FOLDING_IN`), on the transport's clock as the hand-back's count is, and stopped the way
-        theirs is, by a person's stop: `stopped`, a fresh press on a `--by-hand` run and the kill
-        switch or the page's Stop on any other (`_pressed_during_the_fold`). A heartbeat that
-        fails or a team that stops its members is no reason to leave an arm unfolded, and the
-        count then goes on to its end and the fold after it.
-
-        Only a body handed to people (`supports_hand_off`, the LeRobot arm) with a rest pose, on a
-        run that moves it, and only where its own read does not find it at the pose
-        (`reads_at_rest_if_any`): an arm lying in its fold, nearly every run, starts as it always
-        did, with no wait and nothing said. One whose read cannot tell is counted over, since the
-        fold may move it.
+        give the same hands `HANDS_AWAY_S` first, and a run now does too, by the one count a drive
+        and an MCP session make as well (`release.count_hands_away`): in the words of whoever
+        hears it (`RunConfig.count_stops`), on the transport's clock, and stopped by a person's
+        stop: `stopped`, a fresh press on a `--by-hand` run and the kill switch or the page's Stop
+        on any other (`_pressed_during_the_fold`). A heartbeat that fails or a team that stops its
+        members is no reason to leave an arm unfolded, and the count then goes on to its end and
+        the fold after it. Only an arm that does not read at its pose is counted over, on a run
+        that moves it.
 
         False where a person's stop came first, before the count or during it: nothing moves,
         `_no_fold` keeps the teardown from folding, and `STOPPED_BEFORE_THE_FIRST_FOLD` is said.
         A cancel or a second Ctrl-C during it is the same, and goes on up: the teardown's own fold
         would otherwise come at once under the hands the count was for."""
         cfg = self.cfg
-        transport = cfg.transport
-        if (
-            cfg.dry_run
-            or not getattr(transport, "supports_hand_off", False)
-            or getattr(transport, "rest_pose", None) is None
-            or getattr(transport, "in_hand", None) is True
-        ):
+        if cfg.dry_run:
             return True
         person = cfg.hand_off or cfg.person
 
@@ -1503,34 +1497,24 @@ class AgentLoop:
                 self.executor.abort.is_set() and self._abort_reason() in PERSON_STOPS
             )
 
-        try:
-            if await reads_at_rest_if_any(transport) is True:
-                return True
-            if pressed():
-                # a press while the arm connected or was read: nothing moves after one
-                self._stopped_before_the_first_fold(person)
-                return False
-            seconds = release.HANDS_AWAY_S  # read as it runs, as the hand-back's count reads it
-            said = FOLDING_IN.format(name="the arm", seconds=seconds)
+        def say(said: str) -> None:
             if person is not None:
                 with contextlib.suppress(Exception):  # to them first, whatever the record does
                     person.say(said)
-            with contextlib.suppress(Exception):
-                self._note(said)
-            if pressed():
-                # one made as the line was said, which a watch begun after it may lose to the count
-                self._stopped_before_the_first_fold(person)
-                return False
-            await fold_unless_stopped(functools.partial(transport.sleep, seconds), stopped)
-        except FoldStopped:
-            self._stopped_before_the_first_fold(person)
-            return False
+            self._note(said)
+
+        try:
+            go = await release.count_hands_away(
+                cfg.transport, say=say, stops=cfg.count_stops, stopped=stopped, pressed=pressed
+            )
         except (asyncio.CancelledError, KeyboardInterrupt):
             # wherever it landed, the read, the line or the count: the teardown's fold would come
             # at once, so there is none
             self._stopped_before_the_first_fold(person)
             raise
-        return True
+        if not go:
+            self._stopped_before_the_first_fold(person)
+        return go
 
     def _stopped_before_the_first_fold(self, person: HandOff | None) -> None:
         """No fold from here on, and the person and the record told. Never raises."""

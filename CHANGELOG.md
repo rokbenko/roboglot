@@ -11,15 +11,22 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
 
 ### Changed
 
-- **A run that finds the LeRobot arm away from its rest pose counts 3 seconds before it folds
-  it.** Connecting takes torque off for a moment, so a person supports an arm that is not in its
-  fold while it connects, and the run then drove it to its pose at once, under those hands.
-  It now says `folding the arm to its rest pose in 3 s: take your hands away from it now. Ctrl-C
-  or q stops it before it moves`, the words and the seconds of `roboglot robot release` and
-  `roboglot doctor`, and folds after them. A press in those seconds, or one made while the arm
-  connected, stops the run with nothing moved, and the close keeps the arm's torque on where it
-  stands and says so. A run whose arm reads at its pose starts as before, with no wait.
-  `roboglot drive` and an MCP session still fold at once.
+- **A run, a drive session or an MCP session that finds the LeRobot arm away from its rest pose
+  counts 3 seconds before it folds it.** Connecting takes torque off for a moment, so a person
+  supports an arm that is not in its fold while it connects, and each then drove it to its pose
+  at once, under those hands. A run at a terminal now says `folding the arm to its rest pose in
+  3 s: take your hands away from it now. Ctrl-C or q stops it before it moves`, the words and the
+  seconds of `roboglot robot release` and `roboglot doctor`, and folds after them. A press in
+  those seconds, or one made while the arm connected, stops the run with nothing moved, and the
+  close keeps the arm's torque on where it stands and says so. An arm that reads at its pose
+  starts as before, with no wait.
+- **The count before the arm's fold names the stop of whoever hears it.** Behind the page it
+  ends `Stop in the page stops it before it moves`, since the page reads no key. A drive session
+  at a terminal names Ctrl-C alone, the one press while it connects, and one behind the page
+  names Stop in the page. Either stop then moves nothing, and drive says `the session was stopped
+  before its first fold: the arm was not moved, and nothing was released`. An MCP session says
+  the count in its log and names no stop, since nobody there has a key. Only a Ctrl-C where the
+  server runs stops it.
 - **A rosbridge base whose `/odom` goes silent ends its run, whatever else the link still
   brings.** The heartbeat judged the link as a whole, so a base whose odometry had a pace and
   then stopped, its driver dead or the cable to its motor board out, kept its run for as long as

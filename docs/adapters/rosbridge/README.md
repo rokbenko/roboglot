@@ -198,9 +198,10 @@ one is a slow link.
   pace: once it had one and has brought nothing for longer than its own window, a beat is silent
   however the bridge answers or the camera sends. Its driver has died, or the cable to its motor
   board came out, while rosbridge runs on (see [the stop](#what-a-stop-can-tell-of-a-quiet-link)),
-  and a pilot that went on would drive blind. So the run ends at the second such beat, within
-  `/odom`'s window and two beats of its last message: 2 s at 10 Hz, 11 s at the slowest pace. A
-  base whose `/odom` never had a pace, a single message or none, is not judged so.
+  and a pilot that went on would drive blind.
+* **So the run ends at the second such beat,** within `/odom`'s window and two beats of its last
+  message: 2 s at 10 Hz, 11 s at the slowest pace. A base whose `/odom` never had a pace, a single
+  message or none, is not judged so.
 * **A base that publishes `/odom` only while it moves** meets this every time it stands still
   after a move: its `/odom` had a pace while it moved, and two seconds after it stopped at 10 Hz
   the heartbeat fails and the run ends, with the base standing. Before its first move it has no
@@ -217,8 +218,9 @@ one is a slow link.
   over it for 2.0 s, on /odom, longer than the 1.0 s its streams are given, 2 beats in a row, so
   the link may be gone`, or, with no stream, `reads connected, but the bridge did not answer a
   request for its topic list (/rosapi/topics) within 2 s, 2 beats in a row, so the link may be
-  gone`, or, with `/odom` gone quiet over a link that lives, `reads connected, but /odom has
-  brought nothing for 2.0 s, longer than the 1.0 s its pace gives it, 2 beats in a row, so the
+  gone`.
+* **With `/odom` gone quiet over a link that lives,** the words are `reads connected, but /odom
+  has brought nothing for 2.0 s, longer than the 1.0 s its pace gives it, 2 beats in a row, so the
   base's own driver may be gone`.
 
 ### What a stop can tell of a quiet link
