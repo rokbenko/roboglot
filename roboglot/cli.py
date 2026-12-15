@@ -4308,9 +4308,14 @@ _YES = typer.Option(
     False,
     "--yes",
     "-y",
+    # every question it answers, so a script's author who adds -y reads what it skips: the
+    # confirm gates (`allow_all`), the pilot's doubt (`_yes_to_go`), the watching question
+    # (`acknowledge`, `_yes_watching`) and a task file's own robot (`_files_robots_agreed`)
     help=(
-        "Auto-confirm gated verbs, but for one its backend keeps for a person (careful on "
-        "hardware)."
+        "Say yes for you, asking nobody: to every confirm gate but one its backend keeps for a "
+        f'person, to the pilot\'s "{GO_AHEAD}", to whether you are watching a robot that cannot '
+        "see its own fall, and to connecting a robot only the task file names. Careful on "
+        "hardware."
     ),
     rich_help_panel="Task",
 )

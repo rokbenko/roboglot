@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import sys
 from pathlib import Path
 
 import pytest
@@ -67,6 +68,106 @@ def test_resolve_by_bundled_name() -> None:
     assert resolve_glot_path("hello-world.glot").name == "hello-world.glot"
     with pytest.raises(GlotParseError):
         resolve_glot_path("no-such-duck")
+
+
+@pytest.mark.parametrize(
+    "name", ["notes.txt", "notes.yaml", "notes", "notes.glot.txt", "notes.glot.", "notes.glot "]
+)
+def test_a_task_is_read_only_from_a_file_named_as_one_and_the_refusal_never_says_if_it_is_there(
+    name: str, tmp_path: Path
+) -> None:
+    """`load_glot` read any file that existed, whatever its name, so whoever gave it a path, an
+    MCP client steered by text it read among them, could have Roboglot read any file its user
+    can, and learn from the refusal whether one was there. The owner decided only a task file
+    is read (B12). A file holding a valid task under another name is refused, in the same words
+    as a path where nothing is, and a trailing dot or space, which Windows drops when it opens a
+    file, does not make a name a task file's."""
+    from roboglot.glotfile.parser import NOT_A_TASK_FILE
+
+    there = tmp_path / "there"
+    there.mkdir()
+    (there / "notes.glot").write_text(VALID, encoding="utf-8")
+    if name.rstrip(". ") == name:
+        (there / name).write_text(VALID, encoding="utf-8")
+    refusals = []
+    for folder in (there, tmp_path / "nowhere"):
+        with pytest.raises(GlotParseError) as caught:
+            load_glot(str(folder / name))
+        refusals.append(caught.value.reason)
+    assert refusals == [NOT_A_TASK_FILE, NOT_A_TASK_FILE], refusals
+
+
+@pytest.mark.parametrize("name", ["t.glot", "T.GLOT", "t.Glot", "t.task", "t.brief"])
+def test_a_task_file_loads_whatever_the_case_of_its_ending(name: str, tmp_path: Path) -> None:
+    """The three endings a task file may have are matched in any case, as Windows matches a
+    name, so the rule that refuses every other file refuses no task file somebody saved as
+    `T.GLOT`."""
+    (tmp_path / name).write_text(VALID, encoding="utf-8")
+    assert load_glot(str(tmp_path / name)).name == "t"
+
+
+def test_a_folder_named_as_a_task_file_is_refused_as_no_task_file(tmp_path: Path) -> None:
+    """A folder is never a task, whatever it is called, and its refusal is the one a file of any
+    other name gets."""
+    from roboglot.glotfile.parser import NOT_A_TASK_FILE
+
+    (tmp_path / "x.glot").mkdir()
+    with pytest.raises(GlotParseError) as caught:
+        load_glot(str(tmp_path / "x.glot"))
+    assert caught.value.reason == NOT_A_TASK_FILE
+
+
+def test_a_link_named_as_a_task_file_is_read_only_when_it_leads_to_one(tmp_path: Path) -> None:
+    """A name is all the first check reads, so a link named `x.glot` that leads to any other file
+    would have read that file. What the link leads to is judged by its own name as well: a link
+    to a task file loads, and one to anything else is refused as that file itself would be."""
+    from roboglot.glotfile.parser import NOT_A_TASK_FILE
+
+    (tmp_path / "notes.txt").write_text(VALID, encoding="utf-8")
+    (tmp_path / "real.glot").write_text(VALID, encoding="utf-8")
+    try:
+        (tmp_path / "x.glot").symlink_to(tmp_path / "notes.txt")
+        (tmp_path / "y.glot").symlink_to(tmp_path / "real.glot")
+    except OSError as e:  # Windows makes links only in developer mode or as an administrator
+        pytest.skip(f"this account cannot make a link: {e}")
+    with pytest.raises(GlotParseError) as caught:
+        load_glot(str(tmp_path / "x.glot"))
+    assert caught.value.reason == NOT_A_TASK_FILE
+    assert load_glot(str(tmp_path / "y.glot")).name == "t"
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="junctions and streams are Windows'")
+def test_a_junction_or_a_stream_named_as_a_task_file_is_refused(tmp_path: Path) -> None:
+    """Windows has two more ways for a path that ends in `.glot` to lead somewhere else: a
+    junction, which any account can make and which leads to a folder, and a stream inside a
+    file, `notes.txt:x.glot`, which is not a file at all. Both are refused as no task file."""
+    import _winapi  # type: ignore[import-not-found,unused-ignore]
+
+    from roboglot.glotfile.parser import NOT_A_TASK_FILE
+
+    (tmp_path / "inside").mkdir()
+    (tmp_path / "inside" / "t.glot").write_text(VALID, encoding="utf-8")
+    _winapi.CreateJunction(str(tmp_path / "inside"), str(tmp_path / "j.glot"))
+    (tmp_path / "notes.txt").write_text("not a task", encoding="utf-8")
+    with open(tmp_path / "notes.txt:x.glot", "w", encoding="utf-8") as stream:
+        stream.write(VALID)
+    for path in (tmp_path / "j.glot", tmp_path / "notes.txt:x.glot"):
+        with pytest.raises(GlotParseError) as caught:
+            load_glot(str(path))
+        assert caught.value.reason == NOT_A_TASK_FILE, path
+    # through the junction, a task file is still read
+    assert load_glot(str(tmp_path / "j.glot" / "t.glot")).name == "t"
+
+
+def test_a_bundled_name_loads_the_bundled_task_and_never_a_file_of_that_name_here(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A bundled task's name loads as it always did. A file of that very name in the folder a
+    command starts from, which is no task file's name, was read in its place; it is never
+    opened now."""
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "hello-world").write_text("not a task", encoding="utf-8")
+    assert load_glot("hello-world").name == "hello-world"
 
 
 def test_leading_comments_allowed() -> None:

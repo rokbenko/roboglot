@@ -257,6 +257,34 @@ async def test_a_file_larger_than_any_task_is_refused_before_it_is_read(tmp_path
     assert bundled and max(t.stat().st_size for t in bundled) * 10 < GLOT_MAX_BYTES
 
 
+async def test_the_tool_reads_only_a_task_file_and_its_refusal_never_says_if_one_is_there(
+    tmp_path: Any,
+) -> None:
+    """The tool read any file that existed, so a client steered by text it read could have the
+    server read another file its user can, and tell from the refusal whether one was there. The
+    owner decided it takes only a task file (B12): a file holding a valid task under another
+    name is refused in the same words as a path where nothing is, and a task file and a bundled
+    task's name load as before."""
+    from roboglot.glotfile.parser import NOT_A_TASK_FILE
+
+    there, nowhere = tmp_path / "there", tmp_path / "nowhere"
+    there.mkdir()
+    task = (
+        "---\nglot: 0\nname: t\ndescription: d\nverbs:\n  allow: [quack]\nsuccess: [x]\n---\nDo.\n"
+    )
+    (there / "notes.txt").write_text(task, encoding="utf-8")
+    (there / "t.glot").write_text(task, encoding="utf-8")
+    async with connected() as (client, session, _transport):
+        said = []
+        for path in (there / "notes.txt", nowhere / "notes.txt"):
+            res = _data(await client.call_tool("robot_load_glotfile", {"path": str(path)}))
+            assert res["ok"] is False and session.glot is None, res
+            said.append(res["error"].replace(str(path), "<path>"))
+        assert said == [f"<path>: {NOT_A_TASK_FILE}"] * 2, said
+        res = _data(await client.call_tool("robot_load_glotfile", {"path": str(there / "t.glot")}))
+        assert res["ok"], res
+
+
 async def test_dry_run_sends_nothing() -> None:
     async with connected(dry_run=True) as (client, _session, transport):
         assert (await _cleared(client))["verdict"] == "feasible"

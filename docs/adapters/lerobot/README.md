@@ -3484,6 +3484,8 @@ in a `rest pose` row:
 | `none recorded (roboglot robot rest-pose <name>)` | nothing to park to. The probe keeps a real arm's torque on where it stands, and says so under the table, with the ways to put it down and to give it a pose. The mock goes limp |
 | `not reached: ...` | the probe **fails**, and the arm kept its torque. [The torque-left-on line](#the-line-an-arm-left-holding-itself-up-gets) comes out as an advisory under the table: [put it down](#your-arm-is-holding-itself-up-right-now) |
 
+A body that takes no rest pose, every one but this arm, has no `rest pose` row at all.
+
 #### Before `doctor` folds a real arm
 
 **Support the arm while it connects, then take your hands away when it says so.** It says

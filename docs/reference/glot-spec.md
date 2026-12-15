@@ -25,6 +25,9 @@ Machine-readable schema:
 - The encoding is UTF-8, and a byte-order mark at the very start is skipped. A file in any
   other encoding, UTF-16 among them, is refused with an error that says to save it as UTF-8.
 - The first non-blank, non-comment line must be `---`.
+- The name ends in `.glot`, `.task` or `.brief`, in any case. A path to a file of any other
+  name, a folder, or a link to such a file is refused as not a task file, and a bundled task is
+  loaded by its name alone.
 
 ## Frontmatter fields
 

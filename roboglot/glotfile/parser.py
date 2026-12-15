@@ -7,6 +7,7 @@ Leading `#` comment lines above the first fence are allowed (see `tasks/fetch.gl
 
 from __future__ import annotations
 
+import os
 from collections.abc import Sequence
 from importlib import resources
 from pathlib import Path
@@ -95,16 +96,58 @@ def bundled_tasks_dir() -> Path | None:
     return repo_dir if repo_dir.is_dir() else None
 
 
+NOT_A_TASK_FILE = (
+    f"not a task file: a task is read only from a file whose name ends in "
+    f"{', '.join(SUFFIXES[:-1])} or {SUFFIXES[-1]}, or by the name of one bundled with Roboglot"
+)
+"""The one refusal of a path that leads to no task file, the same whether anything is there or
+not. A path can come from someone other than the person at the keyboard, an MCP client steered
+by text it read among them, and a refusal that differed would tell them which other files the
+user can read; a task loaded from any file at all would show them part of it."""
+
+
+def _named_as_a_task(name: str) -> bool:
+    """Whether `name` ends as a task file's does (`SUFFIXES`), in any case, as Windows matches
+    names. A trailing dot or space is not such an ending, though Windows drops either when it
+    opens the file, so `notes.txt.` is never read as a task. On Windows a name holding a colon
+    names a stream inside some file, never a file of its own."""
+    if os.name == "nt" and ":" in name:
+        return False
+    return name.lower().endswith(SUFFIXES)
+
+
+def _leads_to_a_task_file(path: Path, given: str) -> None:
+    """Refuse `path` unless what it leads to is a task file too, judged by the name of the file
+    the system opens: a link or a junction named `x.glot` that leads to any other file is refused
+    as a name that is no task file's is."""
+    try:
+        real = path.resolve(strict=True)
+    except (OSError, RuntimeError) as e:
+        # gone since it was found, or a loop of links (RuntimeError on 3.11, OSError later)
+        raise GlotParseError(NOT_A_TASK_FILE, given) from e
+    if not (_named_as_a_task(real.name) and real.is_file()):
+        raise GlotParseError(NOT_A_TASK_FILE, given)
+
+
 def resolve_glot_path(name_or_path: str) -> Path:
-    """`tasks/x.glot`, `x.glot`, or just `x` — the last two fall back to the bundled set."""
+    """`tasks/x.glot`, `x.glot`, or just `x`: the last two fall back to the bundled set.
+
+    Only a task file is read. A path whose name does not end as one's does is looked up among
+    the bundled tasks and nowhere else, so nothing at that path is opened, and one that does is
+    read only when the file it leads to is a task file as well (`_leads_to_a_task_file`). A
+    folder named `x.glot` is refused the same way."""
     p = Path(name_or_path)
-    if p.is_file():
+    named = _named_as_a_task(p.name)
+    if named and p.is_file():
+        _leads_to_a_task_file(p, name_or_path)
         return p
     bundled = bundled_tasks_dir()
     if bundled is not None:
         for candidate in (bundled / p.name, *(bundled / f"{p.name}{s}" for s in SUFFIXES)):
-            if candidate.is_file():
+            if _named_as_a_task(candidate.name) and candidate.is_file():
                 return candidate
+    if not named or p.exists():
+        raise GlotParseError(NOT_A_TASK_FILE, name_or_path)
     raise GlotParseError("file not found (also not a bundled starter task)", name_or_path)
 
 

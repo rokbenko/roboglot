@@ -1250,6 +1250,55 @@ def test_the_help_groups_the_flags_and_keeps_the_brackets_of_an_extra() -> None:
     assert "roboglot[microduck]" in root, "the epilog's install line lost its extra to markup"
 
 
+@pytest.mark.parametrize("command", ["run", "drive"])
+def test_the_help_of_yes_names_every_question_it_answers(command: str) -> None:
+    """`--yes` answers four questions on `run` and `drive`, and its line in `--help` named only
+    the confirm gates. Someone adding `-y` to a script reads that line and nothing else, so the
+    pilot's doubt, the question whether somebody is watching a body that cannot see its own
+    fall and the question before a robot only the task file named connects were skipped
+    without the script's author ever reading that they would be. The owner decided the help
+    says all four (B1)."""
+    from roboglot.answers import GO_AHEAD
+
+    out = _help([command, "--help"])
+    for words in (
+        "every confirm gate",
+        "but one its backend keeps for a person",
+        f'"{GO_AHEAD}"',
+        "watching a robot that cannot see its own fall",
+        "only the task file names",
+    ):
+        assert words in out, f"{command} --help: --yes no longer says it answers {words!r}"
+
+
+def test_run_reads_a_task_only_from_a_task_file_and_refuses_any_other_path_alike(
+    tmp_path: Path,
+) -> None:
+    """`roboglot run` read any file that existed as a task, whatever its name, where the MCP
+    tool is now held to task files: the owner decided both take only a task file (B12), so the
+    terminal and the tool agree. A valid task under another name is refused in the line a path
+    with nothing at it gets, before a run directory is made, and a bundled name still runs."""
+    from roboglot.glotfile.parser import NOT_A_TASK_FILE
+
+    there = tmp_path / "there"
+    there.mkdir()
+    (there / "notes.txt").write_text(
+        "---\nglot: 0\nname: t\ndescription: d\nverbs:\n  allow: [quack]\nsuccess: [x]\n---\nDo.\n",
+        encoding="utf-8",
+    )
+    runs = tmp_path / "runs"
+    common = ["--robot", "microduck:mock", "--llm", "fake", "--runs-dir", str(runs)]
+    said = []
+    for path in (there / "notes.txt", tmp_path / "nowhere" / "notes.txt"):
+        result = runner.invoke(app, ["run", str(path), *common, "--no-memory"])
+        assert result.exit_code == 1, result.output
+        # every space out, since the line wraps wherever the width falls, inside the path too
+        said.append("".join(result.output.split()).replace("".join(str(path).split()), "<path>"))
+    assert said[0] == said[1] and "".join(NOT_A_TASK_FILE.split()) in said[0], said
+    assert not runs.exists(), "a run directory was made for a file that is not a task"
+    assert runner.invoke(app, ["run", "hello-world", *common, "--no-memory"]).exit_code == 0
+
+
 @pytest.mark.parametrize("command", ["serve", "check"])
 def test_the_policy_help_keeps_the_extra_a_checkpoint_needs(command: str) -> None:
     """The same trap in `--policy`'s help, which `serve` and `check` share: it names the extra a

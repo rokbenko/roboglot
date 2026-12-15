@@ -9,6 +9,33 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
 
 ## [Unreleased]
 
+### Changed
+
+- **The help line of `--yes` on `roboglot run` and `roboglot drive` names every question it
+  answers.** It named only the confirm gates, so someone adding `-y` to a script could not read
+  there that it also answers the pilot's `Go ahead anyway?` with go, says you are watching a
+  robot that cannot see its own fall, and connects a robot only the task file names. It names
+  all four now, and the one confirm gate it leaves for a person, as the safety and drive pages
+  already did.
+- **Breaking. A task is read only from a task file.** `roboglot run`, `roboglot validate`,
+  `roboglot drive --glotfile`, `roboglot serve-mcp --glotfile` and the MCP tool
+  `robot_load_glotfile` read any file that existed as a task, whatever its name, so an MCP
+  client steered by text it read could have the server read another file its user can, and
+  learn from the refusal whether one was there. Each now reads only a file whose name ends in
+  `.glot`, `.task` or `.brief`, in any case, and only where the file a link leads to is named
+  so too. Any other path, a folder named `x.glot` among them, is refused in one line
+  that is the same whether anything is there or not. A bundled task's name loads as before, and
+  a file of that name in the folder you run from is no longer read in its place. Rename a task
+  file of your own that ends otherwise.
+
+### Fixed
+
+- **`roboglot doctor` no longer tells the owner of a robot that takes no rest pose to record
+  one.** Its probe printed `none recorded (roboglot robot rest-pose <name>)` for every body with
+  no pose, a Microduck, an Open Duck and a ToddlerBot among them, though `roboglot robot
+  rest-pose` refuses every body but the LeRobot arm. Such a body has no `rest pose` row now, as a
+  body with no map has no map row. The arm's row reads as before.
+
 ### Documentation
 
 - **`RELEASING.md` says how many new projects PyPI takes in a day.** One account can create four
