@@ -2099,49 +2099,51 @@ async def test_a_stop_after_a_quiet_while_holds_an_arm_a_verb_has_just_sent_some
 async def test_a_stop_after_a_quiet_while_holds_an_arm_whose_goal_no_word_has_carried(
     in_step: InStep, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Nothing has been written for longer than a stop stands, and the last word, a drive's, was
-    built before a verb sent the elbow somewhere and written after, so it went out after the ask
-    without the goal. The verb's own word waits for the link's lock, as behind a heartbeat's
-    request, until a stop comes. The stop took every goal asked for before the last word to be one
-    the host had had and its watchdog had put a reading in the place of: it named the elbow at the
-    verb's goal, never held it, and said it had stopped while the elbow went on there. A joint whose
-    goal no word has carried is on its way, and the stop holds it as one stop alone does."""
+    """Nothing has been written for longer than a stop stands, and a verb has sent the elbow
+    somewhere: its word has read the goals, noted them as said and is being written, on a thread
+    of its own, as a stop comes. Until it is written no word is known to have carried the goal out.
+    A stop that took every joint on its way to be one whose goal the host had had, and its watchdog
+    had put a reading in the place of, named the elbow at the verb's goal, as goals just said
+    stand, never held it, and said it had stopped while the elbow went on there. A joint whose goal
+    no word is known to have carried is on its way, and the stop holds it as one stop alone does.
+    Until every word read the arms as it was written, the word that had gone out without the goal
+    was one built before the verb's goal was set, a drive's, and written after."""
     key = f"{ELBOW}.pos"
     with FakeAlohaMiniMainHost() as host:
         link, step = await in_step(host, in_order=True)
         await link.get_state()
         assert await _its_own_word(link) == (None, False), "the test's own premise"
-        asked: list[int] = []
-        release = asyncio.Event()
-        call = link._call
-
-        async def behind(fn: Callable[..., Any], *args: Any) -> Any:
-            if fn == link._send_locked and asyncio.current_task() is drive:
-                await until_async(lambda: asked, ANSWERED_WITHIN_S, every_s=0)
-            elif fn == link._send_locked and asyncio.current_task() is verb:
-                asked.append(len(step.said))
-                await release.wait()  # its thread waits for the lock until a stop's word is out
-            return await call(fn, *args)
-
-        monkeypatch.setattr(link, "_call", behind)
-        drive = asyncio.ensure_future(link.send_intent(Intent.move(vx=0.0)))
-        await asyncio.sleep(0)  # its word is built, and waits for the lock
-        verb = asyncio.ensure_future(link.send_intent(Intent.joint({ELBOW: ELBOW_GOAL}, 2.0)))
-        assert (await drive).accepted
-        last = step.said[-1]
         while step.monotonic() - (link._said_at or 0.0) <= zmq_host.STOP_STANDS_S:
             await link.heartbeat()  # answered, and nothing said
-        said = len(step.said)
-        stopping = asyncio.ensure_future(_told_of_the_arms(link))
-        await until_async(
-            lambda: len(step.said) > said or stopping.done(), ANSWERED_WITHIN_S, every_s=0
-        )
-        release.set()
-        told = await stopping
+        writing, looked = threading.Event(), threading.Event()
+        call, send, stands = link._call, step.send, link._stop_stands
+        on_the_loop = threading.current_thread()
+
+        def held_up(text: str) -> None:
+            if threading.current_thread() is not on_the_loop:
+                writing.set()
+                looked.wait(ANSWERED_WITHIN_S)  # until the stop has seen what was said by then
+            send(text)
+
+        def seen() -> bool:
+            looked.set()  # it has looked at the last word and at what is on its way
+            return stands()
+
+        async def threaded(fn: Callable[..., Any], *args: Any) -> Any:
+            if fn == link._send_locked and asyncio.current_task() is verb:
+                return await asyncio.to_thread(fn, *args)
+            return await call(fn, *args)
+
+        monkeypatch.setattr(step, "send", held_up)
+        monkeypatch.setattr(link, "_stop_stands", seen)
+        monkeypatch.setattr(link, "_call", threaded)
+        verb = asyncio.ensure_future(link.send_intent(Intent.joint({ELBOW: ELBOW_GOAL}, 2.0)))
+        await until_async(writing.is_set, ANSWERED_WITHIN_S)
+        told = await _told_of_the_arms(link)
         assert (await verb).accepted
         step.turn(int(2 * host.loop_hz))  # two seconds on
         goal, at = host.arm_goals.get(key), host.state[key]
-    assert asked and key not in last, f"the test's own premise: the drive's word ({last})"
+    assert looked.is_set(), "the test's own premise: the stop never looked"
     assert told == (), f"the test's own premise: the stop said it held the elbow ({told})"
     assert goal != ELBOW_GOAL, f"the stop said it held the elbow, and it went on to {at:.2f}"
 
@@ -2153,13 +2155,13 @@ async def test_a_stop_after_a_quiet_while_sends_on_no_arm_the_hosts_watchdog_sto
     """The elbow is sent somewhere, as slowly as a loaded arm goes, and a hand opened while its goal
     is still said, so the goals asked for then keep the elbow's beside the hand's. Nothing is
     written for longer than a stop stands, and the host's watchdog holds both short of their goals.
-    Where the open's word carried those goals, they lapsed half a second on. Where none is taken to
-    have, as the open's was cancelled before it was tried, or the last word written was a drive's
-    built before the open, which noted the goals it was built from as the ones said, they stood
-    until one would: a stop took the watchdog to hold the elbow, and named it at its goal all the
-    same, so the arm went on while the stop said none was left going. A goal the watchdog has put a
-    reading in the place of is said no more, an open no word has carried still goes with the stop's
-    words, and goals that lapsed stay so."""
+    Where the open's word carried those goals, they lapsed half a second on, and so they do where
+    the last word written was a drive's built before the open, as it reads the arms as it is
+    written and carries them too. Where none is taken to have, as the open's was cancelled before it
+    was tried, they stood until one would: a stop took the watchdog to hold the elbow, and named it
+    at its goal all the same, so the arm went on while the stop said none was left going. A goal
+    the watchdog has put a reading in the place of is said no more, an open no word has carried
+    still goes with the stop's words, and goals that lapsed stay so."""
     key, hand = f"{ELBOW}.pos", "arm_right_gripper.pos"
     with FakeAlohaMiniMainHost() as host:
         # a quarter of the way to a goal in the host's watchdog window, so it is stopped short
@@ -2198,7 +2200,8 @@ async def test_a_stop_after_a_quiet_while_sends_on_no_arm_the_hosts_watchdog_sto
             assert (await drive).accepted
             monkeypatch.setattr(link, "_call", call)
             last = step.said[-1]
-            assert last.get(key) == ELBOW_GOAL and hand not in last, f"the premise: {last}"
+            assert last.get(key) == ELBOW_GOAL, f"the test's own premise: {last}"
+            assert last.get(hand) == GRIPPER_OPEN, f"the test's own premise: {last}"
         step.turn(2)
         while step.monotonic() - (link._said_at or 0.0) <= zmq_host.STOP_STANDS_S:
             await link.heartbeat()  # answered, and nothing said
@@ -2213,7 +2216,7 @@ async def test_a_stop_after_a_quiet_while_sends_on_no_arm_the_hosts_watchdog_sto
         f"the host's watchdog had stopped the elbow at {at:.2f}, short of {ELBOW_GOAL}, and a stop "
         f"whose caller was told {list(told)} were left going sent it on to {now:.2f}"
     )
-    if opened == "carried":
+    if opened != "untried":
         assert hand_at < GRIPPER_OPEN / 2, f"the test's own premise: the hand is at {hand_at}"
         assert hand_now == pytest.approx(hand_at), (
             f"the hand's open had lapsed and the watchdog had stopped the hand at {hand_at:.2f}, "
@@ -2592,6 +2595,34 @@ async def test_a_stop_says_so_where_the_lift_is_not_still_after_it(in_step: InSt
         assert "no observation" not in adapter.stop_error, "the host answered"
         answer = await CORE["stop"].execute(VerbContext(transport=adapter), NoParams())
         assert not answer.ok and "may still be moving" in answer.summary, answer.summary
+
+
+async def test_a_stop_says_a_joint_was_sent_a_goal_while_it_went_on_and_not_that_it_had_no_reading(
+    in_step: InStep, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The stop held the elbow from answers to requests sent after it began, and a verb sent the
+    elbow a goal while the stop went on, so the stop left it going. The pilot was told there was no
+    recent reading to hold it from, which was not so: what Roboglot knows is that a goal came
+    meanwhile, which a word can carry once the stop is over."""
+    with FakeAlohaMiniMainHost() as host:
+        link, step = await in_step(host, in_order=True)
+        await _an_elbow_on_its_way(link, step)
+        hold, sent = link._hold_the_arms, []
+
+        def then_a_goal(fresh: bool) -> bool:
+            held = hold(fresh)
+            if held and not sent:  # held from a reading, and sent somewhere again
+                goal = link.send_intent(Intent.joint({ELBOW: ELBOW_GOAL / 2}, 2.0))
+                sent.append(asyncio.ensure_future(goal))
+            return held
+
+        monkeypatch.setattr(link, "_hold_the_arms", then_a_goal)
+        ctx = VerbContext(transport=AlohaMiniAdapter(link))
+        answer = await CORE["stop"].execute(ctx, NoParams())
+        assert sent and (await sent[0]).accepted, "the test's own premise"
+    assert answer.ok and answer.data["not_held"] == [ELBOW], answer.summary
+    assert "no recent reading" not in answer.summary, answer.summary
+    assert f"{ELBOW} was sent a goal while the stop went on" in answer.summary, answer.summary
 
 
 @pytest.mark.parametrize(("goal_mm", "back"), [(590.0, 4), (590.0, 8), (10.0, 8)])
@@ -3461,6 +3492,154 @@ async def test_an_arms_goal_goes_out_with_what_is_said_right_after_it_and_no_lat
         await link.get_state()
         assert (await link.send_intent(Intent.move(vx=0.1))).accepted
         assert key not in step.said[-1], step.said[-1]
+
+
+# ── a verb's word beside a stop ────────────────────────────────────────────────────────
+
+
+def _goals_by_turn(
+    host: FakeAlohaMiniMainHost, monkeypatch: pytest.MonkeyPatch
+) -> list[tuple[int, float | None, float]]:
+    """Each turn of the host's from now on: the turn, its goal for the elbow and where it is."""
+    key = f"{ELBOW}.pos"
+    goals: list[tuple[int, float | None, float]] = []
+    turn = host.turn
+
+    def turned(*args: Any, **kwargs: Any) -> Any:
+        out = turn(*args, **kwargs)
+        goals.append((host.turns, host.arm_goals.get(key), host.state[key]))
+        return out
+
+    monkeypatch.setattr(host, "turn", turned)
+    return goals
+
+
+@ARM_HOSTS
+async def test_a_verbs_word_written_after_a_stop_sends_on_no_arm_the_stop_held(
+    a_host: AHost, in_step: InStep, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The elbow is on its way, and a verb says its goal again, as `move_joints` does each tick.
+    Its word waits for the link's lock, as behind a heartbeat's request on a slow link, and a stop
+    comes meanwhile, holds the elbow where it reads and says so. The word had been built before the
+    hold, with the goal the stop held the elbow short of, and written after the stop's last word it
+    was the newest the host had: the elbow went on toward that goal until the next word, after the
+    stop's caller was told it was held. Every word reads the arms as it is written now."""
+    with a_host() as host:
+        link, step = await in_step(host, in_order=True)
+        await _an_elbow_on_its_way(link, step)
+        goals = _goals_by_turn(host, monkeypatch)
+        stopping: list[asyncio.Future[tuple[tuple[str, ...], int]]] = []
+        call = link._call
+
+        async def told_and_when() -> tuple[tuple[str, ...], int]:
+            return await _told_of_the_arms(link), host.turns
+
+        async def behind(fn: Callable[..., Any], *args: Any) -> Any:
+            if fn == link._send_locked and asyncio.current_task() is verb and not stopping:
+                # a stop comes, and the verb's thread waits for the lock until it is over
+                stopping.append(asyncio.ensure_future(told_and_when()))
+                await until_async(stopping[0].done, ANSWERED_WITHIN_S, every_s=0)
+            return await call(fn, *args)
+
+        monkeypatch.setattr(link, "_call", behind)
+        verb = asyncio.ensure_future(link.send_intent(Intent.joint({ELBOW: ELBOW_GOAL}, 2.0)))
+        assert (await verb).accepted
+        told, ended = await stopping[0]
+        late = step.said[-1].get(f"{ELBOW}.pos")
+        step.turn(int(host.loop_hz))  # a second on
+    assert told == (), f"the test's own premise: the stop said it held the elbow ({told})"
+    on = [at for turn, goal, at in goals if turn > ended and goal == ELBOW_GOAL]
+    assert not on, (
+        f"the stop said the elbow was held, and the verb's word written after it said {late}: the "
+        f"host had the goal {ELBOW_GOAL} on {len(on)} turns, and the elbow went on to {max(on):.2f}"
+    )
+
+
+async def _a_verb_beside_a_stop_in_an_order(
+    under_way: tuple[AlohaMiniZmq, _InStep], monkeypatch: pytest.MonkeyPatch, seed: int, most: int
+) -> str | None:
+    """What went wrong where a verb that says the elbow's goal again, a stop and the heartbeat make
+    their socket calls in the order `seed` draws, from a copy of a link with the elbow `under_way`,
+    or None. Each call is made on the event loop after up to `most` of its steps, as for two stops
+    at once (`_two_stops_in_an_order`), and the verb's after up to `most` of the others' calls as
+    well, as a thread the lock is not fair to: a stop to main's host makes several before it holds
+    an arm. Which caller waiting for the link's lock goes next is all a seed chooses, as the machine
+    does for threads."""
+    link, step = _a_copy(*under_way)
+    host, key = step.host, f"{ELBOW}.pos"
+    monkeypatch.setattr(zmq_host, "time", step)
+    held: list[float] = []
+    hold_the_arms = link._hold_the_arms
+
+    def holding(fresh: bool) -> bool:
+        out = hold_the_arms(fresh)
+        if out and key in link._stop_holds:
+            held.append(link._stop_holds[key])
+        return out
+
+    monkeypatch.setattr(link, "_hold_the_arms", holding)
+    stale: list[str] = []
+    send = step.send
+
+    def written(text: str) -> None:
+        said = json.loads(text).get(key)
+        if held and said == ELBOW_GOAL:
+            stale.append(f"{said} said at turn {host.turns}, after the elbow was held at {held[0]}")
+        send(text)
+
+    monkeypatch.setattr(step, "send", written)
+    draw, calls = random.Random(seed), [0]
+
+    async def call(fn: Callable[..., Any], *args: Any) -> Any:
+        for _ in range(draw.randrange(most + 1)):
+            await asyncio.sleep(0)
+        if asyncio.current_task() is verb:
+            after = calls[0] + draw.randrange(most + 1)
+
+            def met() -> bool:
+                return calls[0] >= after or rest.done()
+
+            await until_async(met, ANSWERED_WITHIN_S, every_s=0)
+        else:
+            calls[0] += 1
+        return fn(*args)
+
+    monkeypatch.setattr(link, "_call", call)
+    again = Intent.joint({ELBOW: ELBOW_GOAL}, 2.0)
+    verb = asyncio.ensure_future(link.send_intent(again))
+    rest = asyncio.gather(_told_of_the_arms(link), link.heartbeat())
+    said = await verb
+    told, _ = await rest
+    step.turn(int(host.loop_hz))  # a second on
+    if not said.accepted:
+        return f"the verb's word was refused: {said.reason}"
+    if told == () and stale:
+        return stale[0]
+    if told == () and host.arm_goals.get(key) == ELBOW_GOAL:
+        return f"said to be held, the elbow has the goal {ELBOW_GOAL} a second on"
+    return None
+
+
+@ARM_HOSTS
+@pytest.mark.parametrize("most", [1, 3, 7], ids=["a-step", "three-steps", "seven-steps"])
+async def test_a_verbs_word_beside_a_stop_sends_on_no_arm_the_stop_held_whatever_the_order(
+    most: int, a_host: AHost, in_step: InStep, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The test above holds the verb's word back in one place. Here the verb's word, the stop and
+    the heartbeat wait for the link's lock in turn, in each of `ORDERS_SEEDS` orders, as a busy
+    machine runs their threads. Where the stop says the elbow is held, no word written after its
+    hold names the goal it was held short of, and a second on the host does not have that goal."""
+    with a_host() as host:
+        link, step = await in_step(host, in_order=True)
+        await _an_elbow_on_its_way(link, step)
+        under_way = (link, step)
+        failed = {
+            seed: why
+            for seed in range(ORDERS_SEEDS)
+            if (why := await _a_verb_beside_a_stop_in_an_order(under_way, monkeypatch, seed, most))
+            is not None
+        }
+    assert not failed, f"{len(failed)} of {ORDERS_SEEDS} orders, by seed: {failed}"
 
 
 @pytest.mark.parametrize("verb", ["move_joints", "home_arms"])

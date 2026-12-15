@@ -751,18 +751,52 @@ async def stop(ctx: VerbContext, _: NoParams) -> VerbResult:
             f"{'it' if one else 'them'}",
             not_held=skipped,
         )
-    # A body that could not hold what was still moving, for want of a recent reading of it (the
-    # XLeRobot's and the AlohaMini's arms), and whose stop stopped the rest.
+    # A body that could not hold what was still moving, for want of a recent reading of it, or
+    # that was sent a goal while the stop went on (the XLeRobot's and the AlohaMini's arms), and
+    # whose stop stopped the rest. Each says why as Roboglot knows it (`_left_going`).
     going = [str(j) for j in getattr(ctx.transport, "stop_left_going", ()) or ()]
     if going:
-        one = len(going) == 1
-        named = going[0] if one else ", ".join(going[:-1]) + " and " + going[-1]
-        return VerbResult.success(
-            f"stopped (velocity zeroed); there is no recent reading to hold {named} from, so "
-            f"{'it goes' if one else 'they go'} on to the goal sent",
-            not_held=going,
-        )
+        unread, sent = _left_going(ctx.transport)
+        why = []
+        if unread:
+            one = len(unread) == 1
+            why.append(
+                f"there is no recent reading to hold {_named(unread)} from, so "
+                f"{'it goes' if one else 'they go'} on to the goal sent"
+            )
+        if sent:
+            one = len(sent) == 1
+            why.append(
+                f"{_named(sent)} {'was sent a goal' if one else 'were sent goals'} while the stop "
+                f"went on, and may go on to {'it' if one else 'them'}"
+            )
+        return VerbResult.success(f"stopped (velocity zeroed); {'; '.join(why)}", not_held=going)
     return VerbResult.success("stopped (velocity zeroed)")
+
+
+def _named(joints: list[str]) -> str:
+    """`a`, `a and b`, `a, b and c`."""
+    return joints[0] if len(joints) == 1 else ", ".join(joints[:-1]) + " and " + joints[-1]
+
+
+def _left_going(transport: Any) -> tuple[list[str], list[str]]:
+    """The joints the last stop left going (`stop_left_going`), in two: those it had no recent
+    reading to hold from, and those sent a goal while it went on (`stop_sent_meanwhile`), which it
+    may have read and held before the goal came. Both were said to have had no recent reading to
+    hold them from. Read with getattr, so a body that does not tell them apart reads as before."""
+    going = [str(j) for j in getattr(transport, "stop_left_going", ()) or ()]
+    sent = {str(j) for j in getattr(transport, "stop_sent_meanwhile", ()) or ()}
+    return [j for j in going if j not in sent], [j for j in going if j in sent]
+
+
+def _goes_on(transport: Any) -> str | None:
+    """What an arm the last stop left going does, as a verb of the arm's says it after "the arm"
+    (`_left_going`), or None where it left none going."""
+    unread, sent = _left_going(transport)
+    if not unread:
+        return "may go on to a goal sent while the stop went on" if sent else None
+    reading = "goes on to the goal it was sent, with no recent reading to hold it from"
+    return f"{reading}, and may go on to a goal sent while the stop went on" if sent else reading
 
 
 async def say(ctx: VerbContext, p: SayParams) -> VerbResult:

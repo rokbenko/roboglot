@@ -28,6 +28,7 @@ from roboglot.verbs.registry import (
 )
 from roboglot_alohamini import AlohaMiniAdapter
 from roboglot_alohamini.mock import AlohaMiniMock
+from roboglot_alohamini.verbs import _fell_short
 from roboglot_huebot import verbs as huebot_verbs
 from roboglot_lerobot import LeRobotAdapter
 from roboglot_lerobot.mock import LeRobotMock
@@ -157,6 +158,28 @@ async def test_an_arm_a_stop_could_not_hold_says_it_goes_on_and_one_it_held_says
         result, _ = await _braked(adapter, "move_joints", params)
         assert "goes on to the goal it was sent" in result.summary, result.summary
         assert "no recent reading" in result.summary
+
+
+async def test_an_arm_sent_a_goal_during_a_stop_says_so_and_not_that_it_had_no_reading() -> None:
+    """A stop leaves going a joint it could not hold for want of a recent reading, and one a verb
+    sent a goal while it went on, which it may have read and held before the goal came
+    (`zmq_host._under_way`). The reply said of the second as well that there was no recent reading
+    to hold it from, which Roboglot does not know: what it knows is that a goal came meanwhile."""
+    for body, params in (
+        (_xlerobot, {"positions": {"right_arm_elbow_flex": 30}}),
+        (_aloha, {"arm": "left", "positions": {"shoulder_pan": 10}}),
+    ):
+        adapter = body()
+        adapter.transport.stop_left_going = adapter.transport.stop_sent_meanwhile = ("the_joint",)
+        result, _ = await _braked(adapter, "move_joints", params)
+        assert "a goal sent while the stop went on" in result.summary, result.summary
+        assert "no recent reading" not in result.summary, result.summary
+    adapter = _aloha()
+    adapter.transport.stop_left_going = adapter.transport.stop_sent_meanwhile = ("the_joint",)
+    short = {"arm_left_elbow_flex": 80.0}
+    result = await _fell_short(VerbContext(transport=adapter), "move_joints", "left", short)
+    assert "a goal sent while the stop went on" in result.summary, result.summary
+    assert "no recent reading" not in result.summary, result.summary
 
 
 async def test_home_arms_sends_the_second_arm_nowhere_after_a_stop() -> None:

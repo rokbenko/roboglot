@@ -9,6 +9,22 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
 
 ## [Unreleased]
 
+### Fixed
+
+- **A verb's word written after a stop no longer sends an XLeRobot's or an AlohaMini's arm on.**
+  A word that was not a stop's carried the arm goals as they stood when it was built, before it
+  waited for the link. One built before a stop's hold and written after the stop's last word sent
+  the joint on toward the goal the hold had kept it short of, until the next word, while the stop
+  said the arm was held, as 0.35.0's Known limitations said. On an AlohaMini such a word also took
+  the goals it was built from for the newest said, so a stop that came after two seconds with
+  nothing said could send on to its open a hand the host's watchdog had stopped. Every word reads
+  the arms as it is written now, as a stop's word already did.
+- **A stop on an XLeRobot or an AlohaMini says when a joint it leaves going was sent a goal while
+  it went on.** Its answer said of every joint it left going that there was no recent reading to
+  hold it from, also of one it had read and held before a verb sent it somewhere again. It names
+  such a joint apart now, as sent a goal while the stop went on that it may go on to, and the arm
+  verbs say the same of the arm.
+
 ### Documentation
 
 - **`RELEASING.md` says how many new projects PyPI takes in a day.** One account can create four
