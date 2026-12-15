@@ -1,7 +1,7 @@
 # Adapter status — what has run against its real target, and what has not
 
 One row on this page has met hardware: `lerobot:real`, on a LeRobot SO-101 arm, first on
-2026-09-15. Nine of the ten bodies here have still never been driven by Roboglot.
+2026-09-15. Seven of the eight bodies here have still never been driven by Roboglot.
 
 Roboglot never silently invents an upstream API. Every method name, socket path, topic, message
 type, enum or convention it relies on lives in one file per upstream, tagged:
@@ -81,21 +81,19 @@ A test holds every row to the first of these two rules:
 | [XLeRobot](xlerobot/README.md) | `roboglot[xlerobot]` | `roboglot-xlerobot` |
 | [AlohaMini](alohamini/README.md) | `roboglot[alohamini]` | `roboglot-alohamini` |
 | [ToddlerBot](toddlerbot/README.md) | `roboglot[toddlerbot]` | `roboglot-toddlerbot` |
-| [Huebot](huebot/README.md) | `roboglot[huebot]` | `roboglot-huebot` |
-| [MOSS](moss/README.md) | `roboglot[moss]` | `roboglot-moss` |
 | [Industrial arm on ROS 2](rosarm/README.md) | `roboglot[rosarm]` | `roboglot-rosarm` |
 
 <!-- end generated: adapters -->
 
 `uv pip install "roboglot[open_duck]"` buys the Open Duck Mini and nothing else, and
-`roboglot[robots]` buys all ten, each with the SDK its real backend needs. One extra buys the
+`roboglot[robots]` buys all eight, each with the SDK its real backend needs. One extra buys the
 duck and one heavy thing it can do: `roboglot[microduck-camera]`, the duck with its WebRTC
 camera.
 
 An adapter that is not installed keeps its row in `roboglot list-adapters` and in
 `roboglot doctor`, marked not installed. Naming one anyway refuses with the extra to type:
 `adapter 'lerobot' needs an extra: uv pip install 'roboglot[lerobot]'`. With nothing installed
-at all, every command that needs a body refuses and names all ten.
+at all, every command that needs a body refuses and names all eight.
 
 ## Every backend
 
@@ -120,10 +118,6 @@ links.
 | | `alohamini:zmq` | 🧪 bound · grandfathered 0.33.0 · 2026-11-05 | the whole wire format VERIFIED at a pinned commit, the client exercised against a fake host Roboglot wrote from that source over loopback, never run on a robot. The arm verbs additionally need Roboglot's own host wrapper, which nobody has run either | [`adapters/alohamini/src/roboglot_alohamini/upstream_api.py`](../../adapters/alohamini/src/roboglot_alohamini/upstream_api.py) | |
 | ToddlerBot | `toddlerbot:mock` | ✅ rehearsed | | | [adapters/toddlerbot/README.md](toddlerbot/README.md) |
 | | `toddlerbot:bridge` | 🧪 bound · grandfathered 0.33.0 · 2026-11-05 | every upstream name VERIFIED at the commit the v2.0.0 tag points at, the protocol and the daemon's own safety machinery exercised against a fake body over loopback, never run on a robot | [`adapters/toddlerbot/src/roboglot_toddlerbot/upstream_api.py`](../../adapters/toddlerbot/src/roboglot_toddlerbot/upstream_api.py) | |
-| Huebot | `huebot:mock` | ✅ rehearsed | | | [adapters/huebot/README.md](huebot/README.md) |
-| | `huebot:jsonrpc` | 🧪 bound · grandfathered 0.33.0 · 2026-11-05 | robotd's protocol, every method VERIFIED at the Microduck's pin, spoken to a shim Huebot's maker is writing for the robot, which nobody has seen. Exercised against a fake shim over loopback, never run on a Huebot. The shim has to answer what [its page](huebot/README.md#what-huebots-shim-must-answer) lists | [`adapters/huebot/src/roboglot_huebot/upstream_api.py`](../../adapters/huebot/src/roboglot_huebot/upstream_api.py) | |
-| MOSS | `moss:mock` | ✅ rehearsed | | | [adapters/moss/README.md](moss/README.md) |
-| | `moss:cockpit` | 🧪 bound · grandfathered 0.33.0 · 2026-11-05 | MOSS's own cockpit for the state, a goal, the explorer and the soft stop, and Roboglot's own bridge on the rover for the twist, the timed frames, the arm cycle and the litter mission's stop. Every upstream name VERIFIED at the commit read, or UNVERIFIED with what Roboglot does about it. The client is exercised against a fake of the cockpit and against the bridge in its fake mode over loopback, and twice against MOSS's own cockpit in its demo mode, on Windows and in a Linux container, never run against a rover | [`adapters/moss/src/roboglot_moss/upstream_api.py`](../../adapters/moss/src/roboglot_moss/upstream_api.py) | |
 | Industrial arm on ROS 2 | `rosarm:mock` | ✅ rehearsed | the ws transport over a fake rosbridge and a fake arm, for each of the four arms: a UR5e, a KUKA LBR iisy 3 R760, a KUKA LBR iiwa 7 R800 and a Yaskawa MotoMini. Each fake is written from reading that driver's source at a pinned commit. A CI job runs the transport against a real rosbridge on Jazzy and Humble, over a stand-in for the driver, and none runs it against a real controller yet | | [adapters/rosarm/README.md](rosarm/README.md) |
 | | `rosarm:ws` | 📄 described | bound code with no owner, so `make()` and `roboglot robot add` refuse it in the owner rule's words until somebody names a date for its first hardware run ([ADR-0078](../adr/0078-an-industrial-arm-is-moved-one-confirmed-goal-at-a-time.md)). Every name it sends and reads is read at a pinned commit, VERIFIED or UNVERIFIED with what Roboglot does about it, and the protocol's through rosbridge's own refs. It has met no controller and no robot | [`adapters/rosarm/src/roboglot_rosarm/upstream_api.py`](../../adapters/rosarm/src/roboglot_rosarm/upstream_api.py) | |
 
@@ -250,8 +244,8 @@ leg.
 
 **Ran one of these?** `--robot open_duck:bridge` against a duck you built, `toddlerbot:bridge`
 against a ToddlerBot on its stand, `xlerobot:zmq` against a cart, `alohamini:zmq` against an
-AlohaMini, `microduck:jsonrpc` against a real duck, `huebot:jsonrpc` against a Huebot's shim,
-`moss:cockpit` against a MOSS rover, or `rosbridge:ws` against a bridge. Open an issue with
+AlohaMini, `microduck:jsonrpc` against a real duck, or `rosbridge:ws` against a bridge. Open an
+issue with
 `roboglot doctor` output and the first lines of `transcript.jsonl`.
 
 * **The transcript** is every intent Roboglot sent and every answer the robot gave back, which

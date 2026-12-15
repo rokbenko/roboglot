@@ -314,7 +314,7 @@ def test_a_described_body_is_never_among_the_bodies_a_task_can_be_handed_to() ->
 
 def test_the_hint_names_a_described_body_apart_and_says_nothing_drives_it() -> None:
     hint = solo_hint({"manipulator": "gripper"}, None)
-    assert hint.startswith("By their datasheets, lerobot, xlerobot, alohamini and moss could")
+    assert hint.startswith("By their datasheets, lerobot, xlerobot and alohamini could")
     assert hint.endswith(
         f" By their makers' figures alone, {FRANKA} could too, and Roboglot drives no part of it: "
         "each is a described body."
@@ -355,7 +355,7 @@ def test_a_described_body_is_never_the_default_robot(monkeypatch: pytest.MonkeyP
 
 
 def test_the_row_names_no_body_by_itself() -> None:
-    """The ten have a first backend a bare name means. This row's backends are each a different
+    """The eight have a first backend a bare name means. This row's backends are each a different
     robot, so a bare `--robot described` is refused with the bodies there are."""
     from roboglot.adapters.factory import parse_robot_spec
 
@@ -363,7 +363,7 @@ def test_the_row_names_no_body_by_itself() -> None:
         parse_robot_spec(DESCRIBED)
     assert "--robot described:<body>" in str(e.value) and "unitree-b2" in str(e.value)
     assert parse_robot_spec("described:unitree-b2").key == "described:unitree-b2"
-    assert parse_robot_spec("microduck").key == "microduck:mock", "the ten keep their first"
+    assert parse_robot_spec("microduck").key == "microduck:mock", "the eight keep their first"
 
 
 def test_a_registered_described_body_carries_nothing_that_reaches_a_robot(tmp_path: Path) -> None:
@@ -457,7 +457,7 @@ def test_announce_refuses_a_body_that_is_on_no_network(monkeypatch: pytest.Monke
     assert "no robot here to announce" in " ".join(result.output.split()), result.output
 
 
-def test_the_refusal_with_nothing_installed_names_the_nine_and_never_the_row(
+def test_the_refusal_with_nothing_installed_names_the_seven_and_never_the_row(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from roboglot.adapters import factory
@@ -466,7 +466,7 @@ def test_the_refusal_with_nothing_installed_names_the_nine_and_never_the_row(
     monkeypatch.setattr(factory, "_installed", dict)
     with pytest.raises(NoRobotNamed) as e:
         default_spec()
-    assert "lerobot" in str(e.value) and "moss" in str(e.value)
+    assert "lerobot" in str(e.value) and "rosarm" in str(e.value)
     assert DESCRIBED not in str(e.value), str(e.value)
 
 
@@ -636,14 +636,14 @@ def test_an_adapter_names_its_family_and_its_route(info: AdapterInfo) -> None:
     )
 
 
-def test_the_nine_are_grandfathered_and_say_so() -> None:
+def test_the_seven_are_grandfathered_and_say_so() -> None:
     bound = [
         (info.name, backend)
         for info in ADAPTERS
         for backend, tier in info.tiers.items()
         if tier.name == "bound"
     ]
-    assert len(bound) == 8, bound
+    assert len(bound) == 6, bound
     for name, backend in bound:
         tier = BY_NAME[name].tiers[backend]
         assert (tier.owner, tier.date) == (GRANDFATHERED, RULE_ADOPTED), (name, backend)

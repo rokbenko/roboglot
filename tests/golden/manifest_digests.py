@@ -1,4 +1,4 @@
-"""The digest and the verb list of every manifest two bodies of one family can describe.
+"""The digest and the verb list of every manifest the Microduck can describe.
 
 `tests/test_microduck_body.py` holds the code to `manifest_digests.json`, which is how a refactor
 of the family says it changed no description: a digest changes with anything a pilot or a peer
@@ -6,6 +6,9 @@ reads off a manifest, and the verb list says in what order. Run
 `uv run python -m tests.golden.manifest_digests` only when a manifest is meant to change, and say
 why in the commit: a digest is the fingerprint a LAN announce carries (`roboglot.lan.txt`).
 This is on its own and not in `generate.py`, which writes the task files' hashes and the log lines.
+
+Only robots Roboglot ships are here. The stand-in body of `tests/fake_robotd.py` is not a robot,
+so what it is offered is held by the tests that use it and not by a fingerprint.
 """
 
 from __future__ import annotations
@@ -24,13 +27,9 @@ TRI = (None, True, False)
 def digests() -> dict[str, Any]:
     """Every manifest over what a connection can settle: `{body: {case: digest}}`, and `verbs`,
     what each digest offers in order."""
-    from roboglot_huebot import BACKENDS as HUEBOT_BACKENDS
-    from roboglot_huebot import huebot_manifest
-    from roboglot_huebot.verbs import KICK_SKILLS, SIT_TOGGLE
     from roboglot_microduck import BACKENDS, microduck_manifest
 
     microduck: dict[str, str] = {}
-    huebot: dict[str, str] = {}
     verbs: dict[str, list[str]] = {}
     for backend, camera, places, fov in itertools.product(
         BACKENDS, (True, False), TRI, (None, 62.2)
@@ -45,18 +44,7 @@ def digests() -> dict[str, Any]:
         digest = manifest.digest()
         microduck[f"{backend} {camera} {places} {fov}"] = digest
         verbs[digest] = manifest.verb_names()
-    kicks = tuple(KICK_SKILLS.values())
-    for backend, camera, skills in itertools.product(
-        HUEBOT_BACKENDS,
-        (True, False),
-        (None, (), (SIT_TOGGLE, *kicks), (SIT_TOGGLE,), ("kick_left",), kicks),
-    ):
-        manifest = huebot_manifest(backend, camera=camera, skills=skills)
-        digest = manifest.digest()
-        said = "unset" if skills is None else ",".join(skills) or "none"
-        huebot[f"{backend} {camera} {said}"] = digest
-        verbs[digest] = manifest.verb_names()
-    return {"microduck": microduck, "huebot": huebot, "verbs": verbs}
+    return {"microduck": microduck, "verbs": verbs}
 
 
 def main() -> int:

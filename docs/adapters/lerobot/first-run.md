@@ -1862,7 +1862,7 @@ interesting case now.
 
 If your arm does something this one did not, change the row in
 [adapters/status.md](../status.md) and say in the same commit what it did. One bench is one
-bench. Nine of Roboglot's ten bodies have still never been near hardware of any kind, so most
+bench. Seven of Roboglot's eight bodies have still never been near hardware of any kind, so most
 of that page is a description rather than a record.
 
 <br>

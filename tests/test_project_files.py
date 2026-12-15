@@ -100,8 +100,8 @@ def _bridges() -> list[str]:
 
 
 def test_every_wire_protocol_with_a_version_is_on_the_public_surface() -> None:
-    """RELEASING.md lists the protocols that carry a version of their own, and the list missed the
-    bridge Roboglot ships for a MOSS rover."""
+    """RELEASING.md lists the protocols that carry a version of their own, and the list missed one
+    of the bridges Roboglot ships for a robot."""
     sources = [
         *(REPO / "bridge").glob("*/*.py"),
         REPO / "adapters" / "lerobot" / "src" / "roboglot_lerobot" / "policy" / "protocol.py",
@@ -119,8 +119,8 @@ def test_every_wire_protocol_with_a_version_is_on_the_public_surface() -> None:
 
 
 def test_contributing_counts_and_names_every_bridge() -> None:
-    """CONTRIBUTING.md said there were four lots of code under `bridge/` and named four, after the
-    MOSS bridge had made it five."""
+    """CONTRIBUTING.md said there were four lots of code under `bridge/` and named four, after a
+    fifth had been added."""
     bridges = _bridges()
     said = re.search(
         r"there are (\w+) lots of it now \(([^)]*)\)", _one_line(_read("CONTRIBUTING.md"))
@@ -134,8 +134,6 @@ def test_contributing_counts_and_names_every_bridge() -> None:
 _BODY_WORDS = {
     "microduck": "a Microduck",
     "open_duck": "an Open Duck Mini",
-    "huebot": "a Huebot",
-    "moss": "a MOSS rover",
     "rosbridge": "A rosbridge base",
     "lerobot": "a LeRobot arm",
     "xlerobot": "An XLeRobot's",
@@ -146,7 +144,7 @@ _BODY_WORDS = {
 
 
 def test_security_says_who_stops_every_body_roboglot_drives() -> None:
-    """The paragraph went through the bodies one by one and stopped at nine of the ten: the
+    """The paragraph went through the bodies one by one and stopped one short: the
     industrial arm, which finishes the move it was given when Roboglot goes quiet, was not in it."""
     assert set(_BODY_WORDS) == {a.name for a in ADAPTERS if a.kind == "adapter"}
     section = (

@@ -38,8 +38,6 @@ ROBOTS: dict[str, str] = {
     "xlerobot": "XLeRobot",
     "alohamini": "AlohaMini",
     "toddlerbot": "ToddlerBot",
-    "huebot": "Huebot",
-    "moss": "MOSS",
     "rosarm": "Industrial arm on ROS 2",
 }
 """Each adapter as a page names it. One the catalogue has and this table does not is an error

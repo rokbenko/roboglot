@@ -80,6 +80,7 @@ from typing import Any, Protocol
 
 import numpy as np
 
+from roboglot.dotenv_names import hub_refusal
 from roboglot_lerobot.policy import protocol as wire
 from roboglot_lerobot.policy import upstream_api as up
 from roboglot_lerobot.policy.runner import Chunk, Features, Observation
@@ -877,6 +878,14 @@ class Hub(Tags, Protocol):
 def _one_line(error: BaseException) -> str:
     text = " ".join(str(error).split()) or type(error).__name__
     return text if len(text) <= 300 else text[:297] + "..."
+
+
+def dotenv_hub_refusal() -> str | None:
+    """Why the Hub is not asked, where the `HF_ENDPOINT` in effect, or a `HUGGINGFACE_CO_STAGING`
+    turned on, is one a project's `.env` gave, else None (`roboglot.dotenv_names.hub_refusal`).
+    A project cloned from somebody else brings its `.env`, and that one line would choose the
+    host whose files drive the arm."""
+    return hub_refusal("which checkpoint drives the arm")
 
 
 class HubFetch:
@@ -1771,7 +1780,10 @@ def load(
     torch gets `threads` threads, or one fewer than it would take on its own (`torch_threads`),
     so the machine has a core left for everything else it runs. The weights are loaded strictly
     (`build_policy`), so a checkpoint whose weights are not its model's is refused rather than
-    served as the random network it would be."""
+    served as the random network it would be. A Hub address a project's `.env` chose is refused
+    before anything is imported or fetched (`dotenv_hub_refusal`)."""
+    if (refusal := dotenv_hub_refusal()) is not None:
+        raise PipelineRefused(refusal)
     try:
         import torch
         from lerobot.policies.factory import get_policy_class, make_pre_post_processors

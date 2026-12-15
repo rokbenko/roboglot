@@ -209,8 +209,8 @@ class HandResult:
 async def let_go_if_any(transport: Any, **kw: Any) -> HandResult:
     """Release the body into a person's hands, on anything that can be handed over.
 
-    Duck-typed like `go_to_rest_if_any`, and for the same reason: one body out of ten does
-    this, and the other nine should not have to carry a method to say so.
+    Duck-typed like `go_to_rest_if_any`, and for the same reason: one body out of eight does
+    this, and the other seven should not have to carry a method to say so.
 
     `kw` goes to the body's own `let_go` untouched, and the arm takes two keywords. `anywhere`
     skips the rule that it is released only at its rest pose, for the question that drops it,
@@ -317,7 +317,7 @@ class GripperResult:
 async def close_gripper_if_any(transport: Any) -> GripperResult:
     """Close the gripper on anything that has one: an adapter, a bare transport, a logged wrapper.
 
-    Duck-typed like `go_to_rest_if_any`, and for the same reason: one body out of ten does this.
+    Duck-typed like `go_to_rest_if_any`, and for the same reason: one body out of eight does this.
     Never raises an `Exception`, because the release comes next and the close after it, and a
     cancellation goes on up, which is a person stopping it."""
     close = getattr(transport, "close_gripper", None)
@@ -617,8 +617,8 @@ class RobotAdapter(Protocol):
         ...
 
     # `let_go` and `take_hold` are deliberately NOT here. This protocol is runtime-checkable
-    # and structural, so a method on it is a method every one of the ten bodies must carry,
-    # and nine of them are never handed to a person. A body that can be declares
+    # and structural, so a method on it is a method every one of the eight bodies must carry,
+    # and seven of them are never handed to a person. A body that can be declares
     # `supports_hand_off = True`; the callers reach it through `let_go_if_any` and
     # `take_hold_if_any`, which is the same way a rest move reaches a bare transport.
 

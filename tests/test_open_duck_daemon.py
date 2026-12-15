@@ -743,7 +743,7 @@ sudo() {
         ("/etc/hostname", "a file of the system's"),
         ("/etc/roboglot", "the script's own directory"),
         ("/etc/roboglot/duck-bridge.token", "a symlink to a file of the system's"),
-        ("/etc/roboglot/moss-bridge.token", "another daemon's token"),
+        ("/etc/roboglot/jetson-hostd.token", "another daemon's token"),
         ("/etc/roboglot/duck-bridge.token", "a token an earlier run wrote"),
         ("/etc/duck.token", "a token set right already"),
         ("/etc/roboglot/duck-bridge.token", "nothing"),
@@ -756,8 +756,8 @@ def test_install_sh_changes_no_path_it_did_not_write_and_follows_no_symlink(
     """The token step, as root, set its group and mode on whatever TOKEN_FILE named once its
     directory passed: `/etc/hostname` became the bridge's token and lost its mode, and
     `TOKEN_FILE=/etc/roboglot` took the search bit off the script's own directory. Telling its
-    own token by its shape then took the MOSS bridge's, which its README writes in the same
-    shape, and its daemon's group lost it. Now it changes a token only at its own default path,
+    own token by its shape then took another daemon's, which its README writes in the same
+    shape, and that daemon's group lost it. Now it changes a token only at its own default path,
     where it is the one an earlier run wrote. At any other path it writes a new one, or uses
     what is there only if it is already root's, the service user's group's and 0640, and else
     stops; it never follows a symlink. The script's own lines run here, cut out of install.sh,
@@ -788,9 +788,9 @@ def test_install_sh_changes_no_path_it_did_not_write_and_follows_no_symlink(
         except OSError:
             pytest.skip("this machine will not make a symlink for this user")
     elif already == "another daemon's token":
-        # as bridge/moss/README.md writes it: the same shape as the duck's, its own group
+        # as bridge/jetson/README.md writes it: the same shape as the duck's, its own group
         target.write_text("cd" * 32 + "\n", encoding="utf-8")
-        (root / "etc" / "roboglot" / "moss-bridge.token.stat").write_text("root moss 640\n")
+        (root / "etc" / "roboglot" / "jetson-hostd.token.stat").write_text("root jetson 640\n")
     elif already in ("a token an earlier run wrote", "a token set right already"):
         target.write_text("ab" * 32 + "\n", encoding="utf-8")
     log = tmp_path / "log.txt"

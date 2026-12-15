@@ -276,7 +276,7 @@ def test_a_source_that_is_not_a_github_file_is_counted_and_never_fetched() -> No
     script = _script()
     module = _module(
         [
-            UpstreamRef("SHIM", "UNVERIFIED", "https://ce-net.com/huebot", "the maker's page"),
+            UpstreamRef("SHIM", "UNVERIFIED", "https://maker.example/robot", "the maker's page"),
             UpstreamRef("DOC", "VERIFIED", "https://huggingface.co/docs/x/y", "a page"),
             _ref("READ", "src/thing.py", 2),
         ]
@@ -284,7 +284,7 @@ def test_a_source_that_is_not_a_github_file_is_counted_and_never_fetched() -> No
     store = Store(_github(script, {"src/thing.py": (PINNED, PINNED)}))
     report = _one(script, module, store)
     assert report.counts == {"not a file": 2, "same": 1}
-    assert not any("ce-net" in url or "huggingface" in url for url in store.calls)
+    assert not any("maker.example" in url or "huggingface" in url for url in store.calls)
 
 
 def test_a_permalink_with_a_query_is_still_the_file_it_names() -> None:
@@ -309,14 +309,14 @@ def test_every_file_is_fetched_once_however_many_refs_cite_it() -> None:
 
 
 def test_a_second_module_citing_the_same_lines_reports_them_as_shared() -> None:
-    """Huebot's refs are the Microduck's at the Microduck's pin: judged once, under the
-    module that owns them, so one drift opens one issue and not two."""
+    """A body that reads another adapter's protocol cites that adapter's refs at its pin: judged
+    once, under the module that owns them, so one drift opens one issue and not two."""
     script = _script()
     refs = [_ref("READ", "src/thing.py", 2)]
     owner = _module(refs, name="duck_api")
-    copy = _module(refs, name="huebot_api")
+    copy = _module(refs, name="other_api")
     store = Store(_github(script, {"src/thing.py": (PINNED, CHANGED)}))
-    first, second = script.run([("microduck", owner), ("huebot", copy)], store)
+    first, second = script.run([("microduck", owner), ("other", copy)], store)
     assert first.drift is True and first.counts["changed"] == 1
     assert second.drift is False and second.counts == {"not a file": 0, "shared": 1}
     assert second.rows == []
@@ -589,7 +589,7 @@ INSTALLER = (
     "uv venv --python 3.12 .venv\nuv pip install \\\n"
     '    "engine @ git+https://github.com/acme/engine.git@{commit}"\n'
 )
-"""An install page as MOSS's is written: one quoted requirement, at one full commit."""
+"""An install page as a robot's maker writes one: one quoted requirement, at one full commit."""
 
 
 def _engine(
@@ -611,11 +611,11 @@ def _engine(
 
 
 def test_a_repository_the_module_says_is_installed_is_compared_at_the_commit_installed() -> None:
-    """MOSS's install page names one commit of dimOS, which is the one a rover runs, and the job
-    compared dimOS's refs with dimOS's own main: five of them read as changed every night, and
-    the issue could not close while nothing on a rover had moved. A module that says which page
-    installs a repository has its refs compared at the commit that page names, and a line that
-    changed there is drift, because a rover set up today runs it."""
+    """A robot's install page named one commit of the framework it runs on, which is the one a
+    robot runs, and the job compared the framework's refs with its own main: five of them read
+    as changed every night, and the issue could not close while nothing on a robot had moved. A
+    module that says which page installs a repository has its refs compared at the commit that
+    page names, and a line that changed there is drift, because a robot set up today runs it."""
     script = _script()
     repo = f"https://github.com/{ENGINE}"
     refs = [
@@ -685,9 +685,10 @@ def test_a_repository_no_module_says_is_installed_keeps_its_own_baseline() -> No
 def test_an_install_page_that_stops_naming_one_commit_is_drift_and_says_so(
     page: str | None, said: str
 ) -> None:
-    """The day MOSS installs dimOS another way, what a rover runs is no longer what the refs were
-    read at and the job cannot say what is: falling back to the default branch would hide that
-    behind the old red. It is drift, one row with the page's name in it, and every ref it holds
+    """The day a robot installs its framework another way, what it runs is no longer what the
+    refs were read at and the job cannot say what is: falling back to the default branch would
+    hide that behind the old red. It is drift, one row with the page's name in it, and every ref it
+    holds
     up is counted."""
     script = _script()
     repo = f"https://github.com/{ENGINE}"
@@ -1339,9 +1340,9 @@ def test_the_command_on_a_night_nothing_answers_says_unchecked_and_exits_2(
     assert "Nothing drifted among what answered." in text.splitlines()[2]
     payload = json.loads(findings.read_text(encoding="utf-8"))
     assert payload["drifted"] == [] and payload["broken"] == []
-    # every upstream but Huebot, whose files are the Microduck's and are judged under it
+    # every upstream, since none cites files another module owns and is judged under it
     names = {upstream["name"] for upstream in payload["upstreams"]}
-    assert set(payload["unchecked"]) == names - {"huebot"} and len(names) >= 13
+    assert set(payload["unchecked"]) == names and len(names) >= 12
 
     assert script.main(["--only", "nope"]) == 2
     assert "no upstream is called 'nope'" in capsys.readouterr().out
@@ -1822,11 +1823,11 @@ def test_an_adapter_that_does_not_import_is_one_the_walk_could_not_read(
         return real(name)
 
     monkeypatch.setattr(factory, "_module", module)
-    monkeypatch.setattr(factory, "is_installed", lambda name: name != "moss")
+    monkeypatch.setattr(factory, "is_installed", lambda name: name != "alohamini")
     unread = script.unread_adapters()
     assert "toddlerbot could not be read: no module named toddlerbot_sdk" in unread
     assert "xlerobot could not be read: no rows tonight" in unread
-    assert "moss is not installed" in unread
+    assert "alohamini is not installed" in unread
     assert len(unread) == 3, unread
 
 
@@ -1912,7 +1913,6 @@ def test_a_pin_on_a_branch_that_is_not_the_default_says_which(
     ("module_name", "prefix"),
     [
         ("roboglot_microduck.upstream_api", "daemon-v"),
-        ("roboglot_huebot.upstream_api", "daemon-v"),
         ("roboglot_toddlerbot.upstream_api", "v"),
         ("roboglot_lerobot.upstream_api", ""),
         ("roboglot_lerobot.policy.upstream_api", ""),
@@ -1954,22 +1954,13 @@ def test_another_repository_a_module_cites_at_a_release_is_compared_with_its_new
     assert script.declared_baseline(widget, "someone/else").kind == "default"
 
 
-def test_moss_is_the_one_adapter_whose_second_repository_is_compared_as_it_is_installed() -> None:
-    """A rover runs the dimOS that MOSS's Software.md installs, so the MOSS module says so and its
-    dimOS refs cite the commit that page names. The requirement below is written as the page's is
-    at the pin, and the script has to find the pin's commit in it. No other module says anything
-    of the kind, so none of their baselines is settled this way."""
-    script = _script()
+def test_no_adapter_compares_a_second_repository_as_it_is_installed() -> None:
+    """The one module that said a repository it cites is installed by a page of its own went with
+    its adapter in 0.36.0. `INSTALLED_BY` stays for the next robot whose install page pins the
+    framework it runs on, and the stand-in modules above hold what it does, so no shipped
+    module's baseline is settled that way until one says so again."""
     declaring = {m.__name__ for m, _a, _p in SUITE_ROWS if hasattr(m, "INSTALLED_BY")}
-    assert declaring == {"roboglot_moss.upstream_api"}
-    moss = importlib.import_module("roboglot_moss.upstream_api")
-    assert moss.INSTALLED_BY == {"dimensionalOS/dimos": "Software.md"}
-    assert script.declared_baseline(moss, "dimensionalOS/dimos").kind == "installed by"
-    assert script.declared_baseline(moss, "metrox-eth/moss").kind == "default"
-    page = f'    "dimos @ git+https://github.com/dimensionalOS/dimos.git@{moss.DIMOS_PIN}"\n'
-    assert script.commits_named(page, "dimensionalOS/dimos") == [moss.DIMOS_PIN]
-    files, _elsewhere = script.cited_of(moss)
-    assert {f.sha for f in files if f.repo == "dimensionalOS/dimos"} == {moss.DIMOS_PIN}
+    assert declaring == set()
 
 
 def test_the_nightly_runs_the_script_with_what_it_needs_and_nothing_more() -> None:

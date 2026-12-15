@@ -2097,7 +2097,7 @@ def test_the_token_need_not_travel_on_the_command_line(
 ) -> None:
     """The token could be given only on the command line, where every account on the machine
     can read it (ps, /proc/PID/cmdline), or in the environment. `--token-file` reads it from a
-    file, with the Jetson and MOSS daemons' rules: a file that is named and missing, unreadable
+    file, with the Jetson daemon's rules: a file that is named and missing, unreadable
     or empty refuses to start. A token that arrives on the command line still works, and says
     where else it is visible."""
     monkeypatch.delenv(D.TOKEN_ENV, raising=False)

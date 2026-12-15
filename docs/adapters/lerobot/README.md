@@ -843,8 +843,12 @@ degrees asked to take four seconds takes the four seconds.
 second, so nothing moves faster than 50 degrees a second, whatever `duration_s` says. A time too
 short for the distance is neither refused nor obeyed: the goal runs ahead of the arm, LeRobot
 clips every send to one step from where the joint is, and the joint travels at the cap until it
-is there, later than asked. `ROBOGLOT_LEROBOT_MAX_STEP_DEG` sets another step, above 0 and up to
-180 degrees.
+is there, later than asked.
+
+`ROBOGLOT_LEROBOT_MAX_STEP_DEG` sets another step, above 0 and up to 180 degrees. A project's
+`.env` may only lower it: a step above 5 from a `.env` stops the run before the arm is built,
+naming the file, and a lower one is said on stderr with the default beside it. Export a larger
+step in your shell.
 
 Four exceptions, each on purpose:
 
@@ -2947,7 +2951,7 @@ All five come before anything connects and before a run directory exists:
 | `--by-hand is one person placing one arm, and this run has several robots` | one pair of hands and one terminal. Drop `--team` and `--robots`. The flag is refused rather than quietly applied to the first body |
 | `--by-hand and --dry-run ask for opposite things: one takes torque off the arm, the other moves nothing` | taking torque off is the one thing here that is not a command to the robot but a change to it. Rehearse with `--dry-run`, then run it again with `--by-hand` |
 | `--by-hand waits for you to press Enter, and there is no terminal to ask on` | the wait reads a real keystroke. With nobody to ask, nothing would ever pick the released arm back up |
-| `microduck:mock is not a body a person places by hand: only the LeRobot arm is` | a body declares `supports_hand_off`, and nine of the ten do not. `roboglot list-adapters` |
+| `microduck:mock is not a body a person places by hand: only the LeRobot arm is` | a body declares `supports_hand_off`, and seven of the eight do not. `roboglot list-adapters` |
 | `--by-hand releases the arm at its recorded rest pose, and this arm has none recorded` | record one: `roboglot robot rest-pose NAME`. This line is the mock's, because [every run of a real arm with no rest pose](#why-a-real-arm-needs-one) is refused first |
 
 > [!NOTE]
@@ -4164,7 +4168,7 @@ picture given with `--image`, an MCP session, a decision LLM or a learned policy
 On 2026-09-15 an SO-101 follower, calibrated as `arm-01` and reached as `--robot lerobot:real
 --address COM3` with no registered name, ran on Windows 11 with
 Python 3.12.12, lerobot 0.6.1 and Roboglot 0.9.0, piloted by OpenAI's `gpt-6-astra`. This is the
-only one of Roboglot's ten bodies that has been on hardware at all.
+only one of Roboglot's eight bodies that has been on hardware at all.
 
 What ran:
 

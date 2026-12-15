@@ -48,6 +48,12 @@ opened as it is, it shows only the refusal. The browser `roboglot ui` opens is g
 `ui-open.html` in the Roboglot home, a file only you can read that sends it on to the page, so the
 token is on no command line.
 
+**Streamlit's secrets come from your home alone.** Streamlit puts what a secrets file holds in
+the page's environment, and so in every run's, so the page reads only the
+`.streamlit/secrets.toml` in the home your shell names. A `.streamlit/secrets.toml` in the folder
+you start it in is not read, and a line on stderr says so: put what it holds in that folder's
+`.env`, or export it in your shell ([SECURITY.md](../../SECURITY.md#what-a-projects-env-may-choose)).
+
 **The folder you start it in** is the page's working folder, shown in its sidebar. Runs start
 there, read its `.env` and write their run directories under its `runs/`, as they would from a
 terminal in that folder. Each run loads that `.env` itself, so it can tell a file's values from
@@ -223,8 +229,6 @@ what the check printed, or, where it printed nothing, `the check said nothing wi
 | `xlerobot:zmq` | the robot's ZeroMQ host, `tcp://HOST:5555`, with `?variant=omni3`, `diff2` or `mecanum` | `tcp://192.168.1.42:5555` | `tcp://127.0.0.1:5555` | none | [xlerobot](../adapters/xlerobot/README.md) |
 | `alohamini:zmq` | the robot's ZeroMQ host, `tcp://HOST:5555`, with `?model=alohamini1`, `alohamini2` or `alohamini2pro` | `tcp://192.168.1.50:5555` | `tcp://127.0.0.1:5555` | none | [alohamini](../adapters/alohamini/README.md) |
 | `toddlerbot:bridge` | Roboglot's daemon on the robot's Jetson, `tcp://HOST:PORT` | `tcp://127.0.0.1:9873` | `tcp://toddlerbot.local:9873` | `--token` or `ROBOGLOT_TODDLERBOT_TOKEN` | [toddlerbot](../adapters/toddlerbot/README.md) |
-| `huebot:jsonrpc` | the maker's shim, which speaks robotd's protocol: `tcp://HOST:PORT`, or `unix:///PATH` with Roboglot on the robot itself | `tcp://127.0.0.1:9870` | refused: one must be given | none | [huebot](../adapters/huebot/README.md) |
-| `moss:cockpit` | MOSS's cockpit on the rover, `http://HOST:8904`, with Roboglot's bridge port as `?bridge=9876` | `http://127.0.0.1:8904` | `http://127.0.0.1:8904?bridge=9876` | `--token` or `ROBOGLOT_MOSS_TOKEN` | [moss](../adapters/moss/README.md) |
 
 <!-- end generated: connect-rows -->
 

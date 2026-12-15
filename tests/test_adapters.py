@@ -78,29 +78,31 @@ async def test_the_lens_a_microducks_camera_reports_goes_in_its_manifest() -> No
 
 
 def test_each_package_makes_its_body_through_the_one_path() -> None:
-    """`make_for` is what the Microduck's `make` and Huebot's come to, so a fix to how a transport
-    is built reaches both. Each gets an adapter of its own class over its own body."""
-    from roboglot_huebot import HuebotAdapter
-    from roboglot_huebot import make as make_huebot
-    from roboglot_huebot.body import HUEBOT
+    """`make_for` is what the Microduck's `make` and any other body of its family's come to, so a
+    fix to how a transport is built reaches both. Each gets an adapter of its own class over its
+    own body. No other body of the family ships, so the second is the suite's stand-in
+    (`tests/fake_robotd.py`)."""
     from roboglot_microduck import MICRODUCK, make_for
     from roboglot_microduck import make as make_microduck
+    from tests.fake_robotd import STAND_IN, StandInAdapter
 
     assert type(make_microduck("mock")) is MicroduckAdapter
-    assert type(make_huebot("mock")) is HuebotAdapter
     duck = make_for(MICRODUCK, "mock", MicroduckAdapter, robot_id="d")
-    shim = make_for(HUEBOT, "mock", HuebotAdapter, robot_id="h")
+    shim = make_for(STAND_IN, "mock", StandInAdapter, robot_id="h")
     assert type(duck) is MicroduckAdapter and duck.body is MICRODUCK
-    assert type(shim) is HuebotAdapter and shim.body is HUEBOT
+    assert type(shim) is StandInAdapter and shim.body is STAND_IN
     assert (duck.robot_id, shim.robot_id) == ("d", "h")
 
 
-def test_huebot_is_a_robot_adapter_though_it_is_one_record_over_the_microducks() -> None:
+def test_a_body_of_the_family_is_a_robot_adapter_though_it_is_one_record_over_the_microducks() -> (
+    None
+):
     """Its adapter subclasses the Microduck's and fixes the body, and `RobotAdapter` is a protocol
     read at run time, so nothing else would notice a member lost in the subclass."""
-    from roboglot.adapters.factory import make_adapter
+    from roboglot_microduck import make_for
+    from tests.fake_robotd import STAND_IN, StandInAdapter
 
-    assert isinstance(make_adapter("huebot:mock"), RobotAdapter)
+    assert isinstance(make_for(STAND_IN, "mock", StandInAdapter), RobotAdapter)
 
 
 async def test_connect_returns_the_manifest_and_the_registry_matches_the_default() -> None:
@@ -348,6 +350,50 @@ def test_a_name_roboglot_publishes_is_taken_only_from_its_own_package(
         factory._installed.cache_clear()
 
 
+def test_a_removed_adapters_own_old_package_left_installed_is_not_driven(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An upgrade can leave `roboglot-moss` 0.35.0 installed after 0.36.0 took the adapter out,
+    and it still declares `moss`. Taken as any other name Roboglot does not publish, it was a
+    third party's adapter: listed, parsed and built on a core that no longer carries what it was
+    written against, past the check that refuses one of Roboglot's own from another release. Now
+    the refusal that names the release stands, and the same name from someone else's package is
+    theirs, as any third party's is. Stand-ins for both claims (`colorsys` declares nothing of an
+    adapter's)."""
+    import importlib.metadata
+    from types import SimpleNamespace
+
+    from roboglot.adapters import factory
+    from roboglot.adapters.base import AdapterError
+    from roboglot.adapters.catalogue import ENTRY_POINT_GROUP
+
+    entry_points = importlib.metadata.entry_points
+    own = list(entry_points(group=ENTRY_POINT_GROUP))
+
+    def claim(name: str, distribution: str) -> object:
+        dist = SimpleNamespace(name=distribution, version="0.35.0")
+        return SimpleNamespace(name=name, value="colorsys", group=ENTRY_POINT_GROUP, dist=dist)
+
+    def installed(points: list[object]) -> None:
+        def listed(**kw: object) -> object:
+            return points if kw.get("group") == ENTRY_POINT_GROUP else entry_points(**kw)
+
+        monkeypatch.setattr(importlib.metadata, "entry_points", listed)
+        factory._installed.cache_clear()
+
+    try:
+        installed([*own, claim("moss", "roboglot-moss"), claim("huebot", "roboglot_huebot")])
+        assert not {"moss", "huebot"} & set(factory.adapter_names())
+        for name in ("moss", "huebot"):
+            with pytest.raises(AdapterError, match=f"'{name}': Roboglot 0.36.0 removed it"):
+                factory.parse_robot_spec(f"{name}:mock")
+        installed([*own, claim("moss", "acme-moss")])
+        assert factory._installed()["moss"] == "colorsys", "a third party's name is theirs"
+    finally:
+        monkeypatch.undo()
+        factory._installed.cache_clear()
+
+
 async def test_factory_describes_and_makes_adapters() -> None:
     from roboglot.adapters.factory import (
         describe,
@@ -380,8 +426,6 @@ async def test_factory_describes_and_makes_adapters() -> None:
         "xlerobot",
         "alohamini",
         "toddlerbot",
-        "huebot",
-        "moss",
         "rosarm",
         "described",
     ]
@@ -410,18 +454,14 @@ PARKS_NOTHING = (
     "xlerobot:mock",
     "alohamini:mock",
     "toddlerbot:mock",
-    "huebot:mock",
-    "huebot:jsonrpc",
-    "moss:mock",
-    "moss:cockpit",
 )
 """Every adapter but lerobot and rosarm: the bodies that hold their own posture when the power
 goes. rosarm parks nothing either, and says why in words of its own, which
 tests/test_rosarm_adapter.py holds."""
 
-ADDRESSES = {"huebot:jsonrpc": "tcp://127.0.0.1:9870"}
-"""What a body needs to be built at all: huebot:jsonrpc refuses to be built without one,
-since Roboglot knows no default for its shim. Building one connects to nothing."""
+ADDRESSES: dict[str, str] = {}
+"""What a body needs to be built at all, for one that refuses to be built without an address.
+None of these does today. Building one connects to nothing."""
 
 ONE_CAMERA = (
     "microduck:mock",
@@ -430,14 +470,10 @@ ONE_CAMERA = (
     "xlerobot:mock",
     "alohamini:mock",
     "toddlerbot:mock",
-    "huebot:mock",
-    "huebot:jsonrpc",
     "lerobot:mock",
 )
 """Every spec outside `MULTI_CAMERA_SPECS`, which is the LeRobot arm, `lerobot:real`, and
-nothing else, but MOSS's two: its cameras come from the rover
-itself, so it takes no `--camera-url` at all, and tests/test_moss_adapter.py says so. rosarm's two
-read no camera either, and tests/test_rosarm_adapter.py says so."""
+nothing else, but rosarm's two, which read no camera, as tests/test_rosarm_adapter.py says."""
 
 
 @pytest.mark.parametrize("spec", PARKS_NOTHING)

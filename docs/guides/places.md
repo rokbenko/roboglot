@@ -122,8 +122,6 @@ $ roboglot map --wipe --robot rosbridge:mock < /dev/null
   `--map-address` says where its `mapd` answers, as it does on `run`. No robotd release carries
   `mapd` yet.
 - **A rosbridge base** reads `/odom`.
-- **MOSS** reads its cockpit's pose, which its own `go_to_place` drives to by the rover's
-  planner.
 
 Which frame each body's places belong to, and for how long, is in
 [concepts/places.md](../concepts/places.md).

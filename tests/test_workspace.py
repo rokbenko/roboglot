@@ -1,9 +1,9 @@
-"""Eleven packages are released together, so nothing about them may drift apart.
+"""Nine packages are released together, so nothing about them may drift apart.
 
-Roboglot is one repository and eleven distributions now: the core and one per robot. That buys
+Roboglot is one repository and nine distributions now: the core and one per robot. That buys
 an install with no robot in it, and it costs a set of facts that have to agree and that no
-single file owns. A version in eleven places, a catalogue in the core that names ten
-adapters none of which it imports, an entry point in each of those ten, and a dependency
+single file owns. A version in nine places, a catalogue in the core that names eight
+adapters none of which it imports, an entry point in each of those eight, and a dependency
 window in both directions. Every one of those is a thing somebody can half-update.
 """
 
@@ -46,7 +46,7 @@ WINDOW = re.compile(
     r"(?P<dist>roboglot(?:-[a-z-]+)?)(?:\[[a-z]+\])?"
     r">=(?P<floor>\d+\.\d+(?:\.\d+)?),<(?P<ceiling>\d+\.\d+)"
 )
-"""A window one of the eleven packages pins another with, as `scripts/set_version.py` writes it."""
+"""A window one of the nine packages pins another with, as `scripts/set_version.py` writes it."""
 
 
 def _release(text: str) -> tuple[int, ...]:
@@ -88,7 +88,7 @@ def test_every_adapter_directory_is_a_workspace_member() -> None:
 def test_an_adapter_carries_the_same_version_as_the_core(member: Path) -> None:
     """Each package carries its own `__version__`, because an adapter's sdist holds only its
     own source and cannot read the core's. They ship together, so they must not differ.
-    `scripts/set_version.py` writes all eleven at once for exactly this reason."""
+    `scripts/set_version.py` writes all nine at once for exactly this reason."""
     src = next((member.parent / "src").glob("roboglot_*/__init__.py"))
     found = re.search(r'^__version__ = "([^"]+)"$', src.read_text(encoding="utf-8"), re.M)
     assert found, f"{src} has no __version__"
@@ -97,7 +97,7 @@ def test_an_adapter_carries_the_same_version_as_the_core(member: Path) -> None:
 
 @pytest.mark.parametrize("member", MEMBERS, ids=NAMES)
 def test_an_adapter_is_described_on_pypi_the_way_the_core_is(member: Path) -> None:
-    """The ten adapters said only their name, their licence and two addresses, so a search by
+    """The adapters said only their name, their licence and two addresses, so a search by
     classifier never found one and its page linked to no issues and no changelog. They say what
     the core says, and differ in their own documentation page and their keywords, which are words
     the core uses too. The hatchling they are built with is the core's as well, since an older one
@@ -117,7 +117,7 @@ def test_an_adapter_is_described_on_pypi_the_way_the_core_is(member: Path) -> No
 
 
 def test_the_core_s_addresses_are_the_repository_s_and_its_licence_is_an_expression() -> None:
-    """What the test above holds the ten to. PEP 639 retires the `License ::` classifiers beside
+    """What the test above holds the eight to. PEP 639 retires the `License ::` classifiers beside
     a licence expression, and an installer reads one or the other, never both."""
     project = _toml(REPO / "pyproject.toml")["project"]
     repository = "https://github.com/rokbenko/roboglot"
@@ -173,28 +173,13 @@ def test_an_adapter_declares_the_entry_point_that_makes_it_findable(member: Path
     assert declared == {name: f"roboglot_{name}"}, declared
 
 
-def test_huebot_installs_the_family_it_is_a_body_of_in_the_same_window() -> None:
-    """Its verbs and its transport are the Microduck's package's (ADR-0075), so a Huebot with no
-    Microduck package does not import at all, and one with another release's runs code nobody
-    tested it on. `scripts/set_version.py` moves every window it finds, which this holds too: a
-    release that moved one of the two would leave the package uninstallable."""
-    deps = _toml(REPO / "adapters" / "huebot" / "pyproject.toml")["project"]["dependencies"]
-    core = next(d for d in deps if d.startswith("roboglot>="))
-    family = next(d for d in deps if d.startswith("roboglot-microduck>="))
-    assert family.removeprefix("roboglot-microduck") == core.removeprefix("roboglot"), deps
-    sources = _toml(REPO / "adapters" / "huebot" / "pyproject.toml")["tool"]["uv"]["sources"]
-    assert sources["roboglot-microduck"] == {"workspace": True}
-    script = (REPO / "scripts" / "set_version.py").read_text(encoding="utf-8")
-    pattern = re.search(r"WINDOW = re\.compile\(r'(.+)'\)", script)
-    assert pattern, "scripts/set_version.py has no WINDOW to read"
-    assert len(re.findall(pattern.group(1), f"{core!r} {family!r}".replace("'", '"'))) == 2
-
-
 def test_the_arm_family_installs_the_binding_it_drives_through_in_the_same_window() -> None:
     """The industrial arms are a family over rosbridge's binding (ADR-0075): their transport
     builds its roslibpy through `roboglot_rosbridge.ws` and reads the protocol from its refs, so
     an arm with no rosbridge package does not import, and the SDK it asks for is the binding's
-    own extra. Both windows are the core's and move with it, as the Huebot's do."""
+    own extra. Both windows are the core's and move with it, and `scripts/set_version.py` moves
+    every window it finds, which this holds too: a release that moved one of the two would leave
+    the package uninstallable."""
     member = _toml(REPO / "adapters" / "rosarm" / "pyproject.toml")
     deps = member["project"]["dependencies"]
     core = next(d for d in deps if d.startswith("roboglot>="))
@@ -203,6 +188,11 @@ def test_the_arm_family_installs_the_binding_it_drives_through_in_the_same_windo
     (sdk,) = member["project"]["optional-dependencies"]["sdk"]
     assert sdk == "roboglot-rosbridge[sdk]" + core.removeprefix("roboglot"), sdk
     assert member["tool"]["uv"]["sources"]["roboglot-rosbridge"] == {"workspace": True}
+    script = (REPO / "scripts" / "set_version.py").read_text(encoding="utf-8")
+    pattern = re.search(r"WINDOW = re\.compile\(r'(.+)'\)", script)
+    assert pattern, "scripts/set_version.py has no WINDOW to read"
+    windows = f"{core!r} {binding!r} {sdk!r}".replace("'", '"')
+    assert len(re.findall(pattern.group(1), windows)) == 3
 
 
 def test_the_core_publishes_an_extra_for_every_robot_it_names() -> None:
@@ -261,7 +251,7 @@ def test_the_dev_group_installs_every_adapter_from_the_workspace_and_is_never_pu
 
 
 def _windows(root: Path) -> list[str]:
-    """Every window in the eleven `pyproject.toml` files under `root`, as written."""
+    """Every window in the nine `pyproject.toml` files under `root`, as written."""
     found = []
     for path in [root / "pyproject.toml", *sorted(root.glob("adapters/*/pyproject.toml"))]:
         found += re.findall(r'"(roboglot[^"]*>=[^"]*)"', path.read_text(encoding="utf-8"))
@@ -271,8 +261,8 @@ def _windows(root: Path) -> list[str]:
 def test_set_version_starts_every_window_at_the_release_for_a_patch_and_for_a_minor(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """`scripts/set_version.py`, run on a copy of the eleven packages for the next patch and
-    then the next minor, writes every window this suite holds the eleven to: a patch raises each
+    """`scripts/set_version.py`, run on a copy of the nine packages for the next patch and
+    then the next minor, writes every window this suite holds the nine to: a patch raises each
     floor to itself, `>=X.Y.Z,<X.Y+1`, and a minor moves the whole window, `>=X.Y.0,<X.Y+1`. It
     has to read the windows written before 0.16.1, from the minor alone, as well as the ones it
     writes, or the release after would leave every window where it was."""
@@ -397,7 +387,7 @@ def test_ci_serves_the_policies_on_the_lerobot_their_refs_read() -> None:
 
 
 def test_every_published_adapter_is_installed_for_the_suite() -> None:
-    """The dev group carries all ten without their SDKs, so the suite drives every body
+    """The dev group carries all eight without their SDKs, so the suite drives every body
     against a mock. One missing would not fail loudly; its tests would quietly skip."""
     installed = {ep.name for ep in importlib.metadata.entry_points(group=ENTRY_POINT_GROUP)}
     published = {row.name for row in ADAPTERS}  # the described row is in the core, no package

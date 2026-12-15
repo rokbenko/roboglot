@@ -72,8 +72,6 @@ to try a real one in.
 | XLeRobot | [adapters/xlerobot/README.md](adapters/xlerobot/README.md) | [hardware checklist](adapters/xlerobot/hardware-checklist.md) |
 | AlohaMini | [adapters/alohamini/README.md](adapters/alohamini/README.md) | [hardware checklist](adapters/alohamini/hardware-checklist.md) |
 | ToddlerBot | [adapters/toddlerbot/README.md](adapters/toddlerbot/README.md) | [hardware checklist](adapters/toddlerbot/hardware-checklist.md) |
-| Huebot | [adapters/huebot/README.md](adapters/huebot/README.md) | [hardware checklist](adapters/huebot/hardware-checklist.md) |
-| MOSS, a tracked rover that picks up litter | [adapters/moss/README.md](adapters/moss/README.md) | [hardware checklist](adapters/moss/hardware-checklist.md) |
 | An industrial arm on ROS 2: a UR5e, a KUKA LBR iisy or iiwa, a Yaskawa MotoMini | [adapters/rosarm/README.md](adapters/rosarm/README.md) | none, and refused until somebody names a date for its first run |
 
 - [Adapter status](adapters/status.md): what has run against its real target, and what has not.
@@ -88,7 +86,7 @@ to try a real one in.
 
 - [The `.glot` file](reference/glot-spec.md): the task format, spec v0 to v4. It is normative.
 - [The robot manifest](reference/manifest-spec.md): what a connected robot is and can do, as data.
-- [Licenses](reference/licenses.md): the eleven distributions, every upstream they reach, and on
+- [Licenses](reference/licenses.md): the nine distributions, every upstream they reach, and on
   what terms.
 
 ## Concepts
