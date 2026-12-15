@@ -805,7 +805,7 @@ def test_bodies_that_could_reads_only_the_static_descriptions() -> None:
     assert [name for name, _m, _missing in bodies_that_could({"payload_kg": 6.0})] == []
     assert [name for name, _m, _missing in bodies_that_could({"payload_kg": 3.0})] == ["rosarm"]
     named = [name for name, _m, _missing in bodies_that_could({"manipulator": "gripper"})]
-    assert named == ["lerobot", "xlerobot", "alohamini", "moss"]
+    assert named == ["lerobot", "xlerobot", "alohamini"]
     # every backend of a named body agrees, because the sheet does not vary with one
     for backend in BACKENDS["alohamini"]:
         sheet = describe(RobotSpec("alohamini", backend)).datasheet

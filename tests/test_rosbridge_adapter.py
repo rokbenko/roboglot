@@ -375,7 +375,7 @@ def test_the_builder_both_transports_call_names_whichever_extra_asked(
 
 
 async def test_the_base_describes_itself_as_it_did_before_the_builder_moved() -> None:
-    """`tests/golden/manifest_digests.json` holds the Microduck's and Huebot's descriptions only,
+    """`tests/golden/manifest_digests.json` holds the Microduck's descriptions only,
     so the base's are pinned here: each digest was computed on origin/main before the builders
     left `RosbridgeWs._build`, and is what it computes now."""
     from roboglot_rosbridge import describe, rosbridge_manifest

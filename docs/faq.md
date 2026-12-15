@@ -81,7 +81,7 @@ together:
 * `uv pip install "roboglot[anthropic,microduck]"`.
 
 Whichever half is missing, Roboglot prints the command that fixes it. The provider one names
-`roboglot[anthropic]`, and the robot one names `roboglot[microduck]` and the nine other
+`roboglot[anthropic]`, and the robot one names `roboglot[microduck]` and the seven other
 adapters. `--llm fake` still needs no key and no extra for itself, but it does need a body to
 drive.
 
@@ -547,14 +547,13 @@ access is mostly whatever your OS and network enforce.
   anyone on the LAN ([guides/lan.md](guides/lan.md)). That is identity only, not a way to
   drive it.
 
-The three exceptions are daemons Roboglot itself ships, for the Open Duck Mini, the ToddlerBot
-and MOSS. Each binds loopback. If a token is configured, it checks one with
-`hmac.compare_digest` before accepting a handshake, or any request on MOSS. The token goes in
-with `--token`, or with a variable:
+The two exceptions are daemons Roboglot itself ships, for the Open Duck Mini and the
+ToddlerBot. Each binds loopback. If a token is configured, it checks one with
+`hmac.compare_digest` before accepting a handshake. The token goes in with `--token`, or with
+a variable:
 
 * `ROBOGLOT_DUCK_TOKEN` for the duck,
-* `ROBOGLOT_TODDLERBOT_TOKEN` for the ToddlerBot,
-* `ROBOGLOT_MOSS_TOKEN` for the rover. MOSS's own cockpit asks for none.
+* `ROBOGLOT_TODDLERBOT_TOKEN` for the ToddlerBot.
 
 **The duck's camera server has no authentication at all, so tunnel it.**
 
@@ -628,11 +627,11 @@ choose the bodies:
 ```bash
 uv pip install "roboglot[microduck]"    # the duck: the mock and the real one
 uv pip install "roboglot[lerobot]"      # an SO-101 arm, with LeRobot on Python 3.12 or 3.13
-uv pip install "roboglot[robots]"       # all ten, each with the SDK its real backend needs
+uv pip install "roboglot[robots]"       # all eight, each with the SDK its real backend needs
 ```
 
-The ten names are `microduck`, `lerobot`, `rosbridge`, `open_duck`, `xlerobot`, `alohamini`,
-`toddlerbot`, `huebot`, `moss` and `rosarm`. `roboglot list-adapters` prints the whole table
+The eight names are `microduck`, `lerobot`, `rosbridge`, `open_duck`, `xlerobot`, `alohamini`,
+`toddlerbot` and `rosarm`. `roboglot list-adapters` prints the whole table
 whether or not you have any of them, marking each row `installed` or `not installed`.
 
 When a command names no robot, what happens depends on how many you have installed:
@@ -690,26 +689,25 @@ Since 0.4, yes: a robot is an adapter that returns a manifest, and the verbs com
 manifest. The rule never bends: a verb that is not in the manifest does not exist on that
 robot.
 
-`roboglot list-adapters` shows the ten that ship:
+`roboglot list-adapters` shows the eight that ship:
 
-* a Microduck, an Open Duck Mini v2 and a Huebot biped,
+* a Microduck and an Open Duck Mini v2,
 * a LeRobot arm, and an industrial arm on ROS 2, which so far only rehearses,
 * an XLeRobot dual-arm cart, and an AlohaMini with two arms on a lift,
 * a ToddlerBot humanoid,
-* a MOSS rover that picks up litter,
 * any base over rosbridge.
 
 `roboglot list-verbs --robot microduck:mock` shows what one of them can do.
 `roboglot validate your.glot --robot lerobot:mock` tells you, field by field, whether your
 task fits that body.
 
-Those ten are each their own package, and an adapter somebody else publishes is found exactly
+Those eight are each their own package, and an adapter somebody else publishes is found exactly
 the same way, through the `roboglot.adapters` entry point group, with no pull request to this
 repository. Writing one: [adapters/writing-an-adapter.md](adapters/writing-an-adapter.md).
 
-### Is a Jetson one of the ten?
+### Is a Jetson one of the eight?
 
-No, and it is not an eleventh. A Jetson is a computer, not a body
+No, and it is not a ninth. A Jetson is a computer, not a body
 ([ADR-0044](adr/0044-a-jetson-is-a-host-not-a-body.md)). It has no manifest and no verbs,
 `roboglot list-adapters` will never show it, there is no `--robot jetson:...`, and there is no
 adapter to install for it.

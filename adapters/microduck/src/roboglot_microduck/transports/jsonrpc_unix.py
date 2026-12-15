@@ -89,11 +89,12 @@ the docs start with, and `webrtc://host:8443` its video track, which takes
 `roboglot[microduck-camera]`. Any other HTTP URL is read as a snapshot server of its own, which
 answers with a JPEG or a PNG.
 
-A robot of this family other than the Microduck answers these same calls for robotd, as Huebot's
-shim is to. A `Body` (`roboglot_microduck.body`) says what it is called in these lines, where to
-find it, and which of the above it has: a body with no `gaze` is sent no look and holds no head, one
-with no `mediad` reads a `/frame` URL as any other snapshot server, and one with no odometry has no
-place to say it is. The sentences above say robotd, because that is what they were read from.
+A robot of this family other than the Microduck answers these same calls for robotd, through a
+shim of its own. A `Body` (`roboglot_microduck.body`) says what it is called in these lines,
+where to find it, and which of the above it has: a body with no `gaze` is sent no look and holds
+no head, one with no `mediad` reads a `/frame` URL as any other snapshot server, and one with no
+odometry has no place to say it is. The sentences above say robotd, because that is what they
+were read from.
 """
 
 from __future__ import annotations
@@ -734,7 +735,7 @@ def _quoted(said: str) -> str:
 
 
 SAID_CHARS = 200
-"""The most of what robotd, Huebot's shim or mapd says in words that goes on into a refusal, a
+"""The most of what robotd, another body's shim or mapd says in words that goes on into a refusal, a
 warning or the state: a health reason, an error's message, a refused intent's reason, why mapd is
 not mapping. It is the cut this file already made at an answer it cannot read and at an HTTP
 error's first line, and over three times the longest message the upstream reference quotes a

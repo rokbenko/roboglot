@@ -28,7 +28,6 @@ from roboglot.verbs.registry import (
 )
 from roboglot_alohamini import AlohaMiniAdapter
 from roboglot_alohamini.mock import AlohaMiniMock
-from roboglot_huebot import verbs as huebot_verbs
 from roboglot_lerobot import LeRobotAdapter
 from roboglot_lerobot.mock import LeRobotMock
 from roboglot_microduck import verbs as microduck_verbs
@@ -37,7 +36,13 @@ from roboglot_toddlerbot import ToddlerBotAdapter
 from roboglot_toddlerbot.mock import ToddlerBotMock
 from roboglot_xlerobot import XLerobotAdapter
 from roboglot_xlerobot.mock import XLerobotMock
+from tests.fake_robotd import STAND_IN
 from tests.support import executor_for
+
+STAND_IN_VERBS = microduck_verbs.verbs_for(STAND_IN)
+"""The family's verbs bound to another body of it, which asks for no get-up watch, gates its
+skills and has fewer verbs. No such body ships, so it is the suite's stand-in
+(`tests/fake_robotd.py`)."""
 
 
 def _aloha() -> Any:
@@ -215,7 +220,9 @@ async def test_a_wait_nothing_ends_takes_the_time_it_was_asked_for() -> None:
 
 
 @pytest.mark.parametrize(
-    "stand_up", [huebot_verbs.stand_up, microduck_verbs.stand_up], ids=["huebot", "microduck"]
+    "stand_up",
+    [STAND_IN_VERBS["stand_up"].execute, microduck_verbs.stand_up],
+    ids=["stand-in", "microduck"],
 )
 async def test_a_stop_ends_the_wait_for_a_robot_to_get_up(stand_up: Any) -> None:
     """It sends one request and waits for a standing reading, and a stop beside it was answered with
@@ -293,9 +300,13 @@ SKILLS = [
     pytest.param(microduck_verbs.grab, NoParams(), "grab", 3.0, id="micro-grab"),
     pytest.param(microduck_verbs.sit, NoParams(), "sit", 2.0, id="micro-sit"),
     pytest.param(
-        huebot_verbs.kick, huebot_verbs.KickParams(leg="right"), "kick", 1.5, id="hue-kick"
+        STAND_IN_VERBS["kick"].execute,
+        microduck_verbs.KickParams(leg="right"),
+        "kick",
+        1.5,
+        id="stand-in-kick",
     ),
-    pytest.param(huebot_verbs.sit, NoParams(), "sit", 2.0, id="hue-sit"),
+    pytest.param(STAND_IN_VERBS["sit"].execute, NoParams(), "sit", 2.0, id="stand-in-sit"),
     pytest.param(
         open_duck_verbs.express,
         open_duck_verbs.ExpressParams(gesture="wiggle"),
@@ -328,7 +339,9 @@ async def test_a_stop_ends_the_wait_on_a_skill_and_says_the_robot_plays_it_out(
     assert len(body.sent) == 1, f"it sent something after the skill: {body.sent}"
 
 
-@pytest.mark.parametrize("stand", [microduck_verbs.stand, huebot_verbs.stand], ids=["micro", "hue"])
+@pytest.mark.parametrize(
+    "stand", [microduck_verbs.stand, STAND_IN_VERBS["stand"].execute], ids=["micro", "stand-in"]
+)
 async def test_a_stop_ends_the_wait_on_a_duck_that_was_told_to_stand(stand: Any) -> None:
     body = _Standing("sitting")
     ctx = VerbContext(

@@ -58,10 +58,10 @@ The `roboglot` on PyPI is the loop and no robot, so a bare `uvx roboglot` has no
 `adapter 'microduck' needs an extra`.
 
 For another body, swap the extra for the one you own, `roboglot[lerobot]` or
-`roboglot[rosbridge]` or any of the ten, and name that robot after `--robot`.
+`roboglot[rosbridge]` or any of the eight, and name that robot after `--robot`.
 
 > **If you are working on Roboglot itself**, this repo ships its own `.mcp.json`. Run `uv sync`
-> once first, which installs the core and all ten adapters as editable workspace members. Every
+> once first, which installs the core and all eight adapters as editable workspace members. Every
 > robot is then in that environment, which is why the file carries no `--from`.
 >
 > It says `uv run --no-sync` rather than `uvx` on purpose. It serves the code in your working
@@ -131,7 +131,7 @@ else the first declared.
 | `robot_assess_task(robot?, verdict, reason, limits_consulted?, estimates?, needs?)` | Your verdict on whether that body can do the task, judged against the datasheet in its `robot_list` row: `feasible`, `infeasible` or `uncertain`. Moves nothing and costs no step. See [the verdict](#the-verdict). |
 | `robot_run_verb(robot?, verb, params?)` | Run any verb through that robot's executor (`search_scan`, `go_to` or its alias `walk_to`, `kick`, `gaze`, `express`, …). Refusals come back as `ok: false`, and a verb the manifest does not list is a refusal too. The result carries a `log` list of [what happened behind it](#what-the-log-shows). |
 | `robot_observe(robot?)` | The `observe` verb through the executor, which counts against the budget. Returns the camera frame as a PNG image, a one-line detection summary, and the log. See [several cameras](#several-cameras). |
-| `robot_say(robot?, text)` | The `say` verb, with a `log` like `robot_run_verb`. No robot here has text to speech, so it degrades: one of seven tones on a Microduck, the same seven tags sent to its shim on a Huebot, one of the duck's own sounds on an Open Duck. A robot without a `sound` intent refuses with `ok: false`. |
+| `robot_say(robot?, text)` | The `say` verb, with a `log` like `robot_run_verb`. No robot here has text to speech, so it degrades: one of seven tones on a Microduck and one of the duck's own sounds on an Open Duck. A robot without a `sound` intent refuses with `ok: false`. |
 | `robot_load_glotfile(robot?, path)` | Adopt a `.glot` contract on one robot. `path` is a task file, whose name ends in `.glot`, `.task` or `.brief`, or a bundled task's name, as `roboglot run` takes one. The body is returned as instructions. Team tasks are refused. See [loading a task file](#loading-a-task-file). |
 | `robot_recall(robot?)` | What that robot remembers from earlier sessions and runs: the notes a pilot saved and how its recent runs ended ([guides/memory.md](memory.md)). On a body that says where it is it adds `places`, every place it knows read against where it stands, and each note saved where it knew says how far that was from them. Costs no step. The server's instructions ask the LLM to call it early. |
 | `robot_remember(robot?, text, tags?)` | Keep one short fact for future sessions on that robot. Moves nothing and costs no step. The same sentence twice updates the old note. On a body that says where it is the note keeps where it stood, read off the body. Off with `--no-memory`. |
@@ -464,10 +464,6 @@ Confirm-gated verbs are **refused** unless the server was started with `--yes`, 
 text tells the LLM why. A `dangerous` verb is refused even then, since `--yes` is nobody being
 asked: it runs only from a terminal, where a person answers it.
 
-MOSS's `explore` is confirm-gated too. It runs for up to eight minutes, and a client may wait
-less than that for one tool call. Ask for fewer minutes than your client waits. A `stop` from
-beside it ends it at the check it makes every second.
-
 ### `stop`, and a robot whose link fails
 
 One heartbeat per robot runs for the whole session. If a robot's transport fails, that robot has
@@ -486,9 +482,8 @@ can while it reads the body's state
 
 * **`move`, `go_to`, `search_scan` and `approach_and`,** as Roboglot ships them.
 * **The arm:** `move_joints`, `gripper` and `place`.
-* **MOSS, the XLeRobot, the AlohaMini and the ToddlerBot:** the verbs they bring.
-* **The Microduck and the Huebot:** `stand_up`, `kick`, `sit` and `stand`.
-* **The Microduck alone:** `grab`.
+* **The XLeRobot, the AlohaMini and the ToddlerBot:** the verbs they bring.
+* **The Microduck:** `stand_up`, `kick`, `sit`, `stand` and `grab`.
 * **The Open Duck Mini:** `express`.
 
 **What the body does then.** After `kick`, `sit`, `stand`, `grab` and `express`, the answer says

@@ -53,7 +53,7 @@ a sentence. It stays off unless you name one with `--decision-llm`.
   * [2. The hero run, call by call](#2-the-hero-run-call-by-call)
   * [3. Where the arm does hand over: the grip
     check](#3-where-the-arm-does-hand-over-the-grip-check)
-  * [4. The other nine bodies](#4-the-other-nine-bodies)
+  * [4. The other seven bodies](#4-the-other-seven-bodies)
 - [How much faster, and how much cheaper](#how-much-faster-and-how-much-cheaper)
 - [How a turn is decided](#how-a-turn-is-decided)
 - [What it is never allowed to do](#what-it-is-never-allowed-to-do)
@@ -509,7 +509,7 @@ Five things in that are worth reading twice.
   [Measuring it yourself](#measuring-it-yourself)). This transcript was recorded before Roboglot
   counted either, and replays exactly as it was written.
 
-### 4. The other nine bodies
+### 4. The other seven bodies
 
 They run the same loop and the same rule, with no per-body code anywhere.
 

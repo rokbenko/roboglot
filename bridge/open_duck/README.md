@@ -1,11 +1,10 @@
 # The Roboglot daemons for an Open Duck Mini v2
 
 This directory was the first part of Roboglot written to run on a robot, and `bridge/` holds
-four more now:
+three more now:
 
 * `bridge/alohamini/` wraps that robot's own host.
 * `bridge/toddlerbot/` runs a humanoid's whole control loop.
-* `bridge/moss/` runs beside a MOSS rover's cockpit.
 * `bridge/jetson/` serves an NVIDIA Jetson's camera and GPU.
 
 This one is not a Python package, it is never imported by Roboglot, and it needs nothing but

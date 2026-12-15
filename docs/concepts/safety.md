@@ -104,9 +104,8 @@ A verb is `safe`, `confirm` or `dangerous`, and the manifest says which.
 * **`dangerous`** asks too, and only a person can answer it. Wherever nobody is asked, under
   `--yes`, a team's standing answer, the MCP server or a pipe on stdin, it is refused before its
   question is put, with a `confirm` gate whose reason says to run it from a terminal. A person
-  who answers n stops it as before, and with no task file loaded it is not allowed at all. The
-  first such verb Roboglot ships is `collect_litter`, which hands a MOSS rover to its own litter
-  mission ([ADR-0056](../adr/0056-moss-through-its-cockpit-and-a-bridge.md)).
+  who answers n stops it as before, and with no task file loaded it is not allowed at all. No
+  body Roboglot ships has such a verb now.
 
 ### When the confirm question is put
 
@@ -916,7 +915,7 @@ promised to send nothing.
 
 ## On hardware
 
-One of the ten bodies has run on hardware.
+One of the eight bodies has run on hardware.
 
 ### What has run
 
@@ -948,7 +947,7 @@ the first day did not measure. Most of what this page would want to know is on t
 whether the holding band is right, what a joint reads after ten minutes of work, and whether a
 stall is caught on purpose rather than by luck.
 
-**The other nine bodies have not been on hardware at all.**
+**The other seven bodies have not been on hardware at all.**
 
 ### Before your robot moves
 
@@ -980,7 +979,7 @@ either.**
 This releases a LeRobot arm at the start of a run, so you can lift it, put whatever the task
 needs into the gripper, and set the pose the run begins from. Its limits:
 
-* **Only that arm.** The flag is refused on the other nine bodies by name.
+* **Only that arm.** The flag is refused on the other seven bodies by name.
 * **Only at the pose recorded with `roboglot robot rest-pose`.** An arm held up by torque alone
   falls the instant torque goes. So the arm refuses to be let go of anywhere else, and a run on
   an arm with no pose recorded is refused before it starts.
@@ -1490,34 +1489,14 @@ quiet" differs per body. Each manifest says so (`safety_authority: {native, dead
 | Body | Native authority | What `stop` does | Never sent |
 |---|---|---|---|
 | Microduck (`microduck:*`) | `robotd_deadman`: velocity zeroes when intents stop | `robot.stop` | `robot.relax`, `robot.init` |
-| Huebot (`huebot:*`) | `none` claimed on `huebot:jsonrpc`, with no deadman, until a Huebot has passed step 3 of [its checklist](../adapters/huebot/hardware-checklist.md), which tests it on a stand before anything walks. Roboglot relies all the same on the deadman the shim its maker is writing is asked to keep, robotd's: velocity zeroes when intents stop. Nobody has seen it | `robot.stop` | `robot.relax`, `robot.init`, and `robot.look` and `robot.head`, which the shim does not answer yet |
 | LeRobot arm (`lerobot:*`) | `torque_limit`: the gripper's torque and current caps and nothing on the five body joints (`extras.torque_limit_scope` is `gripper_only`), plus a capped step per action that Roboglot sets. No deadman: a position-controlled arm holds its goal | holds: it re-sends the present position as the goal for each of the five body joints that reads inside its travel, writes none for one that reads past it, and leaves the gripper's goal alone. The rest move that follows a run's last `stop` is the only thing that puts the arm down | `disable_torque`, of Roboglot's own accord: only [a person asks for it](#where-roboglot-takes-torque-off-a-robot). LeRobot's `disconnect()` still does it at [the end of a session](#letting-go-of-the-arm), but only where Roboglot's close asks it to |
 | rosbridge base (`rosbridge:*`) | `none`: neither rosbridge nor the driver has a deadman we verified | publishes a zero Twist | silence: the Twist is re-sent at 10 Hz while a verb runs |
 | Open Duck Mini v2 (`open_duck:*`) | `none` in the robot, but Roboglot's own bridge daemon runs on it and zeroes the velocity after 300 ms of silence, inside the 50 Hz loop | zero velocity, head held, torque still on | anything that reaches torque, the head-control mode button, any direct servo or IMU read |
 | XLeRobot (`xlerobot:*`) | `none`: the host's own 500 ms watchdog is real, zeroes the three wheels and does [**nothing else**](#an-xlerobot-a-12-kg-dual-arm-cart) | zeroes the three velocity keys, then holds each arm joint sent a goal no stop has held since where it reads, by a reading taken after the stop began. Without one in time the joint goes on to its goal, and the stop says so. A joint's goal asked for after the stop began is left out of its words, which hold the joint where a stop under way has held it, and the stop names it as one that may go on. A gripper is never held, and a joint is held once for each goal, so an arm carrying something does not sink a stop at a time | `disconnect()`, which is upstream's torque-off, and any `enable(on=False)` |
 | AlohaMini (`alohamini:*`) | `none`: the host's 1 s watchdog calls `stop_motion()`, which is the base and the lift. Since 2026-09-08 it also sends the arms to where they read, which holds nothing without torque, so `deadman_scope` says `base_and_lift_only` | all three velocity zeros **and** what stops the lift on that host: a lift velocity zero on an older one, and since 2026-09-11, when upstream began to refuse that, the height the lift was last measured at, said again until it is still. A stop that names neither leaves the lift travelling. Then the arms are held as on the XLeRobot, by readings the host gave after the stop began | anything that disables arm torque. As shipped the arms are already limp, which is why the arm verbs need Roboglot's own host wrapper and refuse without it |
-| MOSS (`moss:*`) | `none` in the rover for what Roboglot starts. With Roboglot's bridge on the rover the manifest claims `deadman: true`, and `deadman_scope` says what it covers ([more](#moss)) | the bridge's `/stop` and the cockpit's soft stop at once, then steps that depend on whether it is `moss-litter` ([more](#moss)) | the cockpit's `/cmd/stack` and `tools/moss-fly.sh stop`, either of which ends the arm's run and with it the arm's torque, and any torque off of Roboglot's own |
 | Industrial arm on ROS 2 (`rosarm:*`) | `estop`, with no deadman: the pendant's stop and the controller's own safety system, which are the integrator's and not Roboglot's. When Roboglot goes quiet the arm finishes the move it was given, at most 12 s long, and holds there, as read and not yet seen on an arm ([more](#an-industrial-arm-on-ros-2)) | cancels the running goal and waits up to 2 s for the controller to say it is cancelled, which every one of these controllers ends by holding where the arm is. With no goal running it sends nothing | anything that powers, enables, un-brakes or un-stops an arm, and no rest pose ([more](#an-industrial-arm-on-ros-2)) |
 | A described body (`described:*`) | `none`, and nothing to claim: Roboglot drives no part of it, so nothing of Roboglot's moves it and nothing of Roboglot's stops it. Whatever stops the real robot is its own, and its file says what its maker publishes about that | answers that there is nothing to stop and sends nothing, because nothing here reaches a robot. The run or the session goes on until its pilot ends it | everything: no intent of any kind leaves Roboglot for a described body |
 | ToddlerBot (`toddlerbot:*`) | `none` in the robot, and nothing upstream has a watchdog, timeout or e-stop at all. Roboglot's own daemon runs on it and after 500 ms of silence slews to the safe pose at upstream's own 0.3 rad/s, waist first, and **holds** | holds the last verified-good measured pose, since it cannot mean zero velocity on a body that takes poses | torque off, ever: here it means fall, and silence means hold forever |
-
-### MOSS
-
-The firmware's own 0.3 s command timeout and dimOS's 0.2 s velocity watchdog end a twist, and
-nothing on the rover halts a goal or an exploration.
-
-**What Roboglot's bridge covers,** as `deadman_scope` says:
-
-* a twist, zeroed 0.3 s after its last request
-* the arm cycle, the goal, the exploration or the litter mission a session started, three missed
-  keepalives after that session goes quiet.
-
-**What `stop` does after the bridge's `/stop` and the cockpit's soft stop:**
-
-* **Off `moss-litter`** a zero on the pad's channel first, then the arm's cancel and two reads
-  of its joints.
-* **On `moss-litter`** the mission's own stop, the end of its pick script, the cancel and the
-  zero, then the mission's stop confirmed.
 
 ### An industrial arm on ROS 2
 

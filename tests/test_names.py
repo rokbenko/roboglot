@@ -153,8 +153,8 @@ def test_a_counted_team_s_members_are_robots_in_the_pages_and_the_code() -> None
     assert not found, "a counted member is still a duck:\n" + "\n".join(found)
 
 
-DUCK_BODIES = ("microduck", "open_duck", "huebot")
-"""The adapters whose body is a duck: the Microduck, the Open Duck Mini and Huebot."""
+DUCK_BODIES = ("microduck", "open_duck")
+"""The adapters whose body is a duck: the Microduck and the Open Duck Mini."""
 
 DUCK = re.compile(r"\bducks?\b", re.IGNORECASE)
 

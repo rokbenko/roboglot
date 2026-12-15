@@ -1,6 +1,14 @@
 # ADR-0056: MOSS is reached through its own cockpit and a bridge of Roboglot's
 
-**Status:** accepted · **Date:** 2026-10-20 · Follows [ADR-0037](0037-adapters-are-their-own-packages.md) (the adapter is its own package, `roboglot-moss`) and [ADR-0046](0046-the-jetson-is-reached-not-run-on.md) (Roboglot stays on the laptop and reaches what runs on the robot) · Amends [ADR-0012](0012-safety-executor.md): a verb of the `dangerous` class needs a person to answer its confirm · Implemented in `adapters/moss/` and `bridge/moss/roboglot_moss_bridge.py`, and the rule in `roboglot/safety.py` · Documented in [docs/adapters/moss/README.md](../adapters/moss/README.md) and its [hardware checklist](../adapters/moss/hardware-checklist.md)
+**Status:** superseded · **Date:** 2026-10-20 · Follows [ADR-0037](0037-adapters-are-their-own-packages.md) (the adapter is its own package, `roboglot-moss`) and [ADR-0046](0046-the-jetson-is-reached-not-run-on.md) (Roboglot stays on the laptop and reaches what runs on the robot) · Amends [ADR-0012](0012-safety-executor.md): a verb of the `dangerous` class needs a person to answer its confirm · Implemented in `adapters/moss/` and `bridge/moss/roboglot_moss_bridge.py`, and the rule in `roboglot/safety.py` · Documented in [docs/adapters/moss/README.md](https://github.com/rokbenko/roboglot/blob/v0.35.0/docs/adapters/moss/README.md) and its [hardware checklist](https://github.com/rokbenko/roboglot/blob/v0.35.0/docs/adapters/moss/hardware-checklist.md)
+
+**Superseded 2026-12-15:** the MOSS adapter was removed from Roboglot, at its owner's word, with
+`roboglot-moss`, `roboglot[moss]`, the bridge in `bridge/moss/`, the `moss-lookout` starter and
+`ROBOGLOT_MOSS_TOKEN`. Everything below is left as the record of what 0.22 to 0.35 shipped, and
+none of the adapter, the cockpit client or the bridge applies to the current tree. The rule this
+ADR added to [ADR-0012](0012-safety-executor.md) stays in `roboglot/safety.py`: a verb of the
+`dangerous` class runs only when a person answered its confirm, though no body Roboglot ships has
+one now. See the CHANGELOG's Unreleased entry for the removal.
 
 ## Context
 

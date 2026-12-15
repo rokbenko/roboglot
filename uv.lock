@@ -38,10 +38,8 @@ resolution-markers = [
 members = [
     "roboglot",
     "roboglot-alohamini",
-    "roboglot-huebot",
     "roboglot-lerobot",
     "roboglot-microduck",
-    "roboglot-moss",
     "roboglot-open-duck",
     "roboglot-rosarm",
     "roboglot-rosbridge",
@@ -4461,9 +4459,6 @@ glm = [
 grok = [
     { name = "openai" },
 ]
-huebot = [
-    { name = "roboglot-huebot" },
-]
 kimi = [
     { name = "openai" },
 ]
@@ -4492,9 +4487,6 @@ microduck-camera = [
 mistral = [
     { name = "openai" },
 ]
-moss = [
-    { name = "roboglot-moss" },
-]
 onboard = [
     { name = "bleak", marker = "sys_platform == 'linux'" },
     { name = "dbus-fast", marker = "sys_platform == 'linux'" },
@@ -4515,10 +4507,8 @@ qwen = [
 ]
 robots = [
     { name = "roboglot-alohamini" },
-    { name = "roboglot-huebot" },
     { name = "roboglot-lerobot", extra = ["sdk"] },
     { name = "roboglot-microduck" },
-    { name = "roboglot-moss" },
     { name = "roboglot-open-duck" },
     { name = "roboglot-rosarm", extra = ["sdk"] },
     { name = "roboglot-rosbridge", extra = ["sdk"] },
@@ -4558,10 +4548,8 @@ dev = [
     { name = "pytest-xdist" },
     { name = "pyzmq" },
     { name = "roboglot-alohamini" },
-    { name = "roboglot-huebot" },
     { name = "roboglot-lerobot" },
     { name = "roboglot-microduck" },
-    { name = "roboglot-moss" },
     { name = "roboglot-open-duck" },
     { name = "roboglot-rosarm" },
     { name = "roboglot-rosbridge" },
@@ -4607,16 +4595,12 @@ requires-dist = [
     { name = "rich", specifier = ">=13.8" },
     { name = "roboglot-alohamini", marker = "extra == 'alohamini'", editable = "adapters/alohamini" },
     { name = "roboglot-alohamini", marker = "extra == 'robots'", editable = "adapters/alohamini" },
-    { name = "roboglot-huebot", marker = "extra == 'huebot'", editable = "adapters/huebot" },
-    { name = "roboglot-huebot", marker = "extra == 'robots'", editable = "adapters/huebot" },
     { name = "roboglot-lerobot", extras = ["sdk"], marker = "extra == 'lerobot'", editable = "adapters/lerobot" },
     { name = "roboglot-lerobot", extras = ["sdk"], marker = "extra == 'robots'", editable = "adapters/lerobot" },
     { name = "roboglot-lerobot", extras = ["vla"], marker = "extra == 'lerobot-vla'", editable = "adapters/lerobot" },
     { name = "roboglot-microduck", marker = "extra == 'microduck'", editable = "adapters/microduck" },
     { name = "roboglot-microduck", marker = "extra == 'robots'", editable = "adapters/microduck" },
     { name = "roboglot-microduck", extras = ["camera"], marker = "extra == 'microduck-camera'", editable = "adapters/microduck" },
-    { name = "roboglot-moss", marker = "extra == 'moss'", editable = "adapters/moss" },
-    { name = "roboglot-moss", marker = "extra == 'robots'", editable = "adapters/moss" },
     { name = "roboglot-open-duck", marker = "extra == 'open-duck'", editable = "adapters/open_duck" },
     { name = "roboglot-open-duck", marker = "extra == 'robots'", editable = "adapters/open_duck" },
     { name = "roboglot-rosarm", extras = ["sdk"], marker = "extra == 'robots'", editable = "adapters/rosarm" },
@@ -4635,7 +4619,7 @@ requires-dist = [
     { name = "zeroconf", marker = "extra == 'lan'", specifier = ">=0.132" },
     { name = "zeroconf", marker = "extra == 'onboard'", specifier = ">=0.132" },
 ]
-provides-extras = ["all", "alohamini", "anthropic", "cohere", "decision", "deepseek", "gemini", "glm", "grok", "huebot", "kimi", "lan", "laya", "lerobot", "lerobot-vla", "meta", "microduck", "microduck-camera", "mistral", "moss", "onboard", "open-duck", "openai", "openrouter", "qwen", "robots", "rosarm", "rosbridge", "toddlerbot", "ui", "xlerobot", "yolo"]
+provides-extras = ["all", "alohamini", "anthropic", "cohere", "decision", "deepseek", "gemini", "glm", "grok", "kimi", "lan", "laya", "lerobot", "lerobot-vla", "meta", "microduck", "microduck-camera", "mistral", "onboard", "open-duck", "openai", "openrouter", "qwen", "robots", "rosarm", "rosbridge", "toddlerbot", "ui", "xlerobot", "yolo"]
 
 [package.metadata.requires-dev]
 dev = [
@@ -4649,10 +4633,8 @@ dev = [
     { name = "pytest-xdist", specifier = ">=3.5" },
     { name = "pyzmq", specifier = ">=26" },
     { name = "roboglot-alohamini", editable = "adapters/alohamini" },
-    { name = "roboglot-huebot", editable = "adapters/huebot" },
     { name = "roboglot-lerobot", editable = "adapters/lerobot" },
     { name = "roboglot-microduck", editable = "adapters/microduck" },
-    { name = "roboglot-moss", editable = "adapters/moss" },
     { name = "roboglot-open-duck", editable = "adapters/open_duck" },
     { name = "roboglot-rosarm", editable = "adapters/rosarm" },
     { name = "roboglot-rosbridge", editable = "adapters/rosbridge" },
@@ -4674,20 +4656,6 @@ dependencies = [
 requires-dist = [
     { name = "pyzmq", specifier = ">=26" },
     { name = "roboglot", editable = "." },
-]
-
-[[package]]
-name = "roboglot-huebot"
-source = { editable = "adapters/huebot" }
-dependencies = [
-    { name = "roboglot" },
-    { name = "roboglot-microduck" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "roboglot", editable = "." },
-    { name = "roboglot-microduck", editable = "adapters/microduck" },
 ]
 
 [[package]]
@@ -4740,16 +4708,6 @@ requires-dist = [
     { name = "websockets", marker = "extra == 'camera'", specifier = ">=13" },
 ]
 provides-extras = ["camera"]
-
-[[package]]
-name = "roboglot-moss"
-source = { editable = "adapters/moss" }
-dependencies = [
-    { name = "roboglot" },
-]
-
-[package.metadata]
-requires-dist = [{ name = "roboglot", editable = "." }]
 
 [[package]]
 name = "roboglot-open-duck"

@@ -15,14 +15,12 @@ from types import ModuleType
 import pytest
 
 from roboglot_alohamini import upstream_api as alohamini_api
-from roboglot_huebot import upstream_api as huebot_api
 from roboglot_lerobot import upstream_api as lerobot_api
 from roboglot_lerobot.policy import endpoint_upstream_api as lerobot_endpoint_api
 from roboglot_lerobot.policy import upstream_api as lerobot_policy_api
 from roboglot_microduck import mapd_upstream_api as mapd_api
 from roboglot_microduck import rl_upstream_api as microduck_rl_api
 from roboglot_microduck import upstream_api
-from roboglot_moss import upstream_api as moss_api
 from roboglot_open_duck import upstream_api as open_duck_api
 from roboglot_rosarm import upstream_api as rosarm_api
 from roboglot_rosbridge import upstream_api as rosbridge_api
@@ -174,26 +172,6 @@ UPSTREAMS: list[tuple[ModuleType, set[str], tuple[str, ...]]] = [
         ("https://github.com/hshi74/toddlerbot",),
     ),
     (
-        huebot_api,
-        {
-            "adapters/huebot/upstream_api.py",
-            "adapters/huebot/body.py",
-        },
-        # robotd's protocol, read in the Microduck's source, and the maker's page for every claim
-        # about Huebot's side
-        ("https://github.com/pollen-robotics/microduck", "https://ce-net.com/huebot"),
-    ),
-    (
-        moss_api,
-        {
-            "adapters/moss/upstream_api.py",
-            "adapters/moss/cockpit.py",
-        },
-        # MOSS at its pin, its maker's issue for the masses, and dimOS at the commit MOSS's own
-        # Software.md installs
-        ("https://github.com/metrox-eth/moss", "https://github.com/dimensionalOS/dimos"),
-    ),
-    (
         microduck_rl_api,
         {"adapters/microduck/rl_upstream_api.py"},
         ("https://github.com/pollen-robotics/microduck_rl",),
@@ -219,8 +197,6 @@ IDS = [
     "xlerobot",
     "alohamini",
     "toddlerbot",
-    "huebot",
-    "moss",
     "microduck_rl",
     "mapd",
 ]
@@ -464,9 +440,9 @@ def test_robotds_own_drivers_are_read_where_the_refs_say_robotd_says_them() -> N
     body has words for each, and a held gaze goes by the second the ref on it read. The follower,
     from daemon-v0.23.2, is the fourth driver, and was one nobody saw until the read that found
     it."""
-    from roboglot_huebot.body import HUEBOT
     from roboglot_microduck.body import MICRODUCK
     from roboglot_microduck.transports.jsonrpc_unix import OWN_DRIVER_FLAGS
+    from tests.fake_robotd import STAND_IN
 
     api = upstream_api
     refs = {
@@ -480,7 +456,8 @@ def test_robotds_own_drivers_are_read_where_the_refs_say_robotd_says_them() -> N
         ref = refs[path[0]]
         assert ref.name == f"robot.state.{path[0]}" and ref.status == "VERIFIED", ref
         assert api.PIN in ref.source and path[-1] in ref.note, (path, ref)
-    for body in (MICRODUCK, HUEBOT):
+    # the stand-in is any other body of the family, which has to word all four as well
+    for body in (MICRODUCK, STAND_IN):
         assert body.words.own_drivers.keys() == refs.keys(), body.name
     assert api.CLIENT_HEAD_S == 1.0 and "is one second" in api.CLIENT_HEAD.note
     assert f"from v{api.CLIENT_HEAD_SINCE_API} " in api.STATE_LASER.note
@@ -922,78 +899,6 @@ def test_the_endpoint_refs_say_what_the_code_takes_and_cite_huggingface_hub_at_i
         "GPU_IN_CONTAINER",
     }
     assert "never created an Inference Endpoint" in (api.__doc__ or "")
-
-
-def test_huebot_reads_robotds_protocol_at_the_microducks_pin_and_its_own_side_at_the_maker() -> (
-    None
-):
-    """Huebot's shim answers the JSON-RPC robotd speaks, so the protocol refs are robotd's, read
-    in the Microduck's source at the pin and VERIFIED as facts about the protocol. Every claim
-    about Huebot's own side is the maker's word, UNVERIFIED and sourced to the maker, and each of
-    the ones the design names has a ref of its own: that the shim answers the calls, that it has
-    no robot.look yet, the joint order, the deadman, the skills, that its own behaviour code is
-    off while the shim is driven, and robot.enable on the floor."""
-    api = huebot_api
-    assert len(api.PIN) == 40 and api.PIN.isalnum()
-    for ref in api.refs_by_status("VERIFIED"):
-        assert ref.source.startswith(f"{api.REPO}/blob/{api.PIN}/"), ref
-    for ref in api.refs_by_status("UNVERIFIED"):
-        assert ref.source == api.MAKER, ref
-    unverified = {
-        name
-        for name, value in vars(api).items()
-        if isinstance(value, api.UpstreamRef) and value.status == "UNVERIFIED"
-    }
-    assert unverified == {
-        "SHIM_CALLS",
-        "SHIM_LOOK",
-        "JOINT_ORDER",
-        "SHIM_DEADMAN",
-        "SHIM_SKILLS",
-        "SHIM_BEHAVIOURS",
-        "STAND_UP_RPC",
-    }
-    for name in ("hello", "robot.move", "robot.stop", "robot.head", "robot.state", "robot.health"):
-        assert name in api.SHIM_CALLS.note, f"the maker named {name}"
-    assert "index 7" in api.JOINT_ORDER.name
-    assert api.JOINT_NAMES.index("head_yaw") == 7
-    assert f"{api.DEADMAN_S * 1000:g} ms by default" in api.DEADMAN.note
-    assert "email of 2026-10-15" in api.SHIM_BEHAVIOURS.note
-    assert "needs, an LED face, coming to your hand" in api.SHIM_BEHAVIOURS.note
-
-
-def test_huebot_and_the_microduck_read_one_protocol() -> None:
-    """Huebot's module imports the protocol's refs from the Microduck's by name (ADR-0075), so a
-    re-pin moves both. Every ref of that name is the same object, and every vocabulary and number
-    the same value, so the module cannot have grown a copy of its own."""
-    assert huebot_api.PIN == upstream_api.PIN
-    shared = [
-        name
-        for name, value in vars(huebot_api).items()
-        if isinstance(value, huebot_api.UpstreamRef)
-        and value.status == "VERIFIED"
-        and isinstance(getattr(upstream_api, name, None), huebot_api.UpstreamRef)
-    ]
-    assert len(shared) >= 20, shared
-    for name in shared:
-        assert getattr(huebot_api, name) is getattr(upstream_api, name), name
-    for name in (
-        "JSONRPC_VERSION",
-        "RELEASE",
-        "READ_ON",
-        "HEAD_PARAMS",
-        "JOINT_NAMES",
-        "SOUND_TAG_LIST",
-        "ERR_METHOD_NOT_FOUND",
-        "ERR_INVALID_PARAMS",
-        "DEADMAN_S",
-        "STANDING_LABELS",
-        "SITTING_LABELS",
-        "UNWIND_SUFFIX",
-        "LIMP_FALL_LABELS",
-    ):
-        assert getattr(huebot_api, name) == getattr(upstream_api, name), name
-    assert set(huebot_api.NOT_STANDING_LABELS) == set(upstream_api.NOT_STANDING_LABELS)
 
 
 def test_the_industrial_arms_read_the_protocol_through_the_binding() -> None:
