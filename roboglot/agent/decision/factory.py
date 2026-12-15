@@ -40,6 +40,7 @@ from roboglot.agent.decision.catalogue import DecisionSpec as DecisionSpec
 from roboglot.agent.providers.catalogue import Price
 from roboglot.agent.providers.pricing import SELF_HOSTED, parse_price
 from roboglot.command import readable_url, redacted_url
+from roboglot.dotenv_names import file_of, from_dotenv
 
 ENV_LLM = "ROBOGLOT_DECISION_LLM"
 """Which decision LLM, in the shape `--decision-llm` takes. `off` here is off."""
@@ -55,6 +56,26 @@ ENV_FRAMES = "ROBOGLOT_DECISION_FRAMES"
 PRICE_ENV = "ROBOGLOT_DECISION_PRICE"
 """Roboglot's knob, which is why it is not spelled `TYPESAFE_*`. Everything with that prefix is
 read by `typesafe_sdk` itself; this one Roboglot reads, so it carries Roboglot's prefix."""
+HUB_ADDRESS_ENV = "HF_ENDPOINT"
+"""Where huggingface_hub, which downloads the in-process row's weights (`snapshot_download`),
+sends every request, with the account's Hugging Face token from wherever it finds one."""
+
+
+def dotenv_hub_refusal() -> str | None:
+    """Why the in-process row is not built, where the `HF_ENDPOINT` in effect is one a project's
+    `.env` gave (`roboglot.dotenv_names`), else None: that one line would choose the host the
+    account's token goes to and whose weights answer the stepper's questions. In the words of the
+    registry's refusal (`roboglot.registry.DOTENV_REGISTRY_REFUSAL`), as `policy serve` refuses it
+    (`roboglot_lerobot.policy.pipeline.dotenv_hub_refusal`)."""
+    if not from_dotenv(HUB_ADDRESS_ENV):
+        return None
+    return (
+        f"{HUB_ADDRESS_ENV} comes from {file_of(HUB_ADDRESS_ENV)}, and the Hub's address is "
+        "taken only from this shell, since a project's .env could otherwise choose which host "
+        "huggingface_hub sends your Hugging Face token to, and which weights answer the stepper's "
+        "questions: export it in the shell"
+    )
+
 
 MODES: tuple[str, ...] = ("off", "shadow", "on")
 
@@ -560,6 +581,8 @@ def make_decision_llm(
 
         return DecisionsAPILLM(spec, llm_id=llm_id, url=url, frames=frames, key=own_key)
     if spec.backend == IN_PROCESS:
+        if (refusal := dotenv_hub_refusal()) is not None:
+            raise DecisionError(refusal)
         from roboglot.agent.decision.laya import LayaLLM
 
         return LayaLLM(spec, llm_id=llm_id)

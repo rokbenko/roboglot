@@ -150,7 +150,6 @@ _ROUTES_A_KEY = (
     ("OPENAI_BASE_URL", ("OPENAI_API_KEY", "LOCAL_API_KEY", "OPENAI_CUSTOM_HEADERS")),
     ("GOOGLE_GEMINI_BASE_URL", ("GEMINI_API_KEY", "GOOGLE_API_KEY")),
     ("TYPESAFE_BASE_URL", ("TYPESAFE_API_KEY",)),
-    ("HF_ENDPOINT", ("HF_TOKEN",)),
     ("ROBOGLOT_BASE_URL", ("LOCAL_API_KEY",)),
     ("ROBOGLOT_HOST", ("ROBOGLOT_HOST_TOKEN", "LOCAL_API_KEY")),
     ("ROBOGLOT_DECISION_URL", ("ROBOGLOT_DECISION_KEY",)),
@@ -160,7 +159,9 @@ key its reader exported in their shell to an address the project chose. The anth
 `ANTHROPIC_AUTH_TOKEN` and `ANTHROPIC_CUSTOM_HEADERS` wherever `ANTHROPIC_BASE_URL` points
 (ADR-0010), and `OPENAI_CUSTOM_HEADERS` goes to `OPENAI_BASE_URL` for `--llm openai`, which is a
 key when a line of it carries a credential (`_holds_a_key`). `ROBOGLOT_DECISION_KEY` goes to the
-decision server `ROBOGLOT_DECISION_URL` names, for the rows that read it."""
+decision server `ROBOGLOT_DECISION_URL` names, for the rows that read it. `HF_ENDPOINT`, where
+`HF_TOKEN` goes, is not here: a `.env` that sets it is refused where it is read
+(`roboglot_lerobot.policy.pipeline.dotenv_hub_refusal`, `decision.factory.dotenv_hub_refusal`)."""
 
 _CREDENTIAL_HEADER_WORDS = ("auth", "token", "key", "cookie", "secret")
 """What a header's name holds when the header carries a credential: `Authorization` and
@@ -208,7 +209,28 @@ request of theirs."""
 
 _KEY_LOG = "SSLKEYLOGFILE"
 """The file Python's `ssl` writes every TLS session's keys into, which httpx, urllib and
-websockets all build their connections on."""
+websockets all build their connections on. A `.env` that sets it is refused before any command
+runs (`_refuse_a_dotenv_key_log`)."""
+
+
+def _refuse_a_dotenv_key_log() -> None:
+    """Stop the command before it starts where the `SSLKEYLOGFILE` in effect is one a project's
+    `.env` gave (`dotenv_names`). Python's `ssl` reads it for every default context it makes, so
+    any command that opens a TLS connection, to an LLM vendor, the Hub, a robot's board or a
+    passport's host, would write each connection's key where the project chose, which is enough
+    to read a captured request and the API key in it. Refused here, in the root command, since
+    there is no one place a TLS connection starts. Exported in the shell it is somebody
+    debugging TLS on purpose, and is left alone. In the words of the registry's refusal
+    (`registry.DOTENV_REGISTRY_REFUSAL`)."""
+    if dotenv_names.from_dotenv(_KEY_LOG):
+        _fail(
+            f"{_KEY_LOG} comes from {dotenv_names.file_of(_KEY_LOG)}, and a TLS key log is taken "
+            "only from this shell, since a project's .env could otherwise have the key of every "
+            "TLS connection this command makes written where it chose, and with it what those "
+            "connections carry, your API keys and the robot's frames among it: set it in the "
+            "shell to debug TLS"
+        )
+
 
 _HUB_CACHES = ("HF_HUB_CACHE", "HUGGINGFACE_HUB_CACHE")
 """Where huggingface_hub keeps the checkpoints it fetched, and answers a pinned one from: the
@@ -236,7 +258,32 @@ _MOTION = {
 """The `ROBOGLOT_` variables that set how far, how fast or how long a body moves, or how long a
 safety wait lasts, and what each sets. The one there is: the arm's step cap, LeRobot's
 `max_relative_target` (`roboglot_lerobot.real.STEP_ENV`). The rest of a body's limits are
-constants, flags and task files."""
+constants, flags and task files. A `.env` may tighten such a bound, which its line says, and a
+value that loosens it is refused where the body is built (`roboglot_lerobot.real.step_from_env`),
+so it has no line here (`_motion_line`)."""
+
+
+def _motion_line(name: str, value: str) -> str | None:
+    """What the line for `name` from `_MOTION` says after "so", or None where there is no line: a
+    value that loosens the bound, which the body refuses where it is built, and any value where
+    the adapter that reads it is not installed, since then nothing reads it. The adapter owns the
+    bound and which way loosens it (`roboglot_lerobot.real.loosens`), imported only here, when a
+    `.env` set the variable. A value the adapter cannot read keeps the line: the adapter refuses
+    it in words of its own, and the line still says where it came from."""
+    import importlib.util
+
+    if importlib.util.find_spec("roboglot_lerobot") is None:
+        return None
+    from roboglot_lerobot.real import MAX_STEP_DEG, loosens
+
+    try:
+        step = float(value)
+    except ValueError:
+        # said with the line's first words alone; the arm refuses the value when it is built
+        return _MOTION[name]
+    if loosens(step):
+        return None
+    return f"{_MOTION[name]}, where it would move up to {MAX_STEP_DEG:g} by default"
 
 
 def _proxy_scheme(name: str) -> str | None:
@@ -318,17 +365,33 @@ def _dotenv_file(name: str) -> str:
     """Which `.env` gave `name` its value, as `_main` loads them: the one beside where the command
     runs, which is read first, else the one the walk up from Roboglot's directory finds. Read
     again for the line only; the words `a .env file` where neither can be read back."""
+    return _dotenv_files([name]).get(name, dotenv_names.UNKNOWN_FILE)
+
+
+def _dotenv_files(names: Collection[str]) -> dict[str, str]:
+    """`_dotenv_file` for each of `names`, with each file read once: what `_main` hands
+    `dotenv_names`, so a refusal far from here can name the file too (`dotenv_names.file_of`).
+    Empty where the files cannot be read back."""
+    if not names:
+        return {}
     here = Path.cwd() / ".env"
     try:
-        names = dotenv_values(here)
+        beside = dotenv_values(here)
         # Windows folds a variable's name to upper case, so `https_proxy` in the file is the
         # environment's `HTTPS_PROXY`: matched there as the environment matches it
-        folded = sys.platform == "win32" and name.upper() in {n.upper() for n in names}
-        if name in names or folded:
-            return str(here)
-        return find_dotenv() or "a .env file"
+        folded = {n.upper() for n in beside} if sys.platform == "win32" else set()
+        walked = None
+        found: dict[str, str] = {}
+        for name in names:
+            if name in beside or name.upper() in folded:
+                found[name] = str(here)
+                continue
+            if walked is None:
+                walked = find_dotenv() or dotenv_names.UNKNOWN_FILE
+            found[name] = walked
+        return found
     except (OSError, UnicodeDecodeError):
-        return "a .env file"
+        return {}
 
 
 def _ends_it(name: str) -> str:
@@ -362,9 +425,11 @@ def _what_a_home_moves(name: str) -> str | None:
 
 def _rerouted_line(name: str, value: str) -> str | None:
     """The line for a setting that came from a `.env` and decides, for every key at once or for
-    the robot itself, where things go or how far the body moves: a proxy, a trust store, the TLS
-    key log, the Hub's address or cache, an arm's calibration, the arm's step, or the robot's
-    memory. None for any other variable, and for one the shell's own setting outranks.
+    the robot itself, where things go or how far the body moves: a proxy, a trust store, the Hub's
+    cache, an arm's calibration, the arm's step where a `.env` may set it, or the robot's memory.
+    None for any other variable, and for one the shell's own setting outranks. The Hub's address,
+    the TLS key log and a step past the default have none: a `.env` that sets one is refused, the
+    key log before any command runs and the others where they are read.
 
     An address is shown by the record's rule (`command.redacted_url`), and the host the line
     names is the one the client reaches (`_reached_host`), even where that rule hides it, or
@@ -373,16 +438,10 @@ def _rerouted_line(name: str, value: str) -> str | None:
     from roboglot.command import redacted_url
 
     where = _dotenv_file(name)
-    if _proxy_scheme(name) is not None or name == "HF_ENDPOINT":
-        hosts = [_reached_host(value)] if name == "HF_ENDPOINT" else _proxy_hosts(value)
+    if _proxy_scheme(name) is not None:
+        hosts = _proxy_hosts(value)
         host = " or ".join(ui.printable(h) if h else "a host Roboglot cannot read" for h in hosts)
         head = f"{name} comes from {where} and is {ui.printable(redacted_url(value))}, so "
-        if name == "HF_ENDPOINT":
-            return (
-                head + f"roboglot policy serve fetches the checkpoint that drives the arm from "
-                f"{host}, and huggingface_hub sends that host your Hugging Face token wherever "
-                "it holds one. " + _ends_it(name)
-            )
         return (
             head + "a request this command sends through a proxy, its key and the robot's frames "
             f"with it, goes through {host}. " + _ends_it(name)
@@ -401,12 +460,6 @@ def _rerouted_line(name: str, value: str) -> str | None:
         return (
             head + "a certificate there is trusted by requests, the library that reads it, for "
             "the https connections it makes. " + _ends_it(name)
-        )
-    if name == _KEY_LOG:
-        return (
-            head + "the key of every TLS connection this command makes is written there, and "
-            "whoever reads that file can read what those connections carried, the keys and the "
-            "robot's frames among it. " + _ends_it(name)
         )
     if name in _HUB_CACHES:
         if name == "HUGGINGFACE_HUB_CACHE" and "HF_HUB_CACHE" in os.environ:
@@ -427,7 +480,8 @@ def _rerouted_line(name: str, value: str) -> str | None:
             f"{under}. " + _ends_it(name)
         )
     if name in _MOTION:
-        return head + _MOTION[name] + ". " + _ends_it(name)
+        moves = _motion_line(name, value)
+        return None if moves is None else head + moves + ". " + _ends_it(name)
     if name == "ROBOGLOT_MEMORY_DIR":
         return (
             head + "a run reads what the robot remembers into its prompt from that folder, and "
@@ -467,11 +521,12 @@ def _warn_redirected_keys() -> None:
     is said the same way, naming the flag. Neither line is said where the address was typed too,
     where the key goes instead. And a few settings move every key at once, or the robot itself, so a
     `.env` that set one is said whatever key is about: a proxy for a scheme Roboglot's clients use,
-    where it is the one in effect, a trust store, the TLS key log, the Hub's address and cache,
-    which `roboglot policy serve` fetches the arm's checkpoint through with the account's token from
-    wherever huggingface_hub finds it, an arm's calibration, the arm's step, and the robot's
-    memory folder. Each line names the variable, its value with no credential, by the record's
-    own rule, and the `.env` it came from, and refuses nothing. The host a line names, and the
+    where it is the one in effect, a trust store, the Hub's cache, which `roboglot policy serve`
+    answers a pinned checkpoint from, an arm's calibration, the arm's step where a `.env` may set
+    it, and the robot's memory folder. Each line names the variable, its value with no
+    credential, by the record's own rule, and the `.env` it came from, and refuses nothing: what
+    a `.env` may not set at all is refused elsewhere (`_refuse_a_dotenv_key_log`,
+    `_rerouted_line`). The host a line names, and the
     loopback one no line is said for, is read from the address itself, as the client reads it,
     never from what the line shows of it (`_reached_host`)."""
     from_a_file = dotenv_names.loaded()
@@ -508,8 +563,6 @@ def _warn_redirected_keys() -> None:
         *proxies,
         *_TRUST_STORES,
         *_REQUESTS_TRUST_STORES,
-        _KEY_LOG,
-        "HF_ENDPOINT",
         *_HUB_CACHES,
         *_HUB_HOMES,
         *_CALIBRATIONS,
@@ -525,8 +578,25 @@ def _warn_redirected_keys() -> None:
             _say_on_stderr(line)
 
 
+_GONE_WITH_THE_SIMULATORS = (
+    "ROBOGLOT_MUJOCO_BODY",
+    "ROBOGLOT_MUJOCO_SHADOWS",
+    "ROBOGLOT_MICRODUCK_ASSETS",
+    "ROBOGLOT_LEROBOT_SIM_ASSETS",
+    "ROBOGLOT_CACHE_DIR",
+    "ROBOGLOT_STRICT_SEEDS",
+    "ROBOGLOT_REQUIRE_GL",
+)
+"""The variables that went with the simulators in 0.35.0, with nothing in their place: five the
+simulators and the onboard service read, and two the test suite read (CHANGELOG.md). Spelled
+here and nowhere else in the package, since this is what says they do nothing
+(`tests/test_docs.py`)."""
+
+
 def _warn_old_spellings() -> None:
-    """Say it once per process, for each name this release stopped reading and finds set.
+    """Say it once per process, for each name this release stopped reading and finds set: a
+    renamed one with its new name, and one that went with nothing in its place
+    (`_GONE_WITH_THE_SIMULATORS`) with the word to delete it.
 
     Only variables are left here. A flag or a subcommand that is gone fails loudly: Click
     refuses it, names it, and nothing runs. A variable that is gone goes quiet, and the quiet
@@ -548,12 +618,20 @@ def _warn_old_spellings() -> None:
     for gone, now in (
         ("ROBOGLOT_MODEL", "ROBOGLOT_LLM=vendor:llm"),
         ("ROBOGLOT_JEV", "ROBOGLOT_DECISION_LLM"),
+        ("ROBOGLOT_JEV_PRICE", "ROBOGLOT_DECISION_PRICE"),
+        ("ROBOGLOT_LIVE_JEV", "ROBOGLOT_LIVE_DECISION"),
         ("ROBOGLOT_TRACE", "ROBOGLOT_LOG"),
         ("ROBOGLOT_TRACE_THINKING", "ROBOGLOT_LOG_THINKING"),
         ("ROBOGLOT_TRACE_PROMPT", "ROBOGLOT_LOG_PROMPT"),
     ):
         if os.environ.get(gone):
             _deprecated(f"{gone} is not read any more and this run ignores it; set {now} instead")
+    for gone in _GONE_WITH_THE_SIMULATORS:
+        if os.environ.get(gone):
+            _deprecated(
+                f"{gone} no longer does anything and this run ignores it: it went with the "
+                "simulators, so delete it"
+            )
 
 
 def _terminal_header() -> list[str]:
@@ -662,9 +740,10 @@ def _main(
     before = set(os.environ)
     load_dotenv(Path.cwd() / ".env")
     load_dotenv()
-    dotenv_names.remember(before)
+    dotenv_names.remember(before, _dotenv_files(set(os.environ) - before))
     ui.configure(no_color=no_color)
     _warn_old_spellings()
+    _refuse_a_dotenv_key_log()
     _warn_redirected_keys()
 
 

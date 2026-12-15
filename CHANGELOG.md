@@ -9,6 +9,41 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
 
 ## [Unreleased]
 
+### Added
+
+- **A removed `ROBOGLOT_` variable that is still set is named on stderr.** The seven that went
+  with the simulators, `ROBOGLOT_MUJOCO_BODY`, `ROBOGLOT_MUJOCO_SHADOWS`,
+  `ROBOGLOT_MICRODUCK_ASSETS`, `ROBOGLOT_LEROBOT_SIM_ASSETS`, `ROBOGLOT_CACHE_DIR`,
+  `ROBOGLOT_STRICT_SEEDS` and `ROBOGLOT_REQUIRE_GL`, were ignored without a word, and so were
+  `ROBOGLOT_JEV_PRICE` and `ROBOGLOT_LIVE_JEV`, which the removal of `--jev` renamed. A stale
+  line in a `.env` did nothing and nobody was told. Each of the seven now gets one line, such as
+  `ROBOGLOT_CACHE_DIR no longer does anything and this run ignores it: it went with the
+  simulators, so delete it`, and the two get the line a renamed variable gets, `set
+  ROBOGLOT_DECISION_PRICE instead` and `set ROBOGLOT_LIVE_DECISION instead`. The command goes on
+  as before.
+
+### Changed
+
+- **Breaking. An `HF_ENDPOINT` that a project's `.env` names is refused.** It is where
+  huggingface_hub sends your Hugging Face token, and the host whose files become the policy that
+  drives the arm, and a `.env` that set it was only said on stderr. `roboglot policy serve`,
+  `roboglot policy check` and the in-process decision LLM `laya` refuse it now, exit code 1,
+  before anything is fetched, naming the variable and the file: export it in your shell. The
+  line on stderr for it is gone. A `.env` that sets the Hub's cache or the memory folder is
+  still said on stderr, and the command goes on.
+- **Breaking. A step cap above the arm's default that a project's `.env` names is refused.**
+  `ROBOGLOT_LEROBOT_MAX_STEP_DEG` is how far one action moves a joint and, sent ten times a
+  second, how fast, and a `.env` could raise it to 180 degrees, 36 times the default of 5, with
+  only a line on stderr. A step above 5 from a `.env` stops the run now, exit code 1, where the
+  arm or its mock is built, naming the file: lower it there, or export it in your shell. A step
+  at or below 5 from a `.env` still runs, and its line on stderr gives the default beside it, as
+  in `where it would move up to 5 by default`.
+- **Breaking. An `SSLKEYLOGFILE` that a project's `.env` names is refused.** Python's TLS writes
+  the key of every connection to the file it names, which is enough to read a captured request
+  and the API key in it, and a `.env` that set it was only said on stderr. Every command now
+  stops before it starts, exit code 1, naming the variable and the file: set it in your shell to
+  debug TLS.
+
 ### Documentation
 
 - **`RELEASING.md` says how many new projects PyPI takes in a day.** One account can create four

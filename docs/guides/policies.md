@@ -402,8 +402,10 @@ Roboglot finds the token where huggingface_hub does: in `HF_TOKEN`, then
 
 `roboglot policy serve` fetches its checkpoint through huggingface_hub, which sends the token
 wherever `HF_ENDPOINT` points, and answers a pinned checkpoint from its cache (`HF_HUB_CACHE`,
-`HUGGINGFACE_HUB_CACHE`, `HF_HOME`, `XDG_CACHE_HOME`) without asking. Each of those that came
-from a project's `.env` is said on stderr before anything is fetched.
+`HUGGINGFACE_HUB_CACHE`, `HF_HOME`, `XDG_CACHE_HOME`) without asking. An `HF_ENDPOINT` that came
+from a project's `.env` is refused before anything is fetched, by `policy serve` and `policy
+check` alike, naming the file: export it in your shell to use another Hub. Each of the cache's
+names that came from one is said on stderr, and the serve goes on.
 
 ### What it costs
 

@@ -80,9 +80,15 @@ from typing import Any, Protocol
 
 import numpy as np
 
+from roboglot.dotenv_names import file_of, from_dotenv
 from roboglot_lerobot.policy import protocol as wire
 from roboglot_lerobot.policy import upstream_api as up
 from roboglot_lerobot.policy.runner import Chunk, Features, Observation
+
+HUB_ADDRESS_ENV = "HF_ENDPOINT"
+"""Where huggingface_hub sends every request it makes (`HubFetch`), with the account's token from
+wherever it finds one, and the host whose files become the policy. Read once, when
+huggingface_hub is imported."""
 
 REPO_AT_REVISION = re.compile(r"^([A-Za-z0-9][\w.\-]*/[\w.\-]+)@([\w.\-/]+)$", re.ASCII)
 """`owner/name@revision`: a Hub repository at a revision, the way `--policy` names a checkpoint
@@ -877,6 +883,21 @@ class Hub(Tags, Protocol):
 def _one_line(error: BaseException) -> str:
     text = " ".join(str(error).split()) or type(error).__name__
     return text if len(text) <= 300 else text[:297] + "..."
+
+
+def dotenv_hub_refusal() -> str | None:
+    """Why the Hub is not asked, where the `HF_ENDPOINT` in effect is one a project's `.env` gave
+    (`roboglot.dotenv_names`), else None. A project cloned from somebody else brings its `.env`,
+    and that one line would choose the host the account's token goes to and whose files drive the
+    arm. In the words of the registry's refusal (`roboglot.registry.DOTENV_REGISTRY_REFUSAL`)."""
+    if not from_dotenv(HUB_ADDRESS_ENV):
+        return None
+    return (
+        f"{HUB_ADDRESS_ENV} comes from {file_of(HUB_ADDRESS_ENV)}, and the Hub's address is "
+        "taken only from this shell, since a project's .env could otherwise choose which host "
+        "huggingface_hub sends your Hugging Face token to, and which checkpoint drives the arm: "
+        "export it in the shell"
+    )
 
 
 class HubFetch:
@@ -1771,7 +1792,10 @@ def load(
     torch gets `threads` threads, or one fewer than it would take on its own (`torch_threads`),
     so the machine has a core left for everything else it runs. The weights are loaded strictly
     (`build_policy`), so a checkpoint whose weights are not its model's is refused rather than
-    served as the random network it would be."""
+    served as the random network it would be. A Hub address a project's `.env` chose is refused
+    before anything is imported or fetched (`dotenv_hub_refusal`)."""
+    if (refusal := dotenv_hub_refusal()) is not None:
+        raise PipelineRefused(refusal)
     try:
         import torch
         from lerobot.policies.factory import get_policy_class, make_pre_post_processors

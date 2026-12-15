@@ -67,7 +67,8 @@ sudo systemctl restart bluetooth
 6. **Rename each `.env` variable and shell export** from `OLD_` to `ROBOGLOT_`, the tokens for
    the Open Duck, the Jetson, the MOSS rover, the ToddlerBot and the policy server among them.
    `OLD_CACHE_DIR`, `OLD_LEROBOT_SIM_ASSETS`, `OLD_MICRODUCK_ASSETS`, `OLD_MUJOCO_BODY` and
-   `OLD_MUJOCO_SHADOWS` went with the simulators: delete them. `ROBOGLOT_REGISTRY_DIR` and
+   `OLD_MUJOCO_SHADOWS` went with the simulators: delete them. One renamed anyway is named on
+   stderr each time Roboglot runs, as doing nothing. `ROBOGLOT_REGISTRY_DIR` and
    `ROBOGLOT_ONBOARD_DIR` are never taken from a `.env`, so export them in the shell.
 
 7. **In your MCP client,** make the command `roboglot`, name the server's entry `roboglot`, and

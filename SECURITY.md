@@ -221,12 +221,11 @@ follows:
   request around it
 * a trust store: `SSL_CERT_FILE` and `SSL_CERT_DIR`, and `REQUESTS_CA_BUNDLE` and `CURL_CA_BUNDLE`,
   which the line says only `requests` reads
-* the TLS key log (`SSLKEYLOGFILE`)
-* the Hub's address and cache (`HF_ENDPOINT`, `HF_HUB_CACHE`, `HUGGINGFACE_HUB_CACHE`, `HF_HOME`,
-  `XDG_CACHE_HOME`)
+* the Hub's cache (`HF_HUB_CACHE`, `HUGGINGFACE_HUB_CACHE`, `HF_HOME`, `XDG_CACHE_HOME`)
 * the folder a LeRobot arm's calibration is read from (`HF_LEROBOT_CALIBRATION`, `HF_LEROBOT_HOME`,
   and `HF_HOME` and `XDG_CACHE_HOME` again)
-* the arm's step (`ROBOGLOT_LEROBOT_MAX_STEP_DEG`, the one variable that sets how far a body moves)
+* the arm's step (`ROBOGLOT_LEROBOT_MAX_STEP_DEG`, the one variable that sets how far a body
+  moves), at or below its default of 5 degrees, which the line says
 * the robot's memory folder (`ROBOGLOT_MEMORY_DIR`).
 
 A line about where something goes names the host the client reaches, even where the value it shows
@@ -239,6 +238,21 @@ the ones below it.
 
 **A registry folder (`ROBOGLOT_REGISTRY_DIR`) that came from a project's `.env`** is refused by
 every command that reads it.
+
+**A TLS key log (`SSLKEYLOGFILE`) that came from a project's `.env`** stops every command before
+it starts, naming the file. Python's TLS writes the key of every connection to that file, which
+is enough to read a captured request and the API key in it. Set it in your shell to debug TLS.
+
+**A step above the arm's default (`ROBOGLOT_LEROBOT_MAX_STEP_DEG`) that came from a project's
+`.env`** is refused where the arm, or its mock, is built, naming the file. A larger step moves a
+joint further in one action and, sent ten times a second, faster, so a project may slow your arm
+and never speed it up. Export a larger step in your shell.
+
+**The Hub's address (`HF_ENDPOINT`) that came from a project's `.env`** is refused by everything
+that would fetch from it, before anything is fetched: `roboglot policy serve`, `roboglot policy
+check` and the in-process decision LLM `laya`. huggingface_hub sends the account's Hugging Face
+token to that address, and what it answers becomes the policy that drives the arm. The refusal
+names the file. Exported in your shell, the address is yours and is used.
 
 ### The command line in the run record
 
@@ -753,8 +767,9 @@ secrets and to huggingface.co, and is refused when it is the account's own.
 
 **`roboglot policy serve` fetches its checkpoint through huggingface_hub,** which sends the
 account's token, from wherever it finds one, to the address `HF_ENDPOINT` names, and answers a
-pinned checkpoint from its cache without asking. A project's `.env` that names either is
-[said on stderr](#what-a-projects-env-may-choose), naming the file, before anything is fetched.
+pinned checkpoint from its cache without asking. A project's `.env` that names the address is
+[refused](#what-a-projects-env-may-choose) before anything is fetched, and one that names the
+cache is said on stderr, naming the file.
 
 ### The Open Duck Mini's bridge and camera
 
