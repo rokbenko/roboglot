@@ -577,7 +577,7 @@ v=0.16.1 last=0.16.0 out="$(mktemp -d)"
     ```
 
 17. **The About text, the topics and the homepage** change only for a minor or a major whose
-    positioning changed: `gh repo edit -R rokbenko/roboglot --description "..."`, within
+    positioning changed: `gh repo edit rokbenko/roboglot --description "..."`, within
     GitHub's 350 characters, at most 20 topics, and `--homepage`, which is the core's PyPI
     page, `https://pypi.org/project/roboglot/`, while the project has no site of its own.
 18. **A patch cut from the last tag** merges `release/X.Y.Z` into `main` now, with `--no-ff`,
