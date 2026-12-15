@@ -2060,7 +2060,7 @@ class TokenFileError(RuntimeError):
 
 
 def read_token(path: str) -> str:
-    """The token in `path`. The Jetson and MOSS daemons' rules: the flag has no default, so a
+    """The token in `path`. The Jetson daemon's rules: the flag has no default, so a
     file that is named is a token asked for, and a missing, unreadable or empty one refuses to
     start rather than starting with nobody checked, which no client could tell from a daemon
     that had checked it."""

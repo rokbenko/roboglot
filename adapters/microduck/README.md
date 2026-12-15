@@ -11,5 +11,5 @@ No Microduck has run Roboglot. Every name the `jsonrpc` backend relies on is rea
 source at a pinned commit and listed in `upstream_api.py`. What it does and what it refuses:
 [docs/adapters/microduck/README.md](https://github.com/rokbenko/roboglot/blob/main/docs/adapters/microduck/README.md).
 
-Another robot that answers `robotd`'s calls is a body of this package, `roboglot_microduck.body.Body`:
-`roboglot-huebot` is the first, and depends on this one.
+Another robot that answers `robotd`'s calls is a body of this package, `roboglot_microduck.body.Body`,
+in a package of its own that depends on this one.

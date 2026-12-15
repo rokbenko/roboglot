@@ -31,6 +31,7 @@ from roboglot.adapters.catalogue import (
     ADAPTERS,
     BY_NAME,
     ENTRY_POINT_GROUP,
+    REMOVED,
     TIERS,
     AdapterInfo,
     Connect,
@@ -97,10 +98,17 @@ def _installed() -> dict[str, str]:
     for whatever lists the adapters or refuses one as missing to say (`left_out_line`). A name
     Roboglot does not publish is a third party's, from whichever distribution declares it.
 
+    A name Roboglot has taken out (`REMOVED`) is not taken from its own old package either. An
+    upgrade can leave `roboglot-moss` 0.35.0 installed, and it still declares `moss`: taken, it
+    would be driven as a third party's adapter, past the check that refuses one of Roboglot's own
+    from another release, on a core that no longer carries what it was written against.
+
     Cached: `entry_points()` walks the whole environment, and this is on the path of every
     `doctor`. Nothing installs an adapter mid-process."""
     found = _Found()
     for ep in importlib.metadata.entry_points(group=ENTRY_POINT_GROUP):
+        if ep.name in REMOVED and _claimant(ep)[0] in _owners(ep.name):
+            continue
         if ep.name in BY_NAME:
             dist, said = _claimant(ep)
             if dist not in _owners(ep.name):
@@ -143,7 +151,7 @@ def left_out_line(name: str) -> str | None:
 
 
 def adapter_names() -> tuple[str, ...]:
-    """Every adapter Roboglot can talk about: the ten it publishes, in their fixed order,
+    """Every adapter Roboglot can talk about: the eight it publishes, in their fixed order,
     then anything else installed here, alphabetically. A name Roboglot publishes keeps its
     place whether or not it is installed, because the tables that list them are a catalogue
     rather than an inventory."""
@@ -233,7 +241,7 @@ def is_official(name: str) -> bool:
 
 
 ADAPTER_NAMES = tuple(i.name for i in ADAPTERS)
-"""The ten adapters Roboglot publishes, which every count of adapters follows. The described
+"""The eight adapters Roboglot publishes, which every count of adapters follows. The described
 row is not among them: it drives nothing (`DESCRIBED_BODIES` is its list)."""
 BACKENDS = {i.name: i.backends for i in ADAPTERS}
 
@@ -281,7 +289,10 @@ def parse_robot_spec(text: str) -> RobotSpec:
     adapter, _, backend = text.partition(":")
     known = adapter_names()
     if adapter not in known:
-        raise AdapterError(f"unknown adapter {adapter!r}; choose one of {', '.join(known)}")
+        # a name Roboglot took out says which release took it, so a person who drove one before
+        # is not left wondering whether they mistyped it
+        gone = f": Roboglot {REMOVED[adapter]} removed it" if adapter in REMOVED else ""
+        raise AdapterError(f"unknown adapter {adapter!r}{gone}; choose one of {', '.join(known)}")
     row = info(adapter)
     backends = row.backends
     if not backend and row.kind == "described":
@@ -336,7 +347,7 @@ def default_spec() -> RobotSpec:
         publishes = ", ".join(n for n in ADAPTER_NAMES if n != "microduck")
         raise NoRobotNamed(
             'no robot adapter is installed: uv pip install "roboglot[microduck]" '
-            f"(or {publishes}; roboglot[robots] installs all ten), "
+            f"(or {publishes}; roboglot[robots] installs all eight), "
             "then --robot <adapter>:<backend>"
         )
     if len(usable) == 1:
@@ -406,7 +417,7 @@ def _same_release(adapter: str, module: Any) -> None:
             f'are released together: reinstall them together: uv pip install -U "{extra}"'
         )
     # and the package it is built on, whose code it runs as its own: its own version matching
-    # said nothing of the Microduck's under Huebot or rosbridge's under rosarm, which an install
+    # said nothing of rosbridge's under rosarm, which an install
     # that upgraded one package alone leaves behind. Asked of the module's own `__version__`, as
     # the adapter's is: an editable install keeps the metadata it was installed with, so a
     # workspace that set_version.py has moved to the next minor read as a mix, and was refused
@@ -426,7 +437,7 @@ def _same_release(adapter: str, module: Any) -> None:
 @functools.cache
 def _built_on(adapter: str) -> tuple[str, ...]:
     """Roboglot's own adapters whose packages `adapter`'s package requires, read from its installed
-    metadata, so nothing is imported: the Microduck's under Huebot's, rosbridge's under rosarm's.
+    metadata, so nothing is imported: rosbridge's under rosarm's.
     An extra's or a platform's requirement (`; extra == ...`) is never the package itself."""
     try:
         requires = importlib.metadata.requires(f"roboglot-{adapter.replace('_', '-')}") or []

@@ -2,6 +2,11 @@
 
 **Status:** accepted, amended · **Date:** 2026-09-16 · Extends [ADR-0017](0017-robot-adapters-and-manifest.md) (a robot is an adapter that declares a manifest) and [ADR-0022](0022-per-adapter-upstream-refs.md) (each adapter owns its upstream refs) · Amends [ADR-0034](0034-registered-robots-and-pilot-teams.md), which assumed there was always a body to fall back to · Documented in the README's install section and [CONTRIBUTING.md](../../CONTRIBUTING.md)
 
+**Amended 2026-12-15:** the MOSS and Huebot adapters were removed, and `roboglot-moss` and
+`roboglot-huebot` with them, so Roboglot ships eight adapters and nine distributions. No body
+in the tree is a thin distribution over a sibling's family now. rosarm still depends on
+rosbridge's binding in the same window. See the CHANGELOG's Unreleased entry.
+
 **Amended 2026-11-15:** with several adapters installed and no robot named, a command now
 refuses and lists them, the Microduck among them, because `microduck:sim2d`, the default below,
 is gone with every simulator. With one installed its first backend is still the default, and

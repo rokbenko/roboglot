@@ -8,9 +8,11 @@ does not have, a `robot.move` it does not take, no pick-up detector, no `frames`
 our framing, handshake, deadman feeding and error handling against what upstream's source says,
 not that a real duck agrees.
 
-The tests that take `member` run on both bodies of the family, the Microduck and Huebot, over the
-fake of each in `tests/fake_robotd.py`, and hold each to its own words. What only one body does
-stays in `tests/test_huebot.py` or here.
+The tests that take `member` run on two bodies of the family, the Microduck and a stand-in for any
+other body of it, over the fake of each in `tests/fake_robotd.py`, and hold each to its own words.
+The Microduck is the only robot of its family that ships, and the family's code is written for
+every body that answers robotd's calls, so the stand-in, which only the tests build, is what keeps
+that code covered for a body with less than the Microduck.
 """
 
 from __future__ import annotations
@@ -54,7 +56,6 @@ from roboglot.transport.base import (
 from roboglot.transport.mock import MockTransport
 from roboglot.verbs.core import MOVE_RESEND_S, TICK_S, TURN_RATE, SearchScanParams, scan_steps
 from roboglot.verbs.registry import STOP_ENDED, NoParams, Verb, VerbContext, VerbRegistry
-from roboglot_huebot.body import HUEBOT
 from roboglot_microduck import MicroduckAdapter
 from roboglot_microduck import upstream_api as up
 from roboglot_microduck.body import MICRODUCK
@@ -95,6 +96,7 @@ from tests.fake_robotd import (
     NO_HEAD,
     NO_VERSION,
     PARAMS,
+    STAND_IN,
     STOCK_POLICIES,
     STOCK_SKILLS,
     THEIR_HEAD,
@@ -142,7 +144,7 @@ async def robotd():
 @pytest.fixture(params=MEMBERS, ids=lambda member: member.body.name)
 def member(request: pytest.FixtureRequest) -> Member:
     """Each body of the family in turn, with the fake that answers for it, for the tests of what
-    the family's transport does on a Microduck and on a Huebot alike."""
+    the family's transport does on a Microduck and on the stand-in alike."""
     return request.param
 
 
@@ -247,16 +249,19 @@ SAYS = {
     ("microduck", "soccer"): ("robotd is playing soccer by itself", "`robotctl soccer off`"),
     ("microduck", "laser"): ("robotd's laser tracking has the duck", "`robotctl laser-track off`"),
     ("microduck", "follow"): ("robotd's follower has the duck", "`[follow] enabled = false`"),
-    ("huebot", "autonomous"): ("Huebot's own behaviours are on", "Ask whoever is with Huebot"),
-    ("huebot", "soccer"): ("it is playing soccer by itself", "Ask whoever is with Huebot"),
-    ("huebot", "laser"): ("laser tracking has it", "Ask whoever is with Huebot"),
-    ("huebot", "follow"): ("its follower has it", "Ask whoever is with Huebot"),
+    ("standin", "autonomous"): (
+        "the stand-in's own behaviours are on",
+        "Ask whoever is with the stand-in",
+    ),
+    ("standin", "soccer"): ("it is playing soccer by itself", "Ask whoever is with the stand-in"),
+    ("standin", "laser"): ("laser tracking has it", "Ask whoever is with the stand-in"),
+    ("standin", "follow"): ("its follower has it", "Ask whoever is with the stand-in"),
 }
 
 #: The three that robotd's own loop puts a client's moving twist before: "a client stick that is
 #: deflected wins over the dot", and soccer and the follower share the duck the same way
 #: (`up.STATE_LASER`, `up.STATE_SOCCER`, `up.STATE_FOLLOW`). Autonomous mode is a client like any
-#: other, and of a Huebot's four nobody has said that its shim puts anything before them.
+#: other, and the stand-in's four have no `past`, so its shim puts nothing before any of them.
 GIVE_WAY = ("soccer", "laser", "follow")
 
 #: Each robot of the family and each driver of its own that gives way to nothing Roboglot sends.
@@ -540,11 +545,12 @@ async def test_what_the_robot_says_goes_on_escaped_and_cut_to_one_bound(member: 
         )
 
 
-async def test_the_skills_a_huebot_listed_go_into_a_refusal_escaped_and_cut() -> None:
-    """A `do` for a skill the shim did not list is refused with every skill it did list, as it
-    named them, so one name could clear the terminal and fill the refusal the pilot reads. Each
-    name goes on as the shim's other words do now."""
-    t = JsonRpcUnixTransport("tcp://127.0.0.1:1", body=HUEBOT)
+async def test_the_skills_a_gated_body_listed_go_into_a_refusal_escaped_and_cut() -> None:
+    """On a body that gates its skills on its robot's list, a `do` for a skill the shim did not
+    list is refused with every skill it did list, as it named them, so one name could clear the
+    terminal and fill the refusal the pilot reads. Each name goes on as the shim's other words do
+    now."""
+    t = JsonRpcUnixTransport("tcp://127.0.0.1:1", body=STAND_IN)
     t.subscribed = {"skills": [WORDY_REASON, "wave"]}
     ack = await t.send_intent(Intent(kind="do", params={"skill": "kick"}))
     reason = ack.reason or ""
@@ -691,7 +697,7 @@ def test_the_default_address_is_robotds_own_socket_whatever_duck_runtime_dir_say
 #: The address a test hands each body on Windows, and the words that name the forward it needs.
 FORWARDS = {
     "microduck": ("unix:///run/robotd.sock", "ssh -L"),
-    "huebot": ("unix:///run/huebot.sock", "ssh -L 9870:<socket> <huebot>"),
+    "standin": ("unix:///run/standin.sock", "ssh -L 9870:<socket> <robot>"),
 }
 
 
@@ -759,7 +765,7 @@ async def test_silence_and_a_frame_with_no_safety_block_are_not_a_standing_robot
     state = await adapter.get_state()
     gone = {
         "microduck": "the link to robotd is gone",
-        "huebot": "the link to the shim is gone",
+        "standin": "the link to the shim is gone",
     }[member.body.name]
     assert state.posture == "unknown" and gone in state.extras["posture_reason"]
     await adapter.disconnect()
@@ -2039,7 +2045,7 @@ def test_stand_up_has_the_time_its_wait_takes() -> None:
     assert get_up is not None and get_up.since == (0, 21, 0)
     assert get_up.within_s == 1.5 + 0.6 + 4 * (3.0 + 0.6) == 16.5
     assert verbs_for(MICRODUCK)["stand_up"].timeout_s == 21.5
-    assert HUEBOT.get_up is None and verbs_for(HUEBOT)["stand_up"].timeout_s == 15.0
+    assert STAND_IN.get_up is None and verbs_for(STAND_IN)["stand_up"].timeout_s == 15.0
 
 
 async def test_stand_up_asks_nothing_of_a_duck_nobody_can_see(
@@ -2176,7 +2182,7 @@ async def test_a_microduck_sends_the_skills_robotd_keeps_back_from_its_list() ->
     """robotd answers `robot.subscribe` with the skills a policy set gives it, and keeps
     `ground_pick` and `sit_toggle` back from that list, so a Microduck sends them unlisted and
     offers `grab`, `sit` and `stand` whatever the list says. Only a body that gates its skills on
-    the list (`Body.skill_verbs`), Huebot, refuses a skill it was not told of."""
+    the list (`Body.skill_verbs`), as the stand-in does, refuses a skill it was not told of."""
     fake = FakeRobotd()
     await fake.start()
     try:
@@ -2337,7 +2343,7 @@ async def test_a_move_held_back_holds_every_move_until_its_verb_ends(
     and in that body's words."""
     holding = {
         "microduck": "somebody is holding the duck",
-        "huebot": "somebody is holding Huebot",
+        "standin": "somebody is holding the stand-in",
     }[member.body.name]
     t = JsonRpcUnixTransport(robot.address, body=member.body)
     await t.connect()
@@ -2851,7 +2857,7 @@ async def test_a_walk_the_robot_does_not_take_stops_and_says_so(
     result = await _executor(adapter).run_verb("walk", {"vx": 0.1, "duration_s": duration})
     said = {
         "microduck": "robotd has not taken robot.move",
-        "huebot": "Huebot's shim has not taken robot.move",
+        "standin": "the stand-in's shim has not taken robot.move",
     }[member.body.name]
     assert not result.ok and said in result.summary, result.summary
     assert t.move_echo is not None and t.move_echo["taken"] is False
@@ -3356,8 +3362,8 @@ async def test_a_robot_one_of_its_own_drivers_has_is_sent_nothing_that_moves_it(
     before anything goes out, in words that name what has it and what a person beside it can do,
     and so are a move and a look from a caller that never checked. What only speaks goes on, and a
     stop goes out whoever has the robot, since no robotd refuses one. Once the driver is off, the
-    robot walks for Roboglot again. On a Huebot all four are such drivers, since nobody has said
-    that its shim puts anything before one."""
+    robot walks for Roboglot again. On the stand-in all four are such drivers, since none of its
+    own says that its shim puts anything before it."""
     adapter = await member.connected(robot)
     t = _transport(adapter)
     ex = executor_for(adapter, contract=ALL_BUT_SEEING.frontmatter, with_manifest=True)
@@ -3643,13 +3649,13 @@ def test_every_verb_of_the_family_is_told_what_it_may_do_past_a_driver() -> None
     async def spin(ctx: Any, _: Any) -> Any:
         raise AssertionError("never run")
 
-    known = {name for body in (MICRODUCK, HUEBOT) for name in implementations_for(body)}
+    known = {name for body in (MICRODUCK, STAND_IN) for name in implementations_for(body)}
     assert known >= AS_ASKED, AS_ASKED - known
     driven = RobotState(
         posture="standing",
         extras={"own_driver": _follows("laser"), "fall_detection": True},
     )
-    for body in (MICRODUCK, HUEBOT):
+    for body in (MICRODUCK, STAND_IN):
         for name, verb in implementations_for(body).items():
             refused = [why for pre in verb.preconditions if (why := pre(driven)) is not None]
             assert bool(refused) is (name not in AS_ASKED | WHILE_PAUSED), (body.name, name)
@@ -3755,9 +3761,9 @@ async def test_a_stop_says_what_goes_on_driving_the_robot_and_what_ends_that(
     showing its twist. The stop answered `ok: stopped (velocity zeroed)` all the same, to a pilot,
     to a person at `roboglot drive` and at the page, each of whom had nothing more to reach for.
     It goes out as it did, and its answer is not ok and not `stopped`: it says that it went out,
-    what goes on driving the robot and what ends that. On a Huebot it says what the shim's frames
-    say and nothing of what a stop does there, which nobody has said. Once nothing has the robot
-    a stop stops it, and says so as it always did."""
+    what goes on driving the robot and what ends that. On the stand-in it says what the shim's
+    frames say and nothing of what a stop does there, which its words leave unsaid. Once nothing
+    has the robot a stop stops it, and says so as it always did."""
     async with serving(member.fake()) as robot:
         adapter = await member.connected(robot)
         t = _transport(adapter)
@@ -3791,10 +3797,10 @@ MEMBER_ENDS = {
     ("microduck", "soccer"): "or to press any button of its gamepad",
     ("microduck", "laser"): "or to run `robotctl laser-track off` on it",
     ("microduck", "follow"): "with `sudo robotctl configure` on it, which needs no restart",
-    ("huebot", "autonomous"): "Ask whoever is with Huebot to switch its own behaviours off",
-    ("huebot", "soccer"): "Ask whoever is with Huebot to end the game",
-    ("huebot", "laser"): "to take the laser away or to switch the tracking off",
-    ("huebot", "follow"): "Ask whoever is with Huebot to switch the following off",
+    ("standin", "autonomous"): "Ask whoever is with the stand-in to switch its own behaviours off",
+    ("standin", "soccer"): "Ask whoever is with the stand-in to end the game",
+    ("standin", "laser"): "to take the laser away or to switch the tracking off",
+    ("standin", "follow"): "Ask whoever is with the stand-in to switch the following off",
 }
 
 
@@ -3905,10 +3911,10 @@ ASKS = {
     ("microduck", "soccer"): "`robotctl soccer off`",
     ("microduck", "laser"): "`robotctl laser-track off`",
     ("microduck", "follow"): "`[follow] enabled = false`",
-    ("huebot", "autonomous"): "to switch its own behaviours off",
-    ("huebot", "soccer"): "to end the game",
-    ("huebot", "laser"): "to take the laser away or to switch the tracking off",
-    ("huebot", "follow"): "to switch the following off",
+    ("standin", "autonomous"): "to switch its own behaviours off",
+    ("standin", "soccer"): "to end the game",
+    ("standin", "laser"): "to take the laser away or to switch the tracking off",
+    ("standin", "follow"): "to switch the following off",
 }
 
 FOLLOWERS = [0.1, 0.0, -0.2]
@@ -3988,8 +3994,8 @@ async def test_a_stop_names_every_driver_that_has_a_part_the_one_with_the_legs_f
     what ends that. It named the one robotd's loop asks first alone, a dot on the floor, the ball
     or autonomous mode, and gave `robotctl laser-track off`, `robotctl soccer off` or `robotctl
     autonomous off` as the end, and done as it said the follower went on walking the duck after a
-    person. It names both, the follower first, with what ends each. On a Huebot the same, through
-    the same frames and its own words."""
+    person. It names both, the follower first, with what ends each. On the stand-in the same,
+    through the same frames and its own words."""
     async with serving(member.fake()) as robot:
         adapter = await member.connected(robot)
         t = _transport(adapter)
@@ -4417,7 +4423,7 @@ async def test_a_driver_roboglot_cannot_read_moves_nothing(
     robot.extra_state = state
     adapter = await member.connected(robot)
     t = _transport(adapter)
-    whose = {"microduck": "robotd's state frame says ", "huebot": "the shim's state frame says "}
+    whose = {"microduck": "robotd's state frame says ", "standin": "the shim's state frame says "}
     ex = _executor(adapter)
     result = await ex.run_verb("walk", {"vx": 0.1, "duration_s": 0.2})
     assert not result.ok and whose[member.body.name] + said in result.summary, result.summary
@@ -4434,9 +4440,9 @@ async def test_a_driver_roboglot_cannot_read_moves_nothing(
     await adapter.disconnect()
 
 
-#: What a Huebot's shim may say under `follow`, which nobody has read one send, and what Roboglot
-#: makes of each: nothing has the robot, its follower has it, or a value nobody can read leaves it
-#: open whether anything has.
+#: What a shim of the family may say under `follow`, which nobody has read one send, and what
+#: Roboglot makes of each: nothing has the robot, its follower has it, or a value nobody can read
+#: leaves it open whether anything has.
 SHIM_FOLLOWS: list[tuple[Any, str]] = [
     (False, "free"),
     (None, "free"),
@@ -4459,19 +4465,19 @@ SHIM_FOLLOWS: list[tuple[Any, str]] = [
     ("value", "verdict"), SHIM_FOLLOWS, ids=[json.dumps(value) for value, _ in SHIM_FOLLOWS]
 )
 @in_no_time
-async def test_what_a_huebot_shim_says_of_its_follower_is_read_as_robotds_is(
+async def test_what_a_shim_says_of_its_follower_is_read_as_robotds_is(
     value: Any, verdict: str
 ) -> None:
-    """Huebot's shim says what drives it the way robotd does, and nobody has said that it puts a
-    client's twist before its follower, so where a frame says the follower has a part, a walk is
-    refused before anything goes out, and the stop after it says what has the robot. A value that
-    is neither a block, true, false nor null leaves it open, and a block with no flag in it, or
-    with its flags false or null, is a follower that has nothing, as on a Microduck: the walk goes,
-    and the stop, which waits to see, says it stopped."""
-    huebot = next(member for member in MEMBERS if member.body is HUEBOT)
-    async with serving(huebot.fake()) as shim:
+    """The stand-in's shim says what drives it the way robotd does, and its follower has no `past`,
+    so its shim puts no client's twist before it, and where a frame says the follower has a part, a
+    walk is refused before anything goes out, and the stop after it says what has the robot. A
+    value that is neither a block, true, false nor null leaves it open, and a block with no flag in
+    it, or with its flags false or null, is a follower that has nothing, as on a Microduck: the walk
+    goes, and the stop, which waits to see, says it stopped."""
+    stand_in = next(member for member in MEMBERS if member.body is STAND_IN)
+    async with serving(stand_in.fake()) as shim:
         shim.extra_state = {"follow": value}
-        adapter = await huebot.connected(shim)
+        adapter = await stand_in.connected(shim)
         t = _transport(adapter)
         ex = _executor(adapter)
         await _frames(t, lambda s: "follow" in s)
@@ -4587,16 +4593,17 @@ def test_an_answer_that_names_more_than_one_driver_says_what_they_share_once() -
         f"and makes way for nobody but a gamepad in use. A stop does not switch it off. "
         f"{configure}run `robotctl autonomous off` on it"
     )
-    huebot = jsonrpc_unix._own_driver(
-        {"autonomous": True, "laser": {"head": True}, "follow": {"walk": True}}, body=HUEBOT
+    stand_in = jsonrpc_unix._own_driver(
+        {"autonomous": True, "laser": {"head": True}, "follow": {"walk": True}}, body=STAND_IN
     )
-    assert huebot is not None and huebot.said == (
-        "Huebot's state says its follower has it, with its legs or its head following what it "
-        "sees, and Huebot's own behaviours are on, as its state says (autonomous), so it drives "
-        "itself, "
-        "and Huebot's state says laser tracking has it, with its legs or its head following a dot. "
-        "Ask whoever is with Huebot to switch the following off, and to switch its own behaviours "
-        "off, and to take the laser away or to switch the tracking off"
+    assert stand_in is not None and stand_in.said == (
+        "the stand-in's state says its follower has it, with its legs or its head following what "
+        "it sees, and the stand-in's own behaviours are on, as its state says (autonomous), so it "
+        "drives itself, "
+        "and the stand-in's state says laser tracking has it, with its legs or its head following "
+        "a dot. "
+        "Ask whoever is with the stand-in to switch the following off, and to switch its own "
+        "behaviours off, and to take the laser away or to switch the tracking off"
     )
 
 
@@ -5919,7 +5926,7 @@ async def test_the_state_says_where_the_camera_points(
 async def test_without_frames_the_head_yaw_joint_says_where_the_camera_points(
     member: Member, robot: FakeRobotd
 ) -> None:
-    """A robotd from before API 24 reports no `frames`, and a Huebot's shim is not asked to. The
+    """A robotd from before API 24 reports no `frames`, and the stand-in's shim reports none. The
     measured head_yaw joint turns the camera left when it is positive, which upstream's FK test
     pins (`up.HEAD_YAW_SIGN`), so it gives the yaw, and nothing at all comes from a frame that is
     too old. On a body Roboglot turns the head of the state also says there is no pitch and that

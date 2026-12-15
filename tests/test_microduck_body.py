@@ -1,32 +1,34 @@
 """A body of the Microduck's family is data, and two of them share one set of verbs and one wire.
 
-`tests/test_jsonrpc.py` and `tests/test_huebot.py` hold each robot to what it does. This holds what
-putting them over one package could have broken: every description each can give, what a body with
-less is offered, and the line between what the family knows and what only one of its bodies claims.
+`tests/test_jsonrpc.py` holds each body to what it does. This holds what putting them over one
+package could have broken: every description the Microduck can give, what a body with less is
+offered, and the line between what the family knows and what only one of its bodies claims. The
+Microduck is the only robot of its family that ships, so the body with less is the stand-in in
+`tests/fake_robotd.py`, which only the tests build, and which keeps the family's generic code
+covered for a body that is not the Microduck.
 """
 
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 import pytest
 
-import roboglot_huebot
 import roboglot_microduck
 from roboglot.transport.base import Intent
-from roboglot_huebot import upstream_api as huebot_api
-from roboglot_huebot.body import HUEBOT
 from roboglot_microduck import upstream_api as up
-from roboglot_microduck.body import MICRODUCK
+from roboglot_microduck.body import KICK_SKILLS, MICRODUCK, SIT_TOGGLE
 from roboglot_microduck.transports.jsonrpc_unix import CAMERA_FPS, JsonRpcUnixTransport
 from roboglot_microduck.verbs import verbs_for
+from tests.fake_robotd import STAND_IN, STAND_IN_SKILLS, StandInAdapter
 from tests.golden.manifest_digests import GOLDEN, digests
 
 REPO = Path(__file__).resolve().parent.parent
 
 
-def test_every_description_either_body_can_give_is_the_one_it_gave() -> None:
+def test_every_description_the_microduck_can_give_is_the_one_it_gave() -> None:
     """A digest changes with anything a pilot or a peer reads off a manifest, and a LAN announce
     carries it, so a refactor of the family that changed one would have changed what a robot says
     it is.
@@ -39,10 +41,10 @@ def test_a_body_is_offered_only_the_verbs_it_declares_in_the_familys_order() -> 
     """The order is the manifest's, and a digest reads it, so it is the family's whoever asks."""
     family = list(verbs_for(MICRODUCK))
     assert family[:3] == ["sit", "stand", "kick"]
-    assert list(verbs_for(HUEBOT)) == [verb for verb in family if verb in HUEBOT.verbs]
+    assert list(verbs_for(STAND_IN)) == [verb for verb in family if verb in STAND_IN.verbs]
     assert set(verbs_for(MICRODUCK)) == MICRODUCK.verbs
-    assert set(verbs_for(HUEBOT)) == HUEBOT.verbs
-    assert not {"grab", "gaze", "watch"} & HUEBOT.verbs
+    assert set(verbs_for(STAND_IN)) == STAND_IN.verbs
+    assert not {"grab", "gaze", "watch"} & STAND_IN.verbs
 
 
 def test_a_microduck_is_described_alike_whatever_its_robot_lists_as_skills() -> None:
@@ -53,12 +55,37 @@ def test_a_microduck_is_described_alike_whatever_its_robot_lists_as_skills() -> 
         assert listed.digest() == roboglot_microduck.manifest_for(MICRODUCK, backend).digest()
 
 
+@pytest.mark.parametrize("backend", STAND_IN.backends)
+@pytest.mark.parametrize("camera", [True, False])
+def test_a_body_that_gates_its_skill_verbs_is_offered_each_only_for_the_skills_listed(
+    backend: str, camera: bool
+) -> None:
+    """A verb that sends `robot.do` is declared only when every skill it sends is among those the
+    robot listed, and every one while nothing has said, so a skill the robot does not have is
+    never a verb the pilot is offered, and one kick of two is no `kick`. The rest of what it is
+    offered does not move with the list."""
+    kicks = tuple(KICK_SKILLS.values())
+    gated = set(STAND_IN_SKILLS)
+    offered = {
+        listed: roboglot_microduck.manifest_for(STAND_IN, backend, camera=camera, skills=listed)
+        for listed in (None, (), (SIT_TOGGLE, *kicks), (SIT_TOGGLE,), (kicks[0],), kicks)
+    }
+    assert set(offered[None].verb_names()) & gated == {"sit", "stand", "kick"}
+    assert offered[None].digest() == offered[(SIT_TOGGLE, *kicks)].digest()
+    assert not set(offered[()].verb_names()) & gated
+    assert offered[()].digest() == offered[(kicks[0],)].digest()
+    assert set(offered[(SIT_TOGGLE,)].verb_names()) & gated == {"sit", "stand"}
+    assert set(offered[kicks].verb_names()) & gated == {"kick"}
+    rest = {listed: [v for v in m.verb_names() if v not in gated] for listed, m in offered.items()}
+    assert len({tuple(names) for names in rest.values()}) == 1, rest
+
+
 def test_an_adapter_refuses_a_transport_built_for_another_body() -> None:
-    """A Huebot over a transport built for a Microduck would send looks its shim does not
-    answer, and nothing would say so."""
-    with pytest.raises(ValueError, match="huebot adapter over a transport built for microduck"):
-        roboglot_huebot.HuebotAdapter(JsonRpcUnixTransport("tcp://127.0.0.1:1"))
-    roboglot_huebot.HuebotAdapter(JsonRpcUnixTransport("tcp://127.0.0.1:1", body=HUEBOT))
+    """A body over a transport built for another would send what its own server does not answer,
+    a stand-in over a Microduck's a look its shim does not take, and nothing would say so."""
+    with pytest.raises(ValueError, match="standin adapter over a transport built for microduck"):
+        StandInAdapter(JsonRpcUnixTransport("tcp://127.0.0.1:1"))
+    StandInAdapter(JsonRpcUnixTransport("tcp://127.0.0.1:1", body=STAND_IN))
 
 
 def test_a_transport_whose_body_is_no_body_record_is_any_bodys() -> None:
@@ -74,18 +101,19 @@ def test_a_transport_whose_body_is_no_body_record_is_any_bodys() -> None:
 
 def test_a_verb_speaks_for_the_body_it_was_bound_to() -> None:
     """One function behind each, so a line a pilot acts on can only be right by being told whose
-    it is. Huebot's own description of its kick says what nobody has measured."""
-    assert "Nobody has measured" in verbs_for(HUEBOT)["kick"].description
-    assert "Nobody has measured" not in verbs_for(MICRODUCK)["kick"].description
+    it is: each body's kick is described in its own words, and a refusal names the body."""
+    assert verbs_for(STAND_IN)["kick"].description == STAND_IN.words.kick_text
+    assert verbs_for(MICRODUCK)["kick"].description == MICRODUCK.words.kick_text
+    assert STAND_IN.words.kick_text != MICRODUCK.words.kick_text
     conditions = {
         body.name: roboglot_microduck.conditions_for(body)["standing"]
-        for body in (MICRODUCK, HUEBOT)
+        for body in (MICRODUCK, STAND_IN)
     }
     from roboglot.transport.base import RobotState
 
     sitting = RobotState(posture="sitting")
     assert conditions["microduck"](sitting) == "the duck is sitting; run stand first"
-    assert conditions["huebot"](sitting) == "Huebot is sitting; run stand first"
+    assert conditions["standin"](sitting) == "the stand-in is sitting; run stand first"
 
 
 def test_a_verb_of_the_family_a_body_does_not_have_says_why() -> None:
@@ -93,17 +121,17 @@ def test_a_verb_of_the_family_a_body_does_not_have_says_why() -> None:
     is refused quoting it. The Microduck's list stays what a connection leaves it, so a duck on a
     connection with everything has none."""
     family = set(verbs_for(MICRODUCK))
-    manifest = roboglot_huebot.huebot_manifest("jsonrpc")
-    assert set(manifest.not_offered()) == family - HUEBOT.verbs
+    manifest = roboglot_microduck.manifest_for(STAND_IN, "jsonrpc")
+    assert set(manifest.not_offered()) == family - STAND_IN.verbs
     assert all(why for why in manifest.not_offered().values())
     assert not MICRODUCK.withheld
     assert "not_offered" not in roboglot_microduck.microduck_manifest("mock", places=False).extras
 
 
 async def test_a_mock_is_not_kinder_than_its_robot() -> None:
-    """Huebot's mock offers what a Huebot offers: no place verb, no head and no map, whatever the
-    Microduck's mock scripts."""
-    manifest = await roboglot_huebot.make("mock").connect()
+    """The stand-in's mock offers what the stand-in offers: no place verb, no head and no map,
+    whatever the Microduck's mock scripts."""
+    manifest = await roboglot_microduck.make_for(STAND_IN, "mock", StandInAdapter).connect()
     assert manifest.sensors == ["camera", "tof", "microphone"]
     assert not {
         "map",
@@ -117,20 +145,20 @@ async def test_a_mock_is_not_kinder_than_its_robot() -> None:
     assert {"map", "mark_place", "gaze", "grab"} <= set(duck.verb_names())
 
 
-@pytest.mark.parametrize("url", ["http://127.0.0.1:9/frame", "https://huebot.local/frame"])
+@pytest.mark.parametrize("url", ["http://127.0.0.1:9/frame", "https://robot.local/frame"])
 def test_a_frame_url_on_a_body_with_no_mediad_is_somebodys_snapshot_server(url: str) -> None:
     """On the Microduck `/frame` is mediad's own route, whose picture is upright and taken after
     the request. On a robot with no mediad a URL of that shape promises neither, so a frame from
     it is not one `watch` or a slow camera's steering may trust, and no lens is assumed from it,
     whatever shape its first frame is: a 16:9 picture wider than tall, which on a Microduck is
     taken for a beta's, is a working camera's with no lens here."""
-    hue = JsonRpcUnixTransport("tcp://127.0.0.1:1", body=HUEBOT, camera_url=url)
-    assert hue.frames_upright is False
-    assert hue.frame_period_s is None
-    assert hue.frame_taken_at() is None
-    assert hue.camera_fps == CAMERA_FPS
-    hue._first_frame_size, hue.camera_working = (1280, 720), True
-    assert hue.camera_fov_assumed is None and hue.camera_fov_deg is None
+    other = JsonRpcUnixTransport("tcp://127.0.0.1:1", body=STAND_IN, camera_url=url)
+    assert other.frames_upright is False
+    assert other.frame_period_s is None
+    assert other.frame_taken_at() is None
+    assert other.camera_fps == CAMERA_FPS
+    other._first_frame_size, other.camera_working = (1280, 720), True
+    assert other.camera_fov_assumed is None and other.camera_fov_deg is None
     duck = JsonRpcUnixTransport("tcp://127.0.0.1:1", camera_url=url)
     assert duck.frames_upright is True
     duck._first_frame_size, duck.camera_working = (1280, 720), True
@@ -148,7 +176,7 @@ async def test_a_kick_says_it_was_sent_and_nothing_of_the_ball() -> None:
 
     said = RobotState(policy="mock", posture="standing", extras={"last_kick_ball_moved_m": 1.0})
     ctx = VerbContext(transport=MockTransport(states=[said]))
-    for body in (MICRODUCK, HUEBOT):
+    for body in (MICRODUCK, STAND_IN):
         result = await verbs_for(body)["kick"].execute(ctx, KickParams(leg="right"))
         assert (result.ok, result.summary, result.data) == (True, "kicked with right leg", {})
 
@@ -156,40 +184,24 @@ async def test_a_kick_says_it_was_sent_and_nothing_of_the_ball() -> None:
 def test_a_body_with_no_map_reports_none_to_doctor() -> None:
     """`doctor` prints a row for what became of a robot's map, and a robot that has none has no
     row, where a transport shared with one that does would otherwise say `not probed`."""
-    assert JsonRpcUnixTransport("tcp://127.0.0.1:1", body=HUEBOT).mapd_report() is None
+    assert JsonRpcUnixTransport("tcp://127.0.0.1:1", body=STAND_IN).mapd_report() is None
     assert JsonRpcUnixTransport("tcp://127.0.0.1:1").mapd_report() == {"state": "not probed"}
 
 
 async def test_a_body_with_no_pose_or_gaze_is_sent_neither() -> None:
     """Refused before anything is written, so neither needs a link."""
-    hue = JsonRpcUnixTransport("tcp://127.0.0.1:1", body=HUEBOT)
-    pose = await hue.send_intent(Intent(kind="pose", params={"z": 0.1}))
+    other = JsonRpcUnixTransport("tcp://127.0.0.1:1", body=STAND_IN)
+    pose = await other.send_intent(Intent(kind="pose", params={"z": 0.1}))
     assert not pose.accepted and "no upstream mapping" in (pose.reason or "")
-    look = await hue.send_intent(Intent.look(1.0, 0.0, 0.0))
-    assert not look.accepted and look.reason == HUEBOT.look_refused
+    look = await other.send_intent(Intent.look(1.0, 0.0, 0.0))
+    assert not look.accepted and look.reason == STAND_IN.look_refused
 
 
-def test_nothing_of_the_family_spells_a_claim_about_one_of_its_bodies() -> None:
-    """Huebot's maker's word is Huebot's. The family's package is scanned here because the
-    containment test in `tests/test_upstream_api.py` scans a package and the core and no sibling,
-    and this one sibling now runs that package's code. Nor does the family import its bodies: a
-    body names its family, and the Microduck installs with no Huebot."""
-    claims = [name for name in vars(huebot_api) if name.startswith("SHIM_")]
-    assert len(claims) >= 5, claims
+def test_the_family_imports_none_of_its_bodies() -> None:
+    """A body names its family, and the family names none of its bodies, so the Microduck installs
+    with no other adapter beside it and a body of the family is added without touching it."""
     package = REPO / "adapters" / "microduck" / "src" / "roboglot_microduck"
+    sibling = re.compile(r"^\s*(?:import|from)\s+roboglot_(?!microduck\b)\w+", re.MULTILINE)
     for path in package.rglob("*.py"):
         said = path.read_text(encoding="utf-8")
-        assert "SHIM_" not in said, path
-        assert "import roboglot_huebot" not in said and "from roboglot_huebot" not in said, path
-
-
-def test_huebot_reads_the_protocol_the_microduck_reads_by_construction() -> None:
-    """Imported and not copied, so a re-pin moves both, and only what is Huebot's is its own: its
-    maker's refs, and what its lines say a label means."""
-    from roboglot_microduck import upstream_api as up
-
-    for name in ("HELLO", "ROBOT_MOVE", "API_VERSION", "API_FLOOR", "MOVE_ECHO", "DEADMAN"):
-        assert getattr(huebot_api, name) is getattr(up, name), name
-    assert huebot_api.STAND_UP_RPC is not up.STAND_UP_RPC
-    assert set(huebot_api.NOT_STANDING_LABELS) == set(up.NOT_STANDING_LABELS)
-    assert "duck" not in " ".join(huebot_api.NOT_STANDING_LABELS.values())
+        assert not sibling.search(said), path

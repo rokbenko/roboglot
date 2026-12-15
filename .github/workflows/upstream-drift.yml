@@ -13,7 +13,7 @@ name: upstream drift
 # not answer as it should and nothing else was found, so the night says nothing either way.
 #
 # It stays red while any upstream has moved under a ref that nobody has read again. That is the
-# point, not a fault, and MOSS's main moves most days.
+# point, not a fault.
 #
 # The script also keeps one issue open per upstream that needs somebody, labelled
 # `upstream-drift`, edits it in place while that lasts and closes it the night every ref reads
@@ -62,7 +62,7 @@ jobs:
           version: "0.13.15"
           enable-cache: true
 
-      - name: Sync Roboglot and its ten adapters, no SDKs
+      - name: Sync Roboglot and its eight adapters, no SDKs
         # The ref modules import `roboglot.upstream` and nothing of any robot's SDK, so the dev
         # group is enough and nothing heavy is fetched.
         run: uv sync --python 3.12

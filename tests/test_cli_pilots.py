@@ -411,10 +411,10 @@ def test_a_team_with_a_member_it_cannot_build_asks_nobody_about_the_task_files_r
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Check first, then ask, to the last check before anything connects: a team builds every
-    member's body before any connects, and a build that refuses, a Huebot with no address for
-    its shim, came after the question, so a person said yes to connecting the duck for a team
-    that was then refused. The question is put once every member is built, and here not at
-    all. Building connects nothing: the duck's bridge is made, never dialled."""
+    member's body before any connects, and a build that refuses, an industrial arm nobody has
+    named a first hardware run for, came after the question, so a person said yes to connecting
+    the duck for a team that was then refused. The question is put once every member is built,
+    and here not at all. Building connects nothing: the duck's bridge is made, never dialled."""
     from roboglot import cli as cli_mod
 
     put: list[str] = []
@@ -430,13 +430,11 @@ def test_a_team_with_a_member_it_cannot_build_asks_nobody_about_the_task_files_r
     mapping = "  duck: microduck:mock\n  arm: lerobot:mock\n"
     assert mapping in text
     task = tmp_path / "relay.glot"
-    task.write_text(
-        text.replace(mapping, "  duck: open_duck:bridge\n  arm: huebot:jsonrpc\n"), "utf-8"
-    )
+    task.write_text(text.replace(mapping, "  duck: open_duck:bridge\n  arm: rosarm:ws\n"), "utf-8")
     result = runner.invoke(app, ["run", str(task), *_run_args(tmp_path)])
     said = " ".join(result.output.split())
     assert result.exit_code == 1, said
-    assert "huebot:jsonrpc needs --address" in said, said
+    assert "rosarm:ws on a ur5e is described and not driven" in said, said
     assert put == [], f"asked about a team it then refused: {put}"
     assert not (tmp_path / "runs").exists(), "nothing was written"
     assert "Traceback" not in result.output
