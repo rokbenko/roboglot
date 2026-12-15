@@ -256,7 +256,7 @@ nothing, as long as you leave the arm folded where step 6 records it.
 
    | What you run | What it does about the pose |
    |---|---|
-   | `roboglot run ... --robot arm-01` | drives the arm there as soon as it has connected, with no count for your hands, and before the pilot gets its first turn. A run that cannot get there aborts before the first LLM call. Returns it there between the final `stop` and the disconnect, on every exit: success, failure, infeasible, budget, abort, an error, Ctrl-C |
+   | `roboglot run ... --robot arm-01` | drives the arm there once it has connected, and before the pilot gets its first turn. Away from the pose it first says it folds the arm in 3 seconds, as `doctor` does, and a press in them stops the run with nothing moved. A run that cannot get there aborts before the first LLM call. Returns it there between the final `stop` and the disconnect, on every exit: success, failure, infeasible, budget, abort, an error, Ctrl-C |
    | `roboglot doctor --robot arm-01` | probes the arm, says it folds it in 3 seconds, so that you take your hands away, returns it there, and says which in a `rest pose` row. Where the fold misses it asks nothing and keeps torque on |
    | `roboglot robot release arm-01` | connects, says it folds the arm in 3 seconds, as `doctor` does, folds the arm there from wherever it stands, closes its gripper, and lets go of it there. Where the fold misses it asks twice before anything drops, as a run at a terminal does (below) |
    | `roboglot robot list --probe` | reads the arm and never drives it. It connects with no warning, so hold an arm that is holding itself up first. It says `torque left on: not at its rest pose` when it had to keep the arm up, or `torque unknown: the arm did not answer the close` when the arm stopped answering before the probe could tell |
@@ -297,9 +297,9 @@ nothing, as long as you leave the arm folded where step 6 records it.
    > release then says it folds the arm in 3 seconds, so take your hands away then, and `doctor`
    > does the same before it folds.
    >
-   > **Use the release or `doctor`, not a run.** A run folds the arm as soon as it has
-   > connected, with no count, under the hands that supported it. Start a run with the arm lying
-   > in its fold and your hands out of its way.
+   > **Use the release or `doctor`, not a run.** A run counts 3 seconds for your hands too
+   > before it folds an arm away from its pose, and then goes on into the task. Start a run with
+   > the arm lying in its fold and your hands out of its way.
    >
    > **A run at a terminal whose rest move missed asks you first,** up to twice. Clear the arm's
    > way and press Enter for a second fold. Only if that one misses too does Enter take torque
@@ -332,7 +332,7 @@ nothing, as long as you leave the arm folded where step 6 records it.
    > first thing step 7 does is drive it back, which is motion before step 10.
 
 7. **`lerobot-lookout`.** No verb in it moves a joint. The rest pose is the only thing in this
-   run that can move the arm, and the run goes to it as soon as it has connected. So start with
+   run that can move the arm, and the run goes to it once it has connected. So start with
    the arm still lying in the fold where step 6 left it, and your hands out of its way.
 
    ```bash
@@ -506,8 +506,9 @@ From here the arm moves. There is no command that runs one verb, so either:
   arm-01 --llm anthropic --max-steps 3`. `--llm fake` will not do: it answers a free-form goal
   with a fixed script that ignores it.
 
-**Both drive the arm to its rest pose as soon as they have connected,** before you get a turn,
-and back to it before they let go. Neither counts down for your hands first, so start each with
+**Both drive the arm to its rest pose once they have connected,** before you get a turn,
+and back to it before they let go. The MCP session does not count down for your hands first,
+and a run counts 3 seconds only where the arm is away from its pose, so start each with
 the arm lying in its fold and your hands out of its way. An MCP session refuses to start at all
 if it cannot get there, which is the same rule as the run's, moved to the moment the daemon
 comes up.

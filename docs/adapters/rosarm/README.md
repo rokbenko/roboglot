@@ -234,8 +234,14 @@ How `move_joints` works underneath:
    goes straight to the controller, with no planner and no collision check, so the arm sweeps
    a line in joint space from where it reads to the goal. Nothing Roboglot sends or asks checks
    that sweep against the cell, what stands in it, or the arm's own links. The confirm question
-   shows the goals alone, so the person who confirms a move judges its path, and the cell's
-   guarding, with whatever safety the integrator set up on the controller, is what covers it.
+   says so after the goals, and the verb's description tells the LLM the same:
+
+   ```text
+   run move_joints(positions={'shoulder_pan_joint': 3.0}, duration_s=1)? Nothing checks this path for collisions: the arm sweeps straight there in joint space.
+   ```
+
+   The person who confirms a move judges its path, and the cell's guarding, with whatever safety
+   the integrator set up on the controller, is what covers it.
 3. **One goal at a time.** Roboglot never sends a goal over a running one: MotoROS2 is read to
    take a second goal only once the first has ended, and one rule for four arms is the simpler
    one.

@@ -9,6 +9,44 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
 
 ## [Unreleased]
 
+### Changed
+
+- **A run that finds the LeRobot arm away from its rest pose counts 3 seconds before it folds
+  it.** Connecting takes torque off for a moment, so a person supports an arm that is not in its
+  fold while it connects, and the run then drove it to its pose at once, under those hands.
+  It now says `folding the arm to its rest pose in 3 s: take your hands away from it now. Ctrl-C
+  or q stops it before it moves`, the words and the seconds of `roboglot robot release` and
+  `roboglot doctor`, and folds after them. A press in those seconds, or one made while the arm
+  connected, stops the run with nothing moved, and the close keeps the arm's torque on where it
+  stands and says so. A run whose arm reads at its pose starts as before, with no wait.
+  `roboglot drive` and an MCP session still fold at once.
+- **A rosbridge base whose `/odom` goes silent ends its run, whatever else the link still
+  brings.** The heartbeat judged the link as a whole, so a base whose odometry had a pace and
+  then stopped, its driver dead or the cable to its motor board out, kept its run for as long as
+  the bridge answered each check within half a second or a camera went on sending, and a pilot
+  drove on with the base's own telemetry gone. `/odom` is now judged by its own pace while the
+  link lives: once it has brought nothing for five of that pace, and a second at least, the
+  second beat after that fails, about two seconds after the last message of a base at 10 Hz. A
+  base that publishes `/odom` only while it moves now ends its run two seconds after it stands
+  still, and the rosbridge page says so. A base whose `/odom` never had a pace is not affected.
+- **The confirm question for an industrial arm's `move_joints` says that nothing checks its path
+  for collisions.** Roboglot plans no path and checks none, and the question showed the goals
+  alone, so the person saying yes was not told it at the moment they answered. It now ends
+  `Nothing checks this path for collisions: the arm sweeps straight there in joint space.`, on
+  the terminal, the page, a drive session and in the record, and the verb's description says the
+  same to the LLM.
+
+### Fixed
+
+- **A Microduck lying on its front is refused a walk until it is up.** robotd's own answer to a
+  fall can leave a duck on its front at 58 degrees, short of the 60 its `safety.fallen` takes,
+  with the label `walk`. Posture read `standing` of it, and a walk went out to a duck on the
+  floor. From robotd `daemon-v0.21.0`, which measures up itself, Roboglot goes by that measure: a
+  duck it does not call up reads `unknown`, with a reason that says how far its trunk leans and
+  points at `stand_up`, and every verb that needs it standing is refused. A duck that has just
+  come up reads `unknown` for the 0.2 seconds robotd's measure takes. An older robotd gives no such
+  measure, and there a duck reads as it did.
+
 ### Documentation
 
 - **`RELEASING.md` says how many new projects PyPI takes in a day.** One account can create four

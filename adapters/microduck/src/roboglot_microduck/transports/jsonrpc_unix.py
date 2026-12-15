@@ -906,6 +906,12 @@ def _gravity_up(state: dict[str, Any]) -> bool | None:
     return float(gravity[2]) <= up.UPRIGHT_GRAVITY_Z
 
 
+def _lean_deg(gravity_z: float) -> float:
+    """How far a trunk leans from upright, in degrees, by gravity's z in it as robotd measures it,
+    -1 straight down the trunk (`up.UPRIGHT_GRAVITY_Z`)."""
+    return math.degrees(math.acos(max(-1.0, min(1.0, -gravity_z))))
+
+
 def posture_of(
     policy: str | None,
     safety: dict[str, Any],
@@ -2231,6 +2237,21 @@ class JsonRpcUnixTransport:
         since = self._up_since
         return since is not None and _Taken.of(state, seen).at - since.at >= up.UPRIGHT_FOR_S
 
+    def _not_up_because(self, state: dict[str, Any]) -> str:
+        """Why a duck whose label stands it is not up by robotd's own measure (`_upright`), for
+        `posture_reason`: how far its trunk leans past what robotd calls up, or that it has not
+        been up for as long as robotd wants yet, as one rocking through vertical has not."""
+        words = self.body.words
+        if _gravity_up(state) is False:
+            safety = state["safety"]
+            lean = _lean_deg(float(safety["gravity"][2]))
+            return (
+                f"{words.peer} measures {words.noun}'s trunk {lean:.0f} degrees from upright, past "
+                f"the {_lean_deg(up.UPRIGHT_GRAVITY_Z):.0f} it calls up, so it is not up: "
+                "run stand_up"
+            )
+        return f"{words.peer} has not measured {words.noun} up for {up.UPRIGHT_FOR_S:g} s yet"
+
     @property
     def driver_on_its_feet(self) -> Driver | None:
         """Which of the robot's own drivers has a robot that stands, as the newest frame says, or
@@ -2307,11 +2328,18 @@ class JsonRpcUnixTransport:
         yaw, pitch, pose_from = _head_pose(read.state, frames=self.body.looks)
         hold = self._hold_record()
         posture, reason = read.posture, read.reason
+        upright = self._upright(read.state)
         if hold is not None and posture == "standing":
             # A duck that stands while Roboglot holds back the walk of a verb still running is not
             # a duck ready to walk, and `report_state` said `standing` of it, with nothing a
             # pilot could read saying a walk was held. It reads as unknown until that verb ends.
             posture, reason = "unknown", f"{HELD_FOR_A_VERB}: {hold}"
+        elif posture == "standing" and upright is False:
+            # robotd's own answer to a fall leaves a duck on its front at 58 degrees, short of the
+            # 60 `fallen` takes, with the label `walk` (`up.FALLEN_IS_A_REPORT`), and `standing`
+            # sent it a walk. Where robotd measures up, it reads as unknown until it is up by that
+            # measure. Where it does not, `upright` is None, and the label is all there is.
+            posture, reason = "unknown", self._not_up_because(read.state)
         return RobotState(
             t=self.now(),
             policy=peer_words(read.policy),
@@ -2353,7 +2381,7 @@ class JsonRpcUnixTransport:
                 # duck is up by the measure it goes by then, both for `stand_up`. False and None on
                 # one that does not, which `stand_up` waits for as it always has.
                 "retries_stand_up": self._retries_stand_up(),
-                "upright": self._upright(read.state),
+                "upright": upright,
                 # Which run of one label this is, the connection's first being 1, and what robotd
                 # said drove the tick before it, or None in the first: `held` is said of every tick
                 # nothing drives, and only what came before it tells a duck robotd has parked from

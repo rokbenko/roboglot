@@ -34,7 +34,7 @@ from typing import TYPE_CHECKING, Any, Generic, Literal, NamedTuple, NoReturn, T
 
 from pydantic import ValidationError
 
-from roboglot.answers import answered, confirm_question
+from roboglot.answers import answered, confirm_question, noting
 from roboglot.glotfile.schema import (
     DEFAULT_POLICY_TOTAL_S,
     POLICY_VERBS,
@@ -1723,7 +1723,11 @@ class Executor:
         one, what can change while it is open, then the call (`_run_admitted`)."""
         if asks:
             try:
-                answer = await answered(self.confirm, name, parsed.model_dump(), abort=self.abort)
+                # every asker writes the question itself, and says the verb's note in it
+                with noting(verb.confirm_note):
+                    answer = await answered(
+                        self.confirm, name, parsed.model_dump(), abort=self.abort
+                    )
             except asyncio.CancelledError:
                 # cancelled while the question waited, by the composite that called this verb
                 # running out of time or by a cancel from outside: nobody answered, the gate says
@@ -1765,7 +1769,7 @@ class Executor:
                 self._emit(
                     "prompt",
                     what="confirm",
-                    question=confirm_question(name, parsed.model_dump()),
+                    question=confirm_question(name, parsed.model_dump(), note=verb.confirm_note),
                     answer=answer,
                     **asked_on(self.confirm),
                 )

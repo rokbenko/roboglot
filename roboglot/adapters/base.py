@@ -10,6 +10,7 @@ supplies the verbs only this robot has. `heartbeat()` stays the watchdog contrac
 
 from __future__ import annotations
 
+import logging
 import math
 import re
 import sys
@@ -264,6 +265,26 @@ async def go_to_rest_if_any(transport: Any) -> RestResult:
         return await move()
     except Exception as e:  # a teardown never raises: the caller still has to disconnect
         return RestResult("refused", f"{type(e).__name__}: {e}")
+
+
+async def reads_at_rest_if_any(transport: Any) -> bool | None:
+    """Whether the body reads at its rest pose now, where it can say (the LeRobot arm's
+    `reads_at_rest`), or None: a body that does not say, or one that cannot tell. Duck-typed like
+    `go_to_rest_if_any`, for its reason. Never raises: a caller that cannot tell takes the body to
+    be one its fold may move, which is the reading that never folds an arm under a hand unwarned."""
+    read = getattr(transport, "reads_at_rest", None)
+    if not callable(read):
+        return None
+    try:
+        answer = await read()
+    except Exception as e:
+        logging.getLogger(__name__).info(
+            "whether the body reads at its rest pose could not be told: %s: %s",
+            type(e).__name__,
+            e,
+        )
+        return None
+    return answer if isinstance(answer, bool) else None
 
 
 GripperHow = Literal["none", "already", "closed", "stalled", "timeout", "refused"]

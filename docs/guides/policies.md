@@ -224,9 +224,10 @@ wrote or read, and the rate and where that came from.
 
 ### 4. Point a run at it
 
-In the first terminal. **The run folds the arm to its rest pose as soon as it has connected,**
-with no count for your hands, and again at its end. So start with the arm lying in its fold and
-your hands out of its way, one of them on its power switch the first time:
+In the first terminal. **The run folds the arm to its rest pose once it has connected,** after a
+count of 3 seconds for your hands where the arm is away from its pose, and again at its end. So
+start with the arm lying in its fold and your hands out of its way, one of them on its power
+switch the first time:
 
 ```bash
 roboglot run task.glot --robot arm-01 --policy-url http://127.0.0.1:9875 --llm openai

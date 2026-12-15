@@ -32,6 +32,7 @@ from roboglot.adapters.base import (
     close_gripper_if_any,
     go_to_rest_if_any,
     let_go_if_any,
+    reads_at_rest_if_any,
     take_hold_if_any,
 )
 from roboglot.adapters.manifest import RobotManifest, apply_datasheet_override
@@ -1426,14 +1427,22 @@ class AgentLoop:
         there. The fold went on to its pose under the hands that had pressed, with only the power
         switch left. A press made before it keeps it from starting: the watch first, and then the
         look, so one lands on one or the other. Stopped, it leaves the arm where it is and nothing
-        folds it later, and the person is told, with the log off too."""
+        folds it later, and the person is told, with the log off too.
+
+        It is the run's first fold, the opening one or the one a failure before the first step
+        makes, and over an arm that does not read at its pose the hands that supported it through
+        the connect get `HANDS_AWAY_S` first (`_hands_away_first`)."""
         hand = self.cfg.hand_off
         if hand is None or getattr(hand, "stopped", None) is None:
+            if not await self._hands_away_first(self._pressed_during_the_fold):
+                return None
             return await self._rest()
         try:
             async with one_watch(hand) as stopped:
                 if self._a_person_has_stopped_it():
                     self._no_fold = True
+                    return None
+                if not await self._hands_away_first(stopped):
                     return None
                 return await fold_unless_stopped(
                     functools.partial(self._rest, pause=False), stopped
@@ -1442,6 +1451,95 @@ class AgentLoop:
             self._no_fold = True
             self._fold_was_stopped(went_on=fold_went_on(stopped_it))
             return None
+
+    STOPPED_BEFORE_THE_FIRST_FOLD = (
+        "the run was stopped before its first fold: the arm was not moved, and nothing was released"
+    )
+    """Said where a person's stop came before the count that opens a run over an arm away from
+    its pose, or during it, and where an interrupt or a cancel landed on it. Nothing moves after
+    one, at the start or in the teardown, as nothing moves after a press during `roboglot robot
+    release`'s count, and the close says what becomes of the arm's torque from its own read: kept
+    on, away from the pose."""
+
+    async def _hands_away_first(self, stopped: Callable[[], Awaitable[Any]] | None) -> bool:
+        """The count before the run's first fold, over an arm that does not read at its rest pose,
+        and whether the fold may go ahead.
+
+        Connecting takes torque off for a moment, so somebody supports an arm that is not lying
+        in its fold through the connect, and the first fold then drove it to its pose at once,
+        under those hands. `roboglot robot release` and `doctor` say they are about to fold and
+        give the same hands `HANDS_AWAY_S` first, and a run now does too, in the same words
+        (`FOLDING_IN`), on the transport's clock as the hand-back's count is, and stopped the way
+        theirs is, by a person's stop: `stopped`, a fresh press on a `--by-hand` run and the kill
+        switch or the page's Stop on any other (`_pressed_during_the_fold`). A heartbeat that
+        fails or a team that stops its members is no reason to leave an arm unfolded, and the
+        count then goes on to its end and the fold after it.
+
+        Only a body handed to people (`supports_hand_off`, the LeRobot arm) with a rest pose, on a
+        run that moves it, and only where its own read does not find it at the pose
+        (`reads_at_rest_if_any`): an arm lying in its fold, nearly every run, starts as it always
+        did, with no wait and nothing said. One whose read cannot tell is counted over, since the
+        fold may move it.
+
+        False where a person's stop came first, before the count or during it: nothing moves,
+        `_no_fold` keeps the teardown from folding, and `STOPPED_BEFORE_THE_FIRST_FOLD` is said.
+        A cancel or a second Ctrl-C during it is the same, and goes on up: the teardown's own fold
+        would otherwise come at once under the hands the count was for."""
+        cfg = self.cfg
+        transport = cfg.transport
+        if (
+            cfg.dry_run
+            or not getattr(transport, "supports_hand_off", False)
+            or getattr(transport, "rest_pose", None) is None
+            or getattr(transport, "in_hand", None) is True
+        ):
+            return True
+        person = cfg.hand_off or cfg.person
+
+        def pressed() -> bool:
+            # the count first, which a press writes as it lands, then the flag it sets through
+            # the event loop (`_a_person_has_stopped_it`)
+            return getattr(person, "presses", 0) > 0 or (
+                self.executor.abort.is_set() and self._abort_reason() in PERSON_STOPS
+            )
+
+        try:
+            if await reads_at_rest_if_any(transport) is True:
+                return True
+            if pressed():
+                # a press while the arm connected or was read: nothing moves after one
+                self._stopped_before_the_first_fold(person)
+                return False
+            seconds = release.HANDS_AWAY_S  # read as it runs, as the hand-back's count reads it
+            said = FOLDING_IN.format(name="the arm", seconds=seconds)
+            if person is not None:
+                with contextlib.suppress(Exception):  # to them first, whatever the record does
+                    person.say(said)
+            with contextlib.suppress(Exception):
+                self._note(said)
+            if pressed():
+                # one made as the line was said, which a watch begun after it may lose to the count
+                self._stopped_before_the_first_fold(person)
+                return False
+            await fold_unless_stopped(functools.partial(transport.sleep, seconds), stopped)
+        except FoldStopped:
+            self._stopped_before_the_first_fold(person)
+            return False
+        except (asyncio.CancelledError, KeyboardInterrupt):
+            # wherever it landed, the read, the line or the count: the teardown's fold would come
+            # at once, so there is none
+            self._stopped_before_the_first_fold(person)
+            raise
+        return True
+
+    def _stopped_before_the_first_fold(self, person: HandOff | None) -> None:
+        """No fold from here on, and the person and the record told. Never raises."""
+        self._no_fold = True
+        if person is not None:
+            with contextlib.suppress(Exception):
+                person.say(self.STOPPED_BEFORE_THE_FIRST_FOLD)
+        with contextlib.suppress(Exception):
+            self._note(self.STOPPED_BEFORE_THE_FIRST_FOLD)
 
     def _fold_was_stopped(self, *, went_on: bool = False) -> None:
         """Said to whoever pressed as well as to the log, which `--no-log` leaves them without.

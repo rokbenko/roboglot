@@ -18,8 +18,9 @@ question nobody answered and never as a no."""
 from __future__ import annotations
 
 import contextlib
+import contextvars
 import inspect
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -43,18 +44,43 @@ DID_IT = "Did the arm do it?"
 """What a person is asked under what ran, for a pilot that cannot tell (`judge`)."""
 
 
-def confirm_question(name: str, params: Mapping[str, Any]) -> str:
+_CONFIRM_NOTE: contextvars.ContextVar[str] = contextvars.ContextVar(
+    "roboglot_confirm_note", default=""
+)
+"""The note of the verb whose confirm question is being put (`noting`), or nothing."""
+
+
+@contextlib.contextmanager
+def noting(note: str) -> Iterator[None]:
+    """`confirm_question` says `note` after the call while this lasts. The executor puts it around
+    the question it asks for a verb with one (`Verb.confirm_note`): every asker writes the question
+    from the verb's name and its arguments alone, the terminal's, the page's and a drive session's,
+    and each is called inside it."""
+    token = _CONFIRM_NOTE.set(note)
+    try:
+        yield
+    finally:
+        _CONFIRM_NOTE.reset(token)
+
+
+def confirm_question(name: str, params: Mapping[str, Any], *, note: str | None = None) -> str:
     """The confirm gate's question, `run kick(leg=left)?`, in the words the gate's record quotes,
     however the question is put.
 
     Every argument is shown whole, never in the step line's shortened form, because a person
     says yes to exactly what runs. The values are written with `repr`, which writes a control
     character out as its escape, and the whole question goes through `printable` as well, so
-    nothing the pilot sent can act on the terminal it is shown on."""
+    nothing the pilot sent can act on the terminal it is shown on.
+
+    A verb's note follows the call on the same line, `note` where it is given and the one the
+    executor is asking under where it is not (`noting`): every place a question is shown writes
+    a line break out as its escape."""
     from roboglot.log import fmt_params
     from roboglot.ui import printable
 
-    return printable(f"run {name}({fmt_params(params, whole=True)})?")
+    said = _CONFIRM_NOTE.get() if note is None else note
+    asked = f"run {name}({fmt_params(params, whole=True)})?"
+    return printable(f"{asked} {said}" if said else asked)
 
 
 async def answered(
