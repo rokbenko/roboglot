@@ -286,8 +286,8 @@ def test_every_file_built_is_checked_as_pypi_reads_it_and_installed_as_a_person_
     strict = r"uvx twine==\d+\.\d+\.\d+ check --strict dist/\*\.whl dist/\*\.tar\.gz"
     assert re.search(strict, twine), twine
     adapters = len(list((REPO / "adapters").glob("*/pyproject.toml")))
-    counted = 'test "${#files[@]}" -eq 22'
-    assert counted in twine and 2 * (adapters + 1) == 22, "a wheel and an sdist each"
+    counted = 'test "${#files[@]}" -eq 18'
+    assert counted in twine and 2 * (adapters + 1) == 18, "a wheel and an sdist each"
     (every,) = [run for run in runs if "dist/*.whl" in run and "twine" not in run]
     for needed in ('"list-verbs"', '"--llm", "fake"', "hello-world.glot", "-lookout.glot"):
         assert needed in every, needed
