@@ -15,6 +15,8 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   in any 24 hours, and as many from one address, each slot free again a day after the project
   that took it. RELEASING.md said to wait 15 minutes and then up to two hours, far short of a
   day: 0.35.0 brought eleven new projects, and PyPI refused the fifth until the next day.
+- **`RELEASING.md` gives `gh repo edit` the repository as its argument.** Step 17 passed it with
+  `-R`, a flag `gh repo edit` does not have, so the command stopped before it changed anything.
 
 ## [0.35.0] — 2026-12-13
 

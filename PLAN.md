@@ -505,8 +505,9 @@ Things no commit in this repository can finish.
   has to replace one.
 - ⏸ **The landing page.** It is built from a separate, private repository, and on 2026-12-03 it was
   still online under the project's earlier name and address, its title about one robot duck, while
-  `roboglot.org` did not resolve. The website field of this repository's About still links to it.
-  The site, its address, the card a social network shows for it and that field are Rok's to change.
+  `roboglot.org` did not resolve. Since 0.35.0 the website field of this repository's About names
+  the core's PyPI page instead. The site, its address and the card a social network shows for it are
+  Rok's to change.
 
 ## Release checklist
 
