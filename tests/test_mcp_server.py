@@ -1134,6 +1134,37 @@ async def test_a_press_during_an_mcp_sessions_count_moves_nothing() -> None:
     assert heard.said().count(f"arm: {COUNT_STOPPED}") == 1, heard.said()
 
 
+class _ClockBroke(RuntimeError):
+    """The arm's clock failing in the count: no real arm's does, whose sleep is asyncio's."""
+
+
+async def test_an_mcp_count_that_breaks_closes_the_arm_and_folds_nothing() -> None:
+    """A count that raised was taken for a press, and the refusal it became closed only the robots
+    connected before this one: the arm was left connected and energised, and nothing said why.
+    It is closed now, held where it stands as after a press, and the server says the count
+    failed, not that somebody stopped it."""
+    from roboglot.mcp_server import COUNT_BROKE, COUNT_STOPPED, build_team_server
+    from roboglot.release import HANDS_AWAY_S
+
+    arm = _arm_away_from_its_rest_pose()
+    _server, team = build_team_server({"arm": LeRobotAdapter(arm)}, heartbeat_period_s=0.05)
+    with _heard(arm) as heard:
+        counted = arm.mock_clock.sleep
+
+        async def sleep(seconds: float) -> None:
+            if seconds == HANDS_AWAY_S:
+                raise _ClockBroke("the clock broke")
+            await counted(seconds)
+
+        arm.mock_clock.sleep = sleep  # type: ignore[method-assign]
+        with pytest.raises(_ClockBroke):
+            await team.connect_all()
+    assert ("fold", None) not in heard.seen, heard.seen
+    assert "rest" not in arm.sequence and arm.sequence[-1] == "close", arm.sequence
+    assert heard.said().count(f"arm: {COUNT_BROKE}") == 1, heard.said()
+    assert not [line for line in heard.said() if COUNT_STOPPED in line], heard.said()
+
+
 async def test_a_session_whose_rest_pose_lies_past_the_travel_says_so_once_and_starts(
     caplog: Any,
 ) -> None:

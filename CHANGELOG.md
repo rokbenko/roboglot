@@ -17,16 +17,20 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   at once, under those hands. A run at a terminal now says `folding the arm to its rest pose in
   3 s: take your hands away from it now. Ctrl-C or q stops it before it moves`, the words and the
   seconds of `roboglot robot release` and `roboglot doctor`, and folds after them. A press in
-  those seconds, or one made while the arm connected, stops the run with nothing moved, and the
-  close keeps the arm's torque on where it stands and says so. An arm that reads at its pose
-  starts as before, with no wait.
+  those seconds, or one made while the arm connected, stops the run or the session with nothing
+  moved, and the close keeps the arm's torque on where it stands and says so. It does so too
+  where a heartbeat had failed or a team had stopped its members first. A heartbeat that fails
+  with nobody pressing lets the count run out and the fold follow it. An arm that reads at its
+  pose starts as before, with no wait.
 - **The count before the arm's fold names the stop of whoever hears it.** Behind the page it
   ends `Stop in the page stops it before it moves`, since the page reads no key. A drive session
   at a terminal names Ctrl-C alone, the one press while it connects, and one behind the page
   names Stop in the page. Either stop then moves nothing, and drive says `the session was stopped
   before its first fold: the arm was not moved, and nothing was released`. An MCP session says
   the count in its log and names no stop, since nobody there has a key. Only a Ctrl-C where the
-  server runs stops it.
+  server runs stops it. A team says each member's count at its terminal under the member's
+  name, with `--no-log` too, and a drive session's record keeps the line, so `roboglot log`
+  shows that it came.
 - **A rosbridge base whose `/odom` goes silent ends its run, whatever else the link still
   brings.** The heartbeat judged the link as a whole, so a base whose odometry had a pace and
   then stopped, its driver dead or the cable to its motor board out, kept its run for as long as

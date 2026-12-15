@@ -1531,6 +1531,8 @@ async def test_a_session_that_finds_the_arm_away_from_its_pose_counts_before_it_
     assert said in count.said(), count.said()
     at = count.seen.index(("said", said))
     assert count.seen[at + 1 :][:2] == [("sleep", HANDS_AWAY_S), ("fold", None)], count.seen
+    # and recorded, as a run records it, so `roboglot log` of the session shows the count came
+    assert words in _notes(_the_run(runs)), _notes(_the_run(runs))
 
 
 async def test_a_session_that_finds_the_arm_in_its_fold_starts_with_no_count(
@@ -1582,6 +1584,93 @@ async def test_a_press_during_the_sessions_count_moves_nothing(
     assert ("fold", None) not in count.seen, "the arm was folded after the press"
     assert f"{'brake':<8} {COUNT_STOPPED}" in count.said(), count.said()
     assert _notes(_the_run(runs)).count(COUNT_STOPPED) == 1
+
+
+@pytest.mark.parametrize("press", ["ctrl-c", "the page's stop"])
+async def test_a_press_while_the_arm_connects_moves_nothing_either(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, press: str
+) -> None:
+    """The hands the count is for support the arm while it connects, and a press then, a Ctrl-C or
+    the page's Stop, cut the connect short before the count began. The close took it for a press
+    before any fold and folded the arm at once, with no count, under those hands, where a run and
+    an MCP session hold it. It holds it now and says the session was stopped before its first fold.
+    The mock's own connect runs and is then held open, as a real connect still out is."""
+    from roboglot.drive.run import PAGE_STOP_WHILE_CONNECTING, DriveError
+    from roboglot.front import Channel, Front
+    from roboglot.mcp_server import COUNT_STOPPED
+    from roboglot_lerobot.mock import LeRobotMock
+
+    count = _Count(monkeypatch)
+    own_connect = LeRobotMock.connect
+    connected, never = asyncio.Event(), asyncio.Event()
+
+    async def connect(arm: Any) -> Any:
+        answered = await own_connect(arm)
+        connected.set()
+        await never.wait()
+        return answered
+
+    monkeypatch.setattr(LeRobotMock, "connect", connect)
+    registry = _arm_with_a_rest_pose(tmp_path)
+    runs = tmp_path / "runs"
+    args = DriveArgs(robot="arm-01", registry_dir=str(registry), llm="fake", runs_dir=str(runs))
+    page = Front(Channel(io.StringIO()), "drive") if press != "ctrl-c" else None
+    if page is None:
+        session = asyncio.ensure_future(
+            run_drive(args, say=count.say, stream=io.StringIO("quit\n"), keyboard=False)
+        )
+    else:
+        session = asyncio.ensure_future(run_drive(args, say=count.say, front=page))
+    await asyncio.wait_for(connected.wait(), _HANG_S)
+    if page is None:
+        session.cancel()
+    else:
+        page.on_op({"op": "stop"})
+    await asyncio.wait({session}, timeout=_HANG_S)
+    assert session.done(), "the session never ended"
+    if page is None:
+        assert session.cancelled(), "a Ctrl-C ends it as the interrupt it is"
+    else:
+        ended = session.exception()
+        assert isinstance(ended, DriveError) and str(ended) == PAGE_STOP_WHILE_CONNECTING, ended
+    assert ("fold", None) not in count.seen, f"folded after the press: {count.seen}"
+    assert f"{'brake':<8} {COUNT_STOPPED}" in count.said(), count.said()
+    assert _notes(_the_run(runs)).count(COUNT_STOPPED) == 1
+
+
+class _ClockBroke(RuntimeError):
+    """The arm's clock failing in the count: no real arm's does, whose sleep is asyncio's."""
+
+
+async def test_a_count_that_breaks_folds_nothing_and_says_why(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The count's line had told the hands they had `HANDS_AWAY_S`, and a count that raised went
+    past the session's press handling to a close that folded the arm at once under them, saying
+    nothing of the count. The close holds it now, as after a press, and says the count failed."""
+    from roboglot.mcp_server import COUNT_BROKE, COUNT_STOPPED
+    from roboglot.release import HANDS_AWAY_S
+    from roboglot_lerobot.mock import MockClock
+
+    count = _Count(monkeypatch)
+    counted = MockClock.sleep
+
+    async def sleep(clock: Any, seconds: float) -> None:
+        if seconds == HANDS_AWAY_S:
+            raise _ClockBroke("the clock broke")
+        await counted(clock, seconds)
+
+    monkeypatch.setattr(MockClock, "sleep", sleep)
+    registry = _arm_with_a_rest_pose(tmp_path)
+    runs = tmp_path / "runs"
+    args = DriveArgs(robot="arm-01", registry_dir=str(registry), llm="fake", runs_dir=str(runs))
+    with pytest.raises(_ClockBroke):
+        await run_drive(args, say=count.say, stream=io.StringIO("quit\n"), keyboard=False)
+    assert [line for line in count.said() if "take your hands away" in line], count.said()
+    assert ("fold", None) not in count.seen, f"folded after the count broke: {count.seen}"
+    assert f"{'brake':<8} {COUNT_BROKE}" in count.said(), count.said()
+    notes = _notes(_the_run(runs))
+    assert COUNT_BROKE in notes and COUNT_STOPPED not in notes, notes
 
 
 async def test_the_pages_stop_before_the_connect_says_nothing_of_an_arm(

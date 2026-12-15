@@ -73,7 +73,7 @@ from roboglot.release import (
     RELEASE_INTERRUPTED,
     RELEASE_NOT_SENT,
 )
-from roboglot.safety import ENDING_S, Aborted, Executor
+from roboglot.safety import ENDING_S, Aborted, Executor, KillSwitch
 from roboglot.transport.base import CameraFrame, HeartbeatError, RobotState, TransportError
 from roboglot.transport.mock import MockTransport
 from roboglot.verbs.core import CORE
@@ -2657,6 +2657,148 @@ async def test_a_press_during_the_count_at_the_start_moves_nothing(
     assert _only_held(mock, where), mock.actions
     assert mock.torque is True, "away from its pose the close keeps torque on"
     assert AgentLoop.STOPPED_BEFORE_THE_FIRST_FOLD in person.said, person.said
+
+
+#: The arm's heartbeat period in the tests whose beat fails, short so a failure is seen at once.
+QUICK_BEAT_S = 0.02
+
+#: How long a test gives a watch on the loop to hear a press, many of its looks.
+HEARD_WITHIN_S = 0.2
+
+
+def _a_beat_fails(mock: LeRobotMock, loops: list[AgentLoop]) -> Callable[[], Awaitable[None]]:
+    """The arm's heartbeat failing its next beat, read by the run's own `Heartbeat`, and waited
+    for until the run has it: the abort is then set for a reason that is nobody's press."""
+
+    async def failed() -> None:
+        mock._fail_after = mock.heartbeats
+        for _ in range(int(HANG_S / QUICK_BEAT_S)):
+            if loops[0].heartbeat.failure is not None:
+                return
+            await asyncio.sleep(QUICK_BEAT_S)
+        raise AssertionError("the heartbeat never failed")
+
+    return failed
+
+
+async def test_a_press_during_the_count_after_a_failed_beat_still_moves_nothing(
+    tmp_path: Path,
+) -> None:
+    """The count's line says Ctrl-C or q stops it. Its stop on a run with no `--by-hand` was the
+    abort's reason, and a heartbeat that had failed a beat named the abort ahead of any press, so
+    a press then was never heard: the count ran out and the arm folded under the hand that had
+    pressed. A press now stops the count whatever reason the abort already carries."""
+    mock = LeRobotMock(rest_pose=ARM_REST)  # away from that pose
+    loops: list[AgentLoop] = []
+    person = SwitchedPerson(mock)
+    fails = _a_beat_fails(mock, loops)
+    sleep = mock.sleep
+
+    async def counting(seconds: float) -> None:
+        if seconds == HANDS_AWAY_S:
+            await fails()
+            person.press()
+            await asyncio.sleep(HEARD_WITHIN_S)
+        await sleep(seconds)
+
+    mock.sleep = counting  # type: ignore[method-assign]
+    loop = AgentLoop(_plain_arm_run(mock, tmp_path, person=person, heartbeat_period_s=QUICK_BEAT_S))
+    person.switch = KillSwitch(loop.executor.abort)
+    loops.append(loop)
+    with contextlib.suppress(Exception):
+        await asyncio.wait_for(loop.run(), HANG_S)
+    assert loop.heartbeat.failure is not None and person.presses == 1
+    assert COUNT in person.said, person.said
+    assert "rest" not in mock.sequence, f"folded after the press: {mock.sequence}"
+    assert mock.sequence[-1] == "close", mock.sequence
+    assert AgentLoop.STOPPED_BEFORE_THE_FIRST_FOLD in person.said, person.said
+
+
+@pytest.mark.parametrize("when", ["before the count", "during the count"])
+async def test_the_pages_stop_after_a_failed_beat_still_moves_nothing(
+    tmp_path: Path, when: str
+) -> None:
+    """Behind the page nobody is the run's `person`, and the count had only the abort's reason to
+    go by. The page's Stop names no reason once the abort is set, so after a failed beat a Stop
+    before the count or during it was lost, and the arm folded under the page's own word that the
+    Stop stops it. The page tells the run a person stopped it now, whatever set the abort first.
+    The real page front, bound to the run as `roboglot run --front jsonl` binds it."""
+    import io
+
+    from roboglot.front import Channel, Front
+    from roboglot.release import STOPS_ON_THE_PAGE
+
+    mock = LeRobotMock(rest_pose=ARM_REST)
+    page = Front(Channel(io.StringIO()), "run")
+    loops: list[AgentLoop] = []
+    fails = _a_beat_fails(mock, loops)
+    stopped: list[str] = []
+
+    async def stop() -> None:
+        await fails()
+        page.stop()
+        stopped.append(when)
+        await asyncio.sleep(HEARD_WITHIN_S)
+
+    sleep, read = mock.sleep, mock.reads_at_rest
+
+    async def counting(seconds: float) -> None:
+        if seconds == HANDS_AWAY_S and when == "during the count":
+            await stop()
+        await sleep(seconds)
+
+    async def reading() -> bool | None:
+        if when == "before the count":
+            await stop()
+        return await read()
+
+    mock.sleep = counting  # type: ignore[method-assign]
+    mock.reads_at_rest = reading  # type: ignore[method-assign]
+    loop = AgentLoop(
+        _plain_arm_run(
+            mock, tmp_path, heartbeat_period_s=QUICK_BEAT_S, count_stops=STOPS_ON_THE_PAGE
+        )
+    )
+    loops.append(loop)
+    page.bind(loop, asyncio.get_running_loop())
+    with contextlib.suppress(Exception):
+        await asyncio.wait_for(loop.run(), HANG_S)
+    assert stopped == [when], stopped
+    assert "rest" not in mock.sequence, f"folded after the page's Stop: {mock.sequence}"
+    assert mock.sequence[-1] == "close", mock.sequence
+    notes = [e["text"] for e in _events(loop.run_dir, "note")]
+    assert AgentLoop.STOPPED_BEFORE_THE_FIRST_FOLD in notes, notes
+
+
+async def test_a_beat_that_fails_in_the_count_with_nobody_pressing_lets_it_run_out_and_fold(
+    tmp_path: Path,
+) -> None:
+    """A heartbeat that fails is no reason to leave an arm unfolded: the count a person's press
+    now stops whatever set the abort goes on to its end where nobody pressed, and the fold follows
+    it, never before it."""
+    mock = LeRobotMock(rest_pose=ARM_REST)
+    person = SwitchedPerson(mock)
+    loops: list[AgentLoop] = []
+    fails = _a_beat_fails(mock, loops)
+    folds_at = _clocked_folds(mock)
+    sleep = mock.sleep
+
+    async def counting(seconds: float) -> None:
+        if seconds == HANDS_AWAY_S:
+            await fails()
+            await asyncio.sleep(HEARD_WITHIN_S)
+        await sleep(seconds)
+
+    mock.sleep = counting  # type: ignore[method-assign]
+    loop = AgentLoop(_plain_arm_run(mock, tmp_path, person=person, heartbeat_period_s=QUICK_BEAT_S))
+    person.switch = KillSwitch(loop.executor.abort)
+    loops.append(loop)
+    with contextlib.suppress(Exception):
+        await asyncio.wait_for(loop.run(), HANG_S)
+    assert loop.heartbeat.failure is not None
+    said_at = next(at for text, at in person.stamps if text == COUNT)
+    assert folds_at and folds_at[0] - said_at == pytest.approx(HANDS_AWAY_S), folds_at
+    assert AgentLoop.STOPPED_BEFORE_THE_FIRST_FOLD not in person.said, person.said
 
 
 def _says_no(_why: str) -> bool:
@@ -5375,6 +5517,25 @@ class ClockedPerson(ScriptedPerson):
     def say(self, text: str) -> None:
         super().say(text)
         self.stamps.append((text, self.mock.now()))
+
+
+class SwitchedPerson(ClockedPerson):
+    """Somebody at the terminal as the count reads them: `presses` off a real `KillSwitch` bound
+    to the run's own abort, as the CLI's `_TerminalHandOff` reads it. The switch's `_fire` is what
+    a Ctrl-C and `q` both call. Its loop is set by hand rather than by `install`, which would take
+    the process's own SIGINT."""
+
+    def __init__(self, mock: LeRobotMock) -> None:
+        super().__init__(mock)
+        self.switch: Any = None
+
+    @property
+    def presses(self) -> int:
+        return self.switch.presses if self.switch is not None else 0
+
+    def press(self) -> None:
+        self.switch._loop = asyncio.get_running_loop()
+        self.switch._fire("'q' pressed")
 
 
 COUNT = FOLDING_IN.format(name="the arm", seconds=HANDS_AWAY_S)

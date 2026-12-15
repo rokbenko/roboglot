@@ -565,6 +565,18 @@ async def fold_unless_stopped(
     return await folding
 
 
+def hands_away_for(transport: Any) -> bool:
+    """Whether the count before the first fold after a connect is for this body, its read aside:
+    one handed to people (`supports_hand_off`), with a rest pose, and not in a person's hands.
+    Somebody may be holding such an arm up through its connect, so a press while it connects
+    holds it where it is, as a press in the count does (`count_hands_away`)."""
+    return (
+        bool(getattr(transport, "supports_hand_off", False))
+        and getattr(transport, "rest_pose", None) is not None
+        and getattr(transport, "in_hand", None) is not True
+    )
+
+
 async def count_hands_away(
     transport: Any,
     *,
@@ -590,11 +602,7 @@ async def count_hands_away(
     True where the fold may go ahead; False where a person's stop came, before the line, as it
     was said or during the count, and then nothing has moved. A cancel or an interrupt during it
     goes on up as it came: the caller's close is what must then fold nothing."""
-    if (
-        not getattr(transport, "supports_hand_off", False)
-        or getattr(transport, "rest_pose", None) is None
-        or getattr(transport, "in_hand", None) is True
-    ):
+    if not hands_away_for(transport):
         return True
     if await reads_at_rest_if_any(transport) is True:
         return True

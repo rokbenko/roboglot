@@ -3086,8 +3086,18 @@ class KillSwitch:
     keyless = 0
     """How many switches in this process are installed and read no key (`q_is_read`)."""
 
-    def __init__(self, abort: asyncio.Event, log: Callable[[str], None] = lambda _m: None) -> None:
+    def __init__(
+        self,
+        abort: asyncio.Event,
+        log: Callable[[str], None] = lambda _m: None,
+        *,
+        on_press: Callable[[], None] | None = None,
+    ) -> None:
         self.abort = abort
+        self._on_press = on_press
+        """Told of every press as it lands, on the thread that made it, before the loop has a
+        turn: the abort keeps the first reason it was set for, which may be nobody's press
+        (`AgentLoop.a_person_stopped`)."""
         self._line_wanted = threading.Event()
         self._lines: queue.Queue[str] = queue.Queue()
         self._asking = threading.Lock()
@@ -3242,6 +3252,9 @@ class KillSwitch:
         # the stop first and the words after: a line that cannot get out must not hold up the stop,
         # nor raise into what the signal interrupted, as a write to stderr it landed inside does
         self.presses += 1
+        if self._on_press is not None:
+            with contextlib.suppress(Exception):
+                self._on_press()
         if self._loop is not None:
             self._loop.call_soon_threadsafe(self.abort.set)
             self._loop.call_soon_threadsafe(self.pressed.set)

@@ -2177,7 +2177,16 @@ whatever any rest pose says.
 - **Where the arm does not read at its rest pose,** each first says it is folding it in 3 seconds
   and to take your hands away, the words and the seconds of `roboglot robot release`. A stop in
   them ends it with nothing moved: the arm keeps its torque where it stands, and the close says
-  so.
+  so. So does a stop while the arm is still connecting, and a stop after a heartbeat that has
+  failed or a team that has stopped its members.
+- **A team says each member's count under the member's name,** with `--no-log` too. Captured
+  with `arm-01m` in a team:
+
+  ```
+  arm-01m: folding the arm to its rest pose in 3 s: take your hands away from it
+    now. Ctrl-C or q stops it before it moves
+  ```
+
 - **Each names its own stop:** Ctrl-C or q for a run at a terminal, Ctrl-C for drive's terminal,
   and Stop in the page behind the page. An MCP session says it in its log and names none, since
   nobody there has a key, and only a Ctrl-C where the server runs stops it.

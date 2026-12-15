@@ -288,11 +288,14 @@ note     folding the arm to its rest pose in 3 s: take your hands away from it
          now. Ctrl-C stops it before it moves
 ```
 
-A press in the count keeps the fold from starting, and nothing folds the arm in the close either:
+A press in the count keeps the fold from starting, and nothing folds the arm in the close either.
+A press while the arm is still connecting does the same, since the same hands may be holding it:
 
 ```
 brake    the session was stopped before its first fold: the arm was not moved, and nothing was released
 ```
+
+The session's record keeps the count's line, so `roboglot log` shows that it came.
 
 **During either fold,** it stops that fold where the arm is. A stop holds the arm there, nothing
 folds it again, and drive says:
