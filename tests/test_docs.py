@@ -105,7 +105,6 @@ def test_the_safety_page_gives_each_deadman_the_time_the_code_has() -> None:
     """How long a body goes on after silence is typed in that table too, and each one is a constant
     somewhere: the daemon Roboglot ships for the body, or the upstream name its adapter read."""
     from roboglot_alohamini import upstream_api as alohamini
-    from roboglot_moss import upstream_api as moss
     from roboglot_rosarm.verbs import MOVE_MAX_S
     from roboglot_xlerobot import upstream_api as xlerobot
 
@@ -122,8 +121,6 @@ def test_the_safety_page_gives_each_deadman_the_time_the_code_has() -> None:
         ("xlerobot", float(xlerobot.WATCHDOG_TIMEOUT_MS.name) / 1000),
         ("alohamini", float(alohamini.WATCHDOG_TIMEOUT_MS.name) / 1000),
         ("toddlerbot", toddler.DEADMAN_S),
-        ("moss", float(moss.FIRMWARE_DEADMAN_S.name)),
-        ("moss", float(moss.VELOCITY_TASK_TIMEOUT_S.name)),
         ("rosarm", MOVE_MAX_S),
     ):
         said = re.search(rf"(?<![\d.])(?:{seconds:g} s|{seconds * 1000:.0f} ms)\b", cells[name])
@@ -616,32 +613,6 @@ def test_the_microduck_pages_say_how_long_stand_up_waits() -> None:
     assert said in checklist, f"the hardware checklist does not say {said!r}"
 
 
-def test_the_huebot_pages_name_the_read_the_protocol_is_from() -> None:
-    """Huebot's module imports robotd's protocol from the Microduck's by name, so a re-pin moves
-    both (ADR-0075), and nothing moved Huebot's pages with them. They went on asking the shim to
-    answer `hello` with 41 after the read that made it 50, while Roboglot's own warning to a shim
-    that did as they said asked it for 50. The example, the table, the checklist's number, the
-    release the shapes are from and the commit they are linked at are the module's."""
-    pages = REPO / "docs" / "adapters" / "huebot"
-    page = " ".join((pages / "README.md").read_text(encoding="utf-8").split())
-    checklist = " ".join((pages / "hardware-checklist.md").read_text(encoding="utf-8").split())
-    version, tree = up.API_VERSION.name, f"{up.REPO}/tree/{up.PIN}"
-    for said in (
-        f"in the shapes robotd uses at `{up.RELEASE}`",
-        f'"method": "hello", "params": {{"api_version": {version}}}',
-        f'"result": {{"api_version": {version}, "daemon_version"',
-        f"Answer {version}, the version Roboglot read.",
-        f"The protocol was read on {up.READ_ON}, in the Microduck's own source, pinned at "
-        f"[`{up.PIN[:7]}`]({tree}) (`{up.RELEASE}`), **API v{version}**",
-        f"| API version | `{version}` |",
-    ):
-        assert said in page, f"the Huebot page does not say {said!r}"
-    linked = set(re.findall(r"github\.com/pollen-robotics/microduck/(?:blob|tree)/(\w+)", page))
-    assert linked == {up.PIN}, f"the page links the Microduck's repository at {sorted(linked)}"
-    said = f"A shim on an API version other than {version} "
-    assert said in checklist, f"Huebot's checklist does not say {said!r}"
-
-
 #: What the pages said about a real Microduck before Roboglot read robotd again at daemon-v0.16.1,
 #: in the words they said it in. The re-read falsified each one, and a page reverted to any of
 #: them would read as current.
@@ -834,8 +805,6 @@ def test_adapter_guide_and_manifest_spec_match_the_code() -> None:
         "xlerobot",
         "alohamini",
         "toddlerbot",
-        "huebot",
-        "moss",
         "rosarm",
     ],
 )
@@ -2612,8 +2581,6 @@ _VERB_TABLE_ROWS = {
     "xlerobot": "| XLeRobot |",
     "alohamini": "| AlohaMini |",
     "toddlerbot": "| ToddlerBot |",
-    "huebot": "| Huebot |",
-    "moss": "| MOSS |",
     "rosarm": "| Industrial arm on ROS 2 |",
 }
 
@@ -3107,7 +3074,7 @@ def test_the_host_is_documented_where_it_is_configured() -> None:
 
 
 def test_a_rosbridge_wire_is_said_to_authenticate_nobody_where_it_is_addressed() -> None:
-    """The XLeRobot, AlohaMini, Microduck and Huebot pages each say that nothing authenticates
+    """The XLeRobot, AlohaMini and Microduck pages each say that nothing authenticates
     their wire, and the rosbridge and industrial-arm pages did not, nor did SECURITY.md, though
     Roboglot reaches a rosbridge server with no credential over plain-text `ws://`: anything that
     reaches its port can publish the same Twist, send a trajectory goal or read the camera. Both
@@ -4845,7 +4812,7 @@ def test_the_described_bodies_table_has_a_row_for_every_body() -> None:
 
 
 def test_the_readme_sends_a_reader_to_the_described_bodies() -> None:
-    """The front page's table is the ten Roboglot drives. The bodies it only describes are named
+    """The front page's table is the eight Roboglot drives. The bodies it only describes are named
     under it as what they are, with where their numbers and the way to add one live."""
     section = README.split("\n## Which robots work\n", 1)[1].split("\n## ", 1)[0]
     assert "**Described bodies.**" in section

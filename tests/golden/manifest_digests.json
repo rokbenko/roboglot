@@ -1,30 +1,4 @@
 {
-"huebot": {
-"jsonrpc False kick_left": "57dc954cb80bd18a",
-"jsonrpc False kick_left,kick_right": "67279b9bb9eb088b",
-"jsonrpc False none": "57dc954cb80bd18a",
-"jsonrpc False sit_toggle": "f22f1677dd792898",
-"jsonrpc False sit_toggle,kick_left,kick_right": "6f3d296e174ed89b",
-"jsonrpc False unset": "6f3d296e174ed89b",
-"jsonrpc True kick_left": "1ca1de9e0ea69cd7",
-"jsonrpc True kick_left,kick_right": "e1842fb1f82dc68c",
-"jsonrpc True none": "1ca1de9e0ea69cd7",
-"jsonrpc True sit_toggle": "d9115180d7c9bab7",
-"jsonrpc True sit_toggle,kick_left,kick_right": "c0632dd7cf008b67",
-"jsonrpc True unset": "c0632dd7cf008b67",
-"mock False kick_left": "f02b1f50da55153c",
-"mock False kick_left,kick_right": "b3115b7cec69db98",
-"mock False none": "f02b1f50da55153c",
-"mock False sit_toggle": "65e90a2af444b841",
-"mock False sit_toggle,kick_left,kick_right": "68cbd5aedbdd9b2b",
-"mock False unset": "68cbd5aedbdd9b2b",
-"mock True kick_left": "75ef349b62c69ef8",
-"mock True kick_left,kick_right": "260c76b7e7471ad1",
-"mock True none": "75ef349b62c69ef8",
-"mock True sit_toggle": "95c473ef682b9a5f",
-"mock True sit_toggle,kick_left,kick_right": "58d45fe7f36c6e47",
-"mock True unset": "58d45fe7f36c6e47"
-},
 "microduck": {
 "jsonrpc False False 62.2": "084b6b268b0c9907",
 "jsonrpc False False None": "084b6b268b0c9907",
@@ -82,31 +56,6 @@
 "quack",
 "gaze"
 ],
-"1ca1de9e0ea69cd7": [
-"report_state",
-"stop",
-"say",
-"move",
-"observe",
-"go_to",
-"search_scan",
-"approach_and",
-"stand_up",
-"quack"
-],
-"260c76b7e7471ad1": [
-"report_state",
-"stop",
-"say",
-"move",
-"observe",
-"go_to",
-"search_scan",
-"approach_and",
-"kick",
-"stand_up",
-"quack"
-],
 "3c2d20622624062f": [
 "report_state",
 "stop",
@@ -128,59 +77,6 @@
 "quack",
 "gaze",
 "watch"
-],
-"57dc954cb80bd18a": [
-"report_state",
-"stop",
-"say",
-"move",
-"stand_up",
-"quack"
-],
-"58d45fe7f36c6e47": [
-"report_state",
-"stop",
-"say",
-"move",
-"observe",
-"go_to",
-"search_scan",
-"approach_and",
-"sit",
-"stand",
-"kick",
-"stand_up",
-"quack"
-],
-"65e90a2af444b841": [
-"report_state",
-"stop",
-"say",
-"move",
-"sit",
-"stand",
-"stand_up",
-"quack"
-],
-"67279b9bb9eb088b": [
-"report_state",
-"stop",
-"say",
-"move",
-"kick",
-"stand_up",
-"quack"
-],
-"68cbd5aedbdd9b2b": [
-"report_state",
-"stop",
-"say",
-"move",
-"sit",
-"stand",
-"kick",
-"stand_up",
-"quack"
 ],
 "6b492557cccaaf17": [
 "report_state",
@@ -204,67 +100,6 @@
 "gaze",
 "watch"
 ],
-"6f3d296e174ed89b": [
-"report_state",
-"stop",
-"say",
-"move",
-"sit",
-"stand",
-"kick",
-"stand_up",
-"quack"
-],
-"75ef349b62c69ef8": [
-"report_state",
-"stop",
-"say",
-"move",
-"observe",
-"go_to",
-"search_scan",
-"approach_and",
-"stand_up",
-"quack"
-],
-"95c473ef682b9a5f": [
-"report_state",
-"stop",
-"say",
-"move",
-"observe",
-"go_to",
-"search_scan",
-"approach_and",
-"sit",
-"stand",
-"stand_up",
-"quack"
-],
-"b3115b7cec69db98": [
-"report_state",
-"stop",
-"say",
-"move",
-"kick",
-"stand_up",
-"quack"
-],
-"c0632dd7cf008b67": [
-"report_state",
-"stop",
-"say",
-"move",
-"observe",
-"go_to",
-"search_scan",
-"approach_and",
-"sit",
-"stand",
-"kick",
-"stand_up",
-"quack"
-],
 "c8a84dfc0cd94e40": [
 "report_state",
 "stop",
@@ -282,51 +117,6 @@
 "quack",
 "gaze",
 "watch"
-],
-"d9115180d7c9bab7": [
-"report_state",
-"stop",
-"say",
-"move",
-"observe",
-"go_to",
-"search_scan",
-"approach_and",
-"sit",
-"stand",
-"stand_up",
-"quack"
-],
-"e1842fb1f82dc68c": [
-"report_state",
-"stop",
-"say",
-"move",
-"observe",
-"go_to",
-"search_scan",
-"approach_and",
-"kick",
-"stand_up",
-"quack"
-],
-"f02b1f50da55153c": [
-"report_state",
-"stop",
-"say",
-"move",
-"stand_up",
-"quack"
-],
-"f22f1677dd792898": [
-"report_state",
-"stop",
-"say",
-"move",
-"sit",
-"stand",
-"stand_up",
-"quack"
 ],
 "f50d0c2630c2c444": [
 "report_state",

@@ -766,7 +766,7 @@ _REGISTRY_DIR = typer.Option(
 
 NEWLINE = "\n"
 
-_ADAPTER_HINT = "roboglot list-adapters shows the ten that ship and their backends"
+_ADAPTER_HINT = "roboglot list-adapters shows the eight that ship and their backends"
 
 
 def _expand(patterns: list[str]) -> list[str]:
@@ -4436,8 +4436,7 @@ _TOKEN = typer.Option(
     "--token",
     help="The bridge token for a robot that wants one. The Open Duck's installer writes one "
     "on the robot and ROBOGLOT_DUCK_TOKEN carries it when the flag is absent. The ToddlerBot's "
-    "daemon has no installer and reads ROBOGLOT_TODDLERBOT_TOKEN instead, and MOSS's bridge reads "
-    "ROBOGLOT_MOSS_TOKEN.",
+    "daemon has no installer and reads ROBOGLOT_TODDLERBOT_TOKEN instead.",
     rich_help_panel="Robot",
 )
 _CAMERA_URL: list[str] = typer.Option(

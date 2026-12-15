@@ -1,9 +1,10 @@
 """What the changelog says is gone stays gone, and is refused in words that say what to do.
 
-`### Removed` in `[Unreleased]` takes out every simulator and what ran only on one: the 2D
-world's and the physics backends, three commands, five run flags on six commands, the
-Microduck's `explore` and `find`, three bundled tasks and the ToddlerBot daemon's `--sim`, with
-the `von` decision LLM beside them. Each row here is one refusal, and every expected word was
+0.35.0's `### Removed` took out every simulator and what ran only on one: the 2D world's and
+the physics backends, three commands, five run flags on six commands, the Microduck's `explore`
+and `find`, three bundled tasks and the ToddlerBot daemon's `--sim`, with the `von` decision LLM
+beside them. 0.36.0's takes out the MOSS and Huebot adapters, whose names are refused saying
+which release took them. Each row here is one refusal, and every expected word was
 pasted from one real run of the refused command against a mock, never typed from the changelog,
 so a test fails on the day the refusal changes what it says.
 
@@ -69,6 +70,23 @@ def test_a_removed_simulator_backend_is_refused_naming_the_mock(robot: str) -> N
     assert "mock" in _names(said.split(opening, 1)[1]), said
 
 
+# ── the MOSS and Huebot adapters: refused at --robot, naming the release that removed them ──
+
+
+@pytest.mark.parametrize("robot", ["moss:mock", "moss:cockpit", "huebot:mock", "huebot:jsonrpc"])
+def test_a_removed_adapter_is_refused_naming_the_release_that_removed_it(robot: str) -> None:
+    """A run on one stops before anything is built. Said only as `unknown adapter`, as for a name
+    that never existed, it would leave someone who drove one on 0.35.0 wondering whether they had
+    mistyped it: the refusal says which release took the adapter out, and lists the adapters
+    there are."""
+    adapter = robot.split(":")[0]
+    argv = ["run", "hello-world", "--robot", robot, "--llm", "fake", "--no-memory"]
+    said = _refused(argv, 1)
+    opening = f"unknown adapter '{adapter}': Roboglot 0.36.0 removed it; choose one of "
+    assert opening in said, said
+    assert "microduck" in _names(said.split(opening, 1)[1]), said
+
+
 # ── the commands that ran only on a simulator ───────────────────────────────────────────────
 
 
@@ -120,14 +138,11 @@ def test_the_onboard_flags_of_the_same_names_stay(argv: list[str]) -> None:
 # ── what ran only on a simulator's room ─────────────────────────────────────────────────────
 
 
-def test_the_microduck_has_no_explore_or_find_and_moss_keeps_its_own_explore() -> None:
+def test_the_microduck_has_no_explore_or_find() -> None:
     duck = runner.invoke(app, ["list-verbs", "--robot", "microduck:mock"], env={"COLUMNS": "200"})
     assert duck.exit_code == 0, duck.output
     verbs = verb_column(duck.output)
     assert "go_to_place" in verbs and not {"explore", "find"} & verbs, verbs
-    moss = runner.invoke(app, ["list-verbs", "--robot", "moss:mock"], env={"COLUMNS": "200"})
-    assert moss.exit_code == 0, moss.output
-    assert "explore" in verb_column(moss.output)
 
 
 @pytest.mark.parametrize("task", ["team-kick", "find-the-ball", "favourite-spot"])

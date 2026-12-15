@@ -5,9 +5,9 @@ handful came up on robot after robot, and they are here by pattern, because that
 recur. The next robot will not have the AlohaMini's bug, it will have a bug of the AlohaMini's
 *shape*.
 
-Roboglot drives ten bodies and has run on one of them: a LeRobot SO-101 follower arm, first on
+Roboglot drives eight bodies and has run on one of them: a LeRobot SO-101 follower arm, first on
 2026-09-15 ([adapters/status.md](status.md) lists the days, and what the first runs covered
-and did not). The other nine it has never touched. Almost everything it does was worked out by
+and did not). The other seven it has never touched. Almost everything it does was worked out by
 reading upstream code closely enough to be safe without executing it.
 
 Every claim below is cited at a pinned commit in the relevant adapter's `upstream_api.py`.
@@ -53,12 +53,12 @@ deadman has to be a *trajectory* rather than a message: slew to a safe pose and 
 
 ## A stop that is not a stop
 
-Five of these upstreams disable torque inside `disconnect()`, three by a flag that defaults
-on, and the ToddlerBot and MOSS's arm unconditionally. The ToddlerBot's also installs a
-C-level `atexit` handler that disconnects every client. So **any** normal interpreter exit
-de-torques a standing robot, and `SIGTERM` does not even reach it.
+Four of these upstreams disable torque inside `disconnect()`, three by a flag that defaults
+on, and the ToddlerBot unconditionally. The ToddlerBot's also installs a C-level `atexit`
+handler that disconnects every client. So **any** normal interpreter exit de-torques a
+standing robot, and `SIGTERM` does not even reach it.
 
-**What to do:** treat teardown as part of the stop contract. Of those five Roboglot calls
+**What to do:** treat teardown as part of the stop contract. Of those four Roboglot calls
 LeRobot's alone. It asks that one for torque off only where the arm is at its rest pose, or where
 it refuses an arm it has just connected to. The daemon it ships for the ToddlerBot settles to a
 safe pose before anything is allowed to exit.

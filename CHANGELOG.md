@@ -60,6 +60,20 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   stops before it starts, exit code 1, naming the variable and the file: set it in your shell to
   debug TLS. An empty one is no key log, as Python reads it, and stops nothing.
 
+### Removed
+
+- **Breaking. The MOSS and Huebot adapters are gone.** `roboglot-moss` and `roboglot-huebot` went,
+  with the extras `roboglot[moss]` and `roboglot[huebot]`, the MOSS bridge in `bridge/moss/` and
+  its `roboglot-moss-bridge` protocol, the `moss-lookout` starter, MOSS's own verbs such as
+  `collect_litter`, and the variable `ROBOGLOT_MOSS_TOKEN`. Roboglot drives eight robots now.
+  Installing `roboglot[moss]` or `roboglot[huebot]` installs the core alone, with a warning that
+  there is no such extra. `--robot moss:...` and `--robot huebot:...` fail with `unknown adapter
+  'moss': Roboglot 0.36.0 removed it` and list the adapters there are, and a `.glot` or a
+  registered robot naming one is refused the same way. A `roboglot-moss` or `roboglot-huebot`
+  from 0.35.0 left installed is never driven, and `uv pip uninstall roboglot-moss roboglot-huebot`
+  takes it away. 0.35.0's packages stay on PyPI, to run beside a 0.35.0 core. This removal had no
+  release of warning, at the project owner's word.
+
 ### Documentation
 
 - **`RELEASING.md` says how many new projects PyPI takes in a day.** One account can create four

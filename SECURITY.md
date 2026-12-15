@@ -25,13 +25,6 @@ body, and each adapter declares it in its manifest's `safety_authority` (see
 * **On an Open Duck Mini** the deadman is Roboglot's own daemon, running on the robot and zeroing
   the velocity inside the 50 Hz loop. So it is code we ship and therefore code we are answerable
   for.
-* **On a Huebot** it will be the shim its maker is writing, which is asked to keep robotd's deadman
-  and which nobody has seen. The protocol has no authentication. So the shim is asked to listen on
-  a unix socket or on the robot's own loopback, never on the network, and Roboglot reaches it
-  through an ssh forward.
-* **On a MOSS rover** the firmware stops the tracks 300 ms after its last command. Roboglot's own
-  bridge on the rover sends a twist only while Roboglot keeps asking for one, and halts what
-  Roboglot started when the heartbeat stops, so that too is code we ship.
 
 **On the other six bodies upstream has no deadman that covers the whole body.** Roboglot's own
 heartbeat and `stop` are most or all of what stops them from this side.
@@ -55,8 +48,7 @@ Roboglot also ships code that runs **on a robot**, or on the board beside one, w
 kind of surface. All of it is in scope in its own right:
 
 * **Everything under `bridge/`:** two daemons for an Open Duck Mini v2's Raspberry Pi, a host
-  wrapper for an AlohaMini, a daemon that walks a ToddlerBot, a bridge beside MOSS's cockpit that
-  drives its tracks and plays its arm's cycle, and a daemon for an NVIDIA Jetson that `--host`
+  wrapper for an AlohaMini, a daemon that walks a ToddlerBot, and a daemon for an NVIDIA Jetson that `--host`
   reaches.
 * **`roboglot policy serve`,** the first network service whose answers move an arm. It serves
   a learned policy's goals to a LeRobot arm, from a checkpoint that is code.
@@ -560,7 +552,7 @@ access to the robot's directory alone. The sudo lines that install it are printe
 
 ### The daemons at a glance
 
-All six listen on loopback by default, and all but the camera daemon compare a token with
+All five listen on loopback by default, and all but the camera daemon compare a token with
 `hmac.compare_digest`.
 
 | Daemon | Port | On a wider address |
@@ -570,11 +562,10 @@ All six listen on loopback by default, and all but the camera daemon compare a t
 | ToddlerBot | 9873 | with no token, refuses to start unless it is given `--allow-no-token` |
 | Jetson host | 9874 | with no token, refuses to start unless `--allow-no-token` says that is on purpose, when it warns instead |
 | Policy server | 9875 | refuses any address but `127.0.0.1` and `::1`, the rest of 127/8 included, unless `--behind-tls` says a TLS proxy stands in front of it. Always requires a token |
-| MOSS bridge | 9876 | with no token, warns |
 
 * **A named token file that is missing, unreadable or empty** stops a daemon that takes one from
-  starting, rather than run with authentication off. The MOSS bridge refuses each of the three too,
-  and the Open Duck's bridge any token file that is unreadable or empty.
+  starting, rather than run with authentication off. The Open Duck's bridge refuses any token file
+  that is unreadable or empty.
 * **The Open Duck's bridge, the ToddlerBot's and the Jetson daemon require a token only if one is
   configured.** Nothing of theirs is encrypted. The token crosses the network in the clear unless a
   tunnel carries it, and so does every command to the Open Duck's bridge and every frame of the
@@ -584,14 +575,13 @@ All six listen on loopback by default, and all but the camera daemon compare a t
 
 * `ssh -L 9871:127.0.0.1:9871 -L 9872:127.0.0.1:9872 -L 9873:127.0.0.1:9873 -L 9874:127.0.0.1:9874`
 * `-L 9875:127.0.0.1:9875` for a policy server on another machine
-* `-L 9090:127.0.0.1:9090` for a rosbridge server
-* `-L 8904:127.0.0.1:8904 -L 9876:127.0.0.1:9876` for a MOSS rover.
+* `-L 9090:127.0.0.1:9090` for a rosbridge server.
 
 **A web page in the operator's browser can reach a tunnel.** `127.0.0.1` is where the tunnel ends,
 and a page can POST there.
 
 * **The two line daemons** close a connection that opens with an HTTP request or an oversized line.
-* **The three HTTP daemons under `bridge/`** refuse a request carrying `Origin`, which no client of
+* **The two HTTP daemons under `bridge/`** refuse a request carrying `Origin`, which no client of
   theirs sends, and which a browser sends on every POST and on any fetch across origins whose
   answer a script means to read.
 * **A page can still ask** an HTTP daemon with no token for a frame it cannot read. One on a name
@@ -815,25 +805,6 @@ methods the protocol exposes.
 * **A token given with `--token` can be read by every account on the robot,** and it warns so. It
   also reads one from `--token-file`.
 
-### The MOSS bridge
-
-`bridge/moss/roboglot_moss_bridge.py` is an HTTP server that drives a tracked rover, 4.2 kg by its
-maker's figure for the V0.3 build, and plays the cycle of its arm.
-
-**What would be a security issue:** anything that lets an unauthenticated peer move the tracks or
-the arm, defeat its twist deadman or a session's halt, or reach past the routes its protocol
-exposes. So is any path that sends MOSS's own `/cmd/stack`, whose stop ends every dimOS run and
-turns the arm's torque off.
-
-* **On `moss-litter`** its stop also ends the mission's own run of the maker's arm script, with
-  SIGTERM and then SIGKILL, and it signals no other process.
-* **Each Roboglot session** is named by an id its client draws at random, and its keepalive, end
-  and halt touch only that session.
-
-**MOSS's own cockpit, on port 8904, is not Roboglot's code and has no authentication at all.** It
-binds `0.0.0.0`, and anything that reaches it reads the rover and commands it. Reach both through
-an ssh tunnel.
-
 ### A rosbridge server
 
 **It is not Roboglot's code, and the one Roboglot drives through authenticates nobody.** Roboglot
@@ -856,12 +827,11 @@ months ago is a daemon that has not had your fixes.**
 * **On an Open Duck Mini's Raspberry Pi:** `BRIDGE_VERSION` and `CAMD_VERSION`.
 * **In the ToddlerBot daemon on its Jetson:** `VERSION`.
 * **In the host daemon on a Jetson that `--host` names:** `HOSTD_VERSION`.
-* **In Roboglot's bridge on a MOSS rover:** `BRIDGE_VERSION`.
 * **In the AlohaMini host wrapper:** the `roboglot_host_version` field, which it only stamps into
   every observation, and Roboglot does not read it yet.
 
 The two robot daemons' handshakes carry a protocol version and refuse a mismatch rather than
-guessing, and so do the MOSS bridge's `/hello` and the host daemon's `/hello`.
+guessing, and so does the host daemon's `/hello`.
 
 `roboglot doctor --robot <adapter>:<backend> --address ...` connects and shows what the robot
 reports about itself, though none of the robot side's version strings is in that table yet.

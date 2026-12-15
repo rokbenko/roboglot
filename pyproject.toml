@@ -7,13 +7,13 @@ build-backend = "hatchling.build"
 [project]
 name = "roboglot"
 dynamic = ["version", "readme"]
-description = "The communication layer between people and robots, and between robots. Talk to any robot in your own words, with an LLM for its brain. Robots that have never met check each other's passports and share the work. Microduck, Huebot, Open Duck Mini, LeRobot arms, XLeRobot carts, AlohaMini, ToddlerBot, MOSS, ROS bases and industrial arms on ROS 2."
+description = "The communication layer between people and robots, and between robots. Talk to any robot in your own words, with an LLM for its brain. Robots that have never met check each other's passports and share the work. Microduck, Open Duck Mini, LeRobot arms, XLeRobot carts, AlohaMini, ToddlerBot, ROS bases and industrial arms on ROS 2."
 license = "Apache-2.0"
 license-files = ["LICENSE", "NOTICE"]
 requires-python = ">=3.11"
 authors = [{ name = "Rok Benko" }]
 keywords = [
-  "microduck", "huebot", "open-duck-mini", "lerobot", "so-101", "xlerobot", "alohamini", "toddlerbot", "moss", "humanoid", "ros", "ros2", "rosbridge",
+  "microduck", "open-duck-mini", "lerobot", "so-101", "xlerobot", "alohamini", "toddlerbot", "humanoid", "ros", "ros2", "rosbridge",
   "rosarm", "industrial-arm", "ur5e", "kuka", "motoman",
   # "robot-fleet" is a PyPI search term people type, and the one place the retired word stays on purpose.
   "robotics", "embodied-ai", "physical-ai", "llm-agents", "multi-robot", "robot-fleet",
@@ -130,8 +130,6 @@ robots = [
   "roboglot-xlerobot>=0.35.0,<0.36",
   "roboglot-alohamini>=0.35.0,<0.36",
   "roboglot-toddlerbot>=0.35.0,<0.36",
-  "roboglot-huebot>=0.35.0,<0.36",
-  "roboglot-moss>=0.35.0,<0.36",
   "roboglot-rosarm[sdk]>=0.35.0,<0.36",
 ]
 # LAN: zeroconf discovery and the MQTT team bus (docs/guides/lan.md). Never imported by default.
@@ -176,14 +174,6 @@ xlerobot = ["roboglot-xlerobot>=0.35.0,<0.36"]
 alohamini = ["roboglot-alohamini>=0.35.0,<0.36"]
 open_duck = ["roboglot-open-duck>=0.35.0,<0.36"]
 toddlerbot = ["roboglot-toddlerbot>=0.35.0,<0.36"]
-# Huebot's own API is closed. Its maker is writing a shim for the robot that is to answer the
-# Microduck's JSON-RPC, which Roboglot speaks with the standard library, so there is no robot
-# library to pull.
-huebot = ["roboglot-huebot>=0.35.0,<0.36"]
-# MOSS runs dimOS on the rover, which Roboglot does not import. It speaks MOSS's own cockpit, and
-# a bridge Roboglot ships for the rover, over HTTP with the standard library, so there is no robot
-# library to pull.
-moss = ["roboglot-moss>=0.35.0,<0.36"]
 # The Microduck's WebRTC camera: mediad's H.264 video track, which takes being a WebRTC peer.
 # mediad also serves one PNG per GET /frame, which needs nothing installed, so this is for the
 # stream. Heavy (aiortc pulls av, which pulls FFmpeg), needed by nobody who is not pulling the
@@ -234,8 +224,6 @@ dev = [
   "roboglot-xlerobot",
   "roboglot-alohamini",
   "roboglot-toddlerbot",
-  "roboglot-huebot",
-  "roboglot-moss",
   "roboglot-rosarm",
   # The one robot SDK dev carries, because it is the only way the xlerobot wire protocol is
   # exercised for real: tests/test_xlerobot_host.py runs Roboglot's client against a fake host
@@ -261,8 +249,6 @@ roboglot-open-duck = { workspace = true }
 roboglot-xlerobot = { workspace = true }
 roboglot-alohamini = { workspace = true }
 roboglot-toddlerbot = { workspace = true }
-roboglot-huebot = { workspace = true }
-roboglot-moss = { workspace = true }
 roboglot-rosarm = { workspace = true }
 
 [tool.hatch.version]
@@ -284,8 +270,8 @@ packages = ["roboglot"]
 "tasks" = "roboglot/tasks"
 
 # `bridge/` is the code Roboglot ships for another machine: the Open Duck Mini v2's daemons on its
-# Raspberry Pi, the AlohaMini's host on that robot, the ToddlerBot's daemon on its Jetson, MOSS's
-# bridge beside its cockpit on the rover, and the Jetson host daemon (`bridge/jetson/`), which
+# Raspberry Pi, the AlohaMini's host on that robot, the ToddlerBot's daemon on its Jetson, and
+# the Jetson host daemon (`bridge/jetson/`), which
 # serves a board's camera, detections and health to a Roboglot running elsewhere. All of it ships
 # in the sdist and the repository, never in the wheel: Roboglot must not import it, and a robot or
 # a board copies the file it needs rather than installing Roboglot's whole dependency tree.
@@ -314,9 +300,7 @@ extend-exclude = ["runs"]
 known-first-party = [
   "roboglot",
   "roboglot_alohamini",
-  "roboglot_huebot",
   "roboglot_microduck",
-  "roboglot_moss",
   "roboglot_lerobot",
   "roboglot_open_duck",
   "roboglot_rosarm",
@@ -336,7 +320,7 @@ ignore = ["RUF012", "B008"]
 "tests/**" = ["T20"]
 # The scripts that build the README's assets are run by hand and report as they go.
 "docs/assets/*.py" = ["T20"]
-# Run by hand at a release and reports which of the eleven files it rewrote, which is the
+# Run by hand at a release and reports which of the nine files it rewrote, which is the
 # whole of its user interface.
 "scripts/*.py" = ["T20"]
 # The run sheet's two helpers are run by hand too, and what they print is what they are for.

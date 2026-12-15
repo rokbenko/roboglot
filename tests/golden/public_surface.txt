@@ -560,7 +560,6 @@ adapter   RobotTransport.async stop(self) -> None
 adapter   RobotTransport.subscribe(self, topic: str) -> AsyncIterator[dict[str, Any]]
 adapter   RobotTransport.name: str
 protocol  roboglot-jetson-hostd 1
-protocol  roboglot-moss-bridge 1
 protocol  roboglot-open-duck-bridge 1
 protocol  roboglot-policy 1
 protocol  roboglot-toddlerbot-bridge 1
@@ -594,7 +593,6 @@ variable  ROBOGLOT_MAX_TOKENS
 variable  ROBOGLOT_MEMORY_DIR
 variable  ROBOGLOT_MICRODUCK_ASSETS
 variable  ROBOGLOT_MODEL
-variable  ROBOGLOT_MOSS_TOKEN
 variable  ROBOGLOT_MUJOCO_BODY
 variable  ROBOGLOT_MUJOCO_SHADOWS
 variable  ROBOGLOT_ONBOARD_DIR
@@ -623,7 +621,6 @@ extra     roboglot[deepseek]
 extra     roboglot[gemini]
 extra     roboglot[glm]
 extra     roboglot[grok]
-extra     roboglot[huebot]
 extra     roboglot[kimi]
 extra     roboglot[lan]
 extra     roboglot[laya]
@@ -633,7 +630,6 @@ extra     roboglot[meta]
 extra     roboglot[microduck]
 extra     roboglot[microduck-camera]
 extra     roboglot[mistral]
-extra     roboglot[moss]
 extra     roboglot[onboard]
 extra     roboglot[open_duck]
 extra     roboglot[openai]
@@ -647,10 +643,8 @@ extra     roboglot[ui]
 extra     roboglot[xlerobot]
 extra     roboglot[yolo]
 package   roboglot-alohamini
-package   roboglot-huebot
 package   roboglot-lerobot
 package   roboglot-microduck
-package   roboglot-moss
 package   roboglot-open-duck
 package   roboglot-rosarm
 package   roboglot-rosbridge

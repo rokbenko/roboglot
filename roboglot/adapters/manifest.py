@@ -449,7 +449,7 @@ class RobotManifest(BaseModel):
     def not_offered(self) -> dict[str, str]:
         """The verbs this body leaves out here, each with why, as it says in `extras.not_offered`:
         what it lacks on this backend or connection, beside what the body cannot do anywhere (a
-        Huebot says why it has no `gaze`)."""
+        bare industrial arm says why it has no `gripper`)."""
         said = self.extras.get("not_offered")
         if not isinstance(said, dict):
             return {}

@@ -11,7 +11,7 @@ import pytest
 from roboglot.adapters.catalogue import BY_NAME
 
 ADAPTERS = tuple(BY_NAME)
-"""The ten Roboglot publishes and the row of bodies it describes, in the order every table that
+"""The eight Roboglot publishes and the row of bodies it describes, in the order every table that
 prints them uses."""
 
 HEAVY = (
@@ -85,8 +85,6 @@ assert [r["name"] for r in rows] == [
     "xlerobot",
     "alohamini",
     "toddlerbot",
-    "huebot",
-    "moss",
     "rosarm",
     "described",
 ], rows
@@ -106,7 +104,6 @@ for body in DESCRIBED_BODIES:
     assert m.verb_names() == ["report_state", "stop"], body
 make_adapter("lerobot:real", address="COM5")
 make_adapter("rosbridge:ws", address="ws://robot.local:9090")
-make_adapter("huebot:jsonrpc", address="tcp://127.0.0.1:9870")
 # the industrial arms' rehearsal builds over its fake bridge, and their bound code is refused in the
 # owner rule's words before anything is built, roslibpy or no roslibpy
 make_adapter(RobotSpec("rosarm", "mock", robot_type="yaskawa-motomini"))
@@ -117,9 +114,6 @@ except AdapterError as e:
     assert "docs/adr/0076" in str(e), e
 else:
     raise AssertionError("rosarm:ws was built")
-# MOSS's cockpit backend builds with no address, pointed at the tunnel's near end, and opens
-# nothing until it connects
-make_adapter("moss:cockpit")
 from roboglot.adapters.factory import needs_rest_pose
 # read off the adapter's own declaration, which needs no SDK: the real arm alone must have a pose
 assert needs_rest_pose("lerobot:real")
@@ -230,7 +224,7 @@ def test_a_machine_with_no_adapter_installed_still_works_and_says_what_to_instal
     all without a single adapter present.
 
     Driven through the discovery seam rather than by uninstalling anything, because the suite
-    runs in an environment that has all ten and a test may not take them away from it."""
+    runs in an environment that has all eight and a test may not take them away from it."""
     import roboglot.adapters.factory as factory
     from roboglot.adapters.base import AdapterNotInstalled
     from roboglot.adapters.factory import NoRobotNamed

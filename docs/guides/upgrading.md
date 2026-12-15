@@ -140,9 +140,13 @@ a word. Replace every one.
 
 ### The MOSS rover
 
-13. **Install the bridge** as [bridge/moss/README.md](../../bridge/moss/README.md) says, once
-    the earlier unit is stopped: the README's last line starts the new one, which cannot take
-    port 9876 while the earlier bridge holds it. Its lines write a new token to
+> [!NOTE]
+> Roboglot 0.36.0 removed the MOSS adapter, so this step only applies to an upgrade to 0.35.0.
+
+13. **Install the bridge** as
+    [bridge/moss/README.md](https://github.com/rokbenko/roboglot/blob/v0.35.0/bridge/moss/README.md)
+    says, once the earlier unit is stopped: the README's last line starts the new one, which
+    cannot take port 9876 while the earlier bridge holds it. Its lines write a new token to
     `/etc/roboglot/moss-bridge.token`, so read the new one into `ROBOGLOT_MOSS_TOKEN` on your
     computer.
 

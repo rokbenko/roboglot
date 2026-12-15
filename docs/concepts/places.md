@@ -16,7 +16,6 @@ A body's transport carries a reading, its `spatial` source, for the life of one 
 | Microduck over `robotd` (`jsonrpc`), with `mapd` beside it | the duck's own map, `mapd`: its newest pose carried on by robotd's odometry since (UNVERIFIED: `mapd` was read on a branch, and not since `daemon-v0.21.0` first released it) | the map's own, known again in a later session by its first stops after its origin, until a wipe or a map with fewer stops |
 | Microduck over `robotd` (`jsonrpc`) | contact odometry, `robot.state.odom`, which every robotd Roboglot serves has sent since before the release Roboglot reads | one connection, and it can [begin again](#how-far-to-trust-odometry) within it |
 | Microduck `mock` | the mock's scripted pose | the mock's own, for as long as it runs |
-| MOSS (`cockpit`, `mock`) | the cockpit's pose, the stack's odometry, dated on the rover's clock | the stack's run, `odom:moss:<run_id>`, over every connection to it, and begun again by nothing else; its own `go_to_place` drives by the planner |
 | rosbridge (`ws`, `mock`) | `/odom`, dated by its header stamp, or by its arrival when the stack stamps nothing | one connection |
 
 Every other body says nothing of where it is yet, and the place verbs are not offered on it. A

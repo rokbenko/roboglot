@@ -31,7 +31,6 @@ def _load(relative: str, name: str) -> ModuleType:
 
 DUCK = _load("bridge/open_duck/roboglot_duck_bridge.py", "hostile_duck_bridge")
 TODDLER = _load("bridge/toddlerbot/roboglot_toddlerbot_bridge.py", "hostile_toddlerbot_bridge")
-MOSS = _load("bridge/moss/roboglot_moss_bridge.py", "hostile_moss_bridge")
 HOSTD = _load("bridge/jetson/roboglot_jetson_hostd.py", "hostile_jetson_hostd")
 CAMD = _load("bridge/open_duck/roboglot_duck_camd.py", "hostile_duck_camd")
 
@@ -419,7 +418,7 @@ def test_a_toddlerbot_token_that_is_not_ascii_is_a_wrong_one() -> None:
         serving.close()
 
 
-# ── the three HTTP daemons ───────────────────────────────────────────────────────────────
+# ── the two HTTP daemons ─────────────────────────────────────────────────────────────────
 
 
 def _request(
@@ -432,41 +431,6 @@ def _request(
         return response.status, response.read()
     finally:
         conn.close()
-
-
-@pytest.fixture
-def moss() -> Iterator[tuple[Any, int]]:
-    bridge = MOSS.fake_bridge(token=None, fps=10.0, cycle_s=0.3)
-    server = MOSS.serve(bridge, "127.0.0.1", 0)
-    bridge.start()
-    try:
-        yield bridge, int(server.server_address[1])
-    finally:
-        server.shutdown()
-        server.server_close()
-        bridge.close()
-
-
-@pytest.mark.parametrize("path", [MOSS.TWIST_PATH, MOSS.STOP_PATH, MOSS.ARM_CYCLE_PATH])
-def test_a_web_page_cannot_post_to_a_tokenless_moss_bridge(moss: Any, path: str) -> None:
-    """The rover's tracks and its arm's cycle, from a page in the operator's browser. The fake bus
-    records every publish, so the refusal is shown to have reached nothing."""
-    bridge, port = moss
-    before = list(bridge.bus.published)
-    status, raw = _request(port, "POST", path, BROWSER_HEADERS, b'{"vx": 0.2, "wz": 0.0}')
-    assert status == 403, raw
-    assert json.loads(raw)["reason"] == "not from a web page"
-    time.sleep(0.2)
-    moved = [sent for sent in bridge.bus.published if sent not in before and sent[2] != (0.0, 0.0)]
-    assert not moved, f"the refused request reached the bus: {moved[:3]}"
-    status, _ = _request(port, "GET", MOSS.HELLO_PATH, {})
-    assert status == 200, "and a real client still is served"
-
-
-def test_the_moss_bridge_answers_a_real_client_as_it_did(moss: Any) -> None:
-    _, port = moss
-    status, raw = _request(port, "GET", MOSS.HELLO_PATH, {})
-    assert status == 200 and json.loads(raw)["ok"] is True
 
 
 @pytest.fixture

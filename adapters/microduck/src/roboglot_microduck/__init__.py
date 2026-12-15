@@ -7,7 +7,7 @@ rather than moving is how "zero behaviour change" is made mechanically true (ADR
 
 Another robot that answers `robotd`'s JSON-RPC is a body of this family (ADR-0075): a `Body` of its
 own (`roboglot_microduck.body`), and a package that hands it to `manifest_for`, `MicroduckAdapter`
-and `transports.factory.make_transport`, as `roboglot_huebot` does.
+and `transports.factory.make_transport`.
 """
 
 from __future__ import annotations
@@ -236,16 +236,16 @@ def _lens(value: Any) -> float | None:
 
 class MicroduckAdapter:
     """A `RobotAdapter` over any of the Microduck transports, for the body its class names. A robot
-    of this family in another package subclasses it and names its own (`roboglot_huebot`)."""
+    of this family in another package subclasses it and names its own."""
 
     name = "microduck"
     body = MICRODUCK
 
     def __init__(self, transport: RobotTransport, *, robot_id: str | None = None) -> None:
-        # A transport built for one body says what it may send in that body's terms, so a Huebot
-        # over a Microduck's would send looks its shim does not answer. The mock carries no body,
-        # and is any body's. By name and not by identity, since a test that imports the package
-        # afresh holds a second `MICRODUCK`, which is the same body.
+        # A transport built for one body says what it may send in that body's terms, so another
+        # body over a Microduck's would send what its own server does not answer. The mock
+        # carries no body, and is any body's. By name and not by identity, since a test that
+        # imports the package afresh holds a second `MICRODUCK`, which is the same body.
         theirs = getattr(transport, "body", None)
         if isinstance(theirs, Body) and theirs.name != self.body.name:
             raise ValueError(f"a {self.name} adapter over a transport built for {theirs.name}")
@@ -519,7 +519,7 @@ def make_for(
 ) -> AdapterT:
     """A transport for `body` on `backend` and the adapter over it, which is what every `make` built
     on this package comes to once it has refused what its own body does not take. What a body has
-    no use for it leaves out, as Huebot leaves out a map."""
+    no use for it leaves out, such as a map."""
     url = one_camera_url(camera_url, spec=f"{body.name}:{backend}")
     from roboglot_microduck.transports.factory import make_transport
 
