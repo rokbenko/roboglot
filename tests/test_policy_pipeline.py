@@ -2211,6 +2211,58 @@ def test_a_hub_address_a_projects_dotenv_names_is_refused_before_anything_is_fet
 
 
 @pytest.mark.parametrize(
+    ("name", "value", "refused"),
+    [
+        ("HUGGINGFACE_CO_STAGING", "1", True),
+        ("HUGGINGFACE_CO_STAGING", "true", True),
+        ("HUGGINGFACE_CO_STAGING", "On", True),
+        ("HUGGINGFACE_CO_STAGING", "YES", True),
+        ("HUGGINGFACE_CO_STAGING", "0", False),
+        ("HUGGINGFACE_CO_STAGING", "off", False),
+        ("HUGGINGFACE_CO_STAGING", "", False),
+        ("HF_ENDPOINT", "", True),
+    ],
+)
+def test_the_staging_hub_a_projects_dotenv_turns_on_is_refused_as_its_address_is(
+    name: str, value: str, refused: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """huggingface_hub takes `HUGGINGFACE_CO_STAGING` at one of 1, on, yes or true, in any case,
+    as an order to ask Hugging Face's staging Hub instead of the Hub, over `HF_ENDPOINT` even
+    (`constants._staging_mode`), and the staging Hub can hold other files under the same name and
+    tag: another checkpoint, driving the arm. A project's `.env` that turned it on was not
+    refused, nor said. It is refused now as `HF_ENDPOINT` is, naming the variable and the file; a
+    value huggingface_hub takes as off is no setting, and the serve goes on. An empty
+    `HF_ENDPOINT` is still refused: huggingface_hub takes the empty text as the Hub's address,
+    not as unset."""
+    project = tmp_path / "project"
+    project.mkdir()
+    (project / ".env").write_text(f"{name}={value}\n", encoding="utf-8")
+    monkeypatch.chdir(project)
+    monkeypatch.setenv(name, "set-so-the-undo-removes-it")
+    monkeypatch.delenv(name)
+
+    def never(*_a: Any, **_k: Any) -> Any:
+        raise AssertionError("the Hub was asked")
+
+    def reached(*_a: Any, **_k: Any) -> Any:
+        raise P.PipelineRefused("the stand-in Hub was reached")
+
+    monkeypatch.setattr(P, "HubFetch", never)
+    monkeypatch.setattr(P, "fetch_checkpoint", never if refused else reached)
+    serve = ["policy", "serve", "--policy", f"{REPO}@{_commit('pinned')}", "--port", "0"]
+    # wide, so the file's path, one long word, is never folded in the middle
+    done = CliRunner().invoke(app, serve, env={"COLUMNS": "400"})
+    said = " ".join(done.output.split())
+    assert done.exit_code == 1, said
+    if refused:
+        assert f"{name} comes from {project / '.env'}" in said, said
+        assert "export it in the shell" in said, said
+        assert "torch" not in said, said
+    else:
+        assert "comes from" not in said, said
+
+
+@pytest.mark.parametrize(
     ("config", "needle"),
     [
         (_act_config(type="diffusion"), "'diffusion' policy"),

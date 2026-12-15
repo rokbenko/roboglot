@@ -940,6 +940,36 @@ def test_a_tls_key_log_a_projects_dotenv_names_stops_every_command_before_it_sta
     assert "SSLKEYLOGFILE" not in told.stderr, told.stderr
 
 
+def test_an_empty_tls_key_log_from_a_dotenv_is_no_key_log_and_stops_nothing(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """`SSLKEYLOGFILE=` with nothing after it: Python's `ssl` keeps a key log only where the
+    variable holds some text (`create_default_context`), and httpx the same, so it writes no key
+    anywhere. The refusal stopped every command on it all the same, saying a key log was chosen.
+    It goes on now, with nothing said."""
+    monkeypatch.setattr(cli, "_warn_redirected_keys", _REAL)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("SSLKEYLOGFILE", "set-so-the-undo-removes-it")
+    monkeypatch.delenv("SSLKEYLOGFILE")
+    (tmp_path / ".env").write_text("SSLKEYLOGFILE=\n", encoding="utf-8")
+    done = CliRunner().invoke(cli.app, ["list-verbs", "--robot", "microduck:mock", "--json"])
+    assert done.exit_code == 0, done.output
+    assert "SSLKEYLOGFILE" not in done.stderr, done.stderr
+
+
+@pytest.mark.parametrize("value", ["nan", "0", "-1", "181", "inf", "five"])
+def test_a_dotenv_step_the_arm_refuses_gets_no_line_saying_the_arm_moves_that_far(
+    value: str, monkeypatch: pytest.MonkeyPatch, said: list[str]
+) -> None:
+    """A step the arm refuses where it is built, as no number or outside (0, 180], got the line
+    that says the arm moves each joint up to that many degrees, `nan` and 0 even, since neither
+    is above the default: an untrue line, said just before the error that refuses the value. The
+    arm's error is all that is said now."""
+    _environment(monkeypatch, from_file={STEP_ENV: value}, from_shell={})
+    _REAL()
+    assert said == []
+
+
 def test_a_lower_case_name_is_found_in_the_dotenv_that_set_it(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

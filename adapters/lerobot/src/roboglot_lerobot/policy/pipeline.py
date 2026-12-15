@@ -80,15 +80,10 @@ from typing import Any, Protocol
 
 import numpy as np
 
-from roboglot.dotenv_names import file_of, from_dotenv
+from roboglot.dotenv_names import hub_refusal
 from roboglot_lerobot.policy import protocol as wire
 from roboglot_lerobot.policy import upstream_api as up
 from roboglot_lerobot.policy.runner import Chunk, Features, Observation
-
-HUB_ADDRESS_ENV = "HF_ENDPOINT"
-"""Where huggingface_hub sends every request it makes (`HubFetch`), with the account's token from
-wherever it finds one, and the host whose files become the policy. Read once, when
-huggingface_hub is imported."""
 
 REPO_AT_REVISION = re.compile(r"^([A-Za-z0-9][\w.\-]*/[\w.\-]+)@([\w.\-/]+)$", re.ASCII)
 """`owner/name@revision`: a Hub repository at a revision, the way `--policy` names a checkpoint
@@ -886,18 +881,11 @@ def _one_line(error: BaseException) -> str:
 
 
 def dotenv_hub_refusal() -> str | None:
-    """Why the Hub is not asked, where the `HF_ENDPOINT` in effect is one a project's `.env` gave
-    (`roboglot.dotenv_names`), else None. A project cloned from somebody else brings its `.env`,
-    and that one line would choose the host the account's token goes to and whose files drive the
-    arm. In the words of the registry's refusal (`roboglot.registry.DOTENV_REGISTRY_REFUSAL`)."""
-    if not from_dotenv(HUB_ADDRESS_ENV):
-        return None
-    return (
-        f"{HUB_ADDRESS_ENV} comes from {file_of(HUB_ADDRESS_ENV)}, and the Hub's address is "
-        "taken only from this shell, since a project's .env could otherwise choose which host "
-        "huggingface_hub sends your Hugging Face token to, and which checkpoint drives the arm: "
-        "export it in the shell"
-    )
+    """Why the Hub is not asked, where the `HF_ENDPOINT` in effect, or a `HUGGINGFACE_CO_STAGING`
+    turned on, is one a project's `.env` gave, else None (`roboglot.dotenv_names.hub_refusal`).
+    A project cloned from somebody else brings its `.env`, and that one line would choose the
+    host whose files drive the arm."""
+    return hub_refusal("which checkpoint drives the arm")
 
 
 class HubFetch:

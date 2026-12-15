@@ -242,6 +242,7 @@ every command that reads it.
 **A TLS key log (`SSLKEYLOGFILE`) that came from a project's `.env`** stops every command before
 it starts, naming the file. Python's TLS writes the key of every connection to that file, which
 is enough to read a captured request and the API key in it. Set it in your shell to debug TLS.
+An empty one is no key log, and stops nothing.
 
 **A step above the arm's default (`ROBOGLOT_LEROBOT_MAX_STEP_DEG`) that came from a project's
 `.env`** is refused where the arm, or its mock, is built, naming the file. A larger step moves a
@@ -252,7 +253,23 @@ and never speed it up. Export a larger step in your shell.
 that would fetch from it, before anything is fetched: `roboglot policy serve`, `roboglot policy
 check` and the in-process decision LLM `laya`. huggingface_hub sends the account's Hugging Face
 token to that address, and what it answers becomes the policy that drives the arm. The refusal
-names the file. Exported in your shell, the address is yours and is used.
+names the file. Exported in your shell, the address is yours and is used. An empty one is refused
+too, since huggingface_hub takes the empty text as the address.
+
+**Hugging Face's staging Hub (`HUGGINGFACE_CO_STAGING` at `1`, `on`, `yes` or `true`, in any
+case) that came from a project's `.env`** is refused by the same commands, in the same way.
+huggingface_hub then asks `hub-ci.huggingface.co` in place of the Hub, over `HF_ENDPOINT` even,
+and that host can hold other files under the same name and tag. Any other value is off, as
+huggingface_hub reads it, and refuses nothing.
+
+**A project's Streamlit secrets are not read by `roboglot ui`.** Streamlit puts every value at
+the top of a secrets file in the page's environment, after the `.env` is checked, and every run
+the page starts inherits it as your shell's. So a project's `.streamlit/secrets.toml`, or a file
+its `.streamlit/config.toml` names, could set any of the above that its `.env` may not.
+
+The page names Streamlit's one secrets file on Streamlit's command line, which outranks both: the
+`.streamlit/secrets.toml` in the home your shell names. A project's own is named on stderr as not
+read. Put what it holds in the `.env`, which the rules above check, or export it in your shell.
 
 ### The command line in the run record
 
@@ -767,9 +784,9 @@ secrets and to huggingface.co, and is refused when it is the account's own.
 
 **`roboglot policy serve` fetches its checkpoint through huggingface_hub,** which sends the
 account's token, from wherever it finds one, to the address `HF_ENDPOINT` names, and answers a
-pinned checkpoint from its cache without asking. A project's `.env` that names the address is
-[refused](#what-a-projects-env-may-choose) before anything is fetched, and one that names the
-cache is said on stderr, naming the file.
+pinned checkpoint from its cache without asking. A project's `.env` that names the address, or
+turns on Hugging Face's staging Hub, is [refused](#what-a-projects-env-may-choose) before
+anything is fetched, and one that names the cache is said on stderr, naming the file.
 
 ### The Open Duck Mini's bridge and camera
 

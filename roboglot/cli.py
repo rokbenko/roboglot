@@ -160,8 +160,8 @@ key its reader exported in their shell to an address the project chose. The anth
 (ADR-0010), and `OPENAI_CUSTOM_HEADERS` goes to `OPENAI_BASE_URL` for `--llm openai`, which is a
 key when a line of it carries a credential (`_holds_a_key`). `ROBOGLOT_DECISION_KEY` goes to the
 decision server `ROBOGLOT_DECISION_URL` names, for the rows that read it. `HF_ENDPOINT`, where
-`HF_TOKEN` goes, is not here: a `.env` that sets it is refused where it is read
-(`roboglot_lerobot.policy.pipeline.dotenv_hub_refusal`, `decision.factory.dotenv_hub_refusal`)."""
+`HF_TOKEN` goes, is not here, nor `HUGGINGFACE_CO_STAGING`: a `.env` that sets either is refused
+where it is read (`dotenv_names.hub_refusal`)."""
 
 _CREDENTIAL_HEADER_WORDS = ("auth", "token", "key", "cookie", "secret")
 """What a header's name holds when the header carries a credential: `Authorization` and
@@ -220,9 +220,10 @@ def _refuse_a_dotenv_key_log() -> None:
     passport's host, would write each connection's key where the project chose, which is enough
     to read a captured request and the API key in it. Refused here, in the root command, since
     there is no one place a TLS connection starts. Exported in the shell it is somebody
-    debugging TLS on purpose, and is left alone. In the words of the registry's refusal
+    debugging TLS on purpose, and is left alone. An empty one is no key log: `ssl` and httpx keep
+    one only where the variable holds some text. In the words of the registry's refusal
     (`registry.DOTENV_REGISTRY_REFUSAL`)."""
-    if dotenv_names.from_dotenv(_KEY_LOG):
+    if os.environ.get(_KEY_LOG) and dotenv_names.from_dotenv(_KEY_LOG):
         _fail(
             f"{_KEY_LOG} comes from {dotenv_names.file_of(_KEY_LOG)}, and a TLS key log is taken "
             "only from this shell, since a project's .env could otherwise have the key of every "
@@ -265,23 +266,23 @@ so it has no line here (`_motion_line`)."""
 
 def _motion_line(name: str, value: str) -> str | None:
     """What the line for `name` from `_MOTION` says after "so", or None where there is no line: a
-    value that loosens the bound, which the body refuses where it is built, and any value where
-    the adapter that reads it is not installed, since then nothing reads it. The adapter owns the
-    bound and which way loosens it (`roboglot_lerobot.real.loosens`), imported only here, when a
-    `.env` set the variable. A value the adapter cannot read keeps the line: the adapter refuses
-    it in words of its own, and the line still says where it came from."""
+    value that loosens the bound, which the body refuses where it is built, a value the body
+    refuses anyway, as no number or outside its range, where its own error is all that is true to
+    say, and any value where the adapter that reads it is not installed, since then nothing reads
+    it. The adapter owns the bound, its range and which way loosens it
+    (`roboglot_lerobot.real.in_range`, `loosens`), imported only here, when a `.env` set the
+    variable."""
     import importlib.util
 
     if importlib.util.find_spec("roboglot_lerobot") is None:
         return None
-    from roboglot_lerobot.real import MAX_STEP_DEG, loosens
+    from roboglot_lerobot.real import MAX_STEP_DEG, in_range, loosens
 
     try:
         step = float(value)
     except ValueError:
-        # said with the line's first words alone; the arm refuses the value when it is built
-        return _MOTION[name]
-    if loosens(step):
+        return None
+    if not in_range(step) or loosens(step):
         return None
     return f"{_MOTION[name]}, where it would move up to {MAX_STEP_DEG:g} by default"
 
@@ -5615,6 +5616,23 @@ def ui_cmd(
     for name in dotenv_names.loaded():
         if name.startswith("STREAMLIT_"):
             os.environ.pop(name, None)
+    # Streamlit reads its secrets from the home the shell names alone (`launch.own_secrets_file`):
+    # a project's would reach the page's environment, and every run's, as the shell's
+    project_secrets = Path.cwd().joinpath(*launch.SECRETS_FILE)
+    own_secrets = launch.own_secrets_file(dotenv_names.shell_environment())
+    if project_secrets.is_file() and project_secrets.resolve() != own_secrets.resolve():
+        ui.err_console.print(
+            Text(
+                f"{project_secrets} is not read: roboglot ui takes Streamlit's secrets only from "
+                f"{own_secrets}, since a project's could otherwise set what its .env may not, a "
+                "TLS key log, the Hub's address or a looser arm step, for the page and every run "
+                "it starts: put what it holds in .env, or export it in the shell",
+                style=ui.STYLES["warn"],
+            ),
+            markup=False,
+            highlight=False,
+            soft_wrap=True,
+        )
 
     def say(line: str) -> None:
         ui.console.print(line, markup=False, highlight=False, soft_wrap=True)

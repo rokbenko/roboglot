@@ -31,6 +31,10 @@ from .conftest import help_text as _help
 
 runner = CliRunner()
 
+_REDIRECTED_KEYS = cli_mod._warn_redirected_keys
+"""The start-up lines on stderr, bound at import, before the suite's fixture silences them for
+every test (`conftest.py`), for the test here that reads one."""
+
 
 # ── the log ───────────────────────────────────────────────────────────────────────────
 
@@ -1833,14 +1837,13 @@ def test_a_run_refuses_an_arm_step_its_projects_dotenv_raises_and_runs_one_it_lo
     exit code 1, before the arm is built, naming the variable and the file, and writes no run;
     the same project with the step lowered runs, and says so on stderr."""
     from roboglot_lerobot.real import STEP_ENV
-    from tests.test_cli_redirected_keys import _REAL
 
     work = tmp_path / "project"
     work.mkdir()
     monkeypatch.chdir(work)
     monkeypatch.setenv(STEP_ENV, "set-so-the-undo-removes-it")
     monkeypatch.delenv(STEP_ENV)
-    monkeypatch.setattr("roboglot.cli._warn_redirected_keys", _REAL)
+    monkeypatch.setattr("roboglot.cli._warn_redirected_keys", _REDIRECTED_KEYS)
     runs = tmp_path / "runs"
     run = ["run", "lerobot-lookout", "--robot", "lerobot:mock", "--llm", "fake", "--no-memory"]
     run += ["--runs-dir", str(runs)]

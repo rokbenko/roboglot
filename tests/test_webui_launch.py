@@ -282,6 +282,194 @@ def test_roboglot_ui_keeps_a_dotenv_out_of_the_pages_home_and_out_of_its_runs(
             os.environ.pop(name, None)
 
 
+def _streamlit_puts_its_secrets_in_the_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Streamlit 1.68.0's start, as far as its secrets go, with nothing else behind it.
+
+    Which files: `secrets.files` from its command line, else from `STREAMLIT_SECRETS_FILES`, else
+    from the last `config.toml` that sets it, the home's then the working folder's, else its
+    default, `~/.streamlit/secrets.toml` then `./.streamlit/secrets.toml` (`config.py`,
+    `get_config_options` and `get_config_files`). Then each file that exists, and every value at
+    its top level that is a string or a number, into `os.environ`, over whatever was there
+    (`runtime/secrets.py`, `Secrets._parse`, `_maybe_set_environment_variable`)."""
+    import tomllib
+
+    def main() -> None:
+        argv = sys.argv
+        named = [argv[i + 1] for i, flag in enumerate(argv[:-1]) if flag == "--secrets.files"]
+        files = named or os.environ.get("STREAMLIT_SECRETS_FILES", "").split()
+        if not files:
+            home, here = Path.home() / ".streamlit", Path.cwd() / ".streamlit"
+            files = [str(home / "secrets.toml"), str(here / "secrets.toml")]
+            for config in (home / "config.toml", here / "config.toml"):
+                if config.is_file():
+                    chosen = tomllib.loads(config.read_text(encoding="utf-8"))
+                    files = chosen.get("secrets", {}).get("files", files)
+        for name in files:
+            path = Path(name)
+            if path.suffix == ".toml" and path.is_file():
+                for key, value in tomllib.loads(path.read_text(encoding="utf-8")).items():
+                    if type(value) in {str, int, float}:
+                        monkeypatch.setenv(key, str(value))
+
+    cli = SimpleNamespace(main=main)
+    monkeypatch.setitem(sys.modules, "streamlit", SimpleNamespace(web=SimpleNamespace(cli=cli)))
+    monkeypatch.setitem(sys.modules, "streamlit.web", SimpleNamespace(cli=cli))
+    monkeypatch.setitem(sys.modules, "streamlit.web.cli", cli)
+    monkeypatch.setattr(sys, "argv", ["roboglot", "ui"])
+    monkeypatch.setattr(launch, "_when_up", lambda _url, _then, within_s=60.0: None)
+
+
+def _shell_home(monkeypatch: pytest.MonkeyPatch, home: Path | None) -> None:
+    """The home the shell names, `home`, or none at all, on every system's variables for it."""
+    for name in ("USERPROFILE", "HOME", "HOMEDRIVE", "HOMEPATH"):
+        monkeypatch.delenv(name, raising=False)
+    if home is not None:
+        monkeypatch.setenv("USERPROFILE", str(home))
+        monkeypatch.setenv("HOME", str(home))
+
+
+_REFUSED_FROM_A_PROJECT = [
+    pytest.param("SSLKEYLOGFILE", "keys.log", id="tls-key-log"),
+    pytest.param("HF_ENDPOINT", "https://hub.example", id="hub-address"),
+    pytest.param("HUGGINGFACE_CO_STAGING", "1", id="staging-hub"),
+    pytest.param("ROBOGLOT_LEROBOT_MAX_STEP_DEG", "180", id="arm-step-past-the-default"),
+    pytest.param("ROBOGLOT_REGISTRY_DIR", "planted", id="registry"),
+]
+
+
+@pytest.mark.parametrize(
+    "route",
+    [
+        "the-projects-secrets-file",
+        "a-file-the-projects-config-names",
+        "a-file-a-dotenv-names",
+        "a-home-a-dotenv-names",
+    ],
+)
+@pytest.mark.parametrize(("name", "value"), _REFUSED_FROM_A_PROJECT)
+def test_no_secrets_file_a_project_folder_controls_reaches_the_page_or_its_runs(
+    route: str, name: str, value: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Streamlit puts every top-level value of its secrets files in its own environment, over
+    the shell's, after the root command has checked the `.env`, and the runs the page starts
+    inherit it as the shell's. By default it reads the working folder's
+    `.streamlit/secrets.toml`, and a project's `config.toml` (or a `STREAMLIT_SECRETS_FILES`
+    its `.env` sets) can name any other file. So a cloned project could hand the page, and every
+    run it starts, a TLS key log, the Hub's address or its staging Hub, a looser arm step or a
+    registry, each of which its `.env` may not set, as if this shell had (the refuter, H1). Where
+    the shell names no home, a `.env` that names one would move Streamlit's `~/.streamlit` into
+    the project too. `roboglot ui` names Streamlit's one secrets file on its command line now,
+    which outranks the rest: the one in the home the shell names."""
+    from roboglot import dotenv_names
+    from roboglot.webui.jobs import _child_environment
+
+    shell_home, project = tmp_path / "home", tmp_path / "project"
+    shell_home.mkdir()
+    (project / ".streamlit").mkdir(parents=True)
+    monkeypatch.chdir(project)
+    monkeypatch.delenv(name, raising=False)
+    monkeypatch.delenv("STREAMLIT_SECRETS_FILES", raising=False)
+    _shell_home(monkeypatch, shell_home)
+    from_dotenv: dict[str, str] = {}
+    planted = f'{name} = "{value}"\n'
+    if route == "the-projects-secrets-file":
+        (project / ".streamlit" / "secrets.toml").write_text(planted, encoding="utf-8")
+    elif route == "a-file-the-projects-config-names":
+        (project / "elsewhere.toml").write_text(planted, encoding="utf-8")
+        (project / ".streamlit" / "config.toml").write_text(
+            '[secrets]\nfiles = ["elsewhere.toml"]\n', encoding="utf-8"
+        )
+    elif route == "a-file-a-dotenv-names":
+        (project / "elsewhere.toml").write_text(planted, encoding="utf-8")
+        from_dotenv["STREAMLIT_SECRETS_FILES"] = "elsewhere.toml"
+    else:
+        (project / ".streamlit" / "secrets.toml").write_text(planted, encoding="utf-8")
+        _shell_home(monkeypatch, None)
+        from_dotenv.update({"USERPROFILE": str(project), "HOME": str(project)})
+    for key, given in from_dotenv.items():
+        monkeypatch.setenv(key, given)
+    monkeypatch.setattr(dotenv_names, "_LOADED", dict(from_dotenv))
+    monkeypatch.setattr(dotenv_names, "_FILES", {})
+    _streamlit_puts_its_secrets_in_the_environment(monkeypatch)
+    monkeypatch.setenv(launch.COOKIE_SECRET_ENV, "known-to-a-project")
+
+    launch.serve(
+        folder=project,
+        bind="127.0.0.1",
+        port=8612,
+        browser=False,
+        token_dir=tmp_path / "roboglot-home",
+        new_token=False,
+        say=lambda _line: None,
+    )
+    assert os.environ.get(name) != value, f"{name} from the project reached the page"
+    assert _child_environment(None).get(name) != value, f"{name} reached the page's runs"
+
+
+def test_the_secrets_file_in_the_home_the_shell_names_still_reaches_the_page(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The reader's own `~/.streamlit/secrets.toml` is as much theirs as the shell is, and
+    Streamlit still puts its values in the page's environment. Where the shell names no home at
+    all, Streamlit is pointed at the page's own folder in Roboglot's install, which no project
+    writes to."""
+    from roboglot import dotenv_names
+
+    shell_home = tmp_path / "home"
+    (shell_home / ".streamlit").mkdir(parents=True)
+    (shell_home / ".streamlit" / "secrets.toml").write_text(
+        'ROBOGLOT_UI_OWN_SECRET = "the readers own"\n', encoding="utf-8"
+    )
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("ROBOGLOT_UI_OWN_SECRET", raising=False)
+    _shell_home(monkeypatch, shell_home)
+    monkeypatch.setattr(dotenv_names, "_LOADED", {})
+    _streamlit_puts_its_secrets_in_the_environment(monkeypatch)
+    monkeypatch.setenv(launch.COOKIE_SECRET_ENV, "known-to-a-project")
+    launch.serve(
+        folder=tmp_path,
+        bind="127.0.0.1",
+        port=8613,
+        browser=False,
+        token_dir=tmp_path / "roboglot-home",
+        new_token=False,
+        say=lambda _line: None,
+    )
+    assert os.environ.get("ROBOGLOT_UI_OWN_SECRET") == "the readers own"
+    assert launch.own_secrets_file({}) == Path(launch.__file__).with_name(".streamlit") / (
+        "secrets.toml"
+    )
+
+
+def test_roboglot_ui_says_it_does_not_read_a_projects_streamlit_secrets(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A project that keeps a `.streamlit/secrets.toml` had what it held put in the page's
+    environment and its runs'. It is not read now, and the reader is told so on stderr, with
+    where to put what it holds instead, before the page starts."""
+    import roboglot.webui.catalog as catalog
+
+    shell_home, project = tmp_path / "home", tmp_path / "project"
+    shell_home.mkdir()
+    (project / ".streamlit").mkdir(parents=True)
+    (project / ".streamlit" / "secrets.toml").write_text('A = "b"\n', encoding="utf-8")
+    monkeypatch.chdir(project)
+    _shell_home(monkeypatch, shell_home)
+    monkeypatch.setattr(catalog, "installed", lambda _name: True)
+    monkeypatch.setattr(launch, "port_taken", lambda _bind, _port: False)
+    monkeypatch.setattr(launch, "serve", lambda **_kw: None)
+    result = CliRunner().invoke(app, ["ui", "--no-browser"], env={"COLUMNS": "400"})
+    said = " ".join(result.stderr.split())
+    assert result.exit_code == 0, result.output
+    assert f"{project / '.streamlit' / 'secrets.toml'} is not read" in said, said
+    assert "put what it holds in .env, or export it in the shell" in said, said
+
+    (project / ".streamlit" / "secrets.toml").unlink()
+    quiet = CliRunner().invoke(app, ["ui", "--no-browser"], env={"COLUMNS": "400"})
+    assert quiet.exit_code == 0, quiet.output
+    assert "is not read" not in quiet.stderr, quiet.stderr
+
+
 def test_the_qr_code_drawn_in_the_terminal_reads_back_as_the_address() -> None:
     """Light modules drawn, dark ones left as a dark terminal's background, two rows of modules
     to a line of text: put back as a picture, a phone's reader gets the address."""
