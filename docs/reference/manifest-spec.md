@@ -151,7 +151,7 @@ those numbers as coming from the task file ([reference/glot-spec.md](glot-spec.m
 - **A key only where a body says it.** A sheet without it serialises, and digests, as it did
   before the field existed.
 
-### The ten sheets Roboglot publishes, with each figure's confidence
+### The eight sheets Roboglot publishes, with each figure's confidence
 
 | Robot | Mass | Height | Joints | Payload | Reach | Endurance | Hands |
 |---|---|---|---|---|---|---|---|
@@ -162,8 +162,6 @@ those numbers as coming from the task file ([reference/glot-spec.md](glot-spec.m
 | `xlerobot` | 12 kg official | not published | 17 official | 1.0 kg official, per arm | 0.40 m official | 600 min official | two grippers |
 | `alohamini` | not published | not published | 14 official | 1.0 kg official, per arm | 0.52 m official | not published | two grippers |
 | `toddlerbot` | 3.4 kg official | 0.56 m official | 30 official | 1.484 kg official, both arms | not published | 19 min official | two arms |
-| `huebot` | not published | 0.25 m official | 15 official | not published | not published | not published | none |
-| `moss` | 4.2 kg official | not published | 6 official | not published | not published | not published | one gripper |
 | `rosarm` | 20.6 kg official | not published | 6 official | 5 kg official | 0.85 m official | mains powered | one arm, a bare wrist |
 
 `rosarm`'s row is the UR5e's, its sheet where `--robot-type` names no other arm. Each of its
@@ -191,7 +189,7 @@ against what was announced. MCP `robot_list` returns it.
 
 ## Examples
 
-The ten manifests Roboglot publishes, from `roboglot list-verbs --robot ...` or
+The eight manifests Roboglot publishes, from `roboglot list-verbs --robot ...` or
 `describe()`. Both read the static manifest without connecting to anything, and need that
 body's package installed. Without it, `roboglot list-verbs --robot lerobot:mock` refuses
 with `adapter 'lerobot' needs an extra: uv pip install 'roboglot[lerobot]'`.
@@ -205,8 +203,6 @@ with `adapter 'lerobot' needs an extra: uv pip install 'roboglot[lerobot]'`.
 | `xlerobot:mock` | wheeled / wheeled | twist, joint, gripper | observe, report_state, stop, move, move_joints, gripper, go_to, search_scan, approach_and |
 | `alohamini:mock` | wheeled / wheeled | twist, pose, joint, gripper | observe, report_state, stop, move, lift, move_joints, gripper, home_arms, go_to, search_scan, approach_and |
 | `toddlerbot:mock` | humanoid / legged | skill, gaze, twist | observe, report_state, stop, stand, perform, look, move, go_to, approach_and, search_scan |
-| `huebot:mock` | biped / legged | twist, skill, sound | report_state, stop, say, move, observe, go_to, search_scan, approach_and, sit, stand, kick, stand_up, quack |
-| `moss:mock` | wheeled / wheeled | twist, pose, skill | observe, report_state, stop, move, go_to, search_scan, drive_to, explore, pick_and_drop, stow_arm, approach_and, map, mark_place, forget_place, go_to_place, collect_litter |
 | `rosarm:mock` | arm / none | joint | report_state, stop, move_joints |
 
 What each body lacks is as important as what it has. The arm cannot `move`, and neither the

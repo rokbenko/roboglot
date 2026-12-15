@@ -150,7 +150,7 @@ CORE_MODULES = (
 Progress = Any
 """`progress(message)`, or None: what the spinner says while a slow question is asked."""
 
-_ADAPTER_HINT = "roboglot list-adapters shows the ten that ship and their backends"
+_ADAPTER_HINT = "roboglot list-adapters shows the eight that ship and their backends"
 
 TEAM_NOTE = (
     "team mode (--team): one LLM pilot per robot, in-process bus by default. The MQTT bus "
@@ -2554,14 +2554,14 @@ def verdict(report: DoctorReport) -> Any:
     else:
         reason = "the robot did not report healthy"
     # the described row is not an adapter: its backends are bodies nothing drives, counted
-    # apart so that "10 adapters" never includes them
+    # apart so that "8 adapters" never includes them
     adapters = [a for a in report.adapters if a.get("kind", "adapter") == "adapter"]
     described = sum(len(a["backends"]) for a in report.adapters if a.get("kind") == "described")
     counters = [
         f"{sum(1 for e in report.extras if e.ok)}/{len(report.extras)} extras",
         # a fraction, not a total: since every adapter became its own package the number that
-        # matters is how many are here, and "10 adapters" beside a table of ten `not
-        # installed` rows reads as ten you have
+        # matters is how many are here, and "8 adapters" beside a table of eight `not
+        # installed` rows reads as eight you have
         f"{sum(1 for a in adapters if a.get('adapter_installed'))}/{len(adapters)} adapters "
         "installed",
         f"{described} described bodies",

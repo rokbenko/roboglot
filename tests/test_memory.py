@@ -160,8 +160,8 @@ def test_the_cli_and_the_mcp_server_key_every_robot_the_same_way() -> None:
             try:
                 transport = make_adapter(spec)
             except AdapterError as e:
-                # a body with no default address, as Huebot's shim has none, is refused as it is
-                # built; nothing here connects, so any address builds it
+                # a body with no default address is refused as it is built; nothing here
+                # connects, so any address builds it
                 if "needs --address" not in str(e):
                     raise
                 transport = make_adapter(spec, address="tcp://127.0.0.1:9")

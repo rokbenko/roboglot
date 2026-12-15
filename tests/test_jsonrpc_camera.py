@@ -1,10 +1,11 @@
 """`fetch_still`, and what becomes of a camera a robot of the family is given.
 
-A Microduck and a Huebot read a camera through one transport, so a stream, a body past the cap, a
-picture that never finishes and a header that never ends are the same bytes whichever body asked,
-and the tests of `fetch_still` itself take no robot at all. The tests with a robot connected, of a
-camera that streams, one that never answers and one still reading when the transport closes, run
-on both bodies.
+Every body of the Microduck's family reads a camera through one transport, so a stream, a body
+past the cap, a picture that never finishes and a header that never ends are the same bytes
+whichever body asked, and the tests of `fetch_still` itself take no robot at all. The tests with a
+robot connected, of a camera that streams, one that never answers and one still reading when the
+transport closes, run on the Microduck and on the suite's stand-in for another body of its family
+(`tests/fake_robotd.py`).
 """
 
 from __future__ import annotations

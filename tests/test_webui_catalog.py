@@ -204,10 +204,10 @@ def test_one_body_is_one_key_at_its_backends_default_and_however_its_host_is_wri
             ["tcp://192.168.1.50:5555", "192.168.1.50", "tcp://192.168.1.50?obs=5556"],
         ),
         (
-            "moss:cockpit",
-            "roboglot_moss",
+            "xlerobot:zmq",
+            "roboglot_xlerobot.zmq_host",
             "split_address",
-            [None, "http://127.0.0.1:8904", "127.0.0.1", "http://127.0.0.1:8904?bridge=9876"],
+            [None, "tcp://127.0.0.1:5555", "127.0.0.1", "127.0.0.1:5555"],
         ),
         (
             "open_duck:bridge",
@@ -245,8 +245,8 @@ def test_one_body_is_one_key_however_its_adapter_lets_its_address_be_written(
     """The key kept an address without a scheme as typed, filled in no default port and kept the
     query, while the adapters take a host alone, fill in their own scheme and port and read
     options from the query: XLeRobot's `192.168.1.42` and `tcp://192.168.1.42:5555?variant=omni3`,
-    or MOSS's default and Setup's own example for it, were two robots, and a second run started
-    on a body one already drove. The oracle is the adapter's own reader, the function its
+    or an adapter's own default and the same place written out, were two robots, and a second run
+    started on a body one already drove. The oracle is the adapter's own reader, the function its
     transport connects with, which must first read every spelling as one place."""
     read = getattr(pytest.importorskip(module), reader)
     places = [read(address) for address in spellings]

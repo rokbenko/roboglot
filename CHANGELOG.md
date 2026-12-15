@@ -32,8 +32,28 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   and meet as before, robots on the `sim` board meet through its own network as before, and a
   link-local address is kept, so two robots on a cable with no DHCP still meet.
 
+### Removed
+
+- **Breaking. The MOSS and Huebot adapters are gone.** `roboglot-moss` and `roboglot-huebot` went,
+  with the extras `roboglot[moss]` and `roboglot[huebot]`, the MOSS bridge in `bridge/moss/` and
+  its `roboglot-moss-bridge` protocol, the `moss-lookout` starter, MOSS's own verbs such as
+  `collect_litter`, and the variable `ROBOGLOT_MOSS_TOKEN`. Roboglot drives eight robots now.
+  Installing `roboglot[moss]` or `roboglot[huebot]` installs the core alone, with a warning that
+  there is no such extra. `--robot moss:...` and `--robot huebot:...` fail with `unknown adapter
+  'moss': Roboglot 0.36.0 removed it` and list the adapters there are, and a `.glot` or a
+  registered robot naming one is refused the same way. A `roboglot-moss` or `roboglot-huebot`
+  from 0.35.0 left installed is never driven, and `uv pip uninstall roboglot-moss roboglot-huebot`
+  takes it away. 0.35.0's packages stay on PyPI, to run beside a 0.35.0 core. This removal had no
+  release of warning, at the project owner's word.
+
 ### Documentation
 
+- **`RELEASING.md` says how many new projects PyPI takes in a day.** One account can create four
+  in any 24 hours, and as many from one address, each slot free again a day after the project
+  that took it. RELEASING.md said to wait 15 minutes and then up to two hours, far short of a
+  day: 0.35.0 brought eleven new projects, and PyPI refused the fifth until the next day.
+- **`RELEASING.md` gives `gh repo edit` the repository as its argument.** Step 17 passed it with
+  `-R`, a flag `gh repo edit` does not have, so the command stopped before it changed anything.
 - **The Passport security page says that a robot whose clock is behind can accept an expired
   passport.** A robot that boots with its clock earlier than the newest time it has trusted, such
   as one with no real-time clock before a time server answers, can accept a passport that expired
@@ -41,12 +61,6 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   robot whose clock reads before its own passport's `issued` stops talking. Its row on a wrong
   clock now states the limit, and what `roboglot onboard preflight` warns of. What a robot does
   has not changed.
-- **`RELEASING.md` says how many new projects PyPI takes in a day.** One account can create four
-  in any 24 hours, and as many from one address, each slot free again a day after the project
-  that took it. RELEASING.md said to wait 15 minutes and then up to two hours, far short of a
-  day: 0.35.0 brought eleven new projects, and PyPI refused the fifth until the next day.
-- **`RELEASING.md` gives `gh repo edit` the repository as its argument.** Step 17 passed it with
-  `-R`, a flag `gh repo edit` does not have, so the command stopped before it changed anything.
 
 ## [0.35.0] — 2026-12-13
 

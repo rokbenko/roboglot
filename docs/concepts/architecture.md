@@ -52,7 +52,7 @@ observation ([guides/team.md](../guides/team.md)).
 
 | Loop | Rate | Where | Owner |
 |---|---|---|---|
-| Reflexes | the body's own (50 Hz on both ducks) | below Roboglot: `robotd` on a Microduck, Huebot's own software behind the shim its maker is writing for it, MOSS's firmware and dimOS stack on a MOSS rover, Roboglot's own bridge daemon on an Open Duck, the position controller on an arm, the driver on a base | the robot's own controllers. On both ducks they are RL policies (ONNX) for balance and gait, and for stand-up on the Microduck alone (a fallen Open Duck Mini needs a human). On the arm it is each servo's own position controller. Roboglot writes none of this control code, and hosts the loop on [two bodies](#the-two-bodies-whose-reflex-loop-roboglot-hosts). |
+| Reflexes | the body's own (50 Hz on both ducks) | below Roboglot: `robotd` on a Microduck, Roboglot's own bridge daemon on an Open Duck, the position controller on an arm, the driver on a base | the robot's own controllers. On both ducks they are RL policies (ONNX) for balance and gait, and for stand-up on the Microduck alone (a fallen Open Duck Mini needs a human). On the arm it is each servo's own position controller. Roboglot writes none of this control code, and hosts the loop on [two bodies](#the-two-bodies-whose-reflex-loop-roboglot-hosts). |
 | Steering | 10 Hz, and a learned policy's own rate on the arm | Roboglot process | perception + composite verbs. `go_to` (alias `walk_to`) closes the approach loop on detections. On the LeRobot arm, a segment of its [learned policy](#a-learned-policy-on-the-arm) is a loop here too, at 1 to 60 Hz. |
 | Deliberation | ~0.2–1 Hz | LLM | reads frame summary + state + last result, picks one **verb**, judges success. |
 
@@ -110,8 +110,8 @@ stays on the laptop in every command but one.
 
 **On some robots, a bridge.** The only Roboglot code that *has to* run on a robot lives in
 `bridge/` (see [Modules](#modules)): the Open Duck Mini's pair of daemons, a bridge and a
-camera server, a host wrapper for the AlohaMini, a daemon for the ToddlerBot, and a bridge
-beside MOSS's own cockpit. None of those carries LLM or perception code of its own.
+camera server, a host wrapper for the AlohaMini and a daemon for the ToddlerBot. None of those
+carries LLM or perception code of its own.
 
 **On a Jetson, a host daemon.** When a robot's own computer is an NVIDIA Jetson, or one sits on
 the bench beside a robot, `--host` reaches it over the network. The LLM server on its GPU is
@@ -138,17 +138,16 @@ does not exist. The Microduck was the first adapter and is still the one the sta
 ([ADR-0017](../adr/0017-robot-adapters-and-manifest.md),
 [design/multi-robot.md](../design/multi-robot.md)).
 
-Each of the ten adapters is also a distribution of its own, built from this repository as a uv
+Each of the eight adapters is also a distribution of its own, built from this repository as a uv
 workspace member and installed by the extra that names it: `roboglot[microduck]`,
 `roboglot[lerobot]`, `roboglot[rosbridge]`, `roboglot[open_duck]`, `roboglot[xlerobot]`,
-`roboglot[alohamini]`, `roboglot[toddlerbot]`, `roboglot[huebot]`, `roboglot[moss]`,
-`roboglot[rosarm]`, and `roboglot[robots]` for all ten. `uv pip install roboglot` installs the
-core and no robot at all.
+`roboglot[alohamini]`, `roboglot[toddlerbot]`, `roboglot[rosarm]`, and `roboglot[robots]` for
+all eight. `uv pip install roboglot` installs the core and no robot at all.
 
 * **How an adapter is found.** An installed one announces itself through the
   `roboglot.adapters` entry point group. That is the only way an adapter nobody here wrote can
   be found, so a third party can publish one without a pull request to this repository.
-* **How the core knows the ten.** It keeps a catalogue of them
+* **How the core knows the eight.** It keeps a catalogue of them
   (`roboglot/adapters/catalogue.py`), so `roboglot list-adapters` and `roboglot doctor` print
   the whole table on a machine with none installed, each row marked not installed.
 
@@ -195,15 +194,16 @@ one for every row, its own kind first. A second follows where a body carries som
 family drives, as a cart carries arms.
 
 Code moves into a family once two bodies need it, and not before, so a family with one body
-keeps its code in that body's package. The first to move is the biped on `robotd`'s protocol.
-The Microduck and Huebot share one set of verbs and one transport in `roboglot_microduck`, and
-each is a `Body` record of what is different.
+keeps its code in that body's package. The first to move was the biped on `robotd`'s protocol.
+Its verbs and its transport in `roboglot_microduck` are written for any robot that answers
+`robotd`'s JSON-RPC, and the Microduck is a `Body` record of what is different. It is the only
+body of that family that ships now, and another robot can be one in a package of its own.
 
 | Family | What its bodies do alike | Bodies |
 |---|---|---|
 | Arm | joint goals inside the travel and paced moves, and on a servo arm a rest pose, a fold before it lets go and a hand-off | `lerobot`, and `rosarm`, whose industrial arms hold where they stop, so nothing parks them. It shares no code with the servo arm beyond two helpers in the core. `xlerobot` and `alohamini` carry servo arms, which their own hosts drive, so they share none of this code |
-| Biped on a runtime | a twist re-sent while it walks, skills, a posture, a deadman | `microduck`, `open_duck`, `huebot` |
-| Wheeled base | a twist, a stop that zeroes it, places and a map where the base reports odometry | `rosbridge`, `xlerobot`, `alohamini`, `moss` |
+| Biped on a runtime | a twist re-sent while it walks, skills, a posture, a deadman | `microduck`, `open_duck` |
+| Wheeled base | a twist, a stop that zeroes it, places and a map where the base reports odometry | `rosbridge`, `xlerobot`, `alohamini` |
 | Humanoid with its own loop | a loop Roboglot ships, a slew to a safe pose, keyframes, clamps | `toddlerbot` |
 
 **A binding** is how an intent reaches the robot. There are three routes, which the catalogue's
@@ -238,14 +238,14 @@ For people who read the code. The larger parts are opened up
 | `roboglot/glotfile/` | The `.glot` contract (v0 to v4): strict pydantic frontmatter, parser, generated `schema.json`, `validate.py` (a task against one or more manifests), and `narrow.py`, which rebuilds `manipulate` from a task's `policy:` section wherever the verbs a run offers become final. |
 | `roboglot/adapters/` | The robot-shaped part of the core, which contains no robot: the manifest, the adapter protocol and the factory behind `--robot` ([files](#roboglotadapters)). |
 | `roboglot/adapters/host_camera.py` | A board's camera [joined to any body](#roboglotadaptershost_camerapy). A stale or failed snapshot costs the picture, never the run. |
-| `adapters/` | One distribution per robot, [ten of them](#adapters), each a member of the uv workspace and imported as `roboglot_<name>`. Each declares its own `roboglot.adapters` entry point and depends on the core, never the other way round. Every SDK-touching package owns an `upstream_api.py` and a containment test. |
+| `adapters/` | One distribution per robot, [eight of them](#adapters), each a member of the uv workspace and imported as `roboglot_<name>`. Each declares its own `roboglot.adapters` entry point and depends on the core, never the other way round. Every SDK-touching package owns an `upstream_api.py` and a containment test. |
 | `adapters/microduck/` | The duck's own package, `roboglot_microduck`, holding what only a Microduck has. `transports/` holds `jsonrpc` over `robotd`'s unix socket (experimental), the client for `mapd`, the duck's onboard map (UNVERIFIED), and the factory that picks a backend, the core's `mock` or `jsonrpc`. `upstream_api.py` is the only file allowed to spell a Microduck upstream method, `mapd_upstream_api.py` the only one allowed to spell a `mapd` name, and `rl_upstream_api.py` the only one allowed to spell a `microduck_rl` name. `webrtc.py` is the camera peer behind `roboglot[microduck-camera]`. |
 | `adapters/lerobot/` | The arm's own package, `roboglot_lerobot`: its driver, mock, verbs and learned policy ([files](#adapterslerobot)). |
 | `roboglot/upstream.py` | `UpstreamRef`: one upstream name and whether it is VERIFIED or UNVERIFIED, with its source. Every adapter's `upstream_api.py` is a list of these, so the type belongs to no robot. It lived in the Microduck's own file until the packages split, which made an arm import a duck to cite LeRobot ([adapters/status.md](../adapters/status.md), [ADR-0022](../adr/0022-per-adapter-upstream-refs.md)). |
 | `roboglot/verbs/` | The verbs. `core.py`: those any robot can carry and what each requires. `aliases.py`: the one alias table. `registry.py`: built from a manifest at connect time. `learned.py`: the v2 interface. [`watch.py`](#watchpy): the engine of a head reflex. |
 | `roboglot/safety.py` | The layer that does not trust the LLM: `Executor`, `Budget`, `Heartbeat`, `KillSwitch`. Preconditions arrive from the adapter; the executor spells none. |
 | `roboglot/verdict.py` | Whether this body can do this task at all: the words a pilot says it in, which verbs wait for the answer, and the matcher that says which other body could. Read by the prompt, the executor, the loop and the MCP server, so a refusal is worded the same in each ([ADR-0032](../adr/0032-datasheets-and-the-verdict.md)). |
-| `roboglot/transport/` | The backend layer every body is built on: the `RobotTransport` protocol (frames in, state in, intents out, plus a heartbeat, a stop and time) and the `mock`, a scripted transport with grey frames. The mock stayed in the core when the duck's transports left, because it was never the duck's: the Microduck and Huebot run on it as it is, and the Open Duck's mock builds on it. What the other mocks with a camera draw, a floor, a sky and an orange ball in the colours the colour detector is tuned to, comes from `roboglot/perception/palette.py`. |
+| `roboglot/transport/` | The backend layer every body is built on: the `RobotTransport` protocol (frames in, state in, intents out, plus a heartbeat, a stop and time) and the `mock`, a scripted transport with grey frames. The mock stayed in the core when the duck's transports left, because it was never the duck's: the Microduck runs on it as it is, and the Open Duck's mock builds on it. What the other mocks with a camera draw, a floor, a sky and an orange ball in the colours the colour detector is tuned to, comes from `roboglot/perception/palette.py`. |
 | `roboglot/perception/` | Pictures into detections: `Detection` + `Detector`, the HSV colour-blob default and the lazy YOLO extra. In `__init__.py`, `--detector` and the rule for when it is absent: the board's detector on a real body whose `--host` daemon can detect, the colour detector on this machine otherwise, a mock included. |
 | `roboglot/perception/host.py` | `HostDetector`, named `yolo@host`: the primary frame sent to the board's daemon as one JPEG, and the boxes that come back ([rules](#roboglotperceptionhostpy)). |
 | `roboglot/agent/` | The loop, the prompts, the transcript, and one provider per vendor behind `LLMProvider` ([files](#roboglotagent)). |
@@ -262,8 +262,7 @@ For people who read the code. The larger parts are opened up
 | `roboglot/host.py` | The laptop half of the Jetson daemon's protocol, standard library and Pillow only, so `doctor` and the CLI import it cheaply ([rules](#roboglothostpy), [guides/jetson.md](../guides/jetson.md)). |
 | `bridge/toddlerbot/` | Roboglot's own ToddlerBot daemon: the fifty hertz loop upstream has no daemon for, plus the ten things it does not do at all, listed in the daemon's own docstring and in `bridge/toddlerbot/README.md`. It owns the control loop rather than feeding one, which is true of no other body Roboglot drives. Standard library plus numpy, never imported by Roboglot ([ADR-0028](../adr/0028-toddlerbot.md)). |
 | `bridge/alohamini/` | Roboglot's own AlohaMini host: upstream's host loop with the arm torque its own `configure()` disables and never re-enables, plus three fields in every observation so Roboglot can tell this host from a stock one. Never imports Roboglot ([ADR-0027](../adr/0027-alohamini.md)). |
-| `bridge/moss/` | Roboglot's bridge for a MOSS rover, beside MOSS's own cockpit, for what the cockpit has no command for: a twist with a deadman, a timed frame, the arm's cycle, the litter mission's stop and the base stack's own navigation. It runs with MOSS's own interpreter and never imports Roboglot ([adapters/moss/README.md](../adapters/moss/README.md)). |
-| `bridge/open_duck/` | Two daemons for an Open Duck Mini v2's Raspberry Pi: the bridge, which is upstream's own walk loop with the gamepad it reads replaced by a socket, and the camera server, which serves one JPEG over HTTP. **The first robot side Roboglot shipped**, and one of the four in this table, [none of which has run on its robot](#what-has-run-on-hardware). Standard library plus numpy, never imported by Roboglot ([ADR-0024](../adr/0024-open-duck-mini.md)). |
+| `bridge/open_duck/` | Two daemons for an Open Duck Mini v2's Raspberry Pi: the bridge, which is upstream's own walk loop with the gamepad it reads replaced by a socket, and the camera server, which serves one JPEG over HTTP. **The first robot side Roboglot shipped**, and one of the three in this table, [none of which has run on its robot](#what-has-run-on-hardware). Standard library plus numpy, never imported by Roboglot ([ADR-0024](../adr/0024-open-duck-mini.md)). |
 | `bridge/jetson/` | Roboglot's host daemon for an NVIDIA Jetson, the far end of `--host` and the one daemon here that is not a robot side. It has no control path. Nothing in it has been run on a Jetson by this project ([calls](#bridgejetson), [guides/jetson.md](../guides/jetson.md), [ADR-0046](../adr/0046-the-jetson-is-reached-not-run-on.md)). |
 | `roboglot/lan/` | LAN discovery over zeroconf (`_roboglot._tcp.local.`): a pure TXT wire format, `announce`, `discover`; behind `roboglot[lan]` ([guides/lan.md](../guides/lan.md)). |
 | `roboglot/passport/` | Robot Passport, the protocol for a robot meeting one it does not know ([files](#roboglotpassport), [passport/](../passport/README.md), [ADR-0057](../adr/0057-a-robot-can-introduce-itself-to-one-it-does-not-know.md), [ADR-0073](../adr/0073-a-robot-carries-its-own-passport-and-its-owner-signs-it.md)). It imports nothing else from Roboglot, held to that by `tests/test_passport_isolation.py`, because the protocol is written to leave Roboglot whole. |
@@ -283,7 +282,7 @@ Everything in `bridge/` ships in the sdist and never in the wheel.
 
 ### What has run on hardware
 
-`bridge/open_duck/` has still never run on a duck, and none of the other three robot sides has
+`bridge/open_duck/` has still never run on a duck, and neither of the other two robot sides has
 run on the robot it was written for. One body in this table has been on hardware, and it is the
 one that needs no daemon: a LeRobot SO-101 arm, first driven on 2026-09-15
 ([adapters/lerobot/first-run.md](../adapters/lerobot/first-run.md)).
@@ -305,7 +304,7 @@ one that needs no daemon: a LeRobot SO-101 arm, first driven on 2026-09-15
 #### `roboglot/adapters/`
 
 * **`RobotManifest`** (data: what a robot is and can do) and the `RobotAdapter` protocol.
-* **`catalogue.py`:** the ten bodies Roboglot publishes, as strings, importing none of them.
+* **`catalogue.py`:** the eight bodies Roboglot publishes, as strings, importing none of them.
   Each has a `Connect` block per real backend, which the page `roboglot ui` shows and a test
   holds to the transport's own constants. It says what `--address` is, the default its
   transport uses, the variable its token is read from, its camera, what runs on the robot and
@@ -338,8 +337,6 @@ one that needs no daemon: a LeRobot SO-101 arm, first driven on 2026-09-15
 | `xlerobot/` | a dual-arm mobile manipulator, the first body with both a base and arms | `mock`, `zmq` | by speaking its ZeroMQ host protocol rather than importing it, because upstream publishes no package to an index ([adapters/xlerobot/README.md](../adapters/xlerobot/README.md)) |
 | `alohamini/` | two arms on a lift on a wheeled base | `mock`, `zmq` | also by speaking its ZeroMQ host protocol ([adapters/alohamini/README.md](../adapters/alohamini/README.md)) |
 | `toddlerbot/` | a small humanoid | `mock`, `bridge` | through `bridge/toddlerbot/`, the third robot side Roboglot ships, because upstream has no network API at all ([adapters/toddlerbot/README.md](../adapters/toddlerbot/README.md)) |
-| `huebot/` | a small biped | `mock`, `jsonrpc` | its own API is closed, so by the Microduck's protocol, to a shim its maker is writing for it. It uses the Microduck's own verbs and transport, with what differs in one record, `roboglot_huebot/body.py` ([adapters/huebot/README.md](../adapters/huebot/README.md)) |
-| `moss/` | a small tracked rover that picks up litter | `mock`, `cockpit` | through its own cockpit over HTTP, and through `bridge/moss/` for what the cockpit has no command for: the twist, the timed frames, the arm cycle and the litter mission's stop ([adapters/moss/README.md](../adapters/moss/README.md)) |
 | `rosarm/` | an industrial arm on ROS 2: a UR5e, a KUKA LBR iisy or iiwa or a Yaskawa MotoMini | `mock`, `ws` | through its ROS 2 driver, a family over rosbridge's binding. Its `ws` refuses to start until somebody names a date for its first hardware run ([adapters/rosarm/README.md](../adapters/rosarm/README.md)) |
 
 #### `adapters/lerobot/`
@@ -449,7 +446,7 @@ the run.
   It keeps each frame it hands over and names it in the record.
 * **`stepper.py`:** the half that belongs to none of them. It decides which of a body's tools
   are a *choice* rather than a number, from each tool's own JSON schema alone. So `move_joints`
-  is refused on every arm, and a body Roboglot has never shipped is classified as the ten are.
+  is refused on every arm, and a body Roboglot has never shipped is classified as the eight are.
   It builds the named text state and the questions, shows the camera beside that state on a run
   with `--decision-frames`, and reads the answer against a confidence floor per verb class.
 
@@ -1430,11 +1427,11 @@ functions:
 * `implementations()`, its own verbs,
 * `conditions()`, its named preconditions.
 
-It does not have to be one of the ten here: publish `roboglot-<robot>`, declare its
+It does not have to be one of the eight here: publish `roboglot-<robot>`, declare its
 `roboglot.adapters` entry point, and `--robot <name>:<backend>` reaches it with no change to
 this repository ([adapters/writing-an-adapter.md](../adapters/writing-an-adapter.md)).
 
-One of the ten also gives its catalogue row a `family` and a `route`, and
+One of the eight also gives its catalogue row a `family` and a `route`, and
 `python docs/assets/architecture.py` redraws the picture under [Four layers](#four-layers) with
 it in.
 

@@ -133,30 +133,6 @@ TABLE: dict[str, dict[str, tuple[int | None, str]]] = {
         "search_scan": (None, "motion"),
         "stand": (1, "confirm"),
     },
-    "huebot": {
-        # the core's movers with them, as the Microduck's are
-        "approach_and": (None, "motion"),
-        "go_to": (None, "motion"),
-        "go_to_place": (None, "motion"),
-        "kick": (2, "motion"),
-        "move": (None, "motion"),
-        "quack": (1, "motion"),
-        "say": (None, "motion"),
-        "search_scan": (None, "motion"),
-        "sit": (1, "motion"),
-        "stand": (1, "motion"),
-        "stand_up": (1, "motion"),
-    },
-    "moss": {
-        # dangerous, so never a choice: a decision LLM cannot author it at any confidence
-        "collect_litter": (None, "never"),
-        "drive_to": (None, "motion"),
-        "explore": (None, "confirm"),
-        # its own go_to_place, by the planner: the core one's class
-        "go_to_place": (None, "motion"),
-        "pick_and_drop": (2, "confirm"),
-        "stow_arm": (1, "confirm"),
-    },
     "rosarm": {
         # every move is put to a person, whatever its confidence (ADR-0078)
         "move_joints": (None, "confirm"),
@@ -210,6 +186,31 @@ def test_the_table_covers_every_adapter_roboglot_ships() -> None:
 def test_every_class_in_the_table_has_a_floor_to_answer_to() -> None:
     used = {cls for body in TABLE.values() for _count, cls in body.values()}
     assert used <= set(FLOORS), f"no floor for {sorted(used - set(FLOORS))}"
+
+
+def test_a_dangerous_verb_is_never_a_choice_and_no_confidence_reaches_its_floor() -> None:
+    """No body Roboglot ships has a dangerous verb since MOSS's `collect_litter` went with its
+    adapter, so the table above no longer holds the one class a decision LLM may never author.
+    A third party's body can still declare one, and a stand-in holds the rule: a dangerous verb
+    answers to `never`, whatever it says of itself and whatever the task file gated, and that
+    floor is above any confidence a reply can carry."""
+    from roboglot.verbs.registry import NoParams
+
+    async def cartwheel(_ctx: Any, _p: NoParams) -> Any:
+        raise AssertionError("classified, never run")
+
+    for read_only in (False, True):
+        verb = Verb(
+            "cartwheel",
+            "flips the body",
+            cartwheel,
+            NoParams,
+            safety_class="dangerous",
+            read_only=read_only,
+        )
+        assert verb_class(verb) == "never"
+        assert verb_class(verb, gated=frozenset({"cartwheel"})) == "never"
+    assert FLOORS["never"] > 1.0
 
 
 # ── the rule, case by case ──────────────────────────────────────────────────────────────

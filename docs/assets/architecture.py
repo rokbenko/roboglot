@@ -3,7 +3,7 @@ through on its way to a robot, from the adapter catalogue.
 
 The README and `docs/concepts/architecture.md` show this picture. It is generated, because a
 picture of the adapters that somebody has to redraw is a picture that stops being true the day
-the tenth one lands. Each adapter is drawn where its row in `roboglot/adapters/catalogue.py` says:
+the ninth one lands. Each adapter is drawn where its row in `roboglot/adapters/catalogue.py` says:
 its `family` puts it in a box of the second layer, and its `route` in a box of the third. So a
 new adapter joins the picture by naming those two, and a name this script has no label for
 stops it with a message rather than drawing a box nobody wrote.
@@ -71,7 +71,6 @@ ROUTES: dict[str, tuple[str, str]] = {
 WIRES: dict[str, str] = {
     "jsonrpc": "robotd JSON-RPC",
     "zmq": "ZeroMQ hosts",
-    "cockpit": "MOSS cockpit",
 }
 """What a backend of a `wire` adapter speaks, named for the box's own line."""
 

@@ -2,6 +2,11 @@
 
 **Status:** accepted · **Date:** 2026-11-05 · Extends [ADR-0017](0017-robot-adapters-and-manifest.md) (a robot is an adapter that declares a manifest) and [ADR-0037](0037-adapters-are-their-own-packages.md) (an adapter is its own package) · Amends [ADR-0022](0022-per-adapter-upstream-refs.md) (a package may import another package's VERIFIED refs when it speaks that package's protocol) · Implemented in 0.33.0 by the changes that follow this record: the Huebot body in `roboglot-microduck`, the arm's robot types in `roboglot-lerobot`, and the tiers and described bodies of [ADR-0076](0076-every-backend-has-a-tier-and-bound-code-names-its-owner.md) and [ADR-0077](0077-a-body-roboglot-only-describes-is-one-yaml-in-the-core.md) · Documented in [docs/adapters/writing-an-adapter.md](../adapters/writing-an-adapter.md#three-layers-four-tiers-one-rule)
 
+**Amended 2026-12-15:** the Huebot adapter was removed, so the Microduck is the one body of its
+family Roboglot ships. The family's `Body` record, its skill gating and its one path to an adapter
+stay, for a body that joins it, and the tests hold them with a stand-in body. See the CHANGELOG's
+Unreleased entry.
+
 ## Context
 
 Nine robots join Roboglot through nine adapters, each its own package, and fifteen more are
