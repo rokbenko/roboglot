@@ -20,7 +20,8 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   `ROBOGLOT_CACHE_DIR no longer does anything and this run ignores it: it went with the
   simulators, so delete it`, and the two get the line a renamed variable gets, `set
   ROBOGLOT_DECISION_PRICE instead` and `set ROBOGLOT_LIVE_DECISION instead`. The command goes on
-  as before.
+  as before. `ROBOGLOT_MOSS_TOKEN`, which went with the MOSS adapter in this release, gets the
+  seven's line, ending `it went with the MOSS adapter, so delete it`.
 
 ### Changed
 

@@ -12,8 +12,9 @@ Guarded elsewhere, and not repeated: `--team N` (`tests/test_cli_pilots.py`), th
 task-file settings (`tests/test_glotfile.py`) and `list-llms` (`tests/test_llm_wording.py`).
 
 The removed variables are named on stderr when one is set, by the owner's answer: the seven
-that went with the simulators, and the two the removal of `--jev` renamed without a word. Their
-rows are at the end. The three `ROBOGLOT_TRACE*` names have theirs in `tests/test_cli_log.py`.
+that went with the simulators, the one that went with the MOSS adapter, and the two the removal
+of `--jev` renamed without a word. Their rows are at the end. The three `ROBOGLOT_TRACE*` names
+have theirs in `tests/test_cli_log.py`.
 """
 
 from __future__ import annotations
@@ -193,6 +194,10 @@ GONE_WITH_THE_SIMULATORS = [
 """The seven the changelog's 0.35.0 section says went with the simulators: five the simulators
 and the onboard service read, and two the test suite read. None has a successor."""
 
+GONE_WITH_THE_MOSS_ADAPTER = ["ROBOGLOT_MOSS_TOKEN"]
+"""The one variable the MOSS adapter alone read, which went with it in 0.36.0. It has no
+successor."""
+
 RENAMED_WITHOUT_A_WORD = [
     ("ROBOGLOT_JEV_PRICE", "ROBOGLOT_DECISION_PRICE"),
     ("ROBOGLOT_LIVE_JEV", "ROBOGLOT_LIVE_DECISION"),
@@ -220,6 +225,20 @@ def test_a_variable_that_went_with_the_simulators_is_named_once_when_it_is_set(
     said = _stderr_lines(name, monkeypatch)
     assert said == [
         f"{name} no longer does anything and this run ignores it: it went with the simulators, "
+        "so delete it"
+    ], said
+
+
+@pytest.mark.parametrize("name", GONE_WITH_THE_MOSS_ADAPTER)
+def test_a_variable_that_went_with_the_moss_adapter_is_named_once_when_it_is_set(
+    name: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The MOSS adapter went in 0.36.0 with the token only it read, and a `.env` written for a
+    MOSS rover keeps that line. It gets the line the simulators' variables get, naming what it
+    went with, and the command answers as before."""
+    said = _stderr_lines(name, monkeypatch)
+    assert said == [
+        f"{name} no longer does anything and this run ignores it: it went with the MOSS adapter, "
         "so delete it"
     ], said
 

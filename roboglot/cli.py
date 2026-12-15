@@ -593,11 +593,15 @@ simulators and the onboard service read, and two the test suite read (CHANGELOG.
 here and nowhere else in the package, since this is what says they do nothing
 (`tests/test_docs.py`)."""
 
+_GONE_WITH_THE_MOSS_ADAPTER = ("ROBOGLOT_MOSS_TOKEN",)
+"""The variable that went with the MOSS adapter in 0.36.0, which only that adapter read, with
+nothing in its place (CHANGELOG.md)."""
+
 
 def _warn_old_spellings() -> None:
     """Say it once per process, for each name this release stopped reading and finds set: a
     renamed one with its new name, and one that went with nothing in its place
-    (`_GONE_WITH_THE_SIMULATORS`) with the word to delete it.
+    (`_GONE_WITH_THE_SIMULATORS`, `_GONE_WITH_THE_MOSS_ADAPTER`) with the word to delete it.
 
     Only variables are left here. A flag or a subcommand that is gone fails loudly: Click
     refuses it, names it, and nothing runs. A variable that is gone goes quiet, and the quiet
@@ -627,12 +631,16 @@ def _warn_old_spellings() -> None:
     ):
         if os.environ.get(gone):
             _deprecated(f"{gone} is not read any more and this run ignores it; set {now} instead")
-    for gone in _GONE_WITH_THE_SIMULATORS:
-        if os.environ.get(gone):
-            _deprecated(
-                f"{gone} no longer does anything and this run ignores it: it went with the "
-                "simulators, so delete it"
-            )
+    for went_with, names in (
+        ("the simulators", _GONE_WITH_THE_SIMULATORS),
+        ("the MOSS adapter", _GONE_WITH_THE_MOSS_ADAPTER),
+    ):
+        for gone in names:
+            if os.environ.get(gone):
+                _deprecated(
+                    f"{gone} no longer does anything and this run ignores it: it went with "
+                    f"{went_with}, so delete it"
+                )
 
 
 def _terminal_header() -> list[str]:
