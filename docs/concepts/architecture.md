@@ -550,7 +550,7 @@ never imported by Roboglot.
   signature and the passport's dates among them, and builds the view a reader shows.
 * **`keys.py`:** Ed25519 as a `did:key`.
 * **`jws.py`:** the one signature format, compact JWS over exact bytes.
-* **`strict.py`:** JSON with no duplicate members.
+* **`strict.py`:** JSON with no duplicate members, and a passport nested 32 levels at most.
 * **`fetch.py`:** one URL fetched under the fetch rules.
 * **`beacon.py`:** the beacon as plain data: the DNS-SD record at version 2 and the 31 bytes of
   the Bluetooth advert.

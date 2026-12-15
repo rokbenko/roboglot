@@ -49,6 +49,8 @@ the good passports were signed on 2026-10-28 for a year.
 | [oversized.json](oversized.json) | refused | 8,492 bytes, over the 8,192 a reader must accept (rule 1) |
 | [bad-id.json](bad-id.json) | refused | a `urn:uuid` id: an id names a key (rule 3) |
 | [too-long-validity.json](too-long-validity.json) | refused | `expires` is 426 days after `issued`, over 400 (rule 5) |
+| [deepest-nesting.json](deepest-nesting.json) | valid | its arrays reach 32 levels, the passport itself being level 1, the most section 2.1 allows, and the extension holding them is ignored |
+| [too-deep.json](too-deep.json) | refused | the same, one level deeper (rule 2) |
 
 ## Signed passports
 

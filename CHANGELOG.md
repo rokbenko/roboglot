@@ -9,8 +9,38 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
 
 ## [Unreleased]
 
+### Changed
+
+- **A passport nests 32 levels deep at most, and every reader refuses a deeper one alike.** The
+  specification set no bound, so Python set it, and where it stopped moved: Roboglot on Python 3.11
+  refused a passport about 1,000 levels deep, on 3.12 one about 3,000 deep, and on 3.14 it read
+  any depth that fits in 8,192 bytes. Two robots could disagree about one passport. Now a passport
+  whose objects and arrays go deeper than 32 levels, the passport itself being the first, is
+  refused under rule 2 on every Python, with `it nests objects or arrays more than 32 levels
+  deep`, and Roboglot never signs one. The specification says so in section 2.1 and stays at 1.0,
+  and two new test vectors hold a passport 32 levels deep, which is read, and one 33 deep, which is
+  refused. Roboglot's own passports nest 3 levels.
+- **Breaking. A robot posts its hello to a loopback address only when its own process announced
+  that record.** A LAN record from another machine could name `127.0.0.1`, anywhere in
+  `127.0.0.0/8`, `::1`, or one of those written as IPv6, and the robot posted its signed hello to
+  whatever listened at that port on its own machine. Such an address is dropped from a record now
+  unless the robot's own process announced a record of that very name, address and port, and a
+  record left with none is no robot found and counts in `lan_passed_over`. The library keeps no
+  sender with what it hears, so a record another process on the same machine announced is
+  dropped too. Two Roboglot processes on a machine with no network at all, which announce
+  `127.0.0.1`, no longer meet over DNS-SD. With a network they announce the machine's LAN address
+  and meet as before, robots on the `sim` board meet through its own network as before, and a
+  link-local address is kept, so two robots on a cable with no DHCP still meet.
+
 ### Documentation
 
+- **The Passport security page says that a robot whose clock is behind can accept an expired
+  passport.** A robot that boots with its clock earlier than the newest time it has trusted, such
+  as one with no real-time clock before a time server answers, can accept a passport that expired
+  while it was off. The page said only that a passport outside its dates is refused and that a
+  robot whose clock reads before its own passport's `issued` stops talking. Its row on a wrong
+  clock now states the limit, and what `roboglot onboard preflight` warns of. What a robot does
+  has not changed.
 - **`RELEASING.md` says how many new projects PyPI takes in a day.** One account can create four
   in any 24 hours, and as many from one address, each slot free again a day after the project
   that took it. RELEASING.md said to wait 15 minutes and then up to two hours, far short of a

@@ -5,6 +5,7 @@ in test_lan.py; the records are the ones `passport_record` registers."""
 from __future__ import annotations
 
 import enum
+from dataclasses import replace
 from types import SimpleNamespace
 from typing import Any
 
@@ -283,6 +284,132 @@ def test_a_record_naming_only_an_address_no_robot_can_be_at_is_no_robot_found(
     found = record_from_info(record(nowhere, "10.0.0.9"))
     assert found is not None and found.host == "10.0.0.9"
     assert nowhere not in found.addresses
+
+
+# ── loopback: only a record this process announced ─────────────────────────────────────────
+
+
+class Registrar:
+    """Stands in for `zeroconf.Zeroconf` where a record is announced, with the record itself as
+    its `ServiceInfo` (`info_factory=lambda r: r`)."""
+
+    def __init__(self) -> None:
+        self.registered: list[Any] = []
+
+    def register_service(self, info: Any) -> None:
+        self.registered.append(info)
+
+    def unregister_service(self, info: Any) -> None:
+        if info in self.registered:
+            self.registered.remove(info)
+
+    def close(self) -> None:
+        pass
+
+
+def lan_record(address: str, *, instance: str = "courier", port: int = 8790) -> Any:
+    return passport_record(
+        instance=instance,
+        port=port,
+        short_id=SHORT_ID,
+        digest="ab" * 8,
+        beacon=new_beacon_id(),
+        host="robot.local.",
+        addresses=[address],
+    )
+
+
+def announced_here(record: Any) -> Any:
+    from roboglot.lan.passports import announce_passport
+
+    return announce_passport(record, zc=Registrar(), info_factory=lambda r: r)
+
+
+LOOPBACKS = ["127.0.0.1", "127.8.9.10", "::1", "::ffff:127.0.0.1", "::ffff:127.255.0.1"]
+
+
+@pytest.mark.parametrize("loopback", LOOPBACKS)
+def test_a_loopback_record_this_process_did_not_announce_is_dropped(loopback: str) -> None:
+    """A record from another machine that named a loopback address made this robot post its
+    signed hello to a service of its own machine, whatever listened there. Only a record this
+    process announced may lead to loopback now; a record naming a real address beside one is
+    read at the real one, and the browse counts a record left with nothing as passed over."""
+    assert record_from_info(lan_record(loopback)) is None
+    found = record_from_info(replace(lan_record(loopback), addresses=(loopback, "10.0.0.9")))
+    assert found is not None and found.host == "10.0.0.9"
+    assert loopback not in found.addresses
+    module, zc = Zeroconf(), Zc()
+    browser = PassportBrowser(zc=zc, zeroconf=module).start()
+    name = lan_record(loopback).name
+    zc.infos[name] = lan_record(loopback)
+    changed(module, name, Change.Added)
+    assert browser.records() == [] and browser.passed_over() == 1
+
+
+def test_a_loopback_record_named_as_one_this_process_announced_is_dropped_elsewhere() -> None:
+    """The instance name is the one thing a record says that another host can copy freely. A
+    loopback record that takes the name of one this process announced, at another loopback
+    address or on another port, is still somebody else's, and is dropped. Only the very name,
+    address and port this process announced lead to it, an IPv4 address written as IPv6
+    among them."""
+    ours = lan_record("127.0.0.1")
+    announcement = announced_here(ours)
+    try:
+        assert record_from_info(lan_record("127.0.0.2")) is None
+        assert record_from_info(lan_record("::1")) is None
+        assert record_from_info(lan_record("127.0.0.1", port=8791)) is None
+        assert record_from_info(lan_record("127.0.0.1", instance="courier-2")) is None
+        found = record_from_info(lan_record("127.0.0.1"))
+        assert found is not None and (found.host, found.port) == ("127.0.0.1", 8790)
+        mapped = record_from_info(lan_record("::ffff:127.0.0.1"))
+        assert mapped is not None and mapped.port == 8790
+    finally:
+        announcement.close()
+
+
+def test_a_robot_announced_and_browsed_by_this_process_on_loopback_keeps_meeting() -> None:
+    """Two robots in one process on one machine meet over loopback, as the suite's test of the
+    real library does: a browse finds the record this process announced at 127.0.0.1, by its
+    beacon id, as it did before loopback records from elsewhere were dropped."""
+    record = lan_record("127.0.0.1")
+    announcement = announced_here(record)
+    try:
+        module, zc = Zeroconf(), Zc()
+        browser = PassportBrowser(zc=zc, zeroconf=module).start()
+        zc.infos[record.name] = record
+        changed(module, record.name, Change.Added)
+        beacon = record.properties["bt"]
+        assert browser.lookup(beacon) == LanRecord("127.0.0.1", 8790, SHORT_ID, beacon)
+        assert browser.passed_over() == 0
+    finally:
+        announcement.close()
+
+
+def test_a_loopback_record_withdrawn_by_this_process_is_dropped_from_then_on() -> None:
+    """A record this process announced and then withdrew is no longer its own: another process
+    or host may announce the same name, address and port next, so once `close()` has run the
+    record is dropped like any other loopback record, and closing twice changes nothing."""
+    record = lan_record("127.0.0.1")
+    announcement = announced_here(record)
+    assert record_from_info(record) is not None
+    announcement.close()
+    assert record_from_info(record) is None
+    announcement.close()
+    assert record_from_info(record) is None
+    # two announcements of one record: withdrawing one leaves the other's
+    first, second = announced_here(record), announced_here(record)
+    first.close()
+    assert record_from_info(record) is not None
+    second.close()
+    assert record_from_info(record) is None
+
+
+@pytest.mark.parametrize("link_local", ["169.254.10.20", "fe80::1c2b:3aff:fe4d:5e6f"])
+def test_a_link_local_record_is_kept(link_local: str) -> None:
+    """Two robots on one cable with no DHCP reach each other at link-local addresses, and the
+    owner chose to keep that setup: such a record is read as before, wherever it came from."""
+    found = record_from_info(lan_record(link_local))
+    assert found is not None and found.host == link_local
 
 
 def test_without_zeroconf_installed_the_browser_names_the_extra(

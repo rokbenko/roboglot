@@ -78,6 +78,40 @@ def test_nesting_deep_enough_to_blow_the_stack_is_refused_not_crashed() -> None:
     assert refused(b"[" * 4000 + b"]" * 4000).rule == "rule 2"  # 8000 bytes: under rule 1
 
 
+def nested(levels: int) -> bytes:
+    """A passport whose objects and arrays go `levels` deep, the passport itself being level 1:
+    an unknown extension (level 3) holding an array nested the rest of the way down. Written as
+    text, since Python's own `json` cannot write what is deeper than it can recurse."""
+    down = levels - 3
+    return raw(passport())[:-1] + b', "ext": {"org.example.deep": {"x": %s}}}' % (
+        b"[" * down + b"]" * down
+    )
+
+
+def test_a_passport_nests_32_levels_at_most_and_deeper_is_refused_in_one_sentence() -> None:
+    """The spec set no bound on how deep a passport nests, so the interpreter set it: Python 3.12
+    refused one about three thousand levels deep, as nested too deeply to read, and 3.14 read it,
+    so two readers of one passport disagreed. A passport nests 32 levels at most now (spec 2.1),
+    and anything deeper is refused under rule 2 in one sentence whether the parser gave up on it
+    or followed it all the way down. This fails again if the bound goes, or if the parser's own
+    limit speaks in other words."""
+    bound = document.MAX_LEVELS
+    assert bound == 32
+    assert isinstance(document.read(nested(bound), now=NOW), document.Reading)
+    said = f"it nests objects or arrays more than {bound} levels deep"
+    one_more = refused(nested(bound + 1))
+    assert (one_more.rule, str(one_more)) == ("rule 2", said)
+    # as deep as 8,192 bytes go, past the limit of every Python Roboglot supports but the newest
+    deepest = 3 + (document.MAX_BYTES - (len(nested(4)) - 2)) // 2
+    assert document.MAX_BYTES - 1 <= len(nested(deepest)) <= document.MAX_BYTES
+    very_deep = refused(nested(deepest))
+    assert (very_deep.rule, str(very_deep)) == ("rule 2", said)
+    # signed by its owner, it is refused the same way
+    token = jws.sign(nested(bound + 1), OWNER, document.PASSPORT_TYP)
+    signed = refused(token)
+    assert (signed.rule, str(signed)) == ("rule 2", said)
+
+
 def test_something_that_is_not_an_object_is_refused() -> None:
     assert refused(b"[1, 2]").rule == "rule 2"
 
