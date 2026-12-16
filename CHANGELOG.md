@@ -146,6 +146,19 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   guide for the page does, that they can also point a run at a server of their own, which then
   receives your vendor key, and start paid Hugging Face endpoints. Nothing is refused for it, so
   an LLM address behind a company proxy works as before.
+- **Breaking. Roboglot's AlohaMini host refuses to start on an address beyond loopback unless
+  `--allow-no-token` is given.** Upstream's host binds its ports on every address the robot has,
+  and nothing on its wire says who is speaking, so anything that could reach the robot could drive
+  its wheels, its lift and its arms, and the wrapper started it so without a word. An AlohaMini
+  driven from another computer now stops at start, exit code 2, and says the two ways on. The new
+  `--bind 127.0.0.1` keeps upstream's sockets to the robot, for an ssh tunnel, and starts with no
+  flag. `--allow-no-token` starts it on every address, on purpose, and warns. `--check` works as
+  before, and the wrapper's `roboglot_host_version` is `2`.
+- **All six cameras of an `alohamini2edu` reach the pilot.** Roboglot took five cameras from an
+  AlohaMini, the most upstream's config declares for any other AlohaMini, so one of the edu's six
+  never reached the pilot, and each connect warned that it was left out. It takes six now, and the
+  largest reply it reads rises from 32,152,576 bytes to 38,373,376, six cameras' 1080p frames at
+  their raw size. A host that names more than six still has the rest left out, with the warning.
 
 ### Removed
 
@@ -197,6 +210,15 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   failed. A stop that had held the joint before the goal came said it had no recent reading to
   hold it from. A refused goal that no word carried before is taken back now: no word carries it,
   and a stop that held the joint says it is held.
+- **Each of the three words of a stop to an older AlohaMini host is written to its bus.** Roboglot
+  says such a stop three times, since one lost serial packet loses it, and said them one after the
+  other, within one cycle of the host's loop. The host takes the newest command once a cycle, so as
+  a rule it wrote one of the three, and one lost packet left the base and the lift to its watchdog,
+  a second later. The three go a cycle of the slowest older host apart now, 33 ms, and the host
+  writes each. That makes such a stop 67 ms longer, and a connect too, since its first stop goes
+  in an older host's words before the host has answered. The second and the third are left out
+  where a verb's word went out since, which they would undo, or the link was closed since. A
+  newer host's stop, said again after each answer, is as it was.
 
 ### Documentation
 
