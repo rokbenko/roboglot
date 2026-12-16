@@ -301,6 +301,12 @@ class AlohaMiniAdapter:
         return tuple(str(j) for j in getattr(self.transport, "stop_left_going", ()) or ())
 
     @property
+    def stop_sent_meanwhile(self) -> tuple[str, ...]:
+        """Those of them sent a goal while the stop went on (`zmq_host._under_way`), proxied for
+        the same reason."""
+        return tuple(str(j) for j in getattr(self.transport, "stop_sent_meanwhile", ()) or ())
+
+    @property
     def stop_error(self) -> str | None:
         """Why the last stop could not be sent, or is not known to have reached the host
         (`zmq_host.AlohaMiniZmq.stop`). Proxied for the same reason: the core verbs and the

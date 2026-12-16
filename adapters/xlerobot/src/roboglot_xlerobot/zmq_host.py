@@ -256,6 +256,15 @@ class XLerobotZmq:
         self.holding: dict[str, bool] = dict.fromkeys(ARMS, False)
         self._unheld: set[str] = set()
         """The arm joints sent a goal that no stop has held since (`_hold_the_arms`)."""
+        self._holds_tried = 0
+        """How many times a stop has held the arms, or tried to (`_hold_the_arms`)."""
+        self._unread_in: dict[str, int] = {}
+        """For each arm joint, the last of those tries that found it on its way with no recent
+        reading to hold it from, by that count (`_under_way`)."""
+        self._asks = 0
+        """How many goals the arm joints have been sent (`send_intent`)."""
+        self._asked_for: dict[str, int] = {}
+        """Which of those last sent each arm joint a goal, by that count (`_under_way`)."""
         self._stop_holds: dict[str, float] = {}
         """Where the stops under way have held joints, which every word of theirs names whatever
         has been asked for since (`_stop_locked`). Made anew at each hold, and emptied as the last
@@ -265,6 +274,9 @@ class XLerobotZmq:
         self.stop_left_going: tuple[str, ...] = ()
         """The joints the last stop could not hold, for want of a recent reading, and those sent a
         goal again while it went on: any of them may go on to its goal."""
+        self.stop_sent_meanwhile: tuple[str, ...] = ()
+        """Those of them sent a goal while it went on that a stop under way held, or that no hold
+        found on their way meanwhile with no reading to hold them from (`_under_way`)."""
         self.stop_error: str | None = None
         """Why the last stop could not be sent, or is not known to have reached the host, or
         None. A stop never raises: the core verbs and the executor read this instead."""
@@ -281,8 +293,15 @@ class XLerobotZmq:
             raise TransportError("xlerobot: not connected")
         return self._link
 
-    def _send_locked(self, payload: dict[str, float]) -> None:
+    def _send_locked(self, wheels: dict[str, float]) -> None:
+        """Write a word that is not a stop's: the wheels as it was asked for (`wheels`), and the
+        arms as what Roboglot wants of them stands as it is written (`_desired`). Built before it
+        waited for the lock, a verb's word that waited out a stop carried the goal the stop had held
+        the arm short of, and written after the stop's last word it was the newest the host had: the
+        arm went on toward that goal until the next word, after the stop's caller was told it was
+        held. A stop's own word is built as it is written too (`_stop_locked`)."""
         with self._lock:
+            payload = {**self._desired, **wheels}
             self._require_link().send(json.dumps(payload))
 
     def _stop_locked(self, began: dict[str, float]) -> None:
@@ -530,7 +549,10 @@ class XLerobotZmq:
                 if unknown:
                     return Ack(accepted=False, reason=f"unknown joints {unknown}")
                 # on its way before it has the goal, so a stop's thread never reads it as held
-                self._unheld.update(f"{k}.pos" for k in goals if not k.endswith("gripper"))
+                going = [f"{k}.pos" for k in goals if not k.endswith("gripper")]
+                self._asks += 1
+                self._unheld.update(going)
+                self._asked_for.update(dict.fromkeys(going, self._asks))
                 self._desired.update({f"{k}.pos": v for k, v in goals.items()})
                 self._halt_base()  # upstream writes the wheels on every action
             case "gripper":
@@ -559,7 +581,8 @@ class XLerobotZmq:
             case _:
                 return Ack(accepted=False, reason=f"an XLeRobot cannot {intent.kind}")
         try:
-            await self._call(self._send_locked, dict(self._desired))
+            # the wheels as this leaves them, and the arms as they stand when it is written
+            await self._call(self._send_locked, {key: self._desired[key] for key in _VEL_KEYS})
         except TransportError as e:
             return Ack(accepted=False, reason=str(e))
         return Ack()
@@ -580,15 +603,30 @@ class XLerobotZmq:
         each of their words until the last of them ends (`_stop_holds`), and as each ends it says
         which joints may go on (`stop_left_going`): those it could not hold, and those sent a goal
         again while it went on, which the verb's own word can still carry once the stops are over.
-        Worked out only at the hold, it left those out, and a stop said such an arm was held."""
+        Worked out only at the hold, it left those out, and a stop said such an arm was held. Those
+        sent a goal since it began are told apart (`stop_sent_meanwhile`): held by a stop under way,
+        whose words named them at that hold until the goal came, or going nowhere as the arms were
+        held, they were said to have had no recent reading. One that a hold found on its way while
+        this went on, with no reading to hold it from, and that no stop under way held, is still
+        said to have had none (`_unread_in`), though a goal came for it meanwhile: the words of the
+        stops left it out, and it goes on to whichever goal the host has."""
         self._stops += 1
+        asks, tried = self._asks, self._holds_tried
         try:
             yield
         finally:
             self._stops -= 1
+            holds = self._stop_holds
             if not self._stops:
                 self._stop_holds = {}
             self.stop_left_going = tuple(sorted(k.removesuffix(".pos") for k in self._unheld))
+            asked, unread = self._asked_for, self._unread_in
+            sent = [
+                key
+                for key in self._unheld
+                if asked.get(key, 0) > asks and (key in holds or unread.get(key, 0) <= tried)
+            ]
+            self.stop_sent_meanwhile = tuple(sorted(k.removesuffix(".pos") for k in sent))
 
     def _halt_base(self) -> None:
         for key in _VEL_KEYS:
@@ -641,7 +679,10 @@ class XLerobotZmq:
         had not caught up, which sent the arm back to zero (ADR-0026), and one that had sat unread
         while the host stalled sent an arm back as far as it had travelled in the stall. Failing
         that, the joint goes on to the goal it was sent, the transport says so, and the next stop
-        tries again.
+        tries again. Each try is counted, and the joints it finds on their way with no reading to
+        hold them from are noted by it (`_unread_in`): a stop that leaves one going says it had no
+        reading to hold it from, though a goal came for it while the stop went on, unless a stop
+        under way had held it (`_under_way`).
 
         A joint is held once for each goal it is sent. A servo under load reads below its goal,
         so sending it its reading lets it sink by that much, and every failed verb ends in a
@@ -655,11 +696,13 @@ class XLerobotZmq:
         (`_stop_locked`), and one written a joint at a time could be copied halfway, one joint held
         and the next still on its way. A hold is one of the holds every word of the stops under way
         names (`_stop_holds`), noted there first."""
+        self._holds_tried += 1
         if fresh:
             held = {key: self._state[key] for key in self._unheld & set(self._state)}
             self._stop_holds = {**self._stop_holds, **held}
             self._desired = {**self._desired, **held}
             self._unheld -= set(self._state)
+        self._unread_in.update(dict.fromkeys(self._unheld, self._holds_tried))
         self.stop_left_going = tuple(sorted(k.removesuffix(".pos") for k in self._unheld))
 
     async def subscribe(self, topic: str) -> AsyncIterator[dict[str, Any]]:  # type: ignore[override]
