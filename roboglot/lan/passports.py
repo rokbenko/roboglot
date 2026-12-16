@@ -69,13 +69,58 @@ def passport_record(
     )
 
 
+#: What a record is matched by when it names a loopback address: its instance name, case folded
+#: as DNS compares names, the address it names, and its port.
+_Key = tuple[str, str, int]
+
+
+class PassportAnnouncement(Announcement):
+    """An `Announcement` this process remembers until `close()`, so a browse of this process
+    keeps the loopback record it names. Each is remembered on its own: two announcements of one
+    record are two, and withdrawing one leaves the other's."""
+
+    def close(self) -> None:
+        try:
+            super().close()
+        finally:
+            with _ANNOUNCED_LOCK:
+                _ANNOUNCED.pop(id(self), None)
+
+
+#: The records this process announced and has not withdrawn, by the `id` of the announcement,
+#: which the entry holds so the id stays its own. A loopback record leads to a robot only when
+#: it is one of these: python-zeroconf keeps no sender with what it hears, and nothing another
+#: host sends can write here, so this is the proof that a loopback address is one a robot of
+#: this process listens on, and not a service another host pointed this robot at. The browse
+#: reads it on zeroconf's thread while the service announces and withdraws on others, so every
+#: touch holds the lock.
+_ANNOUNCED: dict[int, tuple[PassportAnnouncement, frozenset[_Key]]] = {}
+_ANNOUNCED_LOCK = threading.Lock()
+
+
+def _keys(name: str, addresses: Sequence[str], port: int) -> frozenset[_Key]:
+    ips = (_ip(a) for a in addresses)
+    return frozenset((name.casefold(), str(ip), port) for ip in ips if ip is not None)
+
+
+def _announced_here(name: str, address: str, port: int) -> bool:
+    """Whether this process announced, and has not withdrawn, a record of this very name,
+    address and port."""
+    wanted = _keys(name, (address,), port)
+    if not wanted:
+        return False
+    with _ANNOUNCED_LOCK:
+        return any(wanted <= keys for _, keys in _ANNOUNCED.values())
+
+
 def announce_passport(
     record: ServiceRecord,
     *,
     zc: Any = None,
     info_factory: Callable[[ServiceRecord], Any] | None = None,
-) -> Announcement:
-    """Register `record`; `close()` the result to withdraw it. Fakes as `lan.announce` takes."""
+) -> PassportAnnouncement:
+    """Register `record`; `close()` the result to withdraw it. Fakes as `lan.announce` takes.
+    Until then a browse in this process keeps the record where it names a loopback address."""
     owns = False
     if info_factory is None:
         zeroconf = require_zeroconf("advertising a robot passport")
@@ -87,8 +132,18 @@ def announce_passport(
         if zc is None:
             raise ValueError("info_factory needs a registrar: pass zc=")
         info = info_factory(record)
-    _register(zc, info, owns=owns)
-    return Announcement(record=record, info=info, zc=zc, owns_zc=owns)
+    announcement = PassportAnnouncement(record=record, info=info, zc=zc, owns_zc=owns)
+    # remembered before it goes out, so this process's own browse never hears it as a stranger's
+    with _ANNOUNCED_LOCK:
+        keys = _keys(record.name, record.addresses, record.port)
+        _ANNOUNCED[id(announcement)] = (announcement, keys)
+    try:
+        _register(zc, info, owns=owns)
+    except BaseException:
+        with _ANNOUNCED_LOCK:
+            _ANNOUNCED.pop(id(announcement), None)
+        raise
+    return announcement
 
 
 def beacon_from_info(info: Any) -> Beacon | None:
@@ -150,7 +205,8 @@ class PassportBrowser:
         self.resolve_ms = resolve_ms
         self.max_records = max_records
         self._records: dict[str, LanRecord] = {}
-        #: the names of records passed over for naming only an address no robot can be at
+        #: the names of records passed over for naming only addresses that lead to no robot of
+        #: theirs: unspecified, multicast, or a loopback address this process did not announce
         self._nowhere: set[str] = set()
         self._lock = threading.Lock()
         self._browser: Any = None
@@ -193,7 +249,8 @@ class PassportBrowser:
 
     def passed_over(self) -> int:
         """How many records the browse holds now that name only an address no robot can be at,
-        unspecified or multicast, and so lead to no robot."""
+        unspecified or multicast, or a loopback address this process did not announce, and so
+        lead to no robot."""
         with self._lock:
             return len(self._nowhere)
 
@@ -222,41 +279,63 @@ def record_from_info(info: Any) -> LanRecord | None:
 
 
 def _read_record(info: Any) -> tuple[LanRecord | None, bool]:
-    """`record_from_info`, and whether the record was passed over for naming only an address
-    no robot can be at."""
+    """`record_from_info`, and whether the record was passed over for naming only addresses
+    that lead to no robot of its own: no robot's at all, or a loopback address this process did
+    not announce."""
     beacon = beacon_from_info(info)
     if beacon is None or not beacon.beacon_id or not beacon.short_id:
         return None, False
-    # an unspecified or a multicast address is no robot's, and the hello is posted to the
-    # address a record names: such an address is dropped, and a record left with none with it
-    kept = tuple(a for a in beacon.addresses if not _nowhere(a))
+
+    # the hello is posted to the address a record names, so an address that leads to no robot
+    # of the record's is dropped, and a record left with none with it
+    def dropped(address: str) -> bool:
+        return _nowhere(address) or (
+            _loopback(address) and not _announced_here(beacon.instance, address, beacon.port)
+        )
+
+    kept = tuple(a for a in beacon.addresses if not dropped(a))
     if beacon.addresses and not kept:
         return None, True
     host = urlsplit(replace(beacon, addresses=kept).url()).hostname
     if not host:
         return None, False
-    if _nowhere(host):
+    if dropped(host):
         return None, True
     return LanRecord(host, beacon.port, beacon.short_id, beacon.beacon_id, (host, *kept)), False
+
+
+def _ip(address: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
+    """The address `address` is, an IPv4 one written as IPv6 read as the IPv4 address it maps,
+    which Python 3.11's `ipaddress` does not look through by itself; None for a name, or
+    anything else that is not an address."""
+    try:
+        ip = ipaddress.ip_address(address.split("%", 1)[0])
+    except ValueError:
+        return None
+    mapped = ip.ipv4_mapped if isinstance(ip, ipaddress.IPv6Address) else None
+    return mapped if mapped is not None else ip
 
 
 def _nowhere(address: str) -> bool:
     """Whether `address` is one no robot can be at: unspecified or multicast. A name, or
     anything else that is not an address, is left to the hello to bear out, as before."""
-    try:
-        ip = ipaddress.ip_address(address.split("%", 1)[0])
-    except ValueError:
-        return False
-    # an IPv4 address written as IPv6 is the address it maps, which Python 3.11's `ipaddress`
-    # does not look through by itself
-    mapped = ip.ipv4_mapped if isinstance(ip, ipaddress.IPv6Address) else None
-    judged = mapped if mapped is not None else ip
-    return judged.is_unspecified or judged.is_multicast
+    ip = _ip(address)
+    return ip is not None and (ip.is_unspecified or ip.is_multicast)
+
+
+def _loopback(address: str) -> bool:
+    """Whether `address` is this machine's own: 127.0.0.0/8, `::1`, or one of those written as
+    IPv6. A record from anywhere can name one, and a robot that took it would post its signed
+    hello to whatever listens on its own machine. A link-local address is not one, and a record
+    that names one is kept, as the owner chose for robots on a cable with no DHCP."""
+    ip = _ip(address)
+    return ip is not None and ip.is_loopback
 
 
 __all__ = [
     "LanDirectory",
     "LanRecord",
+    "PassportAnnouncement",
     "PassportBrowser",
     "announce_passport",
     "beacon_from_info",

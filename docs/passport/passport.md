@@ -198,6 +198,7 @@ Measured from [the vectors](vectors/README.md).
 | that, signed, as a `.jws` | 1,461 characters |
 | what a writer should stay under | 2,048 bytes |
 | the most a reader must accept | 8,192 bytes |
+| how deep a passport nests, at most | 32 levels, the passport itself being the first |
 | the most a reader reads of one off the network, signed | 12,288 bytes |
 
 ## What a passport leaves out on purpose

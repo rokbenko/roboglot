@@ -2005,7 +2005,7 @@ Anybody can write a robot's side in another language, and check it against the s
 <summary>What the test vectors hold, and how they are written</summary>
 
 - valid passports
-- refused ones: a duplicate member, an oversized one, an unknown major version, one its robot signed, one signed by a key its `owner.id` does not name, a tampered one, an expired one
+- refused ones: a duplicate member, an oversized one, one nested past 32 levels, an unknown major version, one its robot signed, one signed by a key its `owner.id` does not name, a tampered one, an expired one
 - a complete `hello`, with a replayed message that must fail
 - the bytes of a Bluetooth advert and of the link's frames
 
@@ -2020,7 +2020,7 @@ It refuses a document that breaks any of these:
 
 - a valid signature, checked before a word of the document is read, by the key `owner.id` then names
 - at most 8 KB
-- a JSON object with no duplicate members
+- a JSON object with no duplicate members, nested 32 levels deep at most
 - the required members well formed
 - a major version it knows
 - every known member of the right type and length

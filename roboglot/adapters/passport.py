@@ -14,7 +14,7 @@ from typing import Any
 
 from roboglot.adapters.manifest import Figure, RobotManifest
 from roboglot.passport import strict
-from roboglot.passport.document import ESTOPS, VERSION, validate
+from roboglot.passport.document import ESTOPS, MAX_LEVELS, VERSION, validate
 
 #: A `cannot` line is at most this long in a passport (spec 2.2).
 CANNOT_CHARS = 120
@@ -74,7 +74,7 @@ def passport_from_manifest(
     doc["expires"] = _moment(expires)
     # read back the way any reader would, so Roboglot never signs a passport a reader refuses:
     # a manifest's names are freer than a passport's, and this is where that would show
-    validate(strict.loads(strict.dumps(doc), limit=len(strict.dumps(doc))))
+    validate(strict.loads(strict.dumps(doc), limit=len(strict.dumps(doc)), levels=MAX_LEVELS))
     return doc
 
 
