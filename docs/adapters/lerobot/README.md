@@ -395,7 +395,7 @@ hand after that, and the next run or `doctor` drives it back there.
 ### First runs on the arm
 
 The six commands of step 9, **with a hand on the switch.** Each is the proof the next leans on.
-A run folds the arm [as soon as it has connected](#what-connecting-does), so **start each run
+A run folds the arm [once it has connected](#what-connecting-does), so **start each run
 with the arm lying in its fold.**
 
 1. **The rest pose at both ends of a run**,
@@ -1150,7 +1150,8 @@ found. The run around it still moves the arm to its rest pose at both ends.
 
 > [!WARNING]
 > **Start with the arm lying in its fold and your hands out of its way.** A run folds it
-> [as soon as it has connected](#what-connecting-does), with no count for your hands.
+> [once it has connected](#what-connecting-does). Away from its fold it first says so and gives
+> your hands 3 seconds, and Ctrl-C or q in them stops the run with nothing moved.
 
 **A real arm needs a name and a [rest pose](#why-a-real-arm-needs-one).** `arm-01` is the
 registered name its pose is kept under. A spec on its own carries no such name, so it is refused
@@ -2035,8 +2036,8 @@ This arm falls when its torque goes, and nothing in LeRobot stops a move if Robo
 > **Know these before anything moves.**
 >
 > * **Connecting takes torque off every motor for a moment,** so support an arm that is not in
->   its fold. **A run then folds it at once: never start one on an arm you hold up**
->   ([below](#what-connecting-does)).
+>   its fold. **A run then folds it after a count of 3 seconds: take your hands away when it
+>   says so** ([below](#what-connecting-does)).
 > * **An SO-101 has no brake.** Let go of where it stands, it drops. Roboglot lets go of it at
 >   its [rest pose](#the-rest-pose), when a person holding it asks, and **where it stands when
 >   it refuses an arm it has just connected to** ([below](#when-a-connect-is-refused)).
@@ -2173,10 +2174,26 @@ power.
 `torque_disabled()`, so the arm is limp between the port opening and the configuration landing,
 whatever any rest pose says.
 
-- **Start a run with the arm lying in its fold and your hands out of its way.** A run,
-  `roboglot drive` and an MCP session fold the arm as soon as they have connected, with no count
-  for your hands. So put an arm that is holding itself up
+- **Start a run with the arm lying in its fold and your hands out of its way.** A run, a
+  `roboglot drive` session and an MCP session each fold the arm once it has connected. An arm
+  lying in its fold starts with no wait, so put an arm that is holding itself up
   [down first](#your-arm-is-holding-itself-up-right-now).
+- **Where the arm does not read at its rest pose,** each first says it is folding it in 3 seconds
+  and to take your hands away, the words and the seconds of `roboglot robot release`. A stop in
+  them ends it with nothing moved: the arm keeps its torque where it stands, and the close says
+  so. So does a stop while the arm is still connecting, and a stop after a heartbeat that has
+  failed or a team that has stopped its members.
+- **A team says each member's count under the member's name,** with `--no-log` too. Captured
+  with `arm-01m` in a team:
+
+  ```
+  arm-01m: folding the arm to its rest pose in 3 s: take your hands away from it
+    now. Ctrl-C or q stops it before it moves
+  ```
+
+- **Each names its own stop:** Ctrl-C or q for a run at a terminal, Ctrl-C for drive's terminal,
+  and Stop in the page behind the page. An MCP session says it in its log and names none, since
+  nobody there has a key, and only a Ctrl-C where the server runs stops it.
 - **Support the arm for anything else that connects,** a dry run and a `doctor` probe included,
   unless it lies in its fold. `doctor` says so before it connects to a body that is handed to
   people, and says what follows the connect. Captured on `lerobot:mock` registered as `arm-01m`
@@ -2420,7 +2437,7 @@ A rest pose belongs to a **registered** robot, and there is no `--rest-pose` fla
 
 | When | What happens |
 |---|---|
-| the start of every run | the arm is driven to the pose as soon as it has connected, [with no count for your hands](#what-connecting-does), before the pilot gets control. So what the LLM improvises from is the same arm every time. A run that cannot get there aborts **before the first LLM call** |
+| the start of every run | the arm is driven to the pose once it has connected, before the pilot gets control. Away from the pose a run first [gives your hands 3 seconds](#what-connecting-does), and a press in them stops the run with nothing moved. So what the LLM improvises from is the same arm every time. A run that cannot get there aborts **before the first LLM call** |
 | the end of every run | the arm is driven to the pose between the `stop` and the disconnect, the only window in which putting it down changes whether it falls. It happens on every exit path there is: success, failure, infeasible, a spent budget, an abort, an error and Ctrl-C. Where that move misses, a run at a terminal asks you [two questions](#the-same-two-questions-at-the-end-of-a-run), and Enter at the second drops the arm into your hands |
 | a `--by-hand` run | the rest move still happens first, which is what makes the release [at that pose](#placing-it-by-hand) safe. **Lift every joint inside its travel before you press Enter**, or Roboglot [refuses to take hold](#when-roboglot-refuses-to-take-hold) and the arm is not folded at the end. Otherwise the run ends back at the pose |
 | a dry run | [nothing](#the-rehearsal---dry-run) |

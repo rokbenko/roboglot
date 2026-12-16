@@ -70,6 +70,35 @@ def test_the_demo_task_file_runs_with_no_registry_and_no_key(tmp_path: Path) -> 
         assert (_newest(tmp_path) / "robots" / name / "transcript.jsonl").exists()
 
 
+@pytest.mark.parametrize("log", ["--no-log", "--log"])
+def test_a_members_count_before_its_arms_fold_is_said_once_whatever_the_log(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, log: str
+) -> None:
+    """A member has nobody as its `person`, so the count before its arm's first fold reached the
+    terminal through the member's log view alone, and `--no-log` shows a status line only: the
+    hands at the arm got their seconds and not a word. It is said at the terminal either way now,
+    once. The arm is the demo's mock, given a rest pose away from where it stands."""
+    from roboglot.adapters import factory
+    from roboglot.release import STOPS_AT_THE_KEYS, folding_in
+
+    build = factory.make_adapter
+    rest = {"shoulder_pan": 12.0, "shoulder_lift": -80.0, "elbow_flex": 78.0, "wrist_flex": 6.0}
+
+    def posed(spec: Any, **kwargs: Any) -> Any:
+        if spec.name == "arm":
+            kwargs = kwargs | {"rest_pose": rest}
+        return build(spec, **kwargs)
+
+    monkeypatch.setattr("roboglot.team.pilots.make_adapter", posed)
+    args = [arg for arg in _run_args(tmp_path) if arg != "--no-log"]
+    result = runner.invoke(app, ["run", "team-hello", *args, log])
+    assert result.exit_code == 0, result.output
+    # its first clause, which the member's log view does not wrap: a wrapped line there carries
+    # the member's name at its start
+    words = folding_in("the arm", STOPS_AT_THE_KEYS).split(":")[0]
+    assert result.output.count(words) == 1, result.output
+
+
 def test_three_different_bodies_run_as_one_stored_team(tmp_path: Path) -> None:
     _seed(
         tmp_path,

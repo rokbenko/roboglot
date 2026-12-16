@@ -97,6 +97,12 @@ for the start, the longest move, the slack, the settle and a cancel's wait
 (`transport.CANCEL_WAIT_S`), with room."""
 NOTHING_TO_MOVE_DEG = 0.05
 """A goal this near every reading is one the arm is already at: nothing is sent."""
+NO_COLLISION_CHECK = (
+    "Nothing checks this path for collisions: the arm sweeps straight there in joint space."
+)
+"""What the person who confirms a move is told after its goals, and the LLM in the verb's
+description: Roboglot plans no path and checks none, and the goal goes straight to the controller,
+so the cell's guarding and the controller's own safety are all that cover the sweep."""
 
 NO_TOOL = (
     "no gripper or tool is fitted: what goes on its flange is the integrator's choice, and "
@@ -420,11 +426,13 @@ def rosarm_verbs() -> dict[str, Verb]:
             "trajectory its own controller runs, and wait for it to arrive. Every joint not "
             f"named stays where it is. Arrived means every joint reads within {TOL_DEG:g} "
             "degrees of its goal, so a goal that close to where the joints already read counts "
-            "as arrived whether or not the arm moved. A person confirms every move first.",
+            "as arrived whether or not the arm moved. A person confirms every move first. "
+            f"{NO_COLLISION_CHECK}",
             move_joints,
             MoveJointsParams,
             timeout_s=MOVE_JOINTS_TIMEOUT_S,
             safety_class="confirm",
+            confirm_note=NO_COLLISION_CHECK,
             done_condition=f"every joint reads within {TOL_DEG:g} degrees of its goal",
         ),
     ]
@@ -434,6 +442,7 @@ def rosarm_verbs() -> dict[str, Verb]:
 __all__ = [
     "MOVE_MAX_S",
     "NOT_OFFERED",
+    "NO_COLLISION_CHECK",
     "SPEED_SHARE",
     "TOL_DEG",
     "MoveJointsParams",

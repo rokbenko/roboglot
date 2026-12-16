@@ -60,6 +60,41 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   and the API key in it, and a `.env` that set it was only said on stderr. Every command now
   stops before it starts, exit code 1, naming the variable and the file: set it in your shell to
   debug TLS. An empty one is no key log, as Python reads it, and stops nothing.
+- **A run, a drive session or an MCP session that finds the LeRobot arm away from its rest pose
+  counts 3 seconds before it folds it.** Connecting takes torque off for a moment, so a person
+  supports an arm that is not in its fold while it connects, and each then drove it to its pose
+  at once, under those hands. A run at a terminal now says `folding the arm to its rest pose in
+  3 s: take your hands away from it now. Ctrl-C or q stops it before it moves`, the words and the
+  seconds of `roboglot robot release` and `roboglot doctor`, and folds after them. A press in
+  those seconds, or one made while the arm connected, stops the run or the session with nothing
+  moved, and the close keeps the arm's torque on where it stands and says so. It does so too
+  where a heartbeat had failed or a team had stopped its members first. A heartbeat that fails
+  with nobody pressing lets the count run out and the fold follow it. An arm that reads at its
+  pose starts as before, with no wait.
+- **The count before the arm's fold names the stop of whoever hears it.** Behind the page it
+  ends `Stop in the page stops it before it moves`, since the page reads no key. A drive session
+  at a terminal names Ctrl-C alone, the one press while it connects, and one behind the page
+  names Stop in the page. Either stop then moves nothing, and drive says `the session was stopped
+  before its first fold: the arm was not moved, and nothing was released`. An MCP session says
+  the count in its log and names no stop, since nobody there has a key. Only a Ctrl-C where the
+  server runs stops it. A team says each member's count at its terminal under the member's
+  name, with `--no-log` too, and a drive session's record keeps the line, so `roboglot log`
+  shows that it came.
+- **A rosbridge base whose `/odom` goes silent ends its run, whatever else the link still
+  brings.** The heartbeat judged the link as a whole, so a base whose odometry had a pace and
+  then stopped, its driver dead or the cable to its motor board out, kept its run for as long as
+  the bridge answered each check within half a second or a camera went on sending, and a pilot
+  drove on with the base's own telemetry gone. `/odom` is now judged by its own pace while the
+  link lives: once it has brought nothing for five of that pace, and a second at least, the
+  second beat after that fails, about two seconds after the last message of a base at 10 Hz. A
+  base that publishes `/odom` only while it moves now ends its run two seconds after it stands
+  still, and the rosbridge page says so. A base whose `/odom` never had a pace is not affected.
+- **The confirm question for an industrial arm's `move_joints` says that nothing checks its path
+  for collisions.** Roboglot plans no path and checks none, and the question showed the goals
+  alone, so the person saying yes was not told it at the moment they answered. It now ends
+  `Nothing checks this path for collisions: the arm sweeps straight there in joint space.`, on
+  the terminal, the page, a drive session and in the record, and the verb's description says the
+  same to the LLM.
 
 ### Removed
 
@@ -74,6 +109,17 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   from 0.35.0 left installed is never driven, and `uv pip uninstall roboglot-moss roboglot-huebot`
   takes it away. 0.35.0's packages stay on PyPI, to run beside a 0.35.0 core. This removal had no
   release of warning, at the project owner's word.
+
+### Fixed
+
+- **A Microduck lying on its front is refused a walk until it is up.** robotd's own answer to a
+  fall can leave a duck on its front at 58 degrees, short of the 60 its `safety.fallen` takes,
+  with the label `walk`. Posture read `standing` of it, and a walk went out to a duck on the
+  floor. From robotd `daemon-v0.21.0`, which measures up itself, Roboglot goes by that measure: a
+  duck it does not call up reads `unknown`, with a reason that says how far its trunk leans and
+  points at `stand_up`, and every verb that needs it standing is refused. A duck that has just
+  come up reads `unknown` for the 0.2 seconds robotd's measure takes. An older robotd gives no such
+  measure, and there a duck reads as it did.
 
 ### Documentation
 

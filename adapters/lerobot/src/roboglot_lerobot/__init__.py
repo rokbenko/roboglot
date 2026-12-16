@@ -27,6 +27,7 @@ from roboglot.adapters.base import (
     go_to_rest_if_any,
     let_go_if_any,
     one_camera_url,
+    reads_at_rest_if_any,
     take_hold_if_any,
 )
 from roboglot.adapters.manifest import (
@@ -274,6 +275,11 @@ class LeRobotAdapter:
 
     async def go_to_rest(self) -> RestResult:
         return await go_to_rest_if_any(self.transport)
+
+    async def reads_at_rest(self) -> bool | None:
+        """The backend's own (`LeRobotReal.reads_at_rest`): whether the arm reads at its rest
+        pose now, or None where that cannot be told."""
+        return await reads_at_rest_if_any(self.transport)
 
     async def close_gripper(self) -> GripperResult:
         return await close_gripper_if_any(self.transport)

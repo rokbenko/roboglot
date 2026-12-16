@@ -157,6 +157,48 @@ def test_a_run_from_the_page_says_hello_first_end_last_and_nothing_but_json(
     assert "Stop in the page stops the robot." in "".join(page.stderr)
 
 
+def test_a_run_from_the_page_names_its_stop_in_the_count_before_the_arms_fold(
+    tmp_path: Path,
+) -> None:
+    """A run over an arm away from its rest pose counts before its first fold, and said "Ctrl-C or
+    q stops it" to the page, which reads no key: Ctrl-C there ends the page and every run, and q
+    reaches nothing. The page's line names the page's own Stop, in the words the run's start
+    gives it."""
+    from typer.testing import CliRunner
+
+    from roboglot.cli import app
+    from roboglot.registry import Registry
+    from roboglot.release import STOPS_ON_THE_PAGE, folding_in
+    from roboglot_lerobot.mock import REST
+
+    registry = tmp_path / "registry"
+    added = CliRunner().invoke(
+        app, ["robot", "add", "arm-01", "lerobot:mock", "--registry-dir", str(registry)]
+    )
+    assert added.exit_code == 0, added.output
+    away = {"shoulder_pan": REST["shoulder_pan"] + 35.0}
+    Registry(registry).update_robot("arm-01", {"rest_pose": dict(REST) | away})
+    args = [
+        "run",
+        "lerobot-lookout",
+        "--robot",
+        "arm-01",
+        "--registry-dir",
+        str(registry),
+        "--llm",
+        "fake",
+        "--no-memory",
+        "--runs-dir",
+        str(tmp_path / "runs"),
+    ]
+    page = _Page(args, tmp_path)
+    page.wait_for(lambda line: line["ev"] == "end", within_s=120)
+    page.finish()
+    said = folding_in("the arm", STOPS_ON_THE_PAGE)
+    assert any(said in json.dumps(line) for line in page.lines), page.lines
+    assert not any("Ctrl-C or q" in json.dumps(line) for line in page.lines), page.lines
+
+
 def test_a_run_whose_record_refused_a_write_tells_the_page_and_ends_on_its_outcome(
     tmp_path: Path,
 ) -> None:

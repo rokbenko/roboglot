@@ -2814,6 +2814,46 @@ def _press_on(monkeypatch: pytest.MonkeyPatch) -> list[Any]:
     return switches
 
 
+def test_a_press_at_a_runs_terminal_tells_the_run_a_person_stopped_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The abort keeps the first reason it was set for, a heartbeat that failed among them, and a
+    run with nobody to ask at its terminal had nothing else to hear a press by: the count before
+    an arm's first fold ran out under the hand that had pressed. The run's switch tells the run of
+    every press now."""
+    from roboglot.agent.loop import AgentLoop
+    from roboglot.safety import KillSwitch
+
+    told: list[Any] = []
+    monkeypatch.setattr(
+        AgentLoop, "a_person_stopped", lambda loop: told.append(loop), raising=False
+    )
+    switches = _press_on(monkeypatch)
+    install = KillSwitch.install
+
+    def pressed_at_once(self: KillSwitch, *, keys: bool = True) -> None:
+        install(self, keys=keys)
+        self._fire("test")
+
+    monkeypatch.setattr(KillSwitch, "install", pressed_at_once)
+    runner.invoke(
+        app,
+        [
+            "run",
+            "hello-world",
+            "--robot",
+            "microduck:mock",
+            "--llm",
+            "fake",
+            "--no-memory",
+            "--runs-dir",
+            str(tmp_path),
+        ],
+    )
+    assert len(switches) == 1 and switches[0].presses == 1, switches
+    assert len(told) == 1 and isinstance(told[0], AgentLoop), told
+
+
 def test_a_press_as_the_second_fold_arrives_stops_the_gripper_before_it_moves(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
