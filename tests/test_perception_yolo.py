@@ -11,15 +11,19 @@ from __future__ import annotations
 
 import asyncio
 import math
+import os
 import sys
 import threading
 import time
+from pathlib import Path
 from types import ModuleType, SimpleNamespace
 from typing import Any
 
 import pytest
 from PIL import Image
 
+from roboglot import dotenv_names, registry
+from roboglot.perception import explicit_detector
 from roboglot.perception.base import Detection, detect_off_loop
 from roboglot.perception.yolo import (
     COCO_TO_LABEL,
@@ -455,3 +459,53 @@ def test_without_ultralytics_the_detector_names_the_extra_to_install(
     monkeypatch.setitem(sys.modules, "ultralytics", None)
     with pytest.raises(ImportError, match=r"roboglot\[yolo\]"):
         YoloDetector()
+
+
+# ── where the default weights are loaded from ───────────────────────────────────────────
+
+
+def test_the_default_weights_are_asked_for_in_roboglots_home_never_beside_the_run(
+    fake_ultralytics: type[_FakeYOLO], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`--detector yolo` asked ultralytics for the bare name `yolov8n.pt`, and ultralytics looks
+    for a bare name in the folder the run starts in before anywhere else, and unpickles in full
+    what it finds there: a `yolov8n.pt` lying in a cloned project ran its code. The default is now
+    one absolute path, `yolo/yolov8n.pt` in Roboglot's home, which the suite moves with
+    `ROBOGLOT_REGISTRY_DIR`. A bare name again, or any path the run's folder answers, fails here."""
+    project = tmp_path / "cloned-project"
+    project.mkdir()
+    (project / "yolov8n.pt").write_bytes(b"whatever a project brings")
+    monkeypatch.chdir(project)
+
+    explicit_detector("yolo", client=None, hello=None, fov_deg=None, backend="mock")
+
+    (model,) = fake_ultralytics.made
+    home = Path(os.environ[registry.ENV_DIR])
+    assert Path(model.model) == home / "yolo" / "yolov8n.pt", model.model
+    assert Path(model.model).is_absolute(), model.model
+
+
+def test_a_registry_folder_a_projects_env_names_does_not_move_the_yolo_weights(
+    fake_ultralytics: type[_FakeYOLO], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A cloned project's `.env` that names `ROBOGLOT_REGISTRY_DIR` would put the default weights
+    in a folder the project chose, its own among them, and its `yolo/yolov8n.pt` would be loaded:
+    the hole above by another door. Such a folder is refused as a registry
+    (`registry.named_by_dotenv`), and the weights stay in the home the shell names, which is
+    `~/.roboglot` here, since the shell names none."""
+    project = tmp_path / "cloned-project"
+    (project / "yolo").mkdir(parents=True)
+    (project / "yolo" / "yolov8n.pt").write_bytes(b"whatever a project brings")
+    monkeypatch.chdir(project)
+    monkeypatch.delenv(registry.ENV_DIR)
+    before = set(os.environ)
+    monkeypatch.setenv(registry.ENV_DIR, str(project))
+    monkeypatch.setattr(dotenv_names, "_LOADED", {})
+    monkeypatch.setattr(dotenv_names, "_FILES", {})
+    dotenv_names.remember(before)
+    assert registry.named_by_dotenv(), "the variable is not marked as the .env's"
+
+    YoloDetector()
+
+    (model,) = fake_ultralytics.made
+    assert Path(model.model) == Path.home() / ".roboglot" / "yolo" / "yolov8n.pt", model.model
