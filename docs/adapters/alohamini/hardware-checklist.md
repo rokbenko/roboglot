@@ -74,7 +74,9 @@ There is no command that runs one verb. Either:
 8. **Switch to `bridge/alohamini/roboglot_alohamini_host.py`.** From here the arms hold their
    last commanded position. Support anything heavy before you start it: an arm somewhere
    awkward will stay there rather than sag, which is usually what you want and occasionally a
-   surprise.
+   surprise. Start it with `--allow-no-token` to keep reaching it at `tcp://<host>:5555`, or with
+   `--bind 127.0.0.1` and reach it through an ssh tunnel at `tcp://127.0.0.1:5555`. With neither
+   it refuses to start, since upstream's host would listen on every address with no token.
 9. **Know how this host ends.** Upstream's `disconnect()` disables torque again, so a loaded
    arm falls when the host exits. It exits by itself after about 6000 seconds, and also after
    an over-current on any motor that lasts.

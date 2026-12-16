@@ -570,11 +570,14 @@ access to the robot's directory alone. The sudo lines that install it are printe
 
 ### The daemons at a glance
 
-All five listen on loopback by default, and all but the camera daemon compare a token with
-`hmac.compare_digest`.
+Five of the six listen on loopback by default, and all but the camera daemon and the AlohaMini's
+host compare a token with `hmac.compare_digest`. The AlohaMini's host is upstream's own, which binds
+every address the robot has and has no token, so Roboglot's wrapper refuses to start it unless
+`--bind 127.0.0.1` keeps it to the robot or `--allow-no-token` says that is on purpose.
 
 | Daemon | Port | On a wider address |
 |---|---|---|
+| AlohaMini's host | 5555, 5556 | has no token, and refuses to start unless `--allow-no-token` says that is on purpose, when it warns instead. With no `--bind` that is every address |
 | Open Duck Mini's bridge | 9871 | with no token, refuses to start unless `--allow-no-token` says that is on purpose |
 | Open Duck Mini's camera | 9872 | has no token, and refuses to start unless `--allow-no-token` says that is on purpose, when it warns instead |
 | ToddlerBot | 9873 | with no token, refuses to start unless it is given `--allow-no-token` |
@@ -593,6 +596,8 @@ All five listen on loopback by default, and all but the camera daemon compare a 
 
 * `ssh -L 9871:127.0.0.1:9871 -L 9872:127.0.0.1:9872 -L 9873:127.0.0.1:9873 -L 9874:127.0.0.1:9874`
 * `-L 9875:127.0.0.1:9875` for a policy server on another machine
+* `-L 5555:127.0.0.1:5555 -L 5556:127.0.0.1:5556` for an AlohaMini whose host has
+  `--bind 127.0.0.1`
 * `-L 9090:127.0.0.1:9090` for a rosbridge server.
 
 **A web page in the operator's browser can reach a tunnel.** `127.0.0.1` is where the tunnel ends,
