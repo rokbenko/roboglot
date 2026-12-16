@@ -102,6 +102,7 @@ def _right() -> Files:
         ".gitignore": "dist/\n",
         "pyproject.toml": "[project]\n",
         "README.md": "# A README\n",
+        "hatch_build.py": "",
     }
     return {
         CORE_WHEEL: {
@@ -114,7 +115,6 @@ def _right() -> Files:
         CORE_SDIST: {
             **shared,
             "PKG-INFO": core,
-            "hatch_build.py": "",
             "roboglot/__init__.py": code,
             "roboglot/py.typed": "",
             "tasks/hello-world.glot": "glot: 1\n",
@@ -271,6 +271,10 @@ WRONG: dict[str, tuple[Callable[[Files], None], str]] = {
     "a page that follows main": (
         _swap(CORE_WHEEL, CORE_INFO, f"blob/v{VERSION}", "blob/main"),
         f"{CORE_WHEEL}: the long description follows main, not the tag v1.2.3",
+    ),
+    "an adapter's page that follows main": (
+        _swap(ARM_SDIST, "PKG-INFO", f"\n{URL}\n", f"\n{URL}/blob/main/docs/arm.md\n"),
+        f"{ARM_SDIST}: the long description follows main, not the tag v1.2.3",
     ),
 }
 
