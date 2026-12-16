@@ -2,6 +2,11 @@
 
 **Status:** accepted · **Date:** 2026-10-25 · Amends [ADR-0048](0048-policies-are-the-arms-executor.md) (Roboglot may start the policy server, still in a process of its own, and `hf:NAME` is still typed on the flag and named nowhere else) · Implemented in `adapters/lerobot/src/roboglot_lerobot/policy/endpoint.py`, `policy/endpoint_upstream_api.py`, the `/v1/health` route and `--token-env` in `policy/server.py`, the bearer in `policy/client.py`, `roboglot policy endpoint` in `roboglot/cli.py` and `hf:NAME` in `roboglot/adapters/base.py` ([page](../guides/policies.md#on-a-hugging-face-endpoint), [the endpoint's table](../adapters/lerobot/README.md#the-endpoints-upstream-hugging-face-inference-endpoints))
 
+**Amended 2026-12-16:** point 7 no longer keeps the address. A run's record names an endpoint by
+the `hf:NAME` it was reached by, as `server` and as `endpoint`, and the client's errors say that
+name where they said the address, so a record shared is no longer an address shared. The address
+stays in the run's memory for the requests it makes. Records written before are not rewritten.
+
 **Amended 2026-12-03:** points 3, 4 and 7 below have a consequence together that was not written
 down. The server's token is the lock on the policy, and the address is what keeps the endpoint,
 and its bill, to its owner: any Hugging Face account that knows the address can send the health

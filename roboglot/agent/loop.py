@@ -77,11 +77,13 @@ from roboglot.glotfile.narrow import narrow_policy_verb
 from roboglot.glotfile.schema import GlotFile
 from roboglot.latency import spread
 from roboglot.log import (
+    A_PAGE,
     A_PERSON,
     EventLog,
     LogEvent,
     Sink,
     a_person_was_asked,
+    answered_over,
     asked_on,
     fmt_params,
     who_answered,
@@ -2803,7 +2805,7 @@ class AgentLoop:
             verdict.human = "go" if answer else "no_go"
             if self.unanswered is None:
                 self.answered_by = who_answered(self.cfg.decide)
-                asked = self.answered_by == A_PERSON
+                asked = self.answered_by in (A_PERSON, A_PAGE)
                 self._ask_recorded("decide", verdict.question(), answer, self.cfg.decide)
         if verdict.verdict == "feasible":
             # Nothing held a pilot's verdict about its OWN body to its own sheet, so a `needs`
@@ -2848,13 +2850,15 @@ class AgentLoop:
             # answer and a pipe all answer go without asking anyone, and the record and the
             # pilot's ears are held to the same rule as a `prompt` row (`a_person_was_asked`):
             # a witness nobody was is worse than none. Its doubt is settled all the same, so
-            # it is told not to raise it again either way.
+            # it is told not to raise it again either way. A go over the page's channel is
+            # named as the channel's: whatever started the run with `--front jsonl` gave it.
             cleared = (
-                "a person read that and said go"
-                if asked
-                else "this run was started to go ahead without asking anybody (--yes, a "
-                "team's standing answer or a pipe)"
+                "this run was started to go ahead without asking anybody (--yes, a team's "
+                "standing answer or a pipe)"
             )
+            if asked:
+                said = "read that and said go" if self.answered_by == A_PERSON else "said go"
+                cleared = f"{self.answered_by} {said}"
             return (
                 VerbResult.success(
                     f"recorded {verdict.summary()}; {cleared}, so verbs that move the body now "
@@ -2899,6 +2903,11 @@ class AgentLoop:
                 if self.budget.started_at is not None:
                     self.budget.started_at += max(0.0, self.budget.now() - put_at)
             judged["asked"] = a_person_was_asked(judge)
+            if judged["asked"] and answered_over(asked_on(judge).get("channel")) == A_PAGE:
+                # who the declare and a budget's reason name, for an answer that came over the
+                # page's channel, which counts as a person's and is not said to be one. A
+                # terminal's judgement is as it was, with no `by`: a person is the default.
+                judged["by"] = A_PAGE
             if "raised" not in judged:
                 self._ask_recorded("judge", question, judged["answer"], judge)
         self.judged = judged
@@ -2939,13 +2948,16 @@ class AgentLoop:
             judged = await self._judgement(question)
         if not judged["asked"]:
             return f"{reason}; no person was asked whether the arm did what ran"
+        who = judged.get("by", A_PERSON)
         if "raised" in judged:
+            before = "they answered" if who == A_PERSON else "an answer came"
             return (
-                f"{reason}; a person was asked whether the arm did what ran, and the prompt "
-                f"raised {judged['raised']} before they answered"
+                f"{reason}; {who} was asked whether the arm did what ran, and the prompt "
+                f"raised {judged['raised']} before {before}"
             )
         said = "the arm did it" if judged["answer"] else "it did not"
-        return f"{reason}; a person watched what ran and said {said}"
+        watched = "a person watched what ran and said" if who == A_PERSON else f"{who} said"
+        return f"{reason}; {watched} {said}"
 
     def _remember(self, arguments: dict[str, Any]) -> VerbResult:
         memory = self.cfg.memory

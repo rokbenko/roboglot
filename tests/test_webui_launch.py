@@ -144,6 +144,39 @@ def test_the_page_asks_for_its_token_everywhere_and_is_waited_for_where_it_liste
     assert len(os.environ[launch.COOKIE_SECRET_ENV]) == 64, "a secret of this start's own"
 
 
+def test_the_start_up_line_says_the_token_reaches_your_vendor_key_and_paid_endpoints(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Every run the page starts takes the shell's keys, Setup takes any LLM address, and the
+    Policies screen starts Hugging Face endpoints that bill by the hour. So a token read off the
+    Wi-Fi was your vendor key and your bill as well, while the line `roboglot ui` prints off
+    loopback said only that its holder could drive your robots. This fails if that line stops
+    saying the rest. Nothing is refused for it: what the token reaches is unchanged."""
+    said: list[str] = []
+    _fake_streamlit(monkeypatch, [])
+    monkeypatch.setattr(launch, "lan_addresses", lambda: ["192.168.1.23"])
+    monkeypatch.setattr(launch, "_when_up", lambda _url, then, within_s=60.0: then())
+    monkeypatch.setattr(launch, "can_draw", lambda _stream: False)
+    monkeypatch.setattr(launch, "write_qr_png", lambda _url, _path: None)
+    launch.serve(
+        folder=tmp_path,
+        bind="0.0.0.0",
+        port=8611,
+        browser=False,
+        token_dir=tmp_path,
+        new_token=False,
+        say=said.append,
+    )
+    (line,) = [line for line in said if "has the token" in line]
+    for needle in (
+        "can drive your robots",
+        "point a run at a server of their own, which then receives your vendor key",
+        "start paid Hugging Face endpoints",
+        "Keep the address to yourself.",
+    ):
+        assert needle in line, line
+
+
 def test_the_browser_is_handed_no_token_and_a_private_file_sends_it_on(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

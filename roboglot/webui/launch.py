@@ -354,9 +354,13 @@ def serve(
         for other in reach[1:]:
             say(f"           {other}")
         if not is_loopback(bind):
+            # every run the page starts takes the shell's keys and any LLM address Setup is
+            # given, and the Policies screen starts endpoints that bill: the token reaches all of
+            # it, and is said to before anyone scans the code (ADR-0070 makes its holder the owner)
             say(
-                "Anyone who can reach this address and has the token can drive your robots. "
-                "Keep the address to yourself."
+                "Anyone who can reach this address and has the token can drive your robots, "
+                "point a run at a server of their own, which then receives your vendor key, and "
+                "start paid Hugging Face endpoints. Keep the address to yourself."
             )
             say(
                 "This is plain HTTP, so anyone who can read this network's traffic can read the "

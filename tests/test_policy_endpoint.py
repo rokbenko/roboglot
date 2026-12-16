@@ -428,8 +428,8 @@ def test_the_question_says_whose_account_what_where_and_what_it_bills() -> None:
         f"{ACT} on nvidia-l4 x1 in aws us-east-1. It bills $0.80 an hour while it runs "
         "(Hugging Face's price, read just now), scales to zero after 15 minutes with no "
         "request, and bills nothing then or while paused. Its address is what keeps it to you: "
-        "any Hugging Face account that knows the address can wake it and keep it billing, and "
-        "the records of a run on it carry the address. Start it?"
+        "any Hugging Face account that knows the address can wake it and keep it billing. A "
+        "run's records name it hf:arm, never the address. Start it?"
     )
     resumed = E.confirmation(record, compute, doing="resume")
     assert resumed.startswith("This resumes a Hugging Face") and resumed.endswith("Resume it?")
