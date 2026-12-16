@@ -748,6 +748,7 @@ async def test_a_stop_says_a_joint_was_sent_a_goal_while_it_went_on_and_not_that
     while the stop went on, so the stop left it going. The pilot was told there was no recent
     reading to hold it from, which was not so: what Roboglot knows is that a goal came meanwhile,
     which the next word can carry once the stop is over."""
+    monkeypatch.setattr(zmq_host, "HOLD_READ_S", 30.0)  # a slow test is no silent host
     with FakeXLerobotHost() as host:
         link = await _connected(host)
         joint = "left_arm_wrist_flex"
@@ -820,7 +821,7 @@ async def test_a_stop_that_held_a_joint_says_it_was_sent_a_goal_though_a_later_s
     goal meanwhile. Were the want of a reading of the last stop to try taken for every stop's, the
     first's pilot would be told it had no recent reading to hold the wrist from, and the arm verbs
     the same (`_under_way`)."""
-    monkeypatch.setattr(zmq_host, "HOLD_READ_S", 0.1)
+    monkeypatch.setattr(zmq_host, "HOLD_READ_S", 30.0)  # a slow test is no silent host
     with FakeXLerobotHost() as host:
         link = await _connected(host)
         joint = "left_arm_wrist_flex"
@@ -834,6 +835,7 @@ async def test_a_stop_that_held_a_joint_says_it_was_sent_a_goal_though_a_later_s
             hold(fresh)
             if fresh and not sent:  # held from a reading, and sent somewhere again
                 host.stop()  # it publishes nothing from here
+                monkeypatch.setattr(zmq_host, "HOLD_READ_S", 0.1)  # so the next stop has none
                 goal = link.send_intent(Intent.joint({joint: 30.0}, 1.0))
                 sent.append(asyncio.ensure_future(goal))
                 later.append(asyncio.ensure_future(link.stop()))
