@@ -69,6 +69,7 @@ run Roboglot ([compatibility.md](compatibility.md)).
 | a mock Unitree G1 EDU's full passport | 920 bytes |
 | that, signed by its owner, as a `.jws` | 1,461 characters |
 | the most a reader must accept | 8,192 bytes |
+| how deep a passport nests, at most | 32 levels, the passport itself being the first |
 | the most a reader reads of one off the network, signed | 12,288 bytes |
 | a talk message, at most | 4,096 bytes |
 | a `hello`, which carries a passport, at most | 16,384 bytes |

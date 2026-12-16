@@ -112,6 +112,12 @@ Every pair stays under 200 bytes, a reader never trusts the instance name, and a
 on the LAN can tie the two together ([privacy.md](privacy.md#tracking)). In Roboglot a Jetson
 announces this record, and on the sim board a folder stands in for it.
 
+Roboglot posts nothing to an address in such a record that leads to no robot of the record's: an
+unspecified or a multicast one, or a loopback one that its own process did not announce, which a
+record from another machine could name to point it at a service of its own machine. A link-local
+address is kept. [The LAN guide](../guides/lan.md#addresses-a-robot-does-not-post-its-hello-to)
+says what that leaves out.
+
 A `hello` that arrives over the LAN is answered `403`, "this robot has not heard you by radio",
 unless the beacon it carries was heard over the radio in the last 8 seconds and, when that robot has
 a LAN record, the `hello` comes from an address the record names. The LAN carries talk, and the

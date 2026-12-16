@@ -40,6 +40,8 @@ PASSPORTS = {
     "oversized.json": "rule 1",
     "bad-id.json": "rule 3",
     "too-long-validity.json": "rule 5",
+    "deepest-nesting.json": "valid",
+    "too-deep.json": "rule 2",
     "humanoid.jws": "valid",
     "eddsa-label.jws": "valid",
     "tampered.jws": "4.4",

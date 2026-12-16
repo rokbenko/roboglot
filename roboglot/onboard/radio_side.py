@@ -115,8 +115,8 @@ class DnsSdLan:
         return True
 
     def passed_over(self) -> int:
-        """How many other robots' LAN records the browse passed over for naming only an address
-        no robot can be at; 0 with no browser."""
+        """How many other robots' LAN records the browse passed over for naming only addresses
+        that lead to no robot of theirs (`PassportBrowser.passed_over`); 0 with no browser."""
         count = getattr(self.browser, "passed_over", None)
         return int(count()) if callable(count) else 0
 
@@ -510,7 +510,8 @@ class RadioSide:
     def status(self) -> dict[str, Any]:
         """The radio's part of status.json (`roboglot.radio.statusview`), taken on its loop, where
         the tracker lives, whether this robot has a LAN record and, on a LAN that browses, how
-        many other robots' records were passed over for an address no robot can be at."""
+        many other robots' records were passed over for addresses that lead to no robot of
+        theirs."""
         snapshot: dict[str, Any] | None = None
         if self.loop.running:
             with contextlib.suppress(Exception):

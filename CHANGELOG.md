@@ -80,12 +80,6 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   server runs stops it. A team says each member's count at its terminal under the member's
   name, with `--no-log` too, and a drive session's record keeps the line, so `roboglot log`
   shows that it came.
-- **The count before the arm's fold names `q` only where `q` stops it.** With stdin a pipe or a
-  file the kill switch reads no key, and `roboglot robot release --yes` still said `Ctrl-C or q
-  stops it before it moves` there. It ends `Ctrl-C stops it before it moves` now, as the hint
-  under a run's panel names Ctrl-C alone there. A run says the same, and a team's members name
-  what the team's switch reads, as its header `Ctrl-C stops every robot` does. At a terminal
-  each still names `Ctrl-C or q`.
 - **A rosbridge base whose `/odom` goes silent ends its run, whatever else the link still
   brings.** The heartbeat judged the link as a whole, so a base whose odometry had a pace and
   then stopped, its driver dead or the cable to its motor board out, kept its run for as long as
@@ -101,6 +95,35 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   `Nothing checks this path for collisions: the arm sweeps straight there in joint space.`, on
   the terminal, the page, a drive session and in the record, and the verb's description says the
   same to the LLM.
+- **A passport nests 32 levels deep at most, and every reader refuses a deeper one alike.** The
+  specification set no bound, so Python set it, and where it stopped moved: Roboglot on Python 3.11
+  refused a passport about 1,000 levels deep, on 3.12 one about 3,000 deep, and on 3.14 it read
+  any depth that fits in 8,192 bytes. Two robots could disagree about one passport. Now a passport
+  whose objects and arrays go deeper than 32 levels, the passport itself being the first, is
+  refused under rule 2 on every Python, with `it nests objects or arrays more than 32 levels
+  deep`, judged from its text before anything parses it, whatever else is wrong in it further
+  down. Roboglot never signs one. The specification says so in section 2.1 and stays at 1.0,
+  and two new test vectors hold a passport 32 levels deep, which is read, and one 33 deep, which is
+  refused. Roboglot's own passports nest 3 levels.
+- **Breaking. A robot posts its hello to a loopback address only when its own process announced
+  that record.** A LAN record from another machine could name `127.0.0.1`, anywhere in
+  `127.0.0.0/8`, `::1`, or one of those written as IPv6, and the robot posted its signed hello to
+  whatever listened at that port on its own machine. Such an address is dropped from a record now
+  unless the robot's own process announced a record of that very name, address and port, and a
+  record left with none is no robot found and counts in `lan_passed_over`. The library keeps no
+  sender with what it hears, so a record another process on the same machine announced is
+  dropped too. Two Roboglot processes on a machine with no network at all, which announce
+  `127.0.0.1`, no longer meet over DNS-SD. With a network they announce the machine's LAN address
+  and meet as before, and robots on the `sim` board meet through its own network as before. A
+  record that names a link-local address is kept. Whether a robot announces one depends on its
+  machine having a route towards `10.255.255.255`, and on a cable with link-local addresses and
+  no route beyond them it announces `127.0.0.1` instead, which the other robot drops.
+- **The count before the arm's fold names `q` only where `q` stops it.** With stdin a pipe or a
+  file the kill switch reads no key, and `roboglot robot release --yes` still said `Ctrl-C or q
+  stops it before it moves` there. It ends `Ctrl-C stops it before it moves` now, as the hint
+  under a run's panel names Ctrl-C alone there. A run says the same, and a team's members name
+  what the team's switch reads, as its header `Ctrl-C stops every robot` does. At a terminal
+  each still names `Ctrl-C or q`.
 
 ### Removed
 
@@ -118,14 +141,6 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
 
 ### Fixed
 
-- **A fresh press stops the fold a run ends with, whatever ended the run.** Where a heartbeat
-  had failed, a team had stopped its members, or a press or the page's Stop had ended the run,
-  the arm's last fold went on with nothing watching, and a press during it went unheard: the arm
-  folded under the hand that pressed. A press during that fold stops it now, as it stops the fold
-  of a run that ended by itself: Ctrl-C or `q`, Stop in the page, or a press at a team's switch.
-  The arm is held where it stands with its torque kept, and the record says `the fold was
-  stopped where it was, and nothing was released`. The press that ended the run is not taken
-  for one during its fold, and a second Ctrl-C after it still quits at once.
 - **A Microduck lying on its front is refused a walk until it is up.** robotd's own answer to a
   fall can leave a duck on its front at 58 degrees, short of the 60 its `safety.fallen` takes,
   with the label `walk`. Posture read `standing` of it, and a walk went out to a duck on the
@@ -134,6 +149,14 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   points at `stand_up`, and every verb that needs it standing is refused. A duck that has just
   come up reads `unknown` for the 0.2 seconds robotd's measure takes. An older robotd gives no such
   measure, and there a duck reads as it did.
+- **A fresh press stops the fold a run ends with, whatever ended the run.** Where a heartbeat
+  had failed, a team had stopped its members, or a press or the page's Stop had ended the run,
+  the arm's last fold went on with nothing watching, and a press during it went unheard: the arm
+  folded under the hand that pressed. A press during that fold stops it now, as it stops the fold
+  of a run that ended by itself: Ctrl-C or `q`, Stop in the page, or a press at a team's switch.
+  The arm is held where it stands with its torque kept, and the record says `the fold was
+  stopped where it was, and nothing was released`. The press that ended the run is not taken
+  for one during its fold, and a second Ctrl-C after it still quits at once.
 
 ### Documentation
 
@@ -143,6 +166,13 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   day: 0.35.0 brought eleven new projects, and PyPI refused the fifth until the next day.
 - **`RELEASING.md` gives `gh repo edit` the repository as its argument.** Step 17 passed it with
   `-R`, a flag `gh repo edit` does not have, so the command stopped before it changed anything.
+- **The Passport security page says that a robot whose clock is behind can accept an expired
+  passport.** A robot that boots with its clock earlier than the newest time it has trusted, such
+  as one with no real-time clock before a time server answers, can accept a passport that expired
+  while it was off. The page said only that a passport outside its dates is refused and that a
+  robot whose clock reads before its own passport's `issued` stops talking. Its row on a wrong
+  clock now states the limit, and what `roboglot onboard preflight` warns of. What a robot does
+  has not changed.
 
 ## [0.35.0] — 2026-12-13
 

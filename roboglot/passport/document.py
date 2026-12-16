@@ -30,6 +30,10 @@ MAJOR = 1
 #: What a reader must accept, and what a writer should stay under (spec 2.1).
 MAX_BYTES = 8192
 WRITER_BYTES = 2048
+#: How deep a passport nests its objects and arrays, the passport itself being level 1 (spec
+#: 2.1): the owner's decision of 2026-12-15, far more than any passport uses (Roboglot's own go
+#: three deep), and a bound every reader keeps alike, where Python's own moved between versions.
+MAX_LEVELS = 32
 PASSPORT_TYP = "robot-passport+jws"
 #: How long an owner's signature holds at most, and how long Roboglot makes it hold unless told
 #: (spec 4.5): a passport that never ended would vouch for a robot long after it was sold.
@@ -533,7 +537,7 @@ def valid_at(doc: dict[str, Any], now: int) -> None:
 def read_json(raw: bytes, *, now: int | None = None) -> Reading:
     """An unsigned passport, from its exact bytes: a claim anybody could have written, read for
     a person to look at. Talk never takes one (spec 6.3), and one outside its dates says so."""
-    doc = validate(strict.loads(raw, limit=MAX_BYTES))
+    doc = validate(strict.loads(raw, limit=MAX_BYTES, levels=MAX_LEVELS))
     reading = _reading(doc, raw, signed=False)
     try:
         valid_at(doc, int(time.time()) if now is None else now)
@@ -546,7 +550,7 @@ def read_jws(token: str, *, now: int | None = None) -> Reading:
     """A signed passport, from its compact JWS (spec 4.4 and 4.5): signed by the key its
     `owner.id` names, never by the robot's own, and inside its dates."""
     verified = jws.verify_compact(token, PASSPORT_TYP, rule="4.4", payload_limit=MAX_BYTES)
-    doc = validate(strict.loads(verified.payload, limit=MAX_BYTES))
+    doc = validate(strict.loads(verified.payload, limit=MAX_BYTES, levels=MAX_LEVELS))
     if verified.kid == doc["id"]:
         raise _refuse(
             "4.4", "it is signed by its robot's own key, and a 1.x passport is signed by its owner"
