@@ -146,6 +146,23 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   guide for the page does, that they can also point a run at a server of their own, which then
   receives your vendor key, and start paid Hugging Face endpoints. Nothing is refused for it, so
   an LLM address behind a company proxy works as before.
+- **Breaking. `--detector yolo` loads YOLO's weights from Roboglot's own folder, never from the
+  folder a run starts in.** It asked ultralytics for the bare name `yolov8n.pt`, and ultralytics
+  looks for a name like that in the working folder before anywhere else and loads what it finds
+  with a full pickle load, so a `yolov8n.pt` that a cloned project brought ran its code as the
+  run started. The weights are now `~/.roboglot/yolo/yolov8n.pt`, or `yolo/yolov8n.pt` under the
+  `ROBOGLOT_REGISTRY_DIR` your shell exports, asked for by that full path, and ultralytics
+  downloads them there the first time. A `ROBOGLOT_REGISTRY_DIR` that a project's `.env` names
+  does not move them. A `yolov8n.pt` kept in a project folder, a fine-tuned one or a copy for a
+  machine with no internet, is not loaded any more: copy it to `~/.roboglot/yolo/`.
+  `YoloDetector(model=...)` from Python still loads what it names, from where it names it.
+- **Breaking. The Jetson host daemon loads its default YOLO weights from a folder of its own,
+  never from the folder it starts in.** It asked ultralytics for the bare name `yolov8n.pt` too.
+  Under its unit nothing moves: the file is still `/var/lib/roboglot-jetson-hostd/yolov8n.pt`, in
+  the state folder systemd makes for it, now asked for by that full path. Started by hand, the
+  daemon loads it from `~/.roboglot/yolo/` and downloads it there, so a copy kept in the folder it
+  starts from has to move there. `--yolo-model` still loads what it names, from where it names
+  it, and `/hello` still calls the default `yolov8n.pt`.
 - **Breaking. Roboglot's AlohaMini host refuses to start on an address beyond loopback unless
   `--allow-no-token` is given.** Upstream's host binds its ports on every address the robot has,
   and nothing on its wire says who is speaking, so anything that could reach the robot could drive
@@ -184,6 +201,15 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   points at `stand_up`, and every verb that needs it standing is refused. A duck that has just
   come up reads `unknown` for the 0.2 seconds robotd's measure takes. An older robotd gives no such
   measure, and there a duck reads as it did.
+- **Each adapter's PyPI page links to files in this repository at the tag of its release.** An
+  adapter's README is its PyPI page, and it linked to the adapter's page under `docs/` on `main`.
+  A published page never changes and `main` does, so an adapter's page lost each link whose file
+  was moved or removed there, as the core's did until 0.35.0 moved its links to its tag. Each
+  adapter now carries a copy of the core's `hatch_build.py`, which rewrites the README for the
+  page as the release is built. A wheel built from the adapter's sdist carries the same page, and
+  the release check holds every page to the tag. The README files are unchanged. The
+  Documentation and Changelog links in each page's sidebar still go to `main`, so they open the
+  newest pages. The pages of 0.35.0 and earlier keep the links they were published with.
 - **A verb's word written after a stop no longer sends an XLeRobot's or an AlohaMini's arm on.**
   A word that was not a stop's carried the arm goals as they stood when it was built, before it
   waited for the link. One built before a stop's hold and written after the stop's last word sent

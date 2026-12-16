@@ -138,6 +138,8 @@ slot is one that every `/detect` behind it is refused as busy for, and a health 
 ok would contradict what `/detect` answers."""
 
 DEFAULT_YOLO_MODEL = "yolov8n.pt"
+"""The model loaded when `--yolo-model` names none, by the name `/hello` gives it: ultralytics'
+smallest YOLOv8. It is loaded from `default_yolo_weights()`, never by this bare name."""
 DEFAULT_CONF = 0.4
 """The confidence floor Roboglot's own `YoloDetector` uses, so a box means the same on both."""
 
@@ -539,6 +541,22 @@ class TooManyPixels(ValueError):
     """A JPEG that decodes to more pixels than this daemon will hold."""
 
 
+def default_yolo_weights() -> str:
+    """Where `DEFAULT_YOLO_MODEL` is loaded from, and downloaded to on a first start: an absolute
+    path in a folder this daemon owns, so the folder it was started from is never asked.
+
+    ultralytics looks for a bare name in the working directory before anywhere else, then in its
+    own weights folder, by default a `weights` folder in the same place, and unpickles in full
+    whatever it finds, so a daemon started by hand beside a `yolov8n.pt` would run that file's
+    code. Under the unit the folder is the state directory systemd makes for it and names in
+    `STATE_DIRECTORY`, the first one where it names several, and that is where the file has
+    always gone. Started by hand, it is `~/.roboglot/yolo`, where Roboglot's own
+    `--detector yolo` keeps the same file by default."""
+    state = os.environ.get("STATE_DIRECTORY", "").split(os.pathsep)[0]
+    folder = state or os.path.join(os.path.expanduser("~"), ".roboglot", "yolo")
+    return os.path.abspath(os.path.join(folder, DEFAULT_YOLO_MODEL))
+
+
 class YoloEngine:
     """ultralytics YOLO on the board's GPU, or its CPU when torch cannot see a GPU.
 
@@ -551,7 +569,10 @@ class YoloEngine:
     refused at start with the reason. Calls into the model are serialised with a lock: one GPU
     runs one of these at a time anyway, and a queue is fairer than a contended model."""
 
-    def __init__(self, model: str = DEFAULT_YOLO_MODEL, conf: float = DEFAULT_CONF) -> None:
+    def __init__(self, model: str | None = None, conf: float = DEFAULT_CONF) -> None:
+        """`model` is what `--yolo-model` named, handed to ultralytics as it was named. None is
+        `DEFAULT_YOLO_MODEL`, loaded from `default_yolo_weights()`."""
+        weights = default_yolo_weights() if model is None else model
         try:
             from ultralytics import YOLO
         except ImportError as e:
@@ -580,7 +601,7 @@ class YoloEngine:
             log.warning("torch could not say whether CUDA is available (%s); using the CPU", e)
         self.device = "cuda" if cuda else "cpu"
         self._device_arg = "cuda:0" if cuda else "cpu"
-        self.model = model
+        self.model = DEFAULT_YOLO_MODEL if model is None else model
         self.conf = conf
         self._lock = threading.Lock()
         self._stats_lock = threading.Lock()
@@ -594,16 +615,16 @@ class YoloEngine:
         #: saying ok while every `/detect` behind it was refused as busy.
         self._running_since: float | None = None
         try:
-            self._yolo: Any = YOLO(model)
+            self._yolo: Any = YOLO(weights)
         except Exception as e:
-            raise EngineUnavailable(f"{model} did not load: {e}") from e
+            raise EngineUnavailable(f"{weights} did not load: {e}") from e
         self.names = _class_names(getattr(self._yolo, "names", None))
         try:
             with self._lock:
                 self._predict(Image.new("RGB", (64, 64)), conf)
         except Exception as e:
             raise EngineUnavailable(
-                f"{model} loaded but its first prediction on {self.device} failed: {e}"
+                f"{weights} loaded but its first prediction on {self.device} failed: {e}"
             ) from e
 
     def _predict(self, image: Any, conf: float) -> list[dict[str, Any]]:
@@ -717,7 +738,9 @@ def _class_names(names: Any) -> list[str]:
         return []
 
 
-def open_engine(enabled: bool, model: str, conf: float) -> tuple[YoloEngine | None, str | None]:
+def open_engine(
+    enabled: bool, model: str | None, conf: float
+) -> tuple[YoloEngine | None, str | None]:
     """The detector and None, or None and why it did not start, or None and None when it was
     not asked for, the same shape as `open_camera` and for the same reason."""
     if not enabled:
@@ -970,7 +993,10 @@ class Hostd:
         model's load, which on a first start includes downloading it. A stop that comes while
         this runs (`_Stopped`, or Ctrl+C) closes the camera if it had opened."""
         if not args.no_detect:
-            log.info("loading %s", args.yolo_model)
+            log.info(
+                "loading %s",
+                default_yolo_weights() if args.yolo_model is None else args.yolo_model,
+            )
         engine, detect_error = open_engine(not args.no_detect, args.yolo_model, args.conf)
         if engine is None and not args.no_detect:
             log.warning("no detector: %s", detect_error)
@@ -1721,7 +1747,13 @@ def parser() -> argparse.ArgumentParser:
         help="the lens's horizontal field of view. Unset, Roboglot treats the lens as "
         "uncalibrated rather than guess",
     )
-    p.add_argument("--yolo-model", default=DEFAULT_YOLO_MODEL)
+    p.add_argument(
+        "--yolo-model",
+        default=None,
+        help=f"the model to load, from where you name it (default: {DEFAULT_YOLO_MODEL} in the "
+        "state directory systemd names, else in ~/.roboglot/yolo, never one in the folder this "
+        "starts in)",
+    )
     p.add_argument("--no-detect", action="store_true", help="do not load a detector at all")
     p.add_argument(
         "--conf",
