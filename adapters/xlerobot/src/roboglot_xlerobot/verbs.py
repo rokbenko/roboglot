@@ -23,7 +23,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from roboglot.transport.base import Intent, RobotState
-from roboglot.verbs.core import _ended_by, _waited_out, send_or_fail
+from roboglot.verbs.core import _ended_by, _goes_on, _waited_out, send_or_fail
 from roboglot.verbs.registry import Precondition, Verb, VerbContext, VerbResult
 
 ARMS: tuple[str, ...] = ("left", "right")
@@ -156,11 +156,8 @@ async def move_joints(ctx: VerbContext, p: MoveJointsParams) -> VerbResult:
         # asked here as well as in `_ended_by`: a stop that had no recent reading tries again, and
         # the words have to be about the last one
         await ctx.transport.stop()
-        going = getattr(ctx.transport, "stop_left_going", ())
         stopped = "the wheels are stopped and the arm " + (
-            "goes on to the goal it was sent, with no recent reading to hold it from"
-            if going
-            else "is held where it stood"
+            _goes_on(ctx.transport) or "is held where it stood"
         )
         return await _ended_by(
             ctx, "move_joints", why, stopped, goal=dict(p.positions), base_stopped=True

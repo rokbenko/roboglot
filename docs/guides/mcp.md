@@ -484,8 +484,8 @@ can while it reads the body's state
 **What the body does then.** After `kick`, `sit`, `stand`, `grab` and `express`, the answer says
 the robot plays out what it was sent, since a stop ends no skill on those robots. On the
 XLeRobot and the AlohaMini a stop holds the arm where it stands, where a reading from after the
-stop began says where that is. Otherwise the arm goes on to the goal it was sent. The answer
-says which.
+stop began says where that is. Otherwise the arm goes on to the goal it was sent, and an arm sent
+a goal while the stop went on may go on to that one. The answer says which.
 
 ### When the session starts
 

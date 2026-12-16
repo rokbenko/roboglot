@@ -27,7 +27,15 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from roboglot.transport.base import Intent, RobotState
-from roboglot.verbs.core import _ended_by, _stop, _unstopped, _waited_out, send_or_fail
+from roboglot.verbs.core import (
+    _ended_by,
+    _goes_on,
+    _left_going,
+    _stop,
+    _unstopped,
+    _waited_out,
+    send_or_fail,
+)
 from roboglot.verbs.registry import NoParams, Precondition, Verb, VerbContext, VerbResult
 
 ARMS: tuple[str, ...] = ("left", "right")
@@ -282,8 +290,8 @@ async def _after_a_stop(ctx: VerbContext) -> tuple[str, bool]:
     nothing, and the arm was said to be held where it stood over it."""
     if (missed := await _stop(ctx)) is not None:
         return f"is not known to be held: {missed.said('the stop')}: {missed.why}", False
-    if getattr(ctx.transport, "stop_left_going", ()):
-        return "goes on to the goal it was sent, with no recent reading to hold it from", True
+    if (going := _goes_on(ctx.transport)) is not None:
+        return going, True
     return "is held where it stood", True
 
 
@@ -359,7 +367,8 @@ async def _fell_short(
     where each of them is, as `lift` does for the lift. Left to its goal it would set off again once
     what stopped it had gone."""
     unstopped = await _stop(ctx)
-    left_going = bool(getattr(ctx.transport, "stop_left_going", ()))
+    unread, sent = _left_going(ctx.transport)
+    left_going = bool(unread or sent)
     joints = (await ctx.transport.get_state()).extras.get("joints", {})
     is_at = "reads" if left_going or unstopped is not None else "stopped at"
     where = []
@@ -371,8 +380,10 @@ async def _fell_short(
             if reading is None
             else f"{name} {is_at} {float(reading):.0f} of {goal:.0f}"
         )
-    if left_going:
+    if unread:
         where.append("with no recent reading to hold it from it goes on to the goal it was sent")
+    if sent:
+        where.append("it may go on to a goal sent while the stop went on")
     failed = f"the {side} arm did not get there: {', '.join(where)}{after}"
     return _unstopped(verb, unstopped, VerbResult.fail(failed, joints=joints, **data))
 
