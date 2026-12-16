@@ -843,7 +843,8 @@ ENDPOINT_URL = "https://f3b5c6ee5c9dcc0e0a01.endpoints.huggingface.cloud"
 
 
 def _recorded(tmp_path: Path, **kw: Any) -> Any:
-    """A record of an endpoint `arm`, as `roboglot policy endpoint up` keeps one, at its address."""
+    """A record of an endpoint `arm`, as `roboglot policy endpoint up` keeps one, at its address,
+    `ENDPOINT_URL` unless `url` names another."""
     from dataclasses import replace
 
     from roboglot_lerobot.policy import endpoint
@@ -858,8 +859,7 @@ def _recorded(tmp_path: Path, **kw: Any) -> Any:
             region="us-east-1",
             idle_minutes=15,
         ),
-        url=ENDPOINT_URL,
-        **kw,
+        **{"url": ENDPOINT_URL, **kw},
     )
     endpoint.EndpointStore(tmp_path).save(record)
     return record
@@ -914,7 +914,7 @@ def test_hf_name_builds_the_client_from_the_record_and_never_another_servers_tok
         record.token,
         HF_TOKEN,
     )
-    assert client.record()["endpoint"] == "hf:arm" and client.record()["server"] == ENDPOINT_URL
+    assert client.record()["endpoint"] == "hf:arm" and client.record()["server"] == "hf:arm"
     typed = PolicyChoice("hf:arm", "f" * 64, registry_dir=str(tmp_path))
     made = make_adapter("lerobot:real", address="COM5", policy=typed)
     assert made.transport.policy_loop.runner._token == "f" * 64  # type: ignore[attr-defined]
@@ -967,3 +967,71 @@ def test_hf_name_with_no_record_or_no_account_token_refuses_the_arm_before_it_co
         str(tmp_path),
     )
     assert result.exit_code == 1 and needle in plain_text(result.output), result.output
+
+
+def test_a_run_on_an_endpoint_names_it_hf_name_and_keeps_its_address_out_of_every_record(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    held: Serving,
+    registered_arm: str,
+    hf_api: Any,
+) -> None:
+    """Any Hugging Face account that knows an endpoint's address can wake it and keep it billing,
+    so a run reached by `hf:NAME` must not write the address anywhere a shared record would show
+    it. The run's header, `run_start`, `summary.json`, every other file in the run's folder and
+    `roboglot log` all wrote `server` as the address the endpoint was reached at, which a test
+    that searches the whole folder for it would catch again, as it would a client refusal that
+    quoted it. Here the endpoint is the suite's stand-in for Hugging Face's proxy in front of the
+    real server, so the address is that stand-in's. A record written before this change, which
+    holds the address, still reads as it was written."""
+    from roboglot.agent.providers import fake
+    from roboglot.agent.providers.base import ToolCall
+    from roboglot.log import policy_row
+    from roboglot_lerobot.policy import client as C
+    from roboglot_lerobot.policy import endpoint
+    from roboglot_lerobot.policy.client import PolicyServerError
+    from tests.fake_hugging_face import FakeProxy
+
+    built_arm(monkeypatch, _segment_arm())
+
+    def strategy(_obs: Any, step: int, _history: Any) -> ToolCall:
+        if step == 0:
+            return ToolCall(name="manipulate", arguments={"instruction": "hold still"})
+        return ToolCall(name="declare_success", arguments={"reason": "held"})
+
+    monkeypatch.setitem(fake.STRATEGIES, "goal", strategy)
+    monkeypatch.setenv("HF_TOKEN", HF_TOKEN)
+    with FakeProxy(HF_TOKEN, held.url) as proxy:
+        address = proxy.url
+        real = C.is_endpoint_host
+        monkeypatch.setattr(
+            C, "is_endpoint_host", lambda url: url.strip().rstrip("/") == address or real(url)
+        )
+        record = _recorded(Path(os.environ["ROBOGLOT_REGISTRY_DIR"]), url=address, token=TOKEN)
+        hf_api.seed("rok", "arm", url=address, mark=endpoint.mark(record))
+        result = _run(tmp_path, "--robot", registered_arm, "--policy-url", "hf:arm", "--yes")
+        assert proxy.requests, "the run reached the server through the stand-in proxy"
+    out = plain_text(result.output)
+    assert result.exit_code == 0, result.output
+    assert "policy hf:arm scripted:hold" in out, out
+    (run_dir,) = (tmp_path / "runs").iterdir()
+    summary = json.loads((run_dir / "summary.json").read_text(encoding="utf-8"))
+    assert summary["policy"]["server"] == "hf:arm" and summary["policy"]["endpoint"] == "hf:arm"
+    port = address.rsplit(":", 1)[1]
+    for path in run_dir.rglob("*"):
+        if path.is_file():
+            text = path.read_bytes().decode("utf-8", errors="replace")
+            assert address not in text and f"127.0.0.1:{port}" not in text, path.name
+    assert address not in result.output
+    replay = runner.invoke(app, ["log", str(run_dir)], env={"COLUMNS": "200"})
+    assert replay.exit_code == 0, replay.output
+    assert "policy hf:arm scripted:hold" in plain_text(replay.output), replay.output
+    assert address not in replay.output
+    # a refusal from the client, which a verb's result carries into the record, names it too
+    gone = RemoteRunner(address, token=TOKEN, motors=JOINTS, bearer=HF_TOKEN, endpoint="hf:arm")
+    with pytest.raises(PolicyServerError) as refused:
+        gone.policy()
+    assert "hf:arm" in str(refused.value) and port not in str(refused.value), refused.value
+    # and a record from before keeps the address it was written with
+    old = {"server": ENDPOINT_URL, "endpoint": "hf:arm", "policy": "scripted:hold"}
+    assert policy_row(old) == f"{ENDPOINT_URL}  scripted:hold"

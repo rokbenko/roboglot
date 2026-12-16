@@ -43,7 +43,7 @@ from roboglot.agent.providers.vla import VlaProvider
 from roboglot.agent.transcript import Transcript
 from roboglot.glotfile.parser import parse_glot_text
 from roboglot.glotfile.schema import INSTRUCTION_MAX_CHARS, POLICY_VERB, Budgets
-from roboglot.log import LineLog, LogEvent, a_person_was_asked, render_lines
+from roboglot.log import PAGE_CHANNEL, LineLog, LogEvent, a_person_was_asked, render_lines
 from roboglot.registry import Registry, RobotEntry
 from roboglot.safety import Budget, BudgetExceeded, allow_all
 from roboglot_lerobot import LeRobotAdapter
@@ -76,6 +76,15 @@ def _person(answer: bool, heard: list[str] | None = None) -> Callable[[str], boo
         return answer
 
     ask.asks_a_person = True  # type: ignore[attr-defined]
+    return ask
+
+
+def _page(answer: bool) -> Callable[[str], bool]:
+    """The page `roboglot ui` serves, or any program that starts a run with `--front jsonl`, as
+    its answerers mark themselves (`roboglot.front.Answerer`): a person's mark, and the page's
+    channel."""
+    ask = _person(answer)
+    ask.channel = PAGE_CHANNEL  # type: ignore[attr-defined]
     return ask
 
 
@@ -402,6 +411,29 @@ async def test_a_budget_after_the_question_does_not_ask_it_twice(tmp_path: Path)
     assert result.outcome == "budget", result.reason
     assert "max_llm_calls" in result.reason and len(heard) == 1
     assert result.reason.endswith("a person watched what ran and said it did not")
+
+
+@pytest.mark.parametrize("answer", [True, False], ids=["yes", "no"])
+async def test_an_answer_over_the_page_judges_the_run_and_the_record_names_the_pages_channel(
+    tmp_path: Path, answer: bool
+) -> None:
+    """Roboglot cannot tell the page from any other program that starts a run with `--front
+    jsonl`, and the declare, the outcome and a budget's reason all said `a person watched` the
+    arm. They name the page's channel now, and every row but the system prompt is read for a
+    person. The answer counts as it did: a yes over the page is the run's success, and a no its
+    failure, and a budget that ends the list still asks over the page and quotes the answer."""
+    result = await _run(tmp_path / "all", judge=_page(answer), decide=_page(True))
+    assert result.outcome == ("success" if answer else "failure"), result.reason
+    said = "said the arm did the task" if answer else "said the arm did not do the task"
+    assert f"the page's channel {said}" in result.reason, result.reason
+    (assessed,) = [e for e in _events(result) if e["kind"] == "assess"]
+    assert assessed["answered_by"] == "the page's channel", assessed
+    rows = json.dumps([e for e in _events(result) if e["kind"] != "run_start"])
+    assert "a person watched" not in rows and "a person read" not in rows, rows
+    cut = await _run(tmp_path / "cut", judge=_page(answer), total_s=2 * SEGMENT_S)
+    assert cut.outcome == "budget", cut.reason
+    ends = "said the arm did it" if answer else "said it did not"
+    assert cut.reason.endswith(f"the page's channel {ends}"), cut.reason
 
 
 async def test_a_run_sized_to_its_turns_runs_every_segment_it_confirmed(tmp_path: Path) -> None:

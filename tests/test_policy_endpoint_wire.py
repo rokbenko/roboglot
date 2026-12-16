@@ -1271,12 +1271,13 @@ def test_check_of_an_endpoint_with_no_record_or_no_account_token_refuses_before_
     assert len(hf.endpoints[("rok", "arm")].proxy.requests) == before
 
 
-def test_a_run_reaches_an_endpoint_by_its_name_and_the_record_names_both(
+def test_a_run_reaches_an_endpoint_by_its_name_and_the_record_names_it_by_that_name_alone(
     hf: FakeAPI, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The arm a run builds asks the endpoint what it serves, as `roboglot run` asks before the arm
-    connects, and what the record will say names the server by its address and the endpoint by
-    its name, and holds neither token."""
+    connects, and what the record will say names the server and the endpoint by its name, and
+    holds neither its address, which any Hugging Face account could wake it with, nor a
+    token."""
     from roboglot.adapters.base import PolicyChoice
     from roboglot.adapters.factory import make_adapter
 
@@ -1286,6 +1287,7 @@ def test_a_run_reaches_an_endpoint_by_its_name_and_the_record_names_both(
     # the real arm, the one body that runs a policy, built and never connected: no port opens
     adapter = make_adapter("lerobot:real", address="COM9", policy=PolicyChoice("hf:arm"))
     said = adapter.ask_policy()  # type: ignore[attr-defined]
-    assert said is not None and said["server"] == record.url and said["endpoint"] == "hf:arm"
+    assert said is not None and said["server"] == "hf:arm" and said["endpoint"] == "hf:arm"
+    assert record.url is not None and record.url not in json.dumps(said)
     assert said["policy"] == "scripted:sweep"
     assert ACCOUNT_TOKEN not in json.dumps(said) and record.token not in json.dumps(said)
