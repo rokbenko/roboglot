@@ -55,6 +55,7 @@ from roboglot.command import command_line
 from roboglot.glotfile.schema import GlotFile, GlotFrontmatter
 from roboglot.log import EventLog, Sink, a_person_was_asked
 from roboglot.memory import RobotMemory
+from roboglot.release import STOPS_AT_THE_KEYS
 from roboglot.safety import Aborted, allow_all, deny_all
 from roboglot.team.bus import Bus, InProcessBus
 from roboglot.team.messages import TeamMessage
@@ -390,6 +391,7 @@ async def run_pilot_team(
     acknowledge: Acknowledge | None = None,
     say_count: Callable[[str, str], None] | None = None,
     on_press: Callable[[Callable[[], None]], None] | None = None,
+    count_stops: str | None = STOPS_AT_THE_KEYS,
 ) -> PilotTeamResult:
     """One pilot per member, all at once, until every one of them has ended.
 
@@ -415,7 +417,8 @@ async def run_pilot_team(
     the hands at the arm: a member has nobody as its `person`, and its log is all that said it
     (`RunConfig.say_count`). `on_press` is handed, once every member is built, what tells every
     member that a person pressed the team's switch: `roboglot run` calls it at each press, on the
-    thread that made it (`KillSwitch.on_press`)."""
+    thread that made it (`KillSwitch.on_press`). `count_stops` is what that count says stops it,
+    the keys the team's switch reads (`RunConfig.count_stops`)."""
     members = list(roster)
     if not MIN_MEMBERS <= len(members) <= MAX_MEMBERS:
         raise ValueError(
@@ -550,6 +553,7 @@ async def run_pilot_team(
                     summary_file=False,
                     play=play,
                     say_count=functools.partial(say_count, name) if say_count else None,
+                    count_stops=count_stops,
                 )
             )
 
@@ -664,9 +668,12 @@ async def run_pilot_team(
             # to connect, or one whose vocabulary refused the contract, is still open here
             with contextlib.suppress(Exception):
                 loop.transcript.close()
-            if not dry_run:
+            if not dry_run and not loop.came_to_its_fold:
                 # the same window as the close below, for the same reason: a member that died
-                # in the connect never reached the rest move `AgentLoop.run`'s finally does
+                # in the connect never reached the rest move `AgentLoop.run`'s finally does. One
+                # that came to its own fold has had it, and a press may have stopped it there:
+                # this fold watches for none, and it moved the arm a person had just stopped
+                # wherever a close that failed had left that arm connected
                 with contextlib.suppress(Exception):
                     await go_to_rest_if_any(adapters[name])
             with contextlib.suppress(Exception):

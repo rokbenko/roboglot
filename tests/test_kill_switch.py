@@ -267,6 +267,26 @@ async def test_a_run_with_no_reader_at_all_does_not_wait_for_one(
         ks.uninstall()
 
 
+async def test_a_switch_says_it_reads_keys_only_while_its_reader_has_keys_to_read(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A team's count names `q` where the team's switch reads it, and nowhere else: not on a
+    pipe, where no reader starts, and not once the keys have ended."""
+    monkeypatch.setattr(sys, "stdin", io.StringIO("this is not a terminal"))
+    piped = KillSwitch(asyncio.Event())
+    assert piped.reads_keys is False, "nothing is read before it is installed"
+    piped.install()
+    try:
+        assert piped.reads_keys is False, "no reader on a pipe"
+    finally:
+        piped.uninstall()
+    reading, _ = switch()
+    reading._thread = threading.Thread(target=lambda: None)  # a reader, as `install` starts one
+    assert reading.reads_keys is True
+    reading.keys_ended.set()
+    assert reading.reads_keys is False, "the keys ended, and no `q` is coming"
+
+
 async def _within(awaitable: Awaitable[Any], bound_s: float = 10.0) -> Any:
     """`awaitable`'s result, or a failure once `bound_s` is up: a bound on a hang, never a
     figure a test checks. `asyncio.wait`, not `wait_for`, which on 3.11 starts the coroutine in a
