@@ -4,9 +4,8 @@ build-backend = "hatchling.build"
 
 [project]
 name = "roboglot-rosarm"
-dynamic = ["version"]
+dynamic = ["version", "readme"]
 description = "An industrial arm on ROS 2, driven through rosbridge, as a Roboglot robot: rehearsed against a fake, refused against a real arm until an owner names a date. Install it as roboglot[rosarm]."
-readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE", "NOTICE"]
 requires-python = ">=3.11"
@@ -50,11 +49,19 @@ Changelog = "https://github.com/rokbenko/roboglot/blob/main/CHANGELOG.md"
 [tool.hatch.version]
 path = "src/roboglot_rosarm/__init__.py"
 
+# README.md is the PyPI long description, and its links name files on `main`, which moves on once
+# a page is published. `hatch_build.py`, a copy of the root's that the sdist carries too, moves
+# them to the version's tag at build time and reads a relative link from `folder`, where this
+# README sits in the repository (tests/test_pypi_readme.py holds the copy and the page to that).
+[tool.hatch.metadata.hooks.custom]
+path = "hatch_build.py"
+folder = "adapters/rosarm"
+
 [tool.hatch.build.targets.wheel]
 packages = ["src/roboglot_rosarm"]
 
 [tool.hatch.build.targets.sdist]
-include = ["src", "README.md", "LICENSE", "NOTICE", "pyproject.toml"]
+include = ["src", "README.md", "LICENSE", "NOTICE", "pyproject.toml", "hatch_build.py"]
 
 [tool.uv.sources]
 roboglot = { workspace = true }

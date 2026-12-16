@@ -463,7 +463,8 @@ v=0.16.1 last=0.16.0 out="$(mktemp -d)"
     - the classifiers and the addresses
     - `py.typed`
     - no test and no example's log
-    - every link from the core's PyPI page into this repository at this version's tag
+    - every link from each PyPI page, the core's and each adapter's, into this repository at
+      this version's tag
     - a size within its bound.
 
     CI's `packaging` job ran the same script on this commit in step 8, so a line here is first
