@@ -1192,3 +1192,84 @@ async def test_a_press_at_the_teams_switch_stops_the_last_fold_of_a_member_the_t
     assert arm.close_note is not None, "and the close says so"
     record = (result.run_dir / "robots" / "arm" / "transcript.jsonl").read_text(encoding="utf-8")
     assert FOLD_STOPPED in record, "the member's record says the fold was stopped"
+
+
+async def test_a_member_that_broke_is_not_folded_again_after_a_press_stopped_its_last_fold(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The team folds a member whose run raised, with nothing watching, for one that died in its
+    connect and never reached the fold its run ends with. A member whose own LLM broke reaches
+    that fold first, and a press at the team's switch stopped it, but the team folded it again
+    all the same. Over an arm its close had closed that fold was refused, and over one a close
+    that failed had left connected it moved the arm a person had just stopped. Only a member that
+    never came to its own fold is folded by the team now."""
+    from roboglot.release import FOLD_STOPPED
+    from roboglot_lerobot.mock import LeRobotMock
+
+    real = LeRobotMock.go_to_rest
+    began = asyncio.Event()
+    folds: list[int] = []
+    away = ARM_REST["shoulder_pan"] + 30.0
+
+    async def slow_last_fold(self: LeRobotMock) -> Any:
+        folds.append(1)
+        if len(folds) == 2:  # the member's own, from away from the pose; any after it is real
+            self.joints["shoulder_pan"] = away
+            began.set()
+            await asyncio.sleep(SLOW_FOLD_S)
+        return await real(self)
+
+    async def close_that_fails(self: LeRobotMock) -> None:
+        self.sequence.append("close")
+        raise RuntimeError("the bus would not close")  # and the arm stays connected
+
+    monkeypatch.setattr(LeRobotMock, "go_to_rest", slow_last_fold)
+    monkeypatch.setattr(LeRobotMock, "close", close_that_fails)
+    built = _built(monkeypatch, "arm", rest_pose=ARM_REST)
+    stalling = _Stalling()
+    presses: list[Any] = []
+    master = asyncio.Event()
+
+    async def press_during_the_fold() -> None:
+        await began.wait()
+        presses[0]()  # what the team's switch tells the members, then its abort
+        master.set()
+
+    pressing = asyncio.ensure_future(press_during_the_fold())
+    result = await _run(
+        tmp_path,
+        providers={"duck": stalling, "arm": _BreaksOnceAsked(stalling)},
+        on_press=presses.append,
+        abort=master,
+    )
+    await asyncio.wait_for(pressing, HANG_S)
+    arm = built["arm"].transport
+    record = (result.run_dir / "robots" / "arm" / "transcript.jsonl").read_text(encoding="utf-8")
+    assert FOLD_STOPPED in record, "the press stopped the member's own fold"
+    assert arm.joints["shoulder_pan"] == away, f"the arm moved after the press: {arm.sequence}"
+    assert folds == [1, 1], f"folded again after the press: {arm.sequence}"
+    assert arm.torque is True, "held where it stands, its torque kept"
+
+
+async def test_a_member_that_died_in_its_connect_is_still_put_down_by_the_team(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The other side of the team's own fold: a member whose connect failed once its arm had
+    connected never came to the fold its run ends with, and the team is all that puts that arm
+    down before the close lets go of it. Kept so a team that stops folding members after a
+    press does not stop folding this one."""
+    from roboglot_lerobot import LeRobotAdapter
+
+    async def connects_then_fails(self: LeRobotAdapter) -> Any:
+        await self.transport.connect()
+        self.transport.joints["shoulder_pan"] = ARM_REST["shoulder_pan"] + 30.0  # left raised
+        raise RuntimeError("the wrist camera would not open")
+
+    monkeypatch.setattr(LeRobotAdapter, "connect", connects_then_fails)
+    built = _built(monkeypatch, "arm", rest_pose=ARM_REST)
+    result = await _run(tmp_path)
+    arm = built["arm"].transport
+    assert result.per_member["arm"]["outcome"] == "error", result.per_member
+    assert arm.sequence[-2:] == ["rest", "close"], arm.sequence
+    assert at_rest(rest_goal(ARM_REST), arm.joints), f"it really went there: {arm.joints}"
+    assert arm.torque is False and arm.close_note is None, "let go of at its pose"

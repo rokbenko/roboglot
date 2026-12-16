@@ -181,10 +181,31 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   had failed, a team had stopped its members, or a press or the page's Stop had ended the run,
   the arm's last fold went on with nothing watching, and a press during it went unheard: the arm
   folded under the hand that pressed. A press during that fold stops it now, as it stops the fold
-  of a run that ended by itself: Ctrl-C or `q`, Stop in the page, or a press at a team's switch.
-  The arm is held where it stands with its torque kept, and the record says `the fold was
-  stopped where it was, and nothing was released`. The press that ended the run is not taken
-  for one during its fold, and a second Ctrl-C after it still quits at once.
+  of a run that ended by itself: Ctrl-C, `q`, a press at a team's switch, or Stop in the page,
+  which the page shows while no Stop has gone to the run. The arm is held where it stands with
+  its torque kept, and the record says `the fold was stopped where it was, and nothing was
+  released`. The press that ended the run is not taken for one during its fold. After a Ctrl-C,
+  `q` stops the fold and a second Ctrl-C during it still quits at once. After the page's Stop
+  the page shows Quit at once, which ends the run without waiting for its fold, as a second
+  Ctrl-C does, and shows Stop beside it only while another goal or chat is going. Where a second
+  Ctrl-C cuts short the wait for a pause this robot granted a robot it met, the fold still waits
+  out the rest of that pause before it moves, and a press during that rest stops it before the
+  arm has moved.
+- **Stopping `roboglot ui` lets a run's fold go on to its pose.** Ctrl-C in the terminal of the
+  page sent every goal the page's Stop as the page exited, and a run takes that Stop as a person's
+  press. A run that had ended by itself and was folding its arm had that fold stopped, and the arm
+  was held where it stood with its torque on, with nobody at the page any more. The exit now ends
+  each goal's input, as a page process that dies does, which is nobody's press: the run stops as
+  it does when the page goes away, a fold it makes goes on to its pose, and the close lets go of
+  the arm there. A run the exit stops ends `aborted` for `the page went away`, where it said
+  `stop button`.
+- **A team no longer folds a member again once a press has stopped that member's fold.** A member
+  whose run raised, its own LLM broken say, came to the fold its run ends with first, and a press
+  at the team's switch stopped that fold and held the arm where it stood. The team then folded
+  the member once more with nothing watching, a fold meant for a member that died in its
+  connect. Over an arm its close had disconnected that fold was refused, but over one that a
+  close that failed had left connected it moved the arm the person had just stopped. The team
+  folds only a member that never came to its own fold now.
 
 ### Documentation
 

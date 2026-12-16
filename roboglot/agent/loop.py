@@ -249,7 +249,8 @@ PERSON_STOPS = (KILL_SWITCH, STOP_BUTTON)
 PRESS_LOOK_S = 0.05
 """How often the count before a run's first fold looks for a person's stop where nobody waits
 on a press of their own (`AgentLoop._hands_away_first`): what it reads is set on the key thread,
-by a signal handler or by the page, and wakes nothing."""
+by a signal handler or by the page, and wakes nothing. The watch over a run's last fold looks as
+often for what no stop told to the run wakes it for (`AgentLoop._a_fresh_press`)."""
 
 T = TypeVar("T")
 
@@ -743,6 +744,17 @@ class AgentLoop:
         """How many of a person's stops have come, whatever reason the abort already carries
         (`a_person_stopped`): counted rather than flagged, so the run's last fold can tell a
         fresh one from the press that ended the run (`_a_fresh_press`)."""
+        self._press_wakes: tuple[asyncio.AbstractEventLoop, asyncio.Event] | None = None
+        """What a person's stop sets, on the loop it was set on, while the run's last fold is
+        watched for one (`_a_fresh_press`): the count is written off the loop, by the key thread
+        or a signal handler, and wakes nothing by itself."""
+        self.came_to_its_fold = False
+        """Whether the run has come to a fold of its own that puts its body down as it ends: the
+        teardown's (`_teardown_fold`), or the park of a run that failed before its first step
+        (`_park_before_the_run_began`), whether it then folded, a press held the arm, or there
+        was nothing to fold. A team folds a member whose run raised only where this is False,
+        one that died in its connect: a second fold, with nothing watching, moved an arm a
+        person had just stopped (`run_pilot_team`)."""
         self._state_unanswered = False
         """Whether a read of the body's state was still out when a stop or a cancel cut it off
         (`_read_state`), so the teardown does not wait on that link's state again before the
@@ -1010,8 +1022,13 @@ class AgentLoop:
         keeps the first reason it was set for, and a heartbeat that failed or a team that stopped
         its members is named ahead of any press (`_abort_reason`), so the count before the first
         fold reads this as well, and so does the run's last fold, which a fresh one stops. Only
-        counts, so the key thread and a signal handler may call it."""
+        counts, and wakes that fold's watch through the loop as the kill switch sets the abort
+        (`KillSwitch._fire`), so the key thread and a signal handler may call it."""
         self._person_stops += 1
+        if (wakes := self._press_wakes) is not None:
+            aio, woken = wakes
+            with contextlib.suppress(RuntimeError):  # the loop has closed: nothing watches
+                aio.call_soon_threadsafe(woken.set)
 
     @property
     def stopped_by_a_person(self) -> bool:
@@ -1413,6 +1430,7 @@ class AgentLoop:
         from roboglot.ui import kept
 
         cfg = self.cfg
+        self.came_to_its_fold = True
         with kept():
             with contextlib.suppress(Exception):
                 await cfg.transport.stop()
@@ -1429,17 +1447,23 @@ class AgentLoop:
         the body without passing the gate that keeps it: the rest move, and the hand-back that
         opens a gripper. A second Ctrl-C while waiting ends the wait, and the rest of the
         teardown still runs, as it does for every other wait in it. On a run a press only stays
-        for (`KillSwitch.stay_to_the_close`) the pause runs out, which is seconds."""
+        for (`KillSwitch.stay_to_the_close`) the pause runs out, which is seconds. What a cancel
+        cut short of it is still held before the run's last fold (`_rest`)."""
+        try:
+            await self._hold_still_for_the_pause()
+        except (asyncio.CancelledError, KeyboardInterrupt):
+            self._note("stopped waiting out the pause: interrupted")
+
+    async def _hold_still_for_the_pause(self) -> None:
+        """What is left of a pause granted to a robot met, said and waited out. A cancel ends it
+        and goes on up, where `_wait_out_pause` catches one."""
         held = self.executor.paused_until - time.monotonic()
         if held <= 0:
             return
         self._note(f"holding still {held:.0f} s more first, for a pause a robot nearby asked")
-        try:
-            while held > 0:  # until it is over: asyncio may wake a clock tick early
-                await asyncio.sleep(held)
-                held = self.executor.paused_until - time.monotonic()
-        except (asyncio.CancelledError, KeyboardInterrupt):
-            self._note("stopped waiting out the pause: interrupted")
+        while held > 0:  # until it is over: asyncio may wake a clock tick early
+            await asyncio.sleep(held)
+            held = self.executor.paused_until - time.monotonic()
 
     def _a_person_has_stopped_it(self) -> bool:
         """A run with somebody at the arm that a person has stopped already: nothing moves after
@@ -1476,9 +1500,7 @@ class AgentLoop:
                     return None
                 if not await self._hands_away_first(stopped):
                     return None
-                return await fold_unless_stopped(
-                    functools.partial(self._rest, pause=False), stopped
-                )
+                return await fold_unless_stopped(functools.partial(self._rest, raced=True), stopped)
         except FoldStopped as stopped_it:
             self._no_fold = True
             self._fold_was_stopped(went_on=fold_went_on(stopped_it))
@@ -1585,12 +1607,14 @@ class AgentLoop:
             with contextlib.suppress(Exception):
                 hand.say(said)
 
-    async def _rest(self, *, pause: bool = True) -> RestResult | None:
+    async def _rest(self, *, raced: bool = False) -> RestResult | None:
         """The rest move, narrated. None for a dry run, and for a body with no rest pose.
 
         Called directly on the transport rather than through the executor: this runs at the
         end of every run including the one a person ended with Ctrl-C, and by then the
-        executor's abort is set and would cancel the move that puts the arm down.
+        executor's abort is set and would cancel the move that puts the arm down. So it keeps a
+        pause granted to a robot met itself, which that gate keeps for every other move: `raced`
+        for a fold raced against a press (`fold_unless_stopped`).
 
         An arm still in a person's hands (`in_hand`), which is where a refused take-hold leaves
         it, is not folded, and the one line said about it is that (`NOT_FOLDED`). The body's
@@ -1603,10 +1627,14 @@ class AgentLoop:
         cfg = self.cfg
         if cfg.dry_run or getattr(cfg.transport, "rest_pose", None) is None:
             return None
-        # `pause` is False for the second fold a person asks for at the end of a run: the
-        # teardown has waited out every pause before it, and the wait catches a cancellation,
-        # so a press meant to stop that fold would land on it and be taken for none
-        if pause:
+        if raced:
+            # held through a wait a cancel ends, so the press that stops the fold ends it too: the
+            # teardown's own wait catches a cancel, and a press meant to stop the fold landed on it
+            # and was taken for none. That wait has seen the pause out by now unless a second
+            # Ctrl-C cut it short, and the fold then started at once, inside a pause the robot
+            # nearby had been told this one holds still for
+            await self._hold_still_for_the_pause()
+        else:
             await self._wait_out_pause()
         in_hand = getattr(cfg.transport, "in_hand", None) is True
         if not in_hand:
@@ -1641,13 +1669,16 @@ class AgentLoop:
         Where one of those, or a press, had set the abort first, the fold used to go on with
         nothing watching, and a press during it was not heard. A second Ctrl-C after the one
         that ended the run still quits at once, where it can. The pause has been waited out just
-        before this, and is not waited out again inside the race, where the wait would swallow
-        the cancellation.
+        before this, and what a second Ctrl-C cut short of that wait is held inside the race
+        (`_rest`), where a fresh press ends it with the fold: the fold used to start at once
+        there, inside a pause a robot nearby had been told this one holds still for. So it never
+        begins before the pause is over.
 
         A run with a hand-off has somebody at the arm at this point, whichever way it ended, so
         there a fresh press stops the fold even after a press ended the run, every Ctrl-C does too
         rather than quitting (`KillSwitch.stay_to_the_close`), and a hand-back that held the arm
         means no fold."""
+        self.came_to_its_fold = True
         try:
             if self._no_fold:
                 return None
@@ -1666,9 +1697,7 @@ class AgentLoop:
                 )
             went_on = False
             try:
-                parked = await fold_unless_stopped(
-                    functools.partial(self._rest, pause=False), watch
-                )
+                parked = await fold_unless_stopped(functools.partial(self._rest, raced=True), watch)
                 # under the same watch, which the `finally` below ends: a press made as the fold
                 # arrived is one the gripper hears
                 await self._close_what_the_hand_back_opened(parked, watch)
@@ -1734,15 +1763,32 @@ class AgentLoop:
         `q`, the page's Stop or a team's switch, whatever reason the abort already carries. With
         `any_stop`, for a fold that began with nothing set, at an abort a person's stop set as
         well (`PERSON_STOPS`). Never for anything else that sets the abort, a team stopping its
-        members or a heartbeat: the fold goes on to its pose. A look every `PRESS_LOOK_S`, as
-        what it reads is set off the loop and wakes nothing."""
-        while True:
-            stops, presses = self._presses_so_far()
-            if stops > since[0] or presses > since[1]:
-                return
-            if any_stop and self.executor.abort.is_set() and self._abort_reason() in PERSON_STOPS:
-                return
-            await asyncio.sleep(PRESS_LOOK_S)
+        members or a heartbeat: the fold goes on to its pose.
+
+        Woken at once by a stop told to the run (`a_person_stopped`), as the abort's own wake
+        woke the watch this replaced: what it reads is written off the loop and wakes nothing,
+        and a look every `PRESS_LOOK_S` alone left the fold sending goals until the next look, a
+        step past where the press found the arm for each. The look stays for what no stop tells
+        the run: a person's own count of presses, and an abort set alone."""
+        woken = asyncio.Event()
+        self._press_wakes = (asyncio.get_running_loop(), woken)
+        try:
+            while True:
+                woken.clear()  # before the look: a stop after it sets this again
+                stops, presses = self._presses_so_far()
+                if stops > since[0] or presses > since[1]:
+                    return
+                abort = self.executor.abort
+                if any_stop and abort.is_set() and self._abort_reason() in PERSON_STOPS:
+                    return
+                waking = asyncio.ensure_future(woken.wait())
+                try:
+                    await asyncio.wait({waking}, timeout=PRESS_LOOK_S)
+                finally:
+                    waking.cancel()
+        finally:
+            if self._press_wakes is not None and self._press_wakes[1] is woken:
+                self._press_wakes = None
 
     PLACE_IT = (
         "the arm is yours: torque is off at its rest pose, so lift it, put whatever it needs "
@@ -2427,7 +2473,7 @@ class AgentLoop:
                     parked,
                     # the teardown's own narrated rest move, and its own stop, so the second fold
                     # and a stop of it reach the record as every other move does
-                    fold=functools.partial(self._rest, pause=False),
+                    fold=functools.partial(self._rest, raced=True),
                     stop=self.executor.logged_transport().stop,
                     event=lambda **data: self._emit("release", **data),
                     note=self._note,

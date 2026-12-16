@@ -668,9 +668,12 @@ async def run_pilot_team(
             # to connect, or one whose vocabulary refused the contract, is still open here
             with contextlib.suppress(Exception):
                 loop.transcript.close()
-            if not dry_run:
+            if not dry_run and not loop.came_to_its_fold:
                 # the same window as the close below, for the same reason: a member that died
-                # in the connect never reached the rest move `AgentLoop.run`'s finally does
+                # in the connect never reached the rest move `AgentLoop.run`'s finally does. One
+                # that came to its own fold has had it, and a press may have stopped it there:
+                # this fold watches for none, and it moved the arm a person had just stopped
+                # wherever a close that failed had left that arm connected
                 with contextlib.suppress(Exception):
                     await go_to_rest_if_any(adapters[name])
             with contextlib.suppress(Exception):

@@ -395,10 +395,15 @@ fold holds the arm there with torque on, and the close keeps it. The run says so
 stopped where it was, and nothing was released: torque is as the fold left it`).
 
 Only a press does that. A team stopping its members, or a heartbeat that fails, ends a run with
-the fold still to come, and the fold goes ahead, until a person presses during it: that press
-stops it the same way. So does `q`, or Stop in the page, during the fold of a run a press ended.
-That press asked for the fold and is not taken for one during it, and a second Ctrl-C there
-quits at once, as below.
+the fold still to come, and the fold goes ahead, until a person presses during it: Ctrl-C, `q`,
+a press at a team's switch or Stop in the page stops it the same way. The page shows Stop then,
+since none was sent to the run.
+
+A run a press ended has that press behind its fold: it asked for the fold, and is not taken for
+one during it. `q` during that fold stops it, and a second Ctrl-C quits at once, as below. After
+the page's Stop the page shows **Quit at once** in its place, which ends the run without waiting
+for its fold, as a second Ctrl-C does. Only while another goal or chat is still going does the
+page show Stop as well, and a press of it then stops this fold too.
 
 **A fold told to stop ends at its next call to the arm, and is waited for until it has.** The
 wait is 2 s. If the fold is still going it is told again and has 2 s more. Presses made
