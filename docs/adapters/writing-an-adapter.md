@@ -129,9 +129,8 @@ complete example, and every line of it is load-bearing:
 ```toml
 [project]
 name = "roboglot-lerobot"
-dynamic = ["version"]
+dynamic = ["version", "readme"]
 description = "The LeRobot SO-101 arm adapter for Roboglot. Install it as roboglot[lerobot]."
-readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE", "NOTICE"]
 requires-python = ">=3.11"
@@ -146,8 +145,15 @@ lerobot = "roboglot_lerobot"
 [tool.hatch.version]
 path = "src/roboglot_lerobot/__init__.py"
 
+[tool.hatch.metadata.hooks.custom]
+path = "hatch_build.py"
+folder = "adapters/lerobot"
+
 [tool.hatch.build.targets.wheel]
 packages = ["src/roboglot_lerobot"]
+
+[tool.hatch.build.targets.sdist]
+include = ["src", "README.md", "LICENSE", "NOTICE", "pyproject.toml", "hatch_build.py"]
 
 [tool.uv.sources]
 roboglot = { workspace = true }
@@ -161,6 +167,7 @@ roboglot = { workspace = true }
 | the environment marker | LeRobot runs on Python 3.12 and 3.13 and pulls torch. The marker is what keeps the lock solvable on 3.11, and on 3.14 and newer, where this package still installs and the mock still runs |
 | `[project.entry-points."roboglot.adapters"]` | `lerobot = "roboglot_lerobot"` is the robot's name mapped to the module carrying `describe`, `make`, `implementations` and `conditions` |
 | `[tool.hatch.version] path` | the version lives in `src/roboglot_lerobot/__init__.py` as `__version__`, because an adapter's sdist holds only its own source and cannot read the core's. `scripts/set_version.py X.Y.Z` writes all nine at once, the core's among them |
+| `[tool.hatch.metadata.hooks.custom]` | **in this repository only.** The `README.md` is the package's PyPI page, which never changes once published, so `hatch_build.py`, a copy of the root's, moves its links to files in this repository from `main` to the release's tag at build time. It reads a relative link from `folder`, where the README sits. `dynamic` leaves `readme` to it, and the sdist takes the copy, since hatchling builds no wheel from an sdist that left it out. `tests/test_pypi_readme.py` holds every copy to the root's, byte for byte, and each built page to the tag. An adapter published from somewhere else writes `readme = "README.md"` and its links in full |
 | `[tool.uv.sources] roboglot = { workspace = true }` | **in this repository only.** It points the dependency at the checkout instead of PyPI, which is what makes `uv sync` install the core and all eight editable. An adapter published from somewhere else deletes this block and depends on the released core |
 
 The `README.md` is the package's PyPI page. Keep it to what the body is, the one command that

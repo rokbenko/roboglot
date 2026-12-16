@@ -4,9 +4,8 @@ build-backend = "hatchling.build"
 
 [project]
 name = "roboglot-open-duck"
-dynamic = ["version"]
+dynamic = ["version", "readme"]
 description = "The Open Duck Mini v2 adapter for Roboglot. Install it as roboglot[open_duck]."
-readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE", "NOTICE"]
 requires-python = ">=3.11"
@@ -41,11 +40,19 @@ Changelog = "https://github.com/rokbenko/roboglot/blob/main/CHANGELOG.md"
 [tool.hatch.version]
 path = "src/roboglot_open_duck/__init__.py"
 
+# README.md is the PyPI long description, and its links name files on `main`, which moves on once
+# a page is published. `hatch_build.py`, a copy of the root's that the sdist carries too, moves
+# them to the version's tag at build time and reads a relative link from `folder`, where this
+# README sits in the repository (tests/test_pypi_readme.py holds the copy and the page to that).
+[tool.hatch.metadata.hooks.custom]
+path = "hatch_build.py"
+folder = "adapters/open_duck"
+
 [tool.hatch.build.targets.wheel]
 packages = ["src/roboglot_open_duck"]
 
 [tool.hatch.build.targets.sdist]
-include = ["src", "README.md", "LICENSE", "NOTICE", "pyproject.toml"]
+include = ["src", "README.md", "LICENSE", "NOTICE", "pyproject.toml", "hatch_build.py"]
 
 [tool.uv.sources]
 roboglot = { workspace = true }

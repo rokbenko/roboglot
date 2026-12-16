@@ -40,12 +40,19 @@ LICENCE_FILES = ("LICENSE", "NOTICE")
 MOST_BYTES = {CORE: 2_000_000, "roboglot-lerobot": 500_000}
 MOST_BYTES_OTHERWISE = 250_000
 
-#: What an sdist holds at its root. An adapter's is its source and what a build of it reads. The
-#: core's adds the task files its wheel carries, the hook that writes its PyPI page, and
-#: `bridge/`, which a robot or a board copies a file from and no wheel has.
-SDIST_ROOT = {"PKG-INFO", ".gitignore", "pyproject.toml", "README.md", *LICENCE_FILES}
+#: What an sdist holds at its root: what a build of it reads, the hook that writes its PyPI page
+#: among them. An adapter's adds its source, and the core's its package, the task files its wheel
+#: carries, and `bridge/`, which a robot or a board copies a file from and no wheel has.
+SDIST_ROOT = {
+    "PKG-INFO",
+    ".gitignore",
+    "pyproject.toml",
+    "README.md",
+    "hatch_build.py",
+    *LICENCE_FILES,
+}
 ADAPTER_SDIST_ROOT = SDIST_ROOT | {"src"}
-CORE_SDIST_ROOT = SDIST_ROOT | {"roboglot", "tasks", "bridge", "hatch_build.py"}
+CORE_SDIST_ROOT = SDIST_ROOT | {"roboglot", "tasks", "bridge"}
 
 NEVER = re.compile(r"(?:^|/)(?:tests|examples|__pycache__|\.env[^/]*)(?:/|$)|\.pyc$")
 """A path no built file has, at any depth."""
@@ -210,14 +217,13 @@ def _requirements(project: Project, metadata: Message) -> Iterator[str]:
 
 
 def _description(project: Project, text: str) -> Iterator[str]:
-    """The long description is the PyPI page, where a relative link leads nowhere."""
+    """The long description is the PyPI page, where a relative link leads nowhere and one on
+    `main` leads to whatever `main` holds by the day it is read."""
     if not text.strip():
         yield "the long description is empty"
     relative = [next(g for g in m.groups() if g is not None) for m in RELATIVE.finditer(text)]
     for target in dict.fromkeys(relative):  # a link written twice is one thing to mend
         yield f"the long description has a relative link: {target!a}"
-    if project.name != CORE:
-        return  # an adapter's README is written with addresses on main, and no hook moves them
     slug = project.urls["Repository"].removeprefix("https://github.com/")
     on_main = re.compile(
         rf"(?:github\.com/{re.escape(slug)}/(?:blob|raw|tree)"
