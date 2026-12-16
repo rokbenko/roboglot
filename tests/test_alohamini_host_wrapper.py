@@ -13,14 +13,24 @@ from __future__ import annotations
 import logging
 import subprocess
 import sys
+import threading
 from functools import partial
+from types import ModuleType
+from typing import Any, NamedTuple
 
 import pytest
 
+from roboglot_alohamini import upstream_api as up
 from tests.conftest import REPO
 from tests.support import load_script
 
 WRAPPER = REPO / "bridge" / "alohamini" / "roboglot_alohamini_host.py"
+
+CAMERA_STREAM_PORT = 5557
+"""Where upstream's host binds the camera stream that its `--camera-stream` starts, in a thread of
+its own: `AlohaMiniHostConfig.port_zmq_camera_stream` (config_alohamini.py:175 at the pin)."""
+PORTS = (int(up.PORT_ZMQ_CMD.name), int(up.PORT_ZMQ_OBSERVATIONS.name), CAMERA_STREAM_PORT)
+"""Every port upstream's host binds, in the order it binds them."""
 
 
 # It lives outside the package on purpose: Roboglot's core must never import it.
@@ -274,6 +284,135 @@ def test_it_starts_under_python_dash_oo_which_strips_its_docstring() -> None:
     module = load_wrapper()
     assert module.__doc__ is not None and module.__doc__.splitlines()[0] == module.DESCRIPTION
     assert module.DESCRIPTION in " ".join(result.stdout.split())
+
+
+class _Upstream(NamedTuple):
+    """Upstream's host as the wrapper finds it on a robot (`upstream`): the arguments its `main`
+    was started with, once a start, and every address one of its sockets was bound at."""
+
+    ran: list[list[str]]
+    bound: list[str]
+
+
+@pytest.fixture
+def upstream(monkeypatch: pytest.MonkeyPatch) -> _Upstream:
+    """Upstream's host where the wrapper imports it from, whose `main` makes its sockets as
+    upstream's does: its two, and the camera stream's in a thread of its own, each bound at
+    `tcp://*:` and its port. None is bound for real: pyzmq's own `bind` is one that writes the
+    address down, and it is put back after the test with whatever the wrapper put around it."""
+    zmq = pytest.importorskip("zmq", reason="upstream's host needs pyzmq, which it binds with")
+    ran: list[list[str]] = []
+    bound: list[str] = []
+
+    def bind(self: Any, addr: str) -> None:
+        bound.append(addr)
+
+    monkeypatch.setattr(zmq.Socket, "bind", bind)
+
+    def main() -> None:
+        ran.append(sys.argv[1:])
+        cmd, obs, camera = PORTS
+        ctx = zmq.Context()
+        try:
+            for kind, port in ((zmq.PULL, cmd), (zmq.ROUTER, obs)):
+                with ctx.socket(kind) as sock:
+                    sock.bind(f"{up.BINDS_EVERY_ADDRESS.name}{port}")
+
+            def stream() -> None:
+                with ctx.socket(zmq.XPUB) as sock:
+                    sock.bind(f"{up.BINDS_EVERY_ADDRESS.name}{camera}")
+
+            streaming = threading.Thread(target=stream)
+            streaming.start()
+            streaming.join()
+        finally:
+            ctx.term()
+
+    host = ModuleType("lerobot.robots.alohamini.alohamini_host")
+    vars(host).update(main=main)
+    robot = ModuleType("lerobot.robots.alohamini.alohamini")
+    vars(robot).update(AlohaMini=_fresh_class())
+    package = ModuleType("lerobot.robots.alohamini")
+    vars(package).update(alohamini_host=host, alohamini=robot)
+    for module in (package, host, robot):
+        monkeypatch.setitem(sys.modules, module.__name__, module)
+    monkeypatch.setattr(sys, "argv", [str(WRAPPER)])
+    return _Upstream(ran, bound)
+
+
+@pytest.mark.parametrize(
+    "where",
+    [
+        pytest.param([], id="every-address-as-upstream-binds"),
+        pytest.param(["--bind", "0.0.0.0"], id="0.0.0.0"),
+        pytest.param(["--bind", "192.168.1.50"], id="an-address-on-the-lan"),
+    ],
+)
+def test_a_host_beyond_loopback_with_no_token_is_refused_before_it_starts(
+    where: list[str], upstream: _Upstream, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Upstream's host binds every address the robot has, and nothing on its wire says who is
+    speaking, so anything that could reach the robot could drive its wheels, its lift and its
+    arms, and the wrapper started it so without a word. The owner's rule for every bridge is that
+    an address beyond loopback with no token is refused unless --allow-no-token says it is on
+    purpose. It is refused before upstream's `main`, which connects the motors, saying both ways
+    to start."""
+    module = load_wrapper()
+    assert module.main([*where, "--robot_model", "alohamini2"]) == 2
+    said = " ".join(capsys.readouterr().err.split())
+    assert upstream.ran == [] and upstream.bound == [], "upstream's host started"
+    assert "refusing to bind" in said, said
+    assert "--allow-no-token" in said and "--bind 127.0.0.1" in said, said
+
+
+def test_allow_no_token_starts_it_on_every_address_and_warns(
+    upstream: _Upstream, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """--allow-no-token is a person's word that an open host is what they want: it starts as
+    upstream's own does, each socket bound where upstream binds it, and says what that leaves
+    open."""
+    module = load_wrapper()
+    assert module.main(["--allow-no-token", "--robot_model", "alohamini2"]) == 0
+    assert upstream.ran == [["--robot_model", "alohamini2"]]
+    assert upstream.bound == [f"{up.BINDS_EVERY_ADDRESS.name}{port}" for port in PORTS]
+    said = " ".join(capsys.readouterr().err.split())
+    assert "with no token, on purpose" in said, said
+
+
+@pytest.mark.parametrize("loopback", ["127.0.0.1", "localhost", "127.1"])
+def test_bind_keeps_every_socket_upstream_binds_to_loopback_and_starts_with_no_flag(
+    loopback: str, upstream: _Upstream, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Upstream's host takes no address, so an ssh tunnel kept nothing to loopback: its sockets
+    were on every address whatever a person did. --bind 127.0.0.1 binds each of them there, its
+    two and the camera stream's in a thread of its own, and a host on loopback alone starts with
+    no flag and no warning. `localhost` and `127.1` are that address too, spelled as libzmq would
+    not take them."""
+    module = load_wrapper()
+    assert module.main(["--bind", loopback, "--robot_model", "alohamini2"]) == 0
+    assert upstream.ran == [["--robot_model", "alohamini2"]]
+    assert upstream.bound == [f"tcp://127.0.0.1:{port}" for port in PORTS]
+    assert capsys.readouterr().err == ""
+
+
+def test_check_still_installs_the_wrappers_and_exits_whatever_the_address(
+    upstream: _Upstream, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """--check is how a person sees that the imports resolve before the arms are powered, and it
+    starts nothing, so an address a start would refuse is no reason for it to fail."""
+    module = load_wrapper()
+    assert module.main(["--check"]) == 0
+    assert upstream.ran == [] and upstream.bound == []
+    assert "wrappers installed, not starting" in capsys.readouterr().err
+
+
+def test_an_address_that_is_no_ipv4_one_is_refused_as_a_flag(upstream: _Upstream) -> None:
+    """libzmq binds a number or an interface, never a host's name, so `robot.local` would have
+    failed inside upstream's host after the motors had connected. It fails as the flag it is."""
+    module = load_wrapper()
+    with pytest.raises(SystemExit) as refused:
+        module.main(["--bind", "robot.local"])
+    assert refused.value.code == 2 and upstream.ran == []
 
 
 def test_the_wrapper_never_imports_roboglot() -> None:

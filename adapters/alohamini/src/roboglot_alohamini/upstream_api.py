@@ -20,7 +20,8 @@ commit on its state carries `_safety`, which no host before it sends, so that on
 apart. Read at every commit to its package from ab4462b713aeb24d0473f1ec6c8812290ab19510 (main,
 2026-07-24), which Roboglot read first, on 2026-09-05, to the pin. The refs below are the newer
 host's, at the pin. Where Roboglot's code still rests on what the older one does, the ref it belongs
-to says so in its note, with the line at ab4462b.
+to says so in its note, with the line at ab4462b, and the one number Roboglot takes from the older
+host alone, its loop's rate, has a ref of its own at ab4462b.
 
 Roboglot never imports it. The project is a **fork of LeRobot that calls itself `lerobot`**, is
 not published to PyPI, and installs only from a 133 MB git clone on Python 3.12 with torch. A
@@ -37,6 +38,7 @@ from roboglot.upstream import UpstreamRef
 REPO = "https://github.com/liyiteng/lerobot_alohamini"
 PIN = "d78dd5c0ee563566266d118538f77ba5bbe5c7c9"  # main, 2026-11-19
 READ_ON = "2026-12-03"
+FIRST_READ = "ab4462b713aeb24d0473f1ec6c8812290ab19510"  # main, 2026-07-24, the oldest host read
 
 REPO_HW = "https://github.com/liyiteng/AlohaMini"
 PIN_HW = "17c6a98d79881a45ab869c1f392ed89c0723a298"  # main, 2026-07-01
@@ -77,6 +79,17 @@ PORT_ZMQ_OBSERVATIONS = UpstreamRef(
     "AlohaMiniHostConfig.port_zmq_observations (config_alohamini.py:174), which the host BINDS "
     "zmq.ROUTER to, so Roboglot CONNECTS DEALER. This is request/reply, not a stream: nothing "
     "arrives unasked.",
+)
+BINDS_EVERY_ADDRESS = UpstreamRef(
+    "tcp://*:",
+    "VERIFIED",
+    src(_HOST, 39),
+    "how the host binds both its sockets, there and on line 47, as at ab4462b (lines 34 and 42), "
+    "and the camera stream its own, from a thread of its own, with --camera-stream "
+    "(camera_stream.py:172): every address the robot has. AlohaMiniHostConfig has no field for "
+    "another, and the host no flag. Nothing on the wire is authenticated, so Roboglot's host "
+    "wrapper refuses to start that way unless --allow-no-token, and its --bind puts one address "
+    "in place of the star as each socket binds.",
 )
 CMD_SOCKET_CONFLATE = UpstreamRef(
     "zmq.CONFLATE = 1",
@@ -179,6 +192,16 @@ MAX_LOOP_FREQ_HZ = UpstreamRef(
     src(_CONFIG, 191),
     "one command, one observation and at most one request per cycle, on one thread, with the JPEGs "
     "on others. At ab4462b it was 30 (config_alohamini.py:87).",
+)
+OLDER_MAX_LOOP_FREQ_HZ = UpstreamRef(
+    "30",
+    "VERIFIED",
+    f"{REPO}/blob/{FIRST_READ}/{_CONFIG}#L87",
+    "max_loop_freq_hz of the older host, from ab4462b until df180ca (2026-08-29) made it 50 "
+    "(config_alohamini.py:94 there), before 9e5eb5a gave the state _safety. So a host that says no "
+    "_safety runs at 30 Hz or at 50. Its loop takes the newest command once a cycle and sleeps out "
+    "the rest of 1/max_loop_freq_hz (alohamini_host.py:173 and 227 at ab4462b), so a stop said "
+    "again sooner than a 30 Hz cycle can be taken once.",
 )
 CLIENT_POLLING_TIMEOUT_MS = UpstreamRef(
     "200",
