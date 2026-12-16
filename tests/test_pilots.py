@@ -1103,3 +1103,92 @@ async def test_a_press_at_the_teams_switch_tells_every_member_a_person_stopped_i
     assert told == [] and len(presses) == 1, "nobody pressed, and nobody is said to have"
     presses[0]()  # a press, from the switch's own thread in a real run
     assert len(told) == len(roster) and len(set(map(id, told))) == len(roster), told
+
+
+SLOW_FOLD_S = 30.0
+STOPPED_WITHIN_S = 10.0
+
+
+class _Stalling:
+    """An LLM that never answers, and says when it has been asked."""
+
+    name, llm_id, supports_vision = "stalling", "test", False
+
+    def __init__(self) -> None:
+        self.asked = asyncio.Event()
+
+    async def step(self, system: Any, history: Any, tools: Any) -> ProviderTurn:
+        self.asked.set()
+        await asyncio.sleep(SLOW_FOLD_S)
+        raise AssertionError("never reached")
+
+
+class _BreaksOnceAsked:
+    """An LLM that raises once `other` has been asked, so the team stops the member still
+    waiting on it."""
+
+    name, llm_id, supports_vision = "breaks", "test", False
+
+    def __init__(self, other: _Stalling) -> None:
+        self.other = other
+
+    async def step(self, system: Any, history: Any, tools: Any) -> ProviderTurn:
+        await self.other.asked.wait()
+        raise RuntimeError("the LLM broke")
+
+
+async def test_a_press_at_the_teams_switch_stops_the_last_fold_of_a_member_the_team_stopped(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A member the team stopped, for another that broke, folded its arm at the end of its run
+    with nothing watching, and a press at the team's switch during that fold went unheard: the
+    arm went on to its pose under the hand that pressed. The switch's press, told to every member
+    (`on_press`) as the CLI's switch tells it before it sets the team's abort, stops that fold
+    now: the arm is held where it stands, its torque kept, and the record says the fold was
+    stopped."""
+    from roboglot.release import FOLD_STOPPED
+    from roboglot_lerobot.mock import LeRobotMock
+
+    real = LeRobotMock.go_to_rest
+    began = asyncio.Event()
+    folds: list[int] = []
+
+    async def slow_last_fold(self: LeRobotMock) -> Any:
+        folds.append(1)
+        if len(folds) > 1:
+            self.joints["shoulder_pan"] = ARM_REST["shoulder_pan"] + 30.0
+            began.set()
+            await asyncio.sleep(SLOW_FOLD_S)
+        return await real(self)
+
+    monkeypatch.setattr(LeRobotMock, "go_to_rest", slow_last_fold)
+    built = _built(monkeypatch, "arm", rest_pose=ARM_REST)
+    stalling = _Stalling()
+    presses: list[Any] = []
+    master = asyncio.Event()
+    clock = asyncio.get_running_loop()
+    pressed_at: list[float] = []
+
+    async def press_during_the_fold() -> None:
+        await began.wait()
+        pressed_at.append(clock.time())
+        presses[0]()  # what the team's switch tells the members, then its abort
+        master.set()
+
+    pressing = asyncio.ensure_future(press_during_the_fold())
+    result = await _run(
+        tmp_path,
+        providers={"duck": _BreaksOnceAsked(stalling), "arm": stalling},
+        on_press=presses.append,
+        abort=master,
+    )
+    await asyncio.wait_for(pressing, HANG_S)
+    took = clock.time() - pressed_at[0]
+    arm = built["arm"].transport
+    assert result.outcome != "success", result.reason
+    assert took < STOPPED_WITHIN_S, f"the fold ran on past the press: {took:.1f} s"
+    assert arm.sequence[-2:] == ["stop", "close"], arm.sequence
+    assert arm.torque is True, "an arm held away from its pose keeps its torque"
+    assert arm.close_note is not None, "and the close says so"
+    record = (result.run_dir / "robots" / "arm" / "transcript.jsonl").read_text(encoding="utf-8")
+    assert FOLD_STOPPED in record, "the member's record says the fold was stopped"

@@ -242,7 +242,7 @@ person's press, as the kill switch's is, made through the page rather than at th
 (`roboglot.front`)."""
 
 PERSON_STOPS = (KILL_SWITCH, STOP_BUTTON)
-"""The stops a person makes, which end a fold nobody asked for (`_pressed_during_the_fold`)."""
+"""The stops a person makes, which end a fold nobody asked for (`_a_fresh_press`)."""
 
 PRESS_LOOK_S = 0.05
 """How often the count before a run's first fold looks for a person's stop where nobody waits
@@ -737,9 +737,10 @@ class AgentLoop:
         `executor.abort` for a reason that is neither a person's key nor the body's link: a drive
         session that moves on from a goal to a newer command (`_abort_reason`). None leaves the
         abort's words to the heartbeat, a team's link or the kill switch, as before."""
-        self.stopped_by_a_person = False
-        """Whether a person's stop has come, whatever reason the abort already carries
-        (`a_person_stopped`)."""
+        self._person_stops = 0
+        """How many of a person's stops have come, whatever reason the abort already carries
+        (`a_person_stopped`): counted rather than flagged, so the run's last fold can tell a
+        fresh one from the press that ended the run (`_a_fresh_press`)."""
         self._state_unanswered = False
         """Whether a read of the body's state was still out when a stop or a cancel cut it off
         (`_read_state`), so the teardown does not wait on that link's state again before the
@@ -1006,9 +1007,14 @@ class AgentLoop:
         (`KillSwitch.on_press`), the page's Stop (`roboglot.front`) or a team's switch. The abort
         keeps the first reason it was set for, and a heartbeat that failed or a team that stopped
         its members is named ahead of any press (`_abort_reason`), so the count before the first
-        fold reads this as well. Only sets a flag, so the key thread and a signal handler may
-        call it."""
-        self.stopped_by_a_person = True
+        fold reads this as well, and so does the run's last fold, which a fresh one stops. Only
+        counts, so the key thread and a signal handler may call it."""
+        self._person_stops += 1
+
+    @property
+    def stopped_by_a_person(self) -> bool:
+        """Whether a person's stop has come, whatever reason the abort already carries."""
+        return self._person_stops > 0
 
     def _ask_recorded(self, what: str, question: str, answer: bool, asker: Any) -> None:
         """Record a question a PERSON was put, and what they said.
@@ -1621,19 +1627,20 @@ class AgentLoop:
         return parked
 
     async def _teardown_fold(self) -> RestResult | None:
-        """The rest move a run ends with, stopped by a press where the run ended by itself.
+        """The rest move a run ends with, stopped by a fresh press, whatever ended the run.
 
         A run a press ended has that press behind its fold: the person asked for the fold, and
-        a second press quits at once, where it can. A run that ended by itself folds with
-        nobody having asked, and a press during that fold used to change nothing until a second
-        one quit the process. The first press now stops it as it stops a fold a person asked
-        for (`fold_unless_stopped`): cancelled at its next await, at most a step cap past where
-        it was, then held there by a stop, with nothing released and the torque line said by
-        the close. A team stopping its members, or a heartbeat failing, sets the same flag,
-        and is no reason to leave an arm unfolded, so only a person's stop counts, the kill
-        switch's or the page's Stop button (`_pressed_during_the_fold`). The pause has been
-        waited out just before this, and is not waited out again inside the race, where the
-        wait would swallow the cancellation.
+        that press is not taken for one during it. A press during the fold stops it as it stops
+        a fold a person asked for (`fold_unless_stopped`): cancelled at its next await, at most a
+        step cap past where it was, then held there by a stop, with nothing released and the
+        torque line said by the close. A team stopping its members, or a heartbeat failing, sets
+        the same flag, and is no reason to leave an arm unfolded, so only a person's stop counts,
+        the kill switch's, `q`, the page's Stop button or a team's switch (`_a_fresh_press`).
+        Where one of those, or a press, had set the abort first, the fold used to go on with
+        nothing watching, and a press during it was not heard. A second Ctrl-C after the one
+        that ended the run still quits at once, where it can. The pause has been waited out just
+        before this, and is not waited out again inside the race, where the wait would swallow
+        the cancellation.
 
         A run with a hand-off has somebody at the arm at this point, whichever way it ended, so
         there a fresh press stops the fold even after a press ended the run, every Ctrl-C does too
@@ -1644,11 +1651,17 @@ class AgentLoop:
                 return None
             watch = self._fold_watch
             if watch is None:
-                if self.executor.abort.is_set() or self.cfg.dry_run:
+                if self.cfg.dry_run:
                     parked = await self._rest()
                     await self._close_what_the_hand_back_opened(parked, None)
                     return parked
-                watch = self._pressed_during_the_fold
+                # counted from here: a press that ended the run, or came as it ended, is behind
+                # this fold and asked for it, and only one after it stops it
+                watch = functools.partial(
+                    self._a_fresh_press,
+                    self._presses_so_far(),
+                    any_stop=not self.executor.abort.is_set(),
+                )
             went_on = False
             try:
                 parked = await fold_unless_stopped(
@@ -1708,13 +1721,26 @@ class AgentLoop:
         self._press_watch = asyncio.ensure_future(stopped())
         self._fold_watch = functools.partial(asyncio.shield, self._press_watch)
 
-    async def _pressed_during_the_fold(self) -> None:
-        """Returns when a person's stop, the kill switch or the page's Stop button, sets the
-        abort during the teardown's fold, and never for anything else that sets it: a team
-        stopping its members, a heartbeat."""
-        await self.executor.abort.wait()
-        if self._abort_reason() not in PERSON_STOPS:
-            await asyncio.Event().wait()  # never: the fold goes on to its pose
+    def _presses_so_far(self) -> tuple[int, int]:
+        """The person's stops the run has been told of, and the presses of the person asked at
+        the terminal, where they count them: what a fresh press is counted from."""
+        person = self.cfg.hand_off or self.cfg.person
+        return self._person_stops, getattr(person, "presses", 0)
+
+    async def _a_fresh_press(self, since: tuple[int, int], *, any_stop: bool) -> None:
+        """Returns at a person's stop made after `since` (`_presses_so_far`): the kill switch's,
+        `q`, the page's Stop or a team's switch, whatever reason the abort already carries. With
+        `any_stop`, for a fold that began with nothing set, at an abort a person's stop set as
+        well (`PERSON_STOPS`). Never for anything else that sets the abort, a team stopping its
+        members or a heartbeat: the fold goes on to its pose. A look every `PRESS_LOOK_S`, as
+        what it reads is set off the loop and wakes nothing."""
+        while True:
+            stops, presses = self._presses_so_far()
+            if stops > since[0] or presses > since[1]:
+                return
+            if any_stop and self.executor.abort.is_set() and self._abort_reason() in PERSON_STOPS:
+                return
+            await asyncio.sleep(PRESS_LOOK_S)
 
     PLACE_IT = (
         "the arm is yours: torque is off at its rest pose, so lift it, put whatever it needs "

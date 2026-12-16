@@ -80,6 +80,12 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   server runs stops it. A team says each member's count at its terminal under the member's
   name, with `--no-log` too, and a drive session's record keeps the line, so `roboglot log`
   shows that it came.
+- **The count before the arm's fold names `q` only where `q` stops it.** With stdin a pipe or a
+  file the kill switch reads no key, and `roboglot robot release --yes` still said `Ctrl-C or q
+  stops it before it moves` there. It ends `Ctrl-C stops it before it moves` now, as the hint
+  under a run's panel names Ctrl-C alone there. A run says the same, and a team's members name
+  what the team's switch reads, as its header `Ctrl-C stops every robot` does. At a terminal
+  each still names `Ctrl-C or q`.
 - **A rosbridge base whose `/odom` goes silent ends its run, whatever else the link still
   brings.** The heartbeat judged the link as a whole, so a base whose odometry had a pace and
   then stopped, its driver dead or the cable to its motor board out, kept its run for as long as
@@ -112,6 +118,14 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
 
 ### Fixed
 
+- **A fresh press stops the fold a run ends with, whatever ended the run.** Where a heartbeat
+  had failed, a team had stopped its members, or a press or the page's Stop had ended the run,
+  the arm's last fold went on with nothing watching, and a press during it went unheard: the arm
+  folded under the hand that pressed. A press during that fold stops it now, as it stops the fold
+  of a run that ended by itself: Ctrl-C or `q`, Stop in the page, or a press at a team's switch.
+  The arm is held where it stands with its torque kept, and the record says `the fold was
+  stopped where it was, and nothing was released`. The press that ended the run is not taken
+  for one during its fold, and a second Ctrl-C after it still quits at once.
 - **A Microduck lying on its front is refused a walk until it is up.** robotd's own answer to a
   fall can leave a duck on its front at 58 degrees, short of the 60 its `safety.fallen` takes,
   with the label `walk`. Posture read `standing` of it, and a walk went out to a duck on the

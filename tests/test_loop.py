@@ -9293,6 +9293,137 @@ async def test_the_page_stop_ends_a_fold_nobody_asked_for_and_the_page_leaving_d
         assert mock.sequence[-2:] == ["rest", "close"], mock.sequence
 
 
+#: How long the fold a run ends with takes in the tests whose press must stop it: long enough that
+#: a fold that went on is plainly not one a press stopped.
+SLOW_FOLD_S = 30.0
+
+#: How long the fold takes in the tests where nothing may stop it, short so they run fast.
+QUICK_FOLD_S = 0.2
+
+#: What a run whose last fold a press stopped ends well within, its stop and close included.
+STOPPED_WITHIN_S = 10.0
+
+#: The reason a run is stopped for that is no person's and no heartbeat's, as a team's stop is.
+TEAMS_STOP = "stopped by the team: duck raised RuntimeError: no socket"
+
+
+async def _the_fold_after(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    ended_by: str,
+    pressed_by: str | None,
+    fold_s: float = SLOW_FOLD_S,
+) -> tuple[AgentLoop, LeRobotMock, float]:
+    """A plain run of the arm that waits on its LLM until `ended_by` sets the abort, then, once the
+    fold it ends with has begun, a press by `pressed_by` (None for none). The abort's setters: a
+    beat of the heartbeat that fails, a reason of another's (`TEAMS_STOP`), the kill switch's press
+    as the CLI's switch makes it (`a_person_stopped`, then the abort), or the real page's Stop.
+    The presses: the switch's or a team's (`a_person_stopped`), the page's Stop, or `q` read off a
+    real `KillSwitch` by the person at the terminal. Returns the loop, the arm and the seconds from
+    the fold's start to the run's end."""
+    import io
+
+    from roboglot.front import Channel, Front
+
+    began, _folds = _slow_teardown_fold(monkeypatch, fold_s)
+    mock = LeRobotMock(rest_pose=ARM_REST)
+    pilot = StallingProvider()
+    page = Front(Channel(io.StringIO()), "run") if "page" in f"{ended_by} {pressed_by}" else None
+    person = SwitchedPerson(mock) if pressed_by == "q" else None
+    loop = AgentLoop(
+        RunConfig(
+            glot=_arm_glot(),
+            provider=pilot,
+            transport=LeRobotAdapter(mock),
+            runs_dir=tmp_path,
+            heartbeat_period_s=QUICK_BEAT_S,
+            person=person,
+        )
+    )
+    if person is not None:
+        person.switch = KillSwitch(loop.executor.abort)
+    if page is not None:
+        page.bind(loop, asyncio.get_running_loop())
+    clock = asyncio.get_running_loop()
+    folding: list[float] = []
+
+    async def end_then_press() -> None:
+        await pilot.asked.wait()
+        if ended_by == "a failed beat":
+            await _a_beat_fails(mock, [loop])()
+        elif ended_by == "another reason":
+            loop.stop_reason = TEAMS_STOP
+            loop.executor.abort.set()
+        elif ended_by == "the page's stop":
+            assert page is not None
+            page.stop()
+        else:  # the switch's press, as `KillSwitch._fire` tells the run and then sets the abort
+            loop.a_person_stopped()
+            loop.executor.abort.set()
+        await began.wait()
+        folding.append(clock.time())
+        if pressed_by == "the switch":
+            loop.a_person_stopped()
+        elif pressed_by == "the page":
+            assert page is not None
+            page.stop()
+        elif pressed_by == "q":
+            assert person is not None
+            person.press()
+
+    pressing = asyncio.ensure_future(end_then_press())
+    with contextlib.suppress(Exception):
+        await asyncio.wait_for(loop.run(), HANG_S + fold_s)
+    await asyncio.wait_for(pressing, HANG_S)
+    return loop, mock, clock.time() - folding[0]
+
+
+@pytest.mark.parametrize(
+    ("ended_by", "pressed_by"),
+    [
+        ("a failed beat", "the switch"),
+        ("a failed beat", "the page"),
+        ("a failed beat", "q"),
+        ("another reason", "the switch"),
+        ("the switch", "the switch"),
+        ("the page's stop", "the page"),
+    ],
+)
+async def test_a_fresh_press_stops_the_fold_a_run_ends_with_whatever_ended_the_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ended_by: str, pressed_by: str
+) -> None:
+    """Where a failed beat, another's stop or a press had set the abort when the run's last fold
+    came, that fold had nothing watching it, so a press during it went unheard and the arm went on
+    folding under the hand that pressed. A fresh press stops it now, as it stops every other fold:
+    the arm held where it is with its torque on, and the record says the fold was stopped. Heard
+    from the switch at a terminal, a team's switch, `q`, and the page's Stop alike."""
+    loop, mock, took = await _the_fold_after(
+        tmp_path, monkeypatch, ended_by=ended_by, pressed_by=pressed_by
+    )
+    assert took < STOPPED_WITHIN_S, f"the fold ran on past the press: {took:.1f} s"
+    notes = [e["text"] for e in _events(loop.run_dir, "note")]
+    assert FOLD_STOPPED in notes, notes
+    assert mock.sequence[-2:] == ["stop", "close"], mock.sequence
+    assert mock.torque is True and mock.close_note is not None, "nothing was let go of"
+
+
+@pytest.mark.parametrize("ended_by", ["the switch", "the page's stop"])
+async def test_the_press_that_ended_a_run_is_no_press_during_its_last_fold(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ended_by: str
+) -> None:
+    """The press that ended the run asked for the fold that follows it, and is not taken for one
+    made during that fold: with no fresh press the fold goes on to the pose, and the arm is let go
+    of there, as before."""
+    loop, mock, _took = await _the_fold_after(
+        tmp_path, monkeypatch, ended_by=ended_by, pressed_by=None, fold_s=QUICK_FOLD_S
+    )
+    notes = [e["text"] for e in _events(loop.run_dir, "note")]
+    assert FOLD_STOPPED not in notes, notes
+    assert mock.sequence[-2:] == ["rest", "close"], mock.sequence
+    assert mock.torque is False and mock.close_note is None, "let go of at its pose"
+
+
 #: Every bounded wait of a teardown at the core `stop`'s allowance, and room to spare.
 TEARDOWN_ENDS_WITHIN_S = 6 * CORE["stop"].timeout_s
 

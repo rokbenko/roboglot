@@ -391,7 +391,10 @@ fold holds the arm there with torque on, and the close keeps it. The run says so
 stopped where it was, and nothing was released: torque is as the fold left it`).
 
 Only a press does that. A team stopping its members, or a heartbeat that fails, ends a run with
-the fold still to come, and the fold goes ahead.
+the fold still to come, and the fold goes ahead, until a person presses during it: that press
+stops it the same way. So does `q`, or Stop in the page, during the fold of a run a press ended.
+That press asked for the fold and is not taken for one during it, and a second Ctrl-C there
+quits at once, as below.
 
 **A fold told to stop ends at its next call to the arm, and is waited for until it has.** The
 wait is 2 s. If the fold is still going it is told again and has 2 s more. Presses made

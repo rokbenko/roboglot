@@ -147,7 +147,8 @@ STOPS_AT_THE_KEYS = "Ctrl-C or q stops it before it moves"
 `roboglot robot release` and `roboglot doctor`."""
 STOPS_ON_CTRL_C = "Ctrl-C stops it before it moves"
 """What stops it at the terminal of a `roboglot drive` session as it connects, where a Ctrl-C is
-the one press: no key reader is running yet."""
+the one press: no key reader is running yet. And wherever the kill switch reads no key, with stdin
+a pipe or a file: a run, a team's members, `roboglot robot release` and `roboglot doctor`."""
 STOPS_ON_THE_PAGE = "Stop in the page stops it before it moves"
 """What stops it behind the page, in the words its runs give its Stop (`roboglot ui`): Ctrl-C
 there ends the page and every run, and no key reaches the run."""

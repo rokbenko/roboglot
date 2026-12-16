@@ -2184,15 +2184,16 @@ whatever any rest pose says.
   so. So does a stop while the arm is still connecting, and a stop after a heartbeat that has
   failed or a team that has stopped its members.
 - **A team says each member's count under the member's name,** with `--no-log` too. Captured
-  with `arm-01m` in a team:
+  with `arm-01m` in a team, its stdin a pipe:
 
   ```
   arm-01m: folding the arm to its rest pose in 3 s: take your hands away from it
-    now. Ctrl-C or q stops it before it moves
+    now. Ctrl-C stops it before it moves
   ```
 
-- **Each names its own stop:** Ctrl-C or q for a run at a terminal, Ctrl-C for drive's terminal,
-  and Stop in the page behind the page. An MCP session says it in its log and names none, since
+- **Each names its own stop:** Ctrl-C or q for a run at a terminal, Ctrl-C alone where stdin is
+  a pipe or a file and no key is read, Ctrl-C for drive's terminal, and Stop in the page behind
+  the page. An MCP session says it in its log and names none, since
   nobody there has a key, and only a Ctrl-C where the server runs stops it.
 - **Support the arm for anything else that connects,** a dry run and a `doctor` probe included,
   unless it lies in its fold. `doctor` says so before it connects to a body that is handed to
@@ -3510,7 +3511,8 @@ in a `rest pose` row:
 **Support the arm while it connects, then take your hands away when it says so.** It says
 `folding NAME to its rest pose in 3 s: take your hands away from it now. Ctrl-C or q stops it
 before it moves`, waits those seconds, then folds. It does that as `roboglot robot release`
-does, terminal or not, and `--json` says it on stderr.
+does, terminal or not, and `--json` says it on stderr. With stdin a pipe or a file, where no key
+is read, the line ends `Ctrl-C stops it before it moves`.
 
 Ctrl-C or `q` while the arm connects, in the wait or during the fold stops it, with the arm held
 where it is and the row saying so. `q` needs a terminal to be read. Neither the wait nor the

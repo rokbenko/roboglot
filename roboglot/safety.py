@@ -3646,6 +3646,12 @@ class KillSwitch:
         as it always was."""
         return cls.keyless == 0
 
+    @property
+    def reads_keys(self) -> bool:
+        """Whether this switch reads `q` off the keyboard: installed with a key thread, on a
+        stdin that has not ended. False before `install`, and for a pipe or a file."""
+        return self._thread is not None and not self.keys_ended.is_set()
+
     def _restore(self) -> None:
         if self._previous is not None:
             with contextlib.suppress(ValueError):
