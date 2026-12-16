@@ -146,6 +146,23 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   guide for the page does, that they can also point a run at a server of their own, which then
   receives your vendor key, and start paid Hugging Face endpoints. Nothing is refused for it, so
   an LLM address behind a company proxy works as before.
+- **Breaking. `--detector yolo` loads YOLO's weights from Roboglot's own folder, never from the
+  folder a run starts in.** It asked ultralytics for the bare name `yolov8n.pt`, and ultralytics
+  looks for a name like that in the working folder before anywhere else and loads what it finds
+  with a full pickle load, so a `yolov8n.pt` that a cloned project brought ran its code as the
+  run started. The weights are now `~/.roboglot/yolo/yolov8n.pt`, or `yolo/yolov8n.pt` under the
+  `ROBOGLOT_REGISTRY_DIR` your shell exports, asked for by that full path, and ultralytics
+  downloads them there the first time. A `ROBOGLOT_REGISTRY_DIR` that a project's `.env` names
+  does not move them. A `yolov8n.pt` kept in a project folder, a fine-tuned one or a copy for a
+  machine with no internet, is not loaded any more: copy it to `~/.roboglot/yolo/`.
+  `YoloDetector(model=...)` from Python still loads what it names, from where it names it.
+- **Breaking. The Jetson host daemon loads its default YOLO weights from a folder of its own,
+  never from the folder it starts in.** It asked ultralytics for the bare name `yolov8n.pt` too.
+  Under its unit nothing moves: the file is still `/var/lib/roboglot-jetson-hostd/yolov8n.pt`, in
+  the state folder systemd makes for it, now asked for by that full path. Started by hand, the
+  daemon loads it from `~/.roboglot/yolo/` and downloads it there, so a copy kept in the folder it
+  starts from has to move there. `--yolo-model` still loads what it names, from where it names
+  it, and `/hello` still calls the default `yolov8n.pt`.
 
 ### Removed
 

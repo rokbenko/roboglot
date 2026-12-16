@@ -19,9 +19,10 @@ User=jetson
 # /dev/video* belongs to the video group, and a USB camera needs it.
 SupplementaryGroups=video
 Environment=PYTHONUNBUFFERED=1
-# ultralytics downloads a bare model name such as yolov8n.pt into the working directory the
-# first time it is asked for one, and / is not writable by the service user. systemd creates
-# /var/lib/roboglot-jetson-hostd for that user.
+# systemd creates /var/lib/roboglot-jetson-hostd for the service user and names it in
+# STATE_DIRECTORY. The daemon keeps its default yolov8n.pt there, asked for by its full path,
+# and ultralytics downloads it there on the first start. It is the working directory too, since
+# / is not writable by that user, and a relative --yolo-model is looked for there.
 StateDirectory=roboglot-jetson-hostd
 WorkingDirectory=/var/lib/roboglot-jetson-hostd
 # The system python on purpose: JetPack's own OpenCV, built with GStreamer, is installed for
