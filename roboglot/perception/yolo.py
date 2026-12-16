@@ -15,6 +15,7 @@ import logging
 import math
 import threading
 from collections.abc import Iterable
+from pathlib import Path
 from typing import Any, ClassVar
 
 from PIL import Image
@@ -22,6 +23,33 @@ from PIL import Image
 from roboglot.perception.base import Detection, box_edge_band_px
 
 logger = logging.getLogger("roboglot.perception")
+
+WEIGHTS_FILE = "yolov8n.pt"
+"""The weights `YoloDetector` loads when it is given none: ultralytics' smallest YOLOv8, which
+ultralytics fetches from its own releases the first time it is asked for them."""
+WEIGHTS_FOLDER = "yolo"
+"""The folder in Roboglot's home (`registry.registry_dir`) that `WEIGHTS_FILE` is kept in."""
+
+
+def default_weights() -> Path:
+    """Where `YoloDetector` loads its default weights from: `yolo/yolov8n.pt` in Roboglot's home,
+    as an absolute path, which is also where ultralytics downloads them when nothing is there.
+
+    Never the bare name. ultralytics looks for a bare name in the folder the run starts in before
+    anywhere else, and unpickles in full whatever it finds, so a `yolov8n.pt` that a cloned project
+    brings would run its code. Its own weights folder, next in line, is by default a `weights`
+    folder in the same place, or at the top of the git checkout ultralytics is installed in. An
+    absolute path is the one place it looks, and the one place it downloads to.
+
+    Roboglot's home is the folder `ROBOGLOT_REGISTRY_DIR` names, else `~/.roboglot`. One that a
+    project's `.env` named is not used (`registry.named_by_dotenv`), since it would put the
+    weights in a folder the project chose, its own among them. The default home is used instead,
+    the way `roboglot ui` keeps its token in the home the shell names."""
+    from roboglot.registry import DEFAULT_DIR, named_by_dotenv, registry_dir
+
+    home = Path(DEFAULT_DIR).expanduser() if named_by_dotenv() else registry_dir()
+    return (home / WEIGHTS_FOLDER / WEIGHTS_FILE).absolute()
+
 
 COCO_TO_LABEL = {"sports ball": "ball", "person": "person", "cat": "pet", "dog": "pet"}
 HEIGHT_M = {"ball": 0.10, "person": 1.6, "pet": 0.35}
@@ -127,18 +155,21 @@ class YoloDetector:
 
     def __init__(
         self,
-        model: str = "yolov8n.pt",
+        model: str | None = None,
         conf: float = 0.4,
         fov_deg: float = GUESSED_FOV_DEG,
         calibrated: bool = True,
     ) -> None:
+        """`model` is the weights somebody chose, handed to ultralytics' `YOLO()` as they are, so
+        a path loads from where it points and a bare name is ultralytics' to find, in the working
+        folder first. None, the default, is `default_weights()`."""
         try:
             from ultralytics import YOLO
         except ImportError as e:
             raise ImportError(
                 "YoloDetector needs ultralytics: uv pip install 'roboglot[yolo]'"
             ) from e
-        self._model: Any = YOLO(model)
+        self._model: Any = YOLO(str(default_weights()) if model is None else model)
         self.conf = conf
         self.fov_deg = fov_deg
         # False when `fov_deg` is a default rather than this lens's, as `ColorBlobDetector`

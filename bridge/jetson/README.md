@@ -115,7 +115,7 @@ python3 roboglot_jetson_hostd.py [flags]
 | `--fps` | `5` | the capture rate, at least 1. It captures on a timer, so a slow client cannot stall it, and `go_to` steers on these frames. Roboglot refuses a frame older than 2 s as a camera that has stopped, so a slower rate would have it refuse a working one |
 | `--size` | `640x480` | the box a frame is shrunk into. The aspect ratio is kept, so the horizontal field of view is the lens's, and a frame is never enlarged. A 16:9 camera comes out 640x360 |
 | `--fov-deg` | unset | the lens's horizontal field of view, passed on in `/hello`. Unset, Roboglot treats the lens as uncalibrated rather than guess |
-| `--yolo-model` | `yolov8n.pt` | anything ultralytics' `YOLO()` loads |
+| `--yolo-model` | `yolov8n.pt`, in a folder of its own | anything ultralytics' `YOLO()` loads, from where you name it. Unset, `yolov8n.pt` in the state folder systemd makes for the unit, `/var/lib/roboglot-jetson-hostd`, or in `~/.roboglot/yolo` when started by hand, and never one in the folder the daemon starts in |
 | `--no-detect` | off | no detector at all, and no ultralytics import |
 | `--conf` | `0.4` | the confidence floor, the same as Roboglot's own `YoloDetector`, unless a request sends `?conf=` |
 | `--token` | `$ROBOGLOT_HOST_TOKEN` | the token clients must send. Empty means none |
@@ -290,9 +290,11 @@ installs three packages along with it that are the wrong builds for a Jetson:
 **`/hello`'s `detect.device` says which torch you got**: `cuda` or `cpu`, from
 `torch.cuda.is_available()` on the board, not from what anyone intended.
 
-* **The first start** with the default `yolov8n.pt` downloads it into the working directory,
-  which the unit sets to `/var/lib/roboglot-jetson-hostd`. On a board with no internet, put the
-  file there first, or pass `--yolo-model` a full path.
+* **The first start** with the default `yolov8n.pt` downloads it into the state folder systemd
+  makes for the unit, `/var/lib/roboglot-jetson-hostd`, or into `~/.roboglot/yolo` when the
+  daemon is started by hand. It is loaded from there by its full path, never from the folder the
+  daemon starts in. On a board with no internet, put the file there first, or pass
+  `--yolo-model` a full path.
 * **A model that does not load,** one whose first prediction fails, and no ultralytics at all
   are each reported in `detect_error`, and the daemon serves everything else. `/healthz` is not
   ok until the detector starts or the daemon runs with `--no-detect`.
