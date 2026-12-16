@@ -2172,7 +2172,7 @@ The table has the settings in short, and the folds under it the rest by the same
 
 - **`color`** opts out of the board's.
 - **`host`** asks for the board's by name, even on a mock, and is refused before anything connects when the board cannot detect.
-- **`yolo`** runs YOLO in this process with `roboglot[yolo]`.
+- **`yolo`** runs YOLO in this process with `roboglot[yolo]`. Its weights are `~/.roboglot/yolo/yolov8n.pt`, or `yolo/yolov8n.pt` under the `ROBOGLOT_REGISTRY_DIR` your shell exports, and ultralytics downloads them there the first time. A file of that name in the folder a run starts in is never loaded.
 - **A run never changes detector once it starts.** A board that stops answering means frames with no detections and a `note` in the transcript, never a quiet switch to another. The run header and `run_start` name the detector.
 
 </details>

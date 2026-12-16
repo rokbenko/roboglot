@@ -270,6 +270,15 @@ The page names Streamlit's one secrets file on Streamlit's command line, which o
 `.streamlit/secrets.toml` in the home your shell names. A project's own is named on stderr as not
 read. Put what it holds in the `.env`, which the rules above check, or export it in your shell.
 
+**A project's `yolov8n.pt` is not loaded by `--detector yolo`.** Given a weights file's name
+alone, ultralytics looks for it in the folder a command starts in before anywhere else, and loads
+what it finds there with a full pickle load, which runs any code the file holds.
+
+So Roboglot asks for YOLO's weights by their full path in its own folder:
+`~/.roboglot/yolo/yolov8n.pt`, or `yolo/yolov8n.pt` under the `ROBOGLOT_REGISTRY_DIR` your shell
+exports, and never under one a project's `.env` names. The Jetson daemon asks for its own the same
+way, in the state folder its unit gives it, or in `~/.roboglot/yolo/` when started by hand.
+
 ### The command line in the run record
 
 A run writes down the command line it was started with, and hides the secrets in it **by name**.

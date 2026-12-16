@@ -592,6 +592,50 @@ def test_detect_refuses_what_it_cannot_decode_and_bodies_it_will_not_hold(
     assert len(model.calls) == 1, "nothing refused ever reached the model"
 
 
+def test_the_default_weights_are_asked_for_in_the_daemons_own_folder_never_the_one_it_starts_in(
+    hostd: ModuleType,
+    fake_gpu: Callable[[bool], SimpleNamespace],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """The daemon asked ultralytics for the bare name `yolov8n.pt`, which ultralytics looks for in
+    the working directory before anywhere else, and unpickles in full, so a daemon started by hand
+    from a folder holding a `yolov8n.pt` ran that file's code. With no `--yolo-model` it now asks
+    for one absolute path: `yolov8n.pt` in the state directory systemd names in
+    `STATE_DIRECTORY` for the unit, where the unit's first download has always gone, or else
+    `yolo/yolov8n.pt` in Roboglot's home. `/hello` names it `yolov8n.pt` as before, and a model
+    named with `--yolo-model` is asked for as it was named."""
+    gpu = fake_gpu(True)
+    started_in = tmp_path / "started-in"
+    started_in.mkdir()
+    (started_in / "yolov8n.pt").write_bytes(b"whatever lies there")
+    monkeypatch.chdir(started_in)
+
+    def asked(flags: list[str]) -> tuple[str, str]:
+        args = hostd.parser().parse_args([*flags, "--board-root", str(tmp_path)])
+        caplog.clear()
+        with caplog.at_level(logging.INFO, logger="roboglot-jetson-hostd"):
+            daemon = hostd.Hostd.from_args(args, None)
+        assert daemon.engine is not None, daemon.detect_error
+        weights = gpu.made[-1].model
+        assert f"loading {weights}" in caplog.text, caplog.text
+        return weights, daemon.engine.model
+
+    monkeypatch.setenv("STATE_DIRECTORY", str(tmp_path / "state"))
+    weights, label = asked([])
+    assert Path(weights) == tmp_path / "state" / "yolov8n.pt", weights
+    assert label == "yolov8n.pt"
+
+    monkeypatch.delenv("STATE_DIRECTORY")
+    weights, label = asked([])
+    assert Path(weights) == Path.home() / ".roboglot" / "yolo" / "yolov8n.pt", weights
+    assert label == "yolov8n.pt"
+
+    weights, label = asked(["--yolo-model", "best.pt"])
+    assert weights == label == "best.pt"
+
+
 def test_a_pillow_that_cannot_decode_the_way_detect_does_is_refused_at_start(
     hostd: ModuleType,
     fake_gpu: Callable[[bool], SimpleNamespace],
