@@ -37,6 +37,7 @@ from roboglot.drive.lanes import (
 from roboglot.drive.presets import presets_for
 from roboglot.glotfile.schema import POLICY_VERB, Budgets, PolicySection, instruction_line
 from roboglot.latency import spread
+from roboglot.log import answered_over
 from roboglot.safety import (
     BudgetExceeded,
     ConfirmDenied,
@@ -138,11 +139,13 @@ class Answered:
         """The confirm gate's reason for a yes a person gave `name` before the call began, as the
         session asks while it routes the line, or None. Every refusal of the call comes after
         that yes, and the executor's record says so (`after_confirm`), as for one asked in the
-        call. Reads the answer and changes nothing of it."""
+        call. Reads the answer and changes nothing of it. A yes over the page's channel is the
+        channel's, in the gate's own words (`log.answered_over`)."""
         answer = _ANSWER.get()
         if answer is None or not answer.person or not answer.yes or answer.state != "pending":
             return None
-        return "a human said yes" if name == answer.verb else None
+        who = answered_over(answer.channel, "a human")
+        return f"{who} said yes" if name == answer.verb else None
 
 
 def _go(_why: str) -> bool:
@@ -324,7 +327,7 @@ def _denied(
     answer cannot clear (`Verb.no_standing_answer`), where naming `--yes` would send the person
     somewhere it is refused."""
     if answer is not None and answer.person and not answer.yes:
-        return f"{matched.label}: a person said no"
+        return f"{matched.label}: {answered_over(answer.channel)} said no"
     remedy = "--yes answers yes" if yes_counts else "a person has to answer it, at the keyboard"
     return (
         f"{matched.label}: nobody was asked for the yes it needs, so it was answered no "

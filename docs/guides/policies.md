@@ -448,7 +448,7 @@ suite's stand-ins, run with `python tests/fake_hugging_face.py`, with the `y` a 
 
 ```
 $ roboglot policy endpoint up arm-smolvla --policy lerobot/smolvla_base@d9f33c94a60fb382c90dea2164c96845bd955e28 --pin HuggingFaceTB/SmolVLM2-500M-Video-Instruct@7b375e1b73b11138ff12fe22c8f2822d8fe03467 --fps 30
-This starts a Hugging Face Inference Endpoint on rok's account: arm-smolvla, serving lerobot/smolvla_base@d9f33c94a60fb382c90dea2164c96845bd955e28 on nvidia-l4 x1 in aws us-east-1. It bills $0.80 an hour while it runs (Hugging Face's price, read just now), scales to zero after 15 minutes with no request, and bills nothing then or while paused. Its address is what keeps it to you: any Hugging Face account that knows the address can wake it and keep it billing, and the records of a run on it carry the address. Start it? [y/N]: y
+This starts a Hugging Face Inference Endpoint on rok's account: arm-smolvla, serving lerobot/smolvla_base@d9f33c94a60fb382c90dea2164c96845bd955e28 on nvidia-l4 x1 in aws us-east-1. It bills $0.80 an hour while it runs (Hugging Face's price, read just now), scales to zero after 15 minutes with no request, and bills nothing then or while paused. Its address is what keeps it to you: any Hugging Face account that knows the address can wake it and keep it billing. A run's records name it hf:arm-smolvla, never the address. Start it? [y/N]: y
 created  arm-smolvla on rok's account, nvidia-l4 x1 in aws us-east-1, $0.80 an hour while it runs
 state    pending at 0 s
 state    initializing at 1 s
@@ -533,10 +533,14 @@ The address is what keeps an endpoint to its owner: Hugging Face lets in any acc
 it. The server's own token keeps every account from the policy. But a request with no such token
 still wakes the endpoint from zero, or keeps it from getting there, and it bills on.
 
-`up` prints the address, and the records of a run on an endpoint carry it: the run's header, its
-transcript and the `policy` block of its `summary.json`. Before you share a record, take the
-address out or delete the endpoint. A paused one bills nothing until `up` resumes it, at the
-address it had.
+`up` prints the address, and so does `roboglot policy endpoint list --json`. A run on an endpoint
+names it by its `hf:NAME` and never by its address: the run's header, its transcript, the
+`policy` block of its `summary.json` and `roboglot log` say `hf:arm-smolvla`.
+
+Two kinds of record still carry the address: one written by Roboglot 0.35.0 or earlier, and one of a run given the
+address itself in place of `hf:NAME`, whose command keeps what was typed. Before you share one of
+those, take the address out or delete the endpoint. A paused one bills nothing until `up`
+resumes it, at the address it had.
 
 ### Where each token goes
 

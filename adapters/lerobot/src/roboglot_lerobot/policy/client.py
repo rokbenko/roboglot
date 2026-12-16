@@ -350,7 +350,13 @@ class RemoteRunner:
     token, sent as `Authorization: Bearer` to the proxy in front, and the `hf:NAME` the endpoint
     goes by, which the record names and the proxy's refusals are said about. A bearer for an
     address that is not an endpoint's (`is_endpoint_host`) is refused here, before anything
-    connects, and so is either of the two without the other."""
+    connects, and so is either of the two without the other.
+
+    `named` is the server as every sentence and record of this client names it: the
+    endpoint's `hf:NAME`, or for any other server its address, redacted. An endpoint's address
+    stays in memory, since any Hugging Face account that knows it can wake the endpoint and
+    keep it billing, and a run's record is a file people share: the record says `hf:NAME`, and
+    every error has the address taken out of it as the tokens are (`_scrub`)."""
 
     def __init__(
         self,
@@ -382,6 +388,7 @@ class RemoteRunner:
             )
         self._bearer = None if bearer is None else clean_bearer(bearer)
         self.endpoint = endpoint
+        self.named = self.url if endpoint is None else endpoint
         self.motors = tuple(motors)
         self.cameras = tuple(cameras)
         self.accept_frame_size = accept_frame_size
@@ -466,7 +473,7 @@ class RemoteRunner:
             cameras=self.cameras,
             travel=travel,
             slack_deg=slack_deg,
-            where=self.url,
+            where=self.named,
             accept_frame_size=self.accept_frame_size,
             accept_other_frame=self.accept_other_frame,
         )
@@ -484,7 +491,7 @@ class RemoteRunner:
         now = _identity(info)
         if now != fitted:
             raise PolicyMisfit(
-                f"the policy at {self.url} is now {info.policy}, and the arm was connected to "
+                f"the policy at {self.named} is now {info.policy}, and the arm was connected to "
                 f"{fitted[0]}: the server was started again with another policy since, and "
                 "the check at connect and the record are about the one before. Connect the arm "
                 "again, so the new one is checked and named"
@@ -578,14 +585,16 @@ class RemoteRunner:
 
     def record(self) -> dict[str, Any]:
         """The server and what it serves, as a run's record names them, from what it said when
-        it was last asked and with nothing asked now: its address, redacted, whether the arm
-        took a policy learned on another arm's frame (`--accept-other-frame`), the policy, the
-        rate it runs at and where that rate came from, every repository it loaded at the
-        revision it loaded it at, and the JPEG quality frames go to it at, or None for raw
-        frames. The address and the override alone before the server has answered. A server
-        on a Hugging Face Endpoint adds the `hf:NAME` it was reached by (`endpoint`)."""
+        it was last asked and with nothing asked now: the server as this client names it
+        (`named`), whether the arm took a policy learned on another arm's frame
+        (`--accept-other-frame`), the policy, the rate it runs at and where that rate came
+        from, every repository it loaded at the revision it loaded it at, and the JPEG quality
+        frames go to it at, or None for raw frames. The server and the override alone before it
+        has answered. A server on a Hugging Face Endpoint is its `hf:NAME`, never its address,
+        and adds the same name as `endpoint`, which a record written before 0.36.0 gave beside
+        the address."""
         said: dict[str, Any] = {
-            "server": self.url,
+            "server": self.named,
             "accept_other_frame": self.accept_other_frame,
         }
         if self.endpoint is not None:
@@ -667,9 +676,16 @@ class RemoteRunner:
 
     def _scrub(self, text: str) -> str:
         """`text` with both tokens taken out: the server's, and the Hugging Face token a server
-        on an endpoint is reached with."""
+        on an endpoint is reached with. For an endpoint, its address and host are said as its
+        `hf:NAME` too, whether this client or the network library put them there, since an
+        error a verb meets is written into the run's record (`named`)."""
         text = text.replace(self._token, "<token>")
-        return text if self._bearer is None else text.replace(self._bearer, "<token>")
+        if self._bearer is None or self.endpoint is None:
+            return text
+        text = text.replace(self._bearer, "<token>")
+        for address in (self.url.rstrip("/"), f"{self.host}:{self.port}", self.host):
+            text = text.replace(address, self.endpoint)
+        return text
 
     def _fail(self, message: str, *, status: int | None = None) -> PolicyServerError:
         """Every error this client raises is built here, with the tokens taken out of it."""
@@ -901,9 +917,9 @@ class RemoteRunner:
             )
         if status == 404:
             return (
-                f"Hugging Face has no endpoint at {self.url} (HTTP 404, not from Roboglot's "
-                f"server): {endpoint} was deleted or moved. roboglot policy endpoint list says "
-                "what there is"
+                f"Hugging Face has no endpoint at the address recorded for {endpoint} (HTTP 404, "
+                "not from Roboglot's server): it was deleted or moved. roboglot policy endpoint "
+                "list says what there is"
             )
         return None
 

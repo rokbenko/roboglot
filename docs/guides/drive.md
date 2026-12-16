@@ -462,7 +462,10 @@ says how the session ended, so `roboglot log` replays it. Between them it holds 
 
 An answer to a question is no `command`: it is in the row of the call it answered. A goal's
 questions and your answers are in that goal's own record, with `channel: web` where the page
-asked. A session whose arm has a policy server names it in `run_start`, as a run does.
+asked. An answer from the page is named as the page's channel's there, `the page's channel said
+yes` where the keyboard's reads `a human said yes`, since a session cannot tell the page from
+another program that starts it the same way. A session whose arm has a policy server names it in
+`run_start`, as a run does.
 
 **A goal's own run.** Each goal the pilot flew is under `goals/NN-what-you-typed/`, a whole run
 `roboglot log` replays, and that record is where a goal's cost is.
