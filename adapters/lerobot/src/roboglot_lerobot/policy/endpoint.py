@@ -1311,8 +1311,8 @@ def confirmation(
         "it runs (Hugging Face's price, read just now), scales to zero after "
         f"{record.idle_minutes} minutes with no request, and bills nothing then or while "
         "paused. Its address is what keeps it to you: any Hugging Face account that knows the "
-        "address can wake it and keep it billing, and the records of a run on it carry the "
-        f"address. {start}"
+        f"address can wake it and keep it billing. A run's records name it {record.endpoint}, "
+        f"never the address. {start}"
     )
 
 
