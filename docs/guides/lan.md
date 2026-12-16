@@ -104,9 +104,11 @@ are dropped from a record, each written as IPv4 or as an IPv4 address in IPv6:
   process on its machine from another machine, since the library keeps no sender with what it
   hears, so a record another process announced on this machine is dropped too.
 
-A link-local address is kept, so two robots on a cable with no DHCP still meet. A record left with
-no address is no robot found, and `lan_passed_over` in the radio's part of `status.json` counts
-such records.
+A record that names a link-local address is kept. Whether a robot's own record names one is another
+matter: a robot announces the address its machine would send from towards `10.255.255.255`, and
+on a cable with link-local addresses and no route beyond them it finds none, so it announces
+`127.0.0.1`, which the robot at the other end drops. A record left with no address is no robot
+found, and `lan_passed_over` in the radio's part of `status.json` counts such records.
 
 > [!WARNING]
 > Two robots run as two processes on one machine with no network at all announce `127.0.0.1`,

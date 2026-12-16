@@ -406,8 +406,8 @@ def test_a_loopback_record_withdrawn_by_this_process_is_dropped_from_then_on() -
 
 @pytest.mark.parametrize("link_local", ["169.254.10.20", "fe80::1c2b:3aff:fe4d:5e6f"])
 def test_a_link_local_record_is_kept(link_local: str) -> None:
-    """Two robots on one cable with no DHCP reach each other at link-local addresses, and the
-    owner chose to keep that setup: such a record is read as before, wherever it came from."""
+    """The owner chose to keep link-local records, for robots on a cable with no DHCP: a record
+    that names a link-local address is read as before, wherever it came from."""
     found = record_from_info(lan_record(link_local))
     assert found is not None and found.host == link_local
 
@@ -453,3 +453,67 @@ def test_with_real_zeroconf_a_robot_announced_on_loopback_is_found_by_its_beacon
         announcement.close()
         browser.close()
         zc.close()
+
+
+def test_with_real_zeroconf_another_process_loopback_record_is_dropped_and_ours_kept() -> None:
+    """The library itself, with another process on this machine as the stranger, since one
+    process alone cannot show that a record it did not announce is dropped. The other process
+    (tests/lan_announcer.py) announces `stranger` at 127.0.0.1:8791 and `mixed` at 127.0.0.1 and
+    192.0.2.7 on 8792. This one announces `ours` at 127.0.0.1:8790 through a Zeroconf of its
+    own and browses through another, as a robot's service does. The browse keeps ours, drops
+    the stranger and counts it, and reads `mixed` at 192.0.2.7 alone. Nothing leaves the
+    loopback interface. It waits for what it asserts, up to a minute, and no more."""
+    zeroconf = pytest.importorskip("zeroconf", reason="the onboard and lan extras install it")
+    import subprocess
+    import sys
+    import time
+    from pathlib import Path
+
+    from roboglot.lan.passports import announce_passport
+
+    stranger, mixed, ours = new_beacon_id(), new_beacon_id(), new_beacon_id()
+    announcer = Path(__file__).with_name("lan_announcer.py")
+    groups = ["stranger", "127.0.0.1", "8791", stranger, "mixed", "127.0.0.1,192.0.2.7", "8792"]
+    child = subprocess.Popen(
+        [sys.executable, "-X", "utf8", str(announcer), *groups, mixed],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+    )
+    zc_browse = zeroconf.Zeroconf(interfaces=["127.0.0.1"])
+    zc_announce = zeroconf.Zeroconf(interfaces=["127.0.0.1"])
+    browser = PassportBrowser(zc=zc_browse).start()
+    record = passport_record(
+        instance="ours",
+        port=8790,
+        short_id=SHORT_ID,
+        digest="ab" * 8,
+        beacon=ours,
+        addresses=["127.0.0.1"],
+        host="ours-host.local.",
+    )
+    announcement = announce_passport(record, zc=zc_announce)
+    out = b""
+    try:
+        deadline = time.monotonic() + 60
+        while time.monotonic() < deadline and not (
+            browser.lookup(ours) and browser.lookup(mixed) and browser.passed_over() >= 1
+        ):
+            time.sleep(0.1)
+        seen = (browser.lookup(ours), browser.lookup(mixed), browser.lookup(stranger))
+        passed = browser.passed_over()
+    finally:
+        announcement.close()
+        browser.close()
+        zc_announce.close()
+        zc_browse.close()
+        try:
+            out, _ = child.communicate(b"\n", timeout=60)
+        except subprocess.TimeoutExpired:
+            child.kill()
+            out, _ = child.communicate()
+    said = out.decode("utf-8", "replace")
+    assert seen[0] is not None and seen[0].host == "127.0.0.1", (seen, said)
+    assert seen[1] is not None and seen[1].host == "192.0.2.7", (seen, said)
+    assert "127.0.0.1" not in seen[1].addresses
+    assert seen[2] is None and passed == 1, (seen, passed, said)

@@ -58,11 +58,12 @@ def _integer(text: str) -> int:
 def loads(data: bytes, *, limit: int, levels: int | None = None) -> Any:
     """`data` parsed, or a `PassportError` saying which rule it broke.
 
-    With `levels`, an object or array more than that many levels deep, the outermost being the
-    first, is refused in one sentence on every Python: by Python's own `RecursionError` where
-    the parser gives up first, and by counting where it reads that deep. Python's limit was the
-    only bound before, and it moved: 3.12 gave up about three thousand levels down, and 3.14
-    reads on, so two readers of one document disagreed."""
+    With `levels`, a document whose objects and arrays go more than that many levels deep, the
+    outermost being the first, is refused in one sentence on every Python, judged from the text
+    before anything parses it. Python's own limit was the only bound before, and it moved: 3.11
+    gave up about a thousand levels down, 3.12 about three thousand, and 3.14 reads on, so two
+    readers of one document disagreed, and a reader that parsed first met whatever else was
+    wrong further down in one Python and not in another."""
     if len(data) > limit:
         raise PassportError("rule 1", f"{len(data)} bytes, over the {limit} a reader accepts")
     if data.startswith(_BOM):
@@ -71,11 +72,8 @@ def loads(data: bytes, *, limit: int, levels: int | None = None) -> Any:
         text = data.decode("utf-8")
     except UnicodeDecodeError as e:
         raise PassportError("rule 2", f"it is not UTF-8 ({e.reason} at byte {e.start})") from e
-    too_deep = (
-        "it is nested too deeply to read"
-        if levels is None
-        else f"it nests objects or arrays more than {levels} levels deep"
-    )
+    if levels is not None and _nests_past(text, levels):
+        raise PassportError("rule 2", f"it nests objects or arrays more than {levels} levels deep")
     try:
         value = json.loads(
             text,
@@ -87,28 +85,45 @@ def loads(data: bytes, *, limit: int, levels: int | None = None) -> Any:
     except PassportError:
         raise
     except RecursionError as e:
-        raise PassportError("rule 2", too_deep) from e
+        # within `levels` by the count, this is the caller's own stack running out, and says
+        # nothing about the document's depth
+        raise PassportError("rule 2", "it is nested too deeply to read") from e
     except ValueError as e:
         raise PassportError("rule 2", f"it is not JSON: {e}") from e
-    if levels is not None and _nests_past(value, levels):
-        raise PassportError("rule 2", too_deep)
     return _no_surrogates(value)
 
 
-def _nests_past(value: Any, levels: int) -> bool:
-    """Whether `value` holds an object or an array more than `levels` deep, the outermost being
-    the first, counted a level at a time and not by recursing."""
-    level = [value] if isinstance(value, dict | list) else []
-    for _ in range(levels):
-        if not level:
-            return False
-        level = [
-            inner
-            for outer in level
-            for inner in (outer.values() if isinstance(outer, dict) else outer)
-            if isinstance(inner, dict | list)
-        ]
-    return bool(level)
+#: What the depth count looks at in JSON text: a quote, a backslash, or a bracket of either kind.
+_STRUCTURE = re.compile(r'["\\\[\]{}]')
+
+
+def _nests_past(text: str, levels: int) -> bool:
+    """Whether `text` opens an object or an array more than `levels` deep, the outermost being
+    the first, by one pass over it that skips what is inside a string, escapes included: no
+    recursion, work bounded by the text's length, and it stops at the first level too many."""
+    level = 0
+    in_string = False
+    #: where the character a backslash escapes stands: that one, and no other, is passed over
+    escaped_at = -1
+    for found in _STRUCTURE.finditer(text):
+        at, char = found.start(), found.group()
+        if in_string:
+            if at == escaped_at:
+                continue
+            if char == "\\":
+                escaped_at = at + 1
+            elif char == '"':
+                in_string = False
+            continue
+        if char == '"':
+            in_string = True
+        elif char in "[{":
+            level += 1
+            if level > levels:
+                return True
+        elif char in "]}":
+            level -= 1
+    return False
 
 
 def _no_surrogates(value: Any) -> Any:

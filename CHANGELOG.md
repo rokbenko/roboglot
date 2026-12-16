@@ -17,7 +17,8 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   any depth that fits in 8,192 bytes. Two robots could disagree about one passport. Now a passport
   whose objects and arrays go deeper than 32 levels, the passport itself being the first, is
   refused under rule 2 on every Python, with `it nests objects or arrays more than 32 levels
-  deep`, and Roboglot never signs one. The specification says so in section 2.1 and stays at 1.0,
+  deep`, judged from its text before anything parses it, whatever else is wrong in it further
+  down. Roboglot never signs one. The specification says so in section 2.1 and stays at 1.0,
   and two new test vectors hold a passport 32 levels deep, which is read, and one 33 deep, which is
   refused. Roboglot's own passports nest 3 levels.
 - **Breaking. A robot posts its hello to a loopback address only when its own process announced
@@ -29,8 +30,10 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   sender with what it hears, so a record another process on the same machine announced is
   dropped too. Two Roboglot processes on a machine with no network at all, which announce
   `127.0.0.1`, no longer meet over DNS-SD. With a network they announce the machine's LAN address
-  and meet as before, robots on the `sim` board meet through its own network as before, and a
-  link-local address is kept, so two robots on a cable with no DHCP still meet.
+  and meet as before, and robots on the `sim` board meet through its own network as before. A
+  record that names a link-local address is kept. Whether a robot announces one depends on its
+  machine having a route towards `10.255.255.255`, and on a cable with link-local addresses and
+  no route beyond them it announces `127.0.0.1` instead, which the other robot drops.
 
 ### Removed
 

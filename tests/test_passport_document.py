@@ -78,14 +78,14 @@ def test_nesting_deep_enough_to_blow_the_stack_is_refused_not_crashed() -> None:
     assert refused(b"[" * 4000 + b"]" * 4000).rule == "rule 2"  # 8000 bytes: under rule 1
 
 
-def nested(levels: int) -> bytes:
+def nested(levels: int, bottom: bytes = b"", *, closed: bool = True) -> bytes:
     """A passport whose objects and arrays go `levels` deep, the passport itself being level 1:
-    an unknown extension (level 3) holding an array nested the rest of the way down. Written as
-    text, since Python's own `json` cannot write what is deeper than it can recurse."""
+    an unknown extension (level 3) holding an array nested the rest of the way down, with
+    `bottom` in its innermost array, and cut off there unless `closed`. Written as text, since
+    Python's own `json` cannot write what is deeper than it can recurse."""
     down = levels - 3
-    return raw(passport())[:-1] + b', "ext": {"org.example.deep": {"x": %s}}}' % (
-        b"[" * down + b"]" * down
-    )
+    start = raw(passport())[:-1] + b', "ext": {"org.example.deep": {"x": ' + b"[" * down + bottom
+    return start + b"]" * down + b"}}}" if closed else start
 
 
 def test_a_passport_nests_32_levels_at_most_and_deeper_is_refused_in_one_sentence() -> None:
@@ -110,6 +110,82 @@ def test_a_passport_nests_32_levels_at_most_and_deeper_is_refused_in_one_sentenc
     token = jws.sign(nested(bound + 1), OWNER, document.PASSPORT_TYP)
     signed = refused(token)
     assert (signed.rule, str(signed)) == ("rule 2", said)
+
+
+#: Between where Python 3.11's parser gives up on nesting (about 994 levels) and where 3.12's does
+#: (about 2,997), inside 8,192 bytes: 3.11 never reaches the bottom of such a passport, 3.12 does.
+BETWEEN_PARSER_LIMITS = 1500
+
+
+@pytest.mark.parametrize(
+    ("bottom", "closed"),
+    [
+        (b"NaN", True),
+        (b'{"a": 1, "a": 2}', True),
+        (b"1" * 30, True),
+        (b"tru", True),
+        (b"", False),
+    ],
+    ids=["nan", "duplicate", "huge-number", "not-json", "cut-off"],
+)
+def test_a_passport_too_deep_is_refused_for_its_depth_whatever_is_wrong_further_down(
+    bottom: bytes, closed: bool
+) -> None:
+    """The depth was counted only once Python had parsed the whole passport. 3.11's parser gave up
+    1,500 levels down and the refusal named the depth, while 3.12's read on and met the fault at
+    the bottom first, so it named that fault instead: two Pythons, two sentences, where the
+    change promised one. The text's depth is judged before anything parses it now. This fails
+    again if the depth is judged after the parse."""
+    data = nested(BETWEEN_PARSER_LIMITS, bottom, closed=closed)
+    assert len(data) <= document.MAX_BYTES
+    error = refused(data)
+    said = f"it nests objects or arrays more than {document.MAX_LEVELS} levels deep"
+    assert (error.rule, str(error)) == ("rule 2", said)
+
+
+def test_brackets_inside_a_string_are_not_nesting() -> None:
+    """The depth is read off the text, so a bracket inside a string, after an escaped quote and
+    an escaped backslash, must not count. A passport 32 levels deep whose extension holds such a
+    string is read, and the same one level deeper is refused for its depth."""
+    text = b'{"s": "' + b"[{" * 200 + b'\\"[[\\\\", "deep": '
+    for levels, read in ((document.MAX_LEVELS, True), (document.MAX_LEVELS + 1, False)):
+        down = levels - 5  # the array of `nested(4)` is level 4, the object in it 5
+        data = nested(4, text + b"[" * down + b"]" * down + b"}")
+        if read:
+            assert isinstance(document.read(data, now=NOW), document.Reading)
+        else:
+            assert refused(data).rule == "rule 2"
+
+
+def test_a_shallow_passport_read_from_a_deep_stack_is_not_said_to_be_too_deep() -> None:
+    """Python's parser shares its recursion budget with the frames that called it, so a passport
+    3 levels deep read close to the interpreter's recursion limit raised `RecursionError`, and
+    that was reported as deeper than 32 levels, which it was not. Only the count of the text
+    says a passport is too deep now, and a `RecursionError` the count did not foresee says so in
+    neutral words. Contrived, since no reader runs that deep, but the words must be true."""
+    import sys
+
+    data = raw(passport())
+    too_deep = f"more than {document.MAX_LEVELS} levels deep"
+    said: list[str] = []
+
+    def down(frames: int) -> None:
+        if frames > 0:
+            down(frames - 1)
+            return
+        try:
+            strict.loads(data, limit=document.MAX_BYTES, levels=document.MAX_LEVELS)
+        except PassportError as e:
+            said.append(str(e))
+
+    limit = sys.getrecursionlimit()
+    for margin in range(10, 60):
+        try:
+            down(limit - margin)
+        except RecursionError:
+            continue
+    assert said, "no read came near enough to the recursion limit to test anything"
+    assert not [s for s in said if too_deep in s], said
 
 
 def test_something_that_is_not_an_object_is_refused() -> None:

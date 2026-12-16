@@ -326,8 +326,8 @@ def _nowhere(address: str) -> bool:
 def _loopback(address: str) -> bool:
     """Whether `address` is this machine's own: 127.0.0.0/8, `::1`, or one of those written as
     IPv6. A record from anywhere can name one, and a robot that took it would post its signed
-    hello to whatever listens on its own machine. A link-local address is not one: two robots
-    on a cable with no DHCP meet at theirs."""
+    hello to whatever listens on its own machine. A link-local address is not one, and a record
+    that names one is kept, as the owner chose for robots on a cable with no DHCP."""
     ip = _ip(address)
     return ip is not None and ip.is_loopback
 
