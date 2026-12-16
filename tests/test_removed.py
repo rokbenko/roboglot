@@ -11,13 +11,10 @@ so a test fails on the day the refusal changes what it says.
 Guarded elsewhere, and not repeated: `--team N` (`tests/test_cli_pilots.py`), the coordinator's
 task-file settings (`tests/test_glotfile.py`) and `list-llms` (`tests/test_llm_wording.py`).
 
-Not guarded, on purpose: the seven removed variables, `ROBOGLOT_MUJOCO_BODY`,
-`ROBOGLOT_MUJOCO_SHADOWS`, `ROBOGLOT_MICRODUCK_ASSETS`, `ROBOGLOT_LEROBOT_SIM_ASSETS`,
-`ROBOGLOT_CACHE_DIR`, `ROBOGLOT_STRICT_SEEDS` and `ROBOGLOT_REQUIRE_GL`. The CLI ignores each
-without a word today. Whether it should warn when one is set, as it does for a renamed name, is
-the owner's open question, so nothing here asserts that it warns or that it stays silent. When
-the owner answers, the answer gets its row here. `ROBOGLOT_MOSS_TOKEN`, which only the MOSS
-adapter read, is in the same place.
+The removed variables are named on stderr when one is set, by the owner's answer: the seven
+that went with the simulators, the one that went with the MOSS adapter, and the two the removal
+of `--jev` renamed without a word. Their rows are at the end. The three `ROBOGLOT_TRACE*` names
+have theirs in `tests/test_cli_log.py`.
 """
 
 from __future__ import annotations
@@ -184,3 +181,79 @@ def test_the_toddlerbot_daemon_refuses_sim_even_for_the_real_robot(
         daemon.main(["--sim", "real"])
     assert stopped.value.code == 2
     assert "error: unrecognized arguments: --sim real" in capsys.readouterr().err
+
+
+# ── the variables that went, named when one is still set ────────────────────────────────────
+
+GONE_WITH_THE_SIMULATORS = [
+    "ROBOGLOT_MUJOCO_BODY",
+    "ROBOGLOT_MUJOCO_SHADOWS",
+    "ROBOGLOT_MICRODUCK_ASSETS",
+    "ROBOGLOT_LEROBOT_SIM_ASSETS",
+    "ROBOGLOT_CACHE_DIR",
+    "ROBOGLOT_STRICT_SEEDS",
+    "ROBOGLOT_REQUIRE_GL",
+]
+"""The seven the changelog's 0.35.0 section says went with the simulators: five the simulators
+and the onboard service read, and two the test suite read. None has a successor."""
+
+GONE_WITH_THE_MOSS_ADAPTER = ["ROBOGLOT_MOSS_TOKEN"]
+"""The one variable the MOSS adapter alone read, which went with it in 0.36.0. It has no
+successor."""
+
+RENAMED_WITHOUT_A_WORD = [
+    ("ROBOGLOT_JEV_PRICE", "ROBOGLOT_DECISION_PRICE"),
+    ("ROBOGLOT_LIVE_JEV", "ROBOGLOT_LIVE_DECISION"),
+]
+"""The two the changelog's `--jev` removal renamed and said "go without a word": the rate of a
+stepper question, and the switch of the stepper's paid tests."""
+
+
+def _stderr_lines(name: str, monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Every line on stderr that names `name`, for a command with `name` set to `1`, as a stale
+    line in a `.env` or a shell would set it, once the command answered as it always does."""
+    monkeypatch.setenv(name, "1")
+    result = runner.invoke(app, ["list-verbs", "--robot", "microduck:mock", "--json"])
+    assert result.exit_code == 0, result.output
+    return [line.strip() for line in result.stderr.splitlines() if name in line]
+
+
+@pytest.mark.parametrize("name", GONE_WITH_THE_SIMULATORS)
+def test_a_variable_that_went_with_the_simulators_is_named_once_when_it_is_set(
+    name: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Each was ignored without a word, while the CLI named a renamed one, so a stale `.env`
+    kept a line that did nothing and nobody was told. One line on stderr names it now, says it
+    does nothing and how to be rid of it, and the command answers as before."""
+    said = _stderr_lines(name, monkeypatch)
+    assert said == [
+        f"{name} no longer does anything and this run ignores it: it went with the simulators, "
+        "so delete it"
+    ], said
+
+
+@pytest.mark.parametrize("name", GONE_WITH_THE_MOSS_ADAPTER)
+def test_a_variable_that_went_with_the_moss_adapter_is_named_once_when_it_is_set(
+    name: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The MOSS adapter went in 0.36.0 with the token only it read, and a `.env` written for a
+    MOSS rover keeps that line. It gets the line the simulators' variables get, naming what it
+    went with, and the command answers as before."""
+    said = _stderr_lines(name, monkeypatch)
+    assert said == [
+        f"{name} no longer does anything and this run ignores it: it went with the MOSS adapter, "
+        "so delete it"
+    ], said
+
+
+@pytest.mark.parametrize(
+    ("old", "new"), RENAMED_WITHOUT_A_WORD, ids=[o for o, _ in RENAMED_WITHOUT_A_WORD]
+)
+def test_a_variable_the_jev_removal_renamed_is_named_with_its_new_name(
+    old: str, new: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The removal of `--jev` named `ROBOGLOT_JEV` when it was set and let these two go without a
+    word, so a `.env` that still priced the stepper by the old name was costed at the preset's
+    rate and never told. Each gets the line every renamed variable gets now."""
+    said = _stderr_lines(old, monkeypatch)
+    assert said == [f"{old} is not read any more and this run ignores it; set {new} instead"], said

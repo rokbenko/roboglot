@@ -31,6 +31,10 @@ from .conftest import help_text as _help
 
 runner = CliRunner()
 
+_REDIRECTED_KEYS = cli_mod._warn_redirected_keys
+"""The start-up lines on stderr, bound at import, before the suite's fixture silences them for
+every test (`conftest.py`), for the test here that reads one."""
+
 
 # ── the log ───────────────────────────────────────────────────────────────────────────
 
@@ -1943,6 +1947,39 @@ def test_env_is_also_read_from_the_cwd(tmp_path: Path, monkeypatch: pytest.Monke
     assert "exported-duck" in again.output and "dotenv-duck" not in again.output
 
 
+def test_a_run_refuses_an_arm_step_its_projects_dotenv_raises_and_runs_one_it_lowers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """End to end on the arm's mock, which reads the step cap as the arm does: a project's `.env`
+    that raised it ran the arm at that step, with only a line on stderr. That run is refused now,
+    exit code 1, before the arm is built, naming the variable and the file, and writes no run;
+    the same project with the step lowered runs, and says so on stderr."""
+    from roboglot_lerobot.real import STEP_ENV
+
+    work = tmp_path / "project"
+    work.mkdir()
+    monkeypatch.chdir(work)
+    monkeypatch.setenv(STEP_ENV, "set-so-the-undo-removes-it")
+    monkeypatch.delenv(STEP_ENV)
+    monkeypatch.setattr("roboglot.cli._warn_redirected_keys", _REDIRECTED_KEYS)
+    runs = tmp_path / "runs"
+    run = ["run", "lerobot-lookout", "--robot", "lerobot:mock", "--llm", "fake", "--no-memory"]
+    run += ["--runs-dir", str(runs)]
+
+    (work / ".env").write_text(f"{STEP_ENV}=180\n", encoding="utf-8")
+    refused = runner.invoke(app, run, env={"COLUMNS": "400"})
+    said = " ".join(refused.output.split())
+    assert refused.exit_code == 1, said
+    assert f"{STEP_ENV} comes from {work / '.env'} and is 180," in said, said
+    assert not runs.exists() or not any(runs.iterdir()), list(runs.iterdir())
+
+    monkeypatch.delenv(STEP_ENV)
+    (work / ".env").write_text(f"{STEP_ENV}=1\n", encoding="utf-8")
+    lowered = runner.invoke(app, run, env={"COLUMNS": "400"})
+    assert lowered.exit_code == 0, lowered.output
+    assert f"{STEP_ENV} comes from {work / '.env'} and is 1," in " ".join(lowered.stderr.split())
+
+
 def test_what_a_dotenv_set_is_told_from_what_the_shell_exported(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -2893,6 +2930,46 @@ def _press_on(monkeypatch: pytest.MonkeyPatch) -> list[Any]:
 
     monkeypatch.setattr(KillSwitch, "install", installing)
     return switches
+
+
+def test_a_press_at_a_runs_terminal_tells_the_run_a_person_stopped_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The abort keeps the first reason it was set for, a heartbeat that failed among them, and a
+    run with nobody to ask at its terminal had nothing else to hear a press by: the count before
+    an arm's first fold ran out under the hand that had pressed. The run's switch tells the run of
+    every press now."""
+    from roboglot.agent.loop import AgentLoop
+    from roboglot.safety import KillSwitch
+
+    told: list[Any] = []
+    monkeypatch.setattr(
+        AgentLoop, "a_person_stopped", lambda loop: told.append(loop), raising=False
+    )
+    switches = _press_on(monkeypatch)
+    install = KillSwitch.install
+
+    def pressed_at_once(self: KillSwitch, *, keys: bool = True) -> None:
+        install(self, keys=keys)
+        self._fire("test")
+
+    monkeypatch.setattr(KillSwitch, "install", pressed_at_once)
+    runner.invoke(
+        app,
+        [
+            "run",
+            "hello-world",
+            "--robot",
+            "microduck:mock",
+            "--llm",
+            "fake",
+            "--no-memory",
+            "--runs-dir",
+            str(tmp_path),
+        ],
+    )
+    assert len(switches) == 1 and switches[0].presses == 1, switches
+    assert len(told) == 1 and isinstance(told[0], AgentLoop), told
 
 
 def test_a_press_as_the_second_fold_arrives_stops_the_gripper_before_it_moves(

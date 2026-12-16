@@ -35,9 +35,19 @@ with no byte order mark. A writer SHOULD keep it under 2,048 bytes. A reader MUS
 bytes and SHOULD refuse anything larger.
 
 It is also I-JSON ([RFC 7493](https://www.rfc-editor.org/rfc/rfc7493)): a reader MAY refuse a number
-an IEEE double cannot hold exactly, or a document nested deeper than it can read. A whole number
+an IEEE double cannot hold exactly. A passport nests its objects and arrays at most 32 levels deep,
+the passport object itself being level 1, and a reader MUST refuse one nested deeper. A whole number
 written with a fraction or an exponent, `3600.0` or `3.6e3`, is that integer wherever an integer
 belongs, the way JSON Schema reads it.
+
+> [!NOTE]
+> **Noted 2026-12-15.** The bound of 32 levels is new. 1.0 as first written let a reader refuse a
+> document nested deeper than it could read, so where a reader stopped was its parser's choice, and
+> two readers of one passport could disagree: Python's own parser, which Roboglot's reader used,
+> gives up before 3,000 levels on Python 3.12 and reads any depth 8,192 bytes hold on 3.14. The
+> passports Roboglot writes nest 3 levels, and so does every vector except the two that test the
+> bound. A rule that bounds only what a reader was already free to refuse makes no reader misread a
+> passport, so the version stays 1.0 (section 7).
 
 ### 2.2 Members
 
@@ -139,7 +149,7 @@ document that breaks several may be refused under any of them:
 
 1. It is at most 8,192 bytes, which for a signed passport is its payload.
 2. It is a JSON object with no duplicate member names, at any depth, since two parsers can disagree
-   about which duplicate wins.
+   about which duplicate wins, and it nests no deeper than section 2.1 allows.
 3. `passport`, `id`, `name`, `owner` with its `id`, `issued` and `expires` are present and well
    formed, and `id` and `owner.id` are each a `did:key`.
 4. Its MAJOR version is one the reader knows. A higher MINOR of a known MAJOR is read with rule 8. A

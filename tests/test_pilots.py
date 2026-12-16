@@ -1065,3 +1065,41 @@ async def test_a_dry_run_never_moves_the_arm_to_its_rest_pose(
     held = {j: v for j, v in REST.items() if j != "gripper"}
     assert all(a == held for a in arm.actions), arm.actions
     assert arm.joints["shoulder_lift"] == -90.0, "still where the mock was built"
+
+
+async def test_a_members_count_before_its_arms_fold_is_handed_to_whoever_runs_the_team(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A member has nobody as its `person`, so the count before its arm's first fold went to the
+    member's log alone, and with `--no-log` the hands at the arm got their seconds and not a word.
+    Each member's count line is handed to whoever runs the team now (`say_count`), by name."""
+    from roboglot.release import STOPS_AT_THE_KEYS, folding_in
+
+    _built(monkeypatch, "arm", rest_pose=ARM_REST)  # the mock stands away from that pose
+    heard: list[tuple[str, str]] = []
+    result = await _run(tmp_path, say_count=lambda member, said: heard.append((member, said)))
+    assert result.outcome == "success", result.reason
+    assert heard == [("arm", folding_in("the arm", STOPS_AT_THE_KEYS))], heard
+
+
+async def test_a_press_at_the_teams_switch_tells_every_member_a_person_stopped_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A team that had stopped its members for one that broke gave each the reason first, and a
+    Ctrl-C after it reached a member's count as that reason, nobody's press, so the count ran out
+    and the arm folded under the hand that pressed. Whoever holds the team's switch is handed what
+    tells every member a person pressed (`on_press`), which the count hears whatever reason the
+    abort carries; the team stopping its members tells none of them."""
+    from roboglot.agent.loop import AgentLoop
+
+    told: list[Any] = []
+    monkeypatch.setattr(
+        AgentLoop, "a_person_stopped", lambda loop: told.append(loop), raising=False
+    )
+    presses: list[Any] = []
+    roster = _roster()
+    result = await _run(tmp_path, roster, on_press=presses.append)
+    assert result.outcome == "success", result.reason
+    assert told == [] and len(presses) == 1, "nobody pressed, and nobody is said to have"
+    presses[0]()  # a press, from the switch's own thread in a real run
+    assert len(told) == len(roster) and len(set(map(id, told))) == len(roster), told

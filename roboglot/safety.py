@@ -34,7 +34,7 @@ from typing import TYPE_CHECKING, Any, Generic, Literal, NamedTuple, NoReturn, T
 
 from pydantic import ValidationError
 
-from roboglot.answers import answered, confirm_question
+from roboglot.answers import answered, confirm_question, noting
 from roboglot.glotfile.schema import (
     DEFAULT_POLICY_TOTAL_S,
     POLICY_VERBS,
@@ -1723,7 +1723,11 @@ class Executor:
         one, what can change while it is open, then the call (`_run_admitted`)."""
         if asks:
             try:
-                answer = await answered(self.confirm, name, parsed.model_dump(), abort=self.abort)
+                # every asker writes the question itself, and says the verb's note in it
+                with noting(verb.confirm_note):
+                    answer = await answered(
+                        self.confirm, name, parsed.model_dump(), abort=self.abort
+                    )
             except asyncio.CancelledError:
                 # cancelled while the question waited, by the composite that called this verb
                 # running out of time or by a cancel from outside: nobody answered, the gate says
@@ -1765,7 +1769,7 @@ class Executor:
                 self._emit(
                     "prompt",
                     what="confirm",
-                    question=confirm_question(name, parsed.model_dump()),
+                    question=confirm_question(name, parsed.model_dump(), note=verb.confirm_note),
                     answer=answer,
                     **asked_on(self.confirm),
                 )
@@ -3082,8 +3086,18 @@ class KillSwitch:
     keyless = 0
     """How many switches in this process are installed and read no key (`q_is_read`)."""
 
-    def __init__(self, abort: asyncio.Event, log: Callable[[str], None] = lambda _m: None) -> None:
+    def __init__(
+        self,
+        abort: asyncio.Event,
+        log: Callable[[str], None] = lambda _m: None,
+        *,
+        on_press: Callable[[], None] | None = None,
+    ) -> None:
         self.abort = abort
+        self._on_press = on_press
+        """Told of every press as it lands, on the thread that made it, before the loop has a
+        turn: the abort keeps the first reason it was set for, which may be nobody's press
+        (`AgentLoop.a_person_stopped`)."""
         self._line_wanted = threading.Event()
         self._lines: queue.Queue[str] = queue.Queue()
         self._asking = threading.Lock()
@@ -3238,6 +3252,9 @@ class KillSwitch:
         # the stop first and the words after: a line that cannot get out must not hold up the stop,
         # nor raise into what the signal interrupted, as a write to stderr it landed inside does
         self.presses += 1
+        if self._on_press is not None:
+            with contextlib.suppress(Exception):
+                self._on_press()
         if self._loop is not None:
             self._loop.call_soon_threadsafe(self.abort.set)
             self._loop.call_soon_threadsafe(self.pressed.set)

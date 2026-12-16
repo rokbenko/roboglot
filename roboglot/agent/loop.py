@@ -244,6 +244,11 @@ person's press, as the kill switch's is, made through the page rather than at th
 PERSON_STOPS = (KILL_SWITCH, STOP_BUTTON)
 """The stops a person makes, which end a fold nobody asked for (`_pressed_during_the_fold`)."""
 
+PRESS_LOOK_S = 0.05
+"""How often the count before a run's first fold looks for a person's stop where nobody waits
+on a press of their own (`AgentLoop._hands_away_first`): what it reads is set on the key thread,
+by a signal handler or by the page, and wakes nothing."""
+
 T = TypeVar("T")
 
 
@@ -461,6 +466,14 @@ class RunConfig:
     prompt and the run is not a dry one, to the same object as `hand_off` when there is one.
     None is an MCP session, a team member, a test and a terminal-less run, and those keep
     torque on at a missed rest pose exactly as they always have."""
+    count_stops: str | None = release.STOPS_AT_THE_KEYS
+    """What stops the count before the arm's first fold (`release.count_hands_away`), in the
+    words of whoever hears it: the kill switch's keys at a terminal, the page's Stop behind the
+    page (`release.STOPS_ON_THE_PAGE`), or None where nobody who hears it has a stop to be told
+    of."""
+    say_count: Callable[[str], None] | None = None
+    """Who is told that count's line where the run has no `person` to tell: a team's member, whose
+    line the team says at its terminal whatever `--no-log` says. The record has it either way."""
     task_images: Sequence[NamedPng] = ()
     """Pictures handed to the task by `roboglot run --image`, already PNG and already sized
     (`roboglot.agent.images`). They ride on the first observation and are never trimmed, so a
@@ -724,6 +737,9 @@ class AgentLoop:
         `executor.abort` for a reason that is neither a person's key nor the body's link: a drive
         session that moves on from a goal to a newer command (`_abort_reason`). None leaves the
         abort's words to the heartbeat, a team's link or the kill switch, as before."""
+        self.stopped_by_a_person = False
+        """Whether a person's stop has come, whatever reason the abort already carries
+        (`a_person_stopped`)."""
         self._state_unanswered = False
         """Whether a read of the body's state was still out when a stop or a cancel cut it off
         (`_read_state`), so the teardown does not wait on that link's state again before the
@@ -984,6 +1000,15 @@ class AgentLoop:
         if self.stop_reason:
             return self.stop_reason
         return (self.cfg.link.abort_reason if self.cfg.link is not None else None) or KILL_SWITCH
+
+    def a_person_stopped(self) -> None:
+        """A person's stop, told by whoever heard it: the run's kill switch
+        (`KillSwitch.on_press`), the page's Stop (`roboglot.front`) or a team's switch. The abort
+        keeps the first reason it was set for, and a heartbeat that failed or a team that stopped
+        its members is named ahead of any press (`_abort_reason`), so the count before the first
+        fold reads this as well. Only sets a flag, so the key thread and a signal handler may
+        call it."""
+        self.stopped_by_a_person = True
 
     def _ask_recorded(self, what: str, question: str, answer: bool, asker: Any) -> None:
         """Record a question a PERSON was put, and what they said.
@@ -1426,14 +1451,22 @@ class AgentLoop:
         there. The fold went on to its pose under the hands that had pressed, with only the power
         switch left. A press made before it keeps it from starting: the watch first, and then the
         look, so one lands on one or the other. Stopped, it leaves the arm where it is and nothing
-        folds it later, and the person is told, with the log off too."""
+        folds it later, and the person is told, with the log off too.
+
+        It is the run's first fold, the opening one or the one a failure before the first step
+        makes, and over an arm that does not read at its pose the hands that supported it through
+        the connect get `HANDS_AWAY_S` first (`_hands_away_first`)."""
         hand = self.cfg.hand_off
         if hand is None or getattr(hand, "stopped", None) is None:
+            if not await self._hands_away_first(None):
+                return None
             return await self._rest()
         try:
             async with one_watch(hand) as stopped:
                 if self._a_person_has_stopped_it():
                     self._no_fold = True
+                    return None
+                if not await self._hands_away_first(stopped):
                     return None
                 return await fold_unless_stopped(
                     functools.partial(self._rest, pause=False), stopped
@@ -1442,6 +1475,96 @@ class AgentLoop:
             self._no_fold = True
             self._fold_was_stopped(went_on=fold_went_on(stopped_it))
             return None
+
+    STOPPED_BEFORE_THE_FIRST_FOLD = (
+        "the run was stopped before its first fold: the arm was not moved, and nothing was released"
+    )
+    """Said where a person's stop came before the count that opens a run over an arm away from
+    its pose, or during it, and where an interrupt or a cancel landed on it. Nothing moves after
+    one, at the start or in the teardown, as nothing moves after a press during `roboglot robot
+    release`'s count, and the close says what becomes of the arm's torque from its own read: kept
+    on, away from the pose."""
+
+    async def _hands_away_first(self, stopped: Callable[[], Awaitable[Any]] | None) -> bool:
+        """The count before the run's first fold, over an arm that does not read at its rest pose,
+        and whether the fold may go ahead.
+
+        Connecting takes torque off for a moment, so somebody supports an arm that is not lying
+        in its fold through the connect, and the first fold then drove it to its pose at once,
+        under those hands. `roboglot robot release` and `doctor` say they are about to fold and
+        give the same hands `HANDS_AWAY_S` first, and a run now does too, by the one count a drive
+        and an MCP session make as well (`release.count_hands_away`): in the words of whoever
+        hears it (`RunConfig.count_stops`), on the transport's clock, and stopped by a person's
+        stop: `stopped`, a fresh press on a `--by-hand` run, and on any other a look every
+        `PRESS_LOOK_S` for the kill switch's press or the page's Stop, whatever reason the abort
+        already carries. That was the abort's reason alone, which names a heartbeat that failed or
+        a team that stopped its members ahead of any press, and a press after one was never heard:
+        the count ran out and the arm folded under the hand that had pressed. A heartbeat that
+        fails or a team that stops its members is no reason to leave an arm unfolded, and with
+        nobody pressing the count goes on to its end and the fold after it. Only an arm that does
+        not read at its pose is counted over, on a run that moves it.
+
+        False where a person's stop came first, before the count or during it: nothing moves,
+        `_no_fold` keeps the teardown from folding, and `STOPPED_BEFORE_THE_FIRST_FOLD` is said.
+        A cancel or a second Ctrl-C during it is the same, and goes on up: the teardown's own fold
+        would otherwise come at once under the hands the count was for."""
+        cfg = self.cfg
+        if cfg.dry_run:
+            return True
+        person = cfg.hand_off or cfg.person
+
+        def pressed() -> bool:
+            # the count first, which a press writes as it lands, then what the switch and the
+            # page tell the run, then the flag a press sets through the event loop
+            # (`_a_person_has_stopped_it`)
+            return (
+                getattr(person, "presses", 0) > 0
+                or self.stopped_by_a_person
+                or (self.executor.abort.is_set() and self._abort_reason() in PERSON_STOPS)
+            )
+
+        async def looked_for() -> None:
+            # a look, not an event: what `pressed` reads is set off the loop and wakes nothing
+            while True:
+                if pressed():
+                    return
+                await asyncio.sleep(PRESS_LOOK_S)
+
+        def say(said: str) -> None:
+            # to them first, whatever the record does
+            if person is not None:
+                with contextlib.suppress(Exception):
+                    person.say(said)
+            elif cfg.say_count is not None:
+                with contextlib.suppress(Exception):
+                    cfg.say_count(said)
+            self._note(said)
+
+        try:
+            go = await release.count_hands_away(
+                cfg.transport,
+                say=say,
+                stops=cfg.count_stops,
+                stopped=stopped if stopped is not None else looked_for,
+                pressed=pressed,
+            )
+        except (asyncio.CancelledError, KeyboardInterrupt):
+            # wherever it landed, the read, the line or the count: the teardown's fold would come
+            # at once, so there is none
+            self._stopped_before_the_first_fold(person)
+            raise
+        if not go:
+            self._stopped_before_the_first_fold(person)
+        return go
+
+    def _stopped_before_the_first_fold(self, person: HandOff | None) -> None:
+        """No fold from here on, and the person and the record told. Never raises."""
+        self._no_fold = True
+        if person is not None:
+            with contextlib.suppress(Exception):
+                person.say(self.STOPPED_BEFORE_THE_FIRST_FOLD)
+        with contextlib.suppress(Exception):
+            self._note(self.STOPPED_BEFORE_THE_FIRST_FOLD)
 
     def _fold_was_stopped(self, *, went_on: bool = False) -> None:
         """Said to whoever pressed as well as to the log, which `--no-log` leaves them without.

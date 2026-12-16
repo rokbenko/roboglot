@@ -9,8 +9,115 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
 
 ## [Unreleased]
 
+### Added
+
+- **A removed `ROBOGLOT_` variable that is still set is named on stderr.** The seven that went
+  with the simulators, `ROBOGLOT_MUJOCO_BODY`, `ROBOGLOT_MUJOCO_SHADOWS`,
+  `ROBOGLOT_MICRODUCK_ASSETS`, `ROBOGLOT_LEROBOT_SIM_ASSETS`, `ROBOGLOT_CACHE_DIR`,
+  `ROBOGLOT_STRICT_SEEDS` and `ROBOGLOT_REQUIRE_GL`, were ignored without a word, and so were
+  `ROBOGLOT_JEV_PRICE` and `ROBOGLOT_LIVE_JEV`, which the removal of `--jev` renamed. A stale
+  line in a `.env` did nothing and nobody was told. Each of the seven now gets one line, such as
+  `ROBOGLOT_CACHE_DIR no longer does anything and this run ignores it: it went with the
+  simulators, so delete it`, and the two get the line a renamed variable gets, `set
+  ROBOGLOT_DECISION_PRICE instead` and `set ROBOGLOT_LIVE_DECISION instead`. The command goes on
+  as before. `ROBOGLOT_MOSS_TOKEN`, which went with the MOSS adapter in this release, gets the
+  seven's line, ending `it went with the MOSS adapter, so delete it`.
+
 ### Changed
 
+- **Breaking. An `HF_ENDPOINT` that a project's `.env` names is refused.** It is where
+  huggingface_hub sends your Hugging Face token, and the host whose files become the policy that
+  drives the arm, and a `.env` that set it was only said on stderr. `roboglot policy serve`,
+  `roboglot policy check` and the in-process decision LLM `laya` refuse it now, exit code 1,
+  before anything is fetched, naming the variable and the file: export it in your shell. An
+  empty one is refused too, since huggingface_hub takes the empty text as the address. The line
+  on stderr for it is gone. A `.env` that sets the Hub's cache or the memory folder is still said
+  on stderr, and the command goes on.
+- **Breaking. A `HUGGINGFACE_CO_STAGING` that a project's `.env` turns on is refused.** At `1`,
+  `on`, `yes` or `true`, in any case, huggingface_hub sends every request to Hugging Face's
+  staging Hub, `hub-ci.huggingface.co`, over `HF_ENDPOINT` even, and that Hub can hold other files
+  under the same name and tag, and so another policy. A `.env` that set it was neither refused nor
+  said. The same three refuse it now as they refuse `HF_ENDPOINT`. Any other value is off, as
+  huggingface_hub reads it, and goes on.
+- **Breaking. `roboglot ui` reads no project's Streamlit secrets.** Streamlit put every value at
+  the top of the working folder's `.streamlit/secrets.toml`, or of a file its
+  `.streamlit/config.toml` named, in the page's environment after the `.env` was checked, and
+  every run the page started took it as the shell's. A cloned project could so set a TLS key log,
+  the Hub's address, a looser arm step or the registry, which its `.env` may not. The page now
+  names Streamlit's one secrets file on Streamlit's command line, which outranks both: the
+  `.streamlit/secrets.toml` in the home your shell names. A project's own is named on stderr as
+  not read: put what it holds in the `.env`, or export it in your shell.
+- **Breaking. A step cap above the arm's default that a project's `.env` names is refused.**
+  `ROBOGLOT_LEROBOT_MAX_STEP_DEG` is how far one action moves a joint and, sent ten times a
+  second, how fast, and a `.env` could raise it to 180 degrees, 36 times the default of 5, with
+  only a line on stderr. A step above 5 from a `.env` stops the run now, exit code 1, where the
+  arm or its mock is built, naming the file: lower it there, or export it in your shell. A step
+  at or below 5 from a `.env` still runs, and its line on stderr gives the default beside it, as
+  in `where it would move up to 5 by default`. A step the arm refuses anyway, as no number or
+  outside 0 to 180, gets the arm's error alone, with no line before it.
+- **Breaking. An `SSLKEYLOGFILE` that a project's `.env` names is refused.** Python's TLS writes
+  the key of every connection to the file it names, which is enough to read a captured request
+  and the API key in it, and a `.env` that set it was only said on stderr. Every command now
+  stops before it starts, exit code 1, naming the variable and the file: set it in your shell to
+  debug TLS. An empty one is no key log, as Python reads it, and stops nothing.
+- **A run, a drive session or an MCP session that finds the LeRobot arm away from its rest pose
+  counts 3 seconds before it folds it.** Connecting takes torque off for a moment, so a person
+  supports an arm that is not in its fold while it connects, and each then drove it to its pose
+  at once, under those hands. A run at a terminal now says `folding the arm to its rest pose in
+  3 s: take your hands away from it now. Ctrl-C or q stops it before it moves`, the words and the
+  seconds of `roboglot robot release` and `roboglot doctor`, and folds after them. A press in
+  those seconds, or one made while the arm connected, stops the run or the session with nothing
+  moved, and the close keeps the arm's torque on where it stands and says so. It does so too
+  where a heartbeat had failed or a team had stopped its members first. A heartbeat that fails
+  with nobody pressing lets the count run out and the fold follow it. An arm that reads at its
+  pose starts as before, with no wait.
+- **The count before the arm's fold names the stop of whoever hears it.** Behind the page it
+  ends `Stop in the page stops it before it moves`, since the page reads no key. A drive session
+  at a terminal names Ctrl-C alone, the one press while it connects, and one behind the page
+  names Stop in the page. Either stop then moves nothing, and drive says `the session was stopped
+  before its first fold: the arm was not moved, and nothing was released`. An MCP session says
+  the count in its log and names no stop, since nobody there has a key. Only a Ctrl-C where the
+  server runs stops it. A team says each member's count at its terminal under the member's
+  name, with `--no-log` too, and a drive session's record keeps the line, so `roboglot log`
+  shows that it came.
+- **A rosbridge base whose `/odom` goes silent ends its run, whatever else the link still
+  brings.** The heartbeat judged the link as a whole, so a base whose odometry had a pace and
+  then stopped, its driver dead or the cable to its motor board out, kept its run for as long as
+  the bridge answered each check within half a second or a camera went on sending, and a pilot
+  drove on with the base's own telemetry gone. `/odom` is now judged by its own pace while the
+  link lives: once it has brought nothing for five of that pace, and a second at least, the
+  second beat after that fails, about two seconds after the last message of a base at 10 Hz. A
+  base that publishes `/odom` only while it moves now ends its run two seconds after it stands
+  still, and the rosbridge page says so. A base whose `/odom` never had a pace is not affected.
+- **The confirm question for an industrial arm's `move_joints` says that nothing checks its path
+  for collisions.** Roboglot plans no path and checks none, and the question showed the goals
+  alone, so the person saying yes was not told it at the moment they answered. It now ends
+  `Nothing checks this path for collisions: the arm sweeps straight there in joint space.`, on
+  the terminal, the page, a drive session and in the record, and the verb's description says the
+  same to the LLM.
+- **A passport nests 32 levels deep at most, and every reader refuses a deeper one alike.** The
+  specification set no bound, so Python set it, and where it stopped moved: Roboglot on Python 3.11
+  refused a passport about 1,000 levels deep, on 3.12 one about 3,000 deep, and on 3.14 it read
+  any depth that fits in 8,192 bytes. Two robots could disagree about one passport. Now a passport
+  whose objects and arrays go deeper than 32 levels, the passport itself being the first, is
+  refused under rule 2 on every Python, with `it nests objects or arrays more than 32 levels
+  deep`, judged from its text before anything parses it, whatever else is wrong in it further
+  down. Roboglot never signs one. The specification says so in section 2.1 and stays at 1.0,
+  and two new test vectors hold a passport 32 levels deep, which is read, and one 33 deep, which is
+  refused. Roboglot's own passports nest 3 levels.
+- **Breaking. A robot posts its hello to a loopback address only when its own process announced
+  that record.** A LAN record from another machine could name `127.0.0.1`, anywhere in
+  `127.0.0.0/8`, `::1`, or one of those written as IPv6, and the robot posted its signed hello to
+  whatever listened at that port on its own machine. Such an address is dropped from a record now
+  unless the robot's own process announced a record of that very name, address and port, and a
+  record left with none is no robot found and counts in `lan_passed_over`. The library keeps no
+  sender with what it hears, so a record another process on the same machine announced is
+  dropped too. Two Roboglot processes on a machine with no network at all, which announce
+  `127.0.0.1`, no longer meet over DNS-SD. With a network they announce the machine's LAN address
+  and meet as before, and robots on the `sim` board meet through its own network as before. A
+  record that names a link-local address is kept. Whether a robot announces one depends on its
+  machine having a route towards `10.255.255.255`, and on a cable with link-local addresses and
+  no route beyond them it announces `127.0.0.1` instead, which the other robot drops.
 - **The help line of `--yes` on `roboglot run` and `roboglot drive` names every question it
   answers.** It named only the confirm gates, so someone adding `-y` to a script could not read
   there that it also answers the pilot's `Go ahead anyway?` with go, says you are watching a
@@ -51,6 +158,14 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
 
 ### Fixed
 
+- **A Microduck lying on its front is refused a walk until it is up.** robotd's own answer to a
+  fall can leave a duck on its front at 58 degrees, short of the 60 its `safety.fallen` takes,
+  with the label `walk`. Posture read `standing` of it, and a walk went out to a duck on the
+  floor. From robotd `daemon-v0.21.0`, which measures up itself, Roboglot goes by that measure: a
+  duck it does not call up reads `unknown`, with a reason that says how far its trunk leans and
+  points at `stand_up`, and every verb that needs it standing is refused. A duck that has just
+  come up reads `unknown` for the 0.2 seconds robotd's measure takes. An older robotd gives no such
+  measure, and there a duck reads as it did.
 - **`roboglot doctor` no longer tells the owner of a robot that takes no rest pose to record
   one.** Its probe printed `none recorded (roboglot robot rest-pose <name>)` for every body with
   no pose, a Microduck, an Open Duck and a ToddlerBot among them, though `roboglot robot
@@ -65,6 +180,13 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   day: 0.35.0 brought eleven new projects, and PyPI refused the fifth until the next day.
 - **`RELEASING.md` gives `gh repo edit` the repository as its argument.** Step 17 passed it with
   `-R`, a flag `gh repo edit` does not have, so the command stopped before it changed anything.
+- **The Passport security page says that a robot whose clock is behind can accept an expired
+  passport.** A robot that boots with its clock earlier than the newest time it has trusted, such
+  as one with no real-time clock before a time server answers, can accept a passport that expired
+  while it was off. The page said only that a passport outside its dates is refused and that a
+  robot whose clock reads before its own passport's `issued` stops talking. Its row on a wrong
+  clock now states the limit, and what `roboglot onboard preflight` warns of. What a robot does
+  has not changed.
 
 ## [0.35.0] — 2026-12-13
 

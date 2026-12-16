@@ -1638,7 +1638,10 @@ async def test_a_pause_in_the_past_widens_no_window_once_the_stream_is_back(
     said `stopped (velocity zeroed)`. The pace is the stream's last few gaps, capped, so once it
     is back the window is its own again, the heartbeat notices within it, and a stop that hears
     nothing after its zero says so. Between beats the answers that keep the link alive through
-    the pause come, however long they take, and the dead link answers nothing at all."""
+    the pause come, however long they take, and the dead link answers nothing at all. A run's
+    heartbeat fails in the pause now, /odom having gone quiet past its own window; the beats
+    go on here, as a session would that outlived it, since the window after the pause is what
+    this is about."""
     ws, listing, topics = _asked()
     adapter = RosbridgeAdapter(ws)
     manifest = await adapter.connect()
@@ -1647,12 +1650,18 @@ async def test_a_pause_in_the_past_widens_no_window_once_the_stream_is_back(
     monkeypatch.setattr(ws_module, "time", clock)
     odom = topics["/odom"]
     stamp = _paced(clock, odom, 0.1, 20, 100.0)
+    ended: list[str] = []
     for _ in range(int(pause_s / BEAT_S)):  # the pause: quiet, and rosapi answering
         clock.t += BEAT_S
-        await ws.heartbeat()
+        try:
+            await ws.heartbeat()
+        except HeartbeatError as e:
+            ended.append(str(e))
         await _asks_settled(ws)
+    assert ended and "/odom has brought nothing" in ended[0], ended
     _paced(clock, odom, 0.0, 1, stamp + pause_s)  # it comes back, a pause's gap behind
     _paced(clock, odom, 0.1, STALE_PERIODS + 15, stamp + pause_s)
+    await ws.heartbeat()  # a beat with the stream back passes, and counts silence afresh
     assert ws._heard_gap is not None and ws._heard_gap <= 0.1 + 1e-9
     clock.t += 10 * STALE_FLOOR_S  # the link dies, half open: nothing comes, nothing answers
     listing.hold()
@@ -1725,6 +1734,84 @@ async def test_a_stop_into_a_quiet_stream_says_what_answered_and_listens_no_long
         listing.release()
     assert made == [(LISTEN_FLOOR_S, True)] * 2, made
     assert topics["/cmd_vel"].published[-1] == twist_message(0.0, 0.0, 0.0)
+
+
+IMAGE = "/cam/compressed"
+
+
+async def _alive_but_for_odom(
+    monkeypatch: pytest.MonkeyPatch, alive: str
+) -> tuple[RosbridgeWs, _Clock, dict[str, FakeTopic], Callable[[], None]]:
+    """A ws base whose link goes on showing life by `alive`, its bridge answering every ask
+    (rosapi) or its camera streaming, on the transport's clock, the test's; and what keeps it
+    alive, called once a beat."""
+    topics: dict[str, FakeTopic] = {}
+    if alive == "rosapi answers":
+        ws, _listing, topics = _asked()
+    else:
+        ws = RosbridgeWs(
+            f"ws://robot.local:9090?urdf_param=off&urdf_topic=off&image={IMAGE}",
+            ros=FakeRos(),
+            topic_factory=lambda c, n, t: topics.setdefault(n, FakeTopic(c, n, t)),
+        )
+    await ws.connect()
+    clock = _Clock()
+    monkeypatch.setattr(ws_module, "time", clock)
+    frame = _png((255, 0, 0))
+
+    def keep_alive() -> None:
+        if alive != "rosapi answers":
+            topics[IMAGE].callback({"format": "png", "data": frame})
+
+    return ws, clock, topics, keep_alive
+
+
+@pytest.mark.parametrize("alive", ["rosapi answers", "the camera streams"])
+async def test_odometry_that_had_a_pace_and_went_silent_ends_the_run_while_the_bridge_answers(
+    monkeypatch: pytest.MonkeyPatch, alive: str
+) -> None:
+    """A base whose /odom had a pace and then went silent, its driver dead or a base that sends
+    odometry only while it moves, kept its run for as long as anything else on the link showed
+    life: the bridge answering each beat's ask, or a camera still streaming. The base's own
+    telemetry was gone and a pilot drove on blind. The heartbeat now judges /odom by its own
+    window, five of its measured pace and a floor at least, and fails at the second silent beat
+    past it, about two seconds after the last message of a 10 Hz base. Before, every beat here
+    passed and the loop ran into the bound."""
+    ws, clock, topics, keep_alive = await _alive_but_for_odom(monkeypatch, alive)
+    _paced(clock, topics["/odom"], 0.1, 12, 100.0)  # a little over a second at 10 Hz
+    window = max(STALE_FLOOR_S, STALE_PERIODS * 0.1)  # `_Pace.window` of that pace
+    bound = window + SILENT_BEATS * BEAT_S
+    start, beats = clock.t, 0
+    with pytest.raises(HeartbeatError) as failed:
+        while beats * BEAT_S <= bound + BEAT_S:
+            beats += 1
+            clock.t = start + beats * BEAT_S
+            keep_alive()
+            await ws.heartbeat()
+            await _asks_settled(ws)  # the bridge answers each ask before the next beat
+    took = beats * BEAT_S
+    assert window < took <= bound, took
+    said = str(failed.value)
+    assert "/odom has brought nothing" in said and f"{SILENT_BEATS} beats in a row" in said, said
+    assert "the link may be gone" not in said, "the link answered throughout"
+
+
+@pytest.mark.parametrize("alive", ["rosapi answers", "the camera streams"])
+async def test_a_base_whose_odometry_never_had_a_pace_keeps_its_heartbeat_while_the_link_lives(
+    monkeypatch: pytest.MonkeyPatch, alive: str
+) -> None:
+    """The other side of it: odometry is judged by its own pace, so a base whose /odom never had
+    one, a single message and nothing since, is not affected, and its run goes on for as long as
+    the link shows life. Without that, a base that published one pose at start would end every
+    run two seconds in."""
+    ws, clock, topics, keep_alive = await _alive_but_for_odom(monkeypatch, alive)
+    _paced(clock, topics["/odom"], 0.1, 1, 100.0)  # one message: no pace
+    start = clock.t
+    for beat in range(1, 4 * int(SLOWEST_PACE_S * STALE_PERIODS / BEAT_S)):
+        clock.t = start + beat * BEAT_S
+        keep_alive()
+        await ws.heartbeat()  # raises, and fails the test
+        await _asks_settled(ws)
 
 
 async def test_a_bridge_that_loses_every_other_answer_keeps_a_base_with_no_stream(
@@ -2043,8 +2130,9 @@ async def test_a_stop_after_the_driver_died_after_its_first_batch_does_not_take_
     nothing, the stop listened for any sign of life, and the camera's next frame was taken for
     the base having taken the zero: `stopped (velocity zeroed)`. With the batch's pace /odom is
     quiet past its window, the stop listens for /odom alone, and says what the bridge sent and
-    that the base is not known to have taken the zero. The heartbeat holds throughout, the camera
-    being the link's life. (The refuter's.)"""
+    that the base is not known to have taken the zero. The camera keeps the link alive, and the
+    heartbeat holds while /odom's own window lasts and then fails on /odom, whose pace it had
+    (the base's own telemetry is gone, whatever else comes). (The refuter's.)"""
     _ros, topics, adapter, ex = await _driving("ws://robot.local:9090?image=/cam/compressed")
     ws = adapter.transport
     assert isinstance(ws, RosbridgeWs)
@@ -2054,10 +2142,16 @@ async def test_a_stop_after_the_driver_died_after_its_first_batch_does_not_take_
     assert (await adapter.send_intent(Intent.move(0.2, 0.0, 0.0))).accepted
     _first_burst("a-first-batch", clock, topics["/odom"])
     frame_s = 0.1  # a 10 Hz camera, well inside the floor between frames
+    ended: list[str] = []
     for _ in range(int(3 * STALE_FLOOR_S / frame_s)):  # the driver is gone; the camera is not
         clock.t += frame_s
         camera.callback({"format": "png", "data": _png((255, 0, 0))})
-        await ws.heartbeat()  # holds on both: the camera is a sign the link is alive
+        if not ended:
+            try:
+                await ws.heartbeat()
+            except HeartbeatError as e:
+                ended.append(str(e))  # where a run ends now
+    assert ended and "/odom has brought nothing" in ended[0], ended
     listen = _Listen(clock, camera)
     monkeypatch.setattr(ws, "_hears_within", listen)
     result = await ex.run_verb("stop")

@@ -307,19 +307,32 @@ async def _to_its_end(
 def _said_of_the_opening_fold(robot: RobotSession) -> tuple[str | None, str | None]:
     """What is said of the fold the session opened with, where a press ended the connect, and the
     refusal said before it, or None for each, read from what the connect saw
-    (`RobotSession.opening_fold`): `FOLD_STOPPED`; `FOLD_WENT_ON` for a fold told twice that had
-    not ended; `FOLD_DID_NOT_STOP` for one that took the press and went on to its end; and for a
-    press on the close the connect makes after a fold that missed, its refusal and then
-    `CONNECTS_CLOSE_PRESSED`. A press before any fold began is said nothing of here, and the close
-    folds the arm, as a run's does.
+    (`RobotSession.opening_fold`): `COUNT_STOPPED` for a press in the count before it, which then
+    never began, and for one while a body the count is for connected, before the count
+    (`release.hands_away_for`); `COUNT_BROKE` for a count that raised; `FOLD_STOPPED`;
+    `FOLD_WENT_ON` for a fold told twice that had not ended; `FOLD_DID_NOT_STOP` for one that took
+    the press and went on to its end; and for a press on the close the connect makes after a fold
+    that missed, its refusal and then `CONNECTS_CLOSE_PRESSED`. Each of these the close holds the
+    arm after, and folds nothing. A press before any fold began on any other body is said nothing
+    of here, and the close folds it, as before.
+
+    A press while an arm handed to people connected is one by hands that may be holding it up, and
+    the close folded it at once, with no count, under them, where a run and an MCP session hold it.
 
     Read once, where the connect saw it. Read from outside as well, by wrapping the body's rest
     move, a stopped fold was said by the session's logger and by drive, and a fold that took the
     press and ended short of its pose was said to have been pressed on the connect's close, which
     the connect never reached."""
-    from roboglot.release import FOLD_STOPPED, FOLD_WENT_ON
+    from roboglot.mcp_server import COUNT_BROKE, COUNT_STOPPED
+    from roboglot.release import FOLD_STOPPED, FOLD_WENT_ON, hands_away_for
 
     what = robot.opening_fold
+    if what is None and not robot.executor.dry_run and hands_away_for(robot.transport):
+        return COUNT_STOPPED, None
+    if what == "counted":
+        return COUNT_STOPPED, None
+    if what == "count broke":
+        return COUNT_BROKE, None
     if what == "stopped":
         return FOLD_STOPPED, None
     if what == "went on":
@@ -361,9 +374,11 @@ async def _close_robot(
     the person is told the arm was not folded. `opening_fold_stopped` is what is said of the fold
     the session opened with where a press ended the connect after it began, and then nothing folds
     the arm again: a second fold went on to the pose the person had just stopped it short of, and
-    its result took the place of the stopped one in the close's line. A press made before the
-    body began its fold asked for the session's end, fold and all, as a run's does. `cancels` is
-    how many cancels the task had been asked for as
+    its result took the place of the stopped one in the close's line. It is also what is said of a
+    press in the count before that fold, or while an arm handed to people connected, and of a
+    count that raised: each leaves the arm held, as a run's and an MCP session's close leave it
+    (`_said_of_the_opening_fold`). A press made before any other body began its fold asked for the
+    session's end, fold and all. `cancels` is how many cancels the task had been asked for as
     the close began, so one that a step took and did not pass on still counts as a press. A
     session nobody pressed in closes as `RobotSession.close` closes it, step for step."""
     from roboglot.adapters.base import go_to_rest_if_any
@@ -496,6 +511,7 @@ async def run_drive(
     from roboglot.mcp_server import RobotSession, session_memory_key, team_from_flags
     from roboglot.memory import RobotMemory
     from roboglot.registry import Registry, resolve_robot_ref
+    from roboglot.release import STOPS_ON_CTRL_C, STOPS_ON_THE_PAGE
     from roboglot.safety import Budget, Executor, Heartbeat
     from roboglot.space.places import PlaceStore
     from roboglot.verbs.registry import default_registry
@@ -717,6 +733,16 @@ async def run_drive(
     )
     executor.require_verdict = True
     heartbeat = Heartbeat(adapter, executor.abort, period_s=0.5, event_log=event_log)
+
+    def counted(said: str) -> None:
+        """The count's line, said first and then recorded, so `roboglot log` of the session shows
+        it came, and a record that refuses it still leaves it said to the hands at the arm."""
+        say(f"{'note':<8} {said}")
+        try:
+            event_log.emit("note", text=said)
+        except Exception as e:
+            logger.warning("%s (not recorded: %s: %s)", said, type(e).__name__, e)
+
     robot = RobotSession(
         name=name,
         transport=adapter,
@@ -725,6 +751,11 @@ async def run_drive(
         heartbeat=heartbeat,
         detector=detector,
         event_log=event_log,
+        # the count before an arm's first fold, on the terminal or the page, naming the one press
+        # each has while the robot connects: a Ctrl-C, since no key reader runs yet, or the
+        # page's Stop (`release.count_hands_away`); and recorded, as a run records it
+        say_count=counted,
+        count_stops=STOPS_ON_THE_PAGE if front is not None else STOPS_ON_CTRL_C,
     )
     if adopted is not None:
         robot.adopt(adopted)
@@ -749,6 +780,12 @@ async def run_drive(
         except PRESSES:
             # what the press did to the opening fold, as the connect saw it, said once
             opening_fold_stopped, opening_refused = _said_of_the_opening_fold(robot)
+            raise
+        except Exception:
+            if robot.opening_fold == "count broke":
+                # no press, but the count's line had promised the hands their seconds: the close
+                # holds the arm as after one, where it folded it at once and said nothing why
+                opening_fold_stopped, opening_refused = _said_of_the_opening_fold(robot)
             raise
         if _cancels() > presses:
             # a press the connect took and did not pass on, which a body's own connect can do: a

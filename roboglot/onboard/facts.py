@@ -19,7 +19,7 @@ from roboglot.adapters.manifest import RobotManifest
 from roboglot.adapters.passport import passport_from_manifest
 from roboglot.onboard.config import RobotFile
 from roboglot.passport import PassportError, strict
-from roboglot.passport.document import VERSION, Reading, validate
+from roboglot.passport.document import MAX_LEVELS, VERSION, Reading, validate
 
 #: Members that change with every signature and say nothing a person edited.
 _DATED = ("issued", "expires")
@@ -112,7 +112,7 @@ def passport_document(
         doc["safety"] = section.safety.model_dump(exclude_none=True)
         doc["issued"] = _moment(issued)
         doc["expires"] = _moment(expires)
-    validate(strict.loads(strict.dumps(doc), limit=len(strict.dumps(doc))))
+    validate(strict.loads(strict.dumps(doc), limit=len(strict.dumps(doc)), levels=MAX_LEVELS))
     return doc
 
 
