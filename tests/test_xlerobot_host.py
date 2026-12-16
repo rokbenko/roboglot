@@ -26,6 +26,7 @@ import pytest
 
 from roboglot.registry import _torque_phrase
 from roboglot.transport.base import CLOSE_STOP_NOTE, HeartbeatError, Intent, TransportError
+from roboglot.verbs.core import _goes_on, _left_going
 from roboglot.verbs.core import stop as stop_verb
 from roboglot.verbs.registry import NoParams, VerbContext
 from roboglot_xlerobot import XLerobotAdapter, zmq_host
@@ -532,6 +533,102 @@ async def test_a_goal_sent_between_a_hold_and_its_word_is_not_sent_on_by_the_sto
     assert link.stop_left_going == ("left_arm_elbow_flex",), link.stop_left_going
 
 
+@pytest.mark.usefixtures("_a_slow_machine_is_no_stale_link")
+async def test_a_verbs_word_written_after_a_stop_sends_on_no_arm_the_stop_held(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The elbow is on its way, and a verb says its goal again, as one that says its goal each tick
+    does. Its word waits for the link's lock, as behind a slow call, and a stop comes meanwhile,
+    holds the elbow where it reads and says so. The word had been built before the hold, with the
+    goal the stop held the elbow short of, and written after the stop's last word it was the newest
+    the host had: the elbow went on toward that goal until the next word, after the stop's caller
+    was told it was held. Every word reads the arms as it is written now."""
+    key, goal = "left_arm_elbow_flex.pos", 80.0
+    wire = _Wire(*({key: 10.0 + at} for at in range(10)))
+    link = XLerobotZmq(client=wire)
+    link._connected = True
+    assert (await link.send_intent(Intent.joint({"left_arm_elbow_flex": goal}))).accepted
+    stopping: list[asyncio.Future[tuple[str, ...]]] = []
+
+    async def told() -> tuple[str, ...]:
+        await link.stop()
+        return link.stop_left_going
+
+    async def call(fn: Callable[..., Any], *args: Any) -> Any:
+        if fn == link._send_locked and asyncio.current_task() is verb and not stopping:
+            # a stop comes, and the verb's thread waits for the lock until it is over
+            stopping.append(asyncio.ensure_future(told()))
+            await until_async(stopping[0].done, HANG_S, every_s=0)
+        return await _in_order(fn, *args)
+
+    monkeypatch.setattr(link, "_call", call)
+    verb = asyncio.ensure_future(link.send_intent(Intent.joint({"left_arm_elbow_flex": goal})))
+    assert (await verb).accepted
+    left_going = await stopping[0]
+    held = [word[key] for word in wire.said if word[key] != goal]
+    assert held and left_going == (), f"the test's own premise: it was held ({wire.said})"
+    assert wire.said[-1][key] != goal, (
+        f"the stop held the elbow at {held[-1]} and said so, and the verb's word written after it "
+        f"sent it on to {wire.said[-1][key]}"
+    )
+
+
+async def _a_verb_beside_a_stop_in_an_order(
+    seed: int, most: int, monkeypatch: pytest.MonkeyPatch
+) -> list[float] | None:
+    """What each word said of the elbow where a verb that says its goal again, a stop and the
+    heartbeat make their socket calls in the order `seed` draws, with the elbow on its way, if a
+    word after the stop's hold named the goal it was held short of and the stop said it was held,
+    or None. Each call is made on the event loop after up to `most` of its steps, as for two stops
+    at once, and the verb's after up to `most` of the others' calls as well, as a thread the lock
+    is not fair to."""
+    key, goal = "left_arm_elbow_flex.pos", 80.0
+    # an arm on its way, a degree further at each reading, and more readings than all of them take
+    wire = _Wire(*({key: 10.0 + at} for at in range(50)))
+    link = XLerobotZmq(client=wire)
+    link._connected = True
+    link._desired[key] = goal
+    link._unheld.add(key)
+    draw, calls = random.Random(seed), [0]
+
+    async def call(fn: Callable[..., Any], *args: Any) -> Any:
+        for _ in range(draw.randrange(most + 1)):
+            await asyncio.sleep(0)
+        if asyncio.current_task() is verb:
+            after = calls[0] + draw.randrange(most + 1)
+            await until_async(lambda: calls[0] >= after or rest.done(), HANG_S, every_s=0)
+        else:
+            calls[0] += 1
+        return fn(*args)
+
+    monkeypatch.setattr(link, "_call", call)
+    verb = asyncio.ensure_future(link.send_intent(Intent.joint({"left_arm_elbow_flex": goal})))
+    rest = asyncio.gather(link.stop(), link.heartbeat())
+    ack = await verb
+    await rest
+    assert ack.accepted, ack.reason
+    said = [payload[key] for payload in wire.said]
+    held = next((at for at, value in enumerate(said) if value != goal), len(said))
+    return said if link.stop_left_going == () and goal in said[held:] else None
+
+
+@pytest.mark.usefixtures("_a_slow_machine_is_no_stale_link")
+@pytest.mark.parametrize("most", [1, 3, 7], ids=["a-step", "three-steps", "seven-steps"])
+async def test_a_verbs_word_beside_a_stop_sends_on_no_arm_the_stop_held_whatever_the_order(
+    most: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The test above holds the verb's word back in one place. Here the verb's word, the stop and
+    the heartbeat wait for the link's lock in turn, in each of `ORDERS_SEEDS` orders, as a busy
+    machine runs their threads. Where the stop says the elbow is held, no word written after its
+    hold names the goal it was held short of."""
+    failed = {
+        seed: said
+        for seed in range(ORDERS_SEEDS)
+        if (said := await _a_verb_beside_a_stop_in_an_order(seed, most, monkeypatch)) is not None
+    }
+    assert not failed, f"{len(failed)} of {ORDERS_SEEDS} orders, by seed: {failed}"
+
+
 def test_a_hold_puts_the_goals_in_place_whole_so_a_thread_copying_them_has_one_state() -> None:
     """A stop's thread copies the goals as it writes, and the loop may hold the arms meanwhile.
     Held a joint at a time in place, a copy taken then could have one joint held and the next still
@@ -642,6 +739,127 @@ async def test_a_stop_with_no_reading_leaves_the_goal_says_so_and_holds_at_the_n
         assert link.stop_left_going == ()
         assert link._desired[key] == pytest.approx(15.0)
         await link.close()
+
+
+async def test_a_stop_says_a_joint_was_sent_a_goal_while_it_went_on_and_not_that_it_had_no_reading(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The stop held the wrist from a reading taken after it began, and a verb sent the wrist a goal
+    while the stop went on, so the stop left it going. The pilot was told there was no recent
+    reading to hold it from, which was not so: what Roboglot knows is that a goal came meanwhile,
+    which the next word can carry once the stop is over."""
+    monkeypatch.setattr(zmq_host, "HOLD_READ_S", 30.0)  # a slow test is no silent host
+    with FakeXLerobotHost() as host:
+        link = await _connected(host)
+        joint = "left_arm_wrist_flex"
+        await link.send_intent(Intent.joint({joint: 60.0}, 1.0))
+        await _until(lambda: host.state[f"{joint}.pos"] == 60.0)
+        hold, sent = link._hold_the_arms, []
+
+        def then_a_goal(fresh: bool) -> None:
+            hold(fresh)
+            if fresh and not sent:  # held from a reading, and sent somewhere again
+                goal = link.send_intent(Intent.joint({joint: 30.0}, 1.0))
+                sent.append(asyncio.ensure_future(goal))
+
+        monkeypatch.setattr(link, "_hold_the_arms", then_a_goal)
+        answer = await stop_verb(VerbContext(transport=XLerobotAdapter(link)), NoParams())
+        assert sent and (await sent[0]).accepted, "the test's own premise"
+        await link.close()
+    assert answer.ok and answer.data["not_held"] == [joint], answer.summary
+    assert "no recent reading" not in answer.summary, answer.summary
+    assert f"{joint} was sent a goal while the stop went on" in answer.summary, answer.summary
+
+
+async def test_a_stop_that_never_read_a_joint_says_so_though_a_goal_came_meanwhile(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The wrist is on its way and the host publishes nothing once the stop begins, so the stop has
+    no reading to hold it from and holds nothing. Then a verb sends the wrist another goal while the
+    stop goes on. The pilot was told only that a goal came meanwhile, as of a joint the stop may
+    have read and held before it came, where no stop held the wrist and it goes on to whichever
+    goal the host has. A joint the stop had no reading to hold is said to have had none, and the
+    arm verbs read the same split (`_left_going`, `_goes_on`)."""
+    monkeypatch.setattr(zmq_host, "HOLD_READ_S", 0.1)
+    with FakeXLerobotHost() as host:
+        link = await _connected(host)
+        joint = "left_arm_wrist_flex"
+        key = f"{joint}.pos"
+        await link.send_intent(Intent.joint({joint: 60.0}, 1.0))
+        await _until(lambda: host.state[key] == 60.0)
+        host.slow = {key}
+        host.state[key] = 15.0
+        host.stop()  # it publishes nothing from here
+        hold, sent = link._hold_the_arms, []
+
+        def then_a_goal(fresh: bool) -> None:
+            hold(fresh)
+            if not fresh and not sent:  # nothing read, nothing held, and then a goal comes
+                goal = link.send_intent(Intent.joint({joint: 30.0}, 1.0))
+                sent.append(asyncio.ensure_future(goal))
+
+        monkeypatch.setattr(link, "_hold_the_arms", then_a_goal)
+        adapter = XLerobotAdapter(link)
+        answer = await stop_verb(VerbContext(transport=adapter), NoParams())
+        assert sent and (await sent[0]).accepted, "the test's own premise: the goal was taken"
+        split, arm = _left_going(adapter), _goes_on(adapter)
+        await link.close()
+    assert answer.ok and answer.data["not_held"] == [joint], answer.summary
+    assert f"no recent reading to hold {joint} from" in answer.summary, answer.summary
+    assert split == ([joint], []), f"the arm verbs read {split}"
+    assert arm is not None and "with no recent reading to hold it from" in arm, arm
+
+
+async def test_a_stop_that_held_a_joint_says_it_was_sent_a_goal_though_a_later_stop_had_no_reading(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Two stops at once, as a verb's and the heartbeat's on a link that fails. The first holds the
+    wrist from a reading taken after it began, and a verb sends the wrist another goal while it
+    goes on. The host publishes nothing from then on, and a second stop, begun after the goal, has
+    no reading to hold the wrist by, while the first's last word waits for its turn, as a thread
+    can. The first stop's words named the wrist at its hold until the goal came, so it was sent a
+    goal meanwhile. Were the want of a reading of the last stop to try taken for every stop's, the
+    first's pilot would be told it had no recent reading to hold the wrist from, and the arm verbs
+    the same (`_under_way`)."""
+    monkeypatch.setattr(zmq_host, "HOLD_READ_S", 30.0)  # a slow test is no silent host
+    with FakeXLerobotHost() as host:
+        link = await _connected(host)
+        joint = "left_arm_wrist_flex"
+        await link.send_intent(Intent.joint({joint: 60.0}, 1.0))
+        await _until(lambda: host.state[f"{joint}.pos"] == 60.0)
+        hold, call, release = link._hold_the_arms, link._call, asyncio.Event()
+        sent: list[asyncio.Future[Any]] = []
+        later: list[asyncio.Future[Any]] = []
+
+        def then_a_goal(fresh: bool) -> None:
+            hold(fresh)
+            if fresh and not sent:  # held from a reading, and sent somewhere again
+                host.stop()  # it publishes nothing from here
+                monkeypatch.setattr(zmq_host, "HOLD_READ_S", 0.1)  # so the next stop has none
+                goal = link.send_intent(Intent.joint({joint: 30.0}, 1.0))
+                sent.append(asyncio.ensure_future(goal))
+                later.append(asyncio.ensure_future(link.stop()))
+
+        async def waiting(fn: Callable[..., Any], *args: Any) -> Any:
+            # the first stop's word after its hold waits until the second has ended
+            if fn == link._stop_locked and later and asyncio.current_task() not in (*sent, *later):
+                await release.wait()
+            return await call(fn, *args)
+
+        monkeypatch.setattr(link, "_hold_the_arms", then_a_goal)
+        monkeypatch.setattr(link, "_call", waiting)
+        adapter = XLerobotAdapter(link)
+        first = asyncio.ensure_future(stop_verb(VerbContext(transport=adapter), NoParams()))
+        await until_async(lambda: bool(later) and later[0].done(), HANG_S, every_s=0)
+        release.set()
+        answer = await first
+        assert (await sent[0]).accepted, "the test's own premise: the goal was taken"
+        split = _left_going(adapter)
+        await link.close()
+    assert answer.ok and answer.data["not_held"] == [joint], answer.summary
+    assert "no recent reading" not in answer.summary, answer.summary
+    assert f"{joint} was sent a goal while the stop went on" in answer.summary, answer.summary
+    assert split == ([], [joint]), f"the arm verbs read {split}"
 
 
 async def test_stop_is_safe_when_the_host_has_already_gone() -> None:

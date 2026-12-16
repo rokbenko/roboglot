@@ -279,8 +279,11 @@ same on every one, and moves nothing on one that leaves the arms alone:
   and with what is said in the half second after, since the host's socket keeps the newest message
   alone. A goal its host had put another in the place of set off an arm that stood still, as the
   base drove off, a hand opened or a stop went out.
-- **A goal whose command never went out goes with the next command instead.** So do the goals of the
-  half second before it, even for a joint the host has stopped since, unless a stop went out first.
+- **A goal whose command never went out goes with the next command instead.** One kept beside it,
+  which went out before, is said only in the half second after its own command. Said with it, a
+  hand's open that the host had stopped short went out again with a stop two seconds later, and the
+  hand went on. A joint's goal whose command the link refused goes with no later one: its verb was
+  told it failed.
 - **A stop never sends a joint on to a later goal.** One that began before a joint's goal was asked
   for leaves that goal out, as no stop's to send, but names a hand at the goal it has as each word
   is written, so a hand opened meanwhile opens.
