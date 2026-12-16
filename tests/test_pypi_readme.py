@@ -13,13 +13,21 @@ links 404ing while a narrower version of this test passed.
 A link that resolves on the day can still rot: a published page never changes, and one that
 points at `main` loses each link whose file is moved or removed there. So every link into this
 repository goes to the tag of the version being built, and the images with them.
+
+Each adapter's README is its own package's PyPI page, and it names its files on `main`. So each
+adapter carries a copy of the hook, and the tests after the core's hold every copy to the root's
+and every adapter's page to the tag, as hatchling builds it from the tree and from the sdist.
 """
 
 from __future__ import annotations
 
 import re
+import shutil
 import tomllib
+from email import message_from_bytes, message_from_string
 from pathlib import Path
+
+import pytest
 
 import roboglot
 from hatch_build import absolutise, blob, pypi_readme, relative_links
@@ -29,6 +37,17 @@ from tests.support import load_script
 VERSION = roboglot.__version__
 BLOB = f"https://github.com/rokbenko/roboglot/blob/v{VERSION}/"
 """Where a relative link has to go, spelled here rather than taken from the hook."""
+
+ADAPTERS = sorted(path.parent for path in REPO.glob("adapters/*/pyproject.toml"))
+"""Each adapter's folder: a package of its own, whose README is its PyPI page."""
+
+OURS = re.compile(
+    r"https://(?:github\.com/rokbenko/roboglot/(?:blob|raw|tree)"
+    r"|raw\.githubusercontent\.com/rokbenko/roboglot)/([^/]+)/"
+)
+"""An address of a file in this repository, with the branch or tag it names, on either host."""
+
+check_dist = load_script(REPO / "scripts" / "check_dist.py", "check_dist_for_the_pypi_pages")
 
 
 def test_the_readme_itself_keeps_its_relative_links() -> None:
@@ -128,8 +147,9 @@ def test_pyproject_declares_the_hook_and_ships_it() -> None:
     assert "readme" in cfg["project"]["dynamic"]
     assert "readme" not in cfg["project"], "a static readme= would win over the hook"
     assert cfg["tool"]["hatch"]["metadata"]["hooks"]["custom"]["path"] == "hatch_build.py"
-    # the sdist must carry the hook, or building a wheel from it cannot run this
-    assert "hatch_build.py" in cfg["tool"]["hatch"]["build"]["targets"]["sdist"]["include"]
+    # the sdist must carry the hook, or building a wheel from it cannot run this, and only the
+    # root's: each adapter keeps a copy of its own, which a pattern with no slash in front takes too
+    assert "/hatch_build.py" in cfg["tool"]["hatch"]["build"]["targets"]["sdist"]["include"]
 
 
 def test_the_sdist_is_what_a_wheel_is_built_from_and_no_image_under_docs_ships_in_it() -> None:
@@ -185,6 +205,123 @@ def _entries(wheel: Path) -> dict[str, bytes]:
 
     with zipfile.ZipFile(wheel) as archive:
         return {name: archive.read(name) for name in archive.namelist()}
+
+
+@pytest.mark.parametrize("adapter", ADAPTERS, ids=[adapter.name for adapter in ADAPTERS])
+def test_every_adapter_s_hook_is_the_root_s_byte_for_byte(adapter: Path) -> None:
+    """A build reads only its own project's folder, so each adapter keeps a copy of the hook. A
+    copy edited on its own, or the root's edited and not copied over, would give one PyPI page a
+    rewrite the others lack, and nothing a user runs would show it. So every copy is the root's,
+    byte for byte: change the root's and copy it over."""
+    copy = adapter / "hatch_build.py"
+    assert copy.is_file(), f"adapters/{adapter.name} has no copy of the hook"
+    assert copy.read_bytes() == (REPO / "hatch_build.py").read_bytes(), f"{copy} is not the root's"
+
+
+@pytest.mark.parametrize("adapter", ADAPTERS, ids=[adapter.name for adapter in ADAPTERS])
+def test_every_adapter_declares_the_hook_and_its_sdist_ships_it(adapter: Path) -> None:
+    """An adapter said `readme = "README.md"`, so no hook ran and its page kept the README's
+    addresses on `main`. The hook is declared now and `readme` is left to it, with the folder the
+    README sits in, which a relative link in it is read from. hatchling's own reading of what the
+    sdist takes includes the hook, since hatchling builds no wheel from an sdist that left it out,
+    and it takes nothing else a build does not read."""
+    from hatchling.builders.sdist import SdistBuilder
+
+    cfg = tomllib.loads((adapter / "pyproject.toml").read_text(encoding="utf-8"))
+    assert "readme" in cfg["project"]["dynamic"]
+    assert "readme" not in cfg["project"], "the README is the hook's to write: drop readme="
+    assert cfg["tool"]["hatch"]["metadata"]["hooks"]["custom"] == {
+        "path": "hatch_build.py",
+        "folder": adapter.relative_to(REPO).as_posix(),
+    }
+    builder = SdistBuilder(str(adapter))
+    files = {file.distribution_path.replace("\\", "/") for file in builder.recurse_included_files()}
+    at_the_root = {path for path in files if "/" not in path}
+    assert at_the_root == {"README.md", "LICENSE", "NOTICE", "pyproject.toml", "hatch_build.py"}
+    assert {path.split("/", 1)[0] for path in files - at_the_root} == {"src"}
+
+
+@pytest.mark.parametrize("adapter", ADAPTERS, ids=[adapter.name for adapter in ADAPTERS])
+def test_every_adapter_s_page_links_into_this_repository_at_the_tag_of_the_version_built(
+    adapter: Path,
+) -> None:
+    """Each adapter's README links to its page under `docs/` on `main`, and a published page never
+    changes, so a page whose links followed `main` lost each one whose file was moved or removed
+    there. Read as hatchling builds it, the page has no relative link in any way the release check
+    reads one, every address of a file in this repository is at the tag of the version built, and
+    nothing but those addresses differs from the README."""
+    from hatchling.metadata.core import ProjectMetadata
+    from hatchling.plugin.manager import PluginManager
+
+    readme = (adapter / "README.md").read_text(encoding="utf-8")
+    assert set(OURS.findall(readme)) == {"main"}, "the README names no file of this repository"
+    metadata = ProjectMetadata(str(adapter), PluginManager())
+    assert metadata.version == VERSION
+    assert metadata.core.readme_content_type == "text/markdown"
+    built = metadata.core.readme
+    assert not [m[0] for m in check_dist.RELATIVE.finditer(built)], "a link PyPI cannot follow"
+    assert set(OURS.findall(built)) == {f"v{VERSION}"}, f"{adapter.name}'s page follows main"
+    undone = OURS.sub(lambda m: m[0].removesuffix(f"{m[1]}/") + "main/", built)
+    assert undone == readme, "the rewrite changed something besides the addresses"
+
+
+@pytest.mark.parametrize("adapter", ADAPTERS, ids=[adapter.name for adapter in ADAPTERS])
+def test_a_wheel_built_from_an_adapter_s_sdist_carries_the_page_built_from_the_tree(
+    adapter: Path, tmp_path: Path
+) -> None:
+    """A release builds every adapter's wheel from its sdist (`uv build --all-packages`), and so
+    does whoever packages one from the sdist. So the sdist's PKG-INFO, a wheel built from the tree
+    and a wheel built from the sdist carry one page, the one at the tag, and the two wheels are the
+    same file for file. Built by hatchling itself, in this process, so nothing is fetched."""
+    import tarfile
+
+    from hatchling.builders.sdist import SdistBuilder
+    from hatchling.builders.wheel import WheelBuilder
+
+    (sdist,) = SdistBuilder(str(adapter)).build(directory=str(tmp_path / "sdist"))
+    with tarfile.open(sdist) as archive:
+        archive.extractall(tmp_path, filter="data")
+    unpacked = tmp_path / Path(sdist).name.removesuffix(".tar.gz")
+    page = message_from_string((unpacked / "PKG-INFO").read_text(encoding="utf-8")).get_payload()
+    assert set(OURS.findall(page)) == {f"v{VERSION}"}, f"{adapter.name}'s sdist follows main"
+    wheels = []
+    for root, folder in ((adapter, "from-the-tree"), (unpacked, "from-the-sdist")):
+        builder = WheelBuilder(str(root))
+        (wheel,) = builder.build(directory=str(tmp_path / folder), versions=["standard"])
+        wheels.append(_entries(Path(wheel)))
+    tree, from_the_sdist = wheels
+    assert tree.keys() == from_the_sdist.keys()
+    assert [path for path in tree if tree[path] != from_the_sdist[path]] == []
+    (metadata,) = [path for path in tree if path.endswith(".dist-info/METADATA")]
+    assert message_from_bytes(tree[metadata]).get_payload() == page
+
+
+def test_a_relative_link_in_an_adapter_s_readme_is_read_from_the_adapter_s_folder(
+    tmp_path: Path,
+) -> None:
+    """GitHub reads a relative link from the folder its README sits in, so one in an adapter's
+    README names a file under that adapter's folder. Read from the root, as the core's are, it
+    would name another file on the PyPI page, or none. A made-up adapter carries the real hook
+    here and is read the way hatchling reads one: its relative links go under the folder its
+    `folder` names, at the tag, where a browser resolves `../` as GitHub does, and a project that
+    names no folder, as the core does, keeps the root."""
+    from hatchling.metadata.core import ProjectMetadata
+    from hatchling.plugin.manager import PluginManager
+
+    readme = "# roboglot-arm\n\n[code](src/roboglot_arm/arm.py), [page](../../docs/arm.md)\n"
+    hook = '[tool.hatch.metadata.hooks.custom]\npath = "hatch_build.py"\n'
+    project = '[project]\nname = "roboglot-arm"\nversion = "1.2.3"\ndynamic = ["readme"]\n\n'
+    built = {}
+    for where, folder in (("adapters/arm", 'folder = "adapters/arm"\n'), ("core", "")):
+        root = tmp_path / where
+        root.mkdir(parents=True)
+        shutil.copyfile(REPO / "hatch_build.py", root / "hatch_build.py")
+        (root / "README.md").write_text(readme, encoding="utf-8")
+        (root / "pyproject.toml").write_text(project + hook + folder, encoding="utf-8")
+        built[where] = ProjectMetadata(str(root), PluginManager()).core.readme
+    at = "https://github.com/rokbenko/roboglot/blob/v1.2.3/"
+    assert built["adapters/arm"] == readme.replace("](", f"]({at}adapters/arm/")
+    assert built["core"] == readme.replace("](", f"]({at}")
 
 
 def _hook_cap() -> tuple[int, re.Pattern[str]]:
