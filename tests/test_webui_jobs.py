@@ -3,8 +3,11 @@
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import itertools
 import json
+import queue
 import subprocess
 import sys
 import textwrap
@@ -411,6 +414,154 @@ def test_stop_all_at_exit_asks_and_waits_and_never_kills(tmp_path: Path) -> None
     finally:
         job.proc.kill()
         job.wait(30)
+
+
+class _RunsInput:
+    """A run's stdin as the page's writer thread writes it: each line handed to the run's reader
+    as it comes, and the close as the end of the input (None)."""
+
+    def __init__(self) -> None:
+        self.lines: queue.Queue[str | None] = queue.Queue()
+        self.closed = False
+        self._partial = ""
+
+    def write(self, data: bytes) -> int:
+        self._partial += data.decode("utf-8")
+        while "\n" in self._partial:
+            line, self._partial = self._partial.split("\n", 1)
+            self.lines.put(line)
+        return len(data)
+
+    def flush(self) -> None:
+        return None
+
+    def close(self) -> None:
+        if not self.closed:
+            self.closed = True
+            self.lines.put(None)
+
+
+class _RunStillGoing:
+    """A run's process as `subprocess.Popen` gives the table one, going until the test ends it.
+    Only its stdin is read."""
+
+    def __init__(self) -> None:
+        self.stdin = _RunsInput()
+        self.stdout = None
+        self.stderr = None
+        self.ended = threading.Event()
+
+    def poll(self) -> int | None:
+        return 0 if self.ended.is_set() else None
+
+    def wait(self, timeout: float | None = None) -> int:
+        if not self.ended.wait(timeout):
+            raise subprocess.TimeoutExpired("roboglot", timeout or 0)
+        return 0
+
+
+def _the_runs_reader(page: Any, given: _RunsInput, then: Callable[[], None]) -> threading.Thread:
+    """The run's reader (`Channel.start_reading`) on a thread of its own: each op the page wrote
+    handed to the run's `Front`, then the end of its input, then `then`."""
+
+    def read() -> None:
+        while (line := given.lines.get()) is not None:
+            page.on_op(json.loads(line))
+        page.on_end()
+        then()
+
+    reader = threading.Thread(target=read, daemon=True, name="the-runs-reader")
+    reader.start()
+    return reader
+
+
+@pytest.mark.parametrize("ended_by", ["the page's stop", "a failed beat", "nothing"])
+async def test_the_pages_exit_lets_the_last_fold_of_a_run_reach_its_pose(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ended_by: str
+) -> None:
+    """The page's process going away stops every run it started (`stop_all`, at exit), and
+    nobody is at the page any more. It sent each goal the page's Stop, which a run takes as a
+    person's press: the first for a run a heartbeat ended or one that ended by itself, and a fresh
+    one for a run whose own Stop was sent already. Each stopped the fold the run was making, and
+    the arm was held where it stood with its torque on, by a page that had gone. The fold waits
+    here until the run has taken the exit in, so the exit always lands during it. Driven through
+    the real table, its writer thread, the run's real `Front` and loop, and the real backend's
+    rest move over the mock arm."""
+    import io
+
+    from roboglot.agent.loop import AgentLoop, RunConfig
+    from roboglot.agent.providers.fake import FakeProvider
+    from roboglot.front import Channel, Front
+    from roboglot.release import FOLD_STOPPED
+    from roboglot_lerobot import LeRobotAdapter
+    from roboglot_lerobot.mock import LeRobotMock
+    from tests.test_loop import (
+        ARM_REST,
+        QUICK_BEAT_S,
+        StallingProvider,
+        _a_beat_fails,
+        _arm_glot,
+        _events,
+    )
+
+    aio = asyncio.get_running_loop()
+    began, taken_in = asyncio.Event(), asyncio.Event()
+    real = LeRobotMock.go_to_rest
+    folds: list[int] = []
+
+    async def go_to_rest(self: LeRobotMock) -> Any:
+        folds.append(1)
+        if len(folds) > 1:  # the teardown's, from away from the pose
+            self.joints["shoulder_pan"] = ARM_REST["shoulder_pan"] + 30.0
+            began.set()
+            await taken_in.wait()
+        return await real(self)
+
+    monkeypatch.setattr(LeRobotMock, "go_to_rest", go_to_rest)
+    mock = LeRobotMock(rest_pose=ARM_REST)
+    stalling = StallingProvider()
+    loop = AgentLoop(
+        RunConfig(
+            glot=_arm_glot(),
+            provider=(
+                FakeProvider.for_glot("lerobot-lookout") if ended_by == "nothing" else stalling
+            ),
+            transport=LeRobotAdapter(mock),
+            runs_dir=tmp_path,
+            heartbeat_period_s=QUICK_BEAT_S,
+        )
+    )
+    page = Front(Channel(io.StringIO()), "run")
+    page.bind(loop, aio)
+    child = _RunStillGoing()
+    reader = _the_runs_reader(page, child.stdin, lambda: aio.call_soon_threadsafe(taken_in.set))
+    table = Jobs(cwd=tmp_path, spawn=lambda *_args, **_kw: child)
+    job = table.start("goal", ["run", "lerobot-lookout"], robot="arm")
+
+    async def end_then_exit() -> None:
+        if ended_by != "nothing":
+            await stalling.asked.wait()
+        if ended_by == "the page's stop":
+            await asyncio.to_thread(job.stop)  # the person's Stop, from the button's callback
+        elif ended_by == "a failed beat":
+            await _a_beat_fails(mock, [loop])()
+        await began.wait()
+        await asyncio.to_thread(table.stop_all, wait_s=0)  # the page's process exits
+
+    exiting = asyncio.ensure_future(end_then_exit())
+    try:
+        with contextlib.suppress(Exception):
+            await asyncio.wait_for(loop.run(), HANG_S)
+        await asyncio.wait_for(exiting, HANG_S)
+    finally:
+        child.ended.set()
+        await asyncio.to_thread(reader.join, HANG_S)
+    pressed = 1 if ended_by == "the page's stop" else 0
+    assert loop._person_stops == pressed, "the page's exit was taken for a person's press"
+    notes = [e["text"] for e in _events(loop.run_dir, "note")]
+    assert FOLD_STOPPED not in notes, "the page's exit stopped the fold"
+    assert mock.sequence[-2:] == ["rest", "close"], mock.sequence
+    assert mock.torque is False and mock.close_note is None, "let go of at its pose"
 
 
 def test_a_chat_nobody_has_looked_at_is_ended_in_order(tmp_path: Path) -> None:

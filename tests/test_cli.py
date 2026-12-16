@@ -2573,6 +2573,70 @@ def test_release_with_yes_warns_and_connects_without_asking(
     assert "torque reads off on every joint of arm-07" in flat
 
 
+AWAY_FROM_THE_MOCK = {"shoulder_pan": 12.0, "shoulder_lift": -80.0, "elbow_flex": 78.0}
+"""A rest pose away from where the mock arm stands, so a run's first fold is counted over."""
+
+
+@pytest.mark.parametrize("keys", [True, False], ids=["a terminal", "a pipe"])
+def test_a_runs_count_before_its_first_fold_names_q_only_where_q_is_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, keys: bool
+) -> None:
+    """The count before an arm's first fold said `Ctrl-C or q` stops it on every run, and with
+    stdin a pipe or a file nothing reads `q`: the hint under the panel says Ctrl-C alone there.
+    The count says what the hint says now."""
+    from roboglot.registry import Registry, RobotEntry
+    from roboglot.release import STOPS_AT_THE_KEYS, STOPS_ON_CTRL_C, folding_in
+
+    reg = tmp_path / "registry"
+    Registry(reg).add_robot(
+        RobotEntry(name="arm-01", spec="lerobot:mock", rest_pose=AWAY_FROM_THE_MOCK)
+    )
+    monkeypatch.setattr("roboglot.release.HANDS_AWAY_S", 0.0)
+    monkeypatch.setattr("roboglot.cli._q_stops", lambda: keys)
+    result = runner.invoke(
+        app,
+        [
+            "run",
+            "lerobot-lookout",
+            "--llm",
+            "fake",
+            "--robot",
+            "arm-01",
+            "--registry-dir",
+            str(reg),
+            "--runs-dir",
+            str(tmp_path / "runs"),
+            "--no-memory",
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    # with nobody asked at the arm the run's record is where the count is said
+    (record,) = (tmp_path / "runs").glob("*/transcript.jsonl")
+    said = folding_in("the arm", STOPS_AT_THE_KEYS if keys else STOPS_ON_CTRL_C)
+    text = record.read_text(encoding="utf-8")
+    assert said in text, text
+    assert ("or q stops it" in text) is keys, text
+
+
+@pytest.mark.parametrize("keys", [True, False], ids=["a terminal", "a pipe"])
+def test_releases_count_names_q_only_where_q_is_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, keys: bool
+) -> None:
+    """`robot release --yes` asks nothing and runs with stdin a pipe, and its count before the
+    fold said `Ctrl-C or q` stops it there too, where nothing reads `q`. It names `q` only where
+    the kill switch reads it now."""
+    from roboglot.release import STOPS_AT_THE_KEYS, STOPS_ON_CTRL_C, folding_in
+
+    monkeypatch.setattr("roboglot.cli._q_stops", lambda: keys)
+    reg = _registered_arm(tmp_path, "arm-07")
+    result = _release(reg, "arm-07", "--yes")
+    assert result.exit_code == 0, result.output
+    flat = " ".join(result.output.split())
+    said = folding_in("arm-07", STOPS_AT_THE_KEYS if keys else STOPS_ON_CTRL_C)
+    assert said in flat, flat
+    assert ("or q stops it" in flat) is keys, flat
+
+
 @pytest.mark.parametrize(
     "away", [{"shoulder_pan": 35.0}, {"elbow_flex": 40.0, "wrist_flex": -25.0}], ids=["1", "2"]
 )

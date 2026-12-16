@@ -1429,6 +1429,8 @@ habit ([concepts/safety.md](../../concepts/safety.md)).
 
 **A run that ended by itself folds too,** and nobody has pressed anything yet. Your first
 Ctrl-C or `q` during that fold stops it and holds the arm where it is, with nothing released.
+So does a press during the fold of a run a failed heartbeat ended, and `q` during the fold of
+a run your Ctrl-C ended.
 
 LeRobot may still disconnect the arm as the process lets go of it. That disconnect keeps
 torque, because Roboglot builds the arm asking it to. In 0.14 and before it was built asking
