@@ -1032,8 +1032,9 @@ class Front:
     def stop(self, *, now: bool = False, gone: bool = False) -> None:
         """The page's Stop. The first is the kill switch's first press: the abort is set, which
         ends the verb that is moving and sends a stop, and the run's teardown runs as for any
-        run a person stopped. A repeat is the same stop. `now`, after a stop, is the second
-        press: the run quits at once, as a second Ctrl-C does.
+        run a person stopped. A repeat is the same stop, and a person's fresh press, which
+        stops the fold a run ends with as `q` does (`_pressed_again`). `now`, after a stop, is the
+        second press: the run quits at once, as a second Ctrl-C does.
 
         `gone` is the stop the page's input ending makes, which nobody pressed: the run ends as
         `PAGE_GONE` says, and a fold the run began by itself goes on to its pose, as it does when
@@ -1051,6 +1052,9 @@ class Front:
         if first and aio is not None:
             with contextlib.suppress(RuntimeError):  # the loop has already closed
                 aio.call_soon_threadsafe(self._stop_on_loop)
+        elif not gone and not now and aio is not None:
+            with contextlib.suppress(RuntimeError):  # the loop has already closed
+                aio.call_soon_threadsafe(self._pressed_again)
         # Every stop, a repeat and `now` among them, closes the questions: none is put from now
         # on, and one waiting is taken back, since a run waiting on one holds its loop, where no
         # second press reaches.
@@ -1084,3 +1088,14 @@ class Front:
         if not agent.executor.abort.is_set() and not agent.stop_reason:
             agent.stop_reason = PAGE_GONE if gone else STOP_BUTTON
         agent.executor.abort.set()
+
+    def _pressed_again(self) -> None:
+        """On the loop's thread: a Stop after the first, told to the run as a person's fresh
+        press. The abort is set already, and the fold a run ends with heard none of these: one
+        that came after a heartbeat failed, or after the first Stop, went on to its pose under
+        the hand that pressed (`AgentLoop._a_fresh_press`)."""
+        agent = self._agent
+        if agent is None or self._finished:
+            return
+        if callable(told := getattr(agent, "a_person_stopped", None)):
+            told()

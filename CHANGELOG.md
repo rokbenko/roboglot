@@ -163,6 +163,12 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   daemon loads it from `~/.roboglot/yolo/` and downloads it there, so a copy kept in the folder it
   starts from has to move there. `--yolo-model` still loads what it names, from where it names
   it, and `/hello` still calls the default `yolov8n.pt`.
+- **The count before the arm's fold names `q` only where `q` stops it.** With stdin a pipe or a
+  file the kill switch reads no key, and `roboglot robot release --yes` still said `Ctrl-C or q
+  stops it before it moves` there. It ends `Ctrl-C stops it before it moves` now, as the hint
+  under a run's panel names Ctrl-C alone there. A run says the same, and a team's members name
+  what the team's switch reads, as its header `Ctrl-C stops every robot` does. At a terminal
+  each still names `Ctrl-C or q`.
 - **Breaking. Roboglot's AlohaMini host refuses to start on an address beyond loopback unless
   `--allow-no-token` is given.** Upstream's host binds its ports on every address the robot has,
   and nothing on its wire says who is speaking, so anything that could reach the robot could drive
@@ -236,6 +242,35 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   failed. A stop that had held the joint before the goal came said it had no recent reading to
   hold it from. A refused goal that no word carried before is taken back now: no word carries it,
   and a stop that held the joint says it is held.
+- **A fresh press stops the fold a run ends with, whatever ended the run.** Where a heartbeat
+  had failed, a team had stopped its members, or a press or the page's Stop had ended the run,
+  the arm's last fold went on with nothing watching, and a press during it went unheard: the arm
+  folded under the hand that pressed. A press during that fold stops it now, as it stops the fold
+  of a run that ended by itself: Ctrl-C, `q`, a press at a team's switch, or Stop in the page,
+  which the page shows while no Stop has gone to the run. The arm is held where it stands with
+  its torque kept, and the record says `the fold was stopped where it was, and nothing was
+  released`. The press that ended the run is not taken for one during its fold. After a Ctrl-C,
+  `q` stops the fold and a second Ctrl-C during it still quits at once. After the page's Stop
+  the page shows Quit at once, which ends the run without waiting for its fold, as a second
+  Ctrl-C does, and shows Stop beside it only while another goal or chat is going. Where a second
+  Ctrl-C cuts short the wait for a pause this robot granted a robot it met, the fold still waits
+  out the rest of that pause before it moves, and a press during that rest stops it before the
+  arm has moved.
+- **Stopping `roboglot ui` lets a run's fold go on to its pose.** Ctrl-C in the terminal of the
+  page sent every goal the page's Stop as the page exited, and a run takes that Stop as a person's
+  press. A run that had ended by itself and was folding its arm had that fold stopped, and the arm
+  was held where it stood with its torque on, with nobody at the page any more. The exit now ends
+  each goal's input, as a page process that dies does, which is nobody's press: the run stops as
+  it does when the page goes away, a fold it makes goes on to its pose, and the close lets go of
+  the arm there. A run the exit stops ends `aborted` for `the page went away`, where it said
+  `stop button`.
+- **A team no longer folds a member again once a press has stopped that member's fold.** A member
+  whose run raised, its own LLM broken say, came to the fold its run ends with first, and a press
+  at the team's switch stopped that fold and held the arm where it stood. The team then folded
+  the member once more with nothing watching, a fold meant for a member that died in its
+  connect. Over an arm its close had disconnected that fold was refused, but over one that a
+  close that failed had left connected it moved the arm the person had just stopped. The team
+  folds only a member that never came to its own fold now.
 - **Each of the three words of a stop to an older AlohaMini host is written to its bus.** Roboglot
   says such a stop three times, since one lost serial packet loses it, and said them one after the
   other, within one cycle of the host's loop. The host takes the newest command once a cycle, so as

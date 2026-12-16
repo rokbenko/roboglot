@@ -14,6 +14,7 @@ import math
 import re
 import sys
 import threading
+import time
 from collections.abc import Awaitable, Callable, Sequence
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -54,6 +55,7 @@ from roboglot.agent.providers.openai import parse_responses, render_messages
 from roboglot.agent.transcript import Transcript
 from roboglot.front import PAGE_GONE
 from roboglot.glotfile.schema import Budgets, GlotFile
+from roboglot.passport_courtesy import PAUSE_S
 from roboglot.perception.base import Detection
 from roboglot.release import (
     CLEAR_THE_WAY,
@@ -6842,29 +6844,31 @@ async def test_a_ctrl_c_before_the_release_went_out_says_nothing_was_sent(
     assert events[-1]["kind"] == "run_end", "the record still ends"
 
 
-async def test_the_second_fold_waits_out_no_pause_and_both_questions_take_a_bare_enter(
+async def test_the_second_fold_waits_where_a_press_is_heard_and_both_questions_take_a_bare_enter(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The second fold a person asks for at the end of a run does not wait out a pause first:
-    the teardown has waited out every one before it, and that wait catches a cancellation, so a
-    press meant to stop the fold would land on it and be taken for none, and the fold would run
-    to the end. And both questions are deliberate ones, which take only a bare Enter, read after
-    the question was put (`KillSwitch.wait_for_enter`)."""
-    pauses: list[bool] = []
+    """The second fold a person asks for at the end of a run races a press, as the first does,
+    so it never waits a pause out in the wait that catches a cancellation: a press meant to stop
+    the fold would land on that wait and be taken for none, and the fold would run to the end.
+    What is left of a pause it holds still for in a wait a cancel ends (`_rest`), which the
+    teardown's own wait has seen out unless a second Ctrl-C cut it short. And both questions are
+    deliberate ones, which take only a bare Enter, read after the question was put
+    (`KillSwitch.wait_for_enter`)."""
+    races: list[bool] = []
     rest = AgentLoop._rest
 
-    async def recording(self: AgentLoop, *, pause: bool = True) -> RestResult | None:
-        pauses.append(pause)
-        return await rest(self, pause=pause)
+    async def recording(self: AgentLoop, *, raced: bool = False) -> RestResult | None:
+        races.append(raced)
+        return await rest(self, raced=raced)
 
     monkeypatch.setattr(AgentLoop, "_rest", recording)
     mock = LeRobotMock(rest_pose=ARM_REST, rest_fails=MISSES[0])
     person = ScriptedPerson(mock, answers=[True, False])
     await run_glot(_missing_run(mock, tmp_path, person=person))
-    # the start of the run waits out a pause before its fold; the teardown waits out every
-    # pause itself, just before its folds, and the folds race a press, which that wait would
-    # swallow, so neither of the teardown's folds waits again (`_teardown_fold`)
-    assert pauses[0] is True and not any(pauses[1:]), pauses
+    # the start of the run waits out a pause before its fold, with nothing racing it; the
+    # teardown's folds race a press, which that wait would swallow, so each holds still for
+    # what is left in a wait a cancel ends (`_teardown_fold`)
+    assert races == [False, True, True], races
     assert person.deliberate == [True, True], person.deliberate
 
 
@@ -9092,11 +9096,12 @@ async def test_a_press_while_the_llm_is_thinking_ends_the_run_without_waiting_fo
 
 
 def _slow_teardown_fold(
-    monkeypatch: pytest.MonkeyPatch, seconds: float
+    monkeypatch: pytest.MonkeyPatch, seconds: float, *, stamps: list[float] | None = None
 ) -> tuple[asyncio.Event, list[int]]:
     """`LeRobotMock.go_to_rest`, made to take `seconds` at the end of the run, with the arm a
     little off its pose as that fold sets off. The fold at the start of the run is the real one.
-    Returns what is set as the teardown's fold begins, and the count of folds made."""
+    Returns what is set as the teardown's fold begins, and the count of folds made. `stamps` gets
+    the moment each of the teardown's folds begins, on the clock a granted pause is kept on."""
     real = LeRobotMock.go_to_rest
     began = asyncio.Event()
     folds: list[int] = []
@@ -9104,6 +9109,8 @@ def _slow_teardown_fold(
     async def go_to_rest(self: LeRobotMock) -> RestResult:
         folds.append(1)
         if len(folds) > 1:
+            if stamps is not None:
+                stamps.append(time.monotonic())
             self.joints["shoulder_pan"] = ARM_REST["shoulder_pan"] + 30.0
             began.set()
             await asyncio.sleep(seconds)
@@ -9291,6 +9298,259 @@ async def test_the_page_stop_ends_a_fold_nobody_asked_for_and_the_page_leaving_d
     else:
         assert FOLD_STOPPED not in notes, notes
         assert mock.sequence[-2:] == ["rest", "close"], mock.sequence
+
+
+#: How long the fold a run ends with takes in the tests whose press must stop it: long enough that
+#: a fold that went on is plainly not one a press stopped.
+SLOW_FOLD_S = 30.0
+
+#: How long the fold takes in the tests where nothing may stop it, short so they run fast.
+QUICK_FOLD_S = 0.2
+
+#: What a run whose last fold a press stopped ends well within, its stop and close included.
+STOPPED_WITHIN_S = 10.0
+
+#: The reason a run is stopped for that is no person's and no heartbeat's, as a team's stop is.
+TEAMS_STOP = "stopped by the team: duck raised RuntimeError: no socket"
+
+
+async def _end_the_run(loop: AgentLoop, mock: LeRobotMock, ended_by: str, page: Any = None) -> None:
+    """Set the run's abort as `ended_by` does: a beat of the heartbeat that fails, a reason of
+    another's (`TEAMS_STOP`), the real page's Stop, or the kill switch's press as the CLI's switch
+    makes it, telling the run (`a_person_stopped`) and then setting the abort."""
+    if ended_by == "a failed beat":
+        await _a_beat_fails(mock, [loop])()
+    elif ended_by == "another reason":
+        loop.stop_reason = TEAMS_STOP
+        loop.executor.abort.set()
+    elif ended_by == "the page's stop":
+        assert page is not None
+        page.stop()
+    else:  # the switch's press, as `KillSwitch._fire` tells the run and then sets the abort
+        loop.a_person_stopped()
+        loop.executor.abort.set()
+
+
+async def _the_fold_after(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    ended_by: str,
+    pressed_by: str | None,
+    fold_s: float = SLOW_FOLD_S,
+) -> tuple[AgentLoop, LeRobotMock, float]:
+    """A plain run of the arm that waits on its LLM until `ended_by` sets the abort
+    (`_end_the_run`), then, once the fold it ends with has begun, a press by `pressed_by` (None for
+    none). The presses: the switch's or a team's (`a_person_stopped`), the page's Stop, or `q` read
+    off a real `KillSwitch` by the person at the terminal. Returns the loop, the arm and the
+    seconds from the fold's start to the run's end."""
+    import io
+
+    from roboglot.front import Channel, Front
+
+    began, _folds = _slow_teardown_fold(monkeypatch, fold_s)
+    mock = LeRobotMock(rest_pose=ARM_REST)
+    pilot = StallingProvider()
+    page = Front(Channel(io.StringIO()), "run") if "page" in f"{ended_by} {pressed_by}" else None
+    person = SwitchedPerson(mock) if pressed_by == "q" else None
+    loop = AgentLoop(
+        RunConfig(
+            glot=_arm_glot(),
+            provider=pilot,
+            transport=LeRobotAdapter(mock),
+            runs_dir=tmp_path,
+            heartbeat_period_s=QUICK_BEAT_S,
+            person=person,
+        )
+    )
+    if person is not None:
+        person.switch = KillSwitch(loop.executor.abort)
+    if page is not None:
+        page.bind(loop, asyncio.get_running_loop())
+    clock = asyncio.get_running_loop()
+    folding: list[float] = []
+
+    async def end_then_press() -> None:
+        await pilot.asked.wait()
+        await _end_the_run(loop, mock, ended_by, page)
+        await began.wait()
+        folding.append(clock.time())
+        if pressed_by == "the switch":
+            loop.a_person_stopped()
+        elif pressed_by == "the page":
+            assert page is not None
+            page.stop()
+        elif pressed_by == "q":
+            assert person is not None
+            person.press()
+
+    pressing = asyncio.ensure_future(end_then_press())
+    with contextlib.suppress(Exception):
+        await asyncio.wait_for(loop.run(), HANG_S + fold_s)
+    await asyncio.wait_for(pressing, HANG_S)
+    return loop, mock, clock.time() - folding[0]
+
+
+@pytest.mark.parametrize(
+    ("ended_by", "pressed_by"),
+    [
+        ("a failed beat", "the switch"),
+        ("a failed beat", "the page"),
+        ("a failed beat", "q"),
+        ("another reason", "the switch"),
+        ("the switch", "the switch"),
+        ("the page's stop", "the page"),
+    ],
+)
+async def test_a_fresh_press_stops_the_fold_a_run_ends_with_whatever_ended_the_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ended_by: str, pressed_by: str
+) -> None:
+    """Where a failed beat, another's stop or a press had set the abort when the run's last fold
+    came, that fold had nothing watching it, so a press during it went unheard and the arm went on
+    folding under the hand that pressed. A fresh press stops it now, as it stops every other fold:
+    the arm held where it is with its torque on, and the record says the fold was stopped. Heard
+    from the switch at a terminal, a team's switch, `q`, and the page's Stop alike."""
+    loop, mock, took = await _the_fold_after(
+        tmp_path, monkeypatch, ended_by=ended_by, pressed_by=pressed_by
+    )
+    assert took < STOPPED_WITHIN_S, f"the fold ran on past the press: {took:.1f} s"
+    notes = [e["text"] for e in _events(loop.run_dir, "note")]
+    assert FOLD_STOPPED in notes, notes
+    assert mock.sequence[-2:] == ["stop", "close"], mock.sequence
+    assert mock.torque is True and mock.close_note is not None, "nothing was let go of"
+
+
+@pytest.mark.parametrize("pressed_by", ["the switch", "the page"])
+async def test_a_press_stops_the_last_fold_at_once_not_at_its_watchs_next_look(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pressed_by: str
+) -> None:
+    """The watch over a run's last fold reads a count a press writes off the loop, and a look
+    every `PRESS_LOOK_S` was all it had: a press waited for the next look while the fold went on
+    sending goals, each a step past where the press found the arm. A press told to the run wakes
+    the watch at once, as the abort's own wake did before the watch counted presses. Here the
+    looks are further apart than the test waits for anything, so only that wake stops the fold."""
+    monkeypatch.setattr(loop_module, "PRESS_LOOK_S", HANG_S)
+    loop, mock, took = await _the_fold_after(
+        tmp_path, monkeypatch, ended_by="a failed beat", pressed_by=pressed_by
+    )
+    assert took < STOPPED_WITHIN_S, f"the press waited for the watch's next look: {took:.1f} s"
+    notes = [e["text"] for e in _events(loop.run_dir, "note")]
+    assert FOLD_STOPPED in notes, notes
+    assert mock.torque is True and mock.close_note is not None, "nothing was let go of"
+
+
+@pytest.mark.parametrize("ended_by", ["the switch", "the page's stop"])
+async def test_the_press_that_ended_a_run_is_no_press_during_its_last_fold(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ended_by: str
+) -> None:
+    """The press that ended the run asked for the fold that follows it, and is not taken for one
+    made during that fold: with no fresh press the fold goes on to the pose, and the arm is let go
+    of there, as before."""
+    loop, mock, _took = await _the_fold_after(
+        tmp_path, monkeypatch, ended_by=ended_by, pressed_by=None, fold_s=QUICK_FOLD_S
+    )
+    notes = [e["text"] for e in _events(loop.run_dir, "note")]
+    assert FOLD_STOPPED not in notes, notes
+    assert mock.sequence[-2:] == ["rest", "close"], mock.sequence
+    assert mock.torque is False and mock.close_note is None, "let go of at its pose"
+
+
+#: The pause this robot grants a robot it does not know (`passport_courtesy.PAUSE_S`), which the
+#: robot nearby is told this one holds still for.
+GRANTED_S = float(PAUSE_S["stranger"])
+
+#: Where a run leaves the arm's pan, away from its pose as the teardown's slow fold sets off from.
+AWAY_PAN = ARM_REST["shoulder_pan"] + 30.0
+
+
+async def _a_pause_cut_short(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    ended_by: str,
+    then: Callable[[AgentLoop], None] | None = None,
+) -> tuple[AgentLoop, LeRobotMock, float, list[float]]:
+    """A plain run of the arm that grants a robot met `GRANTED_S` while it waits on its LLM, as
+    the courtesy does as it says it holds still, is ended by `ended_by` (`_end_the_run`), and has
+    its task cancelled while the teardown waits that pause out: what `asyncio.run`'s handler makes
+    of a second Ctrl-C once the switch has handed the signal back. `then` is done to the run once
+    the last fold says it holds still for what is left. Returns the loop, the arm, when the pause
+    is over, and when the teardown's fold began, empty where it never did."""
+    stamps: list[float] = []
+    _slow_teardown_fold(monkeypatch, QUICK_FOLD_S, stamps=stamps)
+    mock = LeRobotMock(rest_pose=ARM_REST)
+    pilot = StallingProvider()
+    holding = [asyncio.Event(), asyncio.Event()]
+    """Said by the teardown's wait for the pause, then by the last fold's."""
+    held = itertools.count()
+
+    def view(event: Any) -> None:
+        said = str(event.data.get("text", ""))
+        if said.startswith("holding still") and (n := next(held)) < len(holding):
+            holding[n].set()
+
+    loop = AgentLoop(
+        RunConfig(
+            glot=_arm_glot(),
+            provider=pilot,
+            transport=LeRobotAdapter(mock),
+            runs_dir=tmp_path,
+            heartbeat_period_s=QUICK_BEAT_S,
+            view=view,
+        )
+    )
+    run = asyncio.ensure_future(loop.run())
+    await asyncio.wait_for(pilot.asked.wait(), HANG_S)
+    mock.joints["shoulder_pan"] = AWAY_PAN  # where the run left it
+    loop.executor.pause_for(GRANTED_S)
+    until = loop.executor.paused_until
+    await _end_the_run(loop, mock, ended_by)
+    await asyncio.wait_for(holding[0].wait(), HANG_S)
+    run.cancel()
+    if then is not None:
+        await asyncio.wait_for(holding[1].wait(), HANG_S)
+        then(loop)
+    with contextlib.suppress(Exception):
+        await asyncio.wait_for(run, HANG_S + GRANTED_S)
+    return loop, mock, until, stamps
+
+
+@pytest.mark.parametrize("ended_by", ["the switch", "a failed beat", "another reason"])
+async def test_a_pause_granted_to_a_robot_met_still_holds_the_last_fold_after_a_cancel(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ended_by: str
+) -> None:
+    """A robot nearby was told this one holds still for a while, and the run then ended with its
+    abort set. The teardown waits the pause out before the fold, and a second Ctrl-C, a cancel of
+    the run's task, ends that wait by design. The fold raced against a fresh press then started at
+    once, inside the pause, since only the teardown's own wait kept it. The last fold holds still
+    for what is left of a pause itself now, so it never begins before the pause is over."""
+    _loop, mock, until, began = await _a_pause_cut_short(tmp_path, monkeypatch, ended_by=ended_by)
+    assert began, f"the run made no last fold: {mock.sequence}"
+    early = until - began[0]
+    assert early <= 0, (
+        f"the fold began {early:.2f} s inside the {GRANTED_S:.0f} s pause a robot nearby was told "
+        "this one holds still for"
+    )
+    assert mock.sequence[-2:] == ["rest", "close"], mock.sequence
+    assert mock.torque is False and mock.close_note is None, "let go of at its pose"
+
+
+async def test_a_press_while_the_last_fold_holds_still_for_a_pause_keeps_it_from_starting(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """What is left of a pause that a cancel cut the teardown's wait for short is held inside the
+    race a fresh press stops, not in a wait that would take the press for none: a press made while
+    the last fold holds still ends the hold and the fold with it. Nothing moves, nothing is let
+    go of, and the record says the fold was stopped."""
+    loop, mock, _until, began = await _a_pause_cut_short(
+        tmp_path, monkeypatch, ended_by="a failed beat", then=AgentLoop.a_person_stopped
+    )
+    assert not began, f"the fold began after the press: {mock.sequence}"
+    assert mock.joints["shoulder_pan"] == AWAY_PAN, "the arm moved after the press"
+    notes = [e["text"] for e in _events(loop.run_dir, "note")]
+    assert FOLD_STOPPED in notes, notes
+    assert mock.sequence[-2:] == ["stop", "close"], mock.sequence
+    assert mock.torque is True and mock.close_note is not None, "nothing was let go of"
 
 
 #: Every bounded wait of a teardown at the core `stop`'s allowance, and room to spare.

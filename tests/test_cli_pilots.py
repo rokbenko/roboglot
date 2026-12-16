@@ -70,6 +70,24 @@ def test_the_demo_task_file_runs_with_no_registry_and_no_key(tmp_path: Path) -> 
         assert (_newest(tmp_path) / "robots" / name / "transcript.jsonl").exists()
 
 
+AWAY_REST = {"shoulder_pan": 12.0, "shoulder_lift": -80.0, "elbow_flex": 78.0, "wrist_flex": 6.0}
+"""A rest pose away from where the demo's mock arm stands, so its first fold is counted over."""
+
+
+def _arm_away_from_its_rest(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The team's `arm` member built with `AWAY_REST` as its rest pose."""
+    from roboglot.adapters import factory
+
+    build = factory.make_adapter
+
+    def posed(spec: Any, **kwargs: Any) -> Any:
+        if spec.name == "arm":
+            kwargs = kwargs | {"rest_pose": AWAY_REST}
+        return build(spec, **kwargs)
+
+    monkeypatch.setattr("roboglot.team.pilots.make_adapter", posed)
+
+
 @pytest.mark.parametrize("log", ["--no-log", "--log"])
 def test_a_members_count_before_its_arms_fold_is_said_once_whatever_the_log(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, log: str
@@ -78,25 +96,44 @@ def test_a_members_count_before_its_arms_fold_is_said_once_whatever_the_log(
     terminal through the member's log view alone, and `--no-log` shows a status line only: the
     hands at the arm got their seconds and not a word. It is said at the terminal either way now,
     once. The arm is the demo's mock, given a rest pose away from where it stands."""
-    from roboglot.adapters import factory
-    from roboglot.release import STOPS_AT_THE_KEYS, folding_in
+    from roboglot.release import STOPS_ON_CTRL_C, folding_in
 
-    build = factory.make_adapter
-    rest = {"shoulder_pan": 12.0, "shoulder_lift": -80.0, "elbow_flex": 78.0, "wrist_flex": 6.0}
-
-    def posed(spec: Any, **kwargs: Any) -> Any:
-        if spec.name == "arm":
-            kwargs = kwargs | {"rest_pose": rest}
-        return build(spec, **kwargs)
-
-    monkeypatch.setattr("roboglot.team.pilots.make_adapter", posed)
+    _arm_away_from_its_rest(monkeypatch)
     args = [arg for arg in _run_args(tmp_path) if arg != "--no-log"]
     result = runner.invoke(app, ["run", "team-hello", *args, log])
     assert result.exit_code == 0, result.output
     # its first clause, which the member's log view does not wrap: a wrapped line there carries
     # the member's name at its start
-    words = folding_in("the arm", STOPS_AT_THE_KEYS).split(":")[0]
+    words = folding_in("the arm", STOPS_ON_CTRL_C).split(":")[0]
     assert result.output.count(words) == 1, result.output
+
+
+@pytest.mark.parametrize(
+    ("terminal", "switch_reads_keys"),
+    [(True, True), (False, False), (True, False)],
+    ids=["a terminal", "a pipe", "a terminal the switch reads no key off"],
+)
+def test_a_members_count_names_only_the_keys_the_teams_switch_reads(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, terminal: bool, switch_reads_keys: bool
+) -> None:
+    """A team's switch reads no key with stdin a pipe or a file, and the count before a member's
+    arm's first fold said `Ctrl-C or q` there all the same, under a header that says Ctrl-C alone
+    stops every robot. The count names what the team's switch reads now: `q` only where the
+    switch reads keys, at a terminal, and Ctrl-C alone wherever it reads none."""
+    from roboglot.release import STOPS_AT_THE_KEYS, STOPS_ON_CTRL_C, folding_in
+    from roboglot.safety import KillSwitch
+
+    keys = terminal and switch_reads_keys
+    _arm_away_from_its_rest(monkeypatch)
+    monkeypatch.setattr("roboglot.cli._q_stops", lambda: terminal)
+    monkeypatch.setattr(KillSwitch, "reads_keys", property(lambda _switch: switch_reads_keys))
+    result = runner.invoke(app, ["run", "team-hello", *_run_args(tmp_path)])
+    assert result.exit_code == 0, result.output
+    flat = " ".join(result.output.split())
+    said = folding_in("the arm", STOPS_AT_THE_KEYS if keys else STOPS_ON_CTRL_C)
+    assert f"arm: {said}" in flat, flat
+    assert f"{'Ctrl-C or q' if terminal else 'Ctrl-C'} stops every robot" in flat, flat
+    assert ("or q stops it" in flat) is keys, flat
 
 
 def test_three_different_bodies_run_as_one_stored_team(tmp_path: Path) -> None:

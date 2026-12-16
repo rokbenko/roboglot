@@ -377,9 +377,11 @@ network.
 
 ### When a process ends
 
-- **Ctrl-C in the page's terminal** stops the page. It stops each goal as its Stop would, ends
-  each chat in order and waits for them. On Windows, a run waiting on a question ended `aborted`
-  for the `stop button`, with its record closed.
+- **Ctrl-C in the page's terminal** stops the page. It ends each goal's input, as a page process
+  that dies does, ends each chat in order and waits for them. So a goal stops as a stop nobody
+  pressed, and a fold it is making goes on to the pose, since nobody is at the page any more.
+  The page's exit, run on Windows over a goal waiting on a question, ended it `aborted` for
+  `the page went away`, with its record closed.
 - **A page process that dies** ends each run's input, which stops the run as a stop nobody
   pressed. The verb ends, the robot stops and folds, and the record closes with `the page went
   away`. On Windows that held with the page's process killed outright, both as `roboglot.exe` and

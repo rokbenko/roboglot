@@ -2481,6 +2481,14 @@ def _stop_keys() -> str:
     return "Ctrl-C or q" if _q_stops() else "Ctrl-C"
 
 
+def _count_stops() -> str:
+    """What stops the count before an arm's first fold, in the words its line ends with: `q`
+    only where the kill switch reads it, as the hint under the panel says (`_stop_keys`)."""
+    from roboglot.release import STOPS_AT_THE_KEYS, STOPS_ON_CTRL_C
+
+    return STOPS_AT_THE_KEYS if _q_stops() else STOPS_ON_CTRL_C
+
+
 def _front_refusal(
     *, by_hand: bool, team: str | None, robots: str | None, glot: Any, specs: Sequence[Any]
 ) -> tuple[str, str] | None:
@@ -2732,7 +2740,7 @@ def _run_impl(
     )
     from roboglot.perception import DETECTOR_CHOICES, detector_for, explicit_detector
     from roboglot.registry import RegistryError, Resolved, no_rest_pose_refusal
-    from roboglot.release import STOPS_AT_THE_KEYS, STOPS_ON_THE_PAGE
+    from roboglot.release import STOPS_ON_THE_PAGE
     from roboglot.safety import Aborted, KillSwitch, allow_all
     from roboglot.team.pilots import ADVISORY_FIELDS, member_specs, roster_from_specs
     from roboglot.transport.base import TransportError
@@ -3529,7 +3537,7 @@ def _run_impl(
         hand_off=hand_off,
         person=person,
         # the page reads no key, and a Ctrl-C there ends the page and every run
-        count_stops=STOPS_ON_THE_PAGE if front is not None else STOPS_AT_THE_KEYS,
+        count_stops=STOPS_ON_THE_PAGE if front is not None else _count_stops(),
         decision=decision,
         decision_llm=decision_pilot,
         decision_price=decision_price,
@@ -3795,6 +3803,7 @@ def _run_pilots_impl(
     from roboglot.agent.providers.pricing import fmt_usd
     from roboglot.log import fmt_duration, log_enabled_default, play_row
     from roboglot.memory import RobotMemory
+    from roboglot.release import STOPS_ON_CTRL_C
     from roboglot.safety import KillSwitch
     from roboglot.team.pilots import run_pilot_team
     from roboglot.transport.base import TransportError
@@ -3893,6 +3902,9 @@ def _run_pilots_impl(
 
         ks = KillSwitch(master, log=killed, on_press=pressed)
         ks.install()
+        # a member's count names what the team's switch reads, as the header does: `q` only
+        # where the switch reads keys at a terminal (`_stop_keys`)
+        count_stops = _count_stops() if ks.reads_keys else STOPS_ON_CTRL_C
         # a member's question about a body that cannot see a fall is read through the switch's
         # own reader, as a solo run's is, and not raced for the keystroke (`_ask`)
         _SWITCH = ks
@@ -3923,6 +3935,7 @@ def _run_pilots_impl(
                 acknowledge=_yes_watching if yes else _member_acknowledge_prompt,
                 say_count=counted,
                 on_press=told.append,
+                count_stops=count_stops,
             )
         finally:
             _SWITCH = None
@@ -7724,11 +7737,10 @@ class _DoctorHands:
         from roboglot.release import (
             FOLD_STOPPED,
             FOLD_WENT_ON,
-            FOLDING_IN,
-            HANDS_AWAY_S,
             FoldStopped,
             fold_unless_stopped,
             fold_went_on,
+            folding_in,
             one_watch,
         )
 
@@ -7745,10 +7757,7 @@ class _DoctorHands:
         with ui.pause_status():
             async with one_watch(person) as stopped:
                 ui.err_console.print(
-                    Text(
-                        FOLDING_IN.format(name=self.label, seconds=HANDS_AWAY_S),
-                        style=ui.STYLES["warn"],
-                    )
+                    Text(folding_in(self.label, _count_stops()), style=ui.STYLES["warn"])
                 )
                 try:
                     await fold_unless_stopped(_hands_away, stopped)
@@ -7851,7 +7860,6 @@ def robot_release(
         FOLD_INTERRUPTED,
         FOLD_STOPPED,
         FOLD_WENT_ON,
-        FOLDING_IN,
         GRIPPER_STOPPED,
         GRIPPER_WENT_ON,
         HANDS_AWAY_S,
@@ -7863,6 +7871,7 @@ def robot_release(
         ask,
         fold_unless_stopped,
         fold_went_on,
+        folding_in,
         one_watch,
         release_where_it_stands,
         settle_missed_fold,
@@ -8025,12 +8034,7 @@ def robot_release(
             # the fold used to start a few milliseconds after the connect, under them. The
             # countdown is raced against a press the way the fold is, and one stops the command
             # with nothing moved.
-            ui.err_console.print(
-                Text(
-                    FOLDING_IN.format(name=name, seconds=HANDS_AWAY_S),
-                    style=ui.STYLES["warn"],
-                )
-            )
+            ui.err_console.print(Text(folding_in(name, _count_stops()), style=ui.STYLES["warn"]))
             try:
                 await fold_unless_stopped(hands_away, stopped)
             except (FoldStopped, asyncio.CancelledError, KeyboardInterrupt):

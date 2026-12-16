@@ -454,8 +454,8 @@ ask it. With no terminal, a fold that misses tries nothing more, keeps torque on
 The same arm, run with `--yes` and no terminal, its fold scripted to miss:
 
 ```
-folding arm-01 to its rest pose in 3 s: take your hands away from it now. Ctrl-C or q stops it
-before it moves
+folding arm-01 to its rest pose in 3 s: take your hands away from it now. Ctrl-C stops it before it
+moves
 folding arm-01 to its rest pose and closing its gripper: keep your hands out of its way
 ✗ error: the arm did not reach its rest pose (shoulder_pan stopped 30 deg short), so torque stays
          on, and with no terminal to ask on nothing more is tried

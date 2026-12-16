@@ -20,7 +20,9 @@ child acts on as the kill switch's first press: the verb is ended, a stop sent, 
 the record closed. A job that does not end is then given the end of its input, which the child
 takes as the page going away, and only one that still does not end is killed, which is reported
 as what it is: a run killed before it could fold its arm. The page's process going away closes
-every child's input, which is a stop too, so `stop_all` at exit asks and waits and never kills.
+every child's input, which is a stop too, so `stop_all` at exit ends each input and waits and
+never kills. It sends a goal no Stop: the Stop is a person's press, which stops a fold a run is
+making, and nobody is at a page that is exiting.
 """
 
 from __future__ import annotations
@@ -580,16 +582,20 @@ class Jobs:
         return ended
 
     def stop_all(self, *, wait_s: float = 30.0) -> None:
-        """At the page's exit: stop every child and end its input, then wait for them. Never a
-        kill of anything that holds a robot: a run whose input has ended stops, folds and closes
-        by itself. A policy server holds none and reads no input, so it is ended outright, or it
-        would keep its port and its GPU after the page had gone. A command left starting an
-        endpoint is left to finish, since cutting it off could leave a GPU billing unwatched."""
+        """At the page's exit: end every child's input, a chat's after its quit, then wait for
+        them. Never a kill of anything that holds a robot: a run whose input has ended stops,
+        folds and closes by itself. A policy server holds none and reads no input, so it is ended
+        outright, or it would keep its port and its GPU after the page had gone. A command left
+        starting an endpoint is left to finish, since cutting it off could leave a GPU billing
+        unwatched.
+
+        A goal is sent no Stop. Its input ending is the page going away, which nobody pressed
+        (`front.PAGE_GONE`), so a fold goes on to its pose. The Stop sent here was a person's
+        press to the run, and stopped the fold of a run already stopped, or ended by itself,
+        with the arm held where it stood by a page nobody was at any more."""
         jobs = self.running()
         for job in jobs:
-            if job.kind == "goal":
-                job.stop()
-            elif job.kind == "chat":
+            if job.kind == "chat":
                 job.quit()
             elif job.kind == "policy":
                 with contextlib.suppress(OSError):
