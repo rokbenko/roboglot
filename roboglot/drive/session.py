@@ -312,7 +312,7 @@ def _confirm_question(matched: Matched, verb: Verb) -> str | None:
         parsed = verb.params.model_validate(matched.arguments)
     except ValidationError:
         return None
-    return confirm_question(matched.verb, parsed.model_dump())
+    return confirm_question(matched.verb, parsed.model_dump(), note=verb.confirm_note)
 
 
 def _denied(

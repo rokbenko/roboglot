@@ -40,6 +40,7 @@ from roboglot.agent.decision.catalogue import DecisionSpec as DecisionSpec
 from roboglot.agent.providers.catalogue import Price
 from roboglot.agent.providers.pricing import SELF_HOSTED, parse_price
 from roboglot.command import readable_url, redacted_url
+from roboglot.dotenv_names import hub_refusal
 
 ENV_LLM = "ROBOGLOT_DECISION_LLM"
 """Which decision LLM, in the shape `--decision-llm` takes. `off` here is off."""
@@ -55,6 +56,17 @@ ENV_FRAMES = "ROBOGLOT_DECISION_FRAMES"
 PRICE_ENV = "ROBOGLOT_DECISION_PRICE"
 """Roboglot's knob, which is why it is not spelled `TYPESAFE_*`. Everything with that prefix is
 read by `typesafe_sdk` itself; this one Roboglot reads, so it carries Roboglot's prefix."""
+
+
+def dotenv_hub_refusal() -> str | None:
+    """Why the in-process row is not built, where the `HF_ENDPOINT` in effect, or a
+    `HUGGINGFACE_CO_STAGING` turned on, is one a project's `.env` gave, else None
+    (`roboglot.dotenv_names.hub_refusal`): huggingface_hub downloads the row's weights
+    (`snapshot_download`), so that one line would choose whose weights answer the stepper's
+    questions, as `policy serve` refuses it
+    (`roboglot_lerobot.policy.pipeline.dotenv_hub_refusal`)."""
+    return hub_refusal("which weights answer the stepper's questions")
+
 
 MODES: tuple[str, ...] = ("off", "shadow", "on")
 
@@ -560,6 +572,8 @@ def make_decision_llm(
 
         return DecisionsAPILLM(spec, llm_id=llm_id, url=url, frames=frames, key=own_key)
     if spec.backend == IN_PROCESS:
+        if (refusal := dotenv_hub_refusal()) is not None:
+            raise DecisionError(refusal)
         from roboglot.agent.decision.laya import LayaLLM
 
         return LayaLLM(spec, llm_id=llm_id)

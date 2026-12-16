@@ -2296,6 +2296,12 @@ can reach for three things:
 | You closing the session | It parks the arm on the way out at its [rest pose](#07-record-the-rest-pose), without which the server refuses to start. Under `--dry-run` it does not park at all, and keeps torque on wherever the arm is not at that pose ([M10](#m10-rehearse-with---dry-run)) |
 | The power switch | It releases torque, so the arm falls from wherever it was holding. Support it by hand before you cut, and keep your fingers out of the jaws |
 
+**As the server connects an arm that is away from its rest pose,** it gives your hands the
+3 seconds a run gives them before its first fold, and says so in its log: `folding the arm to its
+rest pose in 3 s: take your hands away from it now`. It names no way to stop it, since nothing
+in a chat window reaches it. Only a Ctrl-C where the server runs does, and then nothing folds
+the arm.
+
 **The heartbeat is the one thing here that acts without being asked.** One missed ping sends a
 stop and shuts the session. A contract's `abort_when` is not the same mechanism. It is checked
 only when the LLM runs a verb, and it shuts the session rather than sending a stop of its own.

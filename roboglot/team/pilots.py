@@ -388,6 +388,8 @@ async def run_pilot_team(
     before_connect: Callable[[Sequence[RobotSpec]], None] | None = None,
     play: bool | None = None,
     acknowledge: Acknowledge | None = None,
+    say_count: Callable[[str, str], None] | None = None,
+    on_press: Callable[[Callable[[], None]], None] | None = None,
 ) -> PilotTeamResult:
     """One pilot per member, all at once, until every one of them has ended.
 
@@ -407,7 +409,13 @@ async def run_pilot_team(
     by its contract or by a body that could not be built, never calls it.
 
     `play` is `--play` or `--no-play` over the task file's own `play`, for every member at
-    once, and None is the file's word."""
+    once, and None is the file's word.
+
+    `say_count(member, line)` is handed the line a member says before its arm's first fold, for
+    the hands at the arm: a member has nobody as its `person`, and its log is all that said it
+    (`RunConfig.say_count`). `on_press` is handed, once every member is built, what tells every
+    member that a person pressed the team's switch: `roboglot run` calls it at each press, on the
+    thread that made it (`KillSwitch.on_press`)."""
     members = list(roster)
     if not MIN_MEMBERS <= len(members) <= MAX_MEMBERS:
         raise ValueError(
@@ -541,6 +549,7 @@ async def run_pilot_team(
                     price=price,
                     summary_file=False,
                     play=play,
+                    say_count=functools.partial(say_count, name) if say_count else None,
                 )
             )
 
@@ -581,6 +590,16 @@ async def run_pilot_team(
     stopped_by: list[str] = []
     """The member whose own end stopped the team, once one has."""
     master = abort if abort is not None else asyncio.Event()
+
+    def a_person_pressed() -> None:
+        """Every member told a person pressed the team's switch, whatever stopped it first: the
+        team sets `master` too, for a member that broke, and a member's abort then keeps the
+        team's reason ahead of any press (`AgentLoop.a_person_stopped`). Only sets flags."""
+        for loop in loops.values():
+            loop.a_person_stopped()
+
+    if on_press is not None:
+        on_press(a_person_pressed)
 
     def fan_out(reason: str | None) -> None:
         """Stop every member that is still running, and tell it why if it was not a person."""

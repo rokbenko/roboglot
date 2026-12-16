@@ -128,6 +128,10 @@ class Verb:
     words that say what to do instead (`Executor`, ADR-0078). The CLI's own question on a pipe
     still counts, which is where this differs from a `dangerous` verb. A backend sets it on its
     own verb, as `rosarm:ws` does on `move_joints`; a manifest's safety class does not say it."""
+    confirm_note: str = ""
+    """What the confirm gate's question says after the call it asks about, for a fact the person
+    answering needs at that moment, or nothing: `rosarm`'s `move_joints` says that nothing checks
+    its path for collisions (`roboglot.answers.confirm_question`)."""
     read_only: bool = False
     """The verb sends no intent: it reads state or a camera and nothing else.
 

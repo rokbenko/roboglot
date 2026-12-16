@@ -22,6 +22,7 @@ from roboglot.adapters.described import describe as described
 from roboglot.adapters.factory import RobotSpec, make_adapter, refusal
 from roboglot.adapters.factory import describe as describe_spec
 from roboglot.agent.prompts import DESCRIBED_LINE, body_lines
+from roboglot.answers import confirm_question
 from roboglot.drive.session import _ANSWER, Answered, DriveSession, _Answer
 from roboglot.glotfile.schema import Budgets
 from roboglot.log import EventLog
@@ -51,6 +52,7 @@ from roboglot_rosarm.fake import FakeBridge
 from roboglot_rosarm.transport import CANCEL_WAIT_S, RosArmWs
 from roboglot_rosarm.verbs import (
     MOVE_MAX_S,
+    NO_COLLISION_CHECK,
     NOT_OFFERED,
     NOTHING_TO_MOVE_DEG,
     PEAK_OVER_MEAN,
@@ -399,6 +401,60 @@ async def test_a_person_clears_a_move_on_the_real_backend() -> None:
         _ANSWER.reset(token)
     assert again.ok, again.summary
     await adapter.close()
+
+
+async def test_the_person_who_confirms_a_move_is_told_nothing_checks_its_path(
+    tmp_path: Path,
+) -> None:
+    """Nothing Roboglot sends or asks checks the arm's sweep for collisions, and the confirm
+    question showed the goals alone, so the person saying yes was not told it at the one moment it
+    mattered, and the LLM choosing the move was not told it either. The question now says it after
+    the goals, in every place it is put and in the record, and the verb's description says it."""
+    adapter = _on_ws()
+    manifest = await adapter.connect()
+    registry = registry_from_manifest(manifest, adapter)
+    assert NO_COLLISION_CHECK in registry.get("move_joints").description
+    asked: list[str] = []
+
+    def terminal(name: str, params: dict[str, Any]) -> bool:
+        asked.append(confirm_question(name, params))
+        return True
+
+    terminal.asks_a_person = True  # type: ignore[attr-defined]
+    seen: list[Any] = []
+    executor = Executor(
+        registry,
+        adapter,
+        contract=None,
+        confirm=terminal,
+        event_log=EventLog(observers=[seen.append]),
+    )
+    moved = await executor.run_verb(
+        "move_joints", {"positions": {"shoulder_pan_joint": 3.0}, "duration_s": 1}
+    )
+    assert moved.ok, moved.summary
+    question = (
+        "run move_joints(positions={'shoulder_pan_joint': 3.0}, duration_s=1)? "
+        f"{NO_COLLISION_CHECK}"
+    )
+    assert asked == [question]
+    prompts = [e.data for e in seen if e.kind == "prompt"]
+    assert [row["question"] for row in prompts] == [question]
+    await adapter.close()
+    assert confirm_question("report_state", {}) == "run report_state()?", "nothing else is noted"
+
+    questions: list[str] = []
+    driven = await _driven_on_ws(tmp_path, yes=False, says=True)
+
+    async def ask(question: str, *, detail: str | None = None, **_: Any) -> bool:
+        questions.append(question)
+        return True
+
+    driven.ask = ask
+    ended = await asyncio.wait_for(driven.submit(MOVE_LINE).ended, 30.0)
+    assert ended.outcome == "ok", ended
+    assert len(questions) == 1 and questions[0].endswith(f"? {NO_COLLISION_CHECK}"), questions
+    await driven.robot.close()
 
 
 async def test_a_pipe_still_answers_a_move_as_it_answers_every_gate() -> None:

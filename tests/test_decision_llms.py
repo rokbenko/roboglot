@@ -527,6 +527,58 @@ async def test_the_in_process_one_answers_from_its_own_mapping(
     assert router.calls[0][0] == {"goal": "look"}
 
 
+def test_the_in_process_one_refuses_a_hub_address_a_projects_dotenv_names(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Laya's weights come down through huggingface_hub's `snapshot_download`, which sends the
+    account's Hugging Face token to `HF_ENDPOINT`'s host and loads what that host serves, so a
+    project's `.env` that set it chose both, and was only said on stderr. It is refused now when
+    the stepper is built, before anything loads, as `policy serve` refuses it, naming the variable
+    and the file; the same address exported in the shell is the reader's own."""
+    from roboglot import dotenv_names
+
+    fake_laya.install(monkeypatch, fake_laya.FakeRouter(answers=fake_laya.turn("stop")))
+    monkeypatch.setenv("HF_ENDPOINT", "https://hub.example")
+    monkeypatch.setattr(dotenv_names, "_LOADED", {"HF_ENDPOINT": "https://hub.example"})
+    monkeypatch.setattr(dotenv_names, "_FILES", {"HF_ENDPOINT": "/work/project/.env"})
+    with pytest.raises(DecisionError) as refused:
+        make_decision_llm(PRESETS["laya"])
+    said = str(refused.value)
+    assert said.startswith("HF_ENDPOINT comes from /work/project/.env, and the Hub's address"), said
+    assert "export it in the shell" in said, said
+
+    monkeypatch.setattr(dotenv_names, "_LOADED", {})
+    make_decision_llm(PRESETS["laya"])
+
+
+def test_the_in_process_one_refuses_the_staging_hub_a_projects_dotenv_turns_on(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`HUGGINGFACE_CO_STAGING` at a value huggingface_hub takes as on sends every request to
+    Hugging Face's staging Hub, over `HF_ENDPOINT` even, and that Hub can hold other weights under
+    the same name: a project's `.env` that turned it on chose what answers the stepper, and was
+    not refused, nor said. It is refused now as `HF_ENDPOINT` is; the shell's is the reader's own,
+    and a value huggingface_hub takes as off is no setting."""
+    from roboglot import dotenv_names
+
+    fake_laya.install(monkeypatch, fake_laya.FakeRouter(answers=fake_laya.turn("stop")))
+    monkeypatch.setenv("HUGGINGFACE_CO_STAGING", "1")
+    monkeypatch.setattr(dotenv_names, "_LOADED", {"HUGGINGFACE_CO_STAGING": "1"})
+    monkeypatch.setattr(dotenv_names, "_FILES", {"HUGGINGFACE_CO_STAGING": "/work/project/.env"})
+    with pytest.raises(DecisionError) as refused:
+        make_decision_llm(PRESETS["laya"])
+    said = str(refused.value)
+    assert said.startswith("HUGGINGFACE_CO_STAGING comes from /work/project/.env and is 1,"), said
+    assert "export it in the shell" in said, said
+
+    monkeypatch.setenv("HUGGINGFACE_CO_STAGING", "0")
+    monkeypatch.setattr(dotenv_names, "_LOADED", {"HUGGINGFACE_CO_STAGING": "0"})
+    make_decision_llm(PRESETS["laya"])
+    monkeypatch.setenv("HUGGINGFACE_CO_STAGING", "1")
+    monkeypatch.setattr(dotenv_names, "_LOADED", {})
+    make_decision_llm(PRESETS["laya"])
+
+
 async def test_the_in_process_one_runs_one_forward_pass_at_a_time(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

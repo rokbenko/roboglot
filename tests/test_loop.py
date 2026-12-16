@@ -73,7 +73,7 @@ from roboglot.release import (
     RELEASE_INTERRUPTED,
     RELEASE_NOT_SENT,
 )
-from roboglot.safety import ENDING_S, Aborted, Executor
+from roboglot.safety import ENDING_S, Aborted, Executor, KillSwitch
 from roboglot.transport.base import CameraFrame, HeartbeatError, RobotState, TransportError
 from roboglot.transport.mock import MockTransport
 from roboglot.verbs.core import CORE
@@ -2539,6 +2539,268 @@ async def test_a_task_the_arm_cannot_run_still_puts_the_arm_down_before_letting_
     assert mock.joints["shoulder_pan"] == ARM_REST["shoulder_pan"]
 
 
+def _plain_arm_run(mock: LeRobotMock, runs: Path, **extra: Any) -> RunConfig:
+    """An ordinary run of the arm task, no `--by-hand`, with a pilot that declares success."""
+    declare = ToolCall(name="declare_success", arguments={"reason": "up"})
+    return RunConfig(
+        glot=_arm_glot(),
+        provider=FakeProvider(script=[declare]),
+        transport=LeRobotAdapter(mock),
+        runs_dir=runs,
+        **extra,
+    )
+
+
+def _clocked_folds(mock: LeRobotMock) -> list[float]:
+    """The arm's clock at the start of each rest move, in order."""
+    real = mock.go_to_rest
+    folds_at: list[float] = []
+
+    async def clocked() -> RestResult:
+        folds_at.append(mock.now())
+        return await real()
+
+    mock.go_to_rest = clocked  # type: ignore[method-assign]
+    return folds_at
+
+
+async def test_a_run_that_finds_the_arm_away_from_its_pose_counts_before_it_folds(
+    tmp_path: Path,
+) -> None:
+    """A run connected and drove the arm to its rest pose at once, under the hands that had
+    supported it through the connect, where `roboglot robot release` and `doctor` say they are
+    about to fold and give those hands `HANDS_AWAY_S` first. A run now counts too, in the
+    same words and on the arm's own clock, wherever the arm does not read at its pose. Without
+    the count the first fold starts on the same tick as the connect, and this fails."""
+    mock = LeRobotMock(rest_pose=ARM_REST)  # it starts at `REST`, which is away from that pose
+    person = ClockedPerson(mock)
+    folds_at = _clocked_folds(mock)
+    result = await run_glot(_plain_arm_run(mock, tmp_path, person=person))
+    assert result.outcome == "success", result.reason
+
+    said = [text for text, _at in person.stamps]
+    assert COUNT in said, said
+    said_at = next(at for text, at in person.stamps if text == COUNT)
+    assert folds_at[0] - said_at == pytest.approx(HANDS_AWAY_S), "the hands get all of them"
+    events = Transcript.read(result.run_dir / "transcript.jsonl")
+    notes = [e["text"] for e in events if e["kind"] == "note"]
+    assert COUNT in notes, "and the record says so"
+    assert notes.index(COUNT) < notes.index("moving to the rest pose"), notes
+
+
+async def test_a_run_that_finds_the_arm_in_its_fold_starts_with_no_count(tmp_path: Path) -> None:
+    """The count is for an arm the first fold will move. One that already reads at its pose,
+    which is nearly every run, starts as it always did, with no added wait and nothing said
+    about hands: a count before a fold that moves nothing would teach a person to ignore
+    the one before a fold that does."""
+    mock = LeRobotMock(rest_pose=REST)  # it starts there
+    person = ClockedPerson(mock)
+    folds_at = _clocked_folds(mock)
+    result = await run_glot(_plain_arm_run(mock, tmp_path, person=person))
+    assert result.outcome == "success", result.reason
+
+    assert COUNT not in person.said, person.said
+    assert folds_at[0] < HANDS_AWAY_S, "no wait before the first fold"
+    events = Transcript.read(result.run_dir / "transcript.jsonl")
+    notes = [e["text"] for e in events if e["kind"] == "note"]
+    assert COUNT not in notes and "already at the rest pose" in notes, notes
+
+
+@pytest.mark.parametrize("press", ["as it is said", "during the count", "second ctrl-c"])
+async def test_a_press_during_the_count_at_the_start_moves_nothing(
+    tmp_path: Path, press: str
+) -> None:
+    """`FOLDING_IN` says Ctrl-C or `q` stops it before it moves. On a run that is the kill
+    switch's first press, which sets the abort as a person's stop, made as the line is said or
+    while the count runs, or a second Ctrl-C, which quits: either way nothing folds the arm
+    afterwards, at the start or in the teardown, where a fold with no count would come down on
+    the same hands. The arm keeps its torque where it stands, as a press during `roboglot robot
+    release`'s count leaves it. The count here never ends by itself, so a press it did not hear
+    is a test that hangs rather than one that passes."""
+    mock = LeRobotMock(rest_pose=ARM_REST)
+    where = dict(mock.joints)
+    loops: list[AgentLoop] = []
+
+    class PressesAtTheStart(ClockedPerson):
+        def say(self, text: str) -> None:
+            super().say(text)
+            if text == COUNT and press == "as it is said":
+                loops[0].executor.abort.set()  # the kill switch's first press
+            if text == COUNT and press == "second ctrl-c":
+                # where the CLI's second Ctrl-C lands as a plain interrupt: in the run's own
+                # chain of awaits, as the hand-back's tests put it
+                raise KeyboardInterrupt
+
+    sleep = mock.sleep
+
+    async def counting(seconds: float) -> None:
+        if seconds != HANDS_AWAY_S or press != "during the count":
+            await sleep(seconds)
+            return
+        loops[0].executor.abort.set()  # the first press, while the count runs
+        await asyncio.Event().wait()
+
+    mock.sleep = counting  # type: ignore[method-assign]
+    person = PressesAtTheStart(mock)
+    loop = AgentLoop(_plain_arm_run(mock, tmp_path, person=person))
+    loops.append(loop)
+    if press == "second ctrl-c":
+        with pytest.raises(KeyboardInterrupt):
+            await loop.run()
+    else:
+        result = await loop.run()
+        assert result.outcome == "aborted", result.reason
+
+    assert COUNT in person.said, person.said
+    assert "rest" not in mock.sequence, mock.sequence
+    assert mock.sequence[-1] == "close", mock.sequence
+    assert _only_held(mock, where), mock.actions
+    assert mock.torque is True, "away from its pose the close keeps torque on"
+    assert AgentLoop.STOPPED_BEFORE_THE_FIRST_FOLD in person.said, person.said
+
+
+#: The arm's heartbeat period in the tests whose beat fails, short so a failure is seen at once.
+QUICK_BEAT_S = 0.02
+
+#: How long a test gives a watch on the loop to hear a press, many of its looks.
+HEARD_WITHIN_S = 0.2
+
+
+def _a_beat_fails(mock: LeRobotMock, loops: list[AgentLoop]) -> Callable[[], Awaitable[None]]:
+    """The arm's heartbeat failing its next beat, read by the run's own `Heartbeat`, and waited
+    for until the run has it: the abort is then set for a reason that is nobody's press."""
+
+    async def failed() -> None:
+        mock._fail_after = mock.heartbeats
+        for _ in range(int(HANG_S / QUICK_BEAT_S)):
+            if loops[0].heartbeat.failure is not None:
+                return
+            await asyncio.sleep(QUICK_BEAT_S)
+        raise AssertionError("the heartbeat never failed")
+
+    return failed
+
+
+async def test_a_press_during_the_count_after_a_failed_beat_still_moves_nothing(
+    tmp_path: Path,
+) -> None:
+    """The count's line says Ctrl-C or q stops it. Its stop on a run with no `--by-hand` was the
+    abort's reason, and a heartbeat that had failed a beat named the abort ahead of any press, so
+    a press then was never heard: the count ran out and the arm folded under the hand that had
+    pressed. A press now stops the count whatever reason the abort already carries."""
+    mock = LeRobotMock(rest_pose=ARM_REST)  # away from that pose
+    loops: list[AgentLoop] = []
+    person = SwitchedPerson(mock)
+    fails = _a_beat_fails(mock, loops)
+    sleep = mock.sleep
+
+    async def counting(seconds: float) -> None:
+        if seconds == HANDS_AWAY_S:
+            await fails()
+            person.press()
+            await asyncio.sleep(HEARD_WITHIN_S)
+        await sleep(seconds)
+
+    mock.sleep = counting  # type: ignore[method-assign]
+    loop = AgentLoop(_plain_arm_run(mock, tmp_path, person=person, heartbeat_period_s=QUICK_BEAT_S))
+    person.switch = KillSwitch(loop.executor.abort)
+    loops.append(loop)
+    with contextlib.suppress(Exception):
+        await asyncio.wait_for(loop.run(), HANG_S)
+    assert loop.heartbeat.failure is not None and person.presses == 1
+    assert COUNT in person.said, person.said
+    assert "rest" not in mock.sequence, f"folded after the press: {mock.sequence}"
+    assert mock.sequence[-1] == "close", mock.sequence
+    assert AgentLoop.STOPPED_BEFORE_THE_FIRST_FOLD in person.said, person.said
+
+
+@pytest.mark.parametrize("when", ["before the count", "during the count"])
+async def test_the_pages_stop_after_a_failed_beat_still_moves_nothing(
+    tmp_path: Path, when: str
+) -> None:
+    """Behind the page nobody is the run's `person`, and the count had only the abort's reason to
+    go by. The page's Stop names no reason once the abort is set, so after a failed beat a Stop
+    before the count or during it was lost, and the arm folded under the page's own word that the
+    Stop stops it. The page tells the run a person stopped it now, whatever set the abort first.
+    The real page front, bound to the run as `roboglot run --front jsonl` binds it."""
+    import io
+
+    from roboglot.front import Channel, Front
+    from roboglot.release import STOPS_ON_THE_PAGE
+
+    mock = LeRobotMock(rest_pose=ARM_REST)
+    page = Front(Channel(io.StringIO()), "run")
+    loops: list[AgentLoop] = []
+    fails = _a_beat_fails(mock, loops)
+    stopped: list[str] = []
+
+    async def stop() -> None:
+        await fails()
+        page.stop()
+        stopped.append(when)
+        await asyncio.sleep(HEARD_WITHIN_S)
+
+    sleep, read = mock.sleep, mock.reads_at_rest
+
+    async def counting(seconds: float) -> None:
+        if seconds == HANDS_AWAY_S and when == "during the count":
+            await stop()
+        await sleep(seconds)
+
+    async def reading() -> bool | None:
+        if when == "before the count":
+            await stop()
+        return await read()
+
+    mock.sleep = counting  # type: ignore[method-assign]
+    mock.reads_at_rest = reading  # type: ignore[method-assign]
+    loop = AgentLoop(
+        _plain_arm_run(
+            mock, tmp_path, heartbeat_period_s=QUICK_BEAT_S, count_stops=STOPS_ON_THE_PAGE
+        )
+    )
+    loops.append(loop)
+    page.bind(loop, asyncio.get_running_loop())
+    with contextlib.suppress(Exception):
+        await asyncio.wait_for(loop.run(), HANG_S)
+    assert stopped == [when], stopped
+    assert "rest" not in mock.sequence, f"folded after the page's Stop: {mock.sequence}"
+    assert mock.sequence[-1] == "close", mock.sequence
+    notes = [e["text"] for e in _events(loop.run_dir, "note")]
+    assert AgentLoop.STOPPED_BEFORE_THE_FIRST_FOLD in notes, notes
+
+
+async def test_a_beat_that_fails_in_the_count_with_nobody_pressing_lets_it_run_out_and_fold(
+    tmp_path: Path,
+) -> None:
+    """A heartbeat that fails is no reason to leave an arm unfolded: the count a person's press
+    now stops whatever set the abort goes on to its end where nobody pressed, and the fold follows
+    it, never before it."""
+    mock = LeRobotMock(rest_pose=ARM_REST)
+    person = SwitchedPerson(mock)
+    loops: list[AgentLoop] = []
+    fails = _a_beat_fails(mock, loops)
+    folds_at = _clocked_folds(mock)
+    sleep = mock.sleep
+
+    async def counting(seconds: float) -> None:
+        if seconds == HANDS_AWAY_S:
+            await fails()
+            await asyncio.sleep(HEARD_WITHIN_S)
+        await sleep(seconds)
+
+    mock.sleep = counting  # type: ignore[method-assign]
+    loop = AgentLoop(_plain_arm_run(mock, tmp_path, person=person, heartbeat_period_s=QUICK_BEAT_S))
+    person.switch = KillSwitch(loop.executor.abort)
+    loops.append(loop)
+    with contextlib.suppress(Exception):
+        await asyncio.wait_for(loop.run(), HANG_S)
+    assert loop.heartbeat.failure is not None
+    said_at = next(at for text, at in person.stamps if text == COUNT)
+    assert folds_at and folds_at[0] - said_at == pytest.approx(HANDS_AWAY_S), folds_at
+    assert AgentLoop.STOPPED_BEFORE_THE_FIRST_FOLD not in person.said, person.said
+
+
 def _says_no(_why: str) -> bool:
     """The person in the room, refusing. `decide` is asked when the pilot says it is unsure."""
     return False
@@ -2720,6 +2982,7 @@ async def test_a_rest_pose_past_the_travel_is_explained_once_and_the_old_notes_s
     assert f"driven to {floor:.0f} and no further" in said[0], said[0]
     rest_notes = [note for note in notes if "rest pose" in note and note not in said]
     assert rest_notes == [
+        COUNT,  # the arm starts away from its pose, so the hands are counted for first
         "moving to the rest pose",
         "at the rest pose",
         "moving to the rest pose",
@@ -5256,6 +5519,25 @@ class ClockedPerson(ScriptedPerson):
         self.stamps.append((text, self.mock.now()))
 
 
+class SwitchedPerson(ClockedPerson):
+    """Somebody at the terminal as the count reads them: `presses` off a real `KillSwitch` bound
+    to the run's own abort, as the CLI's `_TerminalHandOff` reads it. The switch's `_fire` is what
+    a Ctrl-C and `q` both call. Its loop is set by hand rather than by `install`, which would take
+    the process's own SIGINT."""
+
+    def __init__(self, mock: LeRobotMock) -> None:
+        super().__init__(mock)
+        self.switch: Any = None
+
+    @property
+    def presses(self) -> int:
+        return self.switch.presses if self.switch is not None else 0
+
+    def press(self) -> None:
+        self.switch._loop = asyncio.get_running_loop()
+        self.switch._fire("'q' pressed")
+
+
 COUNT = FOLDING_IN.format(name="the arm", seconds=HANDS_AWAY_S)
 
 
@@ -6167,8 +6449,9 @@ async def test_enter_at_both_questions_folds_once_more_then_drops_the_arm_into_y
     assert "drop" not in person.asked[0][0], "the first question drops nothing"
     assert "the arm will drop: hold it first" in person.asked[1][0]
     assert person.said == [
+        COUNT,  # the arm starts away from its pose
         "torque is off where the arm stands: the arm is in your hands, so put it down before "
-        "you let go of it"
+        "you let go of it",
     ], "told to the person, whatever the log is doing"
     assert mock.sequence == ["rest", "stop", "rest", "rest", "let_go", "close"], mock.sequence
     assert mock.torque is False and mock.in_hand is True
@@ -6203,7 +6486,7 @@ async def test_enter_with_the_way_cleared_folds_the_arm_and_the_close_lets_go_at
     assert mock.sequence == ["rest", "stop", "rest", "rest", "close"], mock.sequence
     assert mock.torque is False and mock.in_hand is False
     assert mock.close_note is None, "let go at the pose, as every folding run is"
-    assert person.said == [REFOLDED]
+    assert person.said == [COUNT, REFOLDED]  # the count: it starts away from its pose
     events = Transcript.read(result.run_dir / "transcript.jsonl")
     assert [e["stage"] for e in _offered(events)] == ["refold", "folded"]
     assert _prompts(events) == [("release", _clear(why), True)]
@@ -6376,7 +6659,7 @@ async def test_a_second_fold_the_arm_did_not_answer_asks_nothing_more(tmp_path: 
     result = await run_glot(_missing_run(mock, tmp_path, person=person))
 
     assert person.asked == [(_clear(why), CLEAR_THE_WAY_S, False)], "no second question"
-    assert person.said == [REFOLD_UNANSWERED.format(why=silent)]
+    assert person.said == [COUNT, REFOLD_UNANSWERED.format(why=silent)]  # COUNT: away from pose
     assert "let_go" not in mock.sequence and mock.sequence[-1] == "close"
     events = Transcript.read(result.run_dir / "transcript.jsonl")
     assert [(e["stage"], e["reason"]) for e in _offered(events)] == [
@@ -6433,7 +6716,7 @@ async def test_a_ctrl_c_during_the_second_fold_stops_it_keeps_torque_and_the_rec
     assert mock.sequence == ["rest", "stop", "rest", "rest", "stop", "close"], mock.sequence
     assert "let_go" not in mock.sequence and mock.torque is True
     assert person.asked == [(_clear(why), CLEAR_THE_WAY_S, False)], "no second question"
-    assert person.said == [FOLD_STOPPED]
+    assert person.said == [COUNT, FOLD_STOPPED]  # the count: it starts away from its pose
     events = Transcript.read(result.run_dir / "transcript.jsonl")
     assert [(e["stage"], e["reason"]) for e in _offered(events)] == [
         ("refold", "Enter, to fold it once more"),
@@ -6478,9 +6761,9 @@ async def test_a_refused_release_at_the_second_question_says_only_what_was_read(
     mock.let_go = let_go  # type: ignore[method-assign]
     person = ScriptedPerson(mock, answers=[True])
     await run_glot(_missing_run(mock, tmp_path, person=person))
-    assert len(person.said) == 1, person.said
-    assert said in person.said[0], person.said
-    assert never not in person.said[0], person.said
+    assert len(person.said) == 2 and person.said[0] == COUNT, person.said  # away from its pose
+    assert said in person.said[1], person.said
+    assert never not in person.said[1], person.said
 
 
 @pytest.mark.parametrize("press", [KeyboardInterrupt, asyncio.CancelledError])
@@ -6504,7 +6787,7 @@ async def test_a_ctrl_c_on_the_release_itself_still_ends_the_record(
     person = ScriptedPerson(mock, answers=[True])
     result = await run_glot(_missing_run(mock, tmp_path, person=person))
 
-    assert person.said == [RELEASE_INTERRUPTED], person.said
+    assert person.said == [COUNT, RELEASE_INTERRUPTED], person.said  # COUNT: away from its pose
     assert mock.sequence[-1] == "close", "the close was skipped"
     assert (mock.close_note or "").startswith("the arm is limp and in your hands"), mock.close_note
     events = Transcript.read(result.run_dir / "transcript.jsonl")
@@ -6542,7 +6825,7 @@ async def test_a_ctrl_c_before_the_release_went_out_says_nothing_was_sent(
     person = ScriptedPerson(mock, answers=[True])
     result = await run_glot(_missing_run(mock, tmp_path, person=person))
 
-    assert person.said == [RELEASE_NOT_SENT], person.said
+    assert person.said == [COUNT, RELEASE_NOT_SENT], person.said  # COUNT: away from its pose
     said = RELEASE_NOT_SENT
     assert "before anything was sent" in said and "torque is as it was" in said, said
     assert "holds itself up" not in said and "holding itself up" not in said, said

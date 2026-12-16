@@ -48,6 +48,12 @@ opened as it is, it shows only the refusal. The browser `roboglot ui` opens is g
 `ui-open.html` in the Roboglot home, a file only you can read that sends it on to the page, so the
 token is on no command line.
 
+**Streamlit's secrets come from your home alone.** Streamlit puts what a secrets file holds in
+the page's environment, and so in every run's, so the page reads only the
+`.streamlit/secrets.toml` in the home your shell names. A `.streamlit/secrets.toml` in the folder
+you start it in is not read, and a line on stderr says so: put what it holds in that folder's
+`.env`, or export it in your shell ([SECURITY.md](../../SECURITY.md#what-a-projects-env-may-choose)).
+
 **The folder you start it in** is the page's working folder, shown in its sidebar. Runs start
 there, read its `.env` and write their run directories under its `runs/`, as they would from a
 terminal in that folder. Each run loads that `.env` itself, so it can tell a file's values from
@@ -340,6 +346,14 @@ network.
 - **In a chat** every Stop brakes, and the session goes on. While the chat's robot connects, or
   once the chat has quit, a Stop is a Ctrl-C there: it stops an arm's fold, and one while the
   robot connects ends the chat ([drive](drive.md)).
+- **Before the first fold of an arm away from its rest pose,** a goal or a chat counts 3 seconds
+  for the hands that held it through the connect, and names this button. A Stop in them ends it
+  with nothing moved:
+
+  ```text
+  folding the arm to its rest pose in 3 s: take your hands away from it now. Stop in the page stops it before it moves
+  ```
+
 - **It stops every goal and chat the page has going,** on every robot, none behind another.
 - **It waits for nothing on its screen.** A screen's own commands, such as reading a robot's
   memory or pausing an endpoint, run beside it, and the screen shows each answer when it comes.
