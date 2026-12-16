@@ -739,9 +739,10 @@ in a script no longer only skips confirmations: it also clears the pilot's own d
 whether the task suits the body.
 
 All that `--yes` answers on `roboglot run` and `roboglot drive`, so nobody is asked: every
-confirm gate, but for a verb its backend keeps for a person; the pilot's `Go ahead anyway?`,
-with go; the question whether somebody is watching a body that cannot see its own fall; and the
-question put before a robot only the task file's `robots:` line names connects.
+confirm gate, but for a `dangerous` verb and a verb its backend keeps for a person, both left for
+a person at a terminal; the pilot's `Go ahead anyway?`, with go; the question whether somebody
+is watching a body that cannot see its own fall; and the question put before a robot only the
+task file's `robots:` line names connects.
 
 **Its pilot, like one cleared by a team's standing answer or a pipe, is not told a person read
 the doubt,** because nobody did. It hears that the run was started to go ahead without asking

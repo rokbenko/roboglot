@@ -182,6 +182,29 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   never reached the pilot, and each connect warned that it was left out. It takes six now, and the
   largest reply it reads rises from 32,152,576 bytes to 38,373,376, six cameras' 1080p frames at
   their raw size. A host that names more than six still has the rest left out, with the warning.
+- **The help line of `--yes` on `roboglot run` and `roboglot drive` names every question it
+  answers.** It named only the confirm gates, so someone adding `-y` to a script could not read
+  there that it also answers the pilot's `Go ahead anyway?` with go, says you are watching a
+  robot that cannot see its own fall, and connects a robot only the task file names. It names
+  all four now, and the two confirms it leaves for a person, a `dangerous` verb's and one its
+  backend keeps. The safety and drive pages name both too.
+- **Breaking. A task is read only from a task file.** `roboglot run`, `roboglot validate`,
+  `roboglot drive --glotfile`, `roboglot serve-mcp --glotfile` and the MCP tool
+  `robot_load_glotfile` read any file that existed as a task, whatever its name, so an MCP
+  client steered by text it read could have the server read another file its user can, and
+  learn from the refusal whether one was there. Each now reads only a file whose name ends in
+  `.glot`, `.task` or `.brief`, in ASCII letters of either case, and only where the file a link
+  leads to is named so too. A name with no such ending is looked up among the bundled tasks
+  alone. A `..` after a named part, such as `notes/../x.glot`, is refused by its name, and so
+  are, on Windows, a name with a colon, a device's name such as `NUL.glot` and a path in the
+  device namespace. Every refusal of a path is one line, `no task file to read there`, the same
+  whatever is or is not there: nothing, a folder, a link to another file, a folder the user may
+  not search or a file it may not read. `file not found (also not a bundled starter task)` is
+  gone. `roboglot validate` globs only an argument with `*`, `?` or `[` in it, shows only the
+  matches named as task files, and says `no task file matches this pattern` for one that has
+  none. The page turns away an upload whose name the rule refuses before it writes it. A bundled
+  task's name loads as before, and a file of that name in the folder you run from is no longer
+  read in its place. Rename a task file of your own that ends otherwise.
 
 ### Removed
 
@@ -280,6 +303,11 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   in an older host's words before the host has answered. The second and the third are left out
   where a verb's word went out since, which they would undo, or the link was closed since. A
   newer host's stop, said again after each answer, is as it was.
+- **`roboglot doctor` no longer tells the owner of a robot that takes no rest pose to record
+  one.** Its probe printed `none recorded (roboglot robot rest-pose <name>)` for every body with
+  no pose, a Microduck, an Open Duck and a ToddlerBot among them, though `roboglot robot
+  rest-pose` refuses every body but the LeRobot arm. Such a body has no `rest pose` row now, as a
+  body with no map has no map row. The arm's row reads as before.
 
 ### Documentation
 

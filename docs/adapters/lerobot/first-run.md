@@ -3737,7 +3737,7 @@ terminal you are watching.
 | `budget exhausted` | the session has spent its steps or its minutes | the paragraphs under this table are about this row |
 | every verb except `stop` refused with `session aborted` | the heartbeat gave up, or a contract's `abort_when` fired | send `stop`, which is refused by nothing except an exhausted budget, then restart the server. Nothing in an aborted session recovers on its own ([M11](#m11-prove-the-safety-net)) |
 | a team `.glot` refused as not available over MCP | an MCP session is one pilot, and a team has one LLM per robot rather than one for all of them | run that file with `roboglot run` from a terminal, which is what the refusal tells you |
-| `file not found (also not a bundled starter task)` for a file that is plainly there | a relative path resolved against the server's working directory, which you did not choose | pass an absolute path. Bundled names like `lerobot-lookout` resolve by name and need none |
+| `no task file to read there` for a task file that is plainly there | a relative path resolved against the server's working directory, which you did not choose, or a name that does not end in `.glot`, `.task` or `.brief` | pass an absolute path to a file whose name ends so. Bundled names like `lerobot-lookout` resolve by name and need none |
 | tools, verbs or a camera that do not match what you changed a minute ago | a running server keeps the tools and the contract it started with | restart it: `/mcp` in Claude Code, or a new session. In Desktop, restart the app |
 | a summary you cannot act on | the log in a result is capped at thirty lines, and the whole block goes to stderr | read the server's log ([Where the logs are](#where-the-logs-are)) |
 

@@ -753,3 +753,5 @@ type is `roboglot`, and everywhere else the name is Roboglot
 
 A task file is written in the common tongue Roboglot gives a person and a robot. `.task` and
 `.brief` are read the same way, for a file that would rather say what it is in plain English.
+A file whose name ends in anything else is never read as a task, so a path given by mistake, or
+by an MCP client, cannot show Roboglot another file.

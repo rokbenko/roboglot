@@ -70,6 +70,13 @@ Each of these is a security issue:
   word and any other backend only on a person's yes. That question is put at a console before
   anything connects, and names the backend and its address. `--robot`, a registered name or `--yes`
   skips it, and with nobody to ask (a pipe, a file, the page, `serve-mcp`) the command is refused.
+* **Anything that has a command or the MCP tool `robot_load_glotfile` read a file that is not a
+  task file,** or tell from its refusal what is at a path. A task is read only from a file whose
+  name ends in `.glot`, `.task` or `.brief`, in ASCII letters of either case, behind a link too,
+  or by a bundled task's name. Every refusal of a path is one line, whatever is or is not there.
+
+  A name with no such ending, a `..` after a named part, and on Windows a colon, a device's name
+  or the device namespace are refused before the system is asked anything about the path.
 * **An adapter sending a body's "go limp" call as if it were `stop`:** `robot.relax`,
   `disable_motors`, `disable_torque`, an XLeRobot `disconnect()`, a ToddlerBot torque-off. Stop
   means stop, never collapse.
