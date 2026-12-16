@@ -45,6 +45,8 @@ SEEDS = {
 }
 
 VERSION = "1.0"
+#: How deep a passport may nest its objects and arrays, the passport itself being level 1 (2.1).
+MAX_LEVELS = 32
 PASSPORT_TYP = "robot-passport+jws"
 MESSAGE_TYP = "robot-passport-msg+jws"
 
@@ -194,6 +196,17 @@ def vectors() -> dict[str, str]:
         {**minimal(A, "g1-edu-01"), "id": "urn:uuid:4f1c2a1e-9d4b-4c8e-8f3a-2b6d5e7a9c10"},
     )
     doc("too-long-validity.json", {**minimal(A, "g1-edu-01"), "expires": "2027-12-28T00:00:00Z"})
+
+    def nested(levels: int) -> dict[str, Any]:
+        """A passport `levels` deep: an unknown extension, level 3, holding arrays the rest of
+        the way down."""
+        inner: list[Any] = []
+        for _ in range(levels - 4):
+            inner = [inner]
+        return {**minimal(A, "g1-edu-01"), "ext": {"org.example.deep": {"x": inner}}}
+
+    doc("deepest-nesting.json", nested(MAX_LEVELS))
+    doc("too-deep.json", nested(MAX_LEVELS + 1))
 
     # ── signed passports ──────────────────────────────────────────────────────────────────
     files["humanoid.jws"] = OWNER.jws(compact(humanoid(A)), PASSPORT_TYP) + "\n"

@@ -2732,6 +2732,7 @@ def _run_impl(
     )
     from roboglot.perception import DETECTOR_CHOICES, detector_for, explicit_detector
     from roboglot.registry import RegistryError, Resolved, no_rest_pose_refusal
+    from roboglot.release import STOPS_AT_THE_KEYS, STOPS_ON_THE_PAGE
     from roboglot.safety import Aborted, KillSwitch, allow_all
     from roboglot.team.pilots import ADVISORY_FIELDS, member_specs, roster_from_specs
     from roboglot.transport.base import TransportError
@@ -3527,6 +3528,8 @@ def _run_impl(
         task_images=task_images,
         hand_off=hand_off,
         person=person,
+        # the page reads no key, and a Ctrl-C there ends the page and every run
+        count_stops=STOPS_ON_THE_PAGE if front is not None else STOPS_AT_THE_KEYS,
         decision=decision,
         decision_llm=decision_pilot,
         decision_price=decision_price,
@@ -3613,7 +3616,8 @@ def _run_impl(
                 return await loop.run()
             finally:
                 front.unbind()
-        ks = KillSwitch(loop.executor.abort, log=killed)
+        # every press told to the run as a person's, whatever set the abort first
+        ks = KillSwitch(loop.executor.abort, log=killed, on_press=loop.a_person_stopped)
         if hand_off is not None:
             hand_off.bind(ks)
         if person is not None and person is not hand_off:
@@ -3867,10 +3871,27 @@ def _run_pilots_impl(
         with ui.kept():  # never dropped for a terminal that fell behind, as a solo run's
             ui.err_console.print(Text(msg, style=ui.STYLES["warn"]))
 
+    def counted(member: str, said: str) -> None:
+        """The count before a member's arm folds, for the hands at it, whatever `--no-log` says:
+        with the log on the member's own view says it already, and with it off it said nothing."""
+        if log_on:
+            return
+        with ui.pause_status():
+            ui.err_console.print(
+                ui.Hanging(Text(f"{member}: {said}", style=ui.STYLES["warn"]), ui.CONTINUED)
+            )
+
     async def main() -> Any:
         global _SWITCH
         master = asyncio.Event()
-        ks = KillSwitch(master, log=killed)
+        # every press told to every member as a person's, once they are built (`run_pilot_team`)
+        told: list[Callable[[], None]] = []
+
+        def pressed() -> None:
+            for tell in told:
+                tell()
+
+        ks = KillSwitch(master, log=killed, on_press=pressed)
         ks.install()
         # a member's question about a body that cannot see a fall is read through the switch's
         # own reader, as a solo run's is, and not raced for the keystroke (`_ask`)
@@ -3900,6 +3921,8 @@ def _run_pilots_impl(
                 before_connect=before_connect,
                 play=play,
                 acknowledge=_yes_watching if yes else _member_acknowledge_prompt,
+                say_count=counted,
+                on_press=told.append,
             )
         finally:
             _SWITCH = None

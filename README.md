@@ -257,7 +257,7 @@ Either way you need the arm and its serial port, a USB webcam, and Python 3.12 o
 
 7. **The first task moves nothing itself.** `lerobot-lookout` allows `report_state` and `stop` and nothing else: it reads the arm and says what it found. There is nothing to improvise, so the scripted pilot is enough and this costs no tokens.
 
-   **From here on, start with the arm lying in its fold and your hands out of its way.** Connecting takes torque off for a moment, and the run then drives the arm there at once, with no count for your hands.
+   **From here on, start with the arm lying in its fold and your hands out of its way.** Connecting takes torque off for a moment, so support an arm that is not in its fold while it connects. The run then says it is about to fold it and gives your hands 3 seconds to come away before it drives the arm there, and Ctrl-C or q in those seconds stops the run with nothing moved. An arm already lying in its fold starts with no wait.
 
     ```bash
     roboglot run lerobot-lookout --robot arm-01 --llm fake
@@ -1135,7 +1135,7 @@ What Roboglot does with a pose it has:
 
 | When | What happens |
 |---|---|
-| The start of a run | The arm is driven to the pose as soon as it has connected, before the pilot gets control. A run that cannot get there aborts before a single LLM call |
+| The start of a run | The arm is driven to the pose once it has connected, before the pilot gets control, and away from the pose only after 3 seconds for your hands to come away. A run that cannot get there aborts before a single LLM call |
 | The end of a run | The arm is driven back, between the stop and the disconnect, on every exit path: success, failure, a task judged infeasible, a spent budget, an abort, an error and Ctrl+C |
 | Letting go | A run releases torque only where the arm is known to be at that pose, or as near it as its calibration lets the servos go. Where it is not, a run at a terminal asks the two questions of steps 4 and 5 above, and Enter at the second drops the arm. Otherwise, or after 60 seconds with no answer, the arm is left holding itself up |
 | The gripper | Recorded, and never driven there, for the same reason `stop` leaves it alone: re-sending it would open a hand that is holding something. Only the five body joints are. Once the arm is down, `roboglot robot release` closes the gripper, and so does a `--by-hand` run that opened it: keep your fingers out of its jaws |
@@ -2005,7 +2005,7 @@ Anybody can write a robot's side in another language, and check it against the s
 <summary>What the test vectors hold, and how they are written</summary>
 
 - valid passports
-- refused ones: a duplicate member, an oversized one, an unknown major version, one its robot signed, one signed by a key its `owner.id` does not name, a tampered one, an expired one
+- refused ones: a duplicate member, an oversized one, one nested past 32 levels, an unknown major version, one its robot signed, one signed by a key its `owner.id` does not name, a tampered one, an expired one
 - a complete `hello`, with a replayed message that must fail
 - the bytes of a Bluetooth advert and of the link's frames
 
@@ -2020,7 +2020,7 @@ It refuses a document that breaks any of these:
 
 - a valid signature, checked before a word of the document is read, by the key `owner.id` then names
 - at most 8 KB
-- a JSON object with no duplicate members
+- a JSON object with no duplicate members, nested 32 levels deep at most
 - the required members well formed
 - a major version it knows
 - every known member of the right type and length
@@ -2471,7 +2471,7 @@ What nobody has checked yet, and what Roboglot does not do, so you can decide ho
 <summary>What the bodies can say and do: datasheets, manifests, voices and memory</summary>
 
 - **The datasheets were read, not measured.** They come from the makers' pages, repositories and one paper, read on 2026-09-13, and the confidence label on every number is there because nothing was measured here. A body whose maker never published a figure says so rather than having one invented for it.
-- **Each body has things it cannot report or detect.** An Open Duck has no fall detection and no battery reading, and a rosbridge base has no verified deadman. On the Microduck posture is inferred from a policy name, and on the arm `holding` from the gripper stopping short. [docs/adapters/status.md](docs/adapters/status.md) and the adapter pages spell out the rest.
+- **Each body has things it cannot report or detect.** An Open Duck has no fall detection and no battery reading, and a rosbridge base has no verified deadman. On the Microduck posture is inferred from a policy name and, from robotd `daemon-v0.21.0`, robotd's own measure of up, and on the arm `holding` from the gripper stopping short. [docs/adapters/status.md](docs/adapters/status.md) and the adapter pages spell out the rest.
 - **A manifest can be smaller than the robot.** The LeRobot arm's `real` backend claims no camera until it connects. It claims `pick` and `manipulate` before it connects when `--policy-url` names a policy server, and otherwise only once its connect finds a policy object injected in code. A rosbridge base over `ws` has no camera verbs unless the address names an image topic, and a ToddlerBot has no `move` unless a walk checkpoint is staged.
 - **No robot here has text to speech.** The Microduck has seven duck sounds, so `quack("hello")` and `say` pick a tone. The SO-101 arm, the base, the XLeRobot, the AlohaMini, the ToddlerBot and the industrial arm do not get `say` at all.
 - **A scoop with `grab` is unreliable on the real robot.** It is open loop upstream, and `fetch` says so in its file.

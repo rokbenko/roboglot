@@ -410,9 +410,9 @@ What is most worth writing down, because it is what nobody can check without a d
   read `limp_fall` and then `limp_pose`, and whether the duck was up before `stand_up` was asked
 - on `daemon-v0.21.0` or later, how many times it read `limp_pose` and whether robotd parked the
   duck, and if it did, whether `stand_up` said so and a duck stood on its feet walked again
-- whether `stand_up` called a duck lying on its front anything but down, since `safety.fallen`
-  can be false there and only robotd's own measure of up, read off `safety.gravity`, says
-  otherwise
+- whether `stand_up` called a duck lying on its front anything but down, and whether a walk was
+  refused it, since `safety.fallen` can be false there and only robotd's own measure of up, read
+  off `safety.gravity`, says otherwise
 
 **The head and the camera**
 

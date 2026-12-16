@@ -347,6 +347,22 @@ Roboglot sends no walk while the sequence runs. Both labels and `safety.limp` re
 as `safety.fallen` does, and a verb that was walking [stays held](#when-a-walk-goes-out) until it
 ends.
 
+**A duck on its front.** robotd's `safety.fallen` is a trunk more than 60 degrees over, and its own
+answer to a fall can leave a duck on its front at 58, labelled `walk` and not fallen. From
+`daemon-v0.21.0` robotd measures up itself, off `safety.gravity`, and Roboglot goes by that: a duck
+labelled `walk` or `stand` reads `unknown` until every frame of 0.2 s has said it is up. Every verb
+that needs the duck standing is refused it, and nothing goes out:
+
+```text
+cannot walk: posture is unknown (robotd measures the duck's trunk 58 degrees from upright, past the 26 it calls up, so it is not up: run stand_up), so Roboglot cannot tell it is standing
+```
+
+A duck that has just come up, or whose frames carried no gravity a moment ago, reads `unknown`
+for those 0.2 s too, and says robotd has not measured it up for them yet. A walk already going is
+held on the label and `safety.fallen` alone, as before. A robotd before `daemon-v0.21.0` gives no
+such measure, so there the label and the 60 degrees of `safety.fallen` are all there is, and a duck
+on its front still reads `standing`.
+
 **When `stand_up` asks.** It reads the duck before it sends anything, and sends
 `robot.enable {on: true}` only to:
 
@@ -752,7 +768,7 @@ Roboglot.
 | `daemon-v0.17.9` | the look-around takes the head over rather than adding to it, easing the commanded head back to the middle as it fades in |
 | `daemon-v0.18.8` | `robot.do` plays an emotion as well as a skill, during which robotd holds the twist at zero and reports it so |
 | `daemon-v0.19.0` | robotd can walk the duck to a laser dot. The walk a robot is seeded with went back to an older network (`velstand.onnx`, below). `mediad`'s console port answers on the robot's own loopback alone, where the ssh forward this page uses still reaches it |
-| `daemon-v0.21.0` | robotd can play soccer with the duck, or let `autod`, a brain of its own, have it. It tries a stand-up that stalls again, and then parks the duck |
+| `daemon-v0.21.0` | robotd can play soccer with the duck, or let `autod`, a brain of its own, have it. It tries a stand-up that stalls again, and then parks the duck. It measures up itself, which Roboglot goes by, so [a duck on its front](#a-fall-and-stand_up) reads `unknown` |
 | `daemon-v0.23.2` | robotd can walk the duck after a duck or a person |
 
 <details>

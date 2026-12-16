@@ -3914,6 +3914,29 @@ class LeRobotReal:
             return HandResult("refused", why, joints=held, energised=True)
         return HandResult("held", "holding the pose you set", joints=held, energised=True)
 
+    async def reads_at_rest(self) -> bool | None:
+        """Whether the arm reads at its rest pose now, by the rule its rest move goes by (the
+        reachable goal and the half-line rule, `_rest_target` and `verbs.at_rest`), or None where
+        that cannot be told: no pose recorded, a pose that names no joint this arm drives, a
+        closed transport, or a read that did not come back. One read and nothing sent.
+
+        A run asks this before its first fold, which drives an arm away from its pose under the
+        hands that supported it through the connect: only then does it count `HANDS_AWAY_S` for
+        them first (`AgentLoop._hands_away_first`). An arm that reads at its pose is `already`
+        there to the rest move as well, which then sends it nothing. Never raises: a read that
+        failed is an arm the fold may still move, and the caller counts over None."""
+        if self.rest_pose is None or self._closed:
+            return None
+        goal, recorded = self._rest_target()
+        if not goal:
+            return None
+        try:
+            await self._probe()
+        except Exception as e:
+            logger.info("the read before the first fold did not come back: %s", self._quoted(e))
+            return None
+        return at_rest(goal, self._joints, recorded)
+
     async def go_to_rest(self) -> RestResult:
         """Drive the arm to the pose it was recorded resting in. Never raises.
 

@@ -1299,6 +1299,8 @@ class Service:
             else None,
             price=brain.price,
             nearby=self.talker,
+            # nobody here has the kill switch's keys, so the count before a fold names no stop
+            count_stops=None,
         )
         agent = AgentLoop(cfg)
         # in the record's place, so every row it is asked to write is seen, written or not, for

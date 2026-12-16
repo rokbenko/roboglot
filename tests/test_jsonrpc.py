@@ -278,6 +278,14 @@ async def _frames(t: JsonRpcUnixTransport, check: Callable[[dict[str, Any]], boo
     await until_async(lambda: check(t._last_state or {}), 30.0, what="a frame that says so")
 
 
+async def _measured_up(t: JsonRpcUnixTransport) -> None:
+    """Wait until robotd's own measure of up, where it gives one, has had `up.UPRIGHT_FOR_S` of
+    frames to say so since one that could not: a frame with no gravity in it says nothing of it."""
+    await until_async(
+        lambda: t._upright(t._last_state or {}) is not False, 30.0, what="the robot never read up"
+    )
+
+
 async def _next_frames(t: JsonRpcUnixTransport, count: int) -> list[dict[str, Any]]:
     """The next `count` frames the transport reads, in order."""
     frames: list[dict[str, Any]] = []
@@ -750,8 +758,9 @@ async def test_silence_and_a_frame_with_no_safety_block_are_not_a_standing_robot
 ) -> None:
     """Frames arriving is not the same as frames that say anything about falling. A frame with no
     `safety` block is no verdict, whatever its label says, and a robot reads standing again only
-    once a frame carries one. Once the link is gone no frame is believed at all, and the reason
-    says so in the words of the body that went silent."""
+    once a frame carries one, and where robotd measures up, once its frames have said so for as
+    long as robotd wants (`_measured_up`). Once the link is gone no frame is believed at all, and
+    the reason says so in the words of the body that went silent."""
     robot.drop_state = {"safety"}
     adapter = await member.connected(robot)
     state = await adapter.get_state()
@@ -759,6 +768,7 @@ async def test_silence_and_a_frame_with_no_safety_block_are_not_a_standing_robot
     assert "carries no safety block" in state.extras["posture_reason"]
     robot.drop_state = set()
     await _until(_transport(adapter), lambda s: "safety" in s)
+    await _measured_up(_transport(adapter))
     assert (await adapter.get_state()).posture == "standing"
     robot.hang_up()
     await asyncio.sleep(0.2)
@@ -2019,6 +2029,56 @@ async def test_a_robotd_that_tries_no_stand_up_again_is_waited_for_as_it_was(
     lying.gravity = ON_ITS_FRONT
     result, _, _ = await _stands_up(lying, registry, {})
     assert result.ok and result.summary == "already upright"
+
+
+@pytest.mark.parametrize("release", ["current", "0.20.1"], ids=["measured", "before-the-measure"])
+async def test_a_duck_on_its_front_is_refused_a_walk_until_robotd_measures_it_up(
+    registry: VerbRegistry, release: str
+) -> None:
+    """robotd's own answer to a fall leaves a duck on its front at 58 degrees, short of the 60
+    its `fallen` takes, with the label `walk` (`up.FALLEN_IS_A_REPORT`). `stand_up` went by
+    robotd's own measure of up already, but posture read `standing` of that duck, and a walk was
+    sent to a duck lying on the floor. Where robotd measures up, from daemon-v0.21.0, the duck
+    reads `unknown` until it is up by that measure, with the reason naming it, and a walk is
+    refused with nothing sent. A robotd from before that gives no such measure, so the fixed
+    angle of `fallen` is all there is, and the duck reads as it did."""
+    fake = FakeRobotd(policy="walk")
+    if release != "current":
+        fake = FakeRobotd(api_version=50, policy="walk")
+        fake.daemon_version = release
+    fake.gravity = ON_ITS_FRONT
+    await fake.start()
+    try:
+        t = JsonRpcUnixTransport(f"tcp://127.0.0.1:{fake.port}")
+        await t.connect()
+        state = await t.get_state()
+        assert not state.fallen
+        if release != "current":
+            assert state.posture == "standing" and state.extras["upright"] is None
+            await t.close()
+            return
+        limit = math.degrees(math.acos(-up.UPRIGHT_GRAVITY_Z))
+        why = (
+            "robotd measures the duck's trunk 58 degrees from upright, past the "
+            f"{limit:.0f} it calls up, so it is not up: run stand_up"
+        )
+        assert state.posture == "unknown" and state.extras["posture_reason"] == why, state
+        result = await Executor(registry, t, contract=MOVERS.frontmatter).run_verb(
+            "walk", {"vx": 0.1, "duration_s": 0.2}
+        )
+        assert not result.ok and f"posture is unknown ({why})" in result.summary, result.summary
+        await _landed(t)
+        assert "robot.move" not in {n["method"] for n in fake.notifications}
+
+        fake.gravity = None  # stood up
+        await until_async(
+            lambda: t._upright(t._last_state or {}) is True, 30.0, what="the duck never read up"
+        )
+        state = await t.get_state()
+        assert state.posture == "standing" and state.extras["posture_reason"] is None, state
+        await t.close()
+    finally:
+        await fake.stop()
 
 
 async def test_stand_up_stops_waiting_for_a_duck_its_own_brain_takes(
@@ -4775,7 +4835,8 @@ async def test_a_driver_on_a_frame_with_no_safety_moves_nothing_and_is_said_by_t
     """A frame that says `autonomous` and carries no `safety` at all, or one that is null: every
     verb that moves the body is refused as on a body nobody can see, a look as on a driven one, and
     the stop goes out and says what the frame says has the robot. Once frames say both again and the
-    driver is off, it walks."""
+    driver is off, and the robot has been up by robotd's own measure for as long as robotd wants
+    where it gives one (`_measured_up`), it walks."""
     async with serving(member.fake()) as robot:
         adapter = await member.connected(robot)
         t = _transport(adapter)
@@ -4797,6 +4858,7 @@ async def test_a_driver_on_a_frame_with_no_safety_moves_nothing_and_is_said_by_t
         assert not MOVING_CALLS & set(robot.methods()), robot.methods()
         robot.extra_state, robot.drop_state, robot.autonomous = {}, set(), False
         await _frames(t, lambda s: "autonomous" not in s and isinstance(s.get("safety"), dict))
+        await _measured_up(t)
         assert (await ex.run_verb("walk", {"vx": 0.1, "duration_s": 0.2})).ok
         await adapter.disconnect()
 
