@@ -60,23 +60,6 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   and the API key in it, and a `.env` that set it was only said on stderr. Every command now
   stops before it starts, exit code 1, naming the variable and the file: set it in your shell to
   debug TLS. An empty one is no key log, as Python reads it, and stops nothing.
-- **Breaking. `--detector yolo` loads YOLO's weights from Roboglot's own folder, never from the
-  folder a run starts in.** It asked ultralytics for the bare name `yolov8n.pt`, and ultralytics
-  looks for a name like that in the working folder before anywhere else and loads what it finds
-  with a full pickle load, so a `yolov8n.pt` that a cloned project brought ran its code as the
-  run started. The weights are now `~/.roboglot/yolo/yolov8n.pt`, or `yolo/yolov8n.pt` under the
-  `ROBOGLOT_REGISTRY_DIR` your shell exports, asked for by that full path, and ultralytics
-  downloads them there the first time. A `ROBOGLOT_REGISTRY_DIR` that a project's `.env` names
-  does not move them. A `yolov8n.pt` kept in a project folder, a fine-tuned one or a copy for a
-  machine with no internet, is not loaded any more: copy it to `~/.roboglot/yolo/`.
-  `YoloDetector(model=...)` from Python still loads what it names, from where it names it.
-- **Breaking. The Jetson host daemon loads its default YOLO weights from a folder of its own,
-  never from the folder it starts in.** It asked ultralytics for the bare name `yolov8n.pt` too.
-  Under its unit nothing moves: the file is still `/var/lib/roboglot-jetson-hostd/yolov8n.pt`, in
-  the state folder systemd makes for it, now asked for by that full path. Started by hand, the
-  daemon loads it from `~/.roboglot/yolo/` and downloads it there, so a copy kept in the folder it
-  starts from has to move there. `--yolo-model` still loads what it names, from where it names
-  it, and `/hello` still calls the default `yolov8n.pt`.
 - **A run, a drive session or an MCP session that finds the LeRobot arm away from its rest pose
   counts 3 seconds before it folds it.** Connecting takes torque off for a moment, so a person
   supports an arm that is not in its fold while it connects, and each then drove it to its pose
@@ -135,6 +118,51 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   record that names a link-local address is kept. Whether a robot announces one depends on its
   machine having a route towards `10.255.255.255`, and on a cable with link-local addresses and
   no route beyond them it announces `127.0.0.1` instead, which the other robot drops.
+- **Breaking. A run on a Hugging Face Endpoint names it by its `hf:NAME` in every record.** Any
+  Hugging Face account that knows an endpoint's address can wake it and keep it billing, and the
+  run's header, `run_start`, the `policy` block of `summary.json` and `roboglot log` gave that
+  address as the policy's `server`, so a record shared was an address shared. They say `hf:NAME`
+  now, as `server` and as `endpoint`, and the arm's errors about the endpoint, which a verb's
+  result writes into the record, say the name where they said the address. A script that read
+  the address from `policy.server` gets the name: `roboglot policy endpoint list --json` still
+  gives the address. Records written before are not rewritten, and `roboglot log` reads them as
+  they were written. The question `roboglot policy endpoint up` asks now says that a run's
+  records name the endpoint and never its address.
+- **Breaking. A run's record names an answer from the page as the page's channel's, not a
+  person's.** A run or drive session cannot tell the page `roboglot ui` from any other program
+  that starts it with `--front jsonl` and writes its answers, and the record said `a person`
+  answered all the same: `a human said yes` in the confirm gate's reason, `a person` as the
+  doubt's `answered_by`, `a person read that and said go` in the pilot's result and `a person
+  watched the arm` in a `--controller vla` run's declare. Each now says `the page's channel`, as
+  in `the page's channel said yes`, and the `prompt` row keeps its `channel: web`. What an answer
+  there allows is unchanged: it still clears a dangerous verb, says go to a doubt and judges a VLA
+  run as a person's does. A script that looked for `a person` in a page run's record finds `the
+  page's channel`. Runs recorded before keep their words. SECURITY.md says that whatever starts a
+  run with `--front jsonl` is trusted as a person would be.
+- **`roboglot ui` says what its token reaches besides your robots.** Every run the page starts
+  takes your shell's keys and any LLM address its Setup screen is given, and its Policies screen
+  starts Hugging Face endpoints that bill by the hour. Off loopback, its start-up line said only
+  that whoever reaches the address with the token can drive your robots. It now says, as the
+  guide for the page does, that they can also point a run at a server of their own, which then
+  receives your vendor key, and start paid Hugging Face endpoints. Nothing is refused for it, so
+  an LLM address behind a company proxy works as before.
+- **Breaking. `--detector yolo` loads YOLO's weights from Roboglot's own folder, never from the
+  folder a run starts in.** It asked ultralytics for the bare name `yolov8n.pt`, and ultralytics
+  looks for a name like that in the working folder before anywhere else and loads what it finds
+  with a full pickle load, so a `yolov8n.pt` that a cloned project brought ran its code as the
+  run started. The weights are now `~/.roboglot/yolo/yolov8n.pt`, or `yolo/yolov8n.pt` under the
+  `ROBOGLOT_REGISTRY_DIR` your shell exports, asked for by that full path, and ultralytics
+  downloads them there the first time. A `ROBOGLOT_REGISTRY_DIR` that a project's `.env` names
+  does not move them. A `yolov8n.pt` kept in a project folder, a fine-tuned one or a copy for a
+  machine with no internet, is not loaded any more: copy it to `~/.roboglot/yolo/`.
+  `YoloDetector(model=...)` from Python still loads what it names, from where it names it.
+- **Breaking. The Jetson host daemon loads its default YOLO weights from a folder of its own,
+  never from the folder it starts in.** It asked ultralytics for the bare name `yolov8n.pt` too.
+  Under its unit nothing moves: the file is still `/var/lib/roboglot-jetson-hostd/yolov8n.pt`, in
+  the state folder systemd makes for it, now asked for by that full path. Started by hand, the
+  daemon loads it from `~/.roboglot/yolo/` and downloads it there, so a copy kept in the folder it
+  starts from has to move there. `--yolo-model` still loads what it names, from where it names
+  it, and `/hello` still calls the default `yolov8n.pt`.
 
 ### Removed
 

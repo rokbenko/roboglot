@@ -2,6 +2,14 @@
 
 **Status:** accepted · **Date:** 2026-10-26 · Amends [ADR-0056](0056-moss-through-its-cockpit-and-a-bridge.md) (a person may be asked at a page as well as at a terminal) and [ADR-0065](0065-a-person-drives-one-robot-a-command-at-a-time.md) (drive reads a page as well as the keyboard and a pipe) · Implemented in `roboglot/front.py`, `roboglot/__main__.py`, `roboglot/cli.py` (`_fronted`, `_front_refusal`, `_someone_to_ask`, `_run_impl`, `_drive_command`), `roboglot/drive/terminal.py` (`drive_from_jsonl`, `PageAsker`), `roboglot/drive/run.py`, `roboglot/drive/session.py` (`goal_view`, `Answered.channel`), `roboglot/agent/loop.py` (`STOP_BUTTON`, `PERSON_STOPS`, `RunConfig.front`), `roboglot/log.py` (`asked_on`) and `roboglot/command.py` (`without_front`) · Documented in [docs/concepts/architecture.md](../concepts/architecture.md)
 
+**Amended 2026-12-16:** the record no longer names a page's answer as a person's. The child
+cannot tell the page from another program that starts it with `--front jsonl`, so the record says
+the answer came over the page's channel: `the page's channel said yes` in the confirm gate's
+reason, `the page's channel` as `answered_by`, in the pilot's result and in a `--controller vla`
+run's declare, with `channel: web` on the `prompt` row as before. What an answer there allows is
+unchanged: it is still a person's yes to every gate, as "A page's yes is a person's yes" below
+says.
+
 **Note (2026-11-21):** whatever starts a run with `--front jsonl` is trusted as a person at the
 page, `roboglot ui` or not. Whoever starts a run owns its stdin, so the child cannot tell the page
 from another program that starts it the same way, and an answer such a program writes clears a

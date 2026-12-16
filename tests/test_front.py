@@ -35,7 +35,7 @@ from roboglot.front import (
     QuestionWithdrawn,
     trimmed,
 )
-from roboglot.log import A_PERSON, A_PIPE, LogEvent, asked_on, who_answered
+from roboglot.log import A_PAGE, A_PIPE, LogEvent, a_person_was_asked, asked_on, who_answered
 from roboglot.safety import VerbNotAllowed
 from roboglot.transport.mock import MockTransport
 from roboglot.verbs.registry import VerbRegistry
@@ -455,10 +455,12 @@ async def test_a_drive_question_waits_as_a_coroutine_and_a_cancel_takes_it_back(
 # ── the page answers as a person ──
 
 
-def test_the_page_answers_as_a_person_on_the_web_channel_until_it_has_gone() -> None:
+def test_the_page_is_trusted_as_a_person_on_the_web_channel_until_it_has_gone() -> None:
+    """What the page answers counts as a person's answer, and a record names it as the page's
+    channel's, which is all Roboglot knows of whoever answered there."""
     front, _out = _front()
     for asker in (front.confirm, front.decide, front.acknowledge, front.judge):
-        assert who_answered(asker) == A_PERSON
+        assert a_person_was_asked(asker) and who_answered(asker) == A_PAGE
         assert asked_on(asker) == {"channel": CHANNEL}
     front.on_end()
     assert who_answered(front.confirm) == A_PIPE, "nobody is there, and no record says somebody"
@@ -606,6 +608,79 @@ async def test_a_goal_whose_client_answers_with_yes_is_never_taken_for_a_person(
     assert not [e for e in events if e["kind"] == "prompt"], "a prompt row names a person"
     told = str(assessed.get("summary"))
     assert "without asking anybody" in told and "a person read that" not in told, told
+
+
+async def test_an_answer_over_the_page_clears_what_a_persons_does_and_is_recorded_as_the_pages(
+    registry: VerbRegistry, mock_transport: MockTransport, hello_glot: Any, tmp_path: Any
+) -> None:
+    """Roboglot cannot tell the page from any other program that starts a run with `--front
+    jsonl` and answers its questions, so a record that called such an answer a person's claimed
+    more than Roboglot knew: the confirm gate's reason said `a human said yes`, the doubt's
+    `answered_by` said `a person`, and the pilot's result said a person read its doubt. Each
+    now names the page's channel, and the test reads every record row for a person or a human.
+    What the answer allows is unchanged, and checked beside it: a dangerous verb and a verb a
+    person answers each time both run on the page's yes, and a doubt answered go lets the body
+    move, as before."""
+    from roboglot.agent.loop import RunConfig, run_glot
+    from roboglot.agent.providers.base import ToolCall
+    from roboglot.agent.providers.fake import FakeProvider
+    from roboglot.agent.transcript import Transcript
+    from roboglot.log import PAGE_CHANNEL
+    from roboglot.verbs.registry import NoParams, Verb, VerbContext, VerbResult
+
+    assert CHANNEL == PAGE_CHANNEL, "the record's words and the page's channel are one name"
+    front, out = _front()
+    ran = _dangerous(registry)
+
+    async def grip(_ctx: VerbContext, _p: NoParams) -> VerbResult:
+        ran.append("grip")
+        return VerbResult.success("gripped")
+
+    registry.register(
+        Verb("grip", "a person answers it", grip, safety_class="confirm", no_standing_answer=True)
+    )
+    answering = _answer_every_question(front, out)
+    rows: list[dict[str, Any]] = []
+    try:
+        for asker in (front.confirm, front.decide, front.acknowledge, front.judge):
+            assert a_person_was_asked(asker) and who_answered(asker) == A_PAGE
+        for verb in ("nuke", "grip"):
+            ex, seen = logged(registry, mock_transport, allow=verb)
+            ex.confirm = front.confirm
+            assert (await ex.run_verb(verb)).ok
+            (gate,) = [e.data for e in seen if e.kind == "gate" and e.data["gate"] == "confirm"]
+            assert gate["reason"] == "the page's channel said yes", gate
+            rows += [e.data for e in seen]
+        assert ran == ["nuke", "grip"]
+        result = await run_glot(
+            RunConfig(
+                glot=hello_glot,
+                provider=FakeProvider(
+                    script=[
+                        ToolCall(
+                            name="assess_task",
+                            arguments={"verdict": "uncertain", "reason": "the door may be shut"},
+                        ),
+                        ToolCall(name="declare_failure", arguments={"reason": "stop here"}),
+                    ]
+                ),
+                transport=mock_transport,
+                runs_dir=tmp_path,
+                decide=front.decide,
+                confirm=front.confirm,
+            )
+        )
+    finally:
+        answering.set()
+    events = Transcript.read(result.run_dir / "transcript.jsonl")
+    (assessed,) = [e for e in events if e["kind"] == "assess"]
+    assert assessed["answered_by"] == A_PAGE, assessed
+    told = str(assessed.get("summary"))
+    assert "the page's channel said go" in told and "verbs that move the body now run" in told
+    (prompt,) = [e for e in events if e["kind"] == "prompt"]
+    assert prompt["channel"] == PAGE_CHANNEL, prompt
+    said = json.dumps(rows + [e for e in events if e["kind"] != "run_start"])
+    assert "a person" not in said and "a human" not in said, said
 
 
 # ── a run's stop ──

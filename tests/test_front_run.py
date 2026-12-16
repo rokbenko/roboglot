@@ -234,6 +234,9 @@ def test_a_run_whose_record_refused_a_write_tells_the_page_and_ends_on_its_outco
 
 @pytest.mark.parametrize("yes", [True, False], ids=["yes", "no"])
 def test_a_confirm_gate_is_answered_in_the_page_as_a_person(tmp_path: Path, yes: bool) -> None:
+    """The page's answer opens or shuts the gate as a person's would, and the record names it as
+    the page's channel's, since the run cannot tell the page from another program that started
+    it with `--front jsonl`."""
     page = _Page(_run_args(tmp_path, str(_gated_glot(tmp_path))), tmp_path)
     ask = page.wait_for(lambda line: line["ev"] == "ask")
     assert (ask["kind"], ask["question"]) == (
@@ -247,7 +250,8 @@ def test_a_confirm_gate_is_answered_in_the_page_as_a_person(tmp_path: Path, yes:
     prompts = [r for r in records if r["kind"] == "prompt"]
     assert [(p["answer"], p["channel"]) for p in prompts] == [(yes, "web")]
     walk = next(r for r in records if r["kind"] == "gate" and r["name"] == "walk")
-    assert walk["reason"] == f"a human said {'yes' if yes else 'no'}"
+    assert walk["reason"] == f"the page's channel said {'yes' if yes else 'no'}"
+    assert walk["outcome"] == ("allowed" if yes else "denied")
 
 
 def test_a_stop_while_the_page_is_asked_takes_the_question_back(tmp_path: Path) -> None:

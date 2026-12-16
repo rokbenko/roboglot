@@ -467,15 +467,17 @@ an MCP tool result, or either file escaping the directory `--registry-dir` names
 
 ### A run started with `--front jsonl`
 
-Whatever starts a run with `--front jsonl` is trusted as a person at the page. The page
+**Whatever starts a run with `--front jsonl` is trusted as a person would be.** The page
 `roboglot ui` starts every run and drive session it shows as a child with that hidden flag
 ([ADR-0069](docs/adr/0069-a-page-drives-roboglots-own-commands-over-json-lines.md)), and the child
 takes each answer on its stdin as a person's.
 
 An answer clears a confirm gate, a `dangerous` verb's among them, says go to the pilot's doubt and
-judges a `--controller vla` run. The record names it `a person` with `channel: web`. Whoever starts
-a run owns its stdin, so the child cannot tell the page from another program that starts it the
-same way.
+judges a `--controller vla` run. Whoever starts a run owns its stdin, so the child cannot tell the
+page from another program that starts it the same way. So the record says the answer came over
+the page's channel, and never that a person gave it: `the page's channel said yes` in the confirm
+gate's reason, `the page's channel` as `answered_by`, and `channel: web` on its `prompt` row. Runs
+recorded by 0.35.0 or earlier name such an answer `a person`.
 
 ### The LAN surfaces behind `roboglot[lan]`
 
@@ -736,6 +738,7 @@ against the test suite's stand-ins alone.
 * the account's token reaching any other host than those below, an address the API has not
   confirmed, the endpoint, a record or the terminal
 * the server's token reaching a URL, a run's record or the terminal
+* an endpoint's address written into the record of a run that was given its `hf:NAME`
 * an endpoint created, resumed or woken by `up` without a yes, or resumed, paused or deleted when
   Roboglot did not start it
 * one created `public` or with more than one replica, or one that never scales to zero.
@@ -743,8 +746,13 @@ against the test suite's stand-ins alone.
 **It asks before it creates, resumes or wakes one,** and with no terminal and no `--yes` it refuses
 before anything exists. The question says what its bill rests on: the address is what keeps an
 endpoint to its owner. Any Hugging Face account that knows it can wake the endpoint from zero and
-keep it billing, with no token of Roboglot's, until it is paused or deleted. The records of a run
-on an endpoint carry the address, **so a record shared is an address shared.**
+keep it billing, with no token of Roboglot's, until it is paused or deleted.
+
+**So a run's records name the endpoint by its `hf:NAME` and never by its address:** the header, the transcript,
+`summary.json`, `roboglot log` and the client's errors. The address stays in the run's memory, for
+the requests it makes. A record written by 0.35.0 or earlier still carries it, and so does the
+command of a run given the address itself in place of `hf:NAME`: a record like that shared is an
+address shared.
 
 **The lock is the server's own token.** The endpoint is `authenticated`, which Hugging Face's own
 page says any Hugging Face account can reach. So Roboglot makes a token, sends it only as the
