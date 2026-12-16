@@ -71,10 +71,12 @@ Each of these is a security issue:
   anything connects, and names the backend and its address. `--robot`, a registered name or `--yes`
   skips it, and with nobody to ask (a pipe, a file, the page, `serve-mcp`) the command is refused.
 * **Anything that has a command or the MCP tool `robot_load_glotfile` read a file that is not a
-  task file,** or tell from its refusal whether one is there. A task is read only from a file
-  whose name ends in `.glot`, `.task` or `.brief`, in any case, and whose own name, behind a link
-  or a junction, ends so too, or by the name of a task bundled with Roboglot. Any other path is
-  refused in one line that is the same whether anything is there or not.
+  task file,** or tell from its refusal what is at a path. A task is read only from a file whose
+  name ends in `.glot`, `.task` or `.brief`, in ASCII letters of either case, behind a link too,
+  or by a bundled task's name. Every refusal of a path is one line, whatever is or is not there.
+
+  A name with no such ending, a `..` after a named part, and on Windows a colon, a device's name
+  or the device namespace are refused before the system is asked anything about the path.
 * **An adapter sending a body's "go limp" call as if it were `stop`:** `robot.relax`,
   `disable_motors`, `disable_torque`, an XLeRobot `disconnect()`, a ToddlerBot torque-off. Stop
   means stop, never collapse.

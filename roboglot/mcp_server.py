@@ -213,8 +213,14 @@ holds every bundled task under a tenth of it."""
 
 def _load_bounded(path: str) -> GlotFile:
     """`load_glot`, for a file no larger than `GLOT_MAX_BYTES`, found as `load_glot` finds it."""
+    from roboglot.glotfile.parser import NOT_A_TASK_FILE
+
     found = resolve_glot_path(path)
-    size = found.stat().st_size
+    try:
+        size = found.stat().st_size
+    except OSError as e:
+        # gone since it was found: refused as a path with nothing there is
+        raise GlotParseError(NOT_A_TASK_FILE, path) from e
     if size > GLOT_MAX_BYTES:
         raise GlotParseError(
             f"{size} bytes is larger than the {GLOT_MAX_BYTES} bytes a task file may be here, "

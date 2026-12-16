@@ -146,12 +146,15 @@ def test_no_log_verbose_prints_the_dry_run_line_intact(tmp_path: Path, monkeypat
 def test_serve_mcp_refuses_a_task_file_it_cannot_read_in_a_sentence(tmp_path: Path) -> None:
     """`roboglot serve-mcp --glotfile` loaded the file with nothing around it, so a file it
     refused, a missing one included, ended the command in a GlotParseError traceback. It is
-    refused now as `roboglot run` refuses it, before anything connects."""
+    refused now as `roboglot run` refuses it, before anything connects. A missing one is refused
+    in the one line every path that leads to no task file gets."""
+    from roboglot.glotfile.parser import NOT_A_TASK_FILE
+
     broken = tmp_path / "broken.glot"
     broken.write_text("no fence here\n", encoding="utf-8")
     for path, said in (
         (str(broken), "missing frontmatter"),
-        (str(tmp_path / "missing.glot"), "file not found"),
+        (str(tmp_path / "missing.glot"), NOT_A_TASK_FILE),
     ):
         result = runner.invoke(
             app, ["serve-mcp", "--robot", "microduck:mock", "--no-memory", "--glotfile", path]
@@ -275,8 +278,12 @@ def test_a_pattern_written_with_forward_slashes_expands_to_paths_written_that_wa
         (tmp_path / folder).mkdir()
         (tmp_path / folder / name).write_text("", encoding="utf-8")
     base = tmp_path.as_posix()
-    assert _expand([f"{base}/e00[1-5]/*.glot"]) == [f"{base}/e001/a.glot", f"{base}/e002/b.glot"]
-    assert _expand([f"{base}/none/*.glot"]) == [f"{base}/none/*.glot"], "no match is kept whole"
+    # each match beside False, and a pattern that matched no task file beside True
+    assert _expand([f"{base}/e00[1-5]/*.glot"]) == [
+        (f"{base}/e001/a.glot", False),
+        (f"{base}/e002/b.glot", False),
+    ]
+    assert _expand([f"{base}/none/*.glot"]) == [(f"{base}/none/*.glot", True)], "kept whole"
 
 
 def test_validate_fails_fast(tmp_path: Path) -> None:
@@ -1257,13 +1264,16 @@ def test_the_help_of_yes_names_every_question_it_answers(command: str) -> None:
     pilot's doubt, the question whether somebody is watching a body that cannot see its own
     fall and the question before a robot only the task file named connects were skipped
     without the script's author ever reading that they would be. The owner decided the help
-    says all four (B1)."""
+    says all four (B1). It says, too, which confirms `--yes` leaves for a person: every
+    `dangerous` verb's, which the executor refuses under any standing answer (ADR-0056), and one
+    its backend keeps (ADR-0078). The help named only the second."""
     from roboglot.answers import GO_AHEAD
 
     out = _help([command, "--help"])
     for words in (
         "every confirm gate",
-        "but one its backend keeps for a person",
+        "a dangerous verb's",
+        "one its backend keeps for a person",
         f'"{GO_AHEAD}"',
         "watching a robot that cannot see its own fall",
         "only the task file names",
@@ -1297,6 +1307,65 @@ def test_run_reads_a_task_only_from_a_task_file_and_refuses_any_other_path_alike
     assert said[0] == said[1] and "".join(NOT_A_TASK_FILE.split()) in said[0], said
     assert not runs.exists(), "a run directory was made for a file that is not a task"
     assert runner.invoke(app, ["run", "hello-world", *common, "--no-memory"]).exit_code == 0
+
+
+def _validated(argv: list[str]) -> list[dict[str, Any]]:
+    """`roboglot validate --json`'s rows for `argv`."""
+    result = runner.invoke(app, ["validate", *argv, "--json"])
+    return [json.loads(line) for line in result.output.splitlines() if line.strip()]
+
+
+def test_validate_shows_a_pattern_only_its_task_named_matches(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`validate` globbed every argument before the task file rule was applied, so a pattern
+    printed a row for each file it matched, `notes.txt` among them, and the pattern itself
+    where nothing matched: what it printed said which files are in a folder. A pattern now
+    shows only its matches whose names end as a task file's, and one that matches no task file
+    says so in one line that names no other file."""
+    from roboglot.cli import NO_TASK_FILE_MATCHES
+
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "notes.txt").write_text("private words", encoding="utf-8")
+    (tmp_path / "t.glot").write_text(
+        "---\nglot: 0\nname: t\ndescription: d\nverbs:\n  allow: [quack]\nsuccess: [x]\n---\nDo.\n",
+        encoding="utf-8",
+    )
+    assert [row["file"] for row in _validated(["*"])] == ["t.glot"]
+    for pattern in ("no*.txt", "zz*.txt", "*.brief"):
+        rows = _validated([pattern])
+        assert [(row["file"], row["problems"]) for row in rows] == [
+            (pattern, [NO_TASK_FILE_MATCHES])
+        ], rows
+
+
+def test_validate_asks_the_system_nothing_about_a_name_with_no_task_ending(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`validate` handed a plain name to `glob`, which asks the system whether it is there. On
+    Windows a stat opens what it names, so `roboglot validate NUL` opened the null device, and a
+    serial port's name would have opened that port. A plain name or path goes straight to the
+    loader now, which asks nothing about a name with no task ending. Stand-in: a spy on
+    `os.stat` and `os.lstat` that calls the real one. Only the null device is named: a real arm
+    may be on a serial port of this machine."""
+    from roboglot.glotfile.parser import NOT_A_TASK_FILE
+
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "notes.txt").write_text("private words", encoding="utf-8")
+    seen: list[str] = []
+    for name in ("lstat", "stat"):
+        real = getattr(os, name)
+
+        def spy(path: Any, *a: Any, _real: Any = real, **k: Any) -> Any:
+            seen.append(os.fspath(path) if not isinstance(path, int) else "")
+            return _real(path, *a, **k)
+
+        monkeypatch.setattr(os, name, spy)
+    for name in ("NUL", "notes.txt"):
+        rows = _validated([name])
+        assert [(row["file"], row["problems"]) for row in rows] == [(name, [NOT_A_TASK_FILE])]
+    touched = [p for p in seen if Path(p).name.upper() in ("NUL", "NOTES.TXT")]
+    assert not touched, f"validate asked about {touched}"
 
 
 @pytest.mark.parametrize("command", ["serve", "check"])

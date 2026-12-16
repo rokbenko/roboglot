@@ -240,9 +240,10 @@ pipe without it is refused.
 ### What `--yes` answers
 
 All that `--yes` answers on `roboglot run` and `roboglot drive`, so nobody is asked: every confirm
-gate, but for a verb its backend keeps for a person; the pilot's `Go ahead anyway?`, with go; the
-question whether somebody is watching a body that cannot see its own fall; and the question put
-before a robot only the task file's `robots:` line names connects.
+gate, but for a `dangerous` verb and a verb its backend keeps for a person, both left for a person
+at a terminal; the pilot's `Go ahead anyway?`, with go; the question whether somebody is watching
+a body that cannot see its own fall; and the question put before a robot only the task file's
+`robots:` line names connects.
 
 ## One mover at a time
 

@@ -200,11 +200,19 @@ refused once they pass it.
 
 **What is refused:**
 
-* A path that leads to no task file, before anything there is read: a name that does not end
-  in `.glot`, `.task` or `.brief` and is no bundled task's, a folder or a junction, or a link to
-  a file of any other name. The refusal is the same whether anything is there or not: `not a
-  task file: a task is read only from a file whose name ends in .glot, .task or .brief, or by
-  the name of one bundled with Roboglot`.
+* A path that leads to no task file the server can read, before anything there is read:
+  * by its name alone, before the system is asked anything about it: a name that does not end
+    in `.glot`, `.task` or `.brief`, in ASCII letters of either case, and is no bundled task's;
+    a `..` after a named part, such as `notes/../x.glot` (a leading `..` is fine); and on
+    Windows a name with a colon, a device's name such as `NUL` or `NUL.glot`, and a path in
+    the device namespace, `\\.\` or `\\?\` followed by anything but a drive letter.
+  * once the system has answered: nothing there, a folder or a junction, a link to a file of
+    any other name or to nothing, a folder the server's user may not search, and a task file
+    it may not read.
+
+  Every one of them gets the same line, whatever is or is not at the path: `no task file to
+  read there: a task is read only from a file whose name ends in .glot, .task or .brief, or by
+  the name of one bundled with Roboglot, so check the name and the path`.
 * A file larger than 65536 bytes, before it is read.
 * A frontmatter that is not valid YAML, by the error's kind and its line and nothing of the
   file's text: `frontmatter is not valid YAML: ScannerError at line 2 of the frontmatter, column
