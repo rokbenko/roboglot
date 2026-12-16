@@ -214,7 +214,10 @@ goes on beside it: its heartbeat beats, and a Ctrl-C or a failing heartbeat take
 back.
 
 What is withheld is the testimony. The gate's own reason reads `the confirm gate was allowed`
-where a run somebody stood through reads `a human said yes`.
+where a run somebody stood through reads `a human said yes`. A yes from the page reads `the
+page's channel said yes`: it opens the gate as a person's does, but whatever started the run with
+`--front jsonl` may have given it, and the run cannot tell which
+([SECURITY.md](../../SECURITY.md#a-run-started-with---front-jsonl)).
 
 **This is a safety property and not a nicety.** A run directory is what somebody reaches for
 after a robot did something it should not have, to ask who cleared the verb that did it. A
@@ -231,8 +234,9 @@ The same rule holds for the verdict's own record.
 * **`assess.human`** is the answer the run was given, `go` or `no_go`, whoever gave it. It is
   what the gate reads.
 * **`assess.answered_by`** says who gave it. It is `a person` only where a `prompt` event would
-  say so too. Otherwise it is `--yes`, `a team's standing answer`, `a pipe`, or
-  `a standing answer` for anything else that answers without asking.
+  say so too, and `the page's channel` where that event has `channel: web`. Otherwise it is
+  `--yes`, `a team's standing answer`, `a pipe`, or `a standing answer` for anything else that
+  answers without asking.
 
 The line the terminal and `roboglot log` draw from it names the same, `(--yes said go)` where a
 run was started with `--yes`. A run recorded before `answered_by` existed is drawn as
@@ -706,8 +710,8 @@ is in the record as a `decide` prompt ([above](#who-the-record-says-was-asked)).
 
 * **A no** ends the run `aborted` and exits 1, not `infeasible` and 3. A person stopping a robot
   is the kill switch's kind of act rather than a statement about the body.
-* **A go** is told to the pilot as a go: its doubt is recorded, a person read it and said go,
-  and the verbs that move the body now run. It is told it should not assess again on the same
+* **A go** is told to the pilot as a go: its doubt is recorded, a person read it and said go
+  (from the page, the page's channel said go), and the verbs that move the body now run. It is told it should not assess again on the same
   doubt, only on something new it sees.
 * **Over MCP** there is no terminal, nobody sets that answer and nothing clears the doubt. The
   verdict stays pending, and the LLM is told to ask the person it is chatting with. It asks you
