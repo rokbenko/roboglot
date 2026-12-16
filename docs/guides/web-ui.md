@@ -259,7 +259,10 @@ Nothing is installed on the phone.
 
 > [!WARNING]
 > Never put the page on the open internet, through a public tunnel or a forwarded port. The token
-> is all that stands between anyone who finds the address and your robots.
+> is all that stands between anyone who finds the address and your robots. It reaches more than
+> the robots: whoever holds it can point a run at a server of their own, which then receives your
+> vendor key, since every run the page starts takes your shell's keys, and can start paid Hugging
+> Face endpoints on the Policies screen.
 
 1. Start the page so the Wi-Fi can reach it:
 
@@ -273,7 +276,7 @@ Nothing is installed on the phone.
    ```
    roboglot ui: http://192.168.1.23:8501/?token=…
               http://10.0.0.5:8501/?token=…
-   Anyone who can reach this address and has the token can drive your robots. Keep the address to yourself.
+   Anyone who can reach this address and has the token can drive your robots, point a run at a server of their own, which then receives your vendor key, and start paid Hugging Face endpoints. Keep the address to yourself.
    This is plain HTTP, so anyone who can read this network's traffic can read the token too: use a network you trust, and --new-token if it was not.
    ```
 
@@ -288,7 +291,8 @@ Nothing is installed on the phone.
 
 > [!WARNING]
 > The page is plain HTTP. On the Wi-Fi, the token, and any key you type into the page on the
-> phone, cross the air unencrypted. Type keys at the computer, or keep them in its `.env`.
+> phone, cross the air unencrypted. Type keys at the computer, or keep them in its `.env`. A token
+> read off the air reaches your vendor key and your Hugging Face bill as well as your robots.
 
 The same address and code are in the page's sidebar, under **Open on your phone**, so a session
 begun at a desk can be picked up on the phone.
@@ -405,7 +409,9 @@ read as its adapter reads it. So these are one robot:
 ### A Yes in the page
 
 A Yes clicked in the page counts as a person's answer. It can clear a dangerous verb and run the
-arm under a VLA pilot, and the record says a person answered, on the web.
+arm under a VLA pilot. The record says the answer came over the page's channel, as in `the page's
+channel said yes`, and not that a person gave it: a run cannot tell the page from any other
+program that starts it the way the page does.
 
 That holds only because the page can be reached by you alone. It listens on this computer alone by
 default, and asks for its token everywhere, since another account on the same computer reaches it
