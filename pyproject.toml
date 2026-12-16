@@ -279,12 +279,12 @@ packages = ["roboglot"]
 # The rest of the sdist is what a wheel is built from and nothing else. The tests cannot run
 # without the whole repository, and the docs, the examples' logs and the changelog are read on
 # GitHub, so none of them ships. hatchling adds `pyproject.toml` and `.gitignore` itself. The
-# slash in front holds a pattern to the root: without it `README.md` and `LICENSE` would match
-# every adapter's too.
+# slash in front holds a pattern to the root: without it `README.md`, `LICENSE` and
+# `hatch_build.py` would match every adapter's too.
 [tool.hatch.build.targets.sdist]
 include = [
   "/roboglot", "/tasks", "bridge",
-  "/README.md", "/LICENSE", "/NOTICE", "hatch_build.py",
+  "/README.md", "/LICENSE", "/NOTICE", "/hatch_build.py",
 ]
 
 [tool.ruff]
@@ -341,6 +341,7 @@ files = [
     "roboglot",
     "adapters",
     "bridge",
+    "hatch_build.py",
     "docs/assets",
     "scripts/docs_blocks.py",
     "scripts/adapters_docs.py",
@@ -354,6 +355,10 @@ files = [
     "scripts/check_dist.py",
     "scripts/public_surface.py",
 ]
+# Each adapter's `hatch_build.py` is a copy of the root's, and mypy refuses to check one module
+# name found in more than one file. tests/test_pypi_readme.py holds every copy to the root's byte
+# for byte, so checking the root's checks them all.
+exclude = ['^adapters/[^/]+/hatch_build\.py$']
 ignore_missing_imports = true
 warn_unused_ignores = false
 check_untyped_defs = true

@@ -171,6 +171,15 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   points at `stand_up`, and every verb that needs it standing is refused. A duck that has just
   come up reads `unknown` for the 0.2 seconds robotd's measure takes. An older robotd gives no such
   measure, and there a duck reads as it did.
+- **Each adapter's PyPI page links to files in this repository at the tag of its release.** An
+  adapter's README is its PyPI page, and it linked to the adapter's page under `docs/` on `main`.
+  A published page never changes and `main` does, so an adapter's page lost each link whose file
+  was moved or removed there, as the core's did until 0.35.0 moved its links to its tag. Each
+  adapter now carries a copy of the core's `hatch_build.py`, which rewrites the README for the
+  page as the release is built. A wheel built from the adapter's sdist carries the same page, and
+  the release check holds every page to the tag. The README files are unchanged. The
+  Documentation and Changelog links in each page's sidebar still go to `main`, so they open the
+  newest pages. The pages of 0.35.0 and earlier keep the links they were published with.
 
 ### Documentation
 
