@@ -224,9 +224,10 @@ wrote or read, and the rate and where that came from.
 
 ### 4. Point a run at it
 
-In the first terminal. **The run folds the arm to its rest pose as soon as it has connected,**
-with no count for your hands, and again at its end. So start with the arm lying in its fold and
-your hands out of its way, one of them on its power switch the first time:
+In the first terminal. **The run folds the arm to its rest pose once it has connected,** after a
+count of 3 seconds for your hands where the arm is away from its pose, and again at its end. So
+start with the arm lying in its fold and your hands out of its way, one of them on its power
+switch the first time:
 
 ```bash
 roboglot run task.glot --robot arm-01 --policy-url http://127.0.0.1:9875 --llm openai
@@ -402,8 +403,11 @@ Roboglot finds the token where huggingface_hub does: in `HF_TOKEN`, then
 
 `roboglot policy serve` fetches its checkpoint through huggingface_hub, which sends the token
 wherever `HF_ENDPOINT` points, and answers a pinned checkpoint from its cache (`HF_HUB_CACHE`,
-`HUGGINGFACE_HUB_CACHE`, `HF_HOME`, `XDG_CACHE_HOME`) without asking. Each of those that came
-from a project's `.env` is said on stderr before anything is fetched.
+`HUGGINGFACE_HUB_CACHE`, `HF_HOME`, `XDG_CACHE_HOME`) without asking. An `HF_ENDPOINT` that came
+from a project's `.env`, or a `HUGGINGFACE_CO_STAGING` it turns on, which sends every request to
+Hugging Face's staging Hub, is refused before anything is fetched, by `policy serve` and `policy
+check` alike, naming the file: export it in your shell to use another Hub. Each of the cache's
+names that came from one is said on stderr, and the serve goes on.
 
 ### What it costs
 

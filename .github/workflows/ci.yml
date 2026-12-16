@@ -414,11 +414,11 @@ jobs:
         run: python scripts/check_dist.py dist
       # PyPI's own reading of each file's metadata and page, a warning failing as an error does. The
       # release is pinned here and stands in no lock, as the hooks' runner is.
-      - name: All 22 files pass twine's strict check
+      - name: All 18 files pass twine's strict check
         run: |
           set -euo pipefail
           files=(dist/*.whl dist/*.tar.gz)
-          test "${#files[@]}" -eq 22
+          test "${#files[@]}" -eq 18
           uvx twine==7.0.0 check --strict dist/*.whl dist/*.tar.gz
       - name: Every adapter's wheel at once, and each one's mock runs a task
         shell: bash
@@ -439,7 +439,7 @@ jobs:
 
           rows = json.loads(roboglot("doctor", "--json").stdout)["adapters"]
           adapters = [r["name"] for r in rows if r["kind"] == "adapter"]
-          assert len(adapters) == 10 and all(r["adapter_installed"] for r in rows if r["kind"] == "adapter"), rows
+          assert len(adapters) == 8 and all(r["adapter_installed"] for r in rows if r["kind"] == "adapter"), rows
           hello = set(load_glot("../tasks/hello-world.glot").frontmatter.verbs.allow)
           failed = []
           for adapter in adapters:
@@ -484,8 +484,8 @@ jobs:
           python - <<'PY'
           import json
           rows = json.load(open("report.json"))["adapters"]
-          # ten adapters, none here, and the row of bodies Roboglot only describes (ADR-0077)
-          assert len(rows) == 11, rows
+          # eight adapters, none here, and the row of bodies Roboglot only describes (ADR-0077)
+          assert len(rows) == 9, rows
           assert not any(r["adapter_installed"] or r["installed"] for r in rows), rows
           (described,) = [r for r in rows if r["kind"] == "described"]
           assert len(described["backends"]) >= 12, described
@@ -513,16 +513,6 @@ jobs:
           set -euo pipefail
           uv pip install --python bare dist/roboglot_lerobot-*.whl
           ./bare/bin/roboglot list-verbs --robot lerobot:mock | grep -q move_joints
-      - name: A body over another package's family brings that package with it
-        shell: bash
-        run: |
-          set -euo pipefail
-          uv venv --python 3.12 thin
-          uv pip install --python thin dist/roboglot-*.whl dist/roboglot_microduck-*.whl dist/roboglot_huebot-*.whl
-          ./thin/bin/roboglot list-verbs --robot huebot:mock > verbs.txt
-          grep -q stand_up verbs.txt
-          ! grep -q gaze verbs.txt
-          ./thin/bin/roboglot doctor --robot huebot:mock --json > report.json
       - name: A family over another package's binding brings that package with it
         shell: bash
         run: |

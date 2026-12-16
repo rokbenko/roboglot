@@ -33,7 +33,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass, replace
 from typing import Any, Literal, Protocol, TypeVar
 
-from roboglot.adapters.base import HandResult, RestResult, let_go_if_any
+from roboglot.adapters.base import HandResult, RestResult, let_go_if_any, reads_at_rest_if_any
 
 
 class Person(Protocol):
@@ -138,11 +138,30 @@ and then the hands away, and the fold used to start a few milliseconds after the
 the hands still holding the arm. Three seconds is a deliberate letting go and no longer; a
 Ctrl-C or `q` during them stops the command before anything has moved."""
 
-FOLDING_IN = (
-    "folding {name} to its rest pose in {seconds:.0f} s: take your hands away from it now. "
-    "Ctrl-C or q stops it before it moves"
-)
-"""Said as `HANDS_AWAY_S` begins, once the arm is connected and holding itself up again."""
+HANDS_AWAY = "folding {name} to its rest pose in {seconds:.0f} s: take your hands away from it now"
+"""Said as `HANDS_AWAY_S` begins, once the arm is connected and holding itself up again, and then
+what stops it, in the words of whoever hears it (`folding_in`)."""
+
+STOPS_AT_THE_KEYS = "Ctrl-C or q stops it before it moves"
+"""What stops the count at a terminal whose keys the kill switch reads: `roboglot run`,
+`roboglot robot release` and `roboglot doctor`."""
+STOPS_ON_CTRL_C = "Ctrl-C stops it before it moves"
+"""What stops it at the terminal of a `roboglot drive` session as it connects, where a Ctrl-C is
+the one press: no key reader is running yet."""
+STOPS_ON_THE_PAGE = "Stop in the page stops it before it moves"
+"""What stops it behind the page, in the words its runs give its Stop (`roboglot ui`): Ctrl-C
+there ends the page and every run, and no key reaches the run."""
+
+FOLDING_IN = HANDS_AWAY + ". " + STOPS_AT_THE_KEYS
+"""The count's line at a terminal whose keys the kill switch reads (`STOPS_AT_THE_KEYS`)."""
+
+
+def folding_in(name: str, stops: str | None) -> str:
+    """The count's line for `name`, with what stops it where `stops` names it, and without where
+    the one who hears it has no stop of their own to be told of (an MCP session)."""
+    said = HANDS_AWAY.format(name=name, seconds=HANDS_AWAY_S)
+    return f"{said}. {stops}" if stops else said
+
 
 CLEAR_THE_WAY = (
     "the arm did not reach its rest pose ({why}), so it is holding itself up where it stopped. "
@@ -544,6 +563,61 @@ async def fold_unless_stopped(
     # a `stopped` that failed is no stop, so the fold goes on alone. Awaited directly, so a
     # cancellation of this call is passed on to the fold and waited out with it
     return await folding
+
+
+def hands_away_for(transport: Any) -> bool:
+    """Whether the count before the first fold after a connect is for this body, its read aside:
+    one handed to people (`supports_hand_off`), with a rest pose, and not in a person's hands.
+    Somebody may be holding such an arm up through its connect, so a press while it connects
+    holds it where it is, as a press in the count does (`count_hands_away`)."""
+    return (
+        bool(getattr(transport, "supports_hand_off", False))
+        and getattr(transport, "rest_pose", None) is not None
+        and getattr(transport, "in_hand", None) is not True
+    )
+
+
+async def count_hands_away(
+    transport: Any,
+    *,
+    say: Callable[[str], None],
+    stops: str | None,
+    stopped: Callable[[], Awaitable[Any]] | None = None,
+    pressed: Callable[[], bool] = lambda: False,
+) -> bool:
+    """The count before the first fold after a connect, and whether that fold may go ahead.
+
+    Connecting takes torque off for a moment, so somebody supports an arm that is not lying in
+    its fold through the connect, and the first fold then drove it to its pose at once, under
+    those hands. `HANDS_AWAY_S` first, said in `folding_in`'s words with `stops`, what stops it
+    for whoever hears it, on the transport's clock, and stopped by `stopped` (a fresh press,
+    `fold_unless_stopped`) or by a press `pressed` already sees.
+
+    Only a body handed to people (`supports_hand_off`) with a rest pose, not in a person's hands,
+    and only where its own read does not find it at the pose (`reads_at_rest_if_any`): an arm
+    lying in its fold, nearly every time, goes on with no wait and nothing said. One whose read
+    cannot tell is counted over, since the fold may move it. A dry run is the caller's to leave
+    out. `say` is the caller's, and what it raises is not let past the count.
+
+    True where the fold may go ahead; False where a person's stop came, before the line, as it
+    was said or during the count, and then nothing has moved. A cancel or an interrupt during it
+    goes on up as it came: the caller's close is what must then fold nothing."""
+    if not hands_away_for(transport):
+        return True
+    if await reads_at_rest_if_any(transport) is True:
+        return True
+    if pressed():
+        return False  # one while the arm connected or was read: nothing moves after it
+    with contextlib.suppress(Exception):
+        say(folding_in("the arm", stops))
+    if pressed():
+        return False  # one as the line was said, which a watch begun after it may lose
+    try:
+        # `HANDS_AWAY_S` read as it runs, as the hand-back's count reads it
+        await fold_unless_stopped(functools.partial(transport.sleep, HANDS_AWAY_S), stopped)
+    except FoldStopped:
+        return False
+    return True
 
 
 async def release_where_it_stands(

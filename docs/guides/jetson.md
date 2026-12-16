@@ -100,13 +100,10 @@ Use `tegrastats`, whose `GR3D_FREQ` field is the GPU, or `jtop` from `jetson-sta
 same numbers with a screen around them. The host daemon reads one `tegrastats` line for
 `roboglot doctor --host`.
 
-**Two of Roboglot's ten bodies can carry a Jetson.** There the host daemon, and perhaps an LLM
-server, share a board with a robot's control loop ([below](#beside-a-robots-own-daemon)).
-
-* **A ToddlerBot** has one on its back, and `bridge/toddlerbot/` is the daemon that runs there
-  ([adapters/toddlerbot/README.md](../adapters/toddlerbot/README.md)).
-* **One of MOSS's builds** puts a Jetson Orin Nano Super in the rover, where MOSS's own stack
-  runs and Roboglot's bridge beside it ([adapters/moss/README.md](../adapters/moss/README.md)).
+**One of Roboglot's eight bodies can carry a Jetson.** There the host daemon, and perhaps an
+LLM server, share a board with a robot's control loop ([below](#beside-a-robots-own-daemon)).
+A ToddlerBot has one on its back, and `bridge/toddlerbot/` is the daemon that runs there
+([adapters/toddlerbot/README.md](../adapters/toddlerbot/README.md)).
 
 The Microduck's onboard computer is a Radxa Zero 3W on an alpha and Seeed's RK3566 board on a
 beta, and the Open Duck Mini's is a Raspberry Pi Zero 2 W, and none of them is a Jetson. For

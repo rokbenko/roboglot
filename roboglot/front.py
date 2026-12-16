@@ -1070,12 +1070,17 @@ class Front:
 
     def _stop_on_loop(self) -> None:
         """On the loop's thread: name the stop, unless something else already stopped the run,
-        and set the abort."""
+        and set the abort. A Stop somebody pressed is told to the run as a person's whatever
+        stopped it first (`AgentLoop.a_person_stopped`): a heartbeat that had failed kept the
+        abort's reason, and the count before an arm's first fold never heard the Stop."""
         from roboglot.agent.loop import STOP_BUTTON
 
         agent = self._agent
         if agent is None or self._finished:
             return
+        gone = self._gone()
+        if not gone and callable(told := getattr(agent, "a_person_stopped", None)):
+            told()
         if not agent.executor.abort.is_set() and not agent.stop_reason:
-            agent.stop_reason = PAGE_GONE if self._gone() else STOP_BUTTON
+            agent.stop_reason = PAGE_GONE if gone else STOP_BUTTON
         agent.executor.abort.set()

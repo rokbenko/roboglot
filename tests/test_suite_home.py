@@ -25,8 +25,6 @@ import pytest
 
 from tests import conftest, support
 
-REPO = Path(__file__).resolve().parents[1]
-
 
 def _memory() -> Path:
     from roboglot.memory import memory_dir
@@ -90,13 +88,6 @@ def _expanded_home() -> Path:
     return Path(os.path.expanduser("~"))
 
 
-def _moss_runs() -> Path:
-    bridge = support.load_script(
-        REPO / "bridge" / "moss" / "roboglot_moss_bridge.py", "moss_bridge_home"
-    )
-    return Path(bridge.runs_dir())
-
-
 def _duck_config() -> Path:
     """The body's own config file, read by the Open Duck bridge and camera daemon: their
     `--duck-config` default, expanded as they expand it."""
@@ -112,7 +103,6 @@ ROADS: dict[str, Callable[[], Path]] = {
     "sim-air": _sim_air,
     "policy-token": _policy_token,
     "ui-token-folder": _ui_token_folder,
-    "moss-runs": _moss_runs,
     "duck-config": _duck_config,
     "home": _home,
     "expanded-home": _expanded_home,

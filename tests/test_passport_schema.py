@@ -26,9 +26,14 @@ SCHEMAS = {
     for name in ("passport", "message")
 }
 VECTORS = PASSPORT_DIR / "vectors"
-#: Vectors whose fault no schema can see: a reader refuses them for size, duplicates, or dates
-#: that are each well formed but too far apart.
-BEYOND_A_SCHEMA = {"oversized.json", "duplicate-member.json", "too-long-validity.json"}
+#: Vectors whose fault no schema can see: a reader refuses them for size, duplicates, nesting
+#: past 32 levels, or dates that are each well formed but too far apart.
+BEYOND_A_SCHEMA = {
+    "oversized.json",
+    "duplicate-member.json",
+    "too-deep.json",
+    "too-long-validity.json",
+}
 #: Talk messages, which `message.schema.json` describes and test_passport_vectors reads.
 MESSAGES = {"unsigned-say.json"}
 

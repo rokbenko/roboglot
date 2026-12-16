@@ -1,4 +1,4 @@
-"""Set Roboglot's version, in the eleven places that have to agree.
+"""Set Roboglot's version, in the nine places that have to agree.
 
 The core and each adapter carry their own `__version__`, because an adapter's sdist contains
 only its own source and cannot read the core's. They are released together and must not

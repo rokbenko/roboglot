@@ -67,7 +67,8 @@ sudo systemctl restart bluetooth
 6. **Rename each `.env` variable and shell export** from `OLD_` to `ROBOGLOT_`, the tokens for
    the Open Duck, the Jetson, the MOSS rover, the ToddlerBot and the policy server among them.
    `OLD_CACHE_DIR`, `OLD_LEROBOT_SIM_ASSETS`, `OLD_MICRODUCK_ASSETS`, `OLD_MUJOCO_BODY` and
-   `OLD_MUJOCO_SHADOWS` went with the simulators: delete them. `ROBOGLOT_REGISTRY_DIR` and
+   `OLD_MUJOCO_SHADOWS` went with the simulators: delete them. One renamed anyway is named on
+   stderr each time Roboglot runs, as doing nothing. `ROBOGLOT_REGISTRY_DIR` and
    `ROBOGLOT_ONBOARD_DIR` are never taken from a `.env`, so export them in the shell.
 
 7. **In your MCP client,** make the command `roboglot`, name the server's entry `roboglot`, and
@@ -139,9 +140,13 @@ a word. Replace every one.
 
 ### The MOSS rover
 
-13. **Install the bridge** as [bridge/moss/README.md](../../bridge/moss/README.md) says, once
-    the earlier unit is stopped: the README's last line starts the new one, which cannot take
-    port 9876 while the earlier bridge holds it. Its lines write a new token to
+> [!NOTE]
+> Roboglot 0.36.0 removed the MOSS adapter, so this step only applies to an upgrade to 0.35.0.
+
+13. **Install the bridge** as
+    [bridge/moss/README.md](https://github.com/rokbenko/roboglot/blob/v0.35.0/bridge/moss/README.md)
+    says, once the earlier unit is stopped: the README's last line starts the new one, which
+    cannot take port 9876 while the earlier bridge holds it. Its lines write a new token to
     `/etc/roboglot/moss-bridge.token`, so read the new one into `ROBOGLOT_MOSS_TOKEN` on your
     computer.
 

@@ -669,6 +669,27 @@ class RosbridgeWs:
             )
         return None
 
+    def _odom_quiet(self) -> str | None:
+        """Why the base's own odometry says its driver may be gone while the link lives, for the
+        heartbeat, or None: /odom had a pace and has brought nothing for longer than its own
+        window, five of that pace and a floor at least (`_Pace.window`, held as the heartbeat's
+        is, so a batching driver's first burst keeps its run until its next batch is due). A base
+        that never had a pace, or whose /odom the address leaves out, is not judged. Unlike
+        `_base_quiet`, a first burst that is not yet late is no verdict here: it fails a beat only
+        once its window has passed."""
+        with self._lock:
+            odom = self._odom_arrivals
+            at, window = odom.at, odom.window()
+        if at is None or window is None or self.endpoint.odom is None:
+            return None
+        age = time.monotonic() - at
+        if age <= window:
+            return None
+        return (
+            f"{self.endpoint.odom} has brought nothing for {age:.1f} s, longer than the "
+            f"{window:.1f} s its pace gives it"
+        )
+
     def _quiet(self, *, held: bool = True) -> str | None:
         """Why the link's own streams say it may be gone, or None: nothing has come on any topic
         this transport subscribes for longer than its window (`_window`, `held` as there). None
@@ -1270,12 +1291,18 @@ class RosbridgeWs:
         past it is silent, whether or not the bridge has rosapi: a quiet beat asks the bridge
         for its topic list in the background, and the answer is life when it comes, but no beat
         waits on it, so a link that is gone is noticed as soon with rosapi as without. A stream
-        that stopped over a link that answers keeps its run only while the bridge answers each
-        ask before the next beat: an answer later than that leaves the next beat silent too, and
-        the run ends at that second silent beat (`SILENT_BEATS`), within the window and two beats
-        of the last sign of life, as on a link that is gone. A stream is not judged before its
-        pace is known, so a base whose /odom comes once every two seconds is not quiet between
-        its first messages.
+        is not judged before its pace is known, so a base whose /odom comes once every two
+        seconds is not quiet between its first messages.
+
+        /odom is the base's own telemetry, and it is judged by its own pace while the link lives
+        (`_odom_quiet`): once it had a pace and has brought nothing for longer than its own
+        window, five of that pace and a floor at least, a beat is silent however the bridge
+        answers or the camera streams, and the second such beat in a row fails, about two
+        seconds after the last message of a base at 10 Hz. Its driver has died, or it is a base
+        that publishes odometry only while it moves, and a pilot driving on would drive blind.
+        It used to keep its run for as long as the bridge answered each ask
+        before the next beat, or anything else came. A base whose /odom never had a pace is not
+        judged so.
 
         With none, on a bridge that answered at connect, a beat asks once the last sign of life
         is a floor old, and a beat is silent only once its ask has gone unanswered `ANSWER_WAIT_S`,
@@ -1293,13 +1320,19 @@ class RosbridgeWs:
         lives = [t for t in (heard, answered) if t is not None]
         life = max(lives) if lives else None
         window = self._window()
+        gone = "the link may be gone"
         if window is not None:
             if life is not None and now - life <= window:
-                self._silent_beats = 0
-                return
-            silent = self._quiet() or f"nothing has come over it for more than {window:.1f} s"
-            if answered is not None and not self._asks:
-                self._ask_in_background()  # its answer is life when it comes; this beat is silent
+                # the link lives; the base's own telemetry is judged by its own pace
+                if (odom_quiet := self._odom_quiet()) is None:
+                    self._silent_beats = 0
+                    return
+                silent, gone = odom_quiet, "the base's own driver may be gone"
+            else:
+                silent = self._quiet() or f"nothing has come over it for more than {window:.1f} s"
+                if answered is not None and not self._asks:
+                    # its answer is life when it comes; this beat is silent
+                    self._ask_in_background()
         elif answered is None or life is None:
             return  # nothing to go by but the socket, which reads up
         else:
@@ -1322,7 +1355,7 @@ class RosbridgeWs:
         if self._silent_beats >= SILENT_BEATS:
             raise HeartbeatError(
                 f"rosbridge at {self.endpoint.url} reads connected, but {silent}, "
-                f"{self._silent_beats} beats in a row, so the link may be gone"
+                f"{self._silent_beats} beats in a row, so {gone}"
             )
 
     async def stop(self) -> None:

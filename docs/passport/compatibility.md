@@ -86,7 +86,7 @@ what happened. Until then it is a plugin like any other, and Roboglot claims not
 ## What a reader of its own needs
 
 Somebody writing a reader in another language needs very little: a JSON parser that can report
-duplicate members, a base64url decoder, a base58 decoder for the `did:key`, SHA-256 and Ed25519
+duplicate members and reads 32 levels of nesting, a base64url decoder, a base58 decoder for the `did:key`, SHA-256 and Ed25519
 verification. Every mainstream language has all of them. To take part in meetings it also needs a
 Bluetooth LE stack that reports an advert's service data and its signal strength, as phones and
 Linux machines with BlueZ do. The [vectors](vectors/README.md) say what the result

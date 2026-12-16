@@ -57,7 +57,7 @@ token_file_is_a_file_or_die() {
 # group and mode right, as it always has: that is how an install from before the group fix is
 # repaired. It knows it by the path, which is its own, and checks the shape as well: root's, one
 # line of 64 hexadecimal characters, what openssl rand -hex 32 writes. The shape alone proves
-# nothing, since the MOSS bridge's and the Jetson daemon's READMEs write their tokens the same.
+# nothing, since the Jetson daemon's README writes its token the same.
 token_file_is_ours_or_die() {
   local owner group mode
   token_file_is_a_file_or_die

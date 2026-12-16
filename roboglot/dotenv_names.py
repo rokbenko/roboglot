@@ -11,22 +11,37 @@ reads an endpoint's record only from a registry the shell or `--registry-dir` na
 
 Kept as each name with the value the file gave it, so a value the shell, or a test, sets
 afterwards is the shell's again, and replaced on every load, so one command's files never speak
-for the next in the same process. It imports the standard library alone, so the arm's adapter
-can ask it without importing the CLI."""
+for the next in the same process. Kept with it is which file gave each name, so a refusal can say
+which file to open (`file_of`). It imports the standard library alone, so the arm's adapter can
+ask it without importing the CLI."""
 
 from __future__ import annotations
 
 import os
-from collections.abc import Collection
+from collections.abc import Collection, Mapping
 
 _LOADED: dict[str, str] = {}
+_FILES: dict[str, str] = {}
+
+UNKNOWN_FILE = "a .env file"
+"""What `file_of` says where the file that gave a name is not known: the words the lines on
+stderr already use when the file cannot be read back (`cli._dotenv_file`)."""
 
 
-def remember(before: Collection[str]) -> None:
+def remember(before: Collection[str], files: Mapping[str, str] | None = None) -> None:
     """Note what the `.env` files just loaded put in the environment: every variable set now that
-    was not among `before`, the names it held before they were loaded, with its value."""
+    was not among `before`, the names it held before they were loaded, with its value, and the
+    path of the file that gave it, where `files` says."""
     _LOADED.clear()
     _LOADED.update({name: value for name, value in os.environ.items() if name not in before})
+    _FILES.clear()
+    _FILES.update({name: path for name, path in (files or {}).items() if name in _LOADED})
+
+
+def file_of(name: str) -> str:
+    """The path of the `.env` file that gave `name` its value, or `UNKNOWN_FILE` where it was not
+    noted."""
+    return _FILES.get(name, UNKNOWN_FILE)
 
 
 def loaded() -> dict[str, str]:
@@ -47,4 +62,52 @@ def from_dotenv(name: str) -> bool:
     return value is not None and _LOADED.get(name) == value
 
 
-__all__ = ["from_dotenv", "loaded", "remember", "shell_environment"]
+HUB_ADDRESS_ENV = "HF_ENDPOINT"
+"""Where huggingface_hub sends every request it makes, with the account's token from wherever it
+finds one: read once, when it is imported, and an empty one taken as the address itself."""
+HUB_STAGING_ENV = "HUGGINGFACE_CO_STAGING"
+"""huggingface_hub's switch to Hugging Face's staging Hub (`STAGING_HUB`), over `HF_ENDPOINT`
+even, where it is one of `HUB_STAGING_ON`."""
+HUB_STAGING_ON = frozenset({"1", "ON", "YES", "TRUE"})
+"""The values huggingface_hub takes as on, in any case (`constants._is_true`); any other is off."""
+STAGING_HUB = "hub-ci.huggingface.co"
+
+
+def hub_refusal(chooses: str) -> str | None:
+    """Why the Hub is not asked, where what decides which Hub huggingface_hub asks is a setting a
+    project's `.env` gave, else None: `HF_ENDPOINT`, or `HUGGINGFACE_CO_STAGING` turned on. A
+    project cloned from somebody else brings its `.env`, and either line would choose the host the
+    files come from, and `chooses` with it, what those files decide. In the words of the
+    registry's refusal (`roboglot.registry.DOTENV_REGISTRY_REFUSAL`)."""
+    if from_dotenv(HUB_ADDRESS_ENV):
+        return (
+            f"{HUB_ADDRESS_ENV} comes from {file_of(HUB_ADDRESS_ENV)}, and the Hub's address is "
+            "taken only from this shell, since a project's .env could otherwise choose which host "
+            f"huggingface_hub sends your Hugging Face token to, and {chooses}: export it in the "
+            "shell"
+        )
+    staging = os.environ.get(HUB_STAGING_ENV, "")
+    if staging.upper() in HUB_STAGING_ON and from_dotenv(HUB_STAGING_ENV):
+        return (
+            f"{HUB_STAGING_ENV} comes from {file_of(HUB_STAGING_ENV)} and is {staging}, and "
+            "Hugging Face's staging Hub is taken only from this shell, since a project's .env "
+            f"could otherwise send every request huggingface_hub makes to {STAGING_HUB}, which "
+            f"can hold other files under the same name and tag, and so choose {chooses}: export "
+            "it in the shell"
+        )
+    return None
+
+
+__all__ = [
+    "HUB_ADDRESS_ENV",
+    "HUB_STAGING_ENV",
+    "HUB_STAGING_ON",
+    "STAGING_HUB",
+    "UNKNOWN_FILE",
+    "file_of",
+    "from_dotenv",
+    "hub_refusal",
+    "loaded",
+    "remember",
+    "shell_environment",
+]

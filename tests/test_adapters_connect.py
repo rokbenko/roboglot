@@ -60,7 +60,6 @@ def test_each_block_names_its_own_adapters_page() -> None:
 def test_a_default_address_is_the_one_its_transport_uses() -> None:
     from roboglot_alohamini.zmq_host import split_address as alohamini_split
     from roboglot_microduck.transports.jsonrpc_unix import default_address
-    from roboglot_moss import split_address as moss_split
     from roboglot_open_duck.bridge import OpenDuckBridge
     from roboglot_rosbridge.ws import DEFAULT_ADDRESS
     from roboglot_toddlerbot.bridge import ToddlerBotBridge
@@ -72,15 +71,11 @@ def test_a_default_address_is_the_one_its_transport_uses() -> None:
     assert BLOCKS["toddlerbot"]["bridge"].default == ToddlerBotBridge().address
     assert xlerobot_split(BLOCKS["xlerobot"]["zmq"].default) == xlerobot_split(None)
     assert alohamini_split(BLOCKS["alohamini"]["zmq"].default) == alohamini_split(None)
-    assert moss_split(BLOCKS["moss"]["cockpit"].default) == moss_split(None)
 
 
 def test_a_backend_with_no_default_is_one_its_transport_refuses_without_an_address() -> None:
-    from roboglot_huebot.body import NO_ADDRESS
     from roboglot_lerobot.real import check_port
 
-    assert BLOCKS["huebot"]["jsonrpc"].default is None
-    assert "needs --address" in NO_ADDRESS
     assert BLOCKS["lerobot"]["real"].default is None
     with pytest.raises(Exception, match="--address must be the arm's serial port"):
         check_port("")
@@ -91,7 +86,6 @@ def test_a_backend_with_no_default_is_one_its_transport_refuses_without_an_addre
     [
         ("open_duck", "bridge", "roboglot_open_duck.bridge"),
         ("toddlerbot", "bridge", "roboglot_toddlerbot.bridge"),
-        ("moss", "cockpit", "roboglot_moss.cockpit"),
     ],
 )
 def test_a_token_variable_is_the_one_its_transport_reads(
@@ -101,7 +95,7 @@ def test_a_token_variable_is_the_one_its_transport_reads(
 
 
 def test_a_body_that_takes_no_token_names_no_variable() -> None:
-    takers = {("open_duck", "bridge"), ("toddlerbot", "bridge"), ("moss", "cockpit")}
+    takers = {("open_duck", "bridge"), ("toddlerbot", "bridge")}
     for adapter, blocks in BLOCKS.items():
         for backend, block in blocks.items():
             if (adapter, backend) not in takers:

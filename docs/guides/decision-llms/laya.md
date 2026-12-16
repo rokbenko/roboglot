@@ -20,6 +20,10 @@ Three checkpoints, all pulled from Hugging Face the first time one is asked for:
 
 The bundle repo holds all three, `english` at the root and the other two in subfolders, and
 `snapshot_download` fetches only the one asked for. It wants Python 3.10 and up.
+`snapshot_download` fetches from wherever `HF_ENDPOINT` points, with your Hugging Face token
+where it finds one, so an `HF_ENDPOINT` that came from a project's `.env`, or a
+`HUGGINGFACE_CO_STAGING` it turns on, stops the run before anything loads, naming the file.
+Export it in your shell to use another Hub.
 
 ## What you need
 

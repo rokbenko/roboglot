@@ -22,8 +22,9 @@ otherwise. A tag with words before its number, `daemon-v0.16.1`, is compared wit
 newest tag that starts with the same words. A release-pinned module compared with `main` would
 be red by design, and a branch-pinned one compared with `main` would be red by accident.
 
-One repository can be what another one installs: MOSS's Software.md installs dimOS at one commit,
-so that commit is what a rover runs, and dimOS's newest is not. A module says so in
+One repository can be what another one installs: a robot's install page can install the framework
+it runs on at one commit, so that commit is what the robot runs, and the framework's newest is
+not. A module says so in
 `INSTALLED_BY`, a mapping of `owner/repo` to the page of the module's own repository that installs
 it, and its refs there are compared at the commit that page names at the module's own baseline,
 so what upstream does past that commit is no drift until the page names a later one. A page that
@@ -241,7 +242,7 @@ def _offline_path(root: Path, url: str) -> Path:
 
 class Cache:
     """Every URL asked once per run, whichever modules cite it, and whatever it answered:
-    huebot's refs are the Microduck's files, a file cited forty times is one request, and a
+    a file several modules cite, or one module forty times, is one request, and a
     URL that failed is not asked forty times more. A host that costs `HOST_FAILURES` slow
     failures running, with no answer from it between them, is asked nothing else that night,
     and the refs it holds up say what the last of them was. Past `deadline`, a reading of
@@ -423,7 +424,7 @@ def cited_of(module: ModuleType) -> tuple[list[Cited], list[str]]:
 
 INSTALLED = "installed by"
 """The kind of a baseline that is the commit a page of the module's own repository installs. It is
-read in a sentence: `dimensionalOS/dimos installed by Software.md at a7d19f7`."""
+read in a sentence: `acme/engine installed by Install.md at a7d19f7`."""
 
 
 def declared_baseline(module: ModuleType, repo: str) -> Baseline:
@@ -788,7 +789,7 @@ def check_module(
     """Every ref of one module against its baseline, with the versions it names checked too.
 
     `seen` is the refs earlier modules already judged, keyed by file and line, so a module whose
-    refs are another's (Huebot reads the Microduck's protocol at the Microduck's pin) reports
+    refs are another's (a body that reads another adapter's protocol at that adapter's pin) reports
     them once, under the module that owns them."""
     report = Report(
         name=name,

@@ -347,6 +347,22 @@ Roboglot sends no walk while the sequence runs. Both labels and `safety.limp` re
 as `safety.fallen` does, and a verb that was walking [stays held](#when-a-walk-goes-out) until it
 ends.
 
+**A duck on its front.** robotd's `safety.fallen` is a trunk more than 60 degrees over, and its own
+answer to a fall can leave a duck on its front at 58, labelled `walk` and not fallen. From
+`daemon-v0.21.0` robotd measures up itself, off `safety.gravity`, and Roboglot goes by that: a duck
+labelled `walk` or `stand` reads `unknown` until every frame of 0.2 s has said it is up. Every verb
+that needs the duck standing is refused it, and nothing goes out:
+
+```text
+cannot walk: posture is unknown (robotd measures the duck's trunk 58 degrees from upright, past the 26 it calls up, so it is not up: run stand_up), so Roboglot cannot tell it is standing
+```
+
+A duck that has just come up, or whose frames carried no gravity a moment ago, reads `unknown`
+for those 0.2 s too, and says robotd has not measured it up for them yet. A walk already going is
+held on the label and `safety.fallen` alone, as before. A robotd before `daemon-v0.21.0` gives no
+such measure, so there the label and the 60 degrees of `safety.fallen` are all there is, and a duck
+on its front still reads `standing`.
+
 **When `stand_up` asks.** It reads the duck before it sends anything, and sends
 `robot.enable {on: true}` only to:
 
@@ -752,7 +768,7 @@ Roboglot.
 | `daemon-v0.17.9` | the look-around takes the head over rather than adding to it, easing the commanded head back to the middle as it fades in |
 | `daemon-v0.18.8` | `robot.do` plays an emotion as well as a skill, during which robotd holds the twist at zero and reports it so |
 | `daemon-v0.19.0` | robotd can walk the duck to a laser dot. The walk a robot is seeded with went back to an older network (`velstand.onnx`, below). `mediad`'s console port answers on the robot's own loopback alone, where the ssh forward this page uses still reaches it |
-| `daemon-v0.21.0` | robotd can play soccer with the duck, or let `autod`, a brain of its own, have it. It tries a stand-up that stalls again, and then parks the duck |
+| `daemon-v0.21.0` | robotd can play soccer with the duck, or let `autod`, a brain of its own, have it. It tries a stand-up that stalls again, and then parks the duck. It measures up itself, which Roboglot goes by, so [a duck on its front](#a-fall-and-stand_up) reads `unknown` |
 | `daemon-v0.23.2` | robotd can walk the duck after a duck or a person |
 
 <details>
@@ -932,15 +948,15 @@ Read: 2026-12-12, pinned at
 | `vx ±0.4, vy ±0.3, wz ±1.0 (rehearsal keyboard: ±0.3, ±0.3, ±1.5)` | **VERIFIED** | the velocity command ranges the walking task trains with, and the rehearsal script's full-scale keys |
 | `the policy a robotd walks on is asked for no faster twist than TRAINING_TWIST` | **UNVERIFIED** | these are the velocity task's ranges, and a robotd from `daemon-v0.13.0` walks on `velstand.onnx` from `pollen-robotics/microduck-policies`, which Roboglot has not traced to this config. Roboglot's own [caps](#what-limits-a-twist) stay inside them, and its contact odometry takes the duck's top speed from them |
 
-## What Huebot shares with it
+## What another body of the family shares with it
 
-Its verbs and its transport also drive [Huebot](../huebot/README.md), whose shim is to answer the
-same calls.
+Its verbs and its transport can also drive another robot that answers the same calls, as a body of
+this family in a package of its own. No such package ships now.
 
-* **What differs is one record each,** `roboglot_microduck/body.py` and `roboglot_huebot/body.py`
+* **What differs is one record,** a `Body` of `roboglot_microduck/body.py`
   ([ADR-0075](../../adr/0075-an-adapter-is-a-family-a-body-file-and-a-binding.md)). So a fix to the
-  verbs or the transport is a fix to both robots.
+  verbs or the transport is a fix to every body of the family.
 * **A Microduck-only thing in them,** mediad's camera, odometry, the map, the head, stays behind
   that record.
-* **Huebot reads the protocol's refs on this page** through its own `upstream_api.py`, which
-  imports them from the Microduck's by name, so a re-pin here moves both.
+* **Such a package reads the protocol's refs on this page** through an `upstream_api.py` of its
+  own that imports them from the Microduck's by name, so a re-pin here moves it too.

@@ -1,4 +1,4 @@
-"""The ten robots Roboglot publishes and the bodies it only describes, as data, importing none.
+"""The eight robots Roboglot publishes and the bodies it only describes, as data, importing none.
 
 `factory.py` builds robots; this file only says which ones exist. The split matters because
 `roboglot list-adapters` and `roboglot doctor` have to render the whole table on a machine where
@@ -6,11 +6,13 @@ none of the adapters is installed, and a table that had to import an adapter to 
 not. Everything here is a string.
 
 An adapter that is installed also describes itself, through the `roboglot.adapters` entry point
-group, and a third party's adapter is discovered that way and nowhere else. The ten below
+group, and a third party's adapter is discovered that way and nowhere else. The eight below
 are only the ones Roboglot ships and supports, listed in a fixed order because the tables that
 print them are order sensitive and `tests/test_adapters.py` pins it. The last row is not an
 adapter: it lists the bodies Roboglot describes from one YAML each and drives no part of
 (ADR-0077), so that `--robot described:<name>` parses, registers and describes like any other.
+The adapters Roboglot published once and has taken out are `REMOVED`, so that a run naming one
+is told which release took it.
 
 Every backend carries a tier (ADR-0076): described, rehearsed, bound or verified, with an owner
 and a date where the rule asks for one. The marks the tables print come from the tier, so a ✅
@@ -458,43 +460,6 @@ OFFICIAL: tuple[AdapterInfo, ...] = (
         family=("humanoid",),
         route=("bridge",),
     ),
-    # Huebot's own API is closed, and its maker is writing a shim for the robot that is to answer
-    # the Microduck's JSON-RPC, so the client is stdlib and there is no SDK to probe.
-    AdapterInfo(
-        name="huebot",
-        backends=("mock", "jsonrpc"),
-        status="",
-        summary="a 25 cm biped from Leif Rydenfalk",
-        extra="roboglot[huebot]",
-        tiers={
-            "mock": _rehearsed(),
-            "jsonrpc": _bound(
-                "robotd's protocol, spoken to a shim its maker is writing for the robot, never "
-                "run on a robot"
-            ),
-        },
-        family=("biped",),
-        route=("wire",),
-    ),
-    # MOSS runs dimOS on the rover, and its only network surface is its own cockpit. Roboglot
-    # speaks the cockpit, and a bridge of its own on the rover for what the cockpit has no
-    # command for, both over HTTP with the standard library (ADR-0056).
-    AdapterInfo(
-        name="moss",
-        backends=("mock", "cockpit"),
-        status="",
-        summary="a small tracked rover that picks up litter",
-        extra="roboglot[moss]",
-        tiers={
-            "mock": _rehearsed(),
-            "cockpit": _bound(
-                "MOSS's own cockpit and Roboglot's own bridge on the rover, never run against a "
-                "rover"
-            ),
-        },
-        family=("wheeled",),
-        route=("wire", "bridge"),
-    ),
     # An industrial arm on ROS 2, a family over the rosbridge package's binding (ADR-0075). Its
     # bodies are described ones too, and `ws` is bound code refused at `make()` for every one
     # until an owner names a date (ADR-0076), so it is tiered described, the best tier any body
@@ -670,44 +635,22 @@ _CONNECT: dict[str, dict[str, Connect]] = {
             docs="docs/adapters/toddlerbot/README.md",
         ),
     },
-    "huebot": {
-        "jsonrpc": Connect(
-            address="the maker's shim, which speaks robotd's protocol: `tcp://HOST:PORT`, or "
-            "`unix:///PATH` with Roboglot on the robot itself",
-            default=None,
-            example="tcp://127.0.0.1:9870",
-            camera="Any HTTP URL that answers each request with one still image, a JPEG or a PNG. "
-            "The shim serves no picture.",
-            on_robot="The maker's shim.",
-            first="Forward the shim with `ssh -L 9870:SOCKET HUEBOT` and use "
-            "`tcp://127.0.0.1:9870`.",
-            docs="docs/adapters/huebot/README.md",
-        ),
-    },
-    "moss": {
-        "cockpit": Connect(
-            address="MOSS's cockpit on the rover, `http://HOST:8904`, with Roboglot's bridge port "
-            "as `?bridge=9876`",
-            default="http://127.0.0.1:8904?bridge=9876",
-            example="http://127.0.0.1:8904",
-            token_env="ROBOGLOT_MOSS_TOKEN",
-            camera="None to give: the nose and wrist cameras come from the rover.",
-            on_robot="The MOSS stack with its cockpit, and Roboglot's bridge from `bridge/moss` as "
-            "the `roboglot-moss-bridge` service.",
-            first="`ssh -L 8904:127.0.0.1:8904 -L 9876:127.0.0.1:9876 ROVER`, and the token from "
-            "`/etc/roboglot/moss-bridge.token` on the rover.",
-            docs="docs/adapters/moss/README.md",
-        ),
-    },
 }
-"""What connecting each real backend of the ten takes (`AdapterInfo.connect`). `rosarm:ws` has
+"""What connecting each real backend of the eight takes (`AdapterInfo.connect`). `rosarm:ws` has
 none: nobody can connect it until an owner names a date, and the page offers no fields for it."""
 
 OFFICIAL = tuple(replace(info, connect=_CONNECT.get(info.name, {})) for info in OFFICIAL)
 
 BY_NAME: dict[str, AdapterInfo] = {info.name: info for info in OFFICIAL}
-"""Every row by name, the ten adapters first and the described row last."""
+"""Every row by name, the eight adapters first and the described row last."""
 
 ADAPTERS: tuple[AdapterInfo, ...] = tuple(info for info in OFFICIAL if info.kind == "adapter")
-"""The ten rows that are adapters: what the count of adapters, the extras and the
+"""The eight rows that are adapters: what the count of adapters, the extras and the
 distributions follow (`tests/test_docs.py` holds the badge and the pages to it)."""
+
+REMOVED: dict[str, str] = {"moss": "0.36.0", "huebot": "0.36.0"}
+"""An adapter Roboglot published once and has taken out, to the release that took it out. Not a
+row: nothing lists, registers or builds one. `parse_robot_spec` names the release when `--robot`,
+a task file or a registered robot asks for one, rather than calling it unknown as if it had never
+been, and `factory._installed` leaves out what a package of the release before still declares
+under its name, so an upgrade that kept that package does not drive it as a third party's."""

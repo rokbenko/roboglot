@@ -4,7 +4,7 @@ The verbs in `verbs.py` and the transport in `transports/jsonrpc_unix.py` are wr
 every robot that answers `robotd`'s JSON-RPC. A `Body` is what is different: its description, what
 it offers, what it is called in what Roboglot says, and where to find what answers for it.
 `MICRODUCK` is here, and imports no verbs and no transport, so that a body in another package can be
-declared from this module alone (`roboglot_huebot.body`).
+declared from this module alone.
 """
 
 from __future__ import annotations
@@ -70,7 +70,7 @@ class Words:
     that differ whole."""
 
     noun: str
-    """The body in a sentence: `the duck`, `Huebot`."""
+    """The body in a sentence: `the duck`, or another body's name."""
     it: str
     """The body inside a bracket that already named it: `the duck`, `it`."""
     peer: str
@@ -78,11 +78,11 @@ class Words:
     peer_s: str
     """Its possessive: `robotd's`, `the shim's`."""
     named_peer: str
-    """What answers, on its own in a sentence: `robotd`, `Huebot's shim`."""
+    """What answers, on its own in a sentence: `robotd`, or another body's `the robot's shim`."""
     this_peer: str
     """The one on this connection: `this robotd`, `this shim`."""
     skew_subject: str
-    """Who a warning about a version names: `this robotd`, `Huebot's shim`."""
+    """Who a warning about a version names: `this robotd`, or another body's `the robot's shim`."""
     a_peer: str
     """Any of them: `a robotd`, `a peer`."""
     build: str

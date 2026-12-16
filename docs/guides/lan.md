@@ -92,11 +92,29 @@ The service goes on without a LAN record and tries again at each beacon rotation
 whose name is taken does not pile up sockets and threads while it waits. Its log says
 `radio: the LAN record was not announced:` and why, once until the reason changes.
 
-### Addresses where no robot can be
+### Addresses a robot does not post its hello to
 
-An unspecified or a multicast address in another robot's record is dropped from it, written as
-IPv4 or as an IPv4 address in IPv6. A record left with no address is no robot found.
-`lan_passed_over` in the radio's part of `status.json` counts such records.
+A robot posts its signed hello to the address another robot's record names, so some addresses
+are dropped from a record, each written as IPv4 or as an IPv4 address in IPv6:
+
+* **An unspecified or a multicast address,** where no robot can be.
+* **A loopback address,** anywhere in `127.0.0.0/8` or `::1`, unless the robot's own process
+  announced a record of that very name, address and port. A record from another machine could
+  name one and point the robot at a service of its own machine. The robot cannot tell another
+  process on its machine from another machine, since the library keeps no sender with what it
+  hears, so a record another process announced on this machine is dropped too.
+
+A record that names a link-local address is kept. Whether a robot's own record names one is another
+matter: a robot announces the address its machine would send from towards `10.255.255.255`, and
+on a cable with link-local addresses and no route beyond them it finds none, so it announces
+`127.0.0.1`, which the robot at the other end drops. A record left with no address is no robot
+found, and `lan_passed_over` in the radio's part of `status.json` counts such records.
+
+> [!WARNING]
+> Two robots run as two processes on one machine with no network at all announce `127.0.0.1`,
+> and no longer find each other over DNS-SD. With a network they announce the machine's LAN
+> address and meet as before, and on the `sim` board they meet through its own simulated
+> network, which this does not touch.
 
 **Status.** The `v=2` record is tested on fakes in the suite, and robots on the `sim` board find
 each other through a simulated network on one machine. It has not run between two machines.

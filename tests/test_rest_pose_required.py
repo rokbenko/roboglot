@@ -414,23 +414,22 @@ def test_an_adapter_from_another_release_is_refused_before_it_is_described(
 def test_an_adapter_built_on_another_is_refused_over_a_base_from_another_release(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Huebot's package is built on the Microduck's, and rosarm's on rosbridge's, so each runs the
-    other's code as its own. Its own version matching the core said nothing of the package under
-    it, which an install that upgraded one package alone leaves behind."""
+    """rosarm's package is built on rosbridge's, so it runs the other's code as its own. Its own
+    version matching the core said nothing of the package under it, which an install that
+    upgraded one package alone leaves behind."""
     import roboglot
-    import roboglot_microduck
+    import roboglot_rosbridge
     from roboglot.adapters import factory
     from roboglot.adapters.base import AdapterError
 
-    assert factory._built_on("huebot") == ("microduck",)
     assert factory._built_on("rosarm") == ("rosbridge",)
     assert factory._built_on("microduck") == ()
     major, minor, *_ = roboglot.__version__.split(".")
-    monkeypatch.setattr(roboglot_microduck, "__version__", f"{major}.{int(minor) - 1}.0")
+    monkeypatch.setattr(roboglot_rosbridge, "__version__", f"{major}.{int(minor) - 1}.0")
     with pytest.raises(
-        AdapterError, match=r"built on roboglot-microduck .* reinstall them together"
+        AdapterError, match=r"built on roboglot-rosbridge .* reinstall them together"
     ):
-        factory.describe(factory.parse_robot_spec("huebot:mock"))
+        factory.describe(factory.parse_robot_spec("rosarm:mock"))
 
 
 def test_a_workspace_moved_to_the_next_minor_is_one_release_whatever_its_metadata_says(
@@ -438,14 +437,15 @@ def test_a_workspace_moved_to_the_next_minor_is_one_release_whatever_its_metadat
 ) -> None:
     """RELEASING.md moves every version with set_version.py and runs the gates before anything is
     reinstalled, so an editable install's metadata still names the release before. The base was
-    read from that metadata, and Huebot and rosarm were refused in the release's own gates."""
+    read from that metadata, and an adapter built on another was refused in the release's own
+    gates."""
     import roboglot
-    import roboglot_huebot
-    import roboglot_microduck
+    import roboglot_rosarm
+    import roboglot_rosbridge
     from roboglot.adapters import factory
 
     major, minor, *_ = roboglot.__version__.split(".")
     bumped = f"{major}.{int(minor) + 1}.0"
-    for module in (roboglot, roboglot_huebot, roboglot_microduck):
+    for module in (roboglot, roboglot_rosarm, roboglot_rosbridge):
         monkeypatch.setattr(module, "__version__", bumped)
-    factory.describe(factory.parse_robot_spec("huebot:mock"))
+    factory.describe(factory.parse_robot_spec("rosarm:mock"))

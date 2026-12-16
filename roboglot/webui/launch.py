@@ -14,7 +14,9 @@ reaches the page is passed on Streamlit's command line, which outranks a `.strea
 or a variable a cloned project could bring: the address, CORS and XSRF protection on, no base
 path. The cookie secret, which Streamlit refuses on its command line, is this start's own, set in
 its environment, which outranks a config file too. Its usage statistics are off, and so is its
-watch on the page's files, which never change under a running page.
+watch on the page's files, which never change under a running page. Its secrets, which it puts in
+the page's environment and so in every run's, come from the home's `.streamlit/secrets.toml`
+alone, never a project's (`own_secrets_file`).
 
 **The way to it from a phone** is printed with the token in it, for every address this computer
 has on its networks, with a QR code of the first drawn in the terminal, and the page shows the same
@@ -37,7 +39,7 @@ import threading
 import time
 import urllib.request
 import webbrowser
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -252,11 +254,39 @@ COOKIE_SECRET_ENV = "STREAMLIT_SERVER_COOKIE_SECRET"
 still outranks a config file. Kept out of the runs the page starts (`jobs._child_environment`)."""
 
 
+SECRETS_FILE = (".streamlit", "secrets.toml")
+"""Where Streamlit looks for its secrets in a folder, the home's and the working folder's."""
+
+
+def own_secrets_file(shell: Mapping[str, str]) -> Path:
+    """The one secrets file Streamlit reads under `roboglot ui`: `~/.streamlit/secrets.toml` in the
+    home `shell` names, as `os.path.expanduser` finds it there, or, where it names none, the
+    page's own beside it in Roboglot's install, which no project writes to.
+
+    Streamlit puts every value at the top of a secrets file in its own environment, over the
+    shell's, after the root command has checked the `.env`, and the runs the page starts inherit
+    them as the shell's. By default it reads the working folder's too, and a project's
+    `config.toml` can name any other file, so a cloned project could set there what its `.env`
+    may not: a TLS key log, the Hub's address, a looser arm step, the registry. A home a `.env`
+    names would move `~` into the project the same way, hence the shell's."""
+    home = shell.get("USERPROFILE" if sys.platform == "win32" else "HOME")
+    if not home and sys.platform == "win32" and shell.get("HOMEPATH"):
+        home = shell.get("HOMEDRIVE", "") + shell["HOMEPATH"]
+    if not home:
+        return Path(__file__).with_name(SECRETS_FILE[0]) / SECRETS_FILE[1]
+    return Path(home).joinpath(*SECRETS_FILE)
+
+
 def streamlit_flags(bind: str, port: int) -> list[str]:
     """How Streamlit is started under `roboglot ui`. Command-line settings outrank a config file
     and the environment, so every one that decides who reaches the page is here but the cookie
-    secret, which Streamlit takes from its environment alone (`COOKIE_SECRET_ENV`)."""
+    secret, which Streamlit takes from its environment alone (`COOKIE_SECRET_ENV`), and so is the
+    one file it reads secrets from (`own_secrets_file`)."""
+    from roboglot import dotenv_names
+
     return [
+        "--secrets.files",
+        str(own_secrets_file(dotenv_names.shell_environment())),
         "--server.address",
         bind,
         "--server.port",

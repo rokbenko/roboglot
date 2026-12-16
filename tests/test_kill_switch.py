@@ -121,6 +121,22 @@ async def test_q_fires_the_switch_and_an_ordinary_character_does_nothing(
     assert quiet_said == []
 
 
+async def test_every_press_is_told_to_whoever_asked_as_it_lands(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The abort a press sets stays set with the first reason it was set for, a heartbeat that
+    failed among them, so a press after one was nothing anybody could hear. `on_press` is told of
+    every press, on the thread that made it, before the loop has had a turn."""
+    told: list[int] = []
+    ks = KillSwitch(asyncio.Event(), on_press=lambda: told.append(ks.presses))
+    ks._loop = asyncio.get_running_loop()
+    ks.abort.set()  # set already, for a reason of its own
+    await feed(ks, "q", monkeypatch)
+    assert told == [1], told
+    ks._fire("Ctrl-C")
+    assert told == [1, 2], told
+
+
 # ── the wait ────────────────────────────────────────────────────────────────────────
 
 

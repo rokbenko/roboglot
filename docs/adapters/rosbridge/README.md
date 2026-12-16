@@ -194,12 +194,19 @@ one is a slow link.
   heartbeat asks the bridge for its topic list in the background, and the answer is a sign of
   life when it comes, but no beat waits for it. So a link that is gone is noticed as soon with
   `rosapi` as without.
-* **A stream that stopped over a link that still answers,** such as the `/odom` of a base whose
-  bridge runs on (see [the stop](#what-a-stop-can-tell-of-a-quiet-link)), keeps its run only
-  while the bridge answers each ask before the next beat, within half a second. An answer later
-  than that leaves the next beat silent too, and the run ends at that second silent beat, within
-  the window and two beats of the last sign of life: 2 s at 10 Hz, 11 s at the slowest pace, as
-  on a link that is gone.
+* **`/odom` is the base's own telemetry,** and while the link lives it is judged by its own
+  pace: once it had one and has brought nothing for longer than its own window, a beat is silent
+  however the bridge answers or the camera sends. Its driver has died, or the cable to its motor
+  board came out, while rosbridge runs on (see [the stop](#what-a-stop-can-tell-of-a-quiet-link)),
+  and a pilot that went on would drive blind.
+* **So the run ends at the second such beat,** within `/odom`'s window and two beats of its last
+  message: 2 s at 10 Hz, 11 s at the slowest pace. A base whose `/odom` never had a pace, a single
+  message or none, is not judged so.
+* **A base that publishes `/odom` only while it moves** meets this every time it stands still
+  after a move: its `/odom` had a pace while it moved, and two seconds after it stopped at 10 Hz
+  the heartbeat fails and the run ends, with the base standing. Before its first move it has no
+  pace and is not judged. Such a base keeps a run going only with a driver that publishes `/odom`
+  while it stands, as a ROS base driver usually does.
 * **Where no stream vouches,** as on a base that publishes no `/odom`, or publishes it on a
   topic the address does not name, the heartbeat asks for the topic list on a bridge that
   answered at connect, once the last sign of life is a second old. It counts a beat silent only
@@ -212,6 +219,9 @@ one is a slow link.
   the link may be gone`, or, with no stream, `reads connected, but the bridge did not answer a
   request for its topic list (/rosapi/topics) within 2 s, 2 beats in a row, so the link may be
   gone`.
+* **With `/odom` gone quiet over a link that lives,** the words are `reads connected, but /odom
+  has brought nothing for 2.0 s, longer than the 1.0 s its pace gives it, 2 beats in a row, so the
+  base's own driver may be gone`.
 
 ### What a stop can tell of a quiet link
 
@@ -252,8 +262,9 @@ request other than the stop's own, a beat's sent before the zero or during the l
 `which shows the link is up`.
 
 A base that publishes `/odom` only while it moves says this of a stop sent after it has stood
-still past that window. A base that never had `/odom`, a camera's base among them, is vouched
-for by its link, as before.
+still past that window, and a run on it has ended there by then
+([the heartbeat](#what-the-heartbeat-can-know)). A base that never had `/odom`, a camera's base
+among them, is vouched for by its link, as before.
 
 **While `/odom` has brought only its first burst,** the same holds, however lately: nothing has
 said when its next message is due, and its driver may have died with that burst. The stop
@@ -282,7 +293,7 @@ The worst cases follow from the numbers above and from the heartbeat's beat, eve
 | `/odom` at half a hertz, or slower, or in batches two seconds apart | 5 × 2 s, then 2B: 11 s, the most for any stream | the same, after listening 4 s |
 | `/odom` at 10 Hz after a pause it came back from, of 3 s or 30 s | 2 s again once five fresh gaps have come, and 11 s at most before then | the same, after listening 1 s, and 4 s at most before then |
 | `/odom` that dies in its first burst: a driver's first batch, or a stream faster than a hundredth of a second in its first second | 2 s, then 2B: 3 s, with `rosapi` or without | the same, after listening 2 s for `/odom`, whatever the camera or the bridge sends |
-| `/odom` at 10 Hz gone quiet, while the bridge answers or a camera still sends: the base's driver gone | never while a camera still sends or the bridge answers each ask within a beat, half a second; a bridge slower than that ends the run as a dead link does, a second, then 2B: 2 s after `/odom` went quiet | `went out but is not known to have reached the body`, what the bridge sent and when, `but /odom has brought nothing`, after listening 1 s for `/odom` |
+| `/odom` at 10 Hz gone quiet, while the bridge answers or a camera still sends: the base's driver gone | a second, `/odom`'s own window, then 2B: 2 s after `/odom` went quiet, whatever the bridge answers or the camera sends | `went out but is not known to have reached the body`, what the bridge sent and when, `but /odom has brought nothing`, after listening 1 s for `/odom` |
 | no stream, a bridge that answered at connect | a second, B, then twice 2 s and B: 6.5 s | `stopped (velocity zeroed)`, while the socket reads up |
 | no stream, a bridge that did not answer at connect | never: only the socket's own state | `stopped (velocity zeroed)`, while the socket reads up |
 

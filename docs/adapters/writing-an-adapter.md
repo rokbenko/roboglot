@@ -101,10 +101,10 @@ The import name is `roboglot_<name>`, with an underscore, and the distribution n
 that package holds only what every adapter shares, which is `base.py`, `manifest.py`,
 `catalogue.py` and `factory.py`.
 
-### The ten Roboglot ships
+### The eight Roboglot ships
 
 `uv pip install roboglot` installs the loop and no robot. Each body is a package of its own,
-fetched by its extra (`roboglot[lerobot]`, and `roboglot[robots]` for all ten).
+fetched by its extra (`roboglot[lerobot]`, and `roboglot[robots]` for all eight).
 
 | Robot | Package |
 |---|---|
@@ -115,11 +115,9 @@ fetched by its extra (`roboglot[lerobot]`, and `roboglot[robots]` for all ten).
 | `xlerobot` | `roboglot-xlerobot` |
 | `alohamini` | `roboglot-alohamini` |
 | `toddlerbot` | `roboglot-toddlerbot` |
-| `huebot` | `roboglot-huebot` |
-| `moss` | `roboglot-moss` |
 | `rosarm` | `roboglot-rosarm` |
 
-They have no privileges you do not have but their names. The core takes each of the ten only
+They have no privileges you do not have but their names. The core takes each of the eight only
 from its own package, and an entry point under one of them from any other distribution is left
 out, which `roboglot list-adapters` and `roboglot doctor` say beside the name.
 
@@ -158,12 +156,12 @@ roboglot = { workspace = true }
 | Line | Why it is that way |
 |---|---|
 | `license-files = ["LICENSE", "NOTICE"]` | a build reads only the project's own folder, so each adapter here keeps a copy of the root's two files, and an empty `py.typed` beside its `__init__.py`, or neither ships. `tests/test_workspace.py` holds the copies to the root's, byte for byte, and the classifiers and the links the real file also carries to the core's |
-| `dependencies = ["roboglot>=0.35.0,<0.36"]` | the core is the dependency, never the other way round. The window is narrow because the manifest model and the intent vocabulary are the interface, and they move with the core, only ever in a minor. So an adapter published from somewhere else allows the whole minor, `roboglot>=X.Y,<X.Y+1`, and takes every patch of it. Roboglot's own ten start the window at the release they ship in instead, `roboglot>=X.Y.Z,<X.Y+1`, so one from a patch never installs beside a core from before it ([RELEASING.md](../../RELEASING.md)) |
+| `dependencies = ["roboglot>=0.35.0,<0.36"]` | the core is the dependency, never the other way round. The window is narrow because the manifest model and the intent vocabulary are the interface, and they move with the core, only ever in a minor. So an adapter published from somewhere else allows the whole minor, `roboglot>=X.Y,<X.Y+1`, and takes every patch of it. Roboglot's own eight start the window at the release they ship in instead, `roboglot>=X.Y.Z,<X.Y+1`, so one from a patch never installs beside a core from before it ([RELEASING.md](../../RELEASING.md)) |
 | `[project.optional-dependencies] sdk` | the library the real backend imports, and only that backend. A machine without it still gets `lerobot:mock`, still validates a `.glot` against the arm and still prints it in `list-adapters`. `roboglot[lerobot]` in the core pins `roboglot-lerobot[sdk]`, so the extra a reader types buys both halves |
 | the environment marker | LeRobot runs on Python 3.12 and 3.13 and pulls torch. The marker is what keeps the lock solvable on 3.11, and on 3.14 and newer, where this package still installs and the mock still runs |
 | `[project.entry-points."roboglot.adapters"]` | `lerobot = "roboglot_lerobot"` is the robot's name mapped to the module carrying `describe`, `make`, `implementations` and `conditions` |
-| `[tool.hatch.version] path` | the version lives in `src/roboglot_lerobot/__init__.py` as `__version__`, because an adapter's sdist holds only its own source and cannot read the core's. `scripts/set_version.py X.Y.Z` writes all eleven at once, the core's among them |
-| `[tool.uv.sources] roboglot = { workspace = true }` | **in this repository only.** It points the dependency at the checkout instead of PyPI, which is what makes `uv sync` install the core and all ten editable. An adapter published from somewhere else deletes this block and depends on the released core |
+| `[tool.hatch.version] path` | the version lives in `src/roboglot_lerobot/__init__.py` as `__version__`, because an adapter's sdist holds only its own source and cannot read the core's. `scripts/set_version.py X.Y.Z` writes all nine at once, the core's among them |
+| `[tool.uv.sources] roboglot = { workspace = true }` | **in this repository only.** It points the dependency at the checkout instead of PyPI, which is what makes `uv sync` install the core and all eight editable. An adapter published from somewhere else deletes this block and depends on the released core |
 
 The `README.md` is the package's PyPI page. Keep it to what the body is, the one command that
 installs it, what has actually been run against hardware, and a link to the full page under
@@ -287,7 +285,7 @@ and fails there, and it is the only kind of bug this repository cannot catch for
 
 ### The real backend
 
-Its shape depends entirely on what the robot gives you. Three of the ten adapters import an SDK,
+Its shape depends entirely on what the robot gives you. Three of the eight adapters import an SDK,
 one of them through another's. The others could not.
 
 | Route | When | Who does it | What it costs |
@@ -296,13 +294,9 @@ one of them through another's. The others could not.
 | **Speak its wire** | upstream ships a host process but publishes no package to an index, or installing it would drag in torch and a Python floor | `xlerobot:zmq`, `alohamini:zmq` | reading the wire from source rather than the docs, and owning the framing yourself |
 | **Ship the robot side** | upstream has no network API of any kind | `open_duck:bridge`, `toddlerbot:bridge` | a daemon in `bridge/`, a protocol you define at both ends, and everything below |
 
-Two backends take two routes at once:
-
-* **`moss:cockpit`** speaks the wire of MOSS's own cockpit for everything the cockpit does. What
-  it has no command for goes through a bridge Roboglot ships for the rover in `bridge/moss/`: a
-  twist with a deadman, a timed frame, the arm cycle and the litter mission's stop.
-* **`alohamini:zmq`** ships a robot side for its arms. Upstream's own host leaves them limp, so
-  the arm verbs need Roboglot's host from `bridge/alohamini/`.
+One backend takes two routes at once. **`alohamini:zmq`** speaks the wire of upstream's host and
+ships a robot side for its arms. Upstream's own host leaves them limp, so the arm verbs need
+Roboglot's host from `bridge/alohamini/`.
 
 Whichever route:
 
@@ -316,7 +310,7 @@ Whichever route:
 * **Take injectable clients** (`client=`, `robot=`, `ros=`) so the tests drive the mapping with
   fakes.
 * **Put the library in your own `sdk` extra.** An adapter whose robot side you ship needs no
-  extra at all: `open_duck`, `toddlerbot` and `moss` declare none.
+  extra at all: `open_duck` and `toddlerbot` declare none.
 
 ### If you speak a wire
 
@@ -421,8 +415,8 @@ a pause granted to a robot met, or a newer command. After that:
 
 `disable_motors`, `disable_torque`, `relax`, an XLeRobot `disconnect()`: stop means stop, not
 collapse. This applies to teardown as much as to `stop`, and upstream's own `disconnect()` is
-usually where the trap is. Five of these robots disable torque inside it (three by default, the
-ToddlerBot and MOSS's arm always), so `close()` has to stop and hold rather than delegate.
+usually where the trap is. Four of these robots disable torque inside it (three by default, the
+ToddlerBot always), so `close()` has to stop and hold rather than delegate.
 
 There are two exceptions.
 
@@ -621,7 +615,7 @@ CONNECT = {
 
 * **The page draws the fields as Markdown,** so put addresses and commands in backticks.
 * **Keep `default` and `token_env` your transport's own.** The page tells a person what Roboglot
-  uses when they leave the address empty, and the ten's are held to their transports' constants
+  uses when they leave the address empty, and the eight's are held to their transports' constants
   by `tests/test_adapters_connect.py`.
 * **A block that cannot be read is left out and your adapter kept,** as doctor treats its rows:
   it is help, not a contract.
@@ -633,7 +627,7 @@ A row Roboglot publishes carries a tier for every backend, a family and a route,
 ([ADR-0076](../adr/0076-every-backend-has-a-tier-and-bound-code-names-its-owner.md),
 [ADR-0075](../adr/0075-an-adapter-is-a-family-a-body-file-and-a-binding.md)). Your module may
 declare the same three, and `roboglot list-adapters` then prints your tiers as it prints the
-ten's and `--json` carries them. A module that declares none keeps its `STATUS` line. The
+eight's and `--json` carries them. A module that declares none keeps its `STATUS` line. The
 fourth, `ROBOT_TYPES`, is for an adapter that builds several kinds of robot.
 
 | Attribute | What it is |
@@ -678,7 +672,8 @@ version window.
 
 ### A new body in a family
 
-Huebot over the Microduck's package is the first, and is the one to copy. It takes four files:
+A robot that answers `robotd`'s JSON-RPC is a body of the Microduck's family, in a package of its
+own over `roboglot_microduck`. No such package ships now. One takes four files:
 
 | File | What it holds |
 |---|---|
@@ -692,7 +687,7 @@ Huebot over the Microduck's package is the first, and is the one to copy. It tak
   types changes.
 * **The row for your refs in `tests/test_upstream_api.py`** names your `body.py` as allowed to
   spell them, and the family's package may not. `tests/test_microduck_body.py` holds that, and
-  the digest of every description either body can give.
+  the digest of every description the Microduck can give.
 
 ### A new family over a binding
 
@@ -726,7 +721,7 @@ in the status tables are the tiers' marks.
 ### The one rule
 
 Since 2026-11-05, bound code enters this repository only with a named owner and a date for its
-first hardware run, kept in the catalogue row and held by a test. The eight bound backends that
+first hardware run, kept in the catalogue row and held by a test. The six bound backends that
 were here before the rule are grandfathered, and their rows say so.
 
 * **A robot nobody here can run** enters as a described body, one YAML under
@@ -759,7 +754,7 @@ and a package published from anywhere else needs none of it.
 Then, for one Roboglot publishes:
 
 6. **The catalogue:** a row in `OFFICIAL` in `roboglot/adapters/catalogue.py`. The catalogue is
-   strings and imports nothing, which is what lets the table print the whole ten on a machine
+   strings and imports nothing, which is what lets the table print the whole eight on a machine
    with none of them installed, each marked "not installed".
    - **Append, never insert.** The tables that print these rows are order sensitive and a test
      pins them.
@@ -804,7 +799,7 @@ where it is installed:
 
 | What happens | Why |
 |---|---|
-| `roboglot list-adapters` shows your robot, after the ten and alphabetically among any others | `adapter_names()` reads the entry point group and appends what it does not publish |
+| `roboglot list-adapters` shows your robot, after the eight and alphabetically among any others | `adapter_names()` reads the entry point group and appends what it does not publish |
 | `--robot <yours>:<backend>` builds the body | the factory imports your module and calls its `make()` |
 | `roboglot list-verbs`, `roboglot validate`, the MCP tool list and the prompt all know your verbs | they come from your manifest, the same as everyone's |
 | `roboglot doctor` prints your upstream pins and your probes | from your `UPSTREAMS` and `doctor_rows()` |
