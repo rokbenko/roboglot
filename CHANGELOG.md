@@ -9,6 +9,45 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
 
 ## [Unreleased]
 
+## [0.36.0] — 2026-12-17
+
+0.36.0 removes the MOSS and Huebot adapters, so Roboglot drives eight robots and ships nine
+packages. It also narrows what a cloned project, the page and an MCP client can make Roboglot do.
+
+A project's `.env` can no longer send the Hub's requests to another host, write a TLS key log or
+raise the arm's step above its default, and `roboglot ui` reads no project's Streamlit secrets.
+`--detector yolo` and the Jetson daemon load YOLO's weights from a folder of their own, never from
+the one a run or the daemon starts in, and a task is read only from a file named as one. A robot
+posts its hello to a loopback address only where its own process announced that record, a passport
+nests 32 levels at most on every Python, and Roboglot's AlohaMini host starts on an address beyond
+loopback only with `--allow-no-token`. A run's records name a Hugging Face endpoint by its
+`hf:NAME`, and an answer from the page as the page's channel's.
+
+Many of its changes are about the arm's fold and the stop. A run, a drive session or an MCP
+session that finds the LeRobot arm away from its rest pose counts 3 seconds before it folds it, a
+fresh press stops the fold a run ends with whatever ended the run, and the count names the stop of
+whoever hears it, `q` only where `q` stops it. A verb's word written after a stop no longer sends
+an XLeRobot's or an AlohaMini's arm on, each of the three words of a stop to an older AlohaMini host
+is written to its bus, a rosbridge base whose `/odom` goes silent ends its run, and a Microduck
+lying on its front is refused a walk on robotd daemon-v0.21.0 or later.
+
+No change in this release has run on a robot. The one robot Roboglot has run on, an SO-101, last ran
+on 2026-11-14, on 0.34.0.
+
+What changes for you: uninstall `roboglot-moss` and `roboglot-huebot` where 0.35.0 left them, and
+drop the extras `roboglot[moss]` and `roboglot[huebot]` and the variable `ROBOGLOT_MOSS_TOKEN`.
+Where a project's `.env` set `HF_ENDPOINT`, `HUGGINGFACE_CO_STAGING`, `SSLKEYLOGFILE` or an arm
+step above 5, export it in your shell, and move what a project's `.streamlit/secrets.toml` held to
+its `.env` or your shell. Copy a `yolov8n.pt` kept in a project folder to `~/.roboglot/yolo/`, or
+to `yolo/` under the `ROBOGLOT_REGISTRY_DIR` your shell exports, and one beside a Jetson daemon
+you start by hand to `~/.roboglot/yolo/`. Rename a task file of your own whose name does not end
+in `.glot`, `.task` or `.brief`. Start Roboglot's AlohaMini host with `--bind 127.0.0.1` and an
+ssh tunnel, or with `--allow-no-token`, and have a rosbridge base's driver publish `/odom` while
+the base stands as well, or a run on it ends seconds after the base stops. A script that read an
+endpoint's address from a record's `policy.server` reads its `hf:NAME` there now, and one that
+looked for `a person` in a page run's record finds `the page's channel`. Two Roboglot processes on
+a machine with no network at all do not meet over DNS-SD.
+
 ### Added
 
 - **A removed `ROBOGLOT_` variable that is still set is named on stderr.** The seven that went
@@ -80,15 +119,16 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   server runs stops it. A team says each member's count at its terminal under the member's
   name, with `--no-log` too, and a drive session's record keeps the line, so `roboglot log`
   shows that it came.
-- **A rosbridge base whose `/odom` goes silent ends its run, whatever else the link still
-  brings.** The heartbeat judged the link as a whole, so a base whose odometry had a pace and
-  then stopped, its driver dead or the cable to its motor board out, kept its run for as long as
-  the bridge answered each check within half a second or a camera went on sending, and a pilot
+- **Breaking. A rosbridge base whose `/odom` goes silent ends its run, whatever else the link
+  still brings.** The heartbeat judged the link as a whole, so a base whose odometry had a pace
+  and then stopped, its driver dead or the cable to its motor board out, kept its run for as long
+  as the bridge answered each check within half a second or a camera went on sending, and a pilot
   drove on with the base's own telemetry gone. `/odom` is now judged by its own pace while the
   link lives: once it has brought nothing for five of that pace, and a second at least, the
   second beat after that fails, about two seconds after the last message of a base at 10 Hz. A
   base that publishes `/odom` only while it moves now ends its run two seconds after it stands
-  still, and the rosbridge page says so. A base whose `/odom` never had a pace is not affected.
+  still: have its driver publish `/odom` while the base stands as well, as the rosbridge page
+  says. A base whose `/odom` never had a pace is not affected.
 - **The confirm question for an industrial arm's `move_joints` says that nothing checks its path
   for collisions.** Roboglot plans no path and checks none, and the question showed the goals
   alone, so the person saying yes was not told it at the moment they answered. It now ends
@@ -113,7 +153,7 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   record left with none is no robot found and counts in `lan_passed_over`. The library keeps no
   sender with what it hears, so a record another process on the same machine announced is
   dropped too. Two Roboglot processes on a machine with no network at all, which announce
-  `127.0.0.1`, no longer meet over DNS-SD. With a network they announce the machine's LAN address
+  `127.0.0.1`, do not meet over DNS-SD. With a network they announce the machine's LAN address
   and meet as before, and robots on the `sim` board meet through its own network as before. A
   record that names a link-local address is kept. Whether a robot announces one depends on its
   machine having a route towards `10.255.255.255`, and on a cable with link-local addresses and
@@ -154,8 +194,9 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   `ROBOGLOT_REGISTRY_DIR` your shell exports, asked for by that full path, and ultralytics
   downloads them there the first time. A `ROBOGLOT_REGISTRY_DIR` that a project's `.env` names
   does not move them. A `yolov8n.pt` kept in a project folder, a fine-tuned one or a copy for a
-  machine with no internet, is not loaded any more: copy it to `~/.roboglot/yolo/`.
-  `YoloDetector(model=...)` from Python still loads what it names, from where it names it.
+  machine with no internet, is not loaded any more: copy it to `~/.roboglot/yolo/`, or to `yolo/`
+  under the `ROBOGLOT_REGISTRY_DIR` your shell exports. `YoloDetector(model=...)` from Python
+  still loads what it names, from where it names it.
 - **Breaking. The Jetson host daemon loads its default YOLO weights from a folder of its own,
   never from the folder it starts in.** It asked ultralytics for the bare name `yolov8n.pt` too.
   Under its unit nothing moves: the file is still `/var/lib/roboglot-jetson-hostd/yolov8n.pt`, in
@@ -200,11 +241,13 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   device namespace. Every refusal of a path is one line, `no task file to read there`, the same
   whatever is or is not there: nothing, a folder, a link to another file, a folder the user may
   not search or a file it may not read. `file not found (also not a bundled starter task)` is
-  gone. `roboglot validate` globs only an argument with `*`, `?` or `[` in it, shows only the
-  matches named as task files, and says `no task file matches this pattern` for one that has
-  none. The page turns away an upload whose name the rule refuses before it writes it. A bundled
-  task's name loads as before, and a file of that name in the folder you run from is no longer
-  read in its place. Rename a task file of your own that ends otherwise.
+  gone. Where a pattern reaches it unexpanded, `roboglot validate` globs only an argument with
+  `*`, `?` or `[` in it, shows only the matches named as task files, and says `no task file
+  matches this pattern` for one that has none. On Windows every match is shown, and one not named
+  as a task file is refused by its name. The page turns away an upload whose name the rule
+  refuses before it writes it. A bundled task's name loads as before, and a file of that name in
+  the folder you run from is no longer read in its place. Rename a task file of your own that
+  ends otherwise.
 
 ### Removed
 
@@ -13037,7 +13080,8 @@ First release: sim-first, honest about hardware.
 - The README hero is a scripted-pilot recording; a real-model recording needs an API key.
 - Non-Anthropic default model IDs are unverified; override with `ROBOGLOT_MODEL`.
 
-[Unreleased]: https://github.com/rokbenko/roboglot/compare/v0.35.0...HEAD
+[Unreleased]: https://github.com/rokbenko/roboglot/compare/v0.36.0...HEAD
+[0.36.0]: https://github.com/rokbenko/roboglot/compare/v0.35.0...v0.36.0
 [0.35.0]: https://github.com/rokbenko/roboglot/compare/v0.34.0...v0.35.0
 [0.34.0]: https://github.com/rokbenko/roboglot/compare/v0.33.0...v0.34.0
 [0.33.0]: https://github.com/rokbenko/roboglot/compare/v0.32.0...v0.33.0
