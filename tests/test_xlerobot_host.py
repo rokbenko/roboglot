@@ -26,6 +26,7 @@ import pytest
 
 from roboglot.registry import _torque_phrase
 from roboglot.transport.base import CLOSE_STOP_NOTE, HeartbeatError, Intent, TransportError
+from roboglot.verbs.core import _goes_on, _left_going
 from roboglot.verbs.core import stop as stop_verb
 from roboglot.verbs.registry import NoParams, VerbContext
 from roboglot_xlerobot import XLerobotAdapter, zmq_host
@@ -767,6 +768,96 @@ async def test_a_stop_says_a_joint_was_sent_a_goal_while_it_went_on_and_not_that
     assert answer.ok and answer.data["not_held"] == [joint], answer.summary
     assert "no recent reading" not in answer.summary, answer.summary
     assert f"{joint} was sent a goal while the stop went on" in answer.summary, answer.summary
+
+
+async def test_a_stop_that_never_read_a_joint_says_so_though_a_goal_came_meanwhile(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The wrist is on its way and the host publishes nothing once the stop begins, so the stop has
+    no reading to hold it from and holds nothing. Then a verb sends the wrist another goal while the
+    stop goes on. The pilot was told only that a goal came meanwhile, as of a joint the stop may
+    have read and held before it came, where no stop held the wrist and it goes on to whichever
+    goal the host has. A joint the stop had no reading to hold is said to have had none, and the
+    arm verbs read the same split (`_left_going`, `_goes_on`)."""
+    monkeypatch.setattr(zmq_host, "HOLD_READ_S", 0.1)
+    with FakeXLerobotHost() as host:
+        link = await _connected(host)
+        joint = "left_arm_wrist_flex"
+        key = f"{joint}.pos"
+        await link.send_intent(Intent.joint({joint: 60.0}, 1.0))
+        await _until(lambda: host.state[key] == 60.0)
+        host.slow = {key}
+        host.state[key] = 15.0
+        host.stop()  # it publishes nothing from here
+        hold, sent = link._hold_the_arms, []
+
+        def then_a_goal(fresh: bool) -> None:
+            hold(fresh)
+            if not fresh and not sent:  # nothing read, nothing held, and then a goal comes
+                goal = link.send_intent(Intent.joint({joint: 30.0}, 1.0))
+                sent.append(asyncio.ensure_future(goal))
+
+        monkeypatch.setattr(link, "_hold_the_arms", then_a_goal)
+        adapter = XLerobotAdapter(link)
+        answer = await stop_verb(VerbContext(transport=adapter), NoParams())
+        assert sent and (await sent[0]).accepted, "the test's own premise: the goal was taken"
+        split, arm = _left_going(adapter), _goes_on(adapter)
+        await link.close()
+    assert answer.ok and answer.data["not_held"] == [joint], answer.summary
+    assert f"no recent reading to hold {joint} from" in answer.summary, answer.summary
+    assert split == ([joint], []), f"the arm verbs read {split}"
+    assert arm is not None and "with no recent reading to hold it from" in arm, arm
+
+
+async def test_a_stop_that_held_a_joint_says_it_was_sent_a_goal_though_a_later_stop_had_no_reading(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Two stops at once, as a verb's and the heartbeat's on a link that fails. The first holds the
+    wrist from a reading taken after it began, and a verb sends the wrist another goal while it
+    goes on. The host publishes nothing from then on, and a second stop, begun after the goal, has
+    no reading to hold the wrist by, while the first's last word waits for its turn, as a thread
+    can. The first stop's words named the wrist at its hold until the goal came, so it was sent a
+    goal meanwhile. Were the want of a reading of the last stop to try taken for every stop's, the
+    first's pilot would be told it had no recent reading to hold the wrist from, and the arm verbs
+    the same (`_under_way`)."""
+    monkeypatch.setattr(zmq_host, "HOLD_READ_S", 0.1)
+    with FakeXLerobotHost() as host:
+        link = await _connected(host)
+        joint = "left_arm_wrist_flex"
+        await link.send_intent(Intent.joint({joint: 60.0}, 1.0))
+        await _until(lambda: host.state[f"{joint}.pos"] == 60.0)
+        hold, call, release = link._hold_the_arms, link._call, asyncio.Event()
+        sent: list[asyncio.Future[Any]] = []
+        later: list[asyncio.Future[Any]] = []
+
+        def then_a_goal(fresh: bool) -> None:
+            hold(fresh)
+            if fresh and not sent:  # held from a reading, and sent somewhere again
+                host.stop()  # it publishes nothing from here
+                goal = link.send_intent(Intent.joint({joint: 30.0}, 1.0))
+                sent.append(asyncio.ensure_future(goal))
+                later.append(asyncio.ensure_future(link.stop()))
+
+        async def waiting(fn: Callable[..., Any], *args: Any) -> Any:
+            # the first stop's word after its hold waits until the second has ended
+            if fn == link._stop_locked and later and asyncio.current_task() not in (*sent, *later):
+                await release.wait()
+            return await call(fn, *args)
+
+        monkeypatch.setattr(link, "_hold_the_arms", then_a_goal)
+        monkeypatch.setattr(link, "_call", waiting)
+        adapter = XLerobotAdapter(link)
+        first = asyncio.ensure_future(stop_verb(VerbContext(transport=adapter), NoParams()))
+        await until_async(lambda: bool(later) and later[0].done(), HANG_S, every_s=0)
+        release.set()
+        answer = await first
+        assert (await sent[0]).accepted, "the test's own premise: the goal was taken"
+        split = _left_going(adapter)
+        await link.close()
+    assert answer.ok and answer.data["not_held"] == [joint], answer.summary
+    assert "no recent reading" not in answer.summary, answer.summary
+    assert f"{joint} was sent a goal while the stop went on" in answer.summary, answer.summary
+    assert split == ([], [joint]), f"the arm verbs read {split}"
 
 
 async def test_stop_is_safe_when_the_host_has_already_gone() -> None:

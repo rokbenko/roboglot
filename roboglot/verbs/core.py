@@ -781,9 +781,10 @@ def _named(joints: list[str]) -> str:
 
 def _left_going(transport: Any) -> tuple[list[str], list[str]]:
     """The joints the last stop left going (`stop_left_going`), in two: those it had no recent
-    reading to hold from, and those sent a goal while it went on (`stop_sent_meanwhile`), which it
-    may have read and held before the goal came. Both were said to have had no recent reading to
-    hold them from. Read with getattr, so a body that does not tell them apart reads as before."""
+    reading to hold from, a goal sent meanwhile or not, and those sent a goal while it went on that
+    it or another stop under way had read and held before the goal came, or that were going nowhere
+    as it held (`stop_sent_meanwhile`). Both were said to have had no recent reading to hold them
+    from. Read with getattr, so a body that does not tell them apart reads as before."""
     going = [str(j) for j in getattr(transport, "stop_left_going", ()) or ()]
     sent = {str(j) for j in getattr(transport, "stop_sent_meanwhile", ()) or ()}
     return [j for j in going if j not in sent], [j for j in going if j in sent]

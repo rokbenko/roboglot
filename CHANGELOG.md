@@ -15,15 +15,28 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   A word that was not a stop's carried the arm goals as they stood when it was built, before it
   waited for the link. One built before a stop's hold and written after the stop's last word sent
   the joint on toward the goal the hold had kept it short of, until the next word, while the stop
-  said the arm was held, as 0.35.0's Known limitations said. On an AlohaMini such a word also took
-  the goals it was built from for the newest said, so a stop that came after two seconds with
-  nothing said could send on to its open a hand the host's watchdog had stopped. Every word reads
-  the arms as it is written now, as a stop's word already did.
+  said the arm was held, as 0.35.0's Known limitations said. Every word reads the arms as it is
+  written now, as a stop's word already did.
+- **A stop after a quiet while no longer sends an AlohaMini's hand on to an open that had lapsed.**
+  Goals kept together lapsed together, half a second after the first word that carried them, so
+  an open kept beside a later goal whose word was never written, as a cancelled verb's, stood on
+  until a word carried that goal. A stop that came after two seconds with nothing said named the
+  hand at the open the host's watchdog had stopped it short of, and sent it on. So did one where a
+  word built before the open, and written after, had taken its goals for the newest said. Each goal
+  lapses on its own clock now, and every word reads the arms as it is written.
 - **A stop on an XLeRobot or an AlohaMini says when a joint it leaves going was sent a goal while
   it went on.** Its answer said of every joint it left going that there was no recent reading to
-  hold it from, also of one it had read and held before a verb sent it somewhere again. It names
-  such a joint apart now, as sent a goal while the stop went on that it may go on to, and the arm
-  verbs say the same of the arm.
+  hold it from, also of one that it or another stop under way had read and held, or that was going
+  nowhere, before a verb sent it somewhere again. It names such a joint apart now, as sent a goal
+  while the stop went on that it may go on to, and the arm verbs say the same of the arm. One that
+  no stop under way held, found on its way with no reading to hold it from, is said to have had
+  none, as before, though a goal came for it meanwhile.
+- **An AlohaMini joint's goal whose word the link refused goes out with no later word.** A goal was
+  taken for said before its word was written, so one the socket refused stood for half a second,
+  and a word written then, a drive's or a hand's, carried it out after its verb was told it had
+  failed. A stop that had held the joint before the goal came said it had no recent reading to
+  hold it from. A refused goal that no word carried before is taken back now: no word carries it,
+  and a stop that held the joint says it is held.
 
 ### Documentation
 

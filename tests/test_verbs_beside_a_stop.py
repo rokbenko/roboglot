@@ -162,9 +162,9 @@ async def test_an_arm_a_stop_could_not_hold_says_it_goes_on_and_one_it_held_says
 
 async def test_an_arm_sent_a_goal_during_a_stop_says_so_and_not_that_it_had_no_reading() -> None:
     """A stop leaves going a joint it could not hold for want of a recent reading, and one a verb
-    sent a goal while it went on, which it may have read and held before the goal came
+    sent a goal while it went on, which it read and held before the goal came
     (`zmq_host._under_way`). The reply said of the second as well that there was no recent reading
-    to hold it from, which Roboglot does not know: what it knows is that a goal came meanwhile."""
+    to hold it from, which was not so: what Roboglot knows is that a goal came meanwhile."""
     for body, params in (
         (_xlerobot, {"positions": {"right_arm_elbow_flex": 30}}),
         (_aloha, {"arm": "left", "positions": {"shoulder_pan": 10}}),
