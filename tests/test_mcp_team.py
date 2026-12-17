@@ -138,7 +138,7 @@ class _Body(MockTransport):
         self.close_gate.set()
         self.hold_beat = False
         """Set, each beat waits on a link that does not answer, takes the cancel the heartbeat's
-        stop sends it, as Python 3.11's `wait_for` can lose one, and answers once let go."""
+        stop sends it, as a call that catches it does, and answers once let go."""
         self.beat_cancelled = asyncio.Event()
         self.beat_release = asyncio.Event()
         self.stop_out = asyncio.Event()
@@ -147,8 +147,8 @@ class _Body(MockTransport):
         """Set, every stop from then on does not land and says so in `stop_error`, raising
         nothing, as most transports say one."""
         self.takes_cancels = 0
-        """How many cancels the held fold takes and goes on after, as a fold whose wait lost the
-        cancel (Python 3.11's `wait_for`) or a third party's that catches it does."""
+        """How many cancels the held fold takes and goes on after, as a third party's fold that
+        catches them does."""
         self.arrives_after_a_cancel = False
         """Set, a cancel the held fold takes sends it on to its end, as one does whose answer
         came as the press did."""
@@ -664,8 +664,8 @@ def test_a_second_press_while_the_stops_are_out_cuts_no_stop_off() -> None:
 async def test_a_fold_that_takes_a_press_is_told_again_and_said_for_what_it_did(
     fold: str, caplog: Any
 ) -> None:
-    """A3. A fold that loses the cancel on its way, in Python 3.11's `wait_for` or in a third
-    party's code, went on to its pose after the press, told once and nothing said. It is told
+    """A3. A fold that loses the cancel on its way, in a third party's code or a call that takes it
+    and answers, went on to its pose after the press, told once and nothing said. It is told
     twice now, as a run's teardown tells it (`fold_unless_stopped`): one that takes the first
     cancel stops at the second, and is said to have stopped (`FOLD_STOPPED`); one that takes both
     is said to have gone on (`FOLD_WENT_ON`), never to have stopped; and one that takes the press

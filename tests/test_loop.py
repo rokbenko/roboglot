@@ -878,9 +878,9 @@ async def test_a_turn_stuck_on_a_state_read_and_ended_by_a_cancel_still_closes(
 
 
 class _ReadThatTakesOneCancel(MockTransport):
-    """A state read that answers its first cancel by waiting on, as one does whose own
-    `asyncio.wait_for` lost the cancel on Python 3.11 (it can, as the cancel lands while the inner
-    call returns) and whose retry then waits again. It takes the second."""
+    """A state read that answers its first cancel by waiting on, as one whose code catches the
+    cancel and retries does, and as one whose own `asyncio.wait_for` lost it did on Python 3.11.
+    It takes the second."""
 
     def __init__(self) -> None:
         super().__init__()

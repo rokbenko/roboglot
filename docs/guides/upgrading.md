@@ -78,7 +78,8 @@ sudo systemctl restart bluetooth
    `robot_load_glotfile` ([guides/mcp.md](mcp.md)).
 
 8. **Begin each task file of your own with `glot:`,** in place of its earlier first key, and end
-   its name in `.glot`. A file passed by its path loads whatever its name ends in.
+   its name in `.glot`. A task is read only from a file whose name ends in `.glot`, `.task` or
+   `.brief`, by `roboglot run` and by the MCP tool alike.
 
 9. **An adapter, decision LLM or board of your own** registers under `roboglot.adapters`,
    `roboglot.decision_llms` or `roboglot.boards`.

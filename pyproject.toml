@@ -10,7 +10,7 @@ dynamic = ["version", "readme"]
 description = "The communication layer between people and robots, and between robots. Talk to any robot in your own words, with an LLM for its brain. Robots that have never met check each other's passports and share the work. Microduck, Open Duck Mini, LeRobot arms, XLeRobot carts, AlohaMini, ToddlerBot, ROS bases and industrial arms on ROS 2."
 license = "Apache-2.0"
 license-files = ["LICENSE", "NOTICE"]
-requires-python = ">=3.11"
+requires-python = ">=3.12"
 authors = [{ name = "Rok Benko" }]
 keywords = [
   "microduck", "open-duck-mini", "lerobot", "so-101", "xlerobot", "alohamini", "toddlerbot", "humanoid", "ros", "ros2", "rosbridge",
@@ -29,7 +29,6 @@ classifiers = [
   "Development Status :: 3 - Alpha",
   "Intended Audience :: Developers",
   "Programming Language :: Python :: 3",
-  "Programming Language :: Python :: 3.11",
   "Programming Language :: Python :: 3.12",
   "Programming Language :: Python :: 3.13",
   "Programming Language :: Python :: 3.14",
@@ -50,7 +49,9 @@ dependencies = [
   # is the first with it
   "rich>=13.8",
   "pydantic>=2.7,<3",
-  "pyyaml>=6.0",
+  # 6.0 has wheels for CPython 3.11 and older alone, and on 3.12 it is a source package to
+  # build. 6.0.1 is the first release with a wheel for 3.12, the oldest Python Roboglot runs on.
+  "pyyaml>=6.0.1",
   "numpy>=1.26",
   # 13.0.0 is the first release with the fixes for the advisories CHANGELOG.md's 0.31.3 names,
   # in the decoders a camera's picture reaches, and LeRobot 0.7.0 allows it, so no install of
@@ -115,18 +116,18 @@ all = ["anthropic>=2.0,<3", "openai>=1.66,<4", "google-genai>=3.0,<4"]
 # Linux box has none. The core's own headless wheel used to answer `import cv2` there, so the wheel
 # comes with this extra now that the core has no use for it.
 yolo = ["ultralytics>=8.2", "opencv-python-headless>=4.9"]
-microduck = ["roboglot-microduck>=0.35.0,<0.36"]
+microduck = ["roboglot-microduck>=0.36.0,<0.37"]
 # Every robot Roboglot publishes, each with the SDK its real backend needs. The honest "all":
 # it pulls torch on Python 3.12 and 3.13 because the arm does.
 robots = [
-  "roboglot-microduck>=0.35.0,<0.36",
-  "roboglot-lerobot[sdk]>=0.35.0,<0.36",
-  "roboglot-rosbridge[sdk]>=0.35.0,<0.36",
-  "roboglot-open-duck>=0.35.0,<0.36",
-  "roboglot-xlerobot>=0.35.0,<0.36",
-  "roboglot-alohamini>=0.35.0,<0.36",
-  "roboglot-toddlerbot>=0.35.0,<0.36",
-  "roboglot-rosarm[sdk]>=0.35.0,<0.36",
+  "roboglot-microduck>=0.36.0,<0.37",
+  "roboglot-lerobot[sdk]>=0.36.0,<0.37",
+  "roboglot-rosbridge[sdk]>=0.36.0,<0.37",
+  "roboglot-open-duck>=0.36.0,<0.37",
+  "roboglot-xlerobot>=0.36.0,<0.37",
+  "roboglot-alohamini>=0.36.0,<0.37",
+  "roboglot-toddlerbot>=0.36.0,<0.37",
+  "roboglot-rosarm[sdk]>=0.36.0,<0.37",
 ]
 # LAN: zeroconf discovery and the MQTT team bus (docs/guides/lan.md). Never imported by default.
 lan = ["zeroconf>=0.132", "paho-mqtt>=2,<3"]
@@ -146,30 +147,31 @@ onboard = [
 # pyserial, which `lerobot-find-port` lists the ports with, neither of them a base dependency of
 # lerobot). Without it `import lerobot` succeeds and opening the arm's port fails, so it belongs
 # in the extra rather than in a paragraph somebody has to read.
-lerobot = ["roboglot-lerobot[sdk]>=0.35.0,<0.36"]
+lerobot = ["roboglot-lerobot[sdk]>=0.36.0,<0.37"]
 # The arm's policy server (`roboglot policy serve`), which loads LeRobot checkpoints in a process
 # of its own: LeRobot, torch and transformers on Python 3.12 or 3.13, and nothing the arm's own
 # process imports. Install it where the policy runs, on the laptop beside the arm or on a rented GPU.
-lerobot-vla = ["roboglot-lerobot[vla]>=0.35.0,<0.36"]
-rosbridge = ["roboglot-rosbridge[sdk]>=0.35.0,<0.36"]
+lerobot-vla = ["roboglot-lerobot[vla]>=0.36.0,<0.37"]
+rosbridge = ["roboglot-rosbridge[sdk]>=0.36.0,<0.37"]
 # An industrial arm on ROS 2 through rosbridge: a family over the rosbridge package's binding, so
 # it brings that package and, through its extra, the same roslibpy. Rehearsed only: its ws backend
 # refuses every arm until an owner names a date for its first hardware run (ADR-0076).
-rosarm = ["roboglot-rosarm[sdk]>=0.35.0,<0.36"]
+rosarm = ["roboglot-rosarm[sdk]>=0.36.0,<0.37"]
 # XLeRobot installs from a clone of its repository, as LeRobot plugins that bring LeRobot with
-# them. So Roboglot speaks its ZeroMQ host protocol instead and needs only pyzmq, which keeps
-# the 3.11 floor and works on Windows (ADR-0026, docs/adapters/xlerobot/README.md).
-xlerobot = ["roboglot-xlerobot>=0.35.0,<0.36"]
+# them. So Roboglot speaks its ZeroMQ host protocol instead and needs only pyzmq, which installs
+# on every Python Roboglot runs on, 3.14 and 3.15 among them, and on Windows (ADR-0026,
+# docs/adapters/xlerobot/README.md).
+xlerobot = ["roboglot-xlerobot>=0.36.0,<0.37"]
 # AlohaMini is a fork of LeRobot that calls itself lerobot and is not published, so it
 # cannot be a dependency at all. Roboglot speaks its ZeroMQ host protocol instead.
-alohamini = ["roboglot-alohamini>=0.35.0,<0.36"]
-open_duck = ["roboglot-open-duck>=0.35.0,<0.36"]
-toddlerbot = ["roboglot-toddlerbot>=0.35.0,<0.36"]
+alohamini = ["roboglot-alohamini>=0.36.0,<0.37"]
+open_duck = ["roboglot-open-duck>=0.36.0,<0.37"]
+toddlerbot = ["roboglot-toddlerbot>=0.36.0,<0.37"]
 # The Microduck's WebRTC camera: mediad's H.264 video track, which takes being a WebRTC peer.
 # mediad also serves one PNG per GET /frame, which needs nothing installed, so this is for the
 # stream. Heavy (aiortc pulls av, which pulls FFmpeg), needed by nobody who is not pulling the
 # track off a real Microduck, and never imported unless --camera-url says webrtc://.
-microduck-camera = ["roboglot-microduck[camera]>=0.35.0,<0.36"]
+microduck-camera = ["roboglot-microduck[camera]>=0.36.0,<0.37"]
 
 [project.scripts]
 roboglot = "roboglot.cli:main"
@@ -280,7 +282,7 @@ include = [
 
 [tool.ruff]
 line-length = 100
-target-version = "py311"
+target-version = "py312"
 # `docs/assets` holds scripts that ruff lints, formats and mypy type-checks like the rest; only
 # its binaries are excluded.
 extend-exclude = ["runs"]
@@ -303,7 +305,10 @@ known-first-party = [
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "UP", "B", "SIM", "RUF", "ASYNC", "T20"]
-ignore = ["RUF012", "B008"]
+# UP046 and UP047 ask for PEP 695's type parameters in place of `TypeVar` and `Generic` from the
+# 3.12 target on. ruff marks that rewrite unsafe, and it would reach the safety code, so it is a
+# change to make on its own if at all.
+ignore = ["RUF012", "B008", "UP046", "UP047"]
 
 [tool.ruff.lint.per-file-ignores]
 "roboglot/cli.py" = ["T20"]
@@ -324,8 +329,8 @@ ignore = ["RUF012", "B008"]
 line-ending = "lf"
 
 [tool.mypy]
-# No python_version pin: each CI job checks with its own interpreter. Pinning 3.11 made
-# mypy reject numpy's stubs (PEP 695 `type` statements) when running under 3.12.
+# No python_version pin: each CI job checks with its own interpreter. A pin to the oldest
+# Python once made mypy reject numpy's stubs (PEP 695 `type` statements) under a newer one.
 # `bridge/` is the code that runs on the robot, and it was the only Python here that nothing
 # type-checked. mypy takes packages OR files, not both, so both are listed as paths.
 files = [

@@ -209,14 +209,15 @@ def test_every_hook_repository_is_pinned_by_the_commit_of_a_release_named_beside
 def test_the_types_are_checked_for_each_platform_on_the_pythons_that_differ() -> None:
     """mypy ran on each cell of `test` and saw that cell's platform alone. The `types` job checks
     each of the three platforms by name on one Linux runner, on the oldest and the newest Python the
-    packages declare and the one a contributor's environment is built on, whose numpy stubs all
-    differ. A platform or a Python dropped here is a branch of the code nobody checks. And the
+    packages declare and the one a contributor's environment is built on, each once, whose numpy
+    stubs differ. A platform or a Python dropped here is a branch of the code nobody checks. And the
     vendors' libraries are installed: mypy reads one it cannot find as `Any`, so a call that no
     longer fits a new major passed, as two calls into anthropic 2 and google-genai 3 did."""
     declared = _declared_pythons()
     pinned = (REPO / ".python-version").read_text(encoding="utf-8").strip()
     job = _workflow("ci.yml")["jobs"]["types"]
-    assert job["strategy"]["matrix"] == {"python": [declared[0], pinned, declared[-1]]}
+    pythons = list(dict.fromkeys([declared[0], pinned, declared[-1]]))
+    assert job["strategy"]["matrix"] == {"python": pythons}
     assert any(
         run.startswith("uv sync") and "--extra all --extra decision" in run
         for run in _runs("types")
@@ -516,10 +517,11 @@ def test_every_job_that_installs_from_the_lock_refuses_a_stale_one() -> None:
 
 def test_a_job_that_syncs_on_another_python_keeps_every_uv_command_on_it() -> None:
     """`.python-version` names the Python a bare `uv sync` builds a contributor's environment on,
-    the one CI's test job runs beside 3.11, and a `uv run` rebuilds an environment on any other
-    Python to match that file. So a job whose sync names another, as the 3.11 cells of `test` and
-    `onboard` do, would run every step after the sync on the file's Python and say nothing. Such
-    a job sets UV_PYTHON to the Python its sync names, which uv reads before the file."""
+    the oldest CI's test job runs, and a `uv run` rebuilds an environment on any other Python to
+    match that file. So a job whose sync names another, as the cells of `test`, `types` and
+    `vendors` on a newer Python do, would run every step after the sync on the file's Python and
+    say nothing. Such a job sets UV_PYTHON to the Python its sync names, which uv reads before the
+    file."""
     pinned = (REPO / ".python-version").read_text(encoding="utf-8").strip()
     assert pinned in _workflow("ci.yml")["jobs"]["test"]["strategy"]["matrix"]["python"], pinned
     elsewhere = 0

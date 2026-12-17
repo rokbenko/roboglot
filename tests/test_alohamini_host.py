@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import copy
+import itertools
 import json
 import math
 import random
@@ -17,7 +18,7 @@ import threading
 import time
 from collections.abc import Awaitable, Callable
 from functools import partial
-from types import SimpleNamespace
+from types import MethodType, SimpleNamespace
 from typing import Any, NamedTuple
 
 import pytest
@@ -144,24 +145,223 @@ async def test_stop_zeroes_the_lift() -> None:
         await link.close()
 
 
-async def test_a_stop_sends_its_payload_three_times_back_to_back() -> None:
-    """`STOP_REPEATS` sends a stop three times for `stop_base`'s num_retry 0 on the bus the lift
-    shares, and the three leave one after the other, with nothing asked between, on a socket that
-    keeps only the newest, into a host's that does the same: the host takes one and makes one write
-    of it. This pins what a stop sends today, the same payload three times and nothing else, so a
-    change to it is a change someone chose. An answer here is never too old, so the stop asks
-    nothing after its sends."""
-    host = _Late()
-    link = AlohaMiniZmq(client=host, stale_limit_ms=math.inf)
+OLDER_STOP = {"x.vel": 0.0, "y.vel": 0.0, "theta.vel": 0.0, LIFT_VEL_KEY: 0}
+"""A stop in an older host's words, as `_payload` builds it with nothing driven."""
+
+
+class _Gaps:
+    """A host link and the transport's clock in one, with no sockets: each word is noted with the
+    clock's time as it went, the clock moves only while the transport sleeps, and what the test
+    puts in `in_the_gap` happens in the first sleep, before its time has passed. Every request is
+    answered at once with the wheels at rest, by a host from upstream's main once `newer` is set."""
+
+    def __init__(self) -> None:
+        self.t = 0.0
+        self.said: list[tuple[float, dict[str, Any]]] = []
+        self.tried = 0
+        self.slept: list[float] = []
+        self.in_the_gap: Callable[[], Awaitable[object]] | None = None
+        self.fails = self.closed = self.newer = False
+
+    def now(self) -> float:
+        return self.t
+
+    async def pause(self, seconds: float) -> None:
+        self.slept.append(seconds)
+        if (then := self.in_the_gap) is not None:
+            self.in_the_gap = None
+            await then()
+        self.t += seconds
+
+    def open(self, host: str, cmd_port: int, obs_port: int) -> None: ...
+
+    def send(self, text: str) -> None:
+        self.tried += 1
+        if self.fails or self.closed:
+            raise ConnectionError("the command port has gone")
+        self.said.append((self.t, json.loads(text)))
+
+    def request(self, token: bytes, timeout_ms: int) -> list[bytes] | None:
+        state: dict[str, Any] = dict.fromkeys(VEL_KEYS, 0.0)
+        if self.newer:
+            state["_safety"] = {"control_owner": zmq_host.UNNAMED_CLIENT}
+        return [token, json.dumps(state).encode()]
+
+    def answer(self, timeout_ms: int) -> list[bytes] | None:
+        return None
+
+    def close(self) -> None:
+        self.closed = True
+
+
+def _on_gaps(gaps: _Gaps, monkeypatch: pytest.MonkeyPatch) -> AlohaMiniZmq:
+    """A connected transport over `gaps`, on its clock, that has just heard from an older host and
+    is driving the base."""
+    link = AlohaMiniZmq(client=gaps, stale_limit_ms=math.inf)
+    monkeypatch.setattr(link, "now", gaps.now)
+    monkeypatch.setattr(link, "_pause", gaps.pause)
+    link._connected = True
     link._rx_at = time.monotonic()
     link._vel["x.vel"] = 0.2
+    return link
+
+
+async def test_a_stop_to_an_older_host_says_its_word_three_times_a_host_cycle_apart(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`STOP_REPEATS` says a stop three times for `stop_base`'s num_retry 0 on the bus the lift
+    shares. The three left one after the other, within one cycle of the host's, on a socket that
+    keeps only the newest message, so the host took one and made one write of it, and one lost
+    packet left the base and the lift to its watchdog. The first goes out at once, and each after
+    it a cycle of the slowest such host later on the transport's own clock, the cycle read from
+    upstream's rates (`OLDER_HOST_CYCLE_S`). An answer here is never too old, so the stop asks
+    nothing after its words."""
+    cycle = 1.0 / min(
+        float(zmq_host.up.MAX_LOOP_FREQ_HZ.name), float(zmq_host.up.OLDER_MAX_LOOP_FREQ_HZ.name)
+    )
+    gaps = _Gaps()
+    link = _on_gaps(gaps, monkeypatch)
     link._lift_target_mm = 300.0
     await link.stop()
-    stop = {"x.vel": 0.0, "y.vel": 0.0, "theta.vel": 0.0, LIFT_VEL_KEY: 0}
     assert zmq_host.STOP_REPEATS == 3
-    assert host.said == [stop] * zmq_host.STOP_REPEATS, host.said
-    assert host.asked == [], "something was asked between or after the sends"
+    assert [word for _, word in gaps.said] == [OLDER_STOP] * zmq_host.STOP_REPEATS, gaps.said
+    times = [t for t, _ in gaps.said]
+    assert times[0] == 0.0, "the first word waited"
+    apart = [later - earlier for earlier, later in itertools.pairwise(times)]
+    assert all(gap >= cycle for gap in apart), f"{apart} s apart, where a cycle is {cycle:.4f} s"
     assert link.stop_error is None, link.stop_error
+
+
+async def test_a_stop_with_an_arm_on_its_way_holds_it_in_its_first_word_at_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Where an arm is on its way, a stop says the wheels and the lift at once, reads the arm, and
+    then says its three words, the first of which holds the arm where it read. That word says the
+    wheels and the lift as well, so it waits out no cycle after the first: the arm is held as soon
+    as the read is back, and the host still writes the wheels' zero three times, one of the three
+    words a cycle."""
+    gaps = _Gaps()
+    link = _on_gaps(gaps, monkeypatch)
+    key = "arm_left_elbow_flex.pos"
+    link._arm_goals[key] = 80.0
+    link._unheld.add(key)
+    await link.stop()
+    times = [t for t, _ in gaps.said]
+    assert len(times) == 1 + zmq_host.STOP_REPEATS, gaps.said
+    assert times[:2] == [0.0, 0.0], f"the arm's hold waited for a cycle: {times}"
+    apart = [later - earlier for earlier, later in itertools.pairwise(times[1:])]
+    cycle = zmq_host.OLDER_HOST_CYCLE_S
+    assert all(gap >= cycle for gap in apart), f"{apart} s apart, where a cycle is {cycle:.4f} s"
+    assert link.stop_error is None, link.stop_error
+
+
+async def test_an_older_host_writes_each_of_a_stops_three_words_in_a_cycle_of_its_own(
+    in_step: InStep,
+) -> None:
+    """What the spacing is for, on the twin of an older host in step with the transport: it takes
+    one command a turn, the newest, so three of one stop taken are three turns, each a write of
+    the stop. Back to back, the three landed in one turn and the host wrote the stop once."""
+    with FakeAlohaMiniOlderHost() as host:
+        link, step = await in_step(host)
+        assert (await link.send_intent(Intent.move(vx=0.2))).accepted
+        step.turn(step.there + 1)
+        assert host.state["x.vel"] == pytest.approx(0.2), "the test's own premise"
+        taken = len(host.actions)
+        await link.stop()
+        step.turn(step.there + 1)
+        stops = [action for action in host.actions[taken:] if action.get(LIFT_VEL_KEY) == 0]
+        assert len(stops) == zmq_host.STOP_REPEATS, host.actions[taken:]
+        assert host.state["x.vel"] == 0.0 and host.lift_goal_velocity == 0
+        assert link.stop_error is None, link.stop_error
+
+
+@pytest.mark.parametrize(
+    "meanwhile", ["a-verbs-word", "the-link-closed", "a-newer-hosts-answer", "the-link-failing"]
+)
+async def test_a_stops_later_words_are_not_said_over_what_came_in_its_first_gap(
+    meanwhile: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """What the second and third words of a stop to an older host do when something comes in the
+    cycle before the second. A verb's word written then is newer than the stop, and on a socket that
+    keeps the newest alone the stop said again would undo it, with the verb's own speed besides. A
+    link closed then is closed for them as well. A host whose answer then says it is a newer one
+    refuses these words, and is stopped in its own at once and after each answer. A send that fails
+    ends them, and the stop is still one that went out. Not one of them is tried."""
+    gaps = _Gaps()
+    link = _on_gaps(gaps, monkeypatch)
+
+    async def comes() -> None:
+        if meanwhile == "a-verbs-word":
+            assert (await link.send_intent(Intent.move(vx=0.2))).accepted
+        elif meanwhile == "the-link-closed":
+            await link.close()  # whose own stop is said three times before it closes the link
+        elif meanwhile == "a-newer-hosts-answer":
+            gaps.newer = True
+            assert await link._pump(0) and link.guarded, "the test's own premise"
+        else:
+            gaps.fails = True
+
+    gaps.in_the_gap = comes
+    await link.stop()
+    words = [word for _, word in gaps.said]
+    if meanwhile == "a-verbs-word":
+        assert words == [OLDER_STOP, {**OLDER_STOP, "x.vel": 0.2}], words
+    elif meanwhile == "the-link-closed":
+        assert words == [OLDER_STOP] * (1 + zmq_host.STOP_REPEATS), words
+        assert gaps.tried == len(words), "a word was tried over the closed link"
+    elif meanwhile == "a-newer-hosts-answer":
+        assert words[0] == OLDER_STOP and len(words) > 1, words
+        assert not any(LIFT_VEL_KEY in word for word in words[1:]), words
+    else:
+        assert words == [OLDER_STOP] and gaps.tried == 2, words
+    assert link.stop_error is None, link.stop_error
+
+
+async def test_another_stop_in_a_stops_gap_leaves_both_saying_their_words(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Two stops at once to an older host are both stops: neither undoes the other, so each says
+    its word three times, a cycle apart, and the host has six to take one a cycle from."""
+    gaps = _Gaps()
+    link = _on_gaps(gaps, monkeypatch)
+    gaps.in_the_gap = link.stop
+    await link.stop()
+    assert [word for _, word in gaps.said] == [OLDER_STOP] * (2 * zmq_host.STOP_REPEATS)
+    assert link.stop_error is None, link.stop_error
+
+
+async def test_a_cancel_in_a_stops_gap_goes_on_up_and_nothing_more_is_said(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The wait between two words of a stop is the stop's caller's, and a cancel of it, a run's
+    Ctrl-C, ends it there and goes on up: the words still to come are not said by a stop nobody
+    waits for, and the executor's owed stop, a task of its own, says its own."""
+    gaps = _Gaps()
+    link = _on_gaps(gaps, monkeypatch)
+    gaps.in_the_gap = asyncio.Event().wait  # nothing ends this gap but the cancel
+    stopping = asyncio.ensure_future(link.stop())
+    await until_async(lambda: gaps.slept, ANSWERED_WITHIN_S, every_s=0)
+    stopping.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await stopping
+    for _ in range(10):
+        await asyncio.sleep(0)
+    assert [word for _, word in gaps.said] == [OLDER_STOP], gaps.said
+
+
+async def test_a_stop_that_cannot_be_sent_says_so_at_once_and_waits_out_no_cycle(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Its first word failed, so there is nothing to space a second one from: the stop says that it
+    could not be sent, at once, as it did before its words were spaced."""
+    gaps = _Gaps()
+    link = _on_gaps(gaps, monkeypatch)
+    gaps.fails = True
+    await link.stop()
+    assert link.stop_error is not None and link.stop_error.startswith(
+        "the stop could not be sent"
+    ), link.stop_error
+    assert gaps.slept == [] and gaps.tried == 1
 
 
 async def test_connect_stops_before_it_does_anything_else() -> None:
@@ -772,9 +972,10 @@ async def test_a_camera_name_that_is_no_short_identifier_never_reaches_the_pilot
     """The host's `_images` list and its name frames were taken as they came, any count, length or
     character, a newline among them, and the manifest's camera list is what the system prompt
     writes out (`This body has N cameras: ...`), so a host wrote lines of its own into what the
-    pilot reads. A name is kept only as a short identifier, and no more of them than upstream's
-    config declares cameras; the rest are left out with one warning that says how many and why.
-    Upstream's own names pass as they always did, so an ordinary host's prompt reads as before."""
+    pilot reads. A name is kept only as a short identifier, and no more of them than a host of
+    upstream's has cameras, an alohamini2edu's six; the rest are left out with one warning that
+    says how many and why. Upstream's own names pass as they always did, so an ordinary host's
+    prompt reads as before."""
     named = (
         "forward",
         "wrist_right",
@@ -783,6 +984,7 @@ async def test_a_camera_name_that_is_no_short_identifier_never_reaches_the_pilot
         "back",
         "left",
         "under",
+        "beside",
         "one_too_many",
     )
     with FakeAlohaMiniHost(cameras=named) as host, caplog.at_level("WARNING"):
@@ -792,12 +994,12 @@ async def test_a_camera_name_that_is_no_short_identifier_never_reaches_the_pilot
             frame = await link.get_frame()
         finally:
             await link.close()
-    kept = ["forward", "wrist_right", "back", "left", "under"]
+    kept = ["forward", "wrist_right", "back", "left", "under", "beside"]
     assert list(link.cameras) == kept and manifest.extras["cameras"] == kept
     assert frame is not None and frame.size == (32, 32)
     warned = [r.getMessage() for r in caplog.records if "camera" in r.getMessage()]
     assert len(warned) == 1, warned
-    assert "3 camera" in warned[0] and "64" in warned[0] and "5 cameras" in warned[0], warned
+    assert "3 camera" in warned[0] and "64" in warned[0] and "6 cameras" in warned[0], warned
 
     caplog.clear()
     with FakeAlohaMiniHost() as host, caplog.at_level("WARNING"):
@@ -808,6 +1010,30 @@ async def test_a_camera_name_that_is_no_short_identifier_never_reaches_the_pilot
             await link.close()
     assert manifest.extras["cameras"] == ["forward", "wrist_right"], "upstream's own names"
     assert not [r for r in caplog.records if "camera" in r.getMessage()]
+
+
+EDU_CAMERAS = ("forward_left", "forward_right", "backward", "chest", "wrist_left", "wrist_right")
+"""An alohamini2edu's own cameras, every one enabled, in the order its config declares them
+(`up.CAMERAS_CONFIG`, config_alohamini.py:66 at the pin)."""
+
+
+async def test_an_alohamini2edus_six_cameras_all_reach_the_pilot(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """An alohamini2edu has six cameras of its own, and Roboglot took five, the most upstream's
+    config declares for any other AlohaMini, so the edu's right wrist camera never reached the
+    pilot and every connect warned of it. All six are taken, with no warning, and the bound on a
+    reply is six cameras' worth (`zmq_host.OBSERVATION_MAX_BYTES`)."""
+    with FakeAlohaMiniHost(cameras=EDU_CAMERAS) as host, caplog.at_level("WARNING"):
+        link = await _connected(host, **ANY_MACHINE)
+        try:
+            manifest = await AlohaMiniAdapter(link).connect()
+        finally:
+            await link.close()
+    assert list(link.cameras) == list(EDU_CAMERAS) == manifest.extras["cameras"]
+    assert not [r.getMessage() for r in caplog.records if "camera" in r.getMessage()]
+    each = zmq_host.CAMERA_MAX_PIXELS * 3  # a frame at its raw size, three bytes a pixel
+    assert len(EDU_CAMERAS) * each <= zmq_host.OBSERVATION_MAX_BYTES, "six frames are refused"
 
 
 async def test_a_host_with_no_cameras_loses_the_camera_verbs() -> None:
@@ -1118,6 +1344,16 @@ class _InStep:
 InStep = Callable[..., Awaitable[tuple[AlohaMiniZmq, _InStep]]]
 
 
+async def _paused_in_turns(link: AlohaMiniZmq, seconds: float) -> None:
+    """The transport's pause between two words of a stop to an older host
+    (`zmq_host.OLDER_HOST_CYCLE_S`), in turns of the host in step with it, never fewer than it
+    asked for, as everything else there is. Bound to the link, so a copy of it (`_a_copy`) turns
+    the copy of its host."""
+    step = link._link
+    assert isinstance(step, _InStep)
+    step.turn(math.ceil(seconds * step.host.loop_hz))
+
+
 @pytest.fixture
 def in_step(monkeypatch: pytest.MonkeyPatch) -> InStep:
     """Connects a transport to main's host in step with it: no socket, and no time but the host's,
@@ -1129,6 +1365,7 @@ def in_step(monkeypatch: pytest.MonkeyPatch) -> InStep:
         step = _InStep(host, **there_and_back)
         monkeypatch.setattr(zmq_host, "time", step)
         link = AlohaMiniZmq(client=step, timeout_s=ANSWERED_WITHIN_S)
+        monkeypatch.setattr(link, "_pause", MethodType(_paused_in_turns, link))
 
         async def call(fn: Callable[..., Any], *args: Any) -> Any:
             await asyncio.sleep(0)
@@ -1175,6 +1412,7 @@ def run_in_step(monkeypatch: pytest.MonkeyPatch) -> RunInStep:
 
         monkeypatch.setattr(link, "sleep", sleep)
         monkeypatch.setattr(link, "now", step.monotonic)
+        monkeypatch.setattr(link, "_pause", MethodType(_paused_in_turns, link))
         adapter = AlohaMiniAdapter(link)
         ex = executor_for(adapter, await adapter.connect(), contract=None, confirm=allow_all)
         return _Run(link, step, adapter, ex)
@@ -2292,8 +2530,8 @@ async def test_a_stop_after_a_quiet_while_sends_on_no_open_that_lapsed_beside_a_
 ) -> None:
     """The hand is opened, and its word carries the open, which lapses half a second on. Within that
     half second a verb sends the elbow somewhere, so the goals asked for then keep the open beside
-    the elbow's, and its word is cancelled before it was tried, as on 3.11, where `wait_for` cancels
-    the task that would start the word's thread. Nothing is written for longer than a stop stands,
+    the elbow's, and its word is cancelled before it was tried, as a cancel that lands before the
+    word's thread starts leaves it. Nothing is written for longer than a stop stands,
     and the host's watchdog stops the hand short of its open. Goals stood whole until a word
     carried them, so the stop's words named the hand at its open with the elbow's goal no word had
     carried, and sent it on, while the stop said it had stopped and left nothing going. Each goal
@@ -3212,11 +3450,11 @@ async def test_a_stop_is_the_last_word_where_a_twist_was_written_behind_the_firs
         gone, go, holding = threading.Event(), threading.Event(), [False]
         send_locked = link._send_locked
 
-        def sent_by_a_slow_thread(payload: dict[str, float], *rest: Any) -> None:
+        def sent_by_a_slow_thread(payload: dict[str, float], *rest: Any) -> int:
             if holding[0] and payload["x.vel"]:
                 gone.set()
                 assert go.wait(ANSWERED_WITHIN_S), "the test's own premise"
-            send_locked(payload, *rest)
+            return send_locked(payload, *rest)
 
         monkeypatch.setattr(link, "_send_locked", sent_by_a_slow_thread)
         walking = asyncio.ensure_future(ex.run_verb("move", {"vx": 0.2, "duration_s": 10.0}))

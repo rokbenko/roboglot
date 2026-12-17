@@ -42,8 +42,8 @@ uv run pytest -m serial
 uv run roboglot validate tasks/*.glot
 ```
 
-CI runs them on Python 3.11, 3.12, 3.13, 3.14 and 3.15 on Linux, and on 3.11 and 3.15 on macOS
-and Windows. One Python on your own machine is enough before a push.
+CI runs them on Python 3.12, 3.13, 3.14 and 3.15 on Linux, and on 3.12 and 3.15 on macOS and
+Windows. One Python on your own machine is enough before a push.
 
 - **`uv lock --check`** runs before anything else in CI. Nine packages share one lock file,
   and `uv sync` re-locks in silence when a `pyproject.toml` has drifted, which is how an
@@ -56,19 +56,20 @@ and Windows. One Python on your own machine is enough before a push.
 ### mypy on the other Python
 
 `uv run mypy` checks with whatever interpreter your venv has, and CI's `types` job runs it on
-3.11, 3.12 and 3.15, for Linux, macOS and Windows each. So a clean local run is one part of that
-gate. `[tool.mypy]` pins no `python_version` on purpose: pinning 3.11 made mypy reject numpy's
-stubs under 3.12.
+3.12 and 3.15, for Linux, macOS and Windows each. So a clean local run is one part of that
+gate. `[tool.mypy]` pins no `python_version` on purpose: each job checks with its own
+interpreter, and the lock holds an older numpy on 3.12 and 3.13, where LeRobot holds it back,
+than from 3.14 on, so the stubs mypy reads differ too.
 
-The part that differs most is 3.11's:
+The part that differs most is 3.15's:
 
-1. `UV_PROJECT_ENVIRONMENT=.venv311 uv sync --python 3.11` keeps a 3.11 environment beside
+1. `UV_PROJECT_ENVIRONMENT=.venv315 uv sync --python 3.15` keeps a 3.15 environment beside
    `.venv`.
-2. `UV_PROJECT_ENVIRONMENT=.venv311 UV_PYTHON=3.11 uv run mypy` checks in it.
+2. `UV_PROJECT_ENVIRONMENT=.venv315 UV_PYTHON=3.15 uv run mypy` checks in it.
 
-Name 3.11 on every `uv run` there, with `UV_PYTHON` or `--python 3.11`. One that does not
+Name 3.15 on every `uv run` there, with `UV_PYTHON` or `--python 3.15`. One that does not
 reads `.python-version` and rebuilds that environment on 3.12. The same two variables run any
-other gate on 3.11, and with another number in both places, on any other Python.
+other gate on 3.15, and with another number in both places, on any other Python.
 
 ### One repository, nine packages
 
@@ -147,7 +148,7 @@ edits a `__version__` or a window is asking for a release nobody has decided on 
 
 - **Versions move together.** The core and each adapter carry their own `__version__`, because
   an adapter's sdist holds only its own source and cannot read the core's. Each adapter pins a
-  window on the core (`roboglot>=0.35.0,<0.36`).
+  window on the core (`roboglot>=0.36.0,<0.37`).
 - **`uv run python scripts/set_version.py X.Y.Z`** rewrites all nine, and the windows that
   tie them together in `pyproject.toml`, each starting at the release itself. A patch raises
   every floor to itself, so an adapter from a patch never installs beside a core from before

@@ -53,16 +53,35 @@ A robot running an earlier release's wrapper replaces it as
 environment, with this file wherever you like:
 
 ```bash
-python roboglot_alohamini_host.py --robot_model alohamini2
+python roboglot_alohamini_host.py --robot_model alohamini2 --bind 127.0.0.1
 ```
 
-Every other argument is passed straight through to upstream's host, so `--no_follower` and
-`--profile_timing` work as they always did. `--check` installs the wrappers and exits, which is
-a quick way to confirm the imports resolve before you power the arms.
+Upstream's host binds its sockets on every address the robot has, and nothing on its wire says
+who is speaking, so anything that can reach the robot's ports can drive it. Started that way,
+which is what it does with no `--bind`, the wrapper refuses:
 
-Roboglot reads a reply of at most 32,152,576 bytes, five cameras' 1080p frames at their raw size,
-and refuses a larger one, saying so. If it does, make the cameras in upstream's config on the
-robot fewer or smaller.
+```text
+Roboglot alohamini host: refusing to bind every address (*): it is not a loopback address, and upstream's host takes commands that drive this robot's wheels, lift and arms, and answers with what its cameras see, with no authentication and no way to add any, from anything that can reach it. Pass --bind 127.0.0.1 and reach it with ssh -L, or pass --allow-no-token to serve it there on purpose.
+```
+
+`--bind 127.0.0.1` keeps upstream's two sockets to the robot itself, and the camera stream's that
+its `--camera-stream` starts, though upstream's log line for that one still says `tcp://*`. Reach
+them from your computer through an ssh tunnel, and give Roboglot no `--address`, since
+`127.0.0.1` is where it looks:
+
+```bash
+ssh -N -L 5555:127.0.0.1:5555 -L 5556:127.0.0.1:5556 you@your-robot
+```
+
+`--allow-no-token` starts it on every address, as upstream's own host does, on purpose, and says
+so as it starts. Every other argument is passed straight through to upstream's host, so
+`--no_follower` and `--profile_timing` work as they always did. `--check` installs the wrappers
+and exits, whatever the address, which is a quick way to confirm the imports resolve before you
+power the arms.
+
+Roboglot reads a reply of at most 38,373,376 bytes, six cameras' 1080p frames at their raw size,
+as many cameras as an `alohamini2edu` has, and refuses a larger one, saying so. If it does, make
+the cameras in upstream's config on the robot fewer or smaller.
 
 ## Rules this file lives by
 

@@ -7,6 +7,7 @@ Leading `#` comment lines above the first fence are allowed (see `tasks/fetch.gl
 
 from __future__ import annotations
 
+import os
 from collections.abc import Sequence
 from importlib import resources
 from pathlib import Path
@@ -95,23 +96,139 @@ def bundled_tasks_dir() -> Path | None:
     return repo_dir if repo_dir.is_dir() else None
 
 
-def resolve_glot_path(name_or_path: str) -> Path:
-    """`tasks/x.glot`, `x.glot`, or just `x` — the last two fall back to the bundled set."""
-    p = Path(name_or_path)
-    if p.is_file():
-        return p
-    bundled = bundled_tasks_dir()
-    if bundled is not None:
-        for candidate in (bundled / p.name, *(bundled / f"{p.name}{s}" for s in SUFFIXES)):
-            if candidate.is_file():
-                return candidate
-    raise GlotParseError("file not found (also not a bundled starter task)", name_or_path)
+NOT_A_TASK_FILE = (
+    f"no task file to read there: a task is read only from a file whose name ends in "
+    f"{', '.join(SUFFIXES[:-1])} or {SUFFIXES[-1]}, or by the name of one bundled with "
+    "Roboglot, so check the name and the path"
+)
+"""The one refusal of a path that leads to no task file Roboglot can read: a name that is no task
+file's, a task file's name with nothing there, a folder, a link to anything else, and a path the
+system will not judge. It is the same whichever it was. A path can come from someone other than
+the person at the keyboard, an MCP client steered by text it read among them, and a refusal that
+differed would tell them what is at a path the user can reach; a task loaded from any file at all
+would show them part of it. It reads right to a person who mistyped a task file's name too."""
+
+_WINDOWS_DEVICES = frozenset(
+    {"CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"}
+    | {f"{port}{n}" for port in ("COM", "LPT") for n in "0123456789¹²³"}
+)
+"""The names Windows keeps for its devices, with an ending or without: a stat of such a name
+opens the device, a serial port among them. The list is CPython's (`ntpath.isreserved`, 3.13),
+with the ports numbered 0 as well."""
 
 
-def load_glot(name_or_path: str) -> GlotFile:
+def _a_windows_device(name: str) -> bool:
+    """Whether Windows reads `name`, the last part of a path, as one of its devices: the part
+    before its first dot, with trailing spaces dropped as Windows drops them, in any case."""
+    return name.partition(".")[0].rstrip(" ").upper() in _WINDOWS_DEVICES
+
+
+def _in_the_device_namespace(path: str) -> bool:
+    """Whether `path` is written in Windows' device namespace, where a name reaches a device and
+    not a file: `\\\\.\\`, `\\??\\`, or `\\\\?\\` followed by anything but a drive letter's path.
+    `\\\\?\\UNC\\` is a network path, like any other UNC path, and is left to the rest of the
+    rule."""
+    text = path.replace("/", "\\")
+    if text.startswith(("\\\\.\\", "\\??\\")):
+        return True
+    if not text.startswith("\\\\?\\"):
+        return False
+    rest = text[4:]
+    drive = len(rest) >= 3 and rest[0].isascii() and rest[0].isalpha() and rest[1:3] == ":\\"
+    return not (drive or rest.upper().startswith("UNC\\"))
+
+
+def named_as_a_task(name: str) -> bool:
+    """Whether `name` ends as a task file's does (`SUFFIXES`), in any ASCII case, as Windows
+    matches those letters. Only ASCII: `str.lower()` turns the Kelvin sign into a `k`, and a file
+    whose name ends in it is no `.task` on any file system. A trailing dot or space is not such
+    an ending, though Windows drops either when it opens the file, so `notes.txt.` is never read
+    as a task. On Windows a name holding a colon names a stream inside some file, never a file of
+    its own."""
+    if os.name == "nt" and ":" in name:
+        return False
+    return any(
+        name[-len(ending) :].isascii() and name[-len(ending) :].lower() == ending
+        for ending in SUFFIXES
+    )
+
+
+def upload_name_refused(name: str) -> bool:
+    """Whether the page turns away an upload of this name before it writes it: any name the
+    path rule would refuse on any platform, a colon, which Windows writes as a stream inside
+    another file, a device's name, and a name with a folder in it."""
+    return any(c in name for c in ":/\\") or not named_as_a_task(name) or _a_windows_device(name)
+
+
+def _refused_by_name(given: str, p: Path) -> bool:
+    """Whether `given` is refused before the system is asked anything about it. A `..` after a
+    named part: Linux and macOS look the part up before they go back, so whether the path
+    loaded would say whether that folder is there. A leading `..` goes back from the folder the
+    command started in, which is there. On Windows, a device's name or the device namespace,
+    which a stat would open."""
+    named = False
+    for part in p.parts[1:] if p.anchor else p.parts:
+        if part == "..":
+            if named:
+                return True
+        else:
+            named = True
+    if os.name == "nt":
+        return _in_the_device_namespace(given) or _a_windows_device(p.name)
+    return False
+
+
+def _leads_to_a_task_file(path: Path, given: str) -> None:
+    """Refuse `path` unless what it leads to is a task file too, judged by the name of the file
+    the system opens: a link or a junction named `x.glot` that leads to any other file is refused
+    as a name that is no task file's is."""
+    try:
+        real = path.resolve(strict=True)
+    except (OSError, RuntimeError) as e:
+        # gone since it was found, or a loop of links (RuntimeError on 3.11, OSError later)
+        raise GlotParseError(NOT_A_TASK_FILE, given) from e
+    if not (named_as_a_task(real.name) and real.is_file()):
+        raise GlotParseError(NOT_A_TASK_FILE, given)
+
+
+def resolve_glot_path(name_or_path: str | os.PathLike[str]) -> Path:
+    """`tasks/x.glot`, `x.glot`, or just `x`: the last two fall back to the bundled set.
+
+    Only a task file is read, and every path that leads to none is refused in one line,
+    `NOT_A_TASK_FILE`, whatever is or is not there. Some paths are refused by name before the
+    system is asked anything (`_refused_by_name`). A path whose name does not end as a task
+    file's is looked up among the bundled tasks and nowhere else, so nothing at that path is
+    asked about. One that does is read only when the file it leads to is a task file as well
+    (`_leads_to_a_task_file`). An error of the lookup, a folder the user may not search or a
+    name the system finds too long, is the same refusal. A `Path` is judged by its text, as the
+    same path written out is."""
+    given = os.fspath(name_or_path)
+    p = Path(given)
+    if _refused_by_name(given, p):
+        raise GlotParseError(NOT_A_TASK_FILE, given)
+    try:
+        if named_as_a_task(p.name) and p.is_file():
+            _leads_to_a_task_file(p, given)
+            return p
+        bundled = bundled_tasks_dir()
+        if bundled is not None:
+            for candidate in (bundled / p.name, *(bundled / f"{p.name}{s}" for s in SUFFIXES)):
+                if named_as_a_task(candidate.name) and candidate.is_file():
+                    return candidate
+    except (OSError, ValueError) as e:
+        # what the system would not answer about the path says no more than a missing one
+        raise GlotParseError(NOT_A_TASK_FILE, given) from e
+    raise GlotParseError(NOT_A_TASK_FILE, given)
+
+
+def load_glot(name_or_path: str | os.PathLike[str]) -> GlotFile:
     path = resolve_glot_path(name_or_path)
     try:
         text = path.read_text(encoding="utf-8")
+    except OSError as e:
+        # a task file the user may not read, or one gone since it was found, is refused as a
+        # path with nothing there is, so the refusal does not say which it was
+        raise GlotParseError(NOT_A_TASK_FILE, os.fspath(name_or_path)) from e
     except UnicodeDecodeError as e:
         # Windows PowerShell 5.1 saves UTF-16 with `>` and `Out-File`, and the decode error
         # escaped every command that reads a .glot as a traceback rather than a sentence.

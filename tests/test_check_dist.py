@@ -52,7 +52,7 @@ def _tree(root: Path) -> None:
 [project]
 name = "{name}"
 license = "Apache-2.0"
-requires-python = ">=3.11"
+requires-python = ">=3.12"
 classifiers = {list(CLASSIFIERS)}
 
 [project.urls]
@@ -79,7 +79,7 @@ def _metadata(name: str, requires: list[str], description: str) -> str:
             "License-Expression: Apache-2.0",
             *(f"License-File: {file}" for file in LICENCES),
             *(f"Classifier: {classifier}" for classifier in CLASSIFIERS),
-            "Requires-Python: >=3.11",
+            "Requires-Python: >=3.12",
             *(f"Requires-Dist: {line}" for line in requires),
             "Description-Content-Type: text/markdown",
             "",
@@ -207,8 +207,8 @@ WRONG: dict[str, tuple[Callable[[Files], None], str]] = {
         f"{ARM_SDIST}: Version is '1.2.2', not '1.2.3'",
     ),
     "another Python": (
-        _swap(CORE_WHEEL, CORE_INFO, "Requires-Python: >=3.11", "Requires-Python: >=3.10"),
-        f"{CORE_WHEEL}: Requires-Python is '>=3.10', not '>=3.11'",
+        _swap(CORE_WHEEL, CORE_INFO, "Requires-Python: >=3.12", "Requires-Python: >=3.11"),
+        f"{CORE_WHEEL}: Requires-Python is '>=3.11', not '>=3.12'",
     ),
     "no licence expression": (
         _swap(ARM_WHEEL, ARM_INFO, "License-Expression: Apache-2.0\n", ""),

@@ -40,8 +40,9 @@ is not a dependency Roboglot can express.
 
 It does, however, already ship a network API. So Roboglot speaks that wire directly, and
 `roboglot[xlerobot]` is `roboglot-xlerobot`, Roboglot's own Apache-2.0 adapter package, plus `pyzmq`
-and nothing else: no `lerobot`, no torch, no Python 3.12 floor. It installs on the 3.11 floor
-and on Windows, and it still pulls nothing from upstream.
+and nothing else: no `lerobot`, no torch, and none of LeRobot's limit to Python 3.12 and 3.13.
+It installs on every Python Roboglot runs on and on Windows, and it still pulls nothing from
+upstream.
 
 Two other routes were considered and rejected:
 

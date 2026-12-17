@@ -421,17 +421,15 @@ def _markdown(text: str) -> Iterator[tuple[int, str]]:
 
 
 def _python(text: str) -> Iterator[tuple[int, str]]:
-    kinds = (tokenize.COMMENT, tokenize.STRING, getattr(tokenize, "FSTRING_MIDDLE", -1))
+    # An f-string's expressions are code rather than a sentence, and the tokenizer has already
+    # taken them out of its FSTRING_MIDDLE parts.
+    kinds = (tokenize.COMMENT, tokenize.STRING, tokenize.FSTRING_MIDDLE)
     for token in tokenize.generate_tokens(io.StringIO(text).readline):
         said = token.string
         if token.type not in kinds or re.fullmatch(
-            r"""[rRbBuUfF]*(["'])\s*models?\s*\1""", said, re.IGNORECASE
+            r"""[rRbBuU]*(["'])\s*models?\s*\1""", said, re.IGNORECASE
         ):
             continue
-        # Before 3.12 an f-string is one token with its expressions in it, and an expression is
-        # code rather than a sentence: from 3.12 the tokenizer has already taken them out.
-        if token.type == tokenize.STRING and re.match(r"[rRbBuU]*[fF]", said):
-            said = re.sub(r"\{[^{}\n]*\}", "", said)
         for offset, part in enumerate(said.split("\n")):
             yield token.start[0] + offset, SPAN.sub("", part)
 

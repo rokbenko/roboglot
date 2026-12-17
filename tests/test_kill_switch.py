@@ -289,8 +289,7 @@ async def test_a_switch_says_it_reads_keys_only_while_its_reader_has_keys_to_rea
 
 async def _within(awaitable: Awaitable[Any], bound_s: float = 10.0) -> Any:
     """`awaitable`'s result, or a failure once `bound_s` is up: a bound on a hang, never a
-    figure a test checks. `asyncio.wait`, not `wait_for`, which on 3.11 starts the coroutine in a
-    task of its own and so runs what was queued before it first."""
+    figure a test checks."""
     task = asyncio.ensure_future(awaitable)
     done, _ = await asyncio.wait({task}, timeout=bound_s)
     if not done:

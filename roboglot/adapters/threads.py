@@ -1,6 +1,6 @@
 """Work on threads an exit does not wait for.
 
-asyncio's pool is joined as `asyncio.run` ends, for five minutes on 3.12 and for ever on 3.11, and
+asyncio's pool is joined as `asyncio.run` ends, for up to five minutes, and
 `concurrent.futures`' pools are joined again as the interpreter ends, with no limit at all. So a
 call that never came back, one on a serial bus above all, held a run that had finished: its close
 done, its record written, its verdict not printed, and with a Ctrl-C doing nothing on Windows the

@@ -229,8 +229,14 @@ holds every bundled task under a tenth of it."""
 
 def _load_bounded(path: str) -> GlotFile:
     """`load_glot`, for a file no larger than `GLOT_MAX_BYTES`, found as `load_glot` finds it."""
+    from roboglot.glotfile.parser import NOT_A_TASK_FILE
+
     found = resolve_glot_path(path)
-    size = found.stat().st_size
+    try:
+        size = found.stat().st_size
+    except OSError as e:
+        # gone since it was found: refused as a path with nothing there is
+        raise GlotParseError(NOT_A_TASK_FILE, path) from e
     if size > GLOT_MAX_BYTES:
         raise GlotParseError(
             f"{size} bytes is larger than the {GLOT_MAX_BYTES} bytes a task file may be here, "
@@ -792,7 +798,7 @@ class RobotSession:
     async def _folded(self) -> RestResult:
         """The rest move, raced against nothing but a cancel of the task awaiting it, which is
         what a Ctrl-C is here: told twice, as a run's teardown tells it (`fold_unless_stopped`),
-        since a fold can lose the first on its way, in Python 3.11's `asyncio.wait_for` or in a
+        since a fold can lose the first on its way, in a call that takes it and answers or in a
         third party's code, and went on to its pose after the press. What it answers if it ends on
         its own is kept (`_fold_ended`), since a fold that ended is taken there as one that
         stopped, and one that took the press and went on to its end did not."""

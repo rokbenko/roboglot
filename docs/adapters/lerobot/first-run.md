@@ -130,8 +130,8 @@ Pack these before you go to the arm.
 ### 02. Install Roboglot
 
 You need Python 3.12 or 3.13, in a clean environment of its own, because those are what LeRobot
-has a build for. Roboglot runs on 3.11 to 3.15. On 3.11, and on 3.14 and newer, the `lerobot` extra
-brings the adapter with its mock and no LeRobot, while the install still reports success.
+has a build for. Roboglot runs on 3.12 to 3.15. On 3.14 and newer the `lerobot` extra brings the
+adapter with its mock and no LeRobot, while the install still reports success.
 
 Every command in this guide uses [uv](https://docs.astral.sh/uv/), though Roboglot does not
 require it.
@@ -171,7 +171,7 @@ a motor. `roboglot[lerobot]` asks for `lerobot[feetech]` for exactly that reason
 
 > [!WARNING]
 > If `lerobot` still reads `not installed` after an install that succeeded, check
-> `python --version` before you reinstall anything. On 3.11 the extra resolves to zero
+> `python --version` before you reinstall anything. On 3.14 and newer the extra resolves to zero
 > packages, silently, and `doctor` has nothing else to complain about.
 
 <br>
@@ -2408,8 +2408,8 @@ not choose and, on Windows especially, often with none of your shell's PATH.
 
 > [!WARNING]
 > If `lerobot` reads `not installed` after an install that succeeded, check `python --version`
-> before you reinstall anything. On 3.11 that extra resolves to zero packages, silently, and
-> `doctor` has nothing else to complain about.
+> before you reinstall anything. On 3.14 and newer that extra resolves to zero packages,
+> silently, and `doctor` has nothing else to complain about.
 
 <br>
 
@@ -2459,10 +2459,10 @@ either of those.
 > and the SDK in it, so point the client straight at it. `uvx --from "roboglot[lerobot]"`
 > builds a second environment on whichever interpreter uv happens to pick:
 >
-> - **On 3.11** the LeRobot half of that extra resolves to nothing at all, silently, exactly as
->   in [section 02](#02-install-roboglot). The adapter package installs fine and its mock
->   backend still works, so only the arm's own SDK is missing. You meet that as a server that
->   does not come up. The connect raises, the client shows the server as failed rather than
+> - **On 3.14 and newer** the LeRobot half of that extra resolves to nothing at all, silently,
+>   exactly as in [section 02](#02-install-roboglot). The adapter package installs fine and its
+>   mock backend still works, so only the arm's own SDK is missing. You meet that as a server
+>   that does not come up. The connect raises, the client shows the server as failed rather than
 >   connected, and the stderr log names `lerobot` and the `roboglot[lerobot]` extra that would
 >   buy it.
 > - **On 3.12** it downloads torch all over again.
@@ -3737,7 +3737,7 @@ terminal you are watching.
 | `budget exhausted` | the session has spent its steps or its minutes | the paragraphs under this table are about this row |
 | every verb except `stop` refused with `session aborted` | the heartbeat gave up, or a contract's `abort_when` fired | send `stop`, which is refused by nothing except an exhausted budget, then restart the server. Nothing in an aborted session recovers on its own ([M11](#m11-prove-the-safety-net)) |
 | a team `.glot` refused as not available over MCP | an MCP session is one pilot, and a team has one LLM per robot rather than one for all of them | run that file with `roboglot run` from a terminal, which is what the refusal tells you |
-| `file not found (also not a bundled starter task)` for a file that is plainly there | a relative path resolved against the server's working directory, which you did not choose | pass an absolute path. Bundled names like `lerobot-lookout` resolve by name and need none |
+| `no task file to read there` for a task file that is plainly there | a relative path resolved against the server's working directory, which you did not choose, or a name that does not end in `.glot`, `.task` or `.brief` | pass an absolute path to a file whose name ends so. Bundled names like `lerobot-lookout` resolve by name and need none |
 | tools, verbs or a camera that do not match what you changed a minute ago | a running server keeps the tools and the contract it started with | restart it: `/mcp` in Claude Code, or a new session. In Desktop, restart the app |
 | a summary you cannot act on | the log in a result is capped at thirty lines, and the whole block goes to stderr | read the server's log ([Where the logs are](#where-the-logs-are)) |
 

@@ -1,6 +1,10 @@
 # ADR-0001: Python, managed by uv
 
-**Status:** accepted · **Date:** 2026-08-28
+**Status:** accepted, amended · **Date:** 2026-08-28
+
+**Amended 2026-12-16, for 0.37.0:** Python ≥ 3.12. Roboglot 0.37.0 dropped 3.11, at the project
+owner's word, to keep the project smaller and its CI faster. The decision below is as it was made,
+with the 3.11 floor it set.
 
 ## Context
 

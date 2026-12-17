@@ -19,9 +19,9 @@ roboglot onboard
 
 The first installs uv. The second installs Roboglot with what a robot needs: zeroconf for the LAN, an
 OpenAI-compatible client for its brain, and, on Linux, bleak and dbus-fast for Bluetooth through
-BlueZ. Roboglot needs Python 3.11 or later and JetPack 6 ships 3.10, so on JetPack 6 write
+BlueZ. Roboglot needs Python 3.12 or later and JetPack 6 ships 3.10, so on JetPack 6 write
 `uv tool install --python 3.12 "roboglot[onboard]"`, and uv fetches a Python of its own for Roboglot.
-Without it uv stops with `the current Python version (3.10.12) does not satisfy Python>=3.11`.
+Without it uv stops, and says the board's own Python is older than Roboglot asks for.
 
 `roboglot onboard` is a wizard, and it does the rest in this order:
 

@@ -1135,7 +1135,7 @@ class _Prompt:
 def test_a_cancel_that_lands_as_the_answer_arrives_is_not_swallowed(member: Member) -> None:
     """Python 3.11's `wait_for` returned the answer and dropped a cancel landing in the same turn,
     and the executor's one cancel of a verb was lost with it. `asyncio.timeout` raises it, on
-    both Pythons."""
+    every Python."""
     with asyncio.Runner(loop_factory=SteppedLoop) as runner:
         runner.run(_cancelled_as_answered(member))
 

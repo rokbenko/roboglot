@@ -381,10 +381,10 @@ FOLD_WENT_ON = (
     "its power"
 )
 """Said in place of `FOLD_STOPPED` when a fold a person stopped had still not ended after it was
-told twice (`FoldWentOn`). A cancel can be lost on its way, in Python 3.11's `asyncio.wait_for`
-that the AlohaMini's and the ROS arm's transports wait through, or in a third party's fold, and
-such a fold goes on sending goals: the person was told it had stopped where it was while it
-moved on under the hand that pressed."""
+told twice (`FoldWentOn`). A cancel can be lost on its way, by a call under the `asyncio.wait_for`
+the AlohaMini's and the ROS arm's transports wait through that takes it and answers, or in a third
+party's fold, and such a fold goes on sending goals: the person was told it had stopped where it
+was while it moved on under the hand that pressed."""
 
 
 class FoldWentOn(FoldStopped):

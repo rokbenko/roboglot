@@ -39,8 +39,11 @@ uv pip install 'roboglot[alohamini]'    # Roboglot's own adapter package, plus p
 # offline
 roboglot run alohamini-lookout --robot alohamini:mock --llm fake
 
-# a real robot, once Roboglot's host is running on its Raspberry Pi
+# a real robot, once Roboglot's host runs on its Raspberry Pi with --allow-no-token
 roboglot run alohamini-lookout --robot alohamini:zmq --address tcp://192.168.1.50:5555
+
+# or with --bind 127.0.0.1 there, through an ssh tunnel, which is where Roboglot looks
+roboglot run alohamini-lookout --robot alohamini:zmq
 ```
 
 ## Backends
@@ -63,12 +66,15 @@ something importing would not. Upstream's own client discards the host's `_image
 its own config instead, and its `robot_model` default disagrees with the host's. Reading the wire
 makes both impossible to get wrong.
 
-**Nothing authenticates this wire.** Upstream's host binds its two ZeroMQ ports and accepts whatever
-arrives. There is no handshake, no token and no `--token` here, because Roboglot is a client of
-someone else's protocol rather than the author of one. Anything that can reach the port can drive the
-robot. Bind it to loopback and reach it through an ssh tunnel. A host from 2026-09-11 on takes
-commands from one client at a time, by a name each client gives itself, which keeps two drivers apart
-and keeps nobody out.
+**Nothing authenticates this wire.** Upstream's host binds its two ZeroMQ ports on every address the
+robot has and accepts whatever arrives. There is no handshake, no token and no `--token` here,
+because Roboglot is a client of someone else's protocol rather than the author of one. Anything that
+can reach the port can drive the robot. A host from 2026-09-11 on takes commands from one client at
+a time, by a name each client gives itself, which keeps two drivers apart and keeps nobody out.
+
+So [Roboglot's host](#the-arms-are-limp-and-that-is-upstreams-own-state) refuses to start on every
+address unless `--allow-no-token` says it is on purpose, and its `--bind 127.0.0.1` keeps the ports
+to the robot, for an ssh tunnel.
 
 ## What this robot cannot do
 
@@ -114,11 +120,18 @@ replaces it as [guides/upgrading.md](../../guides/upgrading.md#the-alohamini) sa
 
 ```bash
 # on the robot, in upstream's environment
-python roboglot_alohamini_host.py --robot_model alohamini2
+python roboglot_alohamini_host.py --robot_model alohamini2 --bind 127.0.0.1
+
+# on your computer, which Roboglot then reaches the robot from at 127.0.0.1
+ssh -N -L 5555:127.0.0.1:5555 -L 5556:127.0.0.1:5556 you@your-robot
 ```
 
-Without it, `arm_torque` is false on the wire, and `move_joints`, `gripper` and `home_arms` refuse
-with a message naming the fix. The base, the lift and `stop` are unaffected.
+With no `--bind` it would listen on every address the robot has, as upstream's own host does, and
+it refuses to start that way unless `--allow-no-token` says that is on purpose
+([bridge/alohamini/README.md](../../../bridge/alohamini/README.md#running-it) quotes what it says).
+
+Without the wrapper, `arm_torque` is false on the wire, and `move_joints`, `gripper` and
+`home_arms` refuse with a message naming the fix. The base, the lift and `stop` are unaffected.
 
 A stock host does not say whether the robot is calibrated either. Roboglot's state then shows
 `"calibrated": null`, unknown rather than true, and refuses nothing on it. A field that is there
@@ -226,11 +239,17 @@ and exactly one lift key**, the height while deliberately driving the lift and t
 the rest of the time. Two tests pin it, and a third proves the fake host really does discard a
 payload that breaks rule 1.
 
-`stop_base` writes with `num_retry=0` on a bus it shares with the lift. Roboglot sends its stop three
-times, one after the other, but the host's command socket keeps only the newest message. So as a rule
-the host takes one of them and makes one write of it. If that serial packet is lost, what stops the
-base and the lift is the host's own watchdog, a second after the last command it took, if its loop
-still runs.
+`stop_base` writes with `num_retry=0` on a bus it shares with the lift, and the host's command
+socket keeps only the newest message, which its loop takes once a cycle. So Roboglot says its stop
+three times, a cycle of the slowest older host's loop apart, 33 ms at 30 Hz, and the host takes each
+in a cycle of its own and writes each. If all three serial packets are lost, what stops the base and
+the lift is the host's own watchdog, a second after the last command it took, if its loop still
+runs.
+
+That makes such a stop 67 ms longer. The first of the three goes as soon as the reading it holds the
+arms by is back, and the second and the third are left out where a verb's word went out since, which
+they would undo, and where the link was closed since. Where an answer meanwhile says the host is a
+newer one, the stop is said in that host's words instead.
 
 ### On either
 
@@ -317,17 +336,18 @@ that has gone, so a stop cannot know it landed.
 
 ### The largest reply
 
-Roboglot reads a reply of at most 32,152,576 bytes: every camera position upstream's config
-declares, five, each a 1080p frame at its raw size, which a JPEG at the host's quality stays under.
+Roboglot reads a reply of at most 38,373,376 bytes: the most cameras a host of upstream's has, an
+`alohamini2edu`'s six, each a 1080p frame at its raw size, which a JPEG at the host's quality stays
+under.
 
 * **A reply past it** is refused before it is parsed, and nothing more is asked of the host after it.
   The heartbeat says so rather than that the host has stopped answering: `The host's observations are
-  refused: it sent one larger than the 32,152,576 bytes Roboglot reads, and nothing more is read from
+  refused: it sent one larger than the 38,373,376 bytes Roboglot reads, and nothing more is read from
   its observation port. Make its cameras fewer or smaller on the robot, then connect again.`
 * **A reply is parsed** in the thread that received it, never on the loop that runs the verbs and the
   heartbeat.
-* **An `alohamini2edu`** has six cameras of its own, at 320 by 240. Roboglot takes the first five,
-  and says so in one warning.
+* **An `alohamini2edu`** has six cameras of its own, at 320 by 240, and Roboglot takes all six. A
+  host that names more takes the first six, and says so in one warning.
 
 ## Units
 
@@ -361,6 +381,7 @@ Read there, and at every commit to the same files back to `ab4462b`, the one Rob
 |---|---|---|
 | Command port | `5555` | the host binds PULL, Roboglot connects PUSH |
 | Observation port | `5556` | the host binds ROUTER, Roboglot connects DEALER |
+| Every address | `tcp://*:` | both sockets, and the camera stream's, with no option for another: Roboglot's host refuses that without `--allow-no-token`, and its `--bind 127.0.0.1` keeps them to the robot |
 | Command conflation | `zmq.CONFLATE = 1` | newest command wins; Roboglot merges into one payload |
 | Request window | `3` | SNDHWM and RCVHWM on the ROUTER |
 | Request/reply | `recv_multipart / send_multipart` | a token out, `[token, state, name, jpeg, ...]` back, the request read before the motors |
@@ -379,7 +400,8 @@ Read there, and at every commit to the same files back to `ab4462b`, the one Rob
 | Watchdog action | `robot.stop_motion()` | the base and the lift |
 | Watchdog and the arms | `hold_action` | every arm joint is sent to where it reads, before that, since 2026-09-08; a host from before leaves the arms alone |
 | Host lifetime | `6000` s | then it disconnects and exits |
-| Host loop | `50` Hz | one thread, with the JPEGs on others; 30 Hz on an older host |
+| Host loop | `50` Hz | one thread, with the JPEGs on others |
+| An older host's loop | `30` Hz | until 2026-08-29, and 50 Hz from then: a stop's words to an older host go a cycle of the slower apart |
 | Client poll | `200` ms | must exceed one host cycle |
 | Connect timeout | `5` s | there is no hello: a handshake is the first observation |
 | State keys | `AlohaMini._state_ft` | both arms, three velocities, the lift height |
@@ -404,7 +426,7 @@ Read there, and at every commit to the same files back to `ab4462b`, the one Rob
 | Lift limits | `soft_min_mm 0.0, soft_max_mm 600, descent_floor_mm 5.0` | the floor is a refusal |
 | Lift gains | `kp_vel 300, v_max 1300, on_target_mm 1.0` | one step per command received, and zero within 1 mm |
 | Lift mode is only set by homing | `# self.lift.configure()` | so an uncalibrated robot's lift means nothing |
-| Stop is not retried | `num_retry=0` | Roboglot says its stop more than once: three times to an older host, which as a rule writes one |
+| Stop is not retried | `num_retry=0` | Roboglot says its stop more than once: three times to an older host, a cycle of its loop apart, so it writes each |
 | Stop skips the arms | `AlohaMini.stop_motion` | base plus lift, nothing else |
 | Disconnect goes limp | `AlohaMini.disconnect` | Roboglot never sends it |
 | Torque is never enabled | `# self.left_bus.enable_torque()` | and the right arm's, both commented out |

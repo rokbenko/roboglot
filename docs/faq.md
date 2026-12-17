@@ -644,20 +644,19 @@ When a command names no robot, what happens depends on how many you have install
 
 ### Which Python do I need?
 
-Any from 3.11 to 3.15. A real SO-101 arm, and the learned policies that drive it, need 3.12 or
+Any from 3.12 to 3.15. A real SO-101 arm, and the learned policies that drive it, need 3.12 or
 3.13.
 
 | Python | What you get | What you do not, and why |
 |---|---|---|
-| 3.11 | the core, every adapter and its mock, every robot's real backend but the arm's, every LLM, YOLO | the real arm (`roboglot[lerobot]`) and its learned policies (`roboglot[lerobot-vla]`): LeRobot asks for 3.12. Both installs succeed and bring the adapter with its mock alone |
 | 3.12 | everything, and it is the Python the arm was first driven on | |
 | 3.13 | everything 3.12 does: LeRobot names 3.13 as its own | CI loads LeRobot on 3.12 alone |
-| 3.14 | what 3.11 does | the real arm and its learned policies: LeRobot holds numpy below 2.3, which has no build for 3.14. The installs succeed as on 3.11 |
+| 3.14 | the core, every adapter and its mock, every robot's real backend but the arm's, every LLM, YOLO | the real arm (`roboglot[lerobot]`) and its learned policies (`roboglot[lerobot-vla]`): LeRobot holds numpy below 2.3, which has no build for 3.14. Both installs succeed and bring the adapter with its mock alone |
 | 3.15 | what 3.14 does | the same two, and `roboglot[rosbridge]`, `roboglot[rosarm]` and `roboglot[robots]` need a package with no ready-made build for 3.15 yet, autobahn, so the install has to build it from its source |
 
 * **`roboglot doctor` says it too.** Where LeRobot has no build for your Python, its `lerobot`
   rows name the Pythons that have one.
-* **CI runs the whole test suite** on all five on Linux, and on 3.11 and 3.15 on macOS and
+* **CI runs the whole test suite** on all four on Linux, and on 3.12 and 3.15 on macOS and
   Windows, with no robot and no provider's SDK installed.
 * **If you wrote a System One decision server,** the requests to it go compressed from 3.14 on
   ([guides/decision-llms/local.md](guides/decision-llms/local.md#what-the-wire-format-requires)).
@@ -753,3 +752,5 @@ type is `roboglot`, and everywhere else the name is Roboglot
 
 A task file is written in the common tongue Roboglot gives a person and a robot. `.task` and
 `.brief` are read the same way, for a file that would rather say what it is in plain English.
+A file whose name ends in anything else is never read as a task, so a path given by mistake, or
+by an MCP client, cannot show Roboglot another file.

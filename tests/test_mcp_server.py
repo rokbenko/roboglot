@@ -257,6 +257,64 @@ async def test_a_file_larger_than_any_task_is_refused_before_it_is_read(tmp_path
     assert bundled and max(t.stat().st_size for t in bundled) * 10 < GLOT_MAX_BYTES
 
 
+async def test_the_tool_reads_only_a_task_file_and_its_refusal_never_says_if_one_is_there(
+    tmp_path: Any,
+) -> None:
+    """The tool read any file that existed, so a client steered by text it read could have the
+    server read another file its user can, and tell from the refusal whether one was there. The
+    owner decided it takes only a task file (B12): a file holding a valid task under another
+    name is refused in the same words as a path where nothing is, and a task file and a bundled
+    task's name load as before."""
+    from roboglot.glotfile.parser import NOT_A_TASK_FILE
+
+    there, nowhere = tmp_path / "there", tmp_path / "nowhere"
+    there.mkdir()
+    task = (
+        "---\nglot: 0\nname: t\ndescription: d\nverbs:\n  allow: [quack]\nsuccess: [x]\n---\nDo.\n"
+    )
+    (there / "notes.txt").write_text(task, encoding="utf-8")
+    (there / "t.glot").write_text(task, encoding="utf-8")
+    async with connected() as (client, session, _transport):
+        said = []
+        for path in (there / "notes.txt", nowhere / "notes.txt"):
+            res = _data(await client.call_tool("robot_load_glotfile", {"path": str(path)}))
+            assert res["ok"] is False and session.glot is None, res
+            said.append(res["error"].replace(str(path), "<path>"))
+        assert said == [f"<path>: {NOT_A_TASK_FILE}"] * 2, said
+        res = _data(await client.call_tool("robot_load_glotfile", {"path": str(there / "t.glot")}))
+        assert res["ok"], res
+
+
+async def test_the_tool_answers_a_folder_it_may_not_search_as_it_answers_a_missing_one(
+    tmp_path: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """On Linux and macOS a path through a folder the user may not search, `/root/x.glot` or
+    another account's home, makes the lookup fail with `PermissionError`, which got out of the
+    loader: the tool answered with a bare error where a missing folder got `ok: false`, so the
+    reply said the folder was there. Both get the one refusal now. Stand-in: `Path.stat`
+    raising, under one folder, the error Linux gives there; the server and client are real."""
+    from pathlib import Path
+
+    from roboglot.glotfile.parser import NOT_A_TASK_FILE
+
+    locked = tmp_path / "locked"
+    real_stat = Path.stat
+
+    def stat(self: Path, *a: Any, **k: Any) -> Any:
+        if str(self).startswith(str(locked)):
+            raise PermissionError(13, "Permission denied", str(self))
+        return real_stat(self, *a, **k)
+
+    monkeypatch.setattr(Path, "stat", stat)
+    said = []
+    async with connected() as (client, _session, _transport):
+        for path in (locked / "x.glot", tmp_path / "nowhere" / "x.glot"):
+            res = await client.call_tool("robot_load_glotfile", {"path": str(path)})
+            assert not res.is_error, res
+            said.append(_data(res)["error"].replace(str(path), "<path>"))
+    assert said == [f"<path>: {NOT_A_TASK_FILE}"] * 2, said
+
+
 async def test_dry_run_sends_nothing() -> None:
     async with connected(dry_run=True) as (client, _session, transport):
         assert (await _cleared(client))["verdict"] == "feasible"

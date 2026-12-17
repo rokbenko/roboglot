@@ -8,7 +8,7 @@
 <p align="center">
   <a href="https://github.com/rokbenko/roboglot/actions/workflows/ci.yml"><img src="https://github.com/rokbenko/roboglot/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="https://pypi.org/project/roboglot/"><img src="https://img.shields.io/pypi/v/roboglot?color=f5c518&label=PyPI&cacheSeconds=3600" alt="PyPI"></a>
-  <a href="https://pypi.org/project/roboglot/"><img src="https://img.shields.io/badge/python-3.11%2B-3776AB?logo=python&logoColor=white" alt="Python 3.11+"></a>
+  <a href="https://pypi.org/project/roboglot/"><img src="https://img.shields.io/badge/python-3.12%2B-3776AB?logo=python&logoColor=white" alt="Python 3.12+"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache%202.0-blue" alt="Apache 2.0"></a>
   <a href="docs/guides/mcp.md"><img src="https://img.shields.io/badge/MCP-ready-8A2BE2" alt="MCP ready"></a>
   <a href="docs/adapters/status.md"><img src="https://img.shields.io/badge/robots-8%20adapters%2C%201%20on%20hardware%2C%2012%20described-f5c518" alt="robots: 8 adapters, 1 on hardware, 12 described"></a>
@@ -138,7 +138,7 @@ The rest of the documentation is in [docs/](docs/), and [docs/README.md](docs/RE
 
 ## No robot yet? Try it in 60 seconds
 
-You need no robot and no key, only Python 3.11 or newer and [`uv`](https://docs.astral.sh/uv/). Here a Microduck, a 25 cm biped, is on lookout: it stands still, looks around and says what it can see. It is not the real duck but its **mock**, a stand-in:
+You need no robot and no key, only Python 3.12 or newer and [`uv`](https://docs.astral.sh/uv/). Here a Microduck, a 25 cm biped, is on lookout: it stands still, looks around and says what it can see. It is not the real duck but its **mock**, a stand-in:
 
 ```bash
 uvx --from "roboglot[microduck]" roboglot run microduck-lookout --llm fake
@@ -203,7 +203,7 @@ Either way you need the arm and its serial port, a USB webcam, and Python 3.12 o
 
 ### From the terminal
 
-1. **Install the arm and a pilot into one environment.** Pin the interpreter: on 3.11, and on 3.14 and newer, the `lerobot` extra brings no LeRobot, while the install still reports success.
+1. **Install the arm and a pilot into one environment.** Pin the interpreter: on 3.14 and newer the `lerobot` extra brings no LeRobot, while the install still reports success.
 
     ```bash
     uv venv --python 3.12
@@ -834,7 +834,7 @@ What each family needs, its licence, where it runs and what is not served and wh
 
 ## Status
 
-Version 0.35, one real arm and mocks for the rest. No team, no learned policy and no decision LLM has run on hardware, no local LLM on this project's machine, and nothing of Robot Passport on a Jetson. In the table ✅ says what is built and tested, and 🧪 how much has met the real thing.
+Version 0.36, one real arm and mocks for the rest. No team, no learned policy and no decision LLM has run on hardware, no local LLM on this project's machine, and nothing of Robot Passport on a Jetson. In the table ✅ says what is built and tested, and 🧪 how much has met the real thing.
 
 <details>
 <summary>Every piece, and how far each has actually been exercised</summary>
@@ -879,7 +879,7 @@ Everything Roboglot assumes about each robot's API, and how sure we are: [docs/a
 
 ## Installation
 
-You need Python 3.11 or newer and [`uv`](https://docs.astral.sh/uv/), on Windows, macOS or Linux. No GPU needed: Roboglot's core touches none. A body and a brain are one install, here a Microduck and Claude:
+You need Python 3.12 or newer and [`uv`](https://docs.astral.sh/uv/), on Windows, macOS or Linux. No GPU needed: Roboglot's core touches none. A body and a brain are one install, here a Microduck and Claude:
 
 - **Into your environment:** `uv pip install "roboglot[microduck,anthropic]"`
 - **Or installing nothing:** `uvx --from "roboglot[microduck,anthropic]" roboglot run ...`
@@ -921,7 +921,7 @@ uv pip install "roboglot[anthropic]"                     # the brain: or openai,
 git clone https://github.com/rokbenko/roboglot && cd roboglot && uv sync   # contributors: the core and all eight adapters, editable
 ```
 
-**The arm needs Python 3.12 or 3.13,** because those are what LeRobot has a build for. `roboglot[lerobot]` installs on every Python Roboglot runs on, 3.11 to 3.15, and on the others it leaves you with `lerobot:mock`. The install output does not say so and `roboglot doctor` does. What works on which Python: [docs/faq.md](docs/faq.md#which-python-do-i-need).
+**The arm needs Python 3.12 or 3.13,** because those are what LeRobot has a build for. `roboglot[lerobot]` installs on every Python Roboglot runs on, 3.12 to 3.15, and on the others it leaves you with `lerobot:mock`. The install output does not say so and `roboglot doctor` does. What works on which Python: [docs/faq.md](docs/faq.md#which-python-do-i-need).
 
 <details>
 <summary>The other extras: the policy server, YOLO, LAN, decision LLMs, onboard</summary>
@@ -1489,7 +1489,7 @@ roboglot onboard
 
 The first installs [`uv`](https://docs.astral.sh/uv/). The second installs Roboglot with its `onboard` extra: zeroconf for the LAN, an OpenAI-compatible client for the robot's brain, and bleak and dbus-fast for Bluetooth, which install on Linux alone. The third is a wizard, which refuses to run as root.
 
-**On JetPack 6 the second line is** `uv tool install --python 3.12 "roboglot[onboard]"`. Roboglot needs Python 3.11 or newer and JetPack 6 ships 3.10, so uv fetches a Python of its own for the tool.
+**On JetPack 6 the second line is** `uv tool install --python 3.12 "roboglot[onboard]"`. Roboglot needs Python 3.12 or newer and JetPack 6 ships 3.10, so uv fetches a Python of its own for the tool.
 
 **Nobody has run any of the three on a Jetson yet.** The wizard asks what only the owner knows, writes it into one file, `robot.yaml`, makes the keys and signs the passport. **On a Jetson it also offers to switch on BlueZ's address privacy. That restarts bluetoothd and so drops every Bluetooth connection the robot has for a moment, a remote or an e-stop among them.**
 
@@ -2524,7 +2524,7 @@ uv run pytest -m serial
 uv run roboglot validate tasks/*.glot
 ```
 
-One Python on your own machine is enough before a push. CI runs the tests on Python 3.11, 3.12, 3.13, 3.14 and 3.15 on Linux, and on 3.11 and 3.15 on macOS and Windows. A bare `uv sync` builds the environment on 3.12, the Python `.python-version` names, and [CONTRIBUTING.md](CONTRIBUTING.md) says how to keep a 3.11 one beside it.
+One Python on your own machine is enough before a push. CI runs the tests on Python 3.12, 3.13, 3.14 and 3.15 on Linux, and on 3.12 and 3.15 on macOS and Windows. A bare `uv sync` builds the environment on 3.12, the Python `.python-version` names, and [CONTRIBUTING.md](CONTRIBUTING.md) says how to keep a 3.15 one beside it for mypy.
 
 </details>
 

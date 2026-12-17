@@ -605,7 +605,7 @@ variable  ROBOGLOT_TRACE
 variable  ROBOGLOT_TRACE_PROMPT
 variable  ROBOGLOT_TRACE_THINKING
 variable  ROBOGLOT_VISION
-python    >=3.11
+python    >=3.12
 extra     roboglot[all]
 extra     roboglot[alohamini]
 extra     roboglot[anthropic]
