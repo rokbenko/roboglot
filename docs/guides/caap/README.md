@@ -16,7 +16,10 @@ CaaP's first files, from its commit `733c0ba`, in two parts:
 - **`roboglot_caap.runner`, the sandbox.** `sandbox` reads a program before anything runs it and
   turns away whatever its allow-list does not name. `policy_host` runs the program in a child
   process of its own, answers the calls it makes and kills it at its deadline. The child starts
-  from the installed package, not from a checkout, and from any folder.
+  from the installed package, not from a checkout, and from any folder. It runs programs on
+  Windows only for now: there the child caps its own memory and CPU time before it reads a line of
+  the program, and ends if it cannot. On Linux and macOS, where those caps are not written yet,
+  `policy_host` refuses every program before a child starts.
 - **`roboglot_caap.so101`, the arm as a program sees it.** `skills` holds the 18 calls a program
   may make, `types` what they take and give back, `backend_base` the one interface to a robot, and
   `config/` the arm's settings and the task's, CaaP's defaults. `kinematics` works the arm's motion

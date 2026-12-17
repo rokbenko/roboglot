@@ -23,11 +23,16 @@ to, and nowhere else:
 - a hold sends nothing, where CaaP sent the last goal again each tick, and a move that would move
   no joint `STILL_DEG` sends nothing either, since the loop counts a second of goals that do not
   move the arm as a stall;
+- a move whose goals creep, a slow one or the slow ends of any, holds the ticks of the goals that
+  would make such a second instead of sending them (`Skills._paced`), and keeps its time;
 - a move ends by sending its target again while the loop's step cap cut its last goal short and
-  the arm still moves, and a gripper move waits for the jaws to stop (`Skills._finish`), where
-  CaaP stopped a plan on the first goal its safety layer clamped;
+  the arm went where it was sent, and a gripper move waits for the jaws to stop
+  (`Skills._finish`), where CaaP stopped a plan on the first goal its safety layer clamped;
 - detection, the bowl's check and holding come from the backend, which reads them off a reading
-  taken with the arm at rest (`roboglot_caap.so101.senses`)."""
+  taken with the arm at rest (`roboglot_caap.so101.senses`).
+
+The planner, the configuration and the poses are the arm's, and the skills read none for a
+caller that leaves them out: `cube_task()` names CaaP's own, for its cube task."""
 
 from __future__ import annotations
 
@@ -91,12 +96,19 @@ PLAN_DT = 0.02
 at: so a plan is refused, too_fast included, exactly where CaaP's was."""
 ROUND_S = 0.2
 """How long one round of a move's target sent again lasts (`Skills._finish`), two goals at the
-least: long enough for a servo still on its way to move more than `STILL_DEG` in it, and short
-enough that a round sent to an arm stopped against something stays well inside the second of
-still goals the policy loop calls a stall."""
+least: short enough that a round sent to an arm stopped against something stays well inside the
+second of still goals the policy loop calls a stall."""
 SENT_EPS = 1e-6
 """How far a goal the loop sent may be from the one asked for and still be it: the float
 arithmetic of the step cap's sum, and never a cut."""
+STALL_S = 1.0
+"""The policy loop's `STALL_S` (`roboglot_lerobot.policy.loop`), which a test holds this to, and
+which this module does not import, since every sandbox child imports it and it stays light: a
+second of ticks that sent goals with no joint reading `STILL_DEG` from where it was ends a
+`manipulate` segment as a stall."""
+PACE_HOLD_S = 2.0
+"""The longest a move holds the arm between two of its goals while it creeps (`Skills._paced`),
+well inside the policy loop's patience for a chunk."""
 _GRIPPER_VMAX_PCT_S = 450.0  # same as roboglot_caap.so101.kinematics.GRIPPER_VMAX_PCT_S
 _DEFAULT_LIMITS = {
     "shoulder_pan": [-110.0, 110.0],
@@ -149,6 +161,18 @@ def load_poses(config_dir: str | Path | None = None) -> dict[str, Any]:
     return dict(yaml.safe_load(path.read_text(encoding="utf-8")) or {})
 
 
+def cube_task() -> dict[str, Any]:
+    """CaaP's own cube task's arm values, by name: the package's configuration (`load_config`),
+    its taught poses (`load_poses`, none, so every pose is a code default), and the process-wide
+    planner built from that configuration (`roboglot_caap.so101.kinematics.default`), as the
+    `kinematics`, `config` and `poses` that `Skills` and the program runner take. For CaaP's seed
+    program, its dry run and the tests: an arm's values are its own, and nothing reads these for
+    a caller that leaves its own out."""
+    from roboglot_caap.so101 import kinematics
+
+    return {"kinematics": kinematics.default(), "config": load_config(), "poses": load_poses()}
+
+
 def _sigma(u: float) -> float:
     return u * u * u * (10.0 + u * (-15.0 + 6.0 * u))
 
@@ -164,28 +188,25 @@ class Skills:
     def __init__(
         self,
         backend: Any,
-        kinematics: Any = None,
-        config: Mapping[str, Any] | None = None,
-        poses: Mapping[str, Any] | None = None,
+        kinematics: Any,
+        config: Mapping[str, Any],
+        poses: Mapping[str, Any],
         *,
         safety: Any = None,
         speed_scale: float | None = None,
         episode_timeout_s: float | None = None,
     ) -> None:
         """backend: a RobotBackend, whose rate_hz is the rate the goals go out at. kinematics:
-        roboglot_caap.so101.kinematics or an object with the same plan_waypoints/fk functions
-        (default: the module). config: so101.yaml + task yaml merged (load_config()). poses:
-        poses.yaml content; null entries fall back to DEFAULT_POSES. safety: optional object with
-        check(target_joints_dict); it may raise SafetyStop. One instance per episode: telemetry()
-        accumulates."""
+        a planner, roboglot_caap.so101.kinematics.Kinematics or an object with the same
+        plan_waypoints/fk functions. config: so101.yaml + task yaml merged, as load_config()
+        reads them. poses: poses.yaml content; null entries fall back to DEFAULT_POSES. The three
+        are the arm's, and none is read for a caller that leaves it out: cube_task() names CaaP's
+        own. safety: optional object with check(target_joints_dict); it may raise SafetyStop. One
+        instance per episode: telemetry() accumulates."""
         self.backend = backend
-        if kinematics is None:
-            from roboglot_caap.so101 import kinematics as kin_module
-
-            kinematics = kin_module.default()
         self.kin = kinematics
-        self.cfg: Mapping[str, Any] = config if config is not None else load_config()
-        self._poses_raw: Mapping[str, Any] = poses if poses is not None else load_poses()
+        self.cfg: Mapping[str, Any] = config
+        self._poses_raw: Mapping[str, Any] = poses
         self.safety = safety
         control = self.cfg.get("control") or {}
         self.vmax = float(control.get("vmax_deg_s", 120.0))
@@ -207,6 +228,10 @@ class Skills:
         self.plan_dt = PLAN_DT
         self._round = max(2, math.ceil(ROUND_S * self.rate_hz - 1e-9))
         self._jaws_ticks = math.ceil(JAWS_SETTLE_S * self.rate_hz - 1e-9)
+        # half the loop's stall second, less the tick a reading trails its goal by: how many
+        # goals in a row may leave every joint within STILL_DEG of the goal counted from
+        self._still_limit = max(0, math.floor(STALL_S * self.rate_hz / 2 + 1e-9) - 1)
+        self._pace_ticks = max(1, math.floor(PACE_HOLD_S * self.rate_hz + 1e-9))
         self.episode_timeout_s = episode_timeout_s
 
         self._plans: dict[int, Any] = {}
@@ -227,6 +252,8 @@ class Skills:
         self._n_plans = 0
         self._n_exec = 0
         self._catch_ups = 0
+        self._anchor: list[float] | None = None
+        self._still_sends = 0
 
     # ---- internals -------------------------------------------------------------------------
     def _now(self) -> float:
@@ -279,9 +306,20 @@ class Skills:
             raise
         self._motion_s += self._now() - before
         self._last_cmd = [float(v) for v in target]
+        self._count(self._last_cmd)
         if self.episode_timeout_s is not None and self._elapsed() > self.episode_timeout_s:
             self._timed_out = True
             raise EpisodeTimeout(f"episode time budget of {self.episode_timeout_s:.0f} s used up")
+
+    def _count(self, goal: Sequence[float]) -> None:
+        """Count a goal sent as the policy loop counts the reading it leads to: one that puts some
+        joint more than `STILL_DEG` from the goal counted from starts the count again from it, and
+        any other is one more still goal (`_paced`)."""
+        anchor = self._anchor
+        if anchor is None or any(abs(g - a) > STILL_DEG for g, a in zip(goal, anchor, strict=True)):
+            self._anchor, self._still_sends = list(goal), 0
+        else:
+            self._still_sends += 1
 
     def _hold(self, seconds: float) -> None:
         """Hold the arm for `seconds`, a tick at the least, with nothing sent: the policy loop
@@ -309,6 +347,45 @@ class Skills:
             for k in range(1, n + 1)
         ]
 
+    def _paced(self, rows: Sequence[Sequence[float]]) -> None:
+        """Send a move's goals, a tick each, where a goal that would creep is a tick held instead.
+
+        The policy loop ends a segment on a second of ticks that sent goals with no joint reading
+        more than `STILL_DEG` from where it was (`STALL_S`), and a slow move, or the slow start
+        and end of any minimum-jerk one, is such a second however far it goes in all. So once
+        half that second, less the tick a reading trails its goal by, of goals that leave every
+        joint within `STILL_DEG` of the goal counted from (`_count`) has gone out, the next such
+        goal is not sent, and its tick is held, which stops the loop's count rather than adding
+        to it. Half, since the loop counts from a reading and these from a goal, so one second of
+        the loop's can take in the ends of two of these halves. The goal that goes past
+        `STILL_DEG` starts the count again. The move keeps its ticks, so it ends when it was asked
+        to, and its last goal always goes out, as does one after `PACE_HOLD_S` of holding, so a
+        creeping move still sends that often. A held goal leaves the arm within `STILL_DEG` of
+        the one counted from, so it stands at most twice that from where the move would have it,
+        and only while it creeps."""
+        reading = self.backend.reading()
+        here = [float(reading.joints[j]) for j in JOINTS]
+        anchor = self._anchor
+        if anchor is None or any(abs(h - a) > STILL_DEG for h, a in zip(here, anchor, strict=True)):
+            self._anchor, self._still_sends = here, 0  # the loop counts from the reading too
+        held = 0
+        last = len(rows) - 1
+        for k, row in enumerate(rows):
+            goal = [float(v) for v in row]
+            anchor = self._anchor
+            creeps = (
+                anchor is not None
+                and self._still_sends >= self._still_limit
+                and all(abs(g - a) <= STILL_DEG for g, a in zip(goal, anchor, strict=True))
+            )
+            if creeps and k < last and held < self._pace_ticks:
+                held += 1
+                continue
+            if held:
+                self._hold(held * self.period)
+                held = 0
+            self._send(goal)
+
     def _moves(self, rows: Sequence[Sequence[float]]) -> bool:
         """Whether `rows` would move the arm: some row puts some joint `STILL_DEG` or more from
         where it reads and from the goal its servo holds. The policy loop counts a second of goals
@@ -324,11 +401,13 @@ class Skills:
 
     def _finish(self, target: Sequence[float], *, jaws: bool = False, again: bool = True) -> None:
         """End a move whose goals have been gathered: they go out, and while the last goal the
-        loop sent fell short of `target`, the step cap having cut it, and the arm still moves,
-        `target` goes out again, a round (`ROUND_S`) at a time. So a move ends at its target, or
-        where something stopped the arm, and never because the cap cut a goal; one whose last
-        goal went out whole is over, with the servos holding its target. `again` False sends
-        nothing more, for a move that sent nothing.
+        loop sent fell short of `target`, the step cap having cut it, and the arm went where
+        that goal sent it, `target` goes out again, a round (`ROUND_S`) at a time. So a move ends
+        at its target, or where something stopped the arm, and never because the cap cut a goal;
+        one whose last goal went out whole is over, with the servos holding its target. An arm
+        that went less than half the way the loop's goals sent it in a round has stopped against
+        something: the measure is the cap's own step, so a small cap is told from a stop as well
+        as a large one. `again` False sends nothing more, for a move that sent nothing.
 
         `jaws` also waits, with nothing sent, until the jaws stand still, for `JAWS_SETTLE_S` at
         the most: a real gripper arrives well after its goal, and a lift that starts on time
@@ -340,15 +419,27 @@ class Skills:
         while True:
             reading = self.backend.reading()
             here = [float(reading.joints[j]) for j in JOINTS]
-            if previous is not None and all(
-                abs(a - b) < STILL_DEG for a, b in zip(here, previous, strict=True)
-            ):
-                return  # at rest: at the target, or against whatever stopped it
-            previous = here
+            sent = reading.sent
             cut = again and any(
-                j not in reading.sent or abs(float(reading.sent[j]) - goal[i]) > SENT_EPS
+                j not in sent or abs(float(sent[j]) - goal[i]) > SENT_EPS
                 for i, j in enumerate(JOINTS)
             )
+            if previous is not None:
+                moved = max(abs(a - b) for a, b in zip(here, previous, strict=True))
+                if cut:
+                    told = max(
+                        (
+                            abs(float(sent[j]) - previous[i])
+                            for i, j in enumerate(JOINTS)
+                            if j in sent
+                        ),
+                        default=0.0,
+                    )
+                    if told <= SENT_EPS or moved < told / 2:
+                        return  # against whatever stopped it
+                elif moved < STILL_DEG:
+                    return  # at rest
+            previous = here
             if cut:
                 self._catch_ups += 1
                 for _ in range(self._round):
@@ -377,8 +468,7 @@ class Skills:
             self._note(f"move stretched from {duration:.2f} s to {total:.2f} s (speed limit)")
         rows = self._ramp(cur, tgt, total)
         if self._moves(rows):
-            for row in rows:
-                self._send(row)
+            self._paced(rows)
             self._finish(tgt)
         self._hold(settle_s)
 
@@ -393,8 +483,7 @@ class Skills:
         rows = self._ramp(cur, tgt, total)
         moved = self._moves(rows)
         if moved:
-            for row in rows:
-                self._send(row)
+            self._paced(rows)
         self._finish(tgt, jaws=True, again=moved)
 
     def _cmd_or_observed(self) -> list[float]:
@@ -548,8 +637,7 @@ class Skills:
         rows = self._sampled(traj)
         try:
             if rows and self._moves(rows):
-                for row in rows:
-                    self._send(row)
+                self._paced(rows)
                 self._finish(rows[-1])
         except SafetyStop as exc:
             self._note(f"execute: safety stop ({exc})")

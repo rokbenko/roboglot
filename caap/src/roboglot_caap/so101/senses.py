@@ -16,11 +16,15 @@ The contract, which the runner keeps and a `Senses` may rely on:
 - **On the program's thread, with the arm waiting.** Every call is made on the runner's program
   thread while the policy loop waits for the program's next answer. On a lockstep clock that costs
   the arm no time; on the arm's it holds the arm still for as long as the call takes, so a call
-  returns in well under a tick. One call at a time, never two at once.
+  returns in well under a tick. One call at a time, never two at once, across every episode of
+  the runner, and none once the program's episode has ended, so a program the runner has stopped
+  asks nothing of a world the next episode is using.
 - **A still arm for a frame.** `detect_cube`, `refine_cube` and `cube_in_bowl` are handed a reading
   taken after the arm's readings stood still for more than `STILL_S`, with nothing sent meanwhile,
-  so a frame from it is one of an arm at rest. `is_holding` is handed the latest reading, after the
-  close that came before it waited for the jaws to stop.
+  so a frame from it is one of an arm at rest. `is_holding` is handed a reading taken once the
+  readings have stood still, with nothing sent, for `roboglot_lerobot.real.SETTLE_GAP_S`, a tick
+  at 10 Hz, or once `JAWS_SETTLE_S` (`roboglot_caap.so101.skills`) has gone by waiting for that,
+  so nothing was sent to the jaws between it and the reading before it.
 - **A reading is the arm's, at one tick** (`Reading`). Its `sent` is the goals the loop sent at
   the latest tick that sent any, after the travel clip and the step cap, which is what the servos
   hold, and never what the program asked for.

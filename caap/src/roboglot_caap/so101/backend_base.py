@@ -39,7 +39,8 @@ class RobotBackend(Protocol):
         ...
 
     def set_joints(self, target: Mapping[str, float]) -> None:
-        """Gather one tick's goal into the chunk being built. Sends nothing, never blocks."""
+        """Gather one tick's goal into the chunk being built. Sends nothing, and waits for
+        nothing but the loop's first request of the episode."""
         ...
 
     def hold(self, seconds: float) -> None:
@@ -62,7 +63,9 @@ class RobotBackend(Protocol):
 
     def cube_in_bowl(self) -> bool: ...
 
-    def is_holding(self) -> bool: ...
+    def is_holding(self) -> bool:
+        """Whether the jaws hold something, judged once they have been left alone a moment."""
+        ...
 
     def status(self) -> dict[str, Any]:
         """{"ok": bool, "errors": [str]}. Never a key that says the step cap cut a goal: the
