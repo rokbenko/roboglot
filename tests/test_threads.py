@@ -65,8 +65,8 @@ def test_a_call_that_raises_says_so_to_whoever_asked() -> None:
 
 
 def test_a_call_that_never_comes_back_does_not_hold_the_process() -> None:
-    """Both of the joins this is here for: `asyncio.run`'s of its default pool, for five minutes on
-    3.12 and for ever on 3.11, and the interpreter's of `concurrent.futures`' pools, with no limit,
+    """Both of the joins this is here for: `asyncio.run`'s of its default pool, for up to five
+    minutes, and the interpreter's of `concurrent.futures`' pools, with no limit,
     which `threading._shutdown` runs. The test's own timeout is the failure."""
     done = _ended(
         """

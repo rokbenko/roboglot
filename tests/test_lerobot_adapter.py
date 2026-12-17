@@ -2873,7 +2873,7 @@ async def test_real_backend_without_the_extra_names_it() -> None:
 async def test_the_arm_says_which_python_it_needs_where_its_extra_installs_nothing(
     monkeypatch: pytest.MonkeyPatch, brings_it: bool
 ) -> None:
-    """The extra's marker leaves LeRobot out on 3.11 and from 3.14 on, so the install the refusal
+    """The extra's marker leaves LeRobot out from 3.14 on, so the install the refusal
     names succeeded there and the next run was refused in the same words. It says which Python
     brings the arm's SDK, after the command, and nothing more where the command is the fix."""
     from roboglot.adapters import base

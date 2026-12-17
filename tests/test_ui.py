@@ -282,7 +282,7 @@ def test_a_run_of_what_draws_as_blank_is_one_space_too() -> None:
     assert ui.one_space(f"ok,{blank * 40}est{blank * 5}payload") == "ok, est payload"
     zwsp = "\N{ZERO WIDTH SPACE}"
     assert ui.one_space(f"ok,{(' ' + zwsp) * 30} est") == "ok, est"
-    full_blank = chr(0x13441)  # EGYPTIAN HIEROGLYPH FULL BLANK, which 3.11's Unicode 14 lacks
+    full_blank = "\N{EGYPTIAN HIEROGLYPH FULL BLANK}"
     for odd in ("\N{HANGUL FILLER}", full_blank, "\N{IDEOGRAPHIC SPACE}"):
         assert ui.one_space(f"a{odd * 3}b") == "a b", repr(odd)
     rlm = "\N{RIGHT-TO-LEFT MARK}"

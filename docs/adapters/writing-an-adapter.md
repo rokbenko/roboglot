@@ -133,7 +133,7 @@ dynamic = ["version", "readme"]
 description = "The LeRobot SO-101 arm adapter for Roboglot. Install it as roboglot[lerobot]."
 license = "Apache-2.0"
 license-files = ["LICENSE", "NOTICE"]
-requires-python = ">=3.11"
+requires-python = ">=3.12"
 dependencies = ["roboglot>=0.35.0,<0.36"]
 
 [project.optional-dependencies]
@@ -164,7 +164,7 @@ roboglot = { workspace = true }
 | `license-files = ["LICENSE", "NOTICE"]` | a build reads only the project's own folder, so each adapter here keeps a copy of the root's two files, and an empty `py.typed` beside its `__init__.py`, or neither ships. `tests/test_workspace.py` holds the copies to the root's, byte for byte, and the classifiers and the links the real file also carries to the core's |
 | `dependencies = ["roboglot>=0.35.0,<0.36"]` | the core is the dependency, never the other way round. The window is narrow because the manifest model and the intent vocabulary are the interface, and they move with the core, only ever in a minor. So an adapter published from somewhere else allows the whole minor, `roboglot>=X.Y,<X.Y+1`, and takes every patch of it. Roboglot's own eight start the window at the release they ship in instead, `roboglot>=X.Y.Z,<X.Y+1`, so one from a patch never installs beside a core from before it ([RELEASING.md](../../RELEASING.md)) |
 | `[project.optional-dependencies] sdk` | the library the real backend imports, and only that backend. A machine without it still gets `lerobot:mock`, still validates a `.glot` against the arm and still prints it in `list-adapters`. `roboglot[lerobot]` in the core pins `roboglot-lerobot[sdk]`, so the extra a reader types buys both halves |
-| the environment marker | LeRobot runs on Python 3.12 and 3.13 and pulls torch. The marker is what keeps the lock solvable on 3.11, and on 3.14 and newer, where this package still installs and the mock still runs |
+| the environment marker | LeRobot runs on Python 3.12 and 3.13 and pulls torch. The marker is what keeps the lock solvable on 3.14 and newer, where this package still installs and the mock still runs |
 | `[project.entry-points."roboglot.adapters"]` | `lerobot = "roboglot_lerobot"` is the robot's name mapped to the module carrying `describe`, `make`, `implementations` and `conditions` |
 | `[tool.hatch.version] path` | the version lives in `src/roboglot_lerobot/__init__.py` as `__version__`, because an adapter's sdist holds only its own source and cannot read the core's. `scripts/set_version.py X.Y.Z` writes all nine at once, the core's among them |
 | `[tool.hatch.metadata.hooks.custom]` | **in this repository only.** The `README.md` is the package's PyPI page, which never changes once published, so `hatch_build.py`, a copy of the root's, moves its links to files in this repository from `main` to the release's tag at build time. It reads a relative link from `folder`, where the README sits. `dynamic` leaves `readme` to it, and the sdist takes the copy, since hatchling builds no wheel from an sdist that left it out. `tests/test_pypi_readme.py` holds every copy to the root's, byte for byte, and each built page to the tag. An adapter published from somewhere else writes `readme = "README.md"` and its links in full |

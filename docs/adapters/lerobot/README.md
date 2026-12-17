@@ -683,10 +683,10 @@ comes with LeRobot's own `[feetech]` extra, so a plain `pip install lerobot` imp
 and then cannot build a follower. Both rows have to be green before `lerobot:real` can do
 anything, and the second shows rustypot's version.
 
-**Check `python --version` first: the real arm needs 3.12 or 3.13.** On 3.11, and on 3.14 and
-newer, the extra installs the adapter without the SDK, so `lerobot:mock` works and the real arm
-does not. LeRobot's floor is 3.12 while Roboglot's own is 3.11, and LeRobot holds numpy below
-2.3, which has no wheel for 3.14. So the SDK carries the marker
+**Check `python --version` first: the real arm needs 3.12 or 3.13.** On 3.14 and newer the
+extra installs the adapter without the SDK, so `lerobot:mock` works and the real arm does not.
+LeRobot's floor is 3.12, which is Roboglot's own too, and LeRobot holds numpy below 2.3, which
+has no wheel for 3.14. So the SDK carries the marker
 `python_version >= '3.12' and python_version < '3.14'`.
 
 Installing again changes nothing there. `doctor`'s rows and the arm's own refusal say why, as on

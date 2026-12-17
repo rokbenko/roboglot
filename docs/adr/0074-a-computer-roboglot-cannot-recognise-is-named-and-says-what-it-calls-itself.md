@@ -1,6 +1,9 @@
 # ADR-0074: A computer Roboglot cannot recognise is named, and says what it calls itself
 
-**Status:** accepted · **Date:** 2026-11-03 · Amends [ADR-0073](0073-a-robot-carries-its-own-passport-and-its-owner-signs-it.md) (a computer that is not a Jetson need not be a plugin) · Implemented in `roboglot/boards/generic.py`, `roboglot/boards/linux.py` and `roboglot/onboard/store.py` · Documented in [docs/passport/compatibility.md](../passport/compatibility.md#the-generic-board)
+**Status:** accepted, amended · **Date:** 2026-11-03 · Amends [ADR-0073](0073-a-robot-carries-its-own-passport-and-its-owner-signs-it.md) (a computer that is not a Jetson need not be a plugin) · Implemented in `roboglot/boards/generic.py`, `roboglot/boards/linux.py` and `roboglot/onboard/store.py` · Documented in [docs/passport/compatibility.md](../passport/compatibility.md#the-generic-board)
+
+**Amended 2026-12-16, for 0.37.0:** Python 3.12 or newer, since Roboglot 0.37.0 dropped 3.11. The
+rest of what a computer needs is as below.
 
 ## Context
 

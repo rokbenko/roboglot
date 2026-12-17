@@ -1281,8 +1281,8 @@ class AlohaMiniZmq:
         one a cycle, so asking again before it has answered only leaves replies behind for every
         read after this, each an older reading than the last, with the arm's position marked fresh.
         A heartbeat's request sent since then will do as well, whichever of the two reads the
-        answer. Its own clock rather than `asyncio.timeout`, whose one cancel a `wait_for` under it
-        can swallow on 3.11, and then nothing ended this on a host that had gone quiet.
+        answer. Its own clock rather than `asyncio.timeout`, whose one cancel a call under it can
+        take and answer, and then nothing ended this on a host that had gone quiet.
 
         A newer host is asked again where that takes as long as no answer should (`ASK_AGAIN_S`), as
         one lost with a connection that was made again never comes. Any answer since this began will

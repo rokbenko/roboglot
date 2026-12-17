@@ -60,8 +60,8 @@ def loads(data: bytes, *, limit: int, levels: int | None = None) -> Any:
 
     With `levels`, a document whose objects and arrays go more than that many levels deep, the
     outermost being the first, is refused in one sentence on every Python, judged from the text
-    before anything parses it. Python's own limit was the only bound before, and it moved: 3.11
-    gave up about a thousand levels down, 3.12 about three thousand, and 3.14 reads on, so two
+    before anything parses it. Python's own limit was the only bound before, and it moves between
+    releases: 3.12 gives up about three thousand levels down and 3.14 reads on, so two
     readers of one document disagreed, and a reader that parsed first met whatever else was
     wrong further down in one Python and not in another."""
     if len(data) > limit:

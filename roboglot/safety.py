@@ -603,9 +603,9 @@ class _Leash:
     """The transport, and the way to other verbs, that a running verb is handed (`_execute`),
     which carry nothing more once the executor has ended the verb.
 
-    A verb is ended by a cancel, and a cancel can be lost: Python 3.11's `asyncio.wait_for`, which
-    many transports wait for their answers through, drops one that lands as its call returns
-    (`Heartbeat._run`), and a third party's verb may catch its own. Such a verb went on sending
+    A verb is ended by a cancel, and a cancel can be lost: a third party's verb may catch its own,
+    and a transport's call that takes the cancel and answers anyway hands that answer back through
+    `asyncio.wait_for` as though no cancel had come (`Heartbeat._run`). Such a verb went on sending
     twists after the abort, or after its own timeout, until it ended by itself. Through this an
     intent it sends once it has been ended raises the cancel again, and so does a call to another
     verb, a stop excepted either way. An intent sent after the abort and before the executor has
@@ -2007,10 +2007,10 @@ class Executor:
         answer on a new one, where `after` marks a refusal as following the confirm's yes; every
         other call, once (`_run_admitted`)."""
         after = after or {}
-        # A cancel of this call that Python 3.11's `wait_for` lost as that read, or a person's
-        # confirm before it, answered is still asked for (`Task.cancelling`), and the call does
-        # not start its verb: one MCP cancel, or the second Ctrl-C, ran the walk to its end. The
-        # heartbeat's loop reads it the same way. Never the brake's.
+        # A cancel of this call can be lost in that read, by one that takes it and answers, or in
+        # a person's confirm before it, and is still asked for (`Task.cancelling`), so the call
+        # does not start its verb: one MCP cancel, or the second Ctrl-C, ran the walk to its end.
+        # The heartbeat's loop reads it the same way. Never the brake's.
         me = asyncio.current_task()
         if me is not None and me.cancelling() and canonical != "stop":
             raise asyncio.CancelledError
@@ -2705,8 +2705,8 @@ class Heartbeat:
                     await asyncio.wait({stopping}, timeout=self.period_s)
                 return
             if me is not None and me.cancelling():
-                # Python 3.11's wait_for, which a transport's wait for its answer goes through,
-                # loses a cancel that lands as its call returns, and the cancel is still asked for.
+                # A transport's call that takes the cancel and answers anyway loses it in the
+                # `wait_for` its answer goes through, and the cancel is still asked for.
                 # Nothing else ends this loop, so it beat on for good and `stop`, the first line
                 # of the run's teardown, waited on it
                 raise asyncio.CancelledError

@@ -178,7 +178,9 @@ def packaging() -> Iterator[str]:
 def _sources() -> Iterator[Path]:
     for folder in ("roboglot", "adapters", "bridge"):
         for path in sorted((REPO / folder).rglob("*.py")):
-            if not {".venv", ".venv311", "build", "dist"} & set(path.parts):
+            # an environment on any Python is no source, as `.gitignore`'s `.venv*/` says
+            parts = set(path.parts)
+            if not {"build", "dist"} & parts and not any(p.startswith(".venv") for p in parts):
                 yield path
 
 

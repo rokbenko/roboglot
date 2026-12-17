@@ -330,8 +330,9 @@ Nothing on this page has been run on a Jetson by this project.
   `roboglot doctor` against the real server on the same kind of board, which is what catches
   the two sides drifting apart.
 * **Never opened:** the CSI pipeline, a USB camera, CUDA, a real model. The source is parsed
-  with Python 3.10's grammar and checked for names 3.10 lacks, but it has not been executed on
-  3.10: Roboglot's own floor is 3.11.
+  with Python 3.10's grammar and checked for names 3.10 lacks, and CI's `bridges` job runs it
+  on 3.10, with `--help` and with `tests/test_jetson_hostd.py` against the same fakes, never on
+  a board.
 
 If you run it on a board, please open an issue with what the Status section of
 [docs/guides/jetson.md](../../docs/guides/jetson.md#status) asks for, which is one list for the

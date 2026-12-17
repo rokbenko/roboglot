@@ -660,7 +660,7 @@ class XLerobotZmq:
         message however long it has sat there, and nothing on the wire says how old it is, so
         what is waiting is thrown away and `HOLD_READ_MESSAGES` more are waited for. A heartbeat
         that takes one first leaves the next, a cycle later. Its own clock rather than
-        `asyncio.timeout`, whose one cancel a `wait_for` under it can swallow on 3.11, and then
+        `asyncio.timeout`, whose one cancel a call under it can take and answer, and then
         nothing ended this on a host that had gone quiet."""
         end = time.monotonic() + HOLD_READ_S
         got = 0

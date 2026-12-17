@@ -792,7 +792,7 @@ class RobotSession:
     async def _folded(self) -> RestResult:
         """The rest move, raced against nothing but a cancel of the task awaiting it, which is
         what a Ctrl-C is here: told twice, as a run's teardown tells it (`fold_unless_stopped`),
-        since a fold can lose the first on its way, in Python 3.11's `asyncio.wait_for` or in a
+        since a fold can lose the first on its way, in a call that takes it and answers or in a
         third party's code, and went on to its pose after the press. What it answers if it ends on
         its own is kept (`_fold_ended`), since a fold that ended is taken there as one that
         stopped, and one that took the press and went on to its end did not."""
