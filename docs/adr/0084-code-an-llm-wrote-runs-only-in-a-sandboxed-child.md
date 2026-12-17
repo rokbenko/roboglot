@@ -1,6 +1,13 @@
 # ADR-0084: Code an LLM wrote runs only in a sandboxed child process, never in the core or the arm's process
 
-**Status:** accepted · **Date:** 2026-12-17 · Follows [ADR-0048](0048-policies-are-the-arms-executor.md) (a checkpoint, which is code, never loads in the process that owns the arm's bus) · Not yet implemented: the sandbox, its host and its caps land in stage 1 of the merge ([ADR-0081](0081-caap-joins-as-a-tenth-package-and-a-program-reaches-the-arm-as-a-policy.md)), and no released Roboglot runs a program an LLM wrote · Documented in [SECURITY.md](../../SECURITY.md#programs-an-llm-wrote)
+**Status:** accepted, amended · **Date:** 2026-12-17 · Follows [ADR-0048](0048-policies-are-the-arms-executor.md) (a checkpoint, which is code, never loads in the process that owns the arm's bus) · Not yet implemented: the sandbox, its host and its caps land in stage 1 of the merge ([ADR-0081](0081-caap-joins-as-a-tenth-package-and-a-program-reaches-the-arm-as-a-policy.md)), and no released Roboglot runs a program an LLM wrote · Documented in [SECURITY.md](../../SECURITY.md#programs-an-llm-wrote)
+
+**Amended 2026-12-17, later the same day:** programs run on Windows only for now. The caps on
+Linux and macOS are paused with the rest of what the merge no longer builds now
+([ADR-0081](0081-caap-joins-as-a-tenth-package-and-a-program-reaches-the-arm-as-a-policy.md)), so
+on those two systems the host refuses to start any program, and a test shows it. On Windows the
+red-team suite passes on CI with none of its attacks skipped. The rest of the decision below
+stands, and so does each system's proof on CI before a program runs there.
 
 ## Context
 

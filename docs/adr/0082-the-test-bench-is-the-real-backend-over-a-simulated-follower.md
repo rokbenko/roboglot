@@ -1,6 +1,18 @@
 # ADR-0082: The test bench is the arm's real backend over a simulated follower, in roboglot-caap alone, and is held to CaaP's simulator first
 
-**Status:** accepted · **Date:** 2026-12-17 · Follows [ADR-0047](0047-the-arms-simulator-runs-the-real-backend.md), superseded, whose simulator ran the real backend too, and the removal of every robot simulator in 0.35.0, whose guards stay · Not yet implemented: the bench lands in stage 1 of the merge ([ADR-0081](0081-caap-joins-as-a-tenth-package-and-a-program-reaches-the-arm-as-a-policy.md))
+**Status:** accepted, amended · **Date:** 2026-12-17 · Follows [ADR-0047](0047-the-arms-simulator-runs-the-real-backend.md), superseded, whose simulator ran the real backend too, and the removal of every robot simulator in 0.35.0, whose guards stay · Not yet implemented: the bench lands in stage 1 of the merge ([ADR-0081](0081-caap-joins-as-a-tenth-package-and-a-program-reaches-the-arm-as-a-policy.md))
+
+**Amended 2026-12-17, later the same day:** the comparison below is paused, and MuJoCo with it.
+Rok cut the merge to programs a person writes and runs on the arm
+([ADR-0081](0081-caap-joins-as-a-tenth-package-and-a-program-reaches-the-arm-as-a-policy.md)), and
+the comparison is there for programs a loop wrote, which wait with that loop. Its design stands
+for when the benchmarks resume. Built now is a dry run: the same real backend over a simulated
+follower on a clock that steps the world, whose world keeps CaaP's cube, bowl, rule for a held cube
+and judge, and lets a released cube fall straight down by a rule, with no MuJoCo. It is held to
+CaaP's records on four placements of the seed program, 100, 104, 126 and 139, at the settings
+below: 10 sends a second, CaaP's servo, a cap of 60 a send and CaaP's draws in CaaP's order. A
+planned move has to reach its target at Roboglot's default cap of 5 as well. The arm is served a
+program only after the same file passed a dry run for that arm's cell.
 
 ## Context
 

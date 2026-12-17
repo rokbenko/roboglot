@@ -1,6 +1,12 @@
 # ADR-0083: The SO-101's chain is a table of numbers in the tree, and the description it is read from stays out
 
-**Status:** accepted · **Date:** 2026-12-17 · Follows the asset rule in [CONTRIBUTING.md](../../CONTRIBUTING.md) and the reach the arm's `arms.py` reads off the maker's URDF ([the licences page](../reference/licenses.md)) · Not yet implemented: the table and the kinematics over it land in stage 1 of the merge ([ADR-0081](0081-caap-joins-as-a-tenth-package-and-a-program-reaches-the-arm-as-a-policy.md))
+**Status:** accepted, amended · **Date:** 2026-12-17 · Follows the asset rule in [CONTRIBUTING.md](../../CONTRIBUTING.md) and the reach the arm's `arms.py` reads off the maker's URDF ([the licences page](../reference/licenses.md)) · Not yet implemented: the table and the kinematics over it land in stage 1 of the merge ([ADR-0081](0081-caap-joins-as-a-tenth-package-and-a-program-reaches-the-arm-as-a-policy.md))
+
+**Amended 2026-12-17, later the same day:** MuJoCo is an extra of no package now, since the
+bench's comparison is paused
+([ADR-0082](0082-the-test-bench-is-the-real-backend-over-a-simulated-follower.md)). Only the
+cross-check below uses MuJoCo, where someone installs it by hand, and the committed reference holds
+the chain on CI as before.
 
 ## Context
 

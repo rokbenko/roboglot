@@ -12,22 +12,24 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
 ### Documentation
 
 - **ADR-0081 to ADR-0084 record how CaaP joins Roboglot, before any of it is built.** CaaP, Code
-  as a Policy, becomes a tenth package, `roboglot-caap`, and a program it runs reaches the arm as a
-  policy, through `roboglot policy serve` and under `manipulate` first
+  as a Policy, becomes a tenth package, `roboglot-caap`, and a Python program a person writes for
+  a task reaches the arm as a policy, through `roboglot policy serve` and under `manipulate`
   ([ADR-0081](docs/adr/0081-caap-joins-as-a-tenth-package-and-a-program-reaches-the-arm-as-a-policy.md)).
-  Its test bench runs the arm's real backend over a simulated follower, inside that package alone,
-  and is held to CaaP's own simulator before anything is built on it
+  A dry run tries a program on the arm's real backend over a simulated follower, inside that
+  package alone, and holding it to CaaP's own simulator waits, with the loop in which an LLM writes
+  programs and every benchmark
   ([ADR-0082](docs/adr/0082-the-test-bench-is-the-real-backend-over-a-simulated-follower.md)). The
   SO-101's chain is a table of numbers in the tree, and the description it is read from stays out
   ([ADR-0083](docs/adr/0083-the-arms-chain-is-a-table-of-numbers-and-its-description-stays-out.md)).
-  A program an LLM wrote runs only in a sandboxed child process, never in the core or the arm's
-  process ([ADR-0084](docs/adr/0084-code-an-llm-wrote-runs-only-in-a-sandboxed-child.md)).
+  Every program runs only in a sandboxed child process, never in the core or the arm's process,
+  and on Windows only until Linux and macOS have caps
+  ([ADR-0084](docs/adr/0084-code-an-llm-wrote-runs-only-in-a-sandboxed-child.md)).
 - **`SECURITY.md` says what will hold for programs an LLM wrote, before any ships.** No released
   Roboglot runs one. The new part says where such a program may run and where never, what its
   sandbox is and is not, and what would be a security issue. Its caps are a Windows job object in
   CaaP 0.1, which fails open, and none on Linux or macOS. Roboglot's host will fail closed,
-  refusing to start any program where a cap cannot be set, and on each system the caps are proven
-  on Roboglot's CI before any program an LLM wrote runs there.
+  refusing to start any program where a cap cannot be set, so programs will run on Windows only
+  until caps on Linux and macOS are written and proven on Roboglot's CI.
 
 ## [0.37.0] — 2026-12-17
 

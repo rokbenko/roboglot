@@ -1,6 +1,17 @@
 # ADR-0081: CaaP joins Roboglot as a tenth package, and a program reaches the arm as a policy
 
-**Status:** accepted · **Date:** 2026-12-17 · Follows [ADR-0037](0037-adapters-are-their-own-packages.md) (a package of its own in the one workspace) and [ADR-0048](0048-policies-are-the-arms-executor.md) (what drives the arm for a segment is served to it from a process that is not the arm's) · Not yet implemented: stage 1 of the merge brings the package, stage 2 the policy server's `program:` kind, and stage 3 the loop that writes programs and the README's section · The test bench is [ADR-0082](0082-the-test-bench-is-the-real-backend-over-a-simulated-follower.md), the arm's chain [ADR-0083](0083-the-arms-chain-is-a-table-of-numbers-and-its-description-stays-out.md) and code an LLM wrote [ADR-0084](0084-code-an-llm-wrote-runs-only-in-a-sandboxed-child.md)
+**Status:** accepted, amended · **Date:** 2026-12-17 · Follows [ADR-0037](0037-adapters-are-their-own-packages.md) (a package of its own in the one workspace) and [ADR-0048](0048-policies-are-the-arms-executor.md) (what drives the arm for a segment is served to it from a process that is not the arm's) · Not yet implemented: stage 1 of the merge brings the package, stage 2 the policy server's `program:` kind, and stage 3 the loop that writes programs and the README's section · The test bench is [ADR-0082](0082-the-test-bench-is-the-real-backend-over-a-simulated-follower.md), the arm's chain [ADR-0083](0083-the-arms-chain-is-a-table-of-numbers-and-its-description-stays-out.md) and code an LLM wrote [ADR-0084](0084-code-an-llm-wrote-runs-only-in-a-sandboxed-child.md)
+
+**Amended 2026-12-17, later the same day:** Rok cut the merge to one goal: a person writes a
+Python program for a task, and Roboglot runs it on the SO-101. Built now: the package, the
+sandbox, the runner and the skills, a dry run of a program over a simulated arm
+([ADR-0082](0082-the-test-bench-is-the-real-backend-over-a-simulated-follower.md)), programs on
+the policy server, the arm's cell, a guide and a short README section. The policy kind is
+`program:PATH`, one file or a folder of them, where the instruction names a folder's file, and the
+server serves a file only after the same file, by its hash, passed a dry run for that arm's cell.
+Paused with the benchmarks, and kept below as the design they return to: stage 3's loop in which an
+LLM writes programs and its commands, a verb of a program's own, wire version 2, task files at
+`glot: 5` and the README's full section. A roadmap file beside the guide will say what each needs.
 
 ## Context
 
