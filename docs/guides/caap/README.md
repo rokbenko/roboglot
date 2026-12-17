@@ -27,8 +27,8 @@ CaaP's first files, from its commit `733c0ba`, in two parts:
 
 In place of CaaP's simulator, `roboglot_caap.so101.dryrun` is the dry run: a program played
 through Roboglot's real backend for the arm, over a simulated arm and table on a clock that steps
-them, with CaaP's placements, attach rule and judge and no MuJoCo. Where a cube the jaws let go of
-comes to rest is decided by a rule, where MuJoCo's contacts decided it.
+them, with CaaP's placements, attach rule and judge and no MuJoCo. A cube the jaws let go of falls
+straight down by a rule.
 
 Nothing in Roboglot runs any of it yet, and it adds no command.
 

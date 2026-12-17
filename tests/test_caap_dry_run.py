@@ -459,7 +459,7 @@ def _falling(world: World, xy: tuple[float, float], yaw_deg: float = 30.0) -> Bo
     ("dx", "rests_on", "z", "in_bowl"),
     [(0.01, "bowl", 0.021, True), (0.2, "table", 0.015, False), (0.062, "wall", 0.055, False)],
 )
-def test_a_cube_let_go_of_at_rest_falls_straight_down_onto_what_is_under_it(
+def test_a_cube_let_go_of_falls_straight_down_onto_what_is_under_it(
     dx: float, rests_on: str, z: float, in_bowl: bool
 ) -> None:
     """Flat, keeping its heading, onto the bowl's floor inside its walls, the table clear of it,
@@ -481,47 +481,53 @@ def test_a_cube_let_go_of_at_rest_falls_straight_down_onto_what_is_under_it(
         assert "tipped it in or out" in world.notes[0]
 
 
-def _flight_s(drop_m: float) -> float:
-    """How long a body let go of at rest takes to fall `drop_m` under MuJoCo's gravity."""
-    return math.sqrt(2.0 * drop_m / 9.81)
-
-
 @pytest.mark.parametrize(
-    ("dx", "speed", "rests_on", "until"),
+    ("dx", "speed", "rising", "falls", "thrown"),
     [
-        (0.04, 0.2, "wall", "rim"),
-        (0.04, -0.2, "bowl", "rim"),
-        (0.04, 3.0, "table", "table"),
-        (0.12, -0.5, "table", "rim"),
+        (0.04, 0.2, 0.0, "bowl", "wall"),
+        (0.04, 0.2, -0.5, "bowl", "bowl"),
+        (0.04, -0.2, 0.0, "bowl", "bowl"),
+        (0.0, 2.0, 0.0, "bowl", "wall"),
+        (0.09, -1.0, 0.0, "table", "bowl"),
     ],
-    ids=["toward-the-wall", "away-from-it", "over-it-at-the-clip", "against-its-outside"],
+    ids=[
+        "toward-the-wall",
+        "toward-it-and-down",
+        "away-from-it",
+        "at-the-clip",
+        "in-from-the-table",
+    ],
 )
-def test_a_cube_let_go_of_on_the_move_is_judged_where_it_comes_down_past_the_walls_top(
-    dx: float, speed: float, rests_on: str, until: str
+def test_a_cube_let_go_of_on_the_move_falls_straight_down_and_a_note_says_where_caap_threw_it(
+    dx: float, speed: float, rising: float, falls: str, thrown: str
 ) -> None:
-    """Thrown as CaaP threw it, at the carry's speed clipped to 1 m/s: from 5 mm inside the walls
-    (dx 0.04), a cube let go of at 0.2 m/s toward one comes down on it, and thrown the other way
-    lands in the bowl, as far along as it flew while its bottom fell to the walls' top; thrown
-    harder than the clip, it flies at the clip, over the wall and onto the table, where its flight
-    lands. Thrown at the bowl from outside, it rests where it came down past the walls' top,
-    against the bowl's outside."""
+    """It falls straight down all the same. Where CaaP's simulator, throwing it at the carry's
+    speed clipped to 1 m/s, would have had its footprint somewhere else when its bottom came down
+    past the walls' top, a note says so: from 5 mm inside the walls at 0.2 m/s toward one, onto
+    the wall, but not when it also falls at 0.5 m/s and passes the top sooner, and not away from
+    the wall; at 2 m/s, flying at the clip, onto the wall and not over it; and from the table at
+    the clip toward the bowl, into it."""
     world = _world()
     bowl = world.scene.bowl
     assert bowl is not None
     bx, by = bowl.xy
     body = _falling(world, (bx + dx, by), yaw_deg=0.0)
-    body.vel = np.array([speed, 0.0, 0.0])
+    body.vel = np.array([speed, 0.0, rising])
     world._fall(body)
-    bottom = 0.07 - 0.015
-    flew = max(-1.0, min(1.0, speed)) * _flight_s(
-        bottom - bowl.wall_h_m if until == "rim" else bottom
-    )
-    z = {"bowl": 0.021, "table": 0.015, "wall": 0.055}[rests_on]
-    assert body.rests_on == rests_on
-    assert body.pos.tolist() == pytest.approx([bx + dx + flew, by, z], abs=1e-12)
-    assert world.in_bowl(body) is (rests_on == "bowl")
-    assert bool(world.notes) is (rests_on == "wall")
+    assert body.rests_on == falls
+    z = {"bowl": 0.021, "table": 0.015}[falls]
+    assert body.pos.tolist() == pytest.approx([bx + dx, by, z], abs=1e-15)
     assert not body.vel.any()
+    lands = {"bowl": "into the bowl", "wall": "onto the bowl's wall", "table": "onto the table"}
+    assert world.notes == (
+        []
+        if thrown == falls
+        else [
+            f"at 0.00 s the jaws let go of cube moving at {abs(speed):.2f} m/s: CaaP's simulator "
+            f"would have thrown it {lands[thrown]}, and the dry run drops it straight down "
+            f"{lands[falls]}"
+        ]
+    )
 
 
 @pytest.mark.parametrize(
@@ -538,9 +544,9 @@ def test_a_cube_let_go_of_on_the_move_is_judged_where_it_comes_down_past_the_wal
 def test_a_thrown_bottom_comes_down_past_a_height_when_its_flight_says(
     bottom: float, rising: float, crosses: bool
 ) -> None:
-    """Above the walls' top 4 cm up, thrown level, down or up, it comes down past it; below it,
-    thrown up hard enough, it rises past it and comes back down; thrown up short of it or down,
-    it never passes it, and is judged where it is."""
+    """From above a height 4 cm up, thrown level, down or up, a body's bottom comes down past it;
+    from below, thrown up hard enough, it rises past it and comes back down; thrown up short of it
+    or down, it never passes it, and the time is 0."""
     t = comes_down(bottom, rising, 0.04)
     if not crosses:
         assert t == 0.0

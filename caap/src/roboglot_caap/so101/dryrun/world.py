@@ -42,21 +42,21 @@ What it leaves out:
 - **The fall.** In CaaP's simulator an item let go of was a free body again, thrown at the speed
   the carry gave it, clipped to 1 m/s along each axis and with no spin (416-425), and MuJoCo's
   contacts decided where it came to rest: on the table, on the bowl's floor, or, coming down on a
-  wall, whichever way it tipped, bouncing as it went, and sunk 0.1 mm into what it lay on. Here it
-  is thrown as CaaP threw it, at the speed the carry gave it over its last step (20 ms here, where
-  CaaP's carry stepped every 2 ms), and flies flat and keeping its heading under MuJoCo's gravity.
-  While its bottom is above the walls' top it touches nothing: nothing on the table stands higher,
-  the arm touches nothing, and items never touch each other. Where its footprint is when its bottom
-  comes down past that height decides where it rests: inside the inner walls, on the bowl's floor
-  there; clear of the walls, on the table where its flight lands, or, if the bowl's outside is in
-  the way, where it came down past the walls' top; over a wall, on the wall's top, outside the
-  bowl, because no rule can say which way MuJoCo would have tipped it (a note says so). An item let
-  go of below the walls' top that never rises past it is judged where it is, and one inside a wall
-  is lifted onto the wall's top, since nothing stops a held item passing through a wall. Whatever
-  it did once it touched something, sliding or bouncing, is not followed. The seed program never
-  comes down on a wall on its four placements: it lets go of the cube with the arm at rest and the
-  jaws' tip 7 cm above the table over the bowl's centre, its footprint well inside the walls, and
-  where a grasp failed the cube never left the table.
+  wall, whichever way it tipped, bouncing as it went, and sunk 0.1 mm into what it lay on. Here an
+  item let go of falls straight down at once, flat and keeping its heading: onto the bowl's floor
+  when its footprint lies inside the inner walls, onto the table when its footprint is clear of the
+  bowl, and onto the wall when it overlaps one, where it stays, outside the bowl, because no rule
+  can say which way MuJoCo would have tipped it (a note says so). One let go of inside a wall is
+  lifted onto it, since nothing stops a held item passing through a wall. Let go of on the move, it
+  falls straight down all the same, and where CaaP's throw would have taken it elsewhere a note
+  says so: thrown at the speed the carry gave it over its last step (20 ms here, where CaaP's carry
+  stepped every 2 ms), clipped as CaaP clipped it, under MuJoCo's gravity, and judged where its
+  footprint would be when its bottom came down past the walls' top, before which it touches
+  nothing. So a program that lets go on the move can pass here and fail in CaaP's simulator, or the
+  other way round. The seed program reaches none of this on its four placements: it lets go of the
+  cube with the arm at rest, at 0.15 mm/s, and the jaws' tip 7 cm above the table over the bowl's
+  centre, its footprint well inside the walls, and where a grasp failed the cube never left the
+  table.
 - **Contact.** The arm touches nothing, itself included, and items never touch each other. CaaP's
   arm never touched the table, the bowl or the cube either (line 38), but near the base CaaP's
   simulator stopped poses where the wrist camera's mount meets the shoulder and the upper arm,
@@ -133,19 +133,17 @@ class Bowl:
     wall_m: float = BOWL_WALL_M
     floor_m: float = BOWL_FLOOR_M
 
-    def holds(self, xy: tuple[float, float], reach_m: float) -> bool:
-        """A footprint reaching `reach_m` either way from `xy` lies wholly inside the walls."""
+    def under(self, xy: tuple[float, float], reach_m: float) -> str:
+        """What a footprint reaching `reach_m` either way from `xy` comes down on: the "bowl"
+        wholly inside the walls, a "wall" it overlaps (backend_sim.py 179-185, where the walls at
+        either end in x close the corners), or the "table" clear of the bowl."""
         dx, dy = abs(xy[0] - self.xy[0]), abs(xy[1] - self.xy[1])
-        return dx + reach_m <= self.inner_m[0] / 2.0 and dy + reach_m <= self.inner_m[1] / 2.0
-
-    def meets(self, xy: tuple[float, float], reach_m: float) -> bool:
-        """A footprint reaching `reach_m` either way from `xy` overlaps the bowl, walls included
-        (backend_sim.py 179-185, where the walls at either end in x close the corners)."""
-        dx, dy = abs(xy[0] - self.xy[0]), abs(xy[1] - self.xy[1])
-        return (
-            dx - reach_m < self.inner_m[0] / 2.0 + self.wall_m
-            and dy - reach_m < self.inner_m[1] / 2.0 + self.wall_m
-        )
+        hx, hy = self.inner_m[0] / 2.0, self.inner_m[1] / 2.0
+        if dx + reach_m <= hx and dy + reach_m <= hy:
+            return "bowl"
+        if dx - reach_m < hx + self.wall_m and dy - reach_m < hy + self.wall_m:
+            return "wall"
+        return "table"
 
 
 @dataclass(frozen=True)
@@ -446,35 +444,51 @@ class World:
         self._fall(body)
 
     def _fall(self, body: Body) -> None:
-        """Thrown at its speed, clipped as CaaP clipped it, and flat and keeping its heading, onto
-        what its footprint is over when its bottom comes down past the walls' top: the bowl's
-        floor, the table, or a bowl's wall, where it stays (the module's docstring says why)."""
+        """Straight down, at once, flat and keeping its heading, onto whatever is under its
+        footprint: the bowl's floor, the table, or a bowl's wall, where it stays (the module's
+        docstring says why). Where CaaP's simulator would have thrown it elsewhere, a note says
+        so (`_thrown`)."""
         yaw = math.atan2(body.rot[1, 0], body.rot[0, 0])
         body.rot = yaw_rotation(yaw)
         half = body.item.size_m / 2.0
         reach = half * (abs(math.cos(yaw)) + abs(math.sin(yaw)))
-        vx, vy, vz = (float(v) for v in np.clip(body.vel, -THROW_MS, THROW_MS))
-        x, y, bottom = float(body.pos[0]), float(body.pos[1]), float(body.pos[2]) - half
-        flight = comes_down(bottom, vz, 0.0)
-        rests_on, at, z = "table", (x + vx * flight, y + vy * flight), half
+        x, y = float(body.pos[0]), float(body.pos[1])
+        rests_on, z = "table", half
         bowl = self.scene.bowl
         if bowl is not None:
-            flight = comes_down(bottom, vz, bowl.wall_h_m)
-            rim = (x + vx * flight, y + vy * flight)
-            if bowl.holds(rim, reach):
-                rests_on, at, z = "bowl", rim, bowl.floor_m + half
-            elif bowl.meets(rim, reach):
-                rests_on, at, z = "wall", rim, bowl.wall_h_m + half
+            rests_on = bowl.under((x, y), reach)
+            z = {"bowl": bowl.floor_m, "wall": bowl.wall_h_m, "table": 0.0}[rests_on] + half
+            if rests_on == "wall":
                 self.notes.append(
-                    f"at {self.t_s:.2f} s the jaws let go of {body.item.name}, which came down on "
-                    f"the bowl's wall at ({rim[0]:.3f}, {rim[1]:.3f}): MuJoCo would have tipped it "
-                    "in or out, and the dry run leaves it on the wall, outside the bowl"
+                    f"at {self.t_s:.2f} s the jaws let go of {body.item.name} over the bowl's "
+                    f"wall, at ({x:.3f}, {y:.3f}): MuJoCo would have tipped it in or out, and the "
+                    "dry run leaves it on the wall, outside the bowl"
                 )
-            elif bowl.meets(at, reach):
-                at = rim
-        body.pos = np.array([at[0], at[1], z])
+            thrown = bowl.under(self._thrown(body, bowl.wall_h_m), reach)
+            if thrown != rests_on:
+                lands = {
+                    "bowl": "into the bowl",
+                    "wall": "onto the bowl's wall",
+                    "table": "onto the table",
+                }
+                speed = float(np.linalg.norm(body.vel))
+                self.notes.append(
+                    f"at {self.t_s:.2f} s the jaws let go of {body.item.name} moving at "
+                    f"{speed:.2f} m/s: CaaP's simulator would have thrown it {lands[thrown]}, and "
+                    f"the dry run drops it straight down {lands[rests_on]}"
+                )
+        body.pos = np.array([x, y, z])
         body.vel = np.zeros(3)
         body.rests_on = rests_on
+
+    def _thrown(self, body: Body, level_m: float) -> tuple[float, float]:
+        """Where `body` would be over, thrown as CaaP's simulator threw it at the speed the carry
+        gave it (`THROW_MS`), when its bottom comes down past `level_m` under MuJoCo's gravity:
+        till then it touches nothing, as nothing on the table stands higher than the bowl's walls,
+        the arm touches nothing, and items never touch each other."""
+        vx, vy, vz = (float(v) for v in np.clip(body.vel, -THROW_MS, THROW_MS))
+        flight = comes_down(float(body.pos[2]) - body.item.size_m / 2.0, vz, level_m)
+        return float(body.pos[0]) + vx * flight, float(body.pos[1]) + vy * flight
 
     # ── the camera ──────────────────────────────────────────────────────────────────────
 
