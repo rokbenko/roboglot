@@ -40,7 +40,7 @@ from roboglot.glotfile.schema import SEGMENT_MAX_S
 from roboglot.transport.base import Intent
 from roboglot.verbs.registry import VerbContext, VerbResult
 from roboglot_caap.runner.policy_host import PolicyHost
-from roboglot_caap.runner.program import Host, ProgramRunner
+from roboglot_caap.runner.program import LOWEST_RATE_HZ, Host, ProgramRunner
 from roboglot_caap.so101.dryrun.clock import WorldClock
 from roboglot_caap.so101.dryrun.cube import cube_scene
 from roboglot_caap.so101.dryrun.follower import Servo, SimulatedFollower, follower_config
@@ -49,7 +49,7 @@ from roboglot_caap.so101.kinematics import JointMap
 from roboglot_caap.so101.skills import cube_task, load_config
 from roboglot_caap.so101.types import JOINTS
 from roboglot_lerobot.mock import CALL_S
-from roboglot_lerobot.policy.loop import MAX_RATE_HZ, MIN_RATE_HZ, speed_cap
+from roboglot_lerobot.policy.loop import MAX_RATE_HZ, speed_cap
 from roboglot_lerobot.policy.runner import Chunk, Features, Observation, PolicyRunner
 from roboglot_lerobot.real import LeRobotReal
 from roboglot_lerobot.verbs import ManipulateParams, manipulate
@@ -97,9 +97,9 @@ class Settings:
     instruction: str | None = None
 
     def __post_init__(self) -> None:
-        if not (math.isfinite(self.rate_hz) and MIN_RATE_HZ <= self.rate_hz <= MAX_RATE_HZ):
+        if not (math.isfinite(self.rate_hz) and LOWEST_RATE_HZ <= self.rate_hz <= MAX_RATE_HZ):
             raise ValueError(
-                f"rate_hz is {self.rate_hz!r}, and the loop paces {MIN_RATE_HZ:g} to "
+                f"rate_hz is {self.rate_hz!r}, and a program runs at {LOWEST_RATE_HZ:g} to "
                 f"{MAX_RATE_HZ:g} sends a second"
             )
         if not (math.isfinite(self.budget_s) and 0 < self.budget_s <= SEGMENT_MAX_S):
