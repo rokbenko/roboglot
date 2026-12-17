@@ -27,10 +27,11 @@ facts.
 
 **The chain is a table of numbers in the tree.** It holds what the planner reads off the
 description: where each joint sits on the link before it and which way it turns, how far each may
-go, the gripper's site and the wrist camera, about 40 numbers by the count this was decided on.
-They are read off the arm's upstream description, and the table names its source beside them: the
-file, its commit and its licence. The kinematics are numpy over the table, so nothing that plans
-or runs a program needs MuJoCo or the description.
+go, the gripper's site and the wrist camera. The decision put that at about 40 numbers, and the
+table holds as many as the planner needs. They are read off the arm's upstream description, and
+the table names its source beside them: the file, its commit and its licence. The kinematics are
+numpy over the table, so the planner, the skills and the runner need neither MuJoCo nor the
+description.
 
 **Checked against MuJoCo where the description is, and against a committed reference on CI.** On
 a machine that has the description, the table is cross-checked against MuJoCo loading that same
@@ -44,23 +45,27 @@ The plain copy of CaaP
 leaves CaaP's `assets/so101/` behind.
 
 **The table names which description.** CaaP's planner and simulator read Menagerie's file, and
-CaaP's records were measured on it. ADR-0047 preferred the maker's own URDF to Menagerie's file,
-whose `wrist_roll` range disagreed with its actuator's control range when that record checked,
-and `arms.py` reads the maker's URDF. Which of the two the table is read from, it says itself, and
-its cross-check is made on that file.
+CaaP's records were measured on it, so a table read from another description brings that
+difference into the bench's comparison with them
+([ADR-0082](0082-the-test-bench-is-the-real-backend-over-a-simulated-follower.md)). ADR-0047 chose
+the maker's own MJCF, SO-ARM100's `Simulation/SO101/so101_new_calib_camera.xml`, over Menagerie's
+file: the maker's joint names are LeRobot's motor names, and when that plan was checked Menagerie's
+`wrist_roll` range disagreed with its actuator's control range. `arms.py` reads the maker's URDF.
+Which description the table is read from, it says itself, and its cross-check is made on that
+file.
 
 ## What was not chosen
 
-- **A fetch at a pin, as 0.34.0 did.** It would cost about 708 lines for the fetch and 172 for a
-  stand-in and a nightly job, MuJoCo wherever a program runs, pull-request CI on a stand-in whose
-  shape is not the arm's, and a new cache variable, since 0.34.0's two went with the simulators and
-  the removal's guards refuse their names.
+- **A fetch at a pin, as 0.34.0 did.** It would cost about 708 lines for the fetch and its pin, 172
+  for a stand-in and 69 for a nightly job, MuJoCo wherever a program runs, pull-request CI on a
+  stand-in whose shape is not the arm's, and a new cache variable, since 0.34.0's two went with the
+  simulators and the removal's guards refuse their names.
 - **The description in the tree, even for one commit.** CONTRIBUTING.md refuses it, and a public
   history does not forget.
 
 ## Consequences
 
-- MuJoCo is the bench's alone
+- Only the bench and the cross-check use MuJoCo, and MuJoCo is an extra of `roboglot-caap` alone
   ([ADR-0082](0082-the-test-bench-is-the-real-backend-over-a-simulated-follower.md)). The arm's
   side fetches nothing, and every test runs offline, as CONTRIBUTING.md asks of every test.
 - The table is the arm's shape, not how the arm's degrees map onto it. CaaP's config maps them one
@@ -68,4 +73,5 @@ its cross-check is made on that file.
   (`config/so101.yaml` at `733c0ba`). Nothing here settles it.
 - The table holds the commit it was read at, so a description that changes upstream changes
   nothing here until the table is read again.
-- Every decision here is Rok's, made on 2026-12-17, and is his to change.
+- The decisions here are Rok's, made on 2026-12-17 or in the plan he approved that day, and are
+  his to change.

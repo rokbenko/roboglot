@@ -6,15 +6,15 @@
 
 CaaP, Code as a Policy, is a project of its own, at version 0.1.0 and its commit `733c0ba`. An LLM
 writes a program for a task, the program runs in CaaP's simulator, the LLM is shown what failed and
-writes it again, and the program it ends with runs on the arm with no LLM call. A program calls
-skills and nothing else: 18 of them in CaaP 0.1, among them `look`, `detect_cube`, `move_to` and
-`close_gripper` (`caap/skills.py` there).
+writes it again, and the program it ends with runs on the arm with no LLM call. A program reaches
+the arm only through skills: 18 of them in CaaP 0.1, among them `look`, `detect_cube`, `move_to`
+and `close_gripper` (`caap/skills.py` there).
 
 Its records are of 2 December 2026 (`results/` there). In its simulator, on 50 placements of the
-cube that no loop had seen, CaaP's hand-written seed program succeeded on 49. The programs three
-loops ended with succeeded on 45 with Nemotron 3.5 Super VL at its default reasoning, on 41 with
-that LLM's reasoning off and on 45 with Claude Sonnet 5.5. The same folder holds every run CaaP
-made on the SO-101 that day, the failed ones too.
+cube that no loop had seen, CaaP's seed program, written outside the loop, succeeded on 49. The
+programs three loops ended with succeeded on 45 with Nemotron 3.5 Super VL at its default
+reasoning, on 41 with that LLM's reasoning off and on 45 with Claude Sonnet 5.5. The same folder
+holds every run of `caap real run` on the SO-101 that day, the failed ones too.
 
 Roboglot drives the same arm through LeRobot. Its policy server, `roboglot policy serve`, serves a
 checkpoint named `REPO@REVISION` or a scripted policy named `scripted:NAME`, and refuses anything
@@ -22,8 +22,9 @@ else. The arm's process plays what it serves for one segment of `pick` or `manip
 under the arm's step cap ([ADR-0048](0048-policies-are-the-arms-executor.md)).
 
 CaaP's own plan proposed joining Roboglot, a research report checked that plan against this tree,
-and on 2026-12-17 Rok decided how. This record holds his decisions on the package, on how a
-program reaches the arm, on the history, the speed, CaaP's results and the README.
+and on 2026-12-17 Rok approved that report as the plan and decided how. This record holds his
+decisions on the package, on how a program reaches the arm, on the history, the speed, CaaP's
+results and the README.
 [ADR-0082](0082-the-test-bench-is-the-real-backend-over-a-simulated-follower.md) holds the test
 bench, [ADR-0083](0083-the-arms-chain-is-a-table-of-numbers-and-its-description-stays-out.md) the
 arm's chain and [ADR-0084](0084-code-an-llm-wrote-runs-only-in-a-sandboxed-child.md) code an LLM
@@ -49,22 +50,26 @@ ships nine distributions ([ADR-0037](0037-adapters-are-their-own-packages.md)'s 
 The core never imports it. The arm's policy server will import it by its fixed name only when it is
 asked to serve a program, the way the core's command line imports the policy server only when a
 `roboglot policy` command runs. The seams it uses on the arm's side, the real backend's
-constructor, the fake follower and the mock's clock, are internal modules (RELEASING.md), so the
-two packages ship from this repository together.
+constructor, the fake follower and the mock's clock, are internal modules, which any release may
+change (RELEASING.md). Whether `roboglot-caap` pins the arm's package to one version or those
+seams become public is not decided here.
 
 **Nothing Roboglot already has is built twice.** CaaP's own real backend, its safety checks, its
 live agent and its supervisor, its LLM client, its screens, its command line and its records stay
-behind. A program uses Roboglot's: the arm's real backend, the executor and the policy loop's
-guards, the pilot, the providers, the log and the run's records. What crosses is what Roboglot has
+behind, and Roboglot's stand in their place: the arm's real backend, the executor and the policy
+loop's guards, the pilot, the providers, the log, the command line and the run's records. A
+program reaches the arm through Roboglot's real backend and its policy loop, and the loop that
+writes programs asks its LLM through Roboglot's providers. What crosses is what Roboglot has
 nothing for: the sandbox and its host, the kinematics, the skills, the placements, attach rule and
 judge of CaaP's simulator, perception, the loop that writes programs and the report it writes.
 
 **A program is served as a policy.** From stage 2, `roboglot policy serve --policy program:PACK`
-serves one, beside `REPO@REVISION` and `scripted:NAME`. One object runs it, the program runner: a
-`PolicyRunner` in the server's process that hosts the skills and starts the program in a sandboxed
-child of the server ([ADR-0084](0084-code-an-llm-wrote-runs-only-in-a-sandboxed-child.md)). Neither
-runs in the arm's own process, the one that owns its serial bus, which ADR-0048 keeps every
-checkpoint out of.
+serves one, beside `REPO@REVISION` and `scripted:NAME`. One object runs it, the program runner. As
+the plan Rok approved draws it, the runner is a `PolicyRunner` that hosts the skills and the
+sandboxed child of the server that the program runs in
+([ADR-0084](0084-code-an-llm-wrote-runs-only-in-a-sandboxed-child.md)). Neither the runner nor the
+program ever runs in the arm's own process, the one that owns its serial bus, which ADR-0048 keeps
+every checkpoint out of.
 
 **Wire version 1 stays, and a program runs under `manipulate` first.** A reply on version 1 can
 say that a policy has nothing more to do, by carrying no chunk, and a runner that raises ends the
@@ -87,8 +92,8 @@ on a copied line stops at that commit, and the history before it stays in CaaP's
 **Speed: a program declares its rate.** A program declares the rate it is sent at, and 10 sends
 a second is the default, because it is the only rate with a figure measured on this arm: in
 [E114](../examples/lerobot/e114/README.md) the pan ran at 30 degrees a second at 9.2 sends a
-second, 3.3 of the 5 degrees a send allowed. How fast each joint moves at 10 sends a second is
-measured in an arm session that is Rok's.
+second, 3.3 of the 5 degrees a send allowed. How fast each joint moves at 10 sends a second is to
+be measured in an arm session of Rok's.
 
 **The arm's cap does not change.** It is counted from each reading, and in a policy's segment it
 is 5 degrees a send at 10 sends a second and 1 at 50, a ceiling of 50 degrees a second at any rate
@@ -96,11 +101,10 @@ is 5 degrees a send at 10 sends a second and 1 at 50, a ceiling of 50 degrees a 
 
 **CaaP's results are supporting evidence, never the headline.** Roboglot is the communication
 layer [ADR-0080](0080-roboglot-is-the-communication-layer-between-people-and-robots.md) names, and
-it is never pitched as a benchmark. CaaP's results appear in Roboglot's README as supporting
-evidence, in a section of their own. The GIF of the arm in CaaP's README, 7.6 MB (7,571,211
-bytes), keeps its size: stage 3 adds it under a second exemption in `docs/assets/` from the
-2,048 KB cap, written down with its own reason and its own number, as the README's hero has its
-own.
+it is never pitched as a benchmark. From stage 3, CaaP's results appear in Roboglot's README as
+supporting evidence, in a section of their own. The GIF of the arm in CaaP's README, 7.6 MB
+(7,571,211 bytes), keeps its size: stage 3 adds it under a second exemption from the 2,048 KB cap,
+written down with its own reason and its own number, as the README's hero has its own.
 
 **CaaP's `results/` lands as it is.** Its 146 files, 1,770,722 bytes at `733c0ba`, land at
 `caap/results/` byte for byte, as the evidence behind CaaP's numbers: measured with CaaP 0.1, in
@@ -113,8 +117,9 @@ its own harness, on 2 December 2026. No wheel and no sdist carries them.
   confirm gate and the budget. `manipulate` is one.
 - **Skill:** a function a program calls, such as `look`, `move_to` or `close_gripper`. A program
   calls skills and no verb.
-- **Program:** a frozen file of code that calls skills and nothing else. The write loop produces
-  one, and CaaP's seed program is one written by hand. It travels in a pack, named by its hash.
+- **Program:** a frozen file of code whose only way to the arm is the skills. The write loop
+  produces one, and CaaP's seed program is one written outside the loop. It travels in a pack,
+  named by its hash.
 - **Policy:** what a policy server serves and the arm plays for a segment. It is a role, not a kind
   of file: a learned checkpoint or a scripted policy today, and a program from stage 2. Said alone,
   it keeps Roboglot's meaning, a learned one.
@@ -135,10 +140,9 @@ policy: a policy is served.
   to `main`, land the files outside this layout unless they were renamed, and collide on
   `tests/conftest.py`.
 - **A program's own verb, or wire version 2, before anything else.** Version 2 breaks every server
-  and endpoint in use, and `manipulate` already carries a program, with the runner's record beside
-  it.
-- **CaaP's 50 sends a second.** At that rate the arm's cap is 1 degree a send, and nothing has
-  measured whether a loaded joint of this arm holds a goal that leads it by so little.
+  and endpoint in use, and `manipulate` can carry a program, with the runner's record beside it.
+- **CaaP's 50 sends a second as the default.** At that rate the arm's cap is 1 degree a send, and
+  nothing has measured whether a loaded joint of this arm holds a goal that leads it by so little.
 - **A higher cap for programs.** `ROBOGLOT_LEROBOT_MAX_STEP_DEG` from the shell loosens every
   verb's cap as well, and a rule of its own for policies would be a safety change in the arm's
   package, with a record of its own.
@@ -154,4 +158,9 @@ policy: a policy is served.
   ([ADR-0082](0082-the-test-bench-is-the-real-backend-over-a-simulated-follower.md)).
 - `manipulate` says ok for a program that stalled or ran out of time. Until a program has a verb of
   its own, the runner's record is where to read how its episode ended.
-- Every decision here is Rok's, made on 2026-12-17, and is his to change.
+- Where the write loop's commands live is not decided here. CaaP's plan and the research report
+  put `roboglot caap write` and `roboglot caap report` in the core's command line, as a group that
+  imports the package only when one of them runs. That is the core importing it, which the
+  decision above rules out as written. Which of the two gives way is Rok's to say.
+- The decisions here are Rok's, made on 2026-12-17 or in the plan he approved that day, and are
+  his to change.

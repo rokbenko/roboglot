@@ -661,31 +661,32 @@ anything is fetched, and one that names the cache is said on stderr, naming the 
 
 ### Programs an LLM wrote
 
-**No released Roboglot runs code an LLM wrote.** Roboglot is taking in CaaP, Code as a Policy, as
-a package of its own, `roboglot-caap`: an LLM writes a program for one task, the program is tested
-in simulation, and the arm runs it with no LLM call
+**No released Roboglot runs a program an LLM wrote.** Roboglot is taking in CaaP, Code as a
+Policy, as a package of its own, `roboglot-caap`: an LLM writes a program for one task, the program
+is tested in simulation, and the arm runs it with no LLM call
 ([ADR-0081](docs/adr/0081-caap-joins-as-a-tenth-package-and-a-program-reaches-the-arm-as-a-policy.md)).
 None of it ships yet. This part says what will hold when it does
 ([ADR-0084](docs/adr/0084-code-an-llm-wrote-runs-only-in-a-sandboxed-child.md)).
 
-**A program is untrusted input,** as a shared task file is. It is Python an LLM wrote, meant to
-call the arm's skills, such as `look`, `move_to` and `close_gripper`, and nothing else. Any LLM
-can write anything, so everything below holds whichever LLM wrote it.
+**A program is untrusted input,** as a shared task file is. It is Python an LLM wrote, whose only
+way to the arm is the arm's skills, such as `look`, `move_to` and `close_gripper`. Any LLM can
+write anything, so everything below holds whichever LLM wrote it.
 
 **It runs only in a sandboxed child process,** in three places: the loop that writes and tests
 programs, the test bench, and the policy server that serves one to the arm
 (`roboglot policy serve --policy program:PACK`, which no release takes yet). It never runs in the
-process of a `roboglot` command, and never in the arm's own process, the one that owns its serial
-bus.
+core, the `roboglot` package, or in the process of a `roboglot` command, and never in the arm's
+own process, the one that owns its serial bus.
 
 **The sandbox comes from CaaP 0.1, and has five walls:**
 
 * **An allow-list, checked before anything starts.** A program may import `math` and nothing
-  else. Its builtins are a short list that computes, such as `abs`, `min` and `range`, and every
-  attribute it touches is a number's, a string's, a container's, `math`'s or a skill's. The skills
-  are its only way to the arm and the world.
+  else. Its builtins are a short list, such as `abs`, `min` and `range`, and every attribute it
+  touches is on a closed list, such as a number's, a string's, a container's, `math`'s or a
+  skill's. The skills are its only way to act on the arm or the world.
 * **A child process of its own.** It reaches the skills through a proxy, and the skills run in the
-  process that started it. Its environment holds no API key and no token.
+  process that started it. Its environment holds no API key and no token. What it prints goes back
+  to that process in a bounded buffer.
 * **An audit hook in the child.** It refuses writing a file, reading one that is not Python's own
   code or the package's, a socket, a new process, and running code built from a string.
 * **A wall-clock deadline,** after which the parent kills the child.
@@ -696,14 +697,14 @@ bus.
 * **Not a container, a virtual machine or another user.** The child has the rights of the user who
   started it, and the allow-list and the audit hook are what keep a program from them. Python's
   own documentation says audit hooks are not suitable for implementing a sandbox, so here the hook
-  is the second wall and the allow-list the first.
+  stands behind the allow-list, never in its place.
 * **Not a judge of what a program does with the arm.** A program inside every wall can still move
   the arm badly. What bounds that is what bounds any policy: the arm's step cap, and the checks the
   arm makes on every reply ([the policy server](#the-policy-server)).
 
-**A pack is named by its hash,** as a checkpoint is named by a whole commit or a tag, so a name
-cannot come to mean other code between two runs. **A task file still executes nothing,** a
-program's included.
+**A pack is named by its hash,** as a checkpoint is named by a whole commit or a tag and never a
+branch, and a hash cannot come to mean other code between two runs. **A task file still executes
+nothing,** a program's included.
 
 **What would be a security issue:**
 
@@ -716,13 +717,14 @@ program's included.
 which it comes from:
 
 * **Windows:** a job object caps the child at 512 MB of committed memory and 600 s of CPU time,
-  allows it no second process and turns crash dialogs off.
+  allows it no second process and turns crash dialogs off. If a call that sets it up fails, the
+  child runs on without the caps, and nothing says so.
 * **Linux and macOS:** no caps at all, and CaaP's red-team suite skips the attacks that need them.
-  Whether macOS holds a memory cap at all has not been checked yet.
+  Whether macOS can hold a memory cap on a process has not been checked yet.
 
-The caps on Linux and macOS land with the sandbox. On each of the three systems they are proven on
-Roboglot's CI before any program an LLM wrote runs there, and this part says what holds as each
-lands.
+The caps on Linux and macOS are to land with the sandbox. On each of the three systems the caps
+are proven on Roboglot's CI before any program an LLM wrote runs there, and this part says what
+holds as each lands.
 
 ### The Open Duck Mini's bridge and camera
 

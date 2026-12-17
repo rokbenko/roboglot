@@ -15,10 +15,10 @@ drive it as they drive the arm. Its docstring says how near the arm it is:
   and a released cube is a free body that lands through ordinary contacts
 - **the arm** never collides with the table, the bowl or the cube
 - **camera:** `detect_cube` projects the cube's true place through the wrist camera at the look
-  pose, with pixel noise, a jitter of that pose and a bias held for the episode. The wrist camera
-  is rendered, and the detection never looks at the picture.
+  pose, with pixel noise, a jitter of that pose and a bias held for the episode.
 
-Its scene is the arm's description, with a table, a bowl and a cube built of boxes at run time.
+Its scene is the arm's description, with a table, a bowl and a cube built of boxes at run time. It
+renders the wrist camera too, and `detect_cube` never looks at that picture.
 
 Roboglot had simulators until 0.35.0. ADR-0047's, `lerobot:mujoco`, was the arm's real backend
 with a MuJoCo follower and camera under it, reached with `--robot`. The CHANGELOG says of 0.35.0
@@ -70,10 +70,10 @@ as in CaaP's simulator. So the bench tests motion, the loop's rules and the cap,
 about finding the cube on the arm.
 
 **Held to CaaP's simulator before anything is built on it.** The bench first runs the four frozen
-programs: CaaP's hand-written seed program, and the programs the loops ended with for Nemotron 3.5
-Super VL at its default reasoning, for the same LLM with its reasoning off, and for Claude Sonnet
-5.5. It runs them on the 50 placements CaaP held out, seeds 100 to 149, at settings written down
-before the first run and never changed after a result:
+programs: CaaP's seed program, written outside the loop, and the programs the loops ended with for
+Nemotron 3.5 Super VL at its default reasoning, for the same LLM with its reasoning off, and for
+Claude Sonnet 5.5. It runs them on the 50 placements CaaP held out, seeds 100 to 149, at settings
+written down before the first run and never changed after a result:
 
 - 10 sends a second
 - the planner's limit at CaaP's 60 degrees a second, its `vmax_deg_s` of 120 at a speed scale of 0.5
@@ -82,11 +82,12 @@ before the first run and never changed after a result:
 
 CaaP's records hold 49, 45, 41 and 45 of 50. At most 2 of each file's 50 verdicts may differ from
 CaaP's, each difference explained from both records, and nothing is tuned to meet that. At 10
-sends a second a cap of 10 degrees a send allows 100 degrees a second, above the planner's 60, so
-this run measures the bench and not the cap.
+sends a second a cap of 10 degrees a send lets a joint move 100 degrees a second, above the
+planner's 60. The cap holds the jaws to 10 a send as well, 100 a second on their scale of 0 to
+100, where CaaP's skills move them at up to 450 a second (`caap/skills.py`).
 
 **A second run is measured, not gated.** The same four run again at Roboglot's own default cap,
-`max_step_deg` 5, with the lag that fits the one move measured on Rok's arm: 0.1 s, for
+`max_step_deg` 5, with a lag that fits the one move measured on Rok's arm: 0.1 s, for
 [E114](../examples/lerobot/e114/README.md)'s 30 degrees a second at 9.2 sends a second, 3.3 of the
 5 degrees a send allowed. At 5 degrees a send the ceiling is 50 degrees a second, under the
 planner's 60. What it finds is reported, and gates nothing.
@@ -111,11 +112,15 @@ handful of placements whose endings are known.
 ## Consequences
 
 - A program runs in a sandboxed child in the bench too
-  ([ADR-0084](0084-code-an-llm-wrote-runs-only-in-a-sandboxed-child.md)). Three of the four frozen
-  programs were written by an LLM, so on each system the comparison waits until that system's caps
-  are proven on CI, and until then the suite's placements there run the hand-written seed program
-  alone.
+  ([ADR-0084](0084-code-an-llm-wrote-runs-only-in-a-sandboxed-child.md)). The programs the loops
+  ended with were written by an LLM, so on each system the comparison waits until that system's
+  caps are proven on CI, and so does any placement in the suite that runs one of them.
+- The seed program was written outside the loop, and CaaP's plan counts it as part of the code,
+  which may run before the caps are proven. Each commit that wrote it in CaaP's history names
+  Claude Sonnet 5.5 as a co-author. Whether it counts as code an LLM wrote, and so waits for the
+  caps as well, is not decided here, and is Rok's to say.
 - A pass in the bench says nothing about finding the cube, and it is not a run on the arm.
 - The comparison's settings and CaaP's records are what the bench answers to. When the bench, the
   runner or the skills change, the command runs again.
-- Every decision here is Rok's, made on 2026-12-17, and is his to change.
+- The decisions here are Rok's, made on 2026-12-17 or in the plan he approved that day, and are
+  his to change.
