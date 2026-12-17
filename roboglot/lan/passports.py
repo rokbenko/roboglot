@@ -306,8 +306,8 @@ def _read_record(info: Any) -> tuple[LanRecord | None, bool]:
 
 def _ip(address: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
     """The address `address` is, an IPv4 one written as IPv6 read as the IPv4 address it maps,
-    which Python 3.11's `ipaddress` does not look through by itself; None for a name, or
-    anything else that is not an address."""
+    here so that every Python reads it alike whatever its own `ipaddress` does; None for a name,
+    or anything else that is not an address."""
     try:
         ip = ipaddress.ip_address(address.split("%", 1)[0])
     except ValueError:

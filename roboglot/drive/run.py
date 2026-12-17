@@ -254,8 +254,8 @@ FOLD_DID_NOT_STOP = (
     "session ends here, and nothing folds the arm again"
 )
 """Said when a press during the opening fold was taken by it, which then went on to its end, at
-its pose or short of it (`RobotSession.opening_fold` is `ended`), as a fold that lost the cancel in
-Python 3.11's `asyncio.wait_for` does; and when the connect took a press and did not pass it on."""
+its pose or short of it (`RobotSession.opening_fold` is `ended`), as a fold that took the cancel
+and answered anyway does; and when the connect took a press and did not pass it on."""
 
 CONNECTS_CLOSE_PRESSED = (
     "the press came as the session was closing the arm after that, and the close is made again here"

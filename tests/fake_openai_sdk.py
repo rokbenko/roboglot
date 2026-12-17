@@ -39,7 +39,7 @@ PLATFORM = {
     "X-Stainless-OS": "Fake",
     "X-Stainless-Arch": "fake",
     "X-Stainless-Runtime": "CPython",
-    "X-Stainless-Runtime-Version": "3.11.0",
+    "X-Stainless-Runtime-Version": "3.12.0",
 }
 """What the client's `platform_headers()` says, by the names every release read gives them."""
 

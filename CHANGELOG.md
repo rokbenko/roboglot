@@ -9,6 +9,19 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
 
 ## [Unreleased]
 
+### Removed
+
+- **Breaking. Python 3.11 is no longer supported.** `roboglot` and its eight adapter packages ask
+  for Python 3.12 or newer, and CI runs the suite on 3.12 to 3.15. On 3.11, pip and a uv project
+  go on bringing the newest 0.36 release, not this one: pip installs the last release whose
+  `Requires-Python` takes the Python it runs on, and uv locks the newest release for each Python a
+  project supports, so a project that still takes 3.11 gets 0.36 there and 0.37.0 from 3.12 on.
+  To have 0.37.0, run Roboglot on 3.12 or newer, which `uvx --python 3.12` and
+  `uv tool install --python 3.12` ask uv for. A real SO-101 arm still needs 3.12 or 3.13. PyYAML's
+  floor rises from 6.0 to 6.0.1, the first release with a wheel for 3.12. The programs under
+  `bridge/` that run on a robot's own computer keep the Python they ask for, 3.10 on a Jetson.
+  This removal had no release of warning, at the project owner's word.
+
 ## [0.36.0] — 2026-12-17
 
 0.36.0 removes the MOSS and Huebot adapters, so Roboglot drives eight robots and ships nine

@@ -82,7 +82,7 @@ def test_a_secret_is_hidden_by_the_flag_it_followed_and_not_by_how_it_looks() ->
     [
         "/home/rok/.local/bin/roboglot",
         r"C:\Users\rok\AppData\Local\roboglot\Scripts\roboglot.exe",
-        "/home/rok/roboglot/.venv/lib/python3.11/site-packages/roboglot/__main__.py",
+        "/home/rok/roboglot/.venv/lib/python3.12/site-packages/roboglot/__main__.py",
     ],
 )
 def test_the_line_starts_with_roboglot_whatever_argv0_was(

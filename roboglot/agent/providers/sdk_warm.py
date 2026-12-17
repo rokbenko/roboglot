@@ -6,7 +6,7 @@ asyncify(get_platform)()`, in a worker thread, while it has no answer (`<sdk>/_b
 the eleven openai releases from 1.66.0 to 3.22.1 uv had cached, read 2026-10-10, and anthropic
 0.122.0 and 1.16.0). `get_platform` reads `platform.system()` and `platform.platform()`, and on
 Linux the distribution's own file. On Windows `platform.platform()` asks the system for its
-version, by a WMI query from Python 3.12 and by `cmd /c ver` in a subprocess on 3.11. CPython
+version, by a WMI query, as it does from Python 3.12 on. CPython
 keeps the answer for the life of the process, so it is paid once, and it used to be paid inside
 the first request: a decision LLM's first turn, against that turn's one second, and the pilot's
 first call, in the seconds a person waits for the robot to move.

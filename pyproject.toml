@@ -10,7 +10,7 @@ dynamic = ["version", "readme"]
 description = "The communication layer between people and robots, and between robots. Talk to any robot in your own words, with an LLM for its brain. Robots that have never met check each other's passports and share the work. Microduck, Open Duck Mini, LeRobot arms, XLeRobot carts, AlohaMini, ToddlerBot, ROS bases and industrial arms on ROS 2."
 license = "Apache-2.0"
 license-files = ["LICENSE", "NOTICE"]
-requires-python = ">=3.11"
+requires-python = ">=3.12"
 authors = [{ name = "Rok Benko" }]
 keywords = [
   "microduck", "open-duck-mini", "lerobot", "so-101", "xlerobot", "alohamini", "toddlerbot", "humanoid", "ros", "ros2", "rosbridge",
@@ -29,7 +29,6 @@ classifiers = [
   "Development Status :: 3 - Alpha",
   "Intended Audience :: Developers",
   "Programming Language :: Python :: 3",
-  "Programming Language :: Python :: 3.11",
   "Programming Language :: Python :: 3.12",
   "Programming Language :: Python :: 3.13",
   "Programming Language :: Python :: 3.14",
@@ -50,7 +49,9 @@ dependencies = [
   # is the first with it
   "rich>=13.8",
   "pydantic>=2.7,<3",
-  "pyyaml>=6.0",
+  # 6.0 has wheels for CPython 3.11 and older alone, and on 3.12 it is a source package to
+  # build. 6.0.1 is the first release with a wheel for 3.12, the oldest Python Roboglot runs on.
+  "pyyaml>=6.0.1",
   "numpy>=1.26",
   # 13.0.0 is the first release with the fixes for the advisories CHANGELOG.md's 0.31.3 names,
   # in the decoders a camera's picture reaches, and LeRobot 0.7.0 allows it, so no install of
@@ -166,8 +167,9 @@ rosbridge = ["roboglot-rosbridge[sdk]>=0.36.0,<0.37"]
 # refuses every arm until an owner names a date for its first hardware run (ADR-0076).
 rosarm = ["roboglot-rosarm[sdk]>=0.36.0,<0.37"]
 # XLeRobot installs from a clone of its repository, as LeRobot plugins that bring LeRobot with
-# them. So Roboglot speaks its ZeroMQ host protocol instead and needs only pyzmq, which keeps
-# the 3.11 floor and works on Windows (ADR-0026, docs/adapters/xlerobot/README.md).
+# them. So Roboglot speaks its ZeroMQ host protocol instead and needs only pyzmq, which installs
+# on every Python Roboglot runs on, 3.14 and 3.15 among them, and on Windows (ADR-0026,
+# docs/adapters/xlerobot/README.md).
 xlerobot = ["roboglot-xlerobot>=0.36.0,<0.37"]
 # AlohaMini is a fork of LeRobot that calls itself lerobot and is not published, so it
 # cannot be a dependency at all. Roboglot speaks its ZeroMQ host protocol instead.
@@ -289,7 +291,7 @@ include = [
 
 [tool.ruff]
 line-length = 100
-target-version = "py311"
+target-version = "py312"
 # `docs/assets` holds scripts that ruff lints, formats and mypy type-checks like the rest; only
 # its binaries are excluded.
 extend-exclude = ["runs"]
@@ -312,7 +314,10 @@ known-first-party = [
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "UP", "B", "SIM", "RUF", "ASYNC", "T20"]
-ignore = ["RUF012", "B008"]
+# UP046 and UP047 ask for PEP 695's type parameters in place of `TypeVar` and `Generic` from the
+# 3.12 target on. ruff marks that rewrite unsafe, and it would reach the safety code, so it is a
+# change to make on its own if at all.
+ignore = ["RUF012", "B008", "UP046", "UP047"]
 
 [tool.ruff.lint.per-file-ignores]
 "roboglot/cli.py" = ["T20"]
@@ -333,8 +338,8 @@ ignore = ["RUF012", "B008"]
 line-ending = "lf"
 
 [tool.mypy]
-# No python_version pin: each CI job checks with its own interpreter. Pinning 3.11 made
-# mypy reject numpy's stubs (PEP 695 `type` statements) when running under 3.12.
+# No python_version pin: each CI job checks with its own interpreter. A pin to the oldest
+# Python once made mypy reject numpy's stubs (PEP 695 `type` statements) under a newer one.
 # `bridge/` is the code that runs on the robot, and it was the only Python here that nothing
 # type-checked. mypy takes packages OR files, not both, so both are listed as paths.
 files = [

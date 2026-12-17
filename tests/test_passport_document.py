@@ -112,8 +112,8 @@ def test_a_passport_nests_32_levels_at_most_and_deeper_is_refused_in_one_sentenc
     assert (signed.rule, str(signed)) == ("rule 2", said)
 
 
-#: Between where Python 3.11's parser gives up on nesting (about 994 levels) and where 3.12's does
-#: (about 2,997), inside 8,192 bytes: 3.11 never reaches the bottom of such a passport, 3.12 does.
+#: Short of where 3.12's parser gives up on nesting (about 2,997 levels) and inside 8,192 bytes,
+#: so a parse reaches the bottom of such a passport on every Python Roboglot runs on.
 BETWEEN_PARSER_LIMITS = 1500
 
 

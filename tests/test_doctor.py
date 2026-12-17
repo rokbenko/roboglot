@@ -235,7 +235,7 @@ def test_the_arms_serial_library_row_asks_for_rustypot_by_its_metadata(
 def test_doctor_names_the_python_the_arm_needs_where_its_extra_brings_no_lerobot(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """On 3.11, and on 3.14 and newer, `uv pip install roboglot[lerobot]` succeeds and brings the
+    """On 3.14 and newer, `uv pip install roboglot[lerobot]` succeeds and brings the
     adapter alone, and doctor went on saying `not installed (roboglot[lerobot])`, which sent a
     person back to the install that had just worked. The rows of both extras say why now, and
     which Python brings it. Where LeRobot can be installed, they name the extra as they did."""

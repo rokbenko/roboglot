@@ -130,8 +130,8 @@ Pack these before you go to the arm.
 ### 02. Install Roboglot
 
 You need Python 3.12 or 3.13, in a clean environment of its own, because those are what LeRobot
-has a build for. Roboglot runs on 3.11 to 3.15. On 3.11, and on 3.14 and newer, the `lerobot` extra
-brings the adapter with its mock and no LeRobot, while the install still reports success.
+has a build for. Roboglot runs on 3.12 to 3.15. On 3.14 and newer the `lerobot` extra brings the
+adapter with its mock and no LeRobot, while the install still reports success.
 
 Every command in this guide uses [uv](https://docs.astral.sh/uv/), though Roboglot does not
 require it.
@@ -171,7 +171,7 @@ a motor. `roboglot[lerobot]` asks for `lerobot[feetech]` for exactly that reason
 
 > [!WARNING]
 > If `lerobot` still reads `not installed` after an install that succeeded, check
-> `python --version` before you reinstall anything. On 3.11 the extra resolves to zero
+> `python --version` before you reinstall anything. On 3.14 and newer the extra resolves to zero
 > packages, silently, and `doctor` has nothing else to complain about.
 
 <br>
@@ -2408,8 +2408,8 @@ not choose and, on Windows especially, often with none of your shell's PATH.
 
 > [!WARNING]
 > If `lerobot` reads `not installed` after an install that succeeded, check `python --version`
-> before you reinstall anything. On 3.11 that extra resolves to zero packages, silently, and
-> `doctor` has nothing else to complain about.
+> before you reinstall anything. On 3.14 and newer that extra resolves to zero packages,
+> silently, and `doctor` has nothing else to complain about.
 
 <br>
 
@@ -2459,10 +2459,10 @@ either of those.
 > and the SDK in it, so point the client straight at it. `uvx --from "roboglot[lerobot]"`
 > builds a second environment on whichever interpreter uv happens to pick:
 >
-> - **On 3.11** the LeRobot half of that extra resolves to nothing at all, silently, exactly as
->   in [section 02](#02-install-roboglot). The adapter package installs fine and its mock
->   backend still works, so only the arm's own SDK is missing. You meet that as a server that
->   does not come up. The connect raises, the client shows the server as failed rather than
+> - **On 3.14 and newer** the LeRobot half of that extra resolves to nothing at all, silently,
+>   exactly as in [section 02](#02-install-roboglot). The adapter package installs fine and its
+>   mock backend still works, so only the arm's own SDK is missing. You meet that as a server
+>   that does not come up. The connect raises, the client shows the server as failed rather than
 >   connected, and the stderr log names `lerobot` and the `roboglot[lerobot]` extra that would
 >   buy it.
 > - **On 3.12** it downloads torch all over again.

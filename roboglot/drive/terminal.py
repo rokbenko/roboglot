@@ -54,8 +54,8 @@ async def _next_line(source: TextIO) -> str:
     for it, as each line always was.
 
     Read in asyncio's default executor, a line nobody sent held the process after a Ctrl-C had
-    closed the session and the robot in order: `asyncio.run` joins that executor as it closes, on
-    Python 3.11 with no bound, and the read waits for a line or the end of input, which from a
+    closed the session and the robot in order: `asyncio.run` joins that executor as it closes, for
+    up to five minutes, and the read waits for a line or the end of input, which from a
     producer that keeps its end open never comes. A daemon thread is left behind at the exit."""
     loop = asyncio.get_running_loop()
     read: asyncio.Future[str] = loop.create_future()

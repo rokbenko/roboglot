@@ -2,6 +2,10 @@
 
 **Status:** accepted · **Date:** 2026-09-04 · Extends ADR-0017, ADR-0022 · Contrasts with ADR-0024 · Implemented in 0.7 ([page](../adapters/xlerobot/README.md))
 
+**Amended 2026-12-16, for 0.37.0:** Roboglot's floor is Python 3.12 since 0.37.0, so the 3.11 floor
+the decision below keeps is gone. pyzmq still installs on every Python Roboglot runs on and on
+Windows, while `roboglot[lerobot]` still brings LeRobot on 3.12 and 3.13 alone.
+
 **Amended 2026-11-03, for 0.30.3:** a `stop` holds an arm on its way somewhere, which this record
 decided against below. Leaving the goals alone was a stop for the wheels only, so an arm finished
 its move with a person's hand in the way or not. What the fake caught still rules how: the wheels

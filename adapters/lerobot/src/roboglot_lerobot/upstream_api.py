@@ -110,8 +110,8 @@ PYTHON = UpstreamRef(
     ">=3.12",
     "VERIFIED",
     src("pyproject.toml", 32),
-    "requires-python; Roboglot's floor is 3.11, so the extra carries a python_version marker. The "
-    "classifiers name 3.12 and 3.13 (lines 53 and 54)",
+    "requires-python, Roboglot's own floor too. The classifiers name 3.12 and 3.13 (lines 53 and "
+    "54), the two the extra's python_version marker takes",
 )
 VERSION_AT_PIN = UpstreamRef(
     "0.7.1", "VERIFIED", src("pyproject.toml", 28), "the release the pin is, and PyPI's"
@@ -425,7 +425,7 @@ ENSURE_SAFE_GOAL_POSITION = UpstreamRef(
     "(line 156) through the module's logger (line 163). A NaN cap caps nothing, because min "
     "and max hand back the goal when the other side is NaN. The mock's follower reimplements "
     "it (follower.ensure_safe_goal_position) rather than importing it, because lerobot needs "
-    "Python 3.12 and torch and the mock runs on 3.11 without either",
+    "torch, and Python 3.12 or 3.13, and the mock needs neither",
 )
 SO_SEND_ACTION_RETURN = UpstreamRef(
     "send_action() returns the goal actually sent",

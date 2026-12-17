@@ -2530,8 +2530,8 @@ async def test_a_stop_after_a_quiet_while_sends_on_no_open_that_lapsed_beside_a_
 ) -> None:
     """The hand is opened, and its word carries the open, which lapses half a second on. Within that
     half second a verb sends the elbow somewhere, so the goals asked for then keep the open beside
-    the elbow's, and its word is cancelled before it was tried, as on 3.11, where `wait_for` cancels
-    the task that would start the word's thread. Nothing is written for longer than a stop stands,
+    the elbow's, and its word is cancelled before it was tried, as a cancel that lands before the
+    word's thread starts leaves it. Nothing is written for longer than a stop stands,
     and the host's watchdog stops the hand short of its open. Goals stood whole until a word
     carried them, so the stop's words named the hand at its open with the elbow's goal no word had
     carried, and sent it on, while the stop said it had stopped and left nothing going. Each goal

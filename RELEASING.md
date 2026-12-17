@@ -339,9 +339,8 @@ v=0.16.1 last=0.16.0 out="$(mktemp -d)"
    uv lock --check
    uv run --no-sync ruff check .
    uv run --no-sync ruff format --check .
-   uv run --no-sync python -c 'import sys; assert sys.version_info[:2] == (3, 11), sys.version'
+   uv run --no-sync python -c 'import sys; assert sys.version_info[:2] == (3, 12), sys.version'
    uv run --no-sync mypy
-   UV_PROJECT_ENVIRONMENT=.venv312 uv run --no-sync mypy
    uv run --no-sync pytest -n auto -m "not serial"
    uv run --no-sync pytest -m serial
    GITHUB_ACTIONS=true uv run --no-sync pytest -n auto -m "not serial"
@@ -350,16 +349,13 @@ v=0.16.1 last=0.16.0 out="$(mktemp -d)"
    ```
 
    Without `--no-sync` and the lines this step adds, these are the lines of CI's `lint`, `types`
-   and `test` jobs, and `test` runs the suite on Python 3.11, 3.12, 3.13, 3.14 and 3.15 on Linux,
-   and on 3.11 and 3.15 on macOS and Windows. Step 8 waits for all of them.
+   and `test` jobs, and `test` runs the suite on Python 3.12, 3.13, 3.14 and 3.15 on Linux, and
+   on 3.12 and 3.15 on macOS and Windows. Step 8 waits for all of them.
 
-   - **mypy runs under 3.11 and 3.12 here** because the jobs from 3.12 on see stricter numpy stubs.
-   - **The line before the first mypy** fails when `.venv` is not the 3.11 environment. In the
-     main checkout it is, and nothing makes it so anywhere else. In a worktree whose `.venv` is
-     3.12, run that mypy with `UV_PROJECT_ENVIRONMENT` naming a 3.11 environment.
-   - **`.python-version` names 3.12,** so each `uv run --no-sync` here warns that a 3.11 `.venv`
-     does not satisfy it and runs there all the same. A `uv run` without `--no-sync` would
-     rebuild it on 3.12.
+   - **The line before mypy** fails when `.venv` is not on 3.12, the oldest Python the packages
+     declare and the first CI's `types` job checks. mypy reads the stubs of whatever Python
+     `.venv` holds, and on another it would check that one and say nothing. `types` checks 3.15
+     too, and step 8 waits for it.
    - **The second pair of pytest lines** is for what fails only on GitHub's runners, where Typer
      colours `--help` because `GITHUB_ACTIONS` is set.
    - **The packaging check,** a core wheel installed alone that must refuse and say what to
@@ -545,11 +541,11 @@ v=0.16.1 last=0.16.0 out="$(mktemp -d)"
     Nothing is wrong with a release that says that. Wait a minute and run the next step again
     from a new empty cache, and stop only if it outlasts the ten minutes.
 15. **Smoke the published release from an empty cache**, on the oldest Python the project
-    declares, on 3.12, which a real SO-101 can use, and on the newest, 3.15 as of 0.35.0.
+    declares, 3.12, which a real SO-101 can use, and on the newest, 3.15 as of 0.35.0.
 
     ```bash
     export UV_CACHE_DIR="$(mktemp -d)" ROBOGLOT_MEMORY_DIR="$(mktemp -d)"
-    for py in 3.11 3.12 3.15; do
+    for py in 3.12 3.15; do
       uvx --python $py --refresh --from "roboglot[microduck]==$v" roboglot run hello-world --robot microduck:mock --llm fake
     done
     uvx --refresh --from "roboglot==$v" roboglot run hello-world
@@ -557,8 +553,7 @@ v=0.16.1 last=0.16.0 out="$(mktemp -d)"
 
     **What proves it:**
     - **The first run's** header says `0 notes, 0 earlier runs` on its `memory` line.
-    - **The second's and the third's** say `0 notes, 1 earlier runs` and `0 notes, 2 earlier
-      runs`: each read the episodes of the runs before it.
+    - **The second's** says `0 notes, 1 earlier runs`: it read the episode of the run before it.
     - **The last** installs no body, so it must refuse with `no robot adapter is installed` and
       the line that installs one, and run nothing.
 
