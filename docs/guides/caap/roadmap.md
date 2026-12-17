@@ -6,9 +6,10 @@ not archived yet: its owner archives it after the first run of a program on the 
 Roboglot.
 
 > [!WARNING]
-> Figures for other systems on this page were read from their public pages and papers on the dates
-> given, some of them through summaries. They are targets to check, not results of ours. Check each
-> against its source before quoting it anywhere.
+> Figures for other systems on this page were read from their public pages and papers before
+> 17 December 2026, Robocurve's on 10 December and Midcentury's on 14 December, some of them
+> through summaries. They are targets to check, not results of ours. Check each against its source
+> before quoting it anywhere.
 
 ## Status
 
@@ -209,6 +210,20 @@ policy. Reinforcement learning waits for contact tasks that code cannot do.
 | Gate 2 | Roboglot's pilot, given the skills as tools, finishes failed episodes as often as [CaaP's supervisor did](results.md#when-a-program-gave-up-caaps-supervisor) | needs a simulated follower whose world outlives a segment |
 | Self-contact | CaaP's planner never checks the arm against itself. Near the base, the wrist camera's mount can meet the shoulder | [ADR-0082](../../adr/0082-the-test-bench-is-the-real-backend-over-a-simulated-follower.md). The cell is to keep plans away from the base until a check exists |
 | Speed | through Roboglot the arm reaches about 30 degrees a second. CaaP's planner allowed 60 by default, and 36 and 78 in its runs on the arm. A faster rule for programs is a safety change with a record of its own | measure first |
+
+## CaaP 0.1's own roadmap
+
+CaaP's README ended with six items, at its commit `733c0ba`. Each is here in its words, with where
+it stands on this page.
+
+| CaaP 0.1's roadmap | Where it stands here |
+|---|---|
+| "The whole comparison on the physical arm, the live agent too, with the camera finding the object." | The program's side is gate 1 and "The camera finds the object", in [Engineering that waits](#engineering-that-waits). The live agent on the arm is new |
+| "A stricter gate with more placements, and held-out placements in every report." | New, and close to the first point of [How the numbers stay honest](#how-the-numbers-stay-honest) |
+| "The supervisor's diagnosis as feedback for the next version of the policy, so the same rescue is never needed twice." | New, and close to Repair in [How a program keeps improving](#how-a-program-keeps-improving) and to "the second time is free" in [Three levels](#three-levels) |
+| "A vision-language-action model as the supervisor." | New. [CaaP's supervisor](results.md#when-a-program-gave-up-caaps-supervisor) took over where a program gave up, and level 2 in [Three levels](#three-levels) is not that role |
+| "A second and a third task, to find out how much of the loop really carries over." | New |
+| "RoboLab-120 with a held-out protocol, once its public leaderboard accepts submissions again." | In [the ladder](#the-ladder) and [How the numbers stay honest](#how-the-numbers-stay-honest) already |
 
 ## Picking it up again
 
