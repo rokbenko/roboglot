@@ -83,5 +83,5 @@ and its cross-check is made on that file.
   (`config/so101.yaml` at `733c0ba`). Nothing here settles it.
 - The table holds the commit it was read at, so a description that changes upstream changes
   nothing here until the table is read again.
-- The decisions here are Rok's, made on 2026-12-17 or in the plan he approved that day, and are
-  his to change.
+- The decisions here are Rok's, made on 2026-12-17 or in the plan approved that day, and are
+  Rok's to change.
