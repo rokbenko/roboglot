@@ -325,10 +325,13 @@ def _record(
     took_s: float,
 ) -> DryRunRecord:
     """The verdict and the record: CaaP's `run_episode` (sim_runner.py 296-312) on the runner's
-    own record and the world, before any word from the segment's ending."""
+    own record and the world, before any word from the segment's ending. A program that returned
+    anything but "done" ended its segment `error` on purpose, as the runner ends one, and CaaP's
+    record says what it returned rather than how the segment ended."""
     ended = str(verb.data.get("ended", "unstarted"))
     longest = max(timed.answers, default=0.0)
     timed_out = outcome.timed_out or ended == "time"
+    returned = outcome.returned
     error: str | None = None
     if stopped:
         error = stopped[0]
@@ -339,11 +342,12 @@ def _record(
         )
     elif outcome.error is not None:
         error = outcome.error
+    elif returned not in (None, "done"):
+        pass  # CaaP's words for it, below
     elif ended == "time":
         error = f"the program had not ended when the episode's {settings.budget_s:g} s ran out"
     elif ended != "chunks":
         error = f"the segment ended {ended}: {verb.summary}"
-    returned = outcome.returned
     ran = error is None and not timed_out and returned == "done"
     passed = ran and env_ok
     if not passed and error is None:

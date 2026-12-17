@@ -607,6 +607,31 @@ async def test_a_runner_that_raises_fails_with_what_it_raised() -> None:
     assert record.error is not None and "RuntimeError: the program fell over" in record.error
 
 
+class GivingUp(Scripted):
+    """A program that returns a failure: the runner ends the segment with a raise, as every
+    ending but done, and its record keeps what the program returned."""
+
+    def next_chunk(self, observation: Observation, sent: Mapping[str, float]) -> Chunk:
+        if self.asked and not self.left:
+            raise RuntimeError("the program returned 'failed: could not grasp the cube'")
+        return super().next_chunk(observation, sent)
+
+    def outcome(self) -> ProgramOutcome:
+        return ProgramOutcome(returned="failed: could not grasp the cube", refusals=("too_fast@0",))
+
+
+async def test_a_program_that_returns_a_failure_fails_in_its_own_words_as_caaps_records_do() -> (
+    None
+):
+    phases = [_glide(DEFAULT_POSES["home"], DEFAULT_POSES["look"])]
+    record = await run_episode(lambda world, settings: GivingUp(phases))
+    assert record.notes["segment"]["ended"] == "error"
+    assert (record.passed, record.success) == (False, False)
+    assert record.error == "failed: could not grasp the cube"
+    assert record.notes["returned"] == "failed: could not grasp the cube"
+    assert record.refusals == ["too_fast@0"]
+
+
 class Sweeping(Scripted):
     """Never done: the wrist's roll back and forth, a second at a time."""
 
