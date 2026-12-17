@@ -21,6 +21,7 @@ import threading
 import time
 from collections.abc import Iterator, Mapping, Sequence
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import numpy as np
@@ -38,6 +39,7 @@ from roboglot_caap.so101.dryrun import (
     program_hash,
     run_episode,
 )
+from roboglot_caap.so101.dryrun.episode import episode_outcome
 from roboglot_caap.so101.dryrun.follower import (
     Servo,
     SimulatedFollower,
@@ -211,6 +213,22 @@ def test_the_camera_finds_nothing_away_from_the_look_pose_or_in_the_jaws() -> No
     world.held = world.bodies[0]
     assert world.detect_cube() is None, "found in the jaws"
     assert world.refine_cube() is None
+
+
+def test_the_world_answers_the_runners_senses_as_the_runner_asks_them() -> None:
+    """The program runner hands each call the reading it answers from, positionally
+    (roboglot_caap.so101.senses), and the world answers from its follower, which reads the same
+    on the world's clock."""
+    world = _world()
+    reading = object()
+    look = dict(zip(JOINTS, DEFAULT_POSES["look"], strict=True))
+    world.follower.place(look)
+    world.step()
+    found = world.detect_cube(reading)
+    assert found is not None
+    assert world.refine_cube(0.05, reading) == found
+    assert world.cube_in_bowl(reading) is False
+    assert world.is_holding(reading) is False
 
 
 def test_a_scene_with_no_camera_answers_with_the_items_true_place() -> None:
@@ -620,9 +638,8 @@ class GivingUp(Scripted):
         return ProgramOutcome(returned="failed: could not grasp the cube", refusals=("too_fast@0",))
 
 
-async def test_a_program_that_returns_a_failure_fails_in_its_own_words_as_caaps_records_do() -> (
-    None
-):
+async def test_a_program_that_returns_a_failure_fails_in_its_own_words() -> None:
+    """As CaaP's records word it, and not by how the segment ended."""
     phases = [_glide(DEFAULT_POSES["home"], DEFAULT_POSES["look"])]
     record = await run_episode(lambda world, settings: GivingUp(phases))
     assert record.notes["segment"]["ended"] == "error"
@@ -630,6 +647,102 @@ async def test_a_program_that_returns_a_failure_fails_in_its_own_words_as_caaps_
     assert record.error == "failed: could not grasp the cube"
     assert record.notes["returned"] == "failed: could not grasp the cube"
     assert record.refusals == ["too_fast@0"]
+
+
+def _episode(ending: str, **kw: Any) -> SimpleNamespace:
+    """The program runner's record of an episode, as `ProgramRunner.episode` gives it."""
+    said: dict[str, Any] = {
+        "ending": ending,
+        "reason": f"the reason for {ending}",
+        "returned": None,
+        "error": None,
+        "traceback": "",
+        "log": [],
+        "marks": {},
+        "refusals": [],
+        "recoveries": 0,
+        "plans": 0,
+        "grasp_opening": None,
+        "motion_s": 0.0,
+        "floor_s": 0.0,
+        "catch_ups": 0,
+        "arm_s": 0.0,
+        "wall_s": 0.0,
+        "chunks": 0,
+        "rows": 0,
+        "holds": 0,
+        "finished": True,
+    }
+    return SimpleNamespace(**(said | kw))
+
+
+@pytest.mark.parametrize(
+    ("episode", "error", "timed_out"),
+    [
+        (_episode("done", returned="done"), None, False),
+        (_episode("failed", returned="failed: cube lost"), None, False),
+        (_episode("raised", error="ZeroDivisionError: division by zero"), "ZeroDivisionError: "
+         "division by zero", False),
+        (_episode("time"), "the reason for time", True),
+        (_episode("wall", error="timed out"), "timed out", True),
+        (_episode("slow"), "the reason for slow", False),
+        (_episode("async"), "the reason for async", False),
+        (_episode("refused"), "the reason for refused", False),
+        (_episode("stopped"), None, False),
+    ],
+    ids=["done", "failed", "raised", "time", "wall", "slow", "async", "refused", "stopped"],
+)  # fmt: skip
+def test_the_program_runners_record_is_read_as_caap_read_its_hosts_result(
+    episode: SimpleNamespace, error: str | None, timed_out: bool
+) -> None:
+    """The host's error where there is one, the runner's own reason where it ended the program
+    itself, and nothing where the program returned or was stopped from outside, which the
+    returned value and the segment's ending say."""
+    outcome = episode_outcome(episode)
+    assert (outcome.error, outcome.timed_out) == (error, timed_out)
+    assert outcome.returned == episode.returned
+    assert outcome.runner["ending"] == episode.ending
+
+
+class Recording(Scripted):
+    """A runner that keeps its record as the program runner does, final only once its threads
+    have ended, and is closed and joined after its segment."""
+
+    def __init__(self, phases: Sequence[Sequence[Mapping[str, float]]]) -> None:
+        super().__init__(phases)
+        self.calls: list[str] = []
+
+    def close(self) -> None:
+        self.calls.append("close")
+
+    def join(self, timeout: float | None = None) -> bool:
+        self.calls.append("join")
+        return True
+
+    @property
+    def episode(self) -> SimpleNamespace:
+        final = "join" in self.calls
+        return _episode(
+            "done" if final else "running",
+            returned="done" if final else None,
+            marks={"detect": 0.0, "home": 1.2},
+            refusals=["too_fast@0"],
+            plans=3,
+        )
+
+    outcome = None  # the program runner keeps no outcome(), only its episode
+
+
+async def test_the_program_runners_record_is_read_once_its_threads_have_ended() -> None:
+    runner = Recording([_glide(DEFAULT_POSES["home"], DEFAULT_POSES["look"])])
+    scene = Scene(items=(Item("bolt", 0.01, (0.2, 0.05)),), start=tuple(HOME.values()))
+    record = await run_episode(lambda world, settings: runner, Settings(scene=scene))
+    assert runner.calls[-1] == "join" and "close" in runner.calls
+    assert record.passed and record.error is None, record.error
+    assert record.refusals == ["too_fast@0"]
+    assert record.notes["runner"]["plans"] == 3
+    assert record.notes["runner"]["threads_ended"] is True
+    assert record.notes["failing_segment"] is None
 
 
 class Sweeping(Scripted):

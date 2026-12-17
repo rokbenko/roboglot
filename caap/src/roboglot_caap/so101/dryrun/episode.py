@@ -63,6 +63,10 @@ WATCH_S = 0.05
 """How often, on the wall, the watch looks at the answer being waited for."""
 LOG_LINES = 12
 """How many of the program's last log lines a record keeps, as CaaP's did (sim_runner.py 338)."""
+JOIN_S = 30.0
+"""How long, on the wall, an episode waits for its runner's threads once the segment is over: a
+program that returned has ended its own, and a stopped one's child is killed within the program
+runner's `KILL_S` of 10 s."""
 
 
 @dataclass(frozen=True)
@@ -117,7 +121,8 @@ class Settings:
 class ProgramOutcome:
     """What a runner's own record says of the program it ran: what it returned, why it failed or
     whether it ran out of time, the skills' refusals and recoveries, the marks it set, its log,
-    and the gripper's reading at its first grasp."""
+    the gripper's reading at its first grasp, the traceback's tail and the plans' floor, and in
+    `runner` whatever else the runner said of its episode."""
 
     returned: str | None = None
     error: str | None = None
@@ -127,13 +132,56 @@ class ProgramOutcome:
     marks: Mapping[str, float] = field(default_factory=dict)
     log: tuple[str, ...] = ()
     grasp_opening: float | None = None
+    traceback: str = ""
+    floor_s: float | None = None
+    runner: Mapping[str, Any] = field(default_factory=dict)
+
+
+RUNNERS_OWN_ENDINGS = frozenset(
+    {"raised", "host", "refused", "time", "wall", "still", "slow", "async"}
+)
+"""The program runner's endings (`roboglot_caap.runner.barrier.Ending`) that say why a program
+ended other than by what it returned. A `failed` one returned something else, which CaaP's words
+say, a `stopped` one was ended from outside, which the segment's ending says, and a `done` one
+ended well."""
+RUNNERS_WORDS = (
+    "ending", "reason", "plans", "chunks", "rows", "holds", "catch_ups", "motion_s", "arm_s",
+    "wall_s", "finished",
+)  # fmt: skip
+"""What a record keeps of the program runner's own account of an episode, besides what CaaP's
+records keep."""
 
 
 def outcome_of(runner: object) -> ProgramOutcome:
-    """The runner's own record, read off its `outcome()`, or an empty one from a runner that
-    keeps none: a program that returned nothing."""
+    """The runner's own record: the program runner's latest episode (`ProgramRunner.episode`),
+    a runner's own `outcome()`, or an empty one from a runner that keeps none, which is a program
+    that returned nothing."""
     said = getattr(runner, "outcome", None)
-    return said() if callable(said) else ProgramOutcome()
+    if callable(said):
+        return said()
+    episode = getattr(runner, "episode", None)
+    return ProgramOutcome() if episode is None else episode_outcome(episode)
+
+
+def episode_outcome(episode: Any) -> ProgramOutcome:
+    """The program runner's record of an episode (`roboglot_caap.runner.program.EpisodeRecord`)
+    read as CaaP's `run_episode` read its host's result and its skills' telemetry
+    (sim_runner.py 288-300): the error is the host's, or the runner's reason where the runner
+    ended the program itself."""
+    own = episode.ending in RUNNERS_OWN_ENDINGS
+    return ProgramOutcome(
+        returned=episode.returned,
+        error=episode.error or (episode.reason if own else None),
+        timed_out=episode.ending in ("time", "wall"),
+        refusals=tuple(episode.refusals),
+        recoveries=int(episode.recoveries),
+        marks=dict(episode.marks),
+        log=tuple(episode.log),
+        grasp_opening=episode.grasp_opening,
+        traceback=episode.traceback,
+        floor_s=episode.floor_s,
+        runner={key: getattr(episode, key) for key in RUNNERS_WORDS},
+    )
 
 
 def program_hash(text: str) -> str:
@@ -301,12 +349,24 @@ async def run_episode(
         env_ok, env = scene.judge(world) if scene.judge is not None else (True, _where(world))
     finally:
         await arm.close()
+        runner.close()
+    threads_ended = await _join(runner)
     took_s = time.perf_counter() - began
     outcome = outcome_of(runner)
     return _record(
         settings, scene, world, follower, timed, verb, stopped, outcome, judged, env_ok, env,
-        program, took_s,
+        program, took_s, threads_ended,
     )  # fmt: skip
+
+
+async def _join(runner: object) -> bool:
+    """Wait on the wall, for at most `JOIN_S`, for the threads of a runner that has any (the
+    program runner's episode, and the thread that kills its child), so its record is final; and
+    say whether they ended."""
+    join = getattr(runner, "join", None)
+    if not callable(join):
+        return True
+    return bool(await asyncio.to_thread(join, JOIN_S))
 
 
 def _record(
@@ -323,6 +383,7 @@ def _record(
     env: dict[str, Any],
     program: str | None,
     took_s: float,
+    threads_ended: bool,
 ) -> DryRunRecord:
     """The verdict and the record: CaaP's `run_episode` (sim_runner.py 296-312) on the runner's
     own record and the world, before any word from the segment's ending. A program that returned
@@ -356,6 +417,7 @@ def _record(
         else:
             error = "the policy returned done but " + "; ".join(env.get("reasons", []))
     first = scene.items[0]
+    marks = dict(outcome.marks)
     return DryRunRecord(
         program_hash=None if program is None else program_hash(program),
         placement=scene.placement,
@@ -378,13 +440,17 @@ def _record(
         settings=settings.described() | {"placement": scene.placement},
         notes={
             "returned": returned,
-            "marks": dict(outcome.marks),
+            "marks": marks,
+            "floor_s": outcome.floor_s,
             "cube_xy": [float(first.xy[0]), float(first.xy[1])],
             "gripper_at_grasp": outcome.grasp_opening,
+            "failing_segment": max(marks, key=lambda k: marks[k]) if marks and not passed else None,
             "env": env,
             "timed_out": timed_out,
+            "traceback_tail": outcome.traceback,
             "log": list(outcome.log)[-LOG_LINES:],
             "segment": {"ended": ended, "summary": verb.summary},
+            "runner": dict(outcome.runner) | {"threads_ended": threads_ended},
             "world": {
                 "steps": world.steps,
                 "time_s": round(world.t_s, 3),
@@ -398,14 +464,18 @@ def _record(
 __all__ = [
     "ANSWER_LIMIT_S",
     "BUDGET_S",
+    "JOIN_S",
     "MAX_STEP_DEG",
     "RATE_HZ",
+    "RUNNERS_OWN_ENDINGS",
+    "RUNNERS_WORDS",
     "SPEED_SCALE",
     "DryRunRecord",
     "ProgramOutcome",
     "RunnerFor",
     "Settings",
     "TimedRunner",
+    "episode_outcome",
     "outcome_of",
     "program_hash",
     "run_episode",

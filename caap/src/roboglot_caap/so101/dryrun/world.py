@@ -253,8 +253,12 @@ class World:
     from its own thread.
 
     The senses a program's skills read: `detect_cube`, `refine_cube`, `is_holding` and
-    `cube_in_bowl`, each about the scene's first item. `truth` is what a judge and a record
-    read, and `notes` what the world said happened that no rule of CaaP's decided."""
+    `cube_in_bowl`, each about the scene's first item, the program runner's `Senses`
+    (roboglot_caap.so101.senses). Each is handed the reading the runner took the call's answer
+    from, and reads the follower instead, as CaaP's simulator read its own joints: on the world's
+    clock nothing moves between the loop's read and the runner's answer, so the two are the same.
+    `truth` is what a judge and a record read, and `notes` what the world said happened that no
+    rule of CaaP's decided."""
 
     def __init__(
         self,
@@ -457,7 +461,7 @@ class World:
             x=float(body.pos[0]), y=float(body.pos[1]), yaw_deg=wrap90(body.yaw_deg), conf=1.0
         )
 
-    def detect_cube(self) -> Detection | None:
+    def detect_cube(self, reading: object = None) -> Detection | None:
         """The first item where the camera finds it, or None: CaaP's `detect_cube`
         (backend_sim.py 448-487), drawing on the scene's generator as it did. Without a `Sight`,
         the item's true place, wherever the arm is, unless the jaws hold it."""
@@ -505,7 +509,7 @@ class World:
             self._last = found
             return found
 
-    def refine_cube(self, hover_z: float = 0.05) -> Detection | None:
+    def refine_cube(self, hover_z: float = 0.05, reading: object = None) -> Detection | None:
         """The last detection again while the first item still rests in reach, or None: CaaP's
         `refine_cube` (backend_sim.py 489-498), which cannot see better from a hover because the
         camera rides on the arm. Without a `Sight`, the item's true place."""
@@ -519,7 +523,7 @@ class World:
 
     # ── what is so ──────────────────────────────────────────────────────────────────────
 
-    def is_holding(self) -> bool:
+    def is_holding(self, reading: object = None) -> bool:
         """The jaws have an item and the gripper reads more than `Grasp.held_rad` above the low
         end of its range: CaaP's `is_holding` (backend_sim.py 427-428)."""
         with self.lock:
@@ -539,7 +543,7 @@ class World:
             and z < bowl.wall_h_m
         )
 
-    def cube_in_bowl(self) -> bool:
+    def cube_in_bowl(self, reading: object = None) -> bool:
         """The first item in the bowl (`in_bowl`)."""
         with self.lock:
             return self.in_bowl(self.bodies[0])
