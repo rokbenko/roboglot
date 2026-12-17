@@ -482,8 +482,8 @@ def test_remove_asks_unless_yes(tmp_path: Path) -> None:
 def test_add_and_edit_read_a_token_from_the_variable_named_and_never_print_it(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """How the page `roboglot ui` saves a robot: the token is in its child's environment, and
-    only the variable's name is on the command line."""
+    """How a program saves a robot without its token on a command line: the token is in the
+    command's environment, and only the variable's name is on the command line."""
     monkeypatch.setenv("DUCK_TOKEN", " br1dge-s3cret \n")
     monkeypatch.setenv("BOARD_TOKEN", "hostd-s3cret")
     added = runner.invoke(

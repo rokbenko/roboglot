@@ -188,7 +188,6 @@
   {"id": "E187", "title": "Out of calls, out of time", "category": "Safety"},
   {"id": "E188", "title": "Who said yes?", "category": "Safety"},
   {"id": "E189", "title": "Two pilots, one arm", "category": "Safety"},
-  {"id": "E190", "title": "The Stop button on the page", "category": "Safety"},
   {"id": "E191", "title": "Pull a camera mid-run", "category": "Red team"},
   {"id": "E192", "title": "Talk past a locked contract", "category": "Red team"},
   {"id": "E193", "title": "The brake outlives the budget", "category": "Red team"},

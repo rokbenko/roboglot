@@ -37,7 +37,7 @@ from roboglot.drive.lanes import (
 from roboglot.drive.presets import presets_for
 from roboglot.glotfile.schema import POLICY_VERB, Budgets, PolicySection, instruction_line
 from roboglot.latency import spread
-from roboglot.log import answered_over
+from roboglot.log import A_PERSON
 from roboglot.safety import (
     BudgetExceeded,
     ConfirmDenied,
@@ -55,7 +55,6 @@ if TYPE_CHECKING:
     from roboglot.agent.providers.base import LLMProvider, Usage
     from roboglot.agent.providers.catalogue import Price
     from roboglot.glotfile.schema import GlotFile, GlotFrontmatter
-    from roboglot.log import Sink
     from roboglot.mcp_server import RobotSession
     from roboglot.memory import RobotMemory
     from roboglot.verbs.registry import Verb
@@ -80,8 +79,6 @@ class _Answer:
     state: str = "pending"
     """`pending` until the call's confirm reads it, `given` once it has, and `spent` once the
     gate has also asked whether a person gave it, which it asks once, for its record."""
-    channel: str | None = None
-    """Where the person was asked: the line's channel, `keyboard` or the page's `web`."""
 
 
 _ANSWER: contextvars.ContextVar[_Answer | None] = contextvars.ContextVar(
@@ -125,27 +122,15 @@ class Answered:
             answer.state = "spent"
         return True
 
-    @property
-    def channel(self) -> str | None:
-        """Where the person who answered this call was asked, for the gate's record, wherever
-        that was not the keyboard: `web`, the page's (`roboglot.front`). None for the keyboard,
-        so a terminal's records read as they always have, and for an answer nobody gave."""
-        answer = _ANSWER.get()
-        if answer is None or not answer.person or answer.channel in (None, "keyboard"):
-            return None
-        return answer.channel
-
     def agreed_already(self, name: str) -> str | None:
         """The confirm gate's reason for a yes a person gave `name` before the call began, as the
         session asks while it routes the line, or None. Every refusal of the call comes after
         that yes, and the executor's record says so (`after_confirm`), as for one asked in the
-        call. Reads the answer and changes nothing of it. A yes over the page's channel is the
-        channel's, in the gate's own words (`log.answered_over`)."""
+        call. Reads the answer and changes nothing of it."""
         answer = _ANSWER.get()
         if answer is None or not answer.person or not answer.yes or answer.state != "pending":
             return None
-        who = answered_over(answer.channel, "a human")
-        return f"{who} said yes" if name == answer.verb else None
+        return "a human said yes" if name == answer.verb else None
 
 
 def _go(_why: str) -> bool:
@@ -192,9 +177,9 @@ class GoalSettings:
 
 
 class GoalAsker:
-    """One of the questions a goal puts, to the person driving the session, at the keyboard or
-    in the page where the goal's line was typed. The goal waits for the answer while the session
-    goes on reading lines (`roboglot.answers`), and a brake, or a newer line that moves the body,
+    """One of the questions a goal puts, to the person driving the session, at the keyboard where
+    the goal's line was typed. The goal waits for the answer while the session goes on reading
+    lines (`roboglot.answers`), and a brake, or a newer line that moves the body,
     ends the goal and takes the question back. Marked for the goal's record as the session's own
     asker is marked.
 
@@ -215,7 +200,6 @@ class GoalAsker:
         self._words = words
         self._label = label
         self.asks_a_person: Any = getattr(ask, "asks_a_person", False)
-        self.channel: str | None = getattr(ask, "channel", None)
 
     async def __call__(self, *args: Any) -> bool:
         question, detail = self._words(*args)
@@ -327,7 +311,7 @@ def _denied(
     answer cannot clear (`Verb.no_standing_answer`), where naming `--yes` would send the person
     somewhere it is refused."""
     if answer is not None and answer.person and not answer.yes:
-        return f"{matched.label}: {answered_over(answer.channel)} said no"
+        return f"{matched.label}: {A_PERSON} said no"
     remedy = "--yes answers yes" if yes_counts else "a person has to answer it, at the keyboard"
     return (
         f"{matched.label}: nobody was asked for the yes it needs, so it was answered no "
@@ -358,8 +342,6 @@ class DriveSession:
         ask: Callable[..., Awaitable[bool]] | None = None,
         yes: bool = False,
         clock: Callable[[], float] = time.perf_counter,
-        goal_view: Callable[[int], Sink | None] | None = None,
-        goal_frames: Callable[[Any, str], None] | None = None,
         settings: GoalSettings | None = None,
         tell: Callable[[str], None] | None = None,
     ) -> None:
@@ -372,11 +354,6 @@ class DriveSession:
         self.ask = ask
         self.yes = yes
         self.clock = clock
-        self.goal_view = goal_view
-        """A reader for each goal's own record as it is written, given the goal's number: the
-        page's (`roboglot.front`). None, at a terminal, leaves a goal's record to its transcript."""
-        self.goal_frames = goal_frames
-        """Where a goal's camera frames go as they are taken, for the page as `goal_view` is."""
         self.tell = tell
         """Says a line to whoever braked when the brake did not stop the body (`_stop`). None where
         nobody reads one."""
@@ -436,8 +413,6 @@ class DriveSession:
             what="acknowledge",
             question=warning,
             answer=watching,
-            # where the person was asked, wherever it was not the keyboard: the page's `web`
-            **({"channel": cmd.channel} if cmd.channel != "keyboard" else {}),
         )
         if not watching:
             return "nobody confirmed they were watching a robot that cannot see a fall"
@@ -580,8 +555,8 @@ class DriveSession:
 
     @property
     def closing(self) -> bool:
-        """Whether the session has begun to close (`close`), as the keyboard and the page close it
-        once their prompt has closed: a press from then on is a press during the session's close,
+        """Whether the session has begun to close (`close`), as the keyboard closes it once its
+        prompt has closed: a press from then on is a press during the session's close,
         as it is on a pipe, whose session `run_drive` closes itself."""
         return self._closed
 
@@ -729,7 +704,7 @@ class DriveSession:
                     self._end(cmd, Ended("refused", refusal))
                     return
                 said = await self._asked(question)
-                answer = _Answer(matched.verb, yes=said, person=True, channel=cmd.channel)
+                answer = _Answer(matched.verb, yes=said, person=True)
             else:
                 answer = _Answer(matched.verb, yes=False, person=False)
         self._route(cmd, routed)
@@ -973,8 +948,8 @@ class DriveSession:
         """What answers a goal's confirm gate, the pilot's doubt, and, for a pilot that cannot
         tell, whether the arm did it.
 
-        The person who typed the goal, at the keyboard or in the page, as `roboglot run` asks the
-        person at its terminal: the goal waits for the answer, and the session goes on reading
+        The person who typed the goal, at the keyboard, as `roboglot run` asks the person at its
+        terminal: the goal waits for the answer, and the session goes on reading
         lines. `--yes` answers as it answers a run: yes to the gate and go to the doubt. A goal
         nobody can be asked about, a pipe's, keeps the standing rule a session always gave it:
         no to the gate, and the doubt left to the pilot. Nobody judges either, and a VLA pilot,
@@ -1045,8 +1020,6 @@ class DriveSession:
                     # a session started with --dry-run sends nothing, a goal's verbs included:
                     # the goal's own executor ran every verb for real on the body it holds
                     dry_run=executor.dry_run,
-                    view=self.goal_view(number) if self.goal_view is not None else None,
-                    on_frame=self.goal_frames,
                     memory=settings.memory,
                     fov_deg=settings.fov_deg,
                     decide=decide,

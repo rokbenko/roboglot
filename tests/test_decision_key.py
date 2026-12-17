@@ -38,7 +38,6 @@ from roboglot.agent.decision.factory import (
 from roboglot.agent.decision.systemone import SystemOneLLM
 from roboglot.cli import app
 from roboglot.drive.run import DriveArgs, run_drive
-from roboglot.webui import catalog
 from tests import fake_decisions_api as fake_api
 from tests import fake_laya, fake_systemone
 from tests.conftest import help_text, plain_text
@@ -1138,7 +1137,7 @@ def test_drive_refuses_a_key_typed_for_openais_own_api_before_anything_is_made(
     assert not runs.exists() or not any(runs.iterdir())
 
 
-# ── doctor and the page ─────────────────────────────────────────────────────────────────
+# ── doctor ──────────────────────────────────────────────────────────────────────────────
 
 
 MINE = "Qz7XvKw2Rj5Yp8Hn"
@@ -1248,12 +1247,3 @@ def test_doctor_folds_the_cell_of_a_key_of_your_own_and_no_other(
             assert "".join(cell).replace(" ", "") == f"{ENV_KEY}set", f"{name}: {cell}"
         else:
             _cut_where_it_always_was(name, cell)
-
-
-def test_the_page_offers_the_key_on_the_rows_a_server_of_your_own_answers_for() -> None:
-    """Setup shows a field for `ROBOGLOT_DECISION_KEY` beside a decision LLM reached over a
-    network, and none beside the one in this process or a plugin."""
-    assert {name for name, spec in PRESETS.items() if catalog.decision_server(spec)} == {
-        name for name, spec in PRESETS.items() if spec.backend != IN_PROCESS
-    }
-    assert not catalog.decision_server(_plugin())

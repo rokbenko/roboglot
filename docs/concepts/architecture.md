@@ -224,8 +224,8 @@ HTTP or a WebSocket. That is the word as these four layers use it. The modules u
 `roboglot/transport/` are older than them and hold a binding and its transport together. That
 is why the sequence above has the transport send a twist.
 
-What each real backend's address looks like is its `Connect` block in the catalogue, which
-[guides/web-ui.md](../guides/web-ui.md) renders.
+What each real backend's address looks like is its `Connect` block in the catalogue, which the
+[README's table of real robots](../../README.md) renders.
 
 ## Modules
 
@@ -256,8 +256,7 @@ For people who read the code. The larger parts are opened up
 | `roboglot/registry.py` | The robots you have named and the teams you made of them: `robots.json` and `teams.json` under `~/.roboglot`, strict reads, atomic writes, and `--robot NAME` resolution ([guides/registry.md](../guides/registry.md), ADR-0034). |
 | `roboglot/mcp_server.py` | A robot, or a team (`--robots`, or a stored team with `--team NAME`), as MCP tools: nine `robot_*` tools through one executor per robot. |
 | `roboglot/answers.py` | One way to wait for a person's answer, [which a stop can take back](#roboglotanswerspy) ([ADR-0072](../adr/0072-a-drive-sessions-goals-fly-as-a-run-does-and-ask-the-person-driving.md)). |
-| `roboglot/front.py` | The front end for a program rather than a person at a terminal: the hidden `--front jsonl` on `run` and `drive`, which is how the page `roboglot ui` drives them ([protocol](#roboglotfrontpy), [ADR-0069](../adr/0069-a-page-drives-roboglots-own-commands-over-json-lines.md)). |
-| `roboglot/webui/` | `roboglot ui`, the page in a browser. Nothing in it runs a robot ([files](#roboglotwebui), [guides/web-ui.md](../guides/web-ui.md), [ADR-0070](../adr/0070-the-page-is-reachable-by-its-own-user-alone.md)). |
+| `roboglot/front.py` | The onboard service's end of a goal's connection: the run that `roboglot onboard goal` gives the robot, its questions and its stop, in JSON lines to the terminal that gave it ([protocol](#roboglotfrontpy)). |
 | `roboglot/drive/` | `roboglot drive`: one robot held in `mcp_server`'s `RobotSession` and driven a line at a time ([files](#roboglotdrive), [guides/drive.md](../guides/drive.md), [ADR-0065](../adr/0065-a-person-drives-one-robot-a-command-at-a-time.md)). |
 | `roboglot/host.py` | The laptop half of the Jetson daemon's protocol, standard library and Pillow only, so `doctor` and the CLI import it cheaply ([rules](#roboglothostpy), [guides/jetson.md](../guides/jetson.md)). |
 | `bridge/toddlerbot/` | Roboglot's own ToddlerBot daemon: the fifty hertz loop upstream has no daemon for, plus the ten things it does not do at all, listed in the daemon's own docstring and in `bridge/toddlerbot/README.md`. It owns the control loop rather than feeding one, which is true of no other body Roboglot drives. Standard library plus numpy, never imported by Roboglot ([ADR-0028](../adr/0028-toddlerbot.md)). |
@@ -305,8 +304,8 @@ one that needs no daemon: a LeRobot SO-101 arm, first driven on 2026-09-15
 
 * **`RobotManifest`** (data: what a robot is and can do) and the `RobotAdapter` protocol.
 * **`catalogue.py`:** the eight bodies Roboglot publishes, as strings, importing none of them.
-  Each has a `Connect` block per real backend, which the page `roboglot ui` shows and a test
-  holds to the transport's own constants. It says what `--address` is, the default its
+  Each has a `Connect` block per real backend, which the README's table of real robots shows and
+  a test holds to the transport's own constants. It says what `--address` is, the default its
   transport uses, the variable its token is read from, its camera, what runs on the robot and
   what to do first.
 * **`policies.py`:** the policy types the arm's policy server serves and the ones it refuses,
@@ -464,38 +463,18 @@ the run.
 
 #### `roboglot/front.py`
 
-The page starts `run` and `drive` each as a child process, with `python -P -m roboglot`.
+The onboard service runs a goal `roboglot onboard goal` gave it, and talks to the terminal that
+gave it over the service's control connection.
 
-* **Out.** JSON lines on stdout, `hello` first and `end` last, and every other write sent to
-  stderr.
-* **In.** The page's ops on stdin, read on Windows only once `PeekNamedPipe` says they are
-  there.
-* **Questions** are put by id and taken back by raising, never answered no. Whatever started
-  the run that way answers as a person at the page, and the child cannot tell the difference
-  ([SECURITY.md](../../SECURITY.md)), so the record names its answers as the page's channel's,
-  never as a person's.
-* **A stop** sets the run's abort on its own loop, as the kill switch's first press does.
-* **The page going away** is a stop nobody pressed.
-
-#### `roboglot/webui/`
-
-A Streamlit app, imported only when the page runs. Nothing else in Roboglot imports Streamlit,
-which comes with `roboglot[ui]`.
-
-* **`jobs.py`** starts each goal as `python -P -m roboglot run ... --front jsonl` and each chat
-  as `drive`, one job per robot. Its table lives as long as the page's process, so a reload or
-  a phone finds the run going and its Stop.
-* **`options.py`** reads both commands' options from the Typer app itself and turns the values
-  chosen into the command line, so a flag added to `run` appears on the page with no edit here.
-* **`catalog.py`:** the pickers' data, from the catalogues the CLI reads.
-* **`state.py`:** the one setup every tab and phone shares, saved without a secret, and the
-  keys typed in, kept in memory.
-* **`probe.py`** checks a connection in a child of its own, so no robot's SDK loads in the
-  page.
-* **`launch.py`:** what `roboglot ui` starts Streamlit with: loopback unless `--bind`, a token
-  always, kept in a home no `.env` chooses, the settings that decide who reaches the page
-  pinned on Streamlit's command line, and usage statistics off.
-* **`screens/`** are the seven screens.
+* **Out.** JSON lines on the connection, the run's records and status as they come and `end`
+  last.
+* **In.** The terminal's ops, a stop or an answer, read on a thread of its own.
+* **Questions** are put by id and taken back by raising, never answered no. The record names an
+  answer there as a person's, on the `onboard` channel.
+* **A stop** sets the run's abort on its own loop, as the kill switch's first press does. Each
+  one after it is a fresh press, which stops the fold the first asked for, and one sent with
+  `now`, as the client sends every Ctrl-C after its first, lets the terminal go as well.
+* **The terminal going away** is a stop nobody pressed.
 
 #### `roboglot/drive/`
 
@@ -507,7 +486,7 @@ which comes with `roboglot[ui]`.
   ([ADR-0072](../adr/0072-a-drive-sessions-goals-fly-as-a-run-does-and-ask-the-person-driving.md)).
 * **`attached.py`:** the `AttachedBody` a goal flies on, which lends it the body without its
   connect, heartbeat, fold, close or lens.
-* **`terminal.py`:** the keyboard, a pipe, and the page (`drive_from_jsonl`). The keyboard goes
+* **`terminal.py`:** the keyboard and a pipe. The keyboard goes
   through prompt_toolkit, which nothing else in Roboglot imports, and shows one question at a
   time.
 * **`run.py`** connects, records and closes, under a contract of the session's own where no
@@ -744,11 +723,11 @@ One JSON object per line, `{"t": seconds, "kind": ..., ...}`. The larger kinds a
 | `watch_tick` | one look `watch` took, written whatever ended the look ([fields](#watch_frame-and-watch_tick)) |
 | `verb_start` | a verb beginning: name as called, canonical name, params, whether it is nested inside a composite, and `picked_by`, the decision LLM that read a person's words as this call, where drive's fast lane took it unasked. Its source is `agent` · `mcp` · `person` · `cli` · `decision` · `peer`. `person` is a line `roboglot drive` read at the keyboard and `cli` one it read from a pipe or a file, `decision` is a verb the discrete stepper chose and the pilot LLM never saw, and `peer` one the courtesy handler ran for a robot met over Robot Passport |
 | `gate` | one per executor rule that fired, with the reason and, where it matters, the robot state that caused it: `abort` · `allowlist` · `unknown` · `peer` · `paused` · `verdict` · `params` · `confirm` · `budget` · `abort_when` · `precondition` · `dry_run` · `cancelled` · `preempted` · `stopped` · `segment` ([more](#gate)) |
-| `prompt` | a question a **person** was put at the terminal or at the page, and what they answered: `what` (`confirm` · `decide` · `acknowledge` · `hand_off` · `release` · `judge`), the `question` in the words it was asked in, and the `answer`, with `channel: web` where the answer came over the page's channel, which the run cannot tell from another program that started it with `--front jsonl`, `channel: onboard` where it was `roboglot onboard goal`, and nothing where the terminal was. Written only where somebody was really there ([more](#prompt)) |
+| `prompt` | a question a **person** was put at the terminal, and what they answered: `what` (`confirm` · `decide` · `acknowledge` · `hand_off` · `release` · `judge`), the `question` in the words it was asked in, and the `answer`, with `channel: onboard` where it was `roboglot onboard goal`, and nothing where the terminal was. Written only where somebody was really there ([more](#prompt)) |
 | `intent` | every command sent to the robot: kind, params, whether it was accepted, and the robot's own clock when it has one. `accepted: false` is a stop refused or never sent. A stop that went out and is not known to have arrived is `accepted` with `stop_unconfirmed: true` and the transport's reason, which `roboglot log` draws as a warning of its own, `stop went out but is not known to have reached the body: ...`. One the robot took and goes on driving itself past is `accepted` with `stop_driven_on: true`, drawn `stop went out, and the robot may still be driving itself: ...` |
 | `verb_end` | how a verb ended: outcome (`ok` · `fail` · `refused` · `denied` · `budget` · `aborted` · `preempted` · `error`), summary, wall seconds, the seconds on the robot's own clock (`transport_s`, a mock's own on a mock), and how many intents of each kind it sent. With the board's detector (`yolo@host`) it adds [`detect`](#verb_end) |
 | `verb` | the loop's own record of the call it made (name, params, ok, summary, data) |
-| `assess` | the pilot's feasibility verdict on this task against this body: the word, the reason, the datasheet fields it read, what it estimated about the world and how, and what the task would need. Then the answer to a doubt it raised (`human`) and what gave it (`answered_by`: a person, the page's channel, `--yes`, a team's standing answer, a pipe, or another standing answer), or what the prompt raised where nothing answered (`raised`), and whether the run ends there |
+| `assess` | the pilot's feasibility verdict on this task against this body: the word, the reason, the datasheet fields it read, what it estimated about the world and how, and what the task would need. Then the answer to a doubt it raised (`human`) and what gave it (`answered_by`: a person, `--yes`, a team's standing answer, a pipe, or another standing answer), or what the prompt raised where nothing answered (`raised`), and whether the run ends there |
 | `talk` | one pilot to another in a team, or to a robot it met over Robot Passport: who said it, to whom (a member name, `all`, or the name a robot nearby is shown under), the words, and whether the message was accepted. Sent through the `tell` tool, so it moves nothing and counts as no step ([guides/team.md](../guides/team.md), [passport/roboglot.md](../passport/roboglot.md)) |
 | `nearby` | a robot met during a run on a robot that runs `roboglot onboard`, a meeting or a goal: what happened (`met`, `said`, `left`, `quiet`), the name the pilot knows it by (`robot`), the name it gave itself (`calls_itself`), its tier, and what it said. A stranger's words are included, and go to this record for a person and never to the pilot ([passport/security.md](../passport/security.md#prompt-injection)) |
 | `command`, `fast`, `routed`, `started`, `ended`, `brake`, `goal_start`, `goal_end` | what became of each line, only in a `roboglot drive` session's record ([each](#the-records-of-a-drive-session)) |
@@ -807,10 +786,6 @@ Some runs add more:
 * **A pilot that warms its client while the robot connects** adds `pilot_warm`, what had become
   of that by the time the run started. It is `{ok: true, s}`, `{failed, s}` with the
   exception's type, or `{finished: false}` for one still going, which nothing waits for.
-* **A run the page drove** adds `front: jsonl`
-  ([ADR-0069](../adr/0069-a-page-drives-roboglots-own-commands-over-json-lines.md)). Its
-  `command` leaves the page's `--front` out, as the command to type at a terminal for the same
-  run.
 
 #### `llm_request` and `llm`
 

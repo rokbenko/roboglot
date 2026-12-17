@@ -372,7 +372,8 @@ class RunSlot:
 
         def take_back() -> None:
             # a run waiting on its question holds its own loop, where the abort cannot land
-            # until it is answered: the question is taken back, as a page's Stop takes it
+            # until it is answered: the question is taken back, as a stop from the goal's
+            # terminal takes it
             with contextlib.suppress(Exception):  # a terminal gone: no question waits on it
                 front.questions.close(why)
 
@@ -481,7 +482,8 @@ class RunSlot:
         self._abort(running, why)
         if running.front is not None:
             # a run waiting on its question holds its own loop, where the abort cannot land
-            # until it is answered: the question is taken back, as a page's Stop takes it
+            # until it is answered: the question is taken back, as a stop from the goal's
+            # terminal takes it
             with contextlib.suppress(Exception):
                 running.front.questions.close(why)
         self._log(f"the {running.kind} is stopping: {why}")

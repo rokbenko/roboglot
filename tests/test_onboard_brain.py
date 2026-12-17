@@ -521,8 +521,8 @@ def test_a_kept_connection_carries_lines_until_the_handler_closes_it(tmp_path: P
 
 def test_a_stop_takes_back_the_question_a_goal_waits_on() -> None:
     """A run waiting on its question holds its own loop, where the abort cannot land until the
-    question is answered, so a stop takes the question back, as a page's Stop does. Before, a
-    stop said it worked and the goal waited up to five minutes for its answer."""
+    question is answered, so a stop takes the question back, as a stop from the goal's terminal
+    does. Before, a stop said it worked and the goal waited up to five minutes for its answer."""
 
     class Questions:
         closed: str | None = None

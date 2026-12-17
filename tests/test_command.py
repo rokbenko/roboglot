@@ -657,8 +657,6 @@ def test_no_flag_that_could_carry_a_credential_is_missing_from_the_two_lists() -
         # is in and never holds the value, which goes into the endpoint's secrets and nowhere
         # a record or a terminal could show it
         "--hub-token-from",
-        # `roboglot ui`'s: a switch that makes the page a new token and carries none itself
-        "--new-token",
         # `roboglot robot add` and `edit`'s, beside `--token-env`: it names the variable the
         # board's token is in and never holds the value, and a value that is not a variable's
         # name is refused without being quoted
@@ -696,27 +694,6 @@ def test_no_flag_that_could_carry_a_credential_is_missing_from_the_two_lists() -
         elif any(w in bare for w in url_words) and name not in URL_FLAGS:
             missed.append((name, "URL_FLAGS"))
     assert not missed, f"flags shaped like a credential and redacted nowhere: {missed}"
-
-
-def test_the_record_leaves_out_the_page_front_and_keeps_every_other_word() -> None:
-    """`--front jsonl` is how the page starts a run, and a terminal given it answers in JSON
-    lines, so the command a record names, the one to type for the same run, leaves it out."""
-    from roboglot.command import without_front
-
-    assert command_line(["run", "hello-world", "--front", "jsonl", "--robot", "x"]) == [
-        "roboglot",
-        "run",
-        "hello-world",
-        "--robot",
-        "x",
-    ]
-    assert command_line(["drive", "--front=jsonl", "--llm", "fake"]) == [
-        "roboglot",
-        "drive",
-        "--llm",
-        "fake",
-    ]
-    assert without_front(["--goal", "find the front door"]) == ["--goal", "find the front door"]
 
 
 def test_a_scheme_is_read_only_at_the_very_start_of_a_value() -> None:

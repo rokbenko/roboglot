@@ -3350,11 +3350,13 @@ def test_a_goal_sent_with_yes_marks_every_question_it_can_put_as_answered_by_yes
     tmp_path: Path,
 ) -> None:
     """`roboglot onboard goal --yes` answers every question the goal puts in the client itself.
-    The service marked two of the four, and the record read a person for every one while the
-    connection was open. Every question of a goal sent with `yes` is marked, none is taken for
-    a person's, and a goal sent without it is put to the person at the client as before."""
+    The service marked two of the four questions a front then built, and the record read a
+    person for every one while the connection was open. Every question the front of a goal sent
+    with `yes` can put is marked, none is taken for a person's, and a goal sent without it is put
+    to the person at the client as before."""
     import io
 
+    from roboglot.front import Answerer
     from roboglot.log import who_answered
 
     home = robot(tmp_path, HOUSEHOLD)
@@ -3370,21 +3372,51 @@ def test_a_goal_sent_with_yes_marks_every_question_it_can_put_as_answered_by_yes
         conn = SimpleNamespace(writer=io.StringIO(), close=lambda: None)
         assert service._goal({"op": "goal", "text": "look at the door", "yes": yes}, conn) is None
     marked, asked = fronts
-    for kind in ("confirm", "decide", "acknowledge", "judge"):
+    kinds = [name for name, value in vars(marked).items() if isinstance(value, Answerer)]
+    assert kinds, "a goal's front puts no question at all"
+    for kind in kinds:
         assert who_answered(getattr(marked, kind)) == "--yes", kind
         assert getattr(asked, kind).answers_as is None, kind
+
+
+def test_every_question_a_goals_front_can_put_is_one_its_run_is_handed() -> None:
+    """A goal's front built a fourth question, whether the arm did it (`Front.judge`), which the
+    service marked `--yes` with the others and handed to no run: `_make_loop` gives a goal's run
+    the front's confirm, decide and acknowledge, and the one run ever handed a front's judge was
+    the page's, which is gone. Words for a question no run can put are words nobody reads, and a
+    mark on it marks nothing. Every question the front builds is one `_make_loop` hands the
+    run."""
+    import ast
+    import inspect
+    import io
+    import textwrap
+
+    from roboglot.front import Answerer, Channel, Front
+
+    front = Front(Channel(io.StringIO()), "onboard goal", quit_now=lambda: None)
+    built = {name for name, value in vars(front).items() if isinstance(value, Answerer)}
+    made = ast.parse(textwrap.dedent(inspect.getsource(Service._make_loop)))
+    handed = {
+        node.attr
+        for node in ast.walk(made)
+        if isinstance(node, ast.Attribute)
+        and isinstance(node.value, ast.Name)
+        and node.value.id == "front"
+    }
+    assert built, "a goal's front puts no question at all"
+    assert built <= handed, f"built for a goal and handed to no run: {sorted(built - handed)}"
 
 
 def test_a_goal_answered_at_the_onboard_client_is_recorded_as_answered_there(
     tmp_path: Path,
 ) -> None:
-    """A goal's questions go to `roboglot onboard goal`, a terminal on the service's socket,
-    through the page's own answerers, and every prompt row a person answered there said
-    `channel: web`, the page `roboglot ui` serves, which nobody had open. The service names the
-    client's channel for its goals, and the page's own runs keep `web`."""
+    """A goal's questions go to `roboglot onboard goal`, a terminal on the service's socket, and
+    every prompt row a person answered there said `channel: web`, the channel of the page
+    `roboglot ui` served, which nobody had open. The goal's answerers name the client's own
+    channel."""
     import io
 
-    from roboglot.front import CHANNEL, Channel, Front
+    from roboglot.front import Answerer
     from roboglot.log import asked_on
 
     home = robot(tmp_path, HOUSEHOLD)
@@ -3399,11 +3431,11 @@ def test_a_goal_answered_at_the_onboard_client_is_recorded_as_answered_there(
     conn = SimpleNamespace(writer=io.StringIO(), close=lambda: None)
     service._goal({"op": "goal", "text": "look at the door"}, conn)
     (goal,) = fronts
-    for kind in ("confirm", "decide", "acknowledge", "judge"):
+    kinds = [name for name, value in vars(goal).items() if isinstance(value, Answerer)]
+    assert kinds, "a goal's front puts no question at all"
+    for kind in kinds:
         # the word a record carries, so spelled out here as a reader of the record sees it
         assert asked_on(getattr(goal, kind)) == {"channel": "onboard"}, kind
-    page = Front(Channel(io.StringIO()), "run")
-    assert asked_on(page.confirm) == {"channel": CHANNEL} == {"channel": "web"}
 
 
 def test_a_goals_connection_ends_when_the_goal_does(tmp_path: Path) -> None:

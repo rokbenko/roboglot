@@ -4,22 +4,26 @@
 the physics backends, three commands, five run flags on six commands, the Microduck's `explore`
 and `find`, three bundled tasks and the ToddlerBot daemon's `--sim`, with the `von` decision LLM
 beside them. 0.36.0's takes out the MOSS and Huebot adapters, whose names are refused saying
-which release took them. Each row here is one refusal, and every expected word was
-pasted from one real run of the refused command against a mock, never typed from the changelog,
-so a test fails on the day the refusal changes what it says.
+which release took them. 0.37.0's takes out the page `roboglot ui` started, its hidden
+`--front jsonl` and the variable it set for its runs, and a record it wrote still replays. Each
+row here is one refusal, and every expected word was pasted from one real run of the refused
+command against a mock, never typed from the changelog, so a test fails on the day the refusal
+changes what it says.
 
 Guarded elsewhere, and not repeated: `--team N` (`tests/test_cli_pilots.py`), the coordinator's
 task-file settings (`tests/test_glotfile.py`) and `list-llms` (`tests/test_llm_wording.py`).
 
 The removed variables are named on stderr when one is set, by the owner's answer: the seven
-that went with the simulators, the one that went with the MOSS adapter, and the two the removal
-of `--jev` renamed without a word. Their rows are at the end. The three `ROBOGLOT_TRACE*` names
-have theirs in `tests/test_cli_log.py`.
+that went with the simulators, the one that went with the MOSS adapter, the one that went with
+the page, and the two the removal of `--jev` renamed without a word. Their rows are at the end.
+The three `ROBOGLOT_TRACE*` names have theirs in `tests/test_cli_log.py`.
 """
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
+from typing import Any
 
 import pytest
 from typer.testing import CliRunner
@@ -168,6 +172,150 @@ def test_the_von_decision_llm_is_an_unknown_name_and_local_is_offered() -> None:
     assert "local" in _names(said.split(opening, 1)[1]), said
 
 
+# ── the page that `roboglot ui` started ─────────────────────────────────────────────────────
+
+REMOVED_UI = (
+    "No such command 'ui': Roboglot 0.37.0 removed it, with the page it served. Talk to a robot "
+    "in the terminal: roboglot run for a goal, roboglot drive for one command at a time."
+)
+"""Pasted from `roboglot --no-color ui` against the mock, at 200 columns."""
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [["ui"], ["ui", "--bind", "0.0.0.0", "--new-token"], ["ui", "--port", "8599", "--help"]],
+    ids=["bare", "with-its-flags", "with-help"],
+)
+def test_the_pages_command_is_refused_saying_the_terminal_is_the_way(argv: list[str]) -> None:
+    """`roboglot ui` started the page, which 0.37.0 removed. Refused as Click refuses a name that
+    never existed, `No such command 'ui'.` and nothing more, it would leave somebody who served
+    the page last week wondering whether they had mistyped it, and a script that ran
+    `roboglot ui --bind 0.0.0.0` for a phone with no word of where to go. It names the release and
+    the two commands a terminal drives with, whatever flags follow it, `--help` among them, which a
+    command of that name would have answered with its help and exit 0."""
+    said = _refused(argv, 2)
+    assert REMOVED_UI in said, said
+
+
+def test_completing_after_the_pages_command_refuses_nothing() -> None:
+    """A shell asking for completions has what was typed parsed resiliently, and Click refuses no
+    name then. The refusal of `ui` keeps to that: refused there, a completion after
+    `roboglot ui` would end in a usage error where one after any other unknown word offers the
+    commands there are."""
+    import typer.main
+
+    group = typer.main.get_command(app)
+    ctx = group.make_context("roboglot", ["ui"], resilient_parsing=True)
+    assert group.resolve_command(ctx, ["ui"]) == (None, None, [])
+
+
+def test_a_command_of_another_name_is_refused_as_click_refuses_it() -> None:
+    """The removed command's words are for that name alone: a name that never was a command
+    still gets Click's own refusal, which does not say Roboglot removed it."""
+    said = _refused(["uii"], 2)
+    assert "No such command 'uii'" in said and "removed it" not in said, said
+
+
+@pytest.mark.parametrize("command", [["run", "hello-world"], ["drive"]], ids=["run", "drive"])
+def test_the_pages_front_is_no_option_on_run_or_drive(command: list[str]) -> None:
+    """The page started every run and drive session it showed with a hidden `--front jsonl`, and
+    nothing else did. A program that still passes it is refused before anything runs, as 0.35.0's
+    removed flags are, rather than left talking JSON lines to nobody. `--help` comes last, so a
+    flag that came back would print the help and exit 0 here rather than start anything."""
+    said = _refused([*command, "--front", "jsonl", "--help"], 2)
+    worded = ("No such option: --front", "No such option '--front'.")
+    assert any(words in said for words in worded), said
+
+
+PAGE_RECORD = [
+    {
+        "t": 0.031,
+        "kind": "run_start",
+        "glot": "hello-world",
+        "provider": "fake",
+        "llm_id": "scripted:hello-world",
+        "transport": "mock",
+        "adapter": "microduck",
+        "front": "jsonl",
+    },
+    {
+        "t": 0.2,
+        "kind": "assess",
+        "verdict": "uncertain",
+        "reason": "the floor may be wet",
+        "human": "go",
+        "answered_by": "the page's channel",
+    },
+    {
+        "t": 0.25,
+        "kind": "prompt",
+        "what": "confirm",
+        "question": "run walk(vx=0.1, vy=0, wz=0, duration_s=1)?",
+        "answer": True,
+        "channel": "web",
+    },
+    {
+        "t": 0.25,
+        "kind": "gate",
+        "name": "walk",
+        "gate": "confirm",
+        "outcome": "allowed",
+        "answer": True,
+        "reason": "the page's channel said yes",
+    },
+    {
+        "t": 0.297,
+        "kind": "run_end",
+        "glot": "hello-world",
+        "outcome": "aborted",
+        "reason": "stop button",
+        "steps": 3,
+        "llm_calls": 5,
+    },
+]
+"""The rows a replay reads of a run the page drove, in the words 0.36.0 wrote them: taken from two
+runs of the gated `hello-world` on `microduck:mock` started with `--front jsonl` before the page
+went, one whose walk the page said yes to and one its Stop ended, beside an `assess` row with the
+words 0.36.0 wrote for a doubt answered at the page, which neither run raised."""
+
+
+def test_a_record_the_page_wrote_replays_as_it_did(tmp_path: Path) -> None:
+    """The page's words are in the record itself: its answers as the page's channel's, its
+    `channel: web` and `front: jsonl`, and its Stop as the reason the run ended. Every writer of
+    them went with the page, and a replay that worked any of them out again from a name that is
+    gone would now say a person answered, or fail on a key it no longer knows. It prints what
+    the record holds, line for line as before the removal, and draws nothing of its own from
+    `channel` or `front`: the same rows without them replay the same, byte for byte. A search of
+    the output for `web` read the run's own folder too, named after whatever the test run was
+    handed."""
+    run = tmp_path / "20261216-120000-hello-world"
+    run.mkdir()
+
+    def replayed(rows: list[dict[str, Any]]) -> str:
+        (run / "transcript.jsonl").write_text(
+            "".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8"
+        )
+        result = runner.invoke(app, ["--no-color", "log", str(run)], env={"COLUMNS": "200"})
+        assert result.exit_code == 0, result.output
+        return result.output
+
+    whole = replayed(PAGE_RECORD)
+    said = plain_text(whole)
+    for line in (
+        "assess uncertain: the floor may be wet (the page's channel said go)",
+        "asked confirm: run walk(vx=0.1, vy=0, wz=0, duration_s=1)? -> yes",
+        "gate confirm: allowed the page's channel said yes",
+        "ABORTED",
+        "stop button",
+    ):
+        assert line in said, (line, said)
+    unread = [
+        {key: value for key, value in row.items() if key not in ("front", "channel")}
+        for row in PAGE_RECORD
+    ]
+    assert replayed(unread) == whole, "the replay drew a line of its own from `front` or `channel`"
+
+
 # ── the ToddlerBot daemon's --sim ───────────────────────────────────────────────────────────
 
 
@@ -200,6 +348,10 @@ and the onboard service read, and two the test suite read. None has a successor.
 GONE_WITH_THE_MOSS_ADAPTER = ["ROBOGLOT_MOSS_TOKEN"]
 """The one variable the MOSS adapter alone read, which went with it in 0.36.0. It has no
 successor."""
+
+GONE_WITH_THE_PAGE = ["ROBOGLOT_PAGE_ADDRESSES"]
+"""The one variable the page set, for the runs it started, which went with it in 0.37.0. It has
+no successor."""
 
 RENAMED_WITHOUT_A_WORD = [
     ("ROBOGLOT_JEV_PRICE", "ROBOGLOT_DECISION_PRICE"),
@@ -243,6 +395,21 @@ def test_a_variable_that_went_with_the_moss_adapter_is_named_once_when_it_is_set
     assert said == [
         f"{name} no longer does anything and this run ignores it: it went with the MOSS adapter, "
         "so delete it"
+    ], said
+
+
+@pytest.mark.parametrize("name", GONE_WITH_THE_PAGE)
+def test_a_variable_that_went_with_the_page_is_named_once_when_it_is_set(
+    name: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The page set it for its own runs alone, to keep an address with a password in it off their
+    command lines, and a run took it out of its environment before reading anything. Nothing
+    reads it now, so a shell that still has it set gets the line every variable that went gets,
+    naming what it went with, and the command answers as before."""
+    said = _stderr_lines(name, monkeypatch)
+    assert said == [
+        f"{name} no longer does anything and this run ignores it: it went with roboglot ui, so "
+        "delete it"
     ], said
 
 

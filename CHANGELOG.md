@@ -9,6 +9,18 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
 
 ## [Unreleased]
 
+### Changed
+
+- **A goal that `roboglot onboard goal` gave names its own stops.** Its run ended `aborted` for
+  `stop button` when Ctrl-C stopped it at that terminal, and for `the page went away` when the
+  terminal went away, the words of the page `roboglot ui` served, whose JSON lines the goal's
+  connection was built on, and a question taken back said `the page went away` or `nobody is at
+  the page to answer it`. They say `stopped from roboglot onboard goal`, `the goal's terminal went
+  away` and `nobody is at the goal's terminal to answer it` now, and the service's own log names
+  the goal's terminal where it named the page. Each does what it did: a stop from that terminal
+  is a person's, which stops a fold the run began by itself, and the terminal going away is
+  nobody's, which lets a fold go on to its pose. Goals recorded before keep their words.
+
 ### Removed
 
 - **Breaking. Python 3.11 is no longer supported.** `roboglot` and its eight adapter packages ask
@@ -21,6 +33,43 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   floor rises from 6.0 to 6.0.1, the first release with a wheel for 3.12. The programs under
   `bridge/` that run on a robot's own computer keep the Python they ask for, 3.10 on a Jetson.
   This removal had no release of warning, at the project owner's word.
+- **Breaking. The page that `roboglot ui` started is gone.** `roboglot ui` went, with its
+  `--bind`, `--port`, `--browser` and `--new-token`, the extra `roboglot[ui]` and Streamlit, which
+  only it installed, segno, the core dependency it drew its QR code with, the hidden
+  `--front jsonl` on `roboglot run` and `roboglot drive` that it drove them through, and the
+  variable `ROBOGLOT_PAGE_ADDRESSES` it set for them. The terminal is the way to talk to a robot
+  through Roboglot now: `roboglot run` gives it a goal, `roboglot drive` one command at a time,
+  `roboglot robot add` and `roboglot policy` set it up, `roboglot log` replays a run and
+  `roboglot memory` shows what a robot remembers, and Claude reaches it through
+  `roboglot serve-mcp`. `roboglot ui` fails with `No such command 'ui': Roboglot 0.37.0 removed
+  it, with the page it served. Talk to a robot in the terminal: roboglot run for a goal, roboglot
+  drive for one command at a time.`, exit code 2, and `--front` with `No such option: --front`.
+  `ROBOGLOT_PAGE_ADDRESSES` still set is named on stderr as doing nothing, and the command goes
+  on. Installing `roboglot[ui]` installs the core alone, with a warning that there is no such
+  extra. A record the page wrote replays in `roboglot log` as it did, its `the page's channel said
+  yes` and its `stop button` among it. The page kept `ui.token`, `ui-setup.json`, `ui-qr.png` and
+  `ui-open.html` in the Roboglot home, and nothing reads them now, so they can be deleted. A third
+  party's adapter that declares `CONNECT`, which only the page showed, lists as before, and
+  nothing reads the block. 0.36.0 stays on PyPI with the page. This removal had no release of
+  warning, at the project owner's word.
+
+### Fixed
+
+- **A second Ctrl-C at `roboglot onboard goal` stops the fold the first one asked for.** The
+  first Ctrl-C stops the goal's run, and the run puts the arm down as it ends, as a person's
+  first press asks. The terminal sends every Ctrl-C after its first asking to be let go at once,
+  and the service let it go and told the run nothing, so the fold went on to its pose under the
+  hand that had pressed twice, where a person's fresh press stops a fold everywhere else: `q`
+  and a second Ctrl-C at a run's own terminal, and a team's switch. The run hears that press
+  now, the fold stops where the arm is, and the record says so. The terminal is let go as
+  before, while the run ends.
+- **A Ctrl-C at a question of `roboglot onboard goal` is a person's stop.** Pressed while the
+  terminal waited for the answer to one of the run's questions, it left without a word to the
+  service, which could read only the connection's end: the run ended as
+  `the goal's terminal went away`, and its record named nobody for a stop a person made. The
+  terminal sends the stop first now, as it does for a Ctrl-C while the run's lines come, and goes
+  on showing the run to its end, where a second Ctrl-C stops the fold. An end of input at a
+  question still sends nothing, and the run still ends for the terminal going away.
 
 ## [0.36.0] — 2026-12-17
 

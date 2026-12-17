@@ -382,7 +382,7 @@ v=0.16.1 last=0.16.0 out="$(mktemp -d)"
    **What has to pass,** on the release branch and again on `main`:
    - every job of the run, which its `ok` row sums up: `changes`, `lint`, the three `types`
      jobs, the eight test jobs, `coverage`, `lowest`, the two `vendors` jobs, `packaging`,
-     `bridges`, `ui`, the two `onboard` jobs, `policy` and `workflows` (`docs` runs only on a
+     `bridges`, the two `onboard` jobs, `policy` and `workflows` (`docs` runs only on a
      pull request of pages alone)
    - the `rosarm contract` workflow's run, which a push to `main` starts when it moves anything
      under `adapters/rosarm/`, `adapters/rosbridge/` or `tests/rosarm_contract/`, or touches

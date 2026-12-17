@@ -135,11 +135,10 @@ Five steps with the arm unplugged. Step 3 spends a little on an LLM, and the oth
    </details>
 
 2. **Install Roboglot in that venv.** This brings the arm's adapter, LeRobot with its Feetech
-   driver and torch, [`roboglot ui`](../../guides/web-ui.md), the OpenAI, Anthropic and Gemini
-   SDKs and what the Jev lines use.
+   driver and torch, the OpenAI, Anthropic and Gemini SDKs and what the Jev lines use.
 
    ```bash
-   uv pip install "roboglot[lerobot,ui,openai,anthropic,gemini,decision]"
+   uv pip install "roboglot[lerobot,openai,anthropic,gemini,decision]"
    ```
 
    <details>
@@ -510,7 +509,7 @@ roboglot run docs/examples/lerobot/e001/circle.glot --robot arm-01 --by-hand --c
 ### What to run next
 
 Hardware proofs first, numbers before claims, contact last.
-[The run sheet](../../examples/lerobot/run-sheet.md) has a card for each of the 219 experiments,
+[The run sheet](../../examples/lerobot/run-sheet.md) has a card for each of the 218 experiments,
 with what it is for, what to expect, how to set it up and the lines to run, in this order:
 
 | Block | Why it comes here |
@@ -528,7 +527,6 @@ with what it is for, what to expect, how to set it up and the lines to run, in t
 | [By hand and contact](../../examples/lerobot/run-sheet.md#by-hand-and-contact) | Most start where you put the arm |
 | [Over MCP](../../examples/lerobot/run-sheet.md#over-mcp) | Claude as the pilot. Set the server up once (E145), and remove it when you are done. Read E196 first: in a chat the switch is the stop. E192 last, because it replaces the server |
 | [A policy, scripted first](../../examples/lerobot/run-sheet.md#a-policy-scripted-first) | No torch and no checkpoint |
-| [From the page](../../examples/lerobot/run-sheet.md#from-the-page) | `roboglot ui`, and from a phone if you can |
 | [Last](../../examples/lerobot/run-sheet.md#last) | Sand at the very end, the bill once there is a bill to show, and ten minutes of warming the servos |
 
 ### Things people forget
@@ -544,7 +542,7 @@ with what it is for, what to expect, how to set it up and the lines to run, in t
 - **No press quits from the first question over a fold that missed**
   ([what one does there](#the-same-two-questions-at-the-end-of-a-run)).
 - **The switch is the only stop that always works.** A `stop` from a chat takes the chat's time to
-  send, and Stop on the page is a request.
+  send.
 - **A part unlocks nothing, and its manners are prose.** In a played run nothing keeps the arm away from
   a person: no gate reads what the section asks. Keep people beyond its reach, and frame the arm and the
   space around it in a camera's view.
@@ -651,9 +649,8 @@ uv run roboglot robot add desk-arm lerobot:real --address COM5 --robot-type so10
   they are one class.
 - **Other types.** `robot add` refuses a type the adapter does not build, a Koch's among them,
   and names the ones it does. The first run would refuse it in words about something else.
-- **Where a type counts.** The mock takes either type, with that arm's figures. `roboglot ui`
-  neither sets nor shows a type yet, and a passport made on the robot carries the SO-101's
-  figures whichever arm it is.
+- **Where a type counts.** The mock takes either type, with that arm's figures. A passport made
+  on the robot carries the SO-101's figures whichever arm it is.
 
 ## Installing it
 
@@ -2192,9 +2189,9 @@ whatever any rest pose says.
   ```
 
 - **Each names its own stop:** Ctrl-C or q for a run at a terminal, Ctrl-C alone where stdin is
-  a pipe or a file and no key is read, Ctrl-C for drive's terminal, and Stop in the page behind
-  the page. An MCP session says it in its log and names none, since
-  nobody there has a key, and only a Ctrl-C where the server runs stops it.
+  a pipe or a file and no key is read, and Ctrl-C for drive's terminal. An MCP session says it in
+  its log and names none, since nobody there has a key, and only a Ctrl-C where the server runs
+  stops it.
 - **Support the arm for anything else that connects,** a dry run and a `doctor` probe included,
   unless it lies in its fold. `doctor` says so before it connects to a body that is handed to
   people, and says what follows the connect. Captured on `lerobot:mock` registered as `arm-01m`

@@ -1303,7 +1303,7 @@ async def test_a_probe_whose_connect_failed_answers_whatever_the_close_after_it_
 ) -> None:
     """Connect, health and the close of a probe that answered are each bounded by the probe's
     deadline, and the close after a connect that failed was not: a close waiting on a peer that
-    never answers held `robot list --probe` and the page's probe for ever, though an unreachable
+    never answers held `robot list --probe` for ever, though an unreachable
     robot is meant to be an answer. This catches it with a close that waits on an event nobody
     sets, after a connect that raised and after one that timed out, and asks for the answer
     within a deadline far past the two the probe needs; the answer has to say the close timed

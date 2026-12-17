@@ -1889,7 +1889,7 @@ def test_a_run_whose_record_refused_a_write_ends_on_its_outcome_and_exits_4(
     the CLI has no handler for it: no verdict, a traceback, exit 1, so a run that did its job read
     as a crash. It ends on its own outcome now, says once on stderr that its record is incomplete
     and how many writes it refused, and exits 4, which a script can tell from both a success and
-    a failure. The page over `--front` is `test_front_run`'s."""
+    a failure."""
     from roboglot.agent.transcript import Transcript
 
     def refused(self: Any, summary: Any) -> Any:

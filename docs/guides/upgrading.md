@@ -54,11 +54,12 @@ sudo systemctl restart bluetooth
    mv ~/.OLD ~/.roboglot
    ```
 
-   Your robots, the endpoint records, the robots' memory, the policy server's token and the
-   page's token come with it, so a phone's shortcut to `roboglot ui` keeps working. Move it
-   rather than copy it: the earlier command, still installed, would go on using a copy. If this
-   release made `~/.roboglot` first, move what is inside into it. `cache/` held the simulators'
-   downloads, and the simulators are gone, so it can be deleted.
+   Your robots, the endpoint records, the robots' memory and the policy server's token come with
+   it. Move it rather than copy it: the earlier command, still installed, would go on using a
+   copy. If this release made `~/.roboglot` first, move what is inside into it. `cache/` held the
+   simulators' downloads, and the simulators are gone, so it can be deleted. So can `ui.token`,
+   `ui-setup.json`, `ui-qr.png` and `ui-open.html`, the files of the page `roboglot ui` served,
+   which is gone too.
 
 5. **Rename the file of teams.** The earlier release kept your named groups of robots in a file
    of their own beside `robots.json`. Rename it to `teams.json`, and the key at its top to
@@ -78,8 +79,7 @@ sudo systemctl restart bluetooth
 
 8. **Begin each task file of your own with `glot:`,** in place of its earlier first key, and end
    its name in `.glot`. A task is read only from a file whose name ends in `.glot`, `.task` or
-   `.brief`, by `roboglot run`, by the MCP tool and by the page alike. The page forgets which
-   bundled task it had picked, so pick it again.
+   `.brief`, by `roboglot run` and by the MCP tool alike.
 
 9. **An adapter, decision LLM or board of your own** registers under `roboglot.adapters`,
    `roboglot.decision_llms` or `roboglot.boards`.

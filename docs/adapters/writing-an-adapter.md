@@ -586,47 +586,6 @@ command to be describable.
 > about it. A row that raises therefore costs you its own line and nothing says so. If your
 > upstream pin or your probe is missing from `roboglot doctor`, that silence is the bug.
 
-### One more, for the page
-
-**`CONNECT`** is what connecting each of your real backends takes, which the page `roboglot ui`
-shows beside its address field when somebody picks your robot. It maps a backend to a
-`roboglot.adapters.catalogue.Connect`, or to a dict of its fields. A mock needs nothing and has
-no entry.
-
-| Field | What it says |
-|---|---|
-| `address` | what `--address` is for this backend, and the shapes it takes |
-| `default` | the address your transport uses when none is given, or `None` where one must be |
-| `example` | a real one, as your docs give it |
-| `token_env` | the variable your token is read from when `--token` is not given, or `None` |
-| `camera` | what a camera URL is for this body, or where its frames come from instead |
-| `on_robot` | what has to be running on the robot for a connect to succeed |
-| `first` | what to do once, before the first connect |
-| `docs` | your adapter's page |
-| `caution` | what a connect does to the body that somebody near it has to know first, which the page shows above its check |
-
-```python
-from roboglot.adapters.catalogue import Connect
-
-CONNECT = {
-    "net": Connect(
-        address="the robot's daemon, `tcp://HOST:PORT`",
-        default="tcp://mybot.local:9900",
-        example="tcp://127.0.0.1:9900",
-        token_env="MYBOT_TOKEN",
-        on_robot="mybotd, started from its systemd unit.",
-        docs="https://example.com/mybot#Roboglot",
-    ),
-}
-```
-
-* **The page draws the fields as Markdown,** so put addresses and commands in backticks.
-* **Keep `default` and `token_env` your transport's own.** The page tells a person what Roboglot
-  uses when they leave the address empty, and the eight's are held to their transports' constants
-  by `tests/test_adapters_connect.py`.
-* **A block that cannot be read is left out and your adapter kept,** as doctor treats its rows:
-  it is help, not a contract.
-
 ### Four more, for the catalogue
 
 A row Roboglot publishes carries a tier for every backend, a family and a route, in
@@ -810,7 +769,6 @@ where it is installed:
 | `--robot <yours>:<backend>` builds the body | the factory imports your module and calls its `make()` |
 | `roboglot list-verbs`, `roboglot validate`, the MCP tool list and the prompt all know your verbs | they come from your manifest, the same as everyone's |
 | `roboglot doctor` prints your upstream pins and your probes | from your `UPSTREAMS` and `doctor_rows()` |
-| the page `roboglot ui` says how to connect your robot | from your `CONNECT` |
 | your adapter is the default when it is the only one installed | a machine with one robot has no ambiguity to resolve |
 
 Your row in `list-adapters` reads module-level `BACKENDS`, and `STATUS`, `SUMMARY`, `EXTRA` and

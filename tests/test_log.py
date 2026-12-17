@@ -83,7 +83,7 @@ def test_a_terminal_that_holds_a_write_holds_up_no_heartbeat_timeout_or_stop() -
     """A run wrote every line of its live log, and the copy for `terminal.txt` with it, on its
     event loop's thread, so a terminal that held a write (a Windows console with a selection up,
     a terminal paused with Ctrl-S) froze the loop: the heartbeat did not beat, a verb's timeout
-    did not fire and a stop from the page or the key thread was not acted on, while the robot went
+    did not fire and a stop from the key thread was not acted on, while the robot went
     on with its last command. Inside the command's own wrapper (`_terminal_record`) this holds the
     terminal's first write until the heartbeat has beaten twice more by its own count, a verb's
     timeout has fired and a stop set from another thread has been acted on, and fails if any of
@@ -123,7 +123,7 @@ def test_a_terminal_that_holds_a_write_holds_up_no_heartbeat_timeout_or_stop() -
             await stop.wait()
             came["stopped"].set()
 
-        def watch() -> None:  # on a thread of its own, as the key thread and the page are
+        def watch() -> None:  # on a thread of its own, as the key thread is
             try:
                 if not terminal.entered.wait(UNTIL_WITHIN_S):
                     seen["failed"] = "the terminal was never written to"

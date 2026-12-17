@@ -37,7 +37,6 @@ JOBS = {
         "vendors",
         "packaging",
         "bridges",
-        "ui",
         "onboard",
         "policy",
         "workflows",

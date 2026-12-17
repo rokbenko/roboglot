@@ -31,9 +31,6 @@ HEAVY = (
     "typesafe_sdk",
     "laya",
     "openai",
-    # The page `roboglot ui` serves: the CLI, and every plain module the page is built on, import
-    # without it, and only `roboglot ui` itself asks for it, naming the extra.
-    "streamlit",
     # The Bluetooth half of `roboglot onboard`, Linux only, from the onboard extra: the radio's
     # seam, its sim and its pure parts import without them, and asking for the real radio
     # names the extra, or the platform, before anything that needs them is imported.
@@ -57,12 +54,7 @@ import roboglot.agent.decision
 import roboglot.agent.decision.stepper
 import roboglot.agent.decision.factory
 import roboglot.agent.loop
-import roboglot.webui
-import roboglot.webui.catalog
-import roboglot.webui.jobs
-import roboglot.webui.launch
-import roboglot.webui.options
-import roboglot.webui.probe
+import roboglot.front
 from roboglot.agent.decision.catalogue import PRESETS
 from roboglot.agent.decision.factory import decision_llm_is_available, resolve_decision_mode
 assert resolve_decision_mode(None, named=False) == "off"

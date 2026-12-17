@@ -3819,7 +3819,7 @@ async def test_a_stop_says_what_goes_on_driving_the_robot_and_what_ends_that(
     """`robot.stop` zeroes the twist robotd's clients share and ends none of the four
     (`up.ROBOT_STOP`), and the frames Roboglot itself reads say which has the robot and go on
     showing its twist. The stop answered `ok: stopped (velocity zeroed)` all the same, to a pilot,
-    to a person at `roboglot drive` and at the page, each of whom had nothing more to reach for.
+    and to a person at `roboglot drive`, each of whom had nothing more to reach for.
     It goes out as it did, and its answer is not ok and not `stopped`: it says that it went out,
     what goes on driving the robot and what ends that. On the stand-in it says what the shim's
     frames say and nothing of what a stop does there, which its words leave unsaid. Once nothing

@@ -24,7 +24,6 @@ from roboglot.drive.run import SESSION_BUDGETS, DriveArgs, run_drive, session_gl
 from roboglot.glotfile.schema import Budgets
 from roboglot.release import FOLD_STOPPED
 from tests.fake_robotd import FakeRobotd, driven_by, in_no_time, serving
-from tests.support import until_async
 
 runner = CliRunner()
 
@@ -64,34 +63,25 @@ async def test_a_brake_that_did_not_stop_the_duck_says_so_to_whoever_braked(tmp_
     the line that braked ended there and then with nothing to say, so what the stop answered was in
     the record alone and the person was left to press it again. It is printed under the brake now,
     with what ends it and what halts the duck, and so is what the close's stop did, the last word
-    there is before everybody walks away. The record has each stop as one that went out."""
-    from roboglot.front import Channel, Front
-
+    there is before everybody walks away. The record has each stop as one that went out. A pipe
+    reads each line once the one before it has ended, so the nudge has said its result before
+    `stop` brakes, as a person reading it would."""
     said: list[str] = []
     has_it = "robotd's laser tracking has the duck: its legs or its head are following a dot"
     driven_on = f"went out, and the robot may still be driving itself: {has_it}"
 
-    async def told(words: str) -> str:
-        await until_async(lambda: any(words in line for line in said), 30.0, what=f"{words!r}")
-        return next(line for line in said if words in line)
-
     async with serving(FakeRobotd()) as duck, driven_by(duck, "laser"):
-        front = Front(Channel(io.StringIO()), "drive")
         args = DriveArgs(
             robot="microduck:jsonrpc", address=duck.address, llm="fake", runs_dir=str(tmp_path)
         )
-        session = asyncio.create_task(run_drive(args, say=said.append, front=front))
-        await told("type a command")
-        front.on_op({"op": "line", "text": "back"})
-        nudge = await told("result   ")
+        lines = io.StringIO("back\nstop\nquit\n")
+        await run_drive(args, say=said.append, stream=lines, keyboard=False)
+        nudge = next(line for line in said if line.startswith("result   "))
         assert nudge.startswith("result   ok: walked vx=-0.15 "), nudge
         assert f", and now {has_it}" in nudge, nudge
-        front.on_op({"op": "stop"})
-        braked = await told("stop went out")
+        braked = next(line for line in said if "stop went out" in line)
         assert braked.startswith(f"brake    stop {driven_on}"), braked
         assert "`sit` halts the duck's legs" in braked and "`robotctl laser-track off`" in braked
-        front.on_op({"op": "quit"})
-        await session
         closed = [line for line in said if "the close's stop" in line]
         assert len(closed) == 1 and closed[0].startswith(f"brake    the close's stop {driven_on}")
     events = Transcript.read(_the_run(tmp_path) / "transcript.jsonl")
@@ -447,22 +437,18 @@ async def test_a_session_whose_input_broke_is_not_recorded_as_a_success(tmp_path
     assert summary["outcome"] == "error" and "the pipe broke" in summary["reason"]
 
 
-@pytest.mark.parametrize("fails", ["summary", "run_end", "close", "finished"])
+@pytest.mark.parametrize("fails", ["summary", "run_end", "close"])
 async def test_each_step_of_a_sessions_end_is_taken_whatever_the_one_before_did(
     fails: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """A session's end writes `summary.json`, records `run_end`, closes its record and tells the
-    page, and did so with nothing between them: one that failed, a full disk or the run folder
-    gone, skipped every one after it, and its `OSError` took the place of the error the session
-    was ending on. Each step fails here in turn, under a session the page stopped before it
-    connected; every other step must still be taken, the failure said, and the page's refusal
-    must be what leaves."""
-    from roboglot.drive.run import DriveError
-    from roboglot.front import Channel, Front
-
+    """A session's end writes `summary.json`, records `run_end` and closes its record, and did so
+    with nothing between them: one that failed, a full disk or the run folder gone, skipped every
+    one after it, and its `OSError` took the place of the error the session was ending on. Each
+    step fails here in turn, under a session whose input broke; every other step must still be
+    taken, the failure said, and the broken input must be what leaves."""
     full = OSError(28, "No space left on device")
     closed: list[bool] = []
-    write, close, finished = Transcript.write, Transcript.close, Front.finished
+    write, close = Transcript.write, Transcript.close
 
     def write_summary(self: Transcript, summary: dict[str, Any]) -> Path:
         raise full
@@ -478,29 +464,18 @@ async def test_each_step_of_a_sessions_end_is_taken_whatever_the_one_before_did(
         if fails == "close":
             raise full
 
-    def finishing(self: Front, *args: Any, **kwargs: Any) -> None:
-        if fails == "finished":
-            raise full
-        finished(self, *args, **kwargs)
-
     if fails == "summary":
         monkeypatch.setattr(Transcript, "write_summary", write_summary)
     monkeypatch.setattr(Transcript, "write", written)
     monkeypatch.setattr(Transcript, "close", closing)
-    monkeypatch.setattr(Front, "finished", finishing)
-    front = Front(Channel(io.StringIO()), "drive")
-    front.on_op({"op": "stop"})
     args = DriveArgs(robot="microduck:mock", llm="fake", runs_dir=str(tmp_path))
-    with pytest.raises(DriveError, match="the page's Stop came before the robot connected"):
-        await run_drive(args, say=lambda _line: None, front=front)
+    with pytest.raises(OSError, match="the pipe broke"):
+        await run_drive(args, say=lambda _line: None, stream=_Broken(), keyboard=False)  # type: ignore[arg-type]
     run = _the_run(tmp_path)
     assert (run / "summary.json").exists() is (fails != "summary")
     kinds = [e["kind"] for e in Transcript.read(run / "transcript.jsonl")]
     assert (kinds[-1:] == ["run_end"]) is (fails != "run_end"), kinds
     assert closed == [True], "the record was never closed"
-    assert (front.outcome is not None and front.outcome["outcome"] == "aborted") is (
-        fails != "finished"
-    ), front.outcome
     assert "No space left on device" in caplog.text
 
 
@@ -1330,124 +1305,6 @@ def _held_back_and_success(run: Path) -> None:
     assert events[-1]["kind"] == "run_end" and events[-1]["outcome"] == "success", events[-1]
 
 
-async def test_a_press_while_the_page_closes_its_commands_keeps_the_closing_fold_from_starting(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The page closes the session's commands itself once it quits, before `run_drive`'s
-    `finally`, and a Ctrl-C then, the first once its prompt has closed, was taken for the press
-    that ended the session: the closing fold moved the arm to its pose with nothing said, and the
-    record said the session was interrupted. A pipe answers the same press as a press during the
-    close. Here a brake's stop is still on its way when `quit` comes, so the close waits on it."""
-    from roboglot.front import Channel, Front
-
-    stopping, closing = _a_brake_on_its_way(monkeypatch)
-    folds = _Folds(monkeypatch, hold_on=0)
-    registry = _arm_with_a_rest_pose(tmp_path)
-    runs = tmp_path / "runs"
-    ready = asyncio.Event()
-
-    def say(line: str) -> None:
-        if line.startswith("drive "):
-            ready.set()
-
-    front = Front(Channel(io.StringIO()), "drive")
-    args = DriveArgs(robot="arm-01", registry_dir=str(registry), llm="fake", runs_dir=str(runs))
-    session = asyncio.ensure_future(run_drive(args, say=say, front=front))
-    await asyncio.wait_for(ready.wait(), _HANG_S)
-    front.on_op({"op": "stop"})
-    await asyncio.wait_for(stopping.wait(), _HANG_S)
-    front.on_op({"op": "quit"})
-    await asyncio.wait_for(closing.wait(), _HANG_S)
-    session.cancel()
-    await asyncio.wait({session}, timeout=_HANG_S)
-    assert session.cancelled()
-    assert folds.calls == 1, "the closing fold started after the press"
-    _held_back_and_success(_the_run(runs))
-
-
-async def test_the_pages_stop_while_the_page_closes_its_commands_raises_nothing(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The page's Stop while the page's front end closes its commands, which wait here on a
-    brake's stop still on its way, is a press during the close, and keeps the fold from starting.
-    No Ctrl-C was made, so nothing may leave the session: a bare cancel there, which asyncio has
-    no Ctrl-C to turn into an interrupt, would be a traceback where the session had ended as
-    asked."""
-    from roboglot.front import Channel, Front
-
-    stopping, closing = _a_brake_on_its_way(monkeypatch)
-    folds = _Folds(monkeypatch, hold_on=0)
-    registry = _arm_with_a_rest_pose(tmp_path)
-    runs = tmp_path / "runs"
-    ready = asyncio.Event()
-
-    def say(line: str) -> None:
-        if line.startswith("drive "):
-            ready.set()
-
-    front = Front(Channel(io.StringIO()), "drive")
-    args = DriveArgs(robot="arm-01", registry_dir=str(registry), llm="fake", runs_dir=str(runs))
-    session = asyncio.ensure_future(run_drive(args, say=say, front=front))
-    await asyncio.wait_for(ready.wait(), _HANG_S)
-    front.on_op({"op": "stop"})
-    await asyncio.wait_for(stopping.wait(), _HANG_S)
-    front.on_op({"op": "quit"})
-    await asyncio.wait_for(closing.wait(), _HANG_S)
-    front.on_op({"op": "stop"})
-    await asyncio.wait({session}, timeout=_HANG_S)
-    assert session.done() and not session.cancelled() and session.exception() is None
-    assert folds.calls == 1, "the closing fold started after the Stop"
-    _held_back_and_success(_the_run(runs))
-
-
-async def _page_session(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, fold: int
-) -> tuple[asyncio.Task[Path], _Folds, Any, Path, asyncio.Event]:
-    """A session behind the page on the arm, its fold number `fold` held open (`_Folds`), and an
-    event set as the session says its first line."""
-    from roboglot.front import Channel, Front
-
-    folds = _Folds(monkeypatch, hold_on=fold)
-    registry = _arm_with_a_rest_pose(tmp_path)
-    runs = tmp_path / "runs"
-    ready = asyncio.Event()
-
-    def say(line: str) -> None:
-        if line.startswith("drive "):
-            ready.set()
-
-    front = Front(Channel(io.StringIO()), "drive")
-    args = DriveArgs(robot="arm-01", registry_dir=str(registry), llm="fake", runs_dir=str(runs))
-    session = asyncio.ensure_future(run_drive(args, say=say, front=front))
-    return session, folds, front, runs, ready
-
-
-async def test_the_pages_stop_during_the_opening_fold_stops_it_as_a_press_does(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The page's ops are read by its front end alone, which has not begun while the session
-    connects, so a Stop during the opening fold stopped nothing, where `web-ui.md` says every Stop
-    brakes. It stops the fold now as a Ctrl-C does, and the session ends as one the page stopped
-    before it connected ends: refused, in the page's words."""
-    from roboglot.drive.run import PAGE_STOP_WHILE_CONNECTING, DriveError
-
-    session, folds, front, runs, _ready = await _page_session(tmp_path, monkeypatch, fold=1)
-    await asyncio.wait_for(folds.folding.wait(), _HANG_S)
-    front.on_op({"op": "stop"})
-    await asyncio.wait({session}, timeout=_HANG_S)
-    assert session.done() and isinstance(session.exception(), DriveError), session
-    assert str(session.exception()) == PAGE_STOP_WHILE_CONNECTING
-    assert folds.calls == 1, "the fold the Stop stopped was started again"
-    events = Transcript.read(_the_run(runs) / "transcript.jsonl")
-    assert any(e["kind"] == "note" and e["text"] == FOLD_STOPPED for e in events), events
-    end = events[-1]
-    assert (end["kind"], end["outcome"], end["reason"]) == (
-        "run_end",
-        "aborted",
-        PAGE_STOP_WHILE_CONNECTING,
-    )
-
-
 class _Count:
     """The arm mock's clock, its sleeps written in `seen` beside the lines the session says, the
     folds beside them (`_Folds`), and with `hold`, the count before the first fold held open until
@@ -1502,31 +1359,22 @@ def _an_arm_in_its_fold(tmp_path: Path) -> Path:
     return registry
 
 
-@pytest.mark.parametrize("front", [False, True], ids=["terminal", "page"])
 async def test_a_session_that_finds_the_arm_away_from_its_pose_counts_before_it_folds(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, front: bool
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Connecting takes the arm's torque off for a moment, so a person supports an arm that is not
     in its fold while it connects, and a run counts `HANDS_AWAY_S` for those hands before its first
     fold. A session folded it at once after the connect, under them. It counts too now, in the
-    words of whoever hears it: at the terminal a Ctrl-C is the only press while it connects, and
-    behind the page its Stop is. Without the count the first fold comes on the connect's heels."""
-    from roboglot.front import Channel, Front
-    from roboglot.release import HANDS_AWAY_S, STOPS_ON_CTRL_C, STOPS_ON_THE_PAGE, folding_in
+    words of whoever hears it: at the terminal a Ctrl-C is the only press while it connects.
+    Without the count the first fold comes on the connect's heels."""
+    from roboglot.release import HANDS_AWAY_S, STOPS_ON_CTRL_C, folding_in
 
     count = _Count(monkeypatch)
     registry = _arm_with_a_rest_pose(tmp_path)
     runs = tmp_path / "runs"
     args = DriveArgs(robot="arm-01", registry_dir=str(registry), llm="fake", runs_dir=str(runs))
-    if front:
-        page = Front(Channel(io.StringIO()), "drive")
-        session = asyncio.ensure_future(run_drive(args, say=count.say, front=page))
-        await asyncio.wait_for(until_async(lambda: count.arms != [], _HANG_S), _HANG_S)
-        page.on_op({"op": "quit"})
-        await asyncio.wait({session}, timeout=_HANG_S)
-    else:
-        await run_drive(args, say=count.say, stream=io.StringIO("quit\n"), keyboard=False)
-    words = folding_in("the arm", STOPS_ON_THE_PAGE if front else STOPS_ON_CTRL_C)
+    await run_drive(args, say=count.say, stream=io.StringIO("quit\n"), keyboard=False)
+    words = folding_in("the arm", STOPS_ON_CTRL_C)
     said = f"{'note':<8} {words}"
     assert said in count.said(), count.said()
     at = count.seen.index(("said", said))
@@ -1552,33 +1400,24 @@ async def test_a_session_that_finds_the_arm_in_its_fold_starts_with_no_count(
     assert not [line for line in count.said() if "take your hands away" in line], count.said()
 
 
-@pytest.mark.parametrize("press", ["ctrl-c", "the page's stop"])
 async def test_a_press_during_the_sessions_count_moves_nothing(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, press: str
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A press during the count is a person saying do not move it. The session's close used to
     take a press made before the opening fold for a session ended before its fold, and folded the
     arm, under the very hands the count was for. Nothing folds it now, at the start or in the
     close, and the session says so."""
-    from roboglot.front import Channel, Front
     from roboglot.mcp_server import COUNT_STOPPED
 
     count = _Count(monkeypatch, hold=True)
     registry = _arm_with_a_rest_pose(tmp_path)
     runs = tmp_path / "runs"
     args = DriveArgs(robot="arm-01", registry_dir=str(registry), llm="fake", runs_dir=str(runs))
-    page = Front(Channel(io.StringIO()), "drive") if press != "ctrl-c" else None
-    if page is None:
-        session = asyncio.ensure_future(
-            run_drive(args, say=count.say, stream=io.StringIO("quit\n"), keyboard=False)
-        )
-    else:
-        session = asyncio.ensure_future(run_drive(args, say=count.say, front=page))
+    session = asyncio.ensure_future(
+        run_drive(args, say=count.say, stream=io.StringIO("quit\n"), keyboard=False)
+    )
     await asyncio.wait_for(count.counting.wait(), _HANG_S)
-    if page is None:
-        session.cancel()
-    else:
-        page.on_op({"op": "stop"})
+    session.cancel()
     await asyncio.wait({session}, timeout=_HANG_S)
     assert session.done(), "the session never ended"
     assert ("fold", None) not in count.seen, "the arm was folded after the press"
@@ -1586,17 +1425,14 @@ async def test_a_press_during_the_sessions_count_moves_nothing(
     assert _notes(_the_run(runs)).count(COUNT_STOPPED) == 1
 
 
-@pytest.mark.parametrize("press", ["ctrl-c", "the page's stop"])
 async def test_a_press_while_the_arm_connects_moves_nothing_either(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, press: str
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The hands the count is for support the arm while it connects, and a press then, a Ctrl-C or
-    the page's Stop, cut the connect short before the count began. The close took it for a press
-    before any fold and folded the arm at once, with no count, under those hands, where a run and
-    an MCP session hold it. It holds it now and says the session was stopped before its first fold.
-    The mock's own connect runs and is then held open, as a real connect still out is."""
-    from roboglot.drive.run import PAGE_STOP_WHILE_CONNECTING, DriveError
-    from roboglot.front import Channel, Front
+    """The hands the count is for support the arm while it connects, and a press then, a Ctrl-C,
+    cut the connect short before the count began. The close took it for a press before any fold
+    and folded the arm at once, with no count, under those hands, where a run and an MCP session
+    hold it. It holds it now and says the session was stopped before its first fold. The mock's
+    own connect runs and is then held open, as a real connect still out is."""
     from roboglot.mcp_server import COUNT_STOPPED
     from roboglot_lerobot.mock import LeRobotMock
 
@@ -1614,25 +1450,14 @@ async def test_a_press_while_the_arm_connects_moves_nothing_either(
     registry = _arm_with_a_rest_pose(tmp_path)
     runs = tmp_path / "runs"
     args = DriveArgs(robot="arm-01", registry_dir=str(registry), llm="fake", runs_dir=str(runs))
-    page = Front(Channel(io.StringIO()), "drive") if press != "ctrl-c" else None
-    if page is None:
-        session = asyncio.ensure_future(
-            run_drive(args, say=count.say, stream=io.StringIO("quit\n"), keyboard=False)
-        )
-    else:
-        session = asyncio.ensure_future(run_drive(args, say=count.say, front=page))
+    session = asyncio.ensure_future(
+        run_drive(args, say=count.say, stream=io.StringIO("quit\n"), keyboard=False)
+    )
     await asyncio.wait_for(connected.wait(), _HANG_S)
-    if page is None:
-        session.cancel()
-    else:
-        page.on_op({"op": "stop"})
+    session.cancel()
     await asyncio.wait({session}, timeout=_HANG_S)
     assert session.done(), "the session never ended"
-    if page is None:
-        assert session.cancelled(), "a Ctrl-C ends it as the interrupt it is"
-    else:
-        ended = session.exception()
-        assert isinstance(ended, DriveError) and str(ended) == PAGE_STOP_WHILE_CONNECTING, ended
+    assert session.cancelled(), "a Ctrl-C ends it as the interrupt it is"
     assert ("fold", None) not in count.seen, f"folded after the press: {count.seen}"
     assert f"{'brake':<8} {COUNT_STOPPED}" in count.said(), count.said()
     assert _notes(_the_run(runs)).count(COUNT_STOPPED) == 1
@@ -1671,52 +1496,6 @@ async def test_a_count_that_breaks_folds_nothing_and_says_why(
     assert f"{'brake':<8} {COUNT_BROKE}" in count.said(), count.said()
     notes = _notes(_the_run(runs))
     assert COUNT_BROKE in notes and COUNT_STOPPED not in notes, notes
-
-
-async def test_the_pages_stop_before_the_connect_says_nothing_of_an_arm(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """A Stop the page sent before the session began refuses it before anything connects. The
-    same Stop also reached the session's own reader, ran at its first wait, in its close, and was
-    taken there for a press on the close: the person was told that an arm nothing had connected
-    to was holding where it stopped. It ends the session in the page's words, and says nothing of
-    an arm."""
-    from roboglot.agent.loop import AgentLoop
-    from roboglot.drive.run import DriveError
-    from roboglot.front import Channel, Front
-
-    folds = _Folds(monkeypatch, hold_on=0)
-    registry = _arm_with_a_rest_pose(tmp_path)
-    runs = tmp_path / "runs"
-    said: list[str] = []
-    front = Front(Channel(io.StringIO()), "drive")
-    front.on_op({"op": "stop"})
-    args = DriveArgs(robot="arm-01", registry_dir=str(registry), llm="fake", runs_dir=str(runs))
-    with pytest.raises(DriveError, match="the page's Stop came before the robot connected"):
-        await run_drive(args, say=said.append, front=front)
-    assert folds.calls == 0 and AgentLoop.HELD_BACK not in _notes(_the_run(runs))
-    assert not [line for line in said if line.startswith("brake")], said
-
-
-async def test_the_pages_stop_during_the_closing_fold_stops_it_as_a_press_does(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """After the page quits, its front end has returned, so a Stop during the closing fold
-    stopped nothing and the arm went on to its pose. It stops the fold now as a Ctrl-C does, and
-    the session, which ended as asked, ends as one: nothing is raised."""
-    session, folds, front, runs, ready = await _page_session(tmp_path, monkeypatch, fold=2)
-    await asyncio.wait_for(ready.wait(), _HANG_S)
-    front.on_op({"op": "quit"})
-    await asyncio.wait_for(folds.folding.wait(), _HANG_S)
-    front.on_op({"op": "stop"})
-    await asyncio.wait({session}, timeout=_HANG_S)
-    assert session.done() and not session.cancelled() and session.exception() is None
-    sequence = folds.arm.sequence
-    closing = len(sequence) - 1 - sequence[::-1].index("rest")
-    assert sequence[closing:] == ["rest", "stop", "close"], sequence
-    events = Transcript.read(_the_run(runs) / "transcript.jsonl")
-    assert any(e["kind"] == "note" and e["text"] == FOLD_STOPPED for e in events), events
-    assert events[-1]["kind"] == "run_end" and events[-1]["outcome"] == "success"
 
 
 async def test_a_press_while_the_keyboard_closes_its_commands_keeps_the_closing_fold_from_starting(
@@ -1758,7 +1537,7 @@ async def test_a_press_while_a_pipe_closes_its_commands_keeps_the_closing_fold_f
 ) -> None:
     """A pipe's commands are closed by `run_drive`'s `finally` itself, waiting here on a brake's
     stop still on its way, and a press there went past the rest of the close. It is a press
-    during the close, as at the keyboard and the page."""
+    during the close, as at the keyboard."""
     stopping, closing = _a_brake_on_its_way(monkeypatch)
     folds = _Folds(monkeypatch, hold_on=0)
     registry = _arm_with_a_rest_pose(tmp_path)
@@ -2248,7 +2027,7 @@ async def test_what_the_close_says_is_in_the_drive_record_once(
 ) -> None:
     """The robot's close leaves its own line (`close_note`): a stop that did not land on a
     base, torque left on an arm. A run writes it in its record, and drive's close gave it to
-    the logger alone, a bare line on stderr, so the session's record and the page never had it.
+    the logger alone, a bare line on stderr, so the session's record never had it.
     It is written in the record now, once, before the session's end, and the screen, which has
     the logger's line, is not told it twice."""
     from roboglot_microduck import MicroduckAdapter

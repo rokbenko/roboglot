@@ -1,4 +1,5 @@
-"""`roboglot drive` from end to end: one robot connected, its session recorded, and a front end.
+"""`roboglot drive` from end to end: one robot connected, its session recorded, and the keyboard
+or a pipe to drive it from.
 
 The robot is resolved by the flags `serve-mcp` takes (`mcp_server.team_from_flags`), and held by
 a `RobotSession`, so the connect, the rest pose, the heartbeat and the close are the ones every
@@ -11,7 +12,6 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import functools
 import logging
 import math
 import re
@@ -31,7 +31,6 @@ from roboglot.glotfile.schema import POLICY_TOTAL_MAX_S, POLICY_VERB, Budgets, G
 from roboglot.verbs.watch import WATCH
 
 if TYPE_CHECKING:
-    from roboglot.front import Front
     from roboglot.mcp_server import RobotSession
 
 T = TypeVar("T")
@@ -87,26 +86,6 @@ def session_glot(allow: Sequence[str]) -> GlotFile:
         update={"name": "drive", "abort_when": battery, "budgets": SESSION_BUDGETS}
     )
     return GlotFile(frontmatter=front, body=goal.body, path="<drive>")
-
-
-class Halted(Exception):
-    """The page sent a Stop, a quit or its going away while the session was being set up."""
-
-    def __init__(self, reason: str, *, as_asked: bool) -> None:
-        super().__init__(reason)
-        self.as_asked = as_asked
-        """A quit, or the page's input ending, which end a connected session as asked too."""
-
-
-_HALTED = {
-    "stop": "the page's Stop came before the robot connected",
-    "quit": "the session ended before the robot connected",
-    "end": "the page went away before the robot connected",
-}
-
-PAGE_STOP_WHILE_CONNECTING = "the page's Stop came while the robot connected"
-"""Why a session the page's Stop ended during its connect ended, the fold an arm opens with
-among it, as `_HALTED`'s Stop says it of one that came before."""
 
 
 class DriveError(Exception):
@@ -479,13 +458,9 @@ async def run_drive(
     say: Callable[[str], None] = print,
     stream: TextIO | None = None,
     keyboard: bool | None = None,
-    front: Front | None = None,
     ask: Callable[[str, str], bool] | None = None,
 ) -> Path:
     """Drive one robot until the person quits, and return the session's run directory.
-
-    `front` is the page's end of the session (`roboglot.front`), where the page drives it: lines
-    and Stops come from there, questions go there, and every record is read there too.
 
     `ask` puts a yes or no to the person at the console before anything connects, the one a
     robot only the `--glotfile`'s `robots:` line named asks, once this session's own checks have
@@ -511,39 +486,12 @@ async def run_drive(
     from roboglot.mcp_server import RobotSession, session_memory_key, team_from_flags
     from roboglot.memory import RobotMemory
     from roboglot.registry import Registry, resolve_robot_ref
-    from roboglot.release import STOPS_ON_CTRL_C, STOPS_ON_THE_PAGE
+    from roboglot.release import STOPS_ON_CTRL_C
     from roboglot.safety import Budget, Executor, Heartbeat
     from roboglot.space.places import PlaceStore
     from roboglot.verbs.registry import default_registry
 
-    ops: asyncio.Queue[Mapping[str, Any]] = asyncio.Queue()
     sessions: list[DriveSession] = []
-    main = asyncio.current_task()
-    # true while the robot connects, which folds an arm, and from the moment the session closes;
-    # and how many of the page's Stops were taken as presses then (`arrived`)
-    folding = [False]
-    page_presses = [0]
-    if front is not None:
-        # from the first moment, so a line or a Stop the page sends while the robot is still
-        # connecting waits for the session rather than being lost
-        loop = asyncio.get_running_loop()
-
-        def arrived(op: Mapping[str, Any]) -> None:
-            ops.put_nowait(op)
-            # The page's front end reads `ops` alone, and it has not begun while the robot
-            # connects and has returned once the session closes, so a Stop then stopped nothing,
-            # an arm's fold among it. It is a press there, as a Ctrl-C is.
-            closing = folding[0] or (bool(sessions) and sessions[0].closing)
-            if op.get("op") == "stop" and closing and main is not None and not main.done():
-                page_presses[0] += 1
-                main.cancel()
-
-        def take(op: Mapping[str, Any]) -> None:
-            with contextlib.suppress(RuntimeError):  # the loop has closed: the session is over
-                loop.call_soon_threadsafe(arrived, op)
-
-        front.attach_drive(take)
-
     most = _ceiling("max_steps")
     if args.max_steps is not None and not 1 <= args.max_steps <= most:
         raise DriveError(
@@ -699,23 +647,16 @@ async def run_drive(
 
     run_dir = new_run_dir(args.runs_dir, "drive", _slug(args.run_name) if args.run_name else None)
     transcript = Transcript(run_dir)
-    if front is not None:
-        front.run_dir(run_dir)
 
     def record(kind: str, **data: Any) -> None:
-        """The session's own records, written beside the event log rather than through it, and
-        read by the page as they are written where one drives the session."""
+        """The session's own records, written beside the event log rather than through it."""
         transcript.write(kind, **data)
-        if front is not None:
-            front.record(kind, data)
 
     def observe(event: LogEvent) -> None:
         if event.kind == "intent" and sessions:
             sessions[0].saw_intent(str(event.data.get("intent")), bool(event.data.get("accepted")))
 
-    event_log = EventLog(
-        record=transcript.sink, observers=[observe] if front is None else [observe, front.view]
-    )
+    event_log = EventLog(record=transcript.sink, observers=[observe])
     detector = plan.detector
     executor = Executor(
         registry=default_registry(),
@@ -751,11 +692,11 @@ async def run_drive(
         heartbeat=heartbeat,
         detector=detector,
         event_log=event_log,
-        # the count before an arm's first fold, on the terminal or the page, naming the one press
-        # each has while the robot connects: a Ctrl-C, since no key reader runs yet, or the
-        # page's Stop (`release.count_hands_away`); and recorded, as a run records it
+        # the count before an arm's first fold, on the terminal, naming the one press it has
+        # while the robot connects: a Ctrl-C, since no key reader runs yet
+        # (`release.count_hands_away`); and recorded, as a run records it
         say_count=counted,
-        count_stops=STOPS_ON_THE_PAGE if front is not None else STOPS_ON_CTRL_C,
+        count_stops=STOPS_ON_CTRL_C,
     )
     if adopted is not None:
         robot.adopt(adopted)
@@ -766,15 +707,8 @@ async def run_drive(
     opening_fold_stopped: str | None = None
     opening_refused: str | None = None
     closed_on: BaseException | None = None
-    connecting = False
     try:
-        halted = front.halted() if front is not None else None
-        if halted is not None:
-            # nothing connects. A quit or the page's input ending ends a connected session as
-            # asked, and so ends this one; a Stop pressed while it was set up is a run stopped
-            raise Halted(_HALTED[halted], as_asked=halted != "stop")
         presses = _cancels()
-        folding[0] = connecting = True
         try:
             await robot.connect()
         except PRESSES:
@@ -794,7 +728,6 @@ async def run_drive(
             if _folds(robot):
                 opening_fold_stopped = FOLD_DID_NOT_STOP
             raise asyncio.CancelledError
-        folding[0] = False
         if args.fov_deg:
             _given_lens(robot, float(args.fov_deg))
         registry = executor.registry
@@ -864,17 +797,9 @@ async def run_drive(
             chooser = CommandChooser(
                 chooser_llm, offers_for(verbs, presets_for(executor.manifest, verbs), gated), blurb
             )
-        from roboglot.drive.terminal import (
-            Asker,
-            PageAsker,
-            drive_from_jsonl,
-            drive_from_keyboard,
-            drive_from_pipe,
-        )
+        from roboglot.drive.terminal import Asker, drive_from_keyboard, drive_from_pipe
 
-        at_keyboard = front is None and (
-            keyboard if keyboard is not None else (stream is None and sys.stdin.isatty())
-        )
+        at_keyboard = keyboard if keyboard is not None else (stream is None and sys.stdin.isatty())
         asker = Asker(say) if at_keyboard else None
         drive = DriveSession(
             robot,
@@ -883,10 +808,8 @@ async def run_drive(
             pilot=pilot,
             goals=run_dir / "goals",
             goal_verbs=goal_verbs,
-            ask=PageAsker(front, say) if front is not None else asker,
+            ask=asker,
             yes=args.yes,
-            goal_view=front.goal_view if front is not None else None,
-            goal_frames=front.frame if front is not None else None,
             settings=settings,
             tell=lambda text: say(f"{'brake':<8} {text}"),
         )
@@ -919,54 +842,30 @@ async def run_drive(
             # the policy server the arm hands its segments to, as a run's record names it,
             # `--accept-other-frame` and `--no-async-chunks` among what it says
             **({"policy": served} if (served := _served(adapter)) else {}),
-            # the front end the session's lines came through, only where it was not a
-            # terminal, so every record from a terminal reads as it did (`roboglot.front`)
-            **({"front": "jsonl"} if front is not None else {}),
         )
         say(f"{'drive':<8} {name}: type a command, a goal, or help; Enter brakes")
-        if front is not None:
-            await drive_from_jsonl(drive, front, ops, say=say)
-        elif at_keyboard and asker is not None:
+        if at_keyboard and asker is not None:
             await drive_from_keyboard(drive, asker, say=say)
         else:
             await drive_from_pipe(drive, stream, say=say)
-    except Halted as e:
-        reason = str(e)
-        if not e.as_asked:
-            outcome = "aborted"
-            raise DriveError(reason) from None
-        say(f"{'ended':<8} {reason}")
     except Exception as e:
         outcome, reason = "error", f"{type(e).__name__}: {e}"
         raise
     except BaseException as e:
-        # every cancel the task was asked for was the page's Stop (`arrived`): no Ctrl-C was
-        # made, which asyncio would end the process on, so the session ends as the page's Stop
-        # ends it before the robot connects
-        the_pages = isinstance(e, asyncio.CancelledError) and 0 < _cancels() == page_presses[0]
         if isinstance(e, PRESSES) and sessions and sessions[0].closing:
-            # the keyboard or the page had closed its prompt and begun to close the commands, as
-            # `quit`, the end of its input or a second Ctrl-C has it do: the session had ended as
-            # asked, and this is a press during its close, as the same press is on a pipe
+            # the keyboard had closed its prompt and begun to close the commands, as `quit`, the
+            # end of its input or a second Ctrl-C has it do: the session had ended as asked, and
+            # this is a press during its close, as the same press is on a pipe
             closed_on = e
-            if not the_pages:
-                raise
-        elif the_pages:
-            outcome, reason = "aborted", PAGE_STOP_WHILE_CONNECTING
-            raise DriveError(reason) from None
         else:
             outcome, reason = "aborted", f"interrupted: {type(e).__name__}"
-            raise
+        raise
     finally:
         # what the session was ending on, if anything, which is what leaves it whatever the
         # close meets; and the cancels asked for so far, the press that ended it among them
         ending = sys.exc_info()[1]
         cancels = _cancels()
         pressed: BaseException | None = closed_on
-        # the page's Stop is a press in the close only where the robot began to connect: one sent
-        # before it has refused the session already, and taken again here it said an arm nothing
-        # had connected to was holding where it stopped
-        folding[0] = connecting
 
         def tell(text: str) -> None:
             """A line for the person who pressed, which the record keeps as a run's keeps it."""
@@ -999,7 +898,7 @@ async def run_drive(
         )
         if note := getattr(adapter, "close_note", None):
             # the close's own line, which `_close_robot` gives the logger alone, a bare line on
-            # stderr: in the record too, which `roboglot log` replays and the page shows
+            # stderr: in the record too, which `roboglot log` replays
             try:
                 event_log.emit("note", text=str(note))
             except Exception as e:
@@ -1038,17 +937,9 @@ async def run_drive(
         end("the session's summary.json was not written", lambda: transcript.write_summary(summary))
         end("the session's run_end was not recorded", lambda: record("run_end", **summary))
         end("the session's record was not closed", transcript.close)
-        if front is not None:
-            end(
-                "the page was not told the session finished",
-                functools.partial(
-                    front.finished, outcome, reason, run_dir=run_dir, summary=summary
-                ),
-            )
-        the_pages = 0 < _cancels() == page_presses[0] and not isinstance(pressed, KeyboardInterrupt)
-        if ending is None and not the_pages and (pressed is not None or _cancels() > cancels):
+        if ending is None and (pressed is not None or _cancels() > cancels):
             # a press during the close, which the close carried on through, goes on up once the
-            # session has ended in order, as the Ctrl-C it was; the page's Stop raises nothing
+            # session has ended in order, as the Ctrl-C it was
             raise pressed if pressed is not None else asyncio.CancelledError()
         if ending is None and failed:
             raise failed[0]

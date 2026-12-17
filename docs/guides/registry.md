@@ -596,8 +596,7 @@ robot token is sent to and the pose an arm folds to as it connects, and a projec
 somebody else brings its `.env` along.
 
 Every command that reads the registry refuses it, `run`, `drive`, `serve-mcp`, `doctor`,
-`robot`, `team` and `policy endpoint` among them, and so do the runs the page starts. The
-command says, and exits 1:
+`robot`, `team` and `policy endpoint` among them. The command says, and exits 1:
 
 ```
 ✗ error: ROBOGLOT_REGISTRY_DIR comes from a .env file here, and robots and teams are read only from

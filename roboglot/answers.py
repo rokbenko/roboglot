@@ -4,14 +4,14 @@ A run asks four questions: the confirm gate's before a gated verb, the pilot's d
 task (`decide`), whether the arm did it (`judge`, for a pilot that cannot tell) and whether anybody
 is watching a body that cannot see a fall (`acknowledge`). Whoever answers is handed in. A
 terminal's prompt and every standing answer reply at once. A drive session's goals put theirs to
-the person at the session's keyboard or page while the session goes on reading lines, and the
-reply comes later, from a coroutine. `answered` takes either.
+the person at the session's keyboard while the session goes on reading lines, and the reply
+comes later, from a coroutine. `answered` takes either.
 
 A coroutine is truthy, so a site that called an asker and took what came back for the answer
 would read every question a session's goal put as a yes nobody gave. Every site goes through
 here, and a test reads the code for one that does not (`tests/test_answers.py`).
 
-While a later answer is awaited the run's abort is watched beside it: a Stop, a failing heartbeat
+While a later answer is awaited the run's abort is watched beside it: a stop, a failing heartbeat
 or a newer command takes the question back, which raises `QuestionWithdrawn`, recorded as a
 question nobody answered and never as a no."""
 
@@ -28,8 +28,8 @@ if TYPE_CHECKING:
 
 
 class QuestionWithdrawn(Exception):
-    """A question taken back before anybody answered it: by a stop, by the page going away, or
-    by nobody answering in time."""
+    """A question taken back before anybody answered it: by a stop, by the terminal that gave a
+    goal going away, or by nobody answering in time."""
 
 
 WITHDRAWN = "the run was stopped"
@@ -54,8 +54,8 @@ _CONFIRM_NOTE: contextvars.ContextVar[str] = contextvars.ContextVar(
 def noting(note: str) -> Iterator[None]:
     """`confirm_question` says `note` after the call while this lasts. The executor puts it around
     the question it asks for a verb with one (`Verb.confirm_note`): every asker writes the question
-    from the verb's name and its arguments alone, the terminal's, the page's and a drive session's,
-    and each is called inside it."""
+    from the verb's name and its arguments alone, the terminal's, a goal's terminal's and a drive
+    session's, and each is called inside it."""
     token = _CONFIRM_NOTE.set(note)
     try:
         yield
@@ -99,7 +99,7 @@ async def answered(
         return bool(said)
     if abort is not None and abort.is_set():
         # stopped before it was put: a coroutine that never ran has shown nobody anything, and
-        # the page is not handed a question only to see it taken back
+        # nobody is handed a question only to see it taken back
         if inspect.iscoroutine(said):
             said.close()
         else:

@@ -86,8 +86,7 @@ updates:
       - dependency-name: "ultralytics"
         versions: [">=8.4.124"]
       # google-genai 2.34, behind roboglot[gemini] and roboglot[all], pins websockets>=13.0.0,<18.0,
-      # and streamlit 1.67, behind roboglot[ui], pins websockets>=12.0.0,<18, so 17.x can still
-      # come in the group.
+      # so 17.x can still come in the group.
       - dependency-name: "websockets"
         versions: [">=18.0"]
       # dm-tree 0.1.10, behind roboglot-lerobot[vla], wants numpy>=2.3.2 on Python 3.14 and later,

@@ -43,14 +43,12 @@ from roboglot.glotfile.schema import (
 )
 from roboglot.keys import ConsoleKeys, console_keys, in_the_background
 from roboglot.log import (
-    A_PAGE,
     A_PERSON,
     A_PIPE,
     EventLog,
     LoggedTransport,
     Tally,
     a_person_was_asked,
-    answered_over,
     asked_on,
     counting,
     who_answered,
@@ -1673,9 +1671,9 @@ class Executor:
             # A backend may decline a standing answer for one of its verbs: `--yes`, a team's
             # standing answer and the MCP server answer nobody, so the verb is refused before
             # its confirm is put (`Verb.no_standing_answer`, ADR-0078). The CLI's own question on
-            # a pipe is left as it is, and so is what a person answers, at a terminal or over the
-            # page's channel, which a record names as the channel's.
-            answerers = (A_PERSON, A_PAGE, A_PIPE)
+            # a pipe is left as it is, and so is what a person answers, at a terminal or at the
+            # terminal that gave a goal.
+            answerers = (A_PERSON, A_PIPE)
             if verb.no_standing_answer and who_answered(self.confirm) not in answerers:
                 reason = (
                     f"{name} is answered by a person on this robot, each time, while nobody is "
@@ -1780,12 +1778,9 @@ class Executor:
                 )
             # The same care in the gate's own reason, which said `a human said yes` however the
             # answer arrived. Under `--yes`, a team's standing answer or a pipe on stdin the
-            # gate really did open, and the record should say that and not name a witness. An
-            # answer over the page's channel opens it as a person's does, and is named as the
-            # channel's, since whatever started the run with `--front jsonl` may have given it.
+            # gate really did open, and the record should say that and not name a witness.
             said = ("yes" if answer else "no") if asked else ("allowed" if answer else "denied")
-            who = answered_over(where.get("channel"), "a human")
-            agreed = f"{who} said {said}" if asked else f"the confirm gate was {said}"
+            agreed = f"a human said {said}" if asked else f"the confirm gate was {said}"
             self._emit(
                 "gate",
                 name=name,

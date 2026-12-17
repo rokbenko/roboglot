@@ -277,7 +277,7 @@ How `move_joints` works underneath:
    * **`roboglot run --yes`** runs the task with every `move_joints` refused in those words, and
      the pilot hears them. Without `--yes` it asks at the terminal, and a person's yes, or a
      script's on stdin, clears the move.
-   * **`roboglot drive`** asks the person at its keyboard, or in its page, for each move, and
+   * **`roboglot drive`** asks the person at its keyboard for each move, and
      under `--yes` the move is refused the same way.
    * **An MCP session** asks nobody, so with or without `--yes` the move is refused, and a task
      that needs one is run from a terminal instead.

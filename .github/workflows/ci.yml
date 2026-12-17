@@ -331,7 +331,7 @@ jobs:
           for adapter in adapters/*/; do editable+=(-e "$adapter"); done
           uv pip install --python "$RUNNER_TEMP/lowest" --resolution lowest-direct "${editable[@]}" --group dev
       - name: Which releases this run is about
-        run: uv pip freeze --python "$RUNNER_TEMP/lowest" | grep -iE '^(typer|rich|pydantic|pyyaml|numpy|pillow|segno|python-dotenv|mcp|anyio|cryptography|prompt-toolkit|anthropic|openai|google-genai|typesafe-sdk)=='
+        run: uv pip freeze --python "$RUNNER_TEMP/lowest" | grep -iE '^(typer|rich|pydantic|pyyaml|numpy|pillow|python-dotenv|mcp|anyio|cryptography|prompt-toolkit|anthropic|openai|google-genai|typesafe-sdk)=='
       - name: The suite on them
         run: |
           "$RUNNER_TEMP/lowest/bin/python" -m pytest -n auto -m "not serial" --junitxml="${{ runner.temp }}/junit/tests.xml"
@@ -490,7 +490,7 @@ jobs:
           PY
           ! ./bare/bin/roboglot run hello-world --llm fake 2>err.txt
           grep -q "no robot adapter is installed" err.txt
-      - name: The core carries no OpenCV, and its detector and its QR code work without it
+      - name: The core carries no OpenCV, and its detector works without it
         shell: bash
         run: |
           set -euo pipefail
@@ -498,12 +498,10 @@ jobs:
           ./bare/bin/python - <<'PY'
           from PIL import Image, ImageDraw
           from roboglot.perception.color_blob import ColorBlobDetector
-          from roboglot.webui.launch import qr_lines
           frame = Image.new("RGB", (256, 256), (90, 110, 90))
           ImageDraw.Draw(frame).ellipse((100, 100, 150, 150), fill=(255, 140, 0))
           found = ColorBlobDetector().detect(frame)
           assert [d.label for d in found] == ["ball"], found
-          assert qr_lines("http://192.168.1.23:8501/?token=abc")
           PY
       - name: One adapter installed is one adapter usable
         shell: bash
@@ -567,48 +565,6 @@ jobs:
       - name: Failed tests, in the job's summary
         if: ${{ !cancelled() }}
         run: uv run --no-project python scripts/ci_failed_tests.py "${{ runner.temp }}/junit/bridges.xml"
-
-  ui:
-    name: ui · the page roboglot ui serves
-    needs: changes # a pull request of pages alone runs none of this
-    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
-    runs-on: ubuntu-latest
-    # The files that need Streamlit, with it installed: the page's screens, its token, and a
-    # goal, a chat and a Stop run through it end to end. The page's plain modules and the JSON
-    # front end it drives run in `test`, on all nine cells, without Streamlit, which is how a core
-    # install stays free of it.
-    #
-    # Not a matrix: the page reaches its runs through pipes, which `test` covers on every OS, and
-    # what this job adds is Streamlit itself, which is the same on each.
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-        with:
-          version: "0.13.15"
-          enable-cache: true # zizmor: ignore[cache-poisoning] no run here publishes what it builds
-      - name: Sync (dev + the ui extra, Streamlit and what it brings)
-        run: uv sync --python 3.12 --extra ui
-      - name: Types, with Streamlit's own present
-        run: uv run mypy roboglot/webui
-      - name: The page, and a goal, a chat and a Stop run through it
-        run: uv run pytest tests/test_webui_app.py tests/test_webui_options.py tests/test_webui_jobs.py tests/test_webui_catalog.py --junitxml="${{ runner.temp }}/junit/ui.xml"
-      - name: roboglot ui starts and answers
-        run: |
-          uv run roboglot ui --port 8599 --no-browser > ui.log 2>&1 &
-          page=$!
-          for _ in $(seq 1 60); do curl -fsS http://127.0.0.1:8599/_stcore/health && break; sleep 1; done
-          curl -fsS http://127.0.0.1:8599/_stcore/health
-          # said once the page answers, from a thread of its own, so it may trail the health check.
-          # Looked for and never printed: the line carries the page's token, and this log is public
-          for _ in $(seq 1 20); do grep -q "roboglot ui: http://127.0.0.1:8599" ui.log && break; sleep 1; done
-          grep -q "roboglot ui: http://127.0.0.1:8599" ui.log || { sed -E 's/token=[^ &]+/token=(hidden)/g' ui.log; exit 1; }
-          kill "$page"
-      - name: Failed tests, in the job's summary
-        if: ${{ !cancelled() }}
-        run: uv run --no-project python scripts/ci_failed_tests.py "${{ runner.temp }}/junit/ui.xml"
 
   onboard:
     name: onboard · py3.12 · bleak and dbus-fast
@@ -801,7 +757,7 @@ jobs:
   # pages alone skips most, passes here.
   ok:
     name: ok
-    needs: [changes, lint, types, test, coverage, lowest, vendors, packaging, bridges, ui, onboard, policy, workflows, docs]
+    needs: [changes, lint, types, test, coverage, lowest, vendors, packaging, bridges, onboard, policy, workflows, docs]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     # It takes seconds. Without a limit, a hang would run to GitHub's six hours.

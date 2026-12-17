@@ -216,7 +216,7 @@ def _not_owner_only(fd: int) -> str | None:
 
 
 def _say_on_stderr(line: str) -> None:
-    """One line on stderr, where there is one: a page or a service may have none."""
+    """One line on stderr, where there is one: a service may have none."""
     if sys.stderr is not None:
         sys.stderr.write(line + "\n")
         sys.stderr.flush()
@@ -1364,8 +1364,8 @@ def files_robots_refused(
     task: str, robots: Sequence[FilesRobot], *, asked: bool
 ) -> tuple[str, str]:
     """The line a refusal says and its hint: `asked` once a person was asked and gave no yes (a
-    no, no answer, a press), else for a command with nobody to ask (a pipe, a file, the page, an
-    MCP server). The hint names the robots on purpose, in the flags that do."""
+    no, no answer, a press), else for a command with nobody to ask (a pipe, a file, an MCP
+    server). The hint names the robots on purpose, in the flags that do."""
     one = len(robots) == 1
     if asked:
         line = f"nobody said yes to connecting {_listed(robots)}, which the task file {task} names"
@@ -1465,8 +1465,8 @@ async def probe_entry(
     if adapter is not None and not closed:
         with contextlib.suppress(Exception):
             # bounded as the close of a probe that answered is: a close that waits on a dead
-            # peer held `robot list --probe` and the page's probe for ever, and one that did not
-            # finish may still hold that peer, so the answer says so
+            # peer held `robot list --probe` for ever, and one that did not finish may still hold
+            # that peer, so the answer says so
             try:
                 await asyncio.wait_for(adapter.close(), timeout=timeout_s)
             except TimeoutError:
