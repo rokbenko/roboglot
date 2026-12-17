@@ -13,6 +13,8 @@ import string
 from pathlib import Path
 
 from roboglot_caap.cell.read import (
+    PAN_AXIS_X_M,
+    POCKET_M,
     RUNNER_RATE_HZ,
     VERSION,
     CellError,
@@ -21,7 +23,6 @@ from roboglot_caap.cell.read import (
     cap_speed,
     cell_path,
 )
-from roboglot_caap.so101 import chain
 
 TURNS = {
     "shoulder_pan": "turns the arm clockwise seen from above, to its right",
@@ -147,18 +148,15 @@ travel:
   wrist_roll:
   gripper:
 
-# The box every plan stays inside, [low, high] in metres. Keep the low end of x off the base, as
-# the planner never checks the arm against itself; the low end of z is the lowest the jaws'
-# pocket may go. CaaP's box, never checked on a table: x [0.08, 0.35], y [-0.25, 0.25],
-# z [0.01, 0.30].
+# The box every plan stays inside, [low, high] in metres. x starts in front of the shoulder's
+# turning axis, past $behind_m, and well off the base, as the planner never checks the arm against
+# itself. The low end of z is the lowest the jaws' pocket may go, at least $pocket_mm mm above the
+# table the spots put, as the tip can be that far below the pocket. CaaP's box, never checked on
+# a table: x [0.08, 0.35], y [-0.25, 0.25], z [0.01, 0.30].
 workspace:
   x:
   y:
   z:
-
-# A program's time on the arm in seconds, one manipulate segment: $segment_max at the most.
-# CaaP gave each episode 40.
-budget_s: 40
 
 # Points on the table measured with a ruler from the base's origin, and the five arm joints read
 # with the jaws' tip on each: cell show fits the chain's offsets from three or more, spread near
@@ -176,17 +174,14 @@ to fill in (`template`)."""
 
 def template(robot: str) -> str:
     """The template for `robot`'s cell, as `new_cell` writes it."""
-    from roboglot.glotfile.schema import SEGMENT_MAX_S
-
-    behind_m = chain.BODIES["shoulder"].pos[0]
     return TEMPLATE.substitute(
         robot=robot,
         version=VERSION,
-        behind_mm=f"{behind_m * 1000:.1f}",
-        behind_m=f"{behind_m:.4f}",
+        behind_mm=f"{PAN_AXIS_X_M * 1000:.1f}",
+        behind_m=f"{PAN_AXIS_X_M:.4f}",
+        pocket_mm=f"{POCKET_M * 1000:.1f}",
         rate=f"{RUNNER_RATE_HZ:g}",
         cap=f"{cap_speed():g}",
-        segment_max=f"{SEGMENT_MAX_S:g}",
         **TURNS,
     )
 

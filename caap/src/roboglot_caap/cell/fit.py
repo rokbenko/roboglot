@@ -10,9 +10,8 @@ chain's own Jacobian), and says how far each mark is from its tip before the fit
 It suggests and never writes: `roboglot caap cell show` prints what it found, and a person who
 takes it copies the offsets into the cell's `chain`. What it cannot tell:
 
-- the wrist roll's offset, which it keeps as the cell gives it: the tip sits a few millimetres off
-  the roll's axis (`roll_lever_m`), so a degree of roll moves it a tenth of a millimetre or so,
-  below what a ruler reads;
+- the wrist roll's offset, which it keeps as the cell gives it: the tip sits 12 mm off the roll's
+  axis (`roll_lever_m`), so a degree of roll moves it about 0.2 mm, as little as a ruler reads;
 - the signs, which it takes from the cell: a sign the wrong way round is a fit that leaves the
   marks far off, and says so in its distances;
 - anything finer than the readings: `report_state()` prints whole degrees, so each joint can be
@@ -23,7 +22,9 @@ takes it copies the offsets into the cell's `chain`. What it cannot tell:
 
 Three marks give nine numbers for four offsets, the fewest it fits from. Marks spread over the
 table, near and far, left and right, tell the offsets apart; marks bunched together cannot, and
-each offset's standard error (`stderr_deg`) says how well the marks pinned it down.
+each offset's standard error (`stderr_deg`) says how well the marks pinned it down. Where the
+marks do not tell an offset at all, as three readings of one mark do not, its standard error is
+infinite and the note says so, however small the misses left after the fit.
 """
 
 from __future__ import annotations
@@ -60,6 +61,14 @@ than leaping past it into another branch of the arm."""
 SETTLED_DEG = 1e-9
 """A step smaller than this, in degrees, on every offset, is a fit that has settled."""
 
+TOLD_REL = 1e-9
+"""A way of moving the offsets together that moves the tips this little, against the way that
+moves them most, is one the marks do not tell: what it changes, no mark sees."""
+
+SHARE_TOL = 1e-6
+"""An offset with a share above this in a way the marks do not tell is an offset they do not
+tell, however well they pin the others."""
+
 
 @dataclass(frozen=True)
 class MarkFit:
@@ -92,12 +101,23 @@ class Fit:
     def note(self) -> str:
         """What the fit can and cannot tell, for a person reading it."""
         start = "the cell's offsets" if self.started_from_cell else "0 on every joint"
+        roll = (
+            "kept as the cell gives it"
+            if self.started_from_cell
+            else "left at 0, as the cell gives no offsets yet"
+        )
         said = (
             f"fitted from {len(self.marks)} marks, starting from {start}; the wrist roll's "
-            f"offset is kept as the cell gives it, since the tip is "
-            f"{self.roll_lever_m * 1000:.0f} mm off the roll's axis and a degree of roll moves "
-            f"it {_roll_mm_per_deg(self.roll_lever_m):.2f} mm; it suggests, and writes nothing"
+            f"offset is {roll}, since the tip is {self.roll_lever_m * 1000:.0f} mm off the "
+            f"roll's axis and a degree of roll moves it "
+            f"{_roll_mm_per_deg(self.roll_lever_m):.2f} mm; it suggests, and writes nothing"
         )
+        untold = [joint for joint, err in self.stderr_deg.items() if math.isinf(err)]
+        if untold:
+            said += (
+                f"; the marks do not tell {', '.join(untold)}, so those offsets are no "
+                "suggestion: spread the marks over the table, near and far, left and right"
+            )
         if not self.settled:
             said += f"; it did not settle in {MAX_STEPS} steps, so check the signs and the marks"
         return said
@@ -161,6 +181,31 @@ def _distances(misses: np.ndarray) -> np.ndarray:
     return np.linalg.norm(misses.reshape(-1, 3), axis=1)
 
 
+def _stderr(jac: np.ndarray, misses: np.ndarray, readings: int) -> list[float]:
+    """Each fitted offset's standard error: the misses' spread left after the fit, over how
+    strongly the marks pull on that offset (the diagonal of (J^T J)^-1, through J's singular
+    values). An offset with a share in a way the marks do not tell (`TOLD_REL`) is told by none
+    of them, and its error is infinite: else a fit the marks leave free to match exactly would
+    have its misses at 0, and a standard error of 0 with them. The spread is over the numbers
+    left once the fit has taken what it can tell, counting a mark copied whole as one
+    (`readings`): with none left there is nothing to judge an error by, and every error is
+    infinite."""
+    _, values, ways = np.linalg.svd(jac, full_matrices=False)
+    if values.size == 0 or not values[0] > 0:
+        return [math.inf] * len(FITTED)
+    told = values > values[0] * TOLD_REL
+    spare = 3 * readings - int(told.sum())
+    spread = float(misses @ misses) / spare if spare > 0 else math.inf
+    out: list[float] = []
+    for j in range(len(FITTED)):
+        if np.any(np.abs(ways[~told, j]) > SHARE_TOL):
+            out.append(math.inf)
+            continue
+        variance = spread * float(np.sum((ways[told, j] / values[told]) ** 2))
+        out.append(math.sqrt(variance) if math.isfinite(variance) else math.inf)
+    return out
+
+
 def fit_marks(
     marks: Iterable[Mark],
     *,
@@ -198,15 +243,8 @@ def fit_marks(
     assert jac is not None
     after = _distances(misses)
 
-    # each offset's standard error: the misses' spread left after the fit, over how strongly
-    # the marks pull on that offset; an offset the marks do not pull on is told by none of them
-    spare = misses.size - len(FITTED)
-    spread = float(misses @ misses) / spare if spare > 0 else math.inf
-    try:
-        cov = np.linalg.inv(jac.T @ jac) * spread
-        stderr = [math.sqrt(v) if v >= 0 and math.isfinite(v) else math.inf for v in np.diag(cov)]
-    except np.linalg.LinAlgError:
-        stderr = [math.inf] * len(FITTED)
+    readings = {(tuple(float(m.joints[j]) for j in ARM), m.x_m, m.y_m) for m in marks}
+    stderr = _stderr(jac, misses, len(readings))
 
     return Fit(
         offsets_deg={joint: wrap_deg(float(v)) for joint, v in zip(ARM, offsets, strict=True)},

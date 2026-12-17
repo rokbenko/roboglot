@@ -85,7 +85,7 @@ def test_a_pass_on_another_program_cell_or_version_counts_for_nothing(cell: Cell
     sha = program_sha256(SOURCE)
     assert not has_passed(program_sha256(SOURCE + "# changed\n"), cell, version=VERSION)
     assert not has_passed(sha, cell, version="1.2.4")
-    _write(cell.registry, _cell(budget_s=39.0))
+    _write(cell.registry, _cell(speeds={"arm_deg_s": 29.0, "gripper_per_s": 40.0}))
     measured_again = load_cell(ROBOT, registry_dir=cell.registry)
     assert measured_again.sha256 != cell.sha256
     assert not has_passed(sha, measured_again, version=VERSION)
@@ -191,6 +191,14 @@ def test_a_name_or_summary_with_a_unicode_line_separator_stays_one_pass(cell: Ce
     done = _record(cell, program="a\u2028b\x85c.py", summary={"said": "x\u2029y", "ok": True})
     assert list(passes(cell.registry)) == [done]
     assert done.program == "a\u2028b\x85c.py"
+
+
+def test_a_line_nested_past_jsons_recursion_vouches_for_nothing(cell: Cell) -> None:
+    with open(passes_path(cell.registry), "ab") as out:
+        out.write(b"[" * 200_000 + b"]" * 200_000 + b"\n")
+    done = _record(cell)
+    assert list(passes(cell.registry)) == [done]
+    assert has_passed(program_sha256(SOURCE), cell, version=VERSION)
 
 
 def test_no_record_is_no_pass_and_reading_writes_nothing(cell: Cell) -> None:
