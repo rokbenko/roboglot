@@ -29,11 +29,11 @@ classifiers = [
 # A family over the rosbridge package's binding (ADR-0075): its roslibpy plumbing and its VERIFIED
 # protocol refs are that package's, so both move with this one, and scripts/set_version.py moves
 # both windows.
-dependencies = ["roboglot>=0.36.0,<0.37", "roboglot-rosbridge>=0.36.0,<0.37"]
+dependencies = ["roboglot>=0.37.0,<0.38", "roboglot-rosbridge>=0.37.0,<0.38"]
 
 [project.optional-dependencies]
 # roslibpy, through the binding's own extra, so the two can never ask for different ones
-sdk = ["roboglot-rosbridge[sdk]>=0.36.0,<0.37"]
+sdk = ["roboglot-rosbridge[sdk]>=0.37.0,<0.38"]
 
 [project.entry-points."roboglot.adapters"]
 rosarm = "roboglot_rosarm"

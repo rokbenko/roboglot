@@ -9,6 +9,41 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
 
 ## [Unreleased]
 
+## [0.37.0] — 2026-12-17
+
+0.37.0 makes Roboglot smaller, at the project owner's word and with no release of warning: Python
+3.11, the page that `roboglot ui` served and the decision LLMs are gone. The terminal is now the
+one way a person talks to a robot through Roboglot, Claude still reaches one through
+`roboglot serve-mcp`, and the turns a decision LLM took are the pilot LLM's again.
+
+Roboglot and its eight adapters need Python 3.12 or newer, and 3.12 to 3.15 stay supported. On
+3.11, pip and a uv project go on bringing 0.36. The programs under `bridge/` that run on a robot's
+own computer keep the Python they ask for, 3.10 on a Jetson.
+
+`roboglot ui` is gone, with its page, the extra `roboglot[ui]`, Streamlit, segno and the hidden
+`--front jsonl` the page drove runs through. A goal that `roboglot onboard goal` gave names its own
+stops, where it used the page's words, a second Ctrl-C at its terminal while the arm folds stops
+the fold, and a Ctrl-C at one of its questions is a person's stop.
+
+The decision LLMs are gone: TypeSafe's Jev, OpenAI's Decisions API, Kev, OpenJev, OpenDecision,
+Laya and a decision server of your own, with the stepper, five flags on `roboglot run` and
+`roboglot drive`, the extras `roboglot[decision]` and `roboglot[laya]`, ten variables, drive's fast
+lane and the Microduck's `watch`. At `roboglot drive` a call typed out still runs at once, and a
+goal in your own words goes to the pilot LLM.
+
+No change in this release has run on a robot. The one robot Roboglot has run on, an SO-101, last ran
+on 2026-11-14, on 0.34.0.
+
+What changes for you: run Roboglot on Python 3.12 or newer. Where you used the page, use the
+terminal: `roboglot run` for a goal, `roboglot drive` for one command at a time, `roboglot log` for
+a run, `roboglot memory` for what a robot remembers, and `roboglot robot add` and
+`roboglot policy` to set one up. Drop `--decision-llm`, `--decision-url`, `--decision-key`,
+`--decision-mode`, `--decision-frames` and `--no-decision-frames` from your commands and
+`--kind decision` from `roboglot list-models`, every variable a command now names on stderr as
+doing nothing from your `.env`, and `watch` from your task files, and uninstall `typesafe-sdk` and
+`laya` where 0.36.0 left them. The page's files in your Roboglot home, `ui.token`,
+`ui-setup.json`, `ui-qr.png` and `ui-open.html`, can be deleted.
+
 ### Changed
 
 - **A goal that `roboglot onboard goal` gave names its own stops.** Its run ended `aborted` for
@@ -13171,7 +13206,8 @@ First release: sim-first, honest about hardware.
 - The README hero is a scripted-pilot recording; a real-model recording needs an API key.
 - Non-Anthropic default model IDs are unverified; override with `ROBOGLOT_MODEL`.
 
-[Unreleased]: https://github.com/rokbenko/roboglot/compare/v0.36.0...HEAD
+[Unreleased]: https://github.com/rokbenko/roboglot/compare/v0.37.0...HEAD
+[0.37.0]: https://github.com/rokbenko/roboglot/compare/v0.36.0...v0.37.0
 [0.36.0]: https://github.com/rokbenko/roboglot/compare/v0.35.0...v0.36.0
 [0.35.0]: https://github.com/rokbenko/roboglot/compare/v0.34.0...v0.35.0
 [0.34.0]: https://github.com/rokbenko/roboglot/compare/v0.33.0...v0.34.0

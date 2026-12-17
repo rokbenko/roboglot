@@ -119,7 +119,7 @@ have a log.
     name. On 2026-09-23 it was, when its rest pose was recorded.
   - **The hardware checklist's *What to report*,** six things still chosen against Feetech's
     documentation rather than measured ([ADR-0036](docs/adr/0036-what-the-arm-does-not-say.md)).
-- ⬜ **The SO-101 again, for what 0.14.0 to 0.36.0 changed and no log shows.** An arm of Rok's
+- ⬜ **The SO-101 again, for what 0.14.0 to 0.37.0 changed and no log shows.** An arm of Rok's
   own arrived on 2026-10-30, and `e166` to `e181` and `e208` to `e219` in
   [docs/examples/lerobot](docs/examples/lerobot/README.md) put these bench steps on the run
   sheet.
@@ -181,6 +181,9 @@ have a log.
     an arm it finds away from its rest pose, and a press during that count, while the arm
     connects or during the fold a run ends with, whatever ended the run, which leaves the arm
     where it stands with its torque on.
+  - **0.37.0:** a second Ctrl-C at the terminal of `roboglot onboard goal` during the fold a
+    goal's run ends with, which leaves the arm where it stands, and a Ctrl-C at one of its
+    questions, which stops the run as a person's press does.
 - ⬜ **A learned policy on the real SO-101.** Nobody has handed the arm to a policy through
   Roboglot. `manipulate`, `pick` through a policy server and `--controller vla` have run against
   stand-ins for the arm, and nowhere else
