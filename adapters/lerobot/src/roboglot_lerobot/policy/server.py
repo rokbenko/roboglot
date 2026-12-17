@@ -6,8 +6,9 @@ its inference in the process that owns the serial bus. The user starts this serv
 terminal of its own on the laptop or on a rented GPU reached through `ssh -L`, the way a board's
 daemon is started, and `client.py` reaches it with the protocol in `protocol.py`. It serves a
 LeRobot checkpoint named `--policy REPO@REVISION`, loaded and run by `pipeline.py`
-(`upstream_api.POLICY_PIPELINE`), and scripted policies (`--policy scripted:NAME`,
-`scripted.py`), which need no torch.
+(`upstream_api.POLICY_PIPELINE`), scripted policies (`--policy scripted:NAME`, `scripted.py`),
+which need no torch, and programs (`--policy program:PATH --robot NAME`), which roboglot-caap reads,
+checks and runs in its sandbox (`roboglot_caap.served`), imported only to serve one.
 
 It is a standard library `ThreadingHTTPServer` in the shape of the Jetson host daemon
 (`bridge/jetson/roboglot_jetson_hostd.py`), and its bounds are that daemon's, copied here as
@@ -177,9 +178,22 @@ class ServeRefused(ValueError):
 # ── what is served ──────────────────────────────────────────────────────────────────────
 
 SCRIPTED = "scripted:"
+PROGRAM = "program:"
+"""`program:PATH`: a program for the arm, or a folder of them, which only a server started beside
+the arm serves, with `--robot` naming the arm whose cell and passes it reads."""
+PROGRAM_EXTRA = "roboglot[caap]"
 CHECKPOINT = pipeline.REPO_AT_REVISION
 """`owner/name@revision`: a Hub repository, always at a revision, so what a server loads cannot
 change under it between two runs."""
+NOT_FOR_A_PROGRAM = {
+    "--fps": "it runs at the rate its dry run played it at",
+    "--latency-s": "its runner declares none",
+    "--cameras": "it is handed every camera the arm has, by the camera's own name",
+    "--threads": "it runs in a sandboxed child of its own",
+    "--pin": "it names no checkpoint to pin",
+}
+"""The flags that set how a checkpoint or a scripted policy is served and mean nothing for a
+program, and why, which its refusal says."""
 
 
 @dataclass(frozen=True)
@@ -203,6 +217,11 @@ class ServeOptions:
     pins: tuple[str, ...] = ()
     """`--pin REPO@REVISION`, each a model the checkpoint names inside itself, at the revision
     to fetch it at, a commit or a tag (`pipeline.pinned_models`, `pipeline.check_fixed`)."""
+    robot: str | None = None
+    """`--robot NAME`: the registered arm a program is served for, whose cell the server reads
+    and whose passes it holds each program to. Needed with `program:PATH`, refused without."""
+    registry_dir: str | None = None
+    """`--registry-dir`: the registry that arm is in, when it is not the default one."""
 
 
 def parse_cameras(text: str | None) -> dict[str, str]:
@@ -256,14 +275,15 @@ def bind_refusal(bind: str, behind_tls: bool) -> str | None:
 @dataclass(frozen=True)
 class Checked:
     """What `check_options` read off a `ServeOptions`: the policy as it was named, whether that
-    is a checkpoint, the latency it is served with, the JPEG quality it asks for, and which of
-    the arm's cameras is which of its images."""
+    is a checkpoint, the latency it is served with, the JPEG quality it asks for, which of the
+    arm's cameras is which of its images, and whether it is programs."""
 
     spec: str
     checkpoint: bool
     latency_s: float
     jpeg_quality: int | None
     cameras: dict[str, str]
+    program: bool = False
 
 
 def check_options(options: ServeOptions) -> Checked:
@@ -286,8 +306,12 @@ def check_options(options: ServeOptions) -> Checked:
         raise ServeRefused(why)
     spec = options.policy.strip()
     name = spec.removeprefix(SCRIPTED)
-    checkpoint = bool(CHECKPOINT.match(spec))
-    if spec.startswith(SCRIPTED):
+    program = spec.startswith(PROGRAM)
+    checkpoint = not program and bool(CHECKPOINT.match(spec))
+    if program:
+        if (why := _program_refusal(spec, options)) is not None:
+            raise ServeRefused(why)
+    elif spec.startswith(SCRIPTED):
         if name not in SCRIPTS:
             raise ServeRefused(
                 f"there is no scripted policy called {name!r}: the scripted ones are "
@@ -303,8 +327,14 @@ def check_options(options: ServeOptions) -> Checked:
         )
     else:
         raise ServeRefused(
-            f"--policy takes REPO@REVISION or scripted:NAME, not {spec!r}. The scripted ones are "
-            + ", ".join(f"{SCRIPTED}{n}" for n in SCRIPTS)
+            f"--policy takes REPO@REVISION or scripted:NAME, or {PROGRAM}PATH for programs, not "
+            f"{spec!r}. The scripted ones are " + ", ".join(f"{SCRIPTED}{n}" for n in SCRIPTS)
+        )
+    if not program and (options.robot is not None or options.registry_dir is not None):
+        flag = "--robot" if options.robot is not None else "--registry-dir"
+        raise ServeRefused(
+            f"{flag} goes with --policy {PROGRAM}PATH, which is served for one arm, the one whose "
+            f"cell its programs passed a dry run on, and {spec} is served for any arm it fits"
         )
     if (
         options.fps is not None
@@ -334,14 +364,47 @@ def check_options(options: ServeOptions) -> Checked:
             "--pin fixes the revision of a model a checkpoint names inside itself, and a "
             "scripted policy names none"
         )
-    return Checked(spec, checkpoint, float(latency), quality, cameras)
+    return Checked(spec, checkpoint, float(latency), quality, cameras, program)
 
 
-def served_policy(options: ServeOptions) -> tuple[PolicyRunner, wire.PolicyInfo]:
+def _program_refusal(spec: str, options: ServeOptions) -> str | None:
+    """Why `--policy program:PATH` cannot be served with `options`, from their shape alone: no
+    file is read and nothing of roboglot-caap imported, which `served_policy` does."""
+    if not spec.removeprefix(PROGRAM).strip():
+        return f"--policy {PROGRAM}PATH names a .py file, or a folder of them, and names none here"
+    if not (options.robot or "").strip():
+        return (
+            f"--policy {spec} needs --robot NAME, the arm it is served for: a program reaches "
+            "only the arm whose cell it passed a dry run on, and the server reads that cell"
+        )
+    given = {
+        "--fps": options.fps,
+        "--latency-s": options.latency_s,
+        "--cameras": options.cameras,
+        "--threads": options.threads,
+        "--pin": options.pins or None,
+    }
+    named = [flag for flag, value in given.items() if value is not None]
+    if not named:
+        return None
+    flags = named[0] if len(named) == 1 else f"{', '.join(named[:-1])} and {named[-1]}"
+    return (
+        f"{flags} set how a checkpoint or a scripted policy is served, and not a program: "
+        + "; ".join(f"{flag}, since {NOT_FOR_A_PROGRAM[flag]}" for flag in named)
+    )
+
+
+def served_policy(
+    options: ServeOptions, *, say: Callable[[str], None] | None = None
+) -> tuple[PolicyRunner, wire.PolicyInfo]:
     """The runner `options` names and what the server will say it is serving, or a
     `ServeRefused` for anything that would make a server not worth starting: every flag first,
-    before anything is built (`check_options`), then what only the built policy can say."""
+    before anything is built (`check_options`), then what only the built policy can say. `say`
+    is handed a line as each episode of a program ends, `log.info` unless given, and nothing
+    for any other policy."""
     checked = check_options(options)
+    if checked.program:
+        return _served_programs(options, checked, say or log.info)
     spec, latency, quality = checked.spec, checked.latency_s, checked.jpeg_quality
     checkpoint, cameras = checked.checkpoint, checked.cameras
     name = spec.removeprefix(SCRIPTED)
@@ -396,6 +459,51 @@ def served_policy(options: ServeOptions) -> tuple[PolicyRunner, wire.PolicyInfo]
         jpeg_quality=quality,
         cameras=cameras,
         loaded=list(loaded.loaded) if loaded else [],
+    )
+    return runner, info
+
+
+def _served_programs(
+    options: ServeOptions, checked: Checked, say: Callable[[str], None]
+) -> tuple[PolicyRunner, wire.PolicyInfo]:
+    """The programs `--policy program:PATH` names, served for `--robot`, as roboglot-caap builds
+    them (`roboglot_caap.served`), imported here and nowhere else in this package, or a
+    `ServeRefused` in its words. A program's runner answers a chunk of up to the wire's longest,
+    so the server cuts none, and declares no latency."""
+    try:
+        from roboglot_caap import served as programs
+    except ImportError:
+        raise ServeRefused(
+            f"--policy {checked.spec} serves programs, which need roboglot-caap: uv pip install "
+            f"'{PROGRAM_EXTRA}'"
+        ) from None
+    try:
+        runner = programs.serve_programs(
+            checked.spec.removeprefix(PROGRAM).strip(),
+            (options.robot or "").strip(),
+            registry_dir=options.registry_dir,
+            say=say,
+        )
+    except programs.NotServed as e:
+        raise ServeRefused(str(e)) from None
+    features = runner.features()
+    info = wire.PolicyInfo(
+        protocol=wire.PROTOCOL,
+        protocol_version=wire.PROTOCOL_VERSION,
+        server_version=__version__,
+        policy=f"{PROGRAM}{runner.label}",
+        features=wire.PolicyFeatures(),
+        rate_hz=float(features.rate_hz),
+        rate_source=features.rate_source,
+        chunk_size=wire.MAX_CHUNK,
+        n_action_steps=wire.MAX_CHUNK,
+        per_tick=features.per_tick,
+        gpu=False,
+        latency_s=runner.latency_s(),
+        threads=None,
+        jpeg_quality=checked.jpeg_quality,
+        cameras={},
+        loaded=runner.loaded,
     )
     return runner, info
 
@@ -1273,6 +1381,14 @@ class Served:
     def token(self) -> str:
         return self.app.token
 
+    @property
+    def start_rows(self) -> list[tuple[str, str]]:
+        """What the policy says of itself at the start, as (label, text) rows, beyond what its
+        description says: for programs, the arm's cell, and a row a program with its sha256 and
+        the segment its pass was checked against (`roboglot_caap.served.ServedPrograms`). None
+        for any other policy."""
+        return list(getattr(self.app.runner, "start_rows", ()))
+
     def wait(self) -> None:
         """Serve until Ctrl+C, which arrives here as a KeyboardInterrupt. A sleep in a loop,
         because a wait on an event with no timeout is one Windows does not interrupt."""
@@ -1288,12 +1404,16 @@ class Served:
         self.app.close()
 
 
-def open_server(options: ServeOptions, *, token: str | None = None) -> Served:
+def open_server(
+    options: ServeOptions, *, token: str | None = None, say: Callable[[str], None] | None = None
+) -> Served:
     """Check `options`, build the policy, settle the token and listen, or a `ServeRefused`
     that says why not. `token` is one held in memory rather than a file, which is what `policy
     check` serves the policy it checks with. Every flag is checked before anything is built
-    (`check_options`), the address and where the token comes from among them."""
-    runner, info = served_policy(options)
+    (`check_options`), the address and where the token comes from among them, and nothing
+    listens before the policy is built. `say` is handed a line as each episode of a program
+    ends (`served_policy`)."""
+    runner, info = served_policy(options, say=say)
     env: str | None = None
     if token is not None:
         path: Path | None = None
@@ -1323,8 +1443,9 @@ def describe(info: wire.PolicyInfo) -> list[tuple[str, str]]:
         f"{image.key} {image.width}x{image.height}" if image.width else f"{image.key} any size"
         for image in info.features.images
     )
+    kind = "a program" if info.policy.startswith(PROGRAM) else "a scripted policy"
     features = (
-        "whatever the arm has (a scripted policy)"
+        f"whatever the arm has ({kind})"
         if info.features.state is None and not info.features.images
         else f"state {info.features.state}, action {info.features.action}, images "
         f"{images or 'none'}"
@@ -1365,7 +1486,7 @@ def describe(info: wire.PolicyInfo) -> list[tuple[str, str]]:
         ("cameras", ", ".join(f"{k}={v}" for k, v in info.cameras.items()) or "none mapped"),
         ("state q01..q99", quantiles(info.state_quantiles)),
         ("action q01..q99", quantiles(info.action_quantiles)),
-        ("loaded", "; ".join(info.loaded) or "nothing, a scripted policy loads no repository"),
+        ("loaded", "; ".join(info.loaded) or f"nothing, {kind} loads no repository"),
     ]
 
 

@@ -177,7 +177,9 @@ class ProgramRunner:
     task's `budgets.episode_timeout_s` from `config` unless it is given, and `wall_s` its time on
     the wall's clock before its child is killed, twice the budget unless it is given. `answer_s`
     is how long one answer may take on the wall's clock. `host` makes each episode's host, a
-    fresh one each, `PolicyHost` by default.
+    fresh one each, `PolicyHost` by default. `on_end` is handed each episode's record once it is
+    final, on the episode's own thread, and whatever it raises is dropped: it is how a policy
+    server says how each episode ended, which `manipulate`, ok on its time either way, cannot.
 
     The program is checked before anything else (`roboglot_caap.runner.sandbox.check_ast`), and a
     program that fails the check, a rate outside the band or a time that is not a positive number
@@ -197,6 +199,7 @@ class ProgramRunner:
         wall_s: float | None = None,
         answer_s: float = PATIENCE_S,
         host: Callable[[], Host] = PolicyHost,
+        on_end: Callable[[EpisodeRecord], None] | None = None,
     ) -> None:
         errors = check_ast(source, mode="policy")
         if errors:
@@ -226,6 +229,7 @@ class ProgramRunner:
         self.wall_s = _seconds("wall_s", 2 * self.budget_s if wall_s is None else wall_s)
         self.answer_s = _seconds("answer_s", answer_s)
         self.host = host
+        self.on_end = on_end
         self.sha256 = hashlib.sha256(source.encode("utf-8")).hexdigest()
         self.senses_lock = threading.Lock()
         self._episode: _Episode | None = None
@@ -253,9 +257,10 @@ class ProgramRunner:
     def latency_s(self) -> float:
         return 0.0
 
-    def close(self) -> None:
-        """End the episode running, if one is, without waiting for it."""
-        self._stop_current(Ending("stopped", "the program's runner was closed"))
+    def close(self, reason: str = "the program's runner was closed") -> None:
+        """End the episode running, if one is, without waiting for it, `stopped` with `reason`:
+        a server that runs another program next says so, rather than that this one closed."""
+        self._stop_current(Ending("stopped", reason))
 
     # ── the record ──────────────────────────────────────────────────────────────────────
 
@@ -480,6 +485,9 @@ class _Episode:
             ending = self._ending_of(result)
         final = self.link.end(ending) if ending is not None else self.link.ending
         self._close(result, final)
+        if (on_end := self.runner.on_end) is not None:
+            with contextlib.suppress(Exception):
+                on_end(self.snapshot())
 
     def _ending_of(self, result: HostResult) -> Ending:
         if result.ok and result.returned == "done":

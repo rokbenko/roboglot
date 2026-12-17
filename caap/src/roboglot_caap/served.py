@@ -1,0 +1,459 @@
+"""Programs on the policy server: what `roboglot policy serve --policy program:PATH --robot NAME`
+serves. `roboglot_lerobot.policy.server` imports this module only when PATH names programs, so a
+server of anything else never loads roboglot-caap.
+
+PATH is one program, a `.py` file, or a folder of them, at most `MAX_PROGRAMS`, each named by its
+file's stem (`NAME_RULE`). All of what follows happens at the start, before the server listens,
+and anything that stops it is a `NotServed` that says what to do:
+
+- **The sandbox runs programs here**, or nothing is read: where its child cannot cap itself
+  (`sandbox_refusal`, Linux and macOS for now), the refusal is the host's own words.
+- **Read once, named by hash.** Each file is read once and its text kept, and never read again,
+  so a file changed after the start is not what runs. Its sha256 by CaaP's rule
+  (`roboglot_caap.passes.program_sha256`) is said at the start and in what the server says it
+  loaded (`loaded_line`), which the arm's record keeps and its client holds every reset to: a
+  server started again with other code is refused until the arm connects again.
+- **No cell, no program.** The arm's cell is read once too (`load_cell`), and gives the skills and
+  the planner everything they take (`skills_inputs`), fresh for each program.
+- **No pass, no program.** Each program needs a pass of a dry run of its own text on this cell as
+  it is, by this roboglot-caap (`passed_segments`). The refusal names every file without one, and
+  the command that gives one. A program runs with the arm's time of the segment its pass was
+  checked against, which the start says, since the server never learns the arm's task file.
+- **What the joints cannot say**, where the cube is and whether the jaws hold it, comes from the
+  arm's `Senses`, one for each program's runner, through one seam (`arm_senses`).
+
+`ServedPrograms` is the policy the server asks. The instruction a segment is reset with names the
+program it runs (`manipulate(instruction=pick_up)` runs `pick_up.py`), one `ProgramRunner` each,
+and an instruction that names none ends the segment with the names there are. Once an episode is
+over its ending is said in a line (`episode_line`): `manipulate` is ok on its time whether the
+program finished or the segment ended under it, and only the runner's record says which.
+"""
+
+from __future__ import annotations
+
+import math
+import os
+import re
+import stat
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+
+from roboglot.glotfile.schema import SEGMENT_MAX_S
+from roboglot_caap.cell import Cell, CellError, load_cell, skills_inputs
+from roboglot_caap.passes import caap_version, has_passed, passes, program_sha256
+from roboglot_caap.runner.policy_host import sandbox_refusal
+from roboglot_caap.runner.program import EpisodeRecord, ProgramRunner
+from roboglot_caap.runner.sandbox import MAX_SOURCE_CHARS, check_ast
+from roboglot_caap.so101.senses import Senses
+from roboglot_lerobot.policy.protocol import MAX_LOADED, MAX_TEXT_CHARS
+from roboglot_lerobot.policy.runner import Chunk, Features, Observation
+
+MAX_PROGRAMS = MAX_LOADED
+"""The most programs one server serves: each is a line of what it says it loaded, and the wire
+carries at most `MAX_LOADED` of those."""
+SUFFIX = ".py"
+MAX_NAME_CHARS = 64
+"""The longest name a program may have, well inside a line of what the server loaded, which says
+it with its sha256 and which the wire holds to `MAX_TEXT_CHARS`."""
+NAME = re.compile(rf"[A-Za-z_][A-Za-z0-9_]{{0,{MAX_NAME_CHARS - 1}}}\Z")
+NAME_RULE = (
+    f"a letter or _ first, then letters, digits and _, all ASCII and {MAX_NAME_CHARS} at most, "
+    "since an instruction names the program by it"
+)
+DEVICE = re.compile(r"(con|prn|aux|nul|com[0-9]|lpt[0-9])\Z", re.IGNORECASE)
+"""Names Windows keeps for a device whatever follows them, so that `con.py` would read the
+console, and wait on it, rather than a file. Refused on every system, so a folder of programs
+serves the same everywhere."""
+MAX_FILE_BYTES = 4 * MAX_SOURCE_CHARS + 3
+"""The most bytes a program can take: `MAX_SOURCE_CHARS` characters, four bytes each at most in
+UTF-8, and a byte-order mark. A longer file is no program the sandbox would run, and is not read
+past this."""
+SHOWN_ERRORS = 3
+"""How many of the sandbox's problems with a program a refusal quotes."""
+LABEL_CHARS = MAX_TEXT_CHARS // 2
+"""The longest a PATH's last part may be: it names what the server serves, after `program:`, on
+the wire and in the arm's record."""
+
+
+class NotServed(ValueError):
+    """Why a server of programs does not start, in one sentence that says what to do."""
+
+
+# ── the files ───────────────────────────────────────────────────────────────────────────
+
+
+@dataclass(frozen=True)
+class Program:
+    """One program as it was read at the start. `name` is its file's stem, which an instruction
+    names it by, and `path` the file as PATH gave it. `source` is its text with a byte-order mark
+    dropped and every line ending made LF, which is what runs, and `sha256` CaaP's hash of it
+    (`program_sha256`), which its pass is kept under, and which the runner's record says too."""
+
+    name: str
+    path: Path
+    source: str
+    sha256: str
+
+    @property
+    def file(self) -> str:
+        return self.path.name
+
+
+def loaded_line(program: Program) -> str:
+    """How the server says it loaded `program`, a line of `loaded` on the wire: the file and its
+    sha256, which the arm's record keeps."""
+    return f"program {program.file} sha256:{program.sha256}"
+
+
+def _shown(path: Path) -> str:
+    """`path` as a command line takes it, quoted where it has a space."""
+    text = str(path)
+    return f'"{text}"' if any(c.isspace() for c in text) else text
+
+
+def _listed(names: Sequence[str]) -> str:
+    return names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
+
+
+def _named(path: Path) -> str:
+    """The program's name, its file's stem, or a `NotServed` that says the rule it breaks."""
+    name = path.stem
+    if not NAME.match(name):
+        raise NotServed(
+            f"{path} has no name a program can have: a program's name is its file's, {NAME_RULE}"
+        )
+    if DEVICE.match(name):
+        raise NotServed(f"{path} is named for a device Windows keeps: give the program another")
+    return name
+
+
+def _read(path: Path) -> Program:
+    """`path` read once, as a program, or a `NotServed` naming the file and what is wrong."""
+    name = _named(path)
+    try:
+        if not stat.S_ISREG(os.stat(path).st_mode):
+            raise NotServed(f"{path} is not a file: a program is a {SUFFIX} file")
+        with open(path, "rb") as handle:
+            raw = handle.read(MAX_FILE_BYTES + 1)
+    except OSError as e:
+        raise NotServed(f"{path} could not be read: {e.strerror or e}") from None
+    if len(raw) > MAX_FILE_BYTES:
+        raise NotServed(
+            f"{path} is longer than any program the sandbox runs, {MAX_SOURCE_CHARS} characters"
+        )
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError as e:
+        raise NotServed(f"{path} is not UTF-8 text (byte {e.start} is not)") from None
+    source = text.removeprefix("\ufeff").replace("\r\n", "\n").replace("\r", "\n")
+    return Program(name=name, path=path, source=source, sha256=program_sha256(raw))
+
+
+def read_programs(where: str | Path) -> tuple[Program, ...]:
+    """The programs PATH names, each read once, in the order of their names: one `.py` file, or
+    every `.py` file in a folder, its hidden ones and its folders left out, at most
+    `MAX_PROGRAMS`. A file in it with no name a program can have is refused, not left out, since
+    a program its person meant to serve would otherwise be missing without a word."""
+    given = Path(where)
+    if not str(where).strip():
+        raise NotServed(f"--policy program:PATH names no PATH: give a {SUFFIX} file or a folder")
+    if given.is_dir():
+        try:
+            files = sorted(
+                (p for p in given.iterdir() if p.suffix == SUFFIX and not p.name.startswith(".")),
+                key=lambda p: p.name,
+            )
+        except OSError as e:
+            raise NotServed(f"{given} could not be listed: {e.strerror or e}") from None
+        files = [p for p in files if not p.is_dir()]
+        if not files:
+            raise NotServed(f"{given} holds no program: a program is a {SUFFIX} file")
+        if len(files) > MAX_PROGRAMS:
+            raise NotServed(
+                f"{given} holds {len(files)} programs, and a server serves at most "
+                f"{MAX_PROGRAMS}, the most it can say it loaded: put the ones a task runs in a "
+                "folder of their own"
+            )
+    elif given.suffix != SUFFIX:
+        if not given.exists():
+            raise NotServed(f"there is no {given}: give a {SUFFIX} file, or a folder of them")
+        raise NotServed(f"{given} is no program: a program is a {SUFFIX} file")
+    else:
+        # its name before the file itself, so a name Windows keeps for a device is never opened
+        _named(given)
+        if not given.exists():
+            raise NotServed(f"there is no {given}: give a {SUFFIX} file, or a folder of them")
+        files = [given]
+    return tuple(_read(path) for path in files)
+
+
+def served_label(where: str | Path) -> str:
+    """What the server says it serves after `program:`: PATH's last part, the folder's or the
+    file's name, which the arm's record keeps. The wire carries printable ASCII alone
+    (`TEXT_PATTERN`), held here to the whole name, where that pattern's `$` would let a newline
+    at its end by."""
+    path = Path(where)
+    label = path.name or path.resolve().name
+    if not (label and len(label) <= LABEL_CHARS and label.isascii() and label.isprintable()):
+        raise NotServed(
+            f"{str(where)[:60]!r} ends in a name the wire cannot say, which names what is served "
+            f"in the arm's record: give it a name in printable ASCII, {LABEL_CHARS} characters "
+            "at most"
+        )
+    return label
+
+
+def _sandbox_check(programs: Sequence[Program]) -> None:
+    """The sandbox's check of each program's text, before any cell or pass is read: a program
+    that fails it has no pass either, and its problems say more than the missing pass would."""
+    for program in programs:
+        errors = check_ast(program.source, mode="policy")
+        if errors:
+            shown = "; ".join(errors[:SHOWN_ERRORS])
+            more = len(errors) - SHOWN_ERRORS
+            raise NotServed(
+                f"{program.path} fails the sandbox's check: {shown}"
+                + (f"; and {more} more" if more > 0 else "")
+            )
+
+
+# ── the passes ──────────────────────────────────────────────────────────────────────────
+
+
+def passed_segments(
+    programs: Sequence[Program], cell: Cell, registry_dir: str | Path | None = None
+) -> dict[str, float]:
+    """Each program's segment, by name: the seconds of the segment its latest pass on `cell` was
+    checked against, which is the arm's time the program runs with. The server never learns the
+    task file the arm runs, since a segment's reset carries only its instruction, so a segment
+    shorter than that ends the program under it, and the start says each one for a person to
+    see. A program with no pass of its own text on this cell as it is now, by this
+    roboglot-caap, stops the server, and the refusal names every file without one and the
+    command that gives it one, `--registry-dir` with it where the arm is in another registry."""
+    segments = {program.name: _segment_of(program, cell) for program in programs}
+    missing = [program for program in programs if segments[program.name] is None]
+    if missing:
+        where = "" if registry_dir is None else f" --registry-dir {_shown(Path(registry_dir))}"
+        commands = "; ".join(
+            f"roboglot caap check {_shown(p.path)} --robot {cell.robot}{where} --task TASK"
+            for p in missing
+        )
+        files = _listed([p.file for p in missing])
+        raise NotServed(
+            f"{files} {'has' if len(missing) == 1 else 'have'} passed no dry run on "
+            f"{cell.robot}'s cell as it is now, by roboglot-caap {caap_version()}, and a program "
+            f"reaches the arm only after one: run {commands}, TASK being the task file it will "
+            "run under"
+        )
+    return {name: seconds for name, seconds in segments.items() if seconds is not None}
+
+
+def _segment_of(program: Program, cell: Cell) -> float | None:
+    """The segment the latest pass of `program` on `cell` as it is, by this roboglot-caap, was
+    checked against, or None where it has none: the one question this module asks of the record
+    of passes."""
+    # TODO(C, step 4): `found = latest_pass(program.sha256, cell)` and `found.segment_s`, from
+    # C's record, in place of this scan, which guesses at where a pass keeps its segment.
+    if not has_passed(program.sha256, cell):
+        return None
+    key = (program.sha256, cell.sha256, cell.robot, caap_version())
+    seconds = None
+    for found in passes(cell.registry):
+        if (found.program_sha256, found.cell_sha256, found.robot, found.version) == key:
+            seconds = _seconds(found.summary.get("segment_s")) or seconds
+    return seconds
+
+
+def _seconds(value: object) -> float | None:
+    if isinstance(value, int | float) and not isinstance(value, bool):
+        seconds = float(value)
+        if math.isfinite(seconds) and 0 < seconds <= SEGMENT_MAX_S:
+            return seconds
+    return None
+
+
+def checked_against(seconds: float) -> str:
+    """The segment a program's dry run was checked against, as the start says it."""
+    return f"its dry run passed against a segment of {seconds:g} s"
+
+
+# ── the arm's senses ────────────────────────────────────────────────────────────────────
+
+
+def arm_senses(cell: Cell) -> Senses:
+    """The arm's `Senses` for `cell`: where the cube is, whether it is in the bowl and whether the
+    jaws hold it, answered on the arm. The server asks this once for each program's runner, which
+    keeps what it is given for every episode, and this is the one seam it takes them through.
+    Nothing fills it yet, so no program is served until something does: a program's skills would
+    ask the world and have no answer."""
+    # TODO(C, step 4): `return CellSenses(cell)`, from `roboglot_caap.cell`, once C's is merged.
+    raise NotServed(
+        f"nothing answers a program's look(), cube_in_bowl() or is_holding() on {cell.robot} "
+        "yet, so no program is served on it"
+    )
+
+
+# ── what the server asks ────────────────────────────────────────────────────────────────
+
+
+def episode_line(program: Program, record: EpisodeRecord) -> str:
+    """What the server says once an episode of `program` is over: whether the program finished,
+    which only its own `done` is, or how it was ended, and its time on the arm."""
+    said = "finished" if record.ending == "done" else "did not finish"
+    return (
+        f"{program.file} {said} ({record.ending}) after {record.arm_s:.1f} s of the arm's time: "
+        f"{record.reason}"
+    )
+
+
+class ServedPrograms:
+    """The policy a server of programs serves, a `PolicyRunner`
+    (`roboglot_lerobot.policy.runner`): one `ProgramRunner` a program, and a segment runs the
+    program its instruction names, the instruction stripped and matched whole. A segment of
+    another program, or one that names none, stops the program that ran before without waiting
+    for it. `label` is what the server says it serves after `program:`, `loaded` a line a
+    program, and `start_rows` what the server says at its start: the cell, and each program's
+    sha256 and the segment its pass was checked against."""
+
+    def __init__(
+        self,
+        label: str,
+        programs: Sequence[Program],
+        runners: Mapping[str, ProgramRunner],
+        start_rows: Sequence[tuple[str, str]] = (),
+    ) -> None:
+        if not programs or {p.name for p in programs} != set(runners):
+            raise ValueError("every program needs a runner, and every runner a program")
+        self.label = label
+        self.programs = tuple(programs)
+        self.runners = dict(runners)
+        self.start_rows = tuple(start_rows)
+        self._current: ProgramRunner | None = None
+
+    @property
+    def loaded(self) -> list[str]:
+        return [loaded_line(program) for program in self.programs]
+
+    def reset(self, instruction: str) -> None:
+        name = str(instruction).strip()
+        runner = self.runners.get(name)
+        current, self._current = self._current, None
+        if current is not None and current is not runner:
+            current.close(
+                f"a segment of {name}{SUFFIX} started"
+                if runner is not None
+                else "a segment started for an instruction that names no program"
+            )
+        if runner is None:
+            names = _listed([program.name for program in self.programs])
+            here = (
+                f"the program here is {names}"
+                if len(self.programs) == 1
+                else f"the programs here are {names}"
+            )
+            raise ValueError(
+                f"{here}, and a segment runs the one its instruction names, which "
+                f"{name[:40]!r} does not"
+            )
+        runner.reset(name)
+        self._current = runner
+
+    def features(self) -> Features:
+        return next(iter(self.runners.values())).features()
+
+    def next_chunk(self, observation: Observation, sent: Mapping[str, float]) -> Chunk:
+        runner = self._current
+        if runner is None:
+            raise RuntimeError("no program runs: the segment's reset named none")
+        return runner.next_chunk(observation, sent)
+
+    def latency_s(self) -> float:
+        return 0.0
+
+    def close(self) -> None:
+        self._current = None
+        for runner in self.runners.values():
+            runner.close()
+
+
+def serve_programs(
+    where: str | Path,
+    robot: str,
+    *,
+    registry_dir: str | Path | None = None,
+    say: Callable[[str], None] | None = None,
+    senses: Callable[[Cell], Senses] | None = None,
+) -> ServedPrograms:
+    """The programs `where` names, built to be served on `robot`, or a `NotServed` (the module's
+    docstring, in its order). `registry_dir` is the registry the arm is in, `say` is handed each
+    episode's line once it is over, and `senses` builds the arm's `Senses` from its cell, once for
+    each program's runner, `arm_senses` unless a caller gives its own."""
+    if (refusal := sandbox_refusal()) is not None:
+        raise NotServed(refusal)
+    label = served_label(where)
+    programs = read_programs(where)
+    _sandbox_check(programs)
+    try:
+        cell = load_cell(robot, registry_dir=registry_dir)
+    except CellError as e:
+        raise NotServed(f"a program runs on its arm's cell, and {e}") from None
+    segments = passed_segments(programs, cell, registry_dir)
+    sensed = senses or arm_senses
+    rows = [("cell", f"{cell.robot}'s, {cell.path}, sha256:{cell.sha256}")]
+    runners: dict[str, ProgramRunner] = {}
+    for program in programs:
+        segment_s = segments[program.name]
+        try:
+            runners[program.name] = ProgramRunner(
+                program.source,
+                senses=sensed(cell),
+                name=program.name,
+                on_end=_teller(program, say),
+                **skills_inputs(cell, budget_s=segment_s).kwargs(),
+            )
+        except NotServed:
+            _close(runners)
+            raise
+        except (TypeError, ValueError) as e:
+            _close(runners)
+            raise NotServed(f"{program.path} cannot be run: {e}") from None
+        said = checked_against(segment_s)
+        rows.append(("program", f"{program.file} sha256:{program.sha256}, {said}"))
+    return ServedPrograms(label, programs, runners, rows)
+
+
+def _close(runners: Mapping[str, ProgramRunner]) -> None:
+    for built in runners.values():
+        built.close()
+
+
+def _teller(
+    program: Program, say: Callable[[str], None] | None
+) -> Callable[[EpisodeRecord], None] | None:
+    """What a runner of `program` hands each episode's record to, to be said, or None."""
+    if say is None:
+        return None
+    tell = say
+
+    def told(record: EpisodeRecord) -> None:
+        tell(episode_line(program, record))
+
+    return told
+
+
+__all__ = [
+    "MAX_PROGRAMS",
+    "NAME_RULE",
+    "NotServed",
+    "Program",
+    "ServedPrograms",
+    "arm_senses",
+    "checked_against",
+    "episode_line",
+    "loaded_line",
+    "passed_segments",
+    "read_programs",
+    "serve_programs",
+    "served_label",
+]
