@@ -30,10 +30,14 @@ file, which names each word it looks for."""
 EARLIER = "qua" + "ckd"
 """The project's earlier name, in two pieces so that this file does not carry it as one word."""
 
+EVIDENCE = ("caap/results/", "caap/policies/")
+"""CaaP 0.1's evidence, kept byte for byte as CaaP measured it: a word in it could be mended
+nowhere."""
+
 
 @functools.cache
 def _tracked_texts() -> tuple[tuple[str, str], ...]:
-    """Every file git tracks here that reads as UTF-8, by its path from the root.
+    """Every file git tracks here that reads as UTF-8, by its path from the root, `EVIDENCE` aside.
 
     Tracked rather than walked, so a virtual environment, a build and a cache are never read,
     and an unpacked sdist, which is no checkout and holds no list of its own, skips. On GitHub
@@ -47,6 +51,8 @@ def _tracked_texts() -> tuple[tuple[str, str], ...]:
         pytest.skip(f"no git or no checkout, so nothing says which files are the project's: {e}")
     texts = []
     for path in tracked:
+        if path.startswith(EVIDENCE):
+            continue
         try:
             texts.append((path, (REPO / path).read_bytes().decode("utf-8")))
         except (FileNotFoundError, UnicodeDecodeError):

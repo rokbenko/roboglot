@@ -135,11 +135,10 @@ lerobot = ["roboglot-lerobot[sdk]>=0.37.0,<0.38"]
 # of its own: LeRobot, torch and transformers on Python 3.12 or 3.13, and nothing the arm's own
 # process imports. Install it where the policy runs, on the laptop beside the arm or on a rented GPU.
 lerobot-vla = ["roboglot-lerobot[vla]>=0.37.0,<0.38"]
-# The programs an LLM writes for the SO-101 arm, which a test bench tries before the arm runs one
-# with no LLM calls (docs/guides/caap/README.md). It brings the bench, MuJoCo, because a program
-# is tried there before it runs on an arm, and the extra a person types buys both halves, as
-# `roboglot[lerobot]` buys the arm's SDK with its adapter. Not in `robots`: it is no robot.
-caap = ["roboglot-caap[bench]>=0.37.0,<0.38"]
+# Python programs that drive the SO-101 arm through Roboglot's real backend, with CaaP's skills,
+# planner and sandbox, and a dry run before the arm (docs/guides/caap/README.md). Not in `robots`:
+# it is no robot.
+caap =["roboglot-caap>=0.37.0,<0.38"]
 rosbridge = ["roboglot-rosbridge[sdk]>=0.37.0,<0.38"]
 # An industrial arm on ROS 2 through rosbridge: a family over the rosbridge package's binding, so
 # it brings that package and, through its extra, the same roslibpy. Rehearsed only: its ws backend
@@ -206,9 +205,9 @@ dev = [
   "roboglot-alohamini",
   "roboglot-toddlerbot",
   "roboglot-rosarm",
-  # The programs an LLM writes for the arm, with their test bench, MuJoCo: the bench's tests run
-  # on every CI job, and one that skipped for want of it would pass with nothing tried.
-  "roboglot-caap[bench]",
+  # CaaP's programs for the arm, so their tests run. Bare, as the adapters are: it has no extra,
+  # and its tests need no simulator
+  "roboglot-caap",
   # The one robot SDK dev carries, because it is the only way the xlerobot wire protocol is
   # exercised for real: tests/test_xlerobot_host.py runs Roboglot's client against a fake host
   # over loopback sockets. It is a small pure wheel on every platform CI runs, unlike torch
@@ -312,8 +311,8 @@ ignore = ["RUF012", "B008", "UP046", "UP047"]
 "tests/**" = ["T20"]
 # The scripts that build the README's assets are run by hand and report as they go.
 "docs/assets/*.py" = ["T20"]
-# Run by hand at a release and reports which of the ten files it rewrote, which is the
-# whole of its user interface.
+# Run by hand at a release and reports each file it rewrote, which is the whole of its user
+# interface.
 "scripts/*.py" = ["T20"]
 # The run sheet's two helpers are run by hand too, and what they print is what they are for.
 "docs/examples/**/*.py" = ["T20"]
@@ -333,7 +332,9 @@ line-ending = "lf"
 # `bridge/` is the code that runs on the robot, and it was the only Python here that nothing
 # type-checked. mypy takes packages OR files, not both, so both are listed as paths. roboglot-caap
 # is its source alone: `caap/results` and `caap/policies` are evidence kept as it ran, and its
-# `hatch_build.py` is a copy of the root's, as each adapter's is.
+# `hatch_build.py` is a copy of the root's, as each adapter's is. The two CaaP checks are run by
+# hand, one against MuJoCo and one against a CaaP checkout, so CI never runs them and only reads
+# them, here and in ruff. A MuJoCo that is not installed reads as `Any` (ignore_missing_imports).
 files = [
     "roboglot",
     "adapters",
@@ -352,6 +353,8 @@ files = [
     "scripts/changelog_lock.py",
     "scripts/check_dist.py",
     "scripts/public_surface.py",
+    "scripts/caap_chain_check.py",
+    "scripts/caap_kinematics_check.py",
 ]
 # Each adapter's `hatch_build.py` is a copy of the root's, and mypy refuses to check one module
 # name found in more than one file. tests/test_pypi_readme.py holds every copy to the root's byte
