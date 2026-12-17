@@ -719,20 +719,23 @@ passed a dry run for that arm. **A task file still executes nothing,** a program
 * a program served to the arm whose hash has not passed a dry run for that arm
 * a cap not holding on a system Roboglot supports.
 
-**What holds on each system.** In Roboglot, nothing yet: no release has the sandbox. In CaaP 0.1,
-which it comes from:
+**What holds on each system.** No release has the sandbox yet. In Roboglot's source, where it
+has come over from CaaP 0.1:
 
-* **Windows:** a job object caps the child at 512 MB of committed memory and 600 s of CPU time,
-  allows it no second process and turns crash dialogs off. If a call that sets it up fails, the
-  child runs on without the caps, and nothing says so.
-* **Linux and macOS:** no caps at all, and CaaP's red-team suite skips the attacks that need them.
-  Whether macOS can hold a memory cap on a process has not been checked yet.
+* **Windows:** the child puts itself in a job object that caps it at 512 MB of committed memory
+  and 600 s of CPU time in user mode, allows it no second process, ends it on an unhandled
+  exception and turns crash dialogs off. It then reads the job back and says which caps it holds
+  before it reads a line of the program. If any step fails, it says which and exits, and the host
+  refuses the program. CaaP 0.1 set the same caps, but if a call that sets them up failed, its
+  child ran the program on without them, and nothing said so.
+* **Linux and macOS:** no caps yet, so the host refuses every program before any process starts,
+  and says that programs run on Windows only for now. CaaP 0.1 ran them there with no caps at
+  all. Whether macOS can hold a memory cap on a process has not been checked yet.
 
-**Roboglot's host will fail closed** where CaaP 0.1's fails open: it will refuse to start a
-program, whoever wrote it, on any system where a cap cannot be set. So programs will run on
-Windows only at first, where CaaP's red-team suite passes on Roboglot's CI with none of its
-attacks skipped, and Linux and macOS refuse them until caps are written and proven on CI there.
-This part says what holds as each lands.
+**Roboglot's host fails closed** where CaaP 0.1's failed open: it refuses to start a program,
+whoever wrote it, on any system where a cap cannot be set. So programs run on Windows only, where
+CaaP's red-team suite runs on Roboglot's CI with none of its attacks skipped, until caps for
+Linux and macOS are written and proven on CI there. This part says what holds as each lands.
 
 ### The Open Duck Mini's bridge and camera
 
