@@ -47,12 +47,16 @@ leaves CaaP's `assets/so101/` behind.
 **The table names which description.** CaaP's planner and simulator read Menagerie's file, and
 CaaP's records were measured on it, so a table read from another description brings that
 difference into the bench's comparison with them
-([ADR-0082](0082-the-test-bench-is-the-real-backend-over-a-simulated-follower.md)). ADR-0047 chose
-the maker's own MJCF, SO-ARM100's `Simulation/SO101/so101_new_calib_camera.xml`, over Menagerie's
-file: the maker's joint names are LeRobot's motor names, and when that plan was checked Menagerie's
-`wrist_roll` range disagreed with its actuator's control range. `arms.py` reads the maker's URDF.
-Which description the table is read from, it says itself, and its cross-check is made on that
-file.
+([ADR-0082](0082-the-test-bench-is-the-real-backend-over-a-simulated-follower.md)).
+
+ADR-0047 chose the maker's own MJCF, SO-ARM100's `Simulation/SO101/so101_new_calib_camera.xml`,
+over Menagerie's file: the maker's joint names are LeRobot's motor names, and when that plan was
+checked Menagerie's `wrist_roll` range disagreed with its actuator's control range. Menagerie's
+changelog for the description, which CaaP keeps beside the file, says that range was fixed on
+2026-09-27, the day ADR-0047 is dated, and CaaP's copy is pinned at a later commit, `79a68d43` of
+2026-11-27, where the two ranges agree. So that reason no longer stands against the file CaaP
+reads. `arms.py` reads the maker's URDF. Which description the table is read from, it says itself,
+and its cross-check is made on that file.
 
 ## What was not chosen
 

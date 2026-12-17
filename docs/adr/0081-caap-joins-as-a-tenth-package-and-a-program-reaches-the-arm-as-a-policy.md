@@ -47,12 +47,16 @@ ships nine distributions ([ADR-0037](0037-adapters-are-their-own-packages.md)'s 
 2026-12-15), and this is the tenth.
 
 **Who imports whom.** `roboglot_caap` imports the core and the arm's package, `roboglot_lerobot`.
-The core never imports it. The arm's policy server will import it by its fixed name only when it is
-asked to serve a program, the way the core's command line imports the policy server only when a
-`roboglot policy` command runs. The seams it uses on the arm's side, the real backend's
-constructor, the fake follower and the mock's clock, are internal modules, which any release may
-change (RELEASING.md). Whether `roboglot-caap` pins the arm's package to one version or those
-seams become public is not decided here.
+The core imports it only inside its own `caap` command group, lazily, and nowhere else: the plan
+Rok approved puts `roboglot caap write` and `roboglot caap report` in the core's command line as a
+group that imports the package only when one of them runs, the way the core's command line imports
+the arm's policy server only when a `roboglot policy` command runs. The arm's policy server will
+import it by its fixed name only when it is asked to serve a program.
+
+The seams `roboglot_caap` uses on the arm's side, the real backend's constructor, the fake
+follower and the mock's clock, are internal modules, which any release may change (RELEASING.md).
+Whether `roboglot-caap` pins the arm's package to one version or those seams become public is not
+decided here.
 
 **Nothing Roboglot already has is built twice.** CaaP's own real backend, its safety checks, its
 live agent and its supervisor, its LLM client, its screens, its command line and its records stay
@@ -100,11 +104,14 @@ is 5 degrees a send at 10 sends a second and 1 at 50, a ceiling of 50 degrees a 
 (`MAX_STEP_DEG` in the arm's `real.py`, `speed_cap` in its policy loop).
 
 **CaaP's results are supporting evidence, never the headline.** Roboglot is the communication
-layer [ADR-0080](0080-roboglot-is-the-communication-layer-between-people-and-robots.md) names, and
-it is never pitched as a benchmark. From stage 3, CaaP's results appear in Roboglot's README as
-supporting evidence, in a section of their own. The GIF of the arm in CaaP's README, 7.6 MB
-(7,571,211 bytes), keeps its size: stage 3 adds it under a second exemption from the 2,048 KB cap,
-written down with its own reason and its own number, as the README's hero has its own.
+layer [ADR-0080](0080-roboglot-is-the-communication-layer-between-people-and-robots.md) names. It
+is never pitched as a benchmark: the page on why the Robot Passport exists lists a benchmark among
+what the passport is not ([why.md](../passport/why.md#what-it-is-not)), and Rok's rule, as the plan
+he approved on 17 December records it, keeps benchmarks to supporting evidence at most. From
+stage 3, CaaP's results appear in Roboglot's README as supporting evidence, in a section of their
+own. The GIF of the arm in CaaP's README, 7.6 MB (7,571,211 bytes), keeps its size: stage 3 adds
+it under a second exemption from the 2,048 KB cap, written down with its own reason and its own
+number, as the README's hero has its own.
 
 **CaaP's `results/` lands as it is.** Its 146 files, 1,770,722 bytes at `733c0ba`, land at
 `caap/results/` byte for byte, as the evidence behind CaaP's numbers: measured with CaaP 0.1, in
@@ -158,9 +165,5 @@ policy: a policy is served.
   ([ADR-0082](0082-the-test-bench-is-the-real-backend-over-a-simulated-follower.md)).
 - `manipulate` says ok for a program that stalled or ran out of time. Until a program has a verb of
   its own, the runner's record is where to read how its episode ended.
-- Where the write loop's commands live is not decided here. CaaP's plan and the research report
-  put `roboglot caap write` and `roboglot caap report` in the core's command line, as a group that
-  imports the package only when one of them runs. That is the core importing it, which the
-  decision above rules out as written. Which of the two gives way is Rok's to say.
 - The decisions here are Rok's, made on 2026-12-17 or in the plan he approved that day, and are
   his to change.

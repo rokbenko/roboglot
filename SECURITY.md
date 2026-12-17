@@ -722,9 +722,10 @@ which it comes from:
 * **Linux and macOS:** no caps at all, and CaaP's red-team suite skips the attacks that need them.
   Whether macOS can hold a memory cap on a process has not been checked yet.
 
-The caps on Linux and macOS are to land with the sandbox. On each of the three systems the caps
-are proven on Roboglot's CI before any program an LLM wrote runs there, and this part says what
-holds as each lands.
+**Roboglot's host will fail closed** where CaaP 0.1's fails open: it will refuse to start a
+program, whoever wrote it, on any system where a cap cannot be set. The caps on Linux and macOS are
+to land with the sandbox. On each of the three systems the caps are proven on Roboglot's CI before
+any program an LLM wrote runs there, and this part says what holds as each lands.
 
 ### The Open Duck Mini's bridge and camera
 

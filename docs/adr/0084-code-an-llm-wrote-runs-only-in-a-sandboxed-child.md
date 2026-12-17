@@ -57,6 +57,10 @@ buffer that the parent reads.
 today. They must hold on Linux, macOS and Windows, and be proven on CI on each, before any program
 an LLM wrote runs on that system. SECURITY.md says, per system, what holds.
 
+**The host fails closed.** It refuses to start a program on any system where a cap cannot be set.
+That closes the gap in CaaP 0.1, whose job object fails open. Every program is held to it, CaaP's
+seed program included.
+
 **A pack is named by its hash,** as a checkpoint is named by its revision, a whole commit or a tag
 and never a branch. A hash cannot come to mean other code between two runs.
 
@@ -85,4 +89,5 @@ and never a branch. A hash cannot come to mean other code between two runs.
 - [SECURITY.md](../../SECURITY.md#programs-an-llm-wrote) has a section on programs an LLM wrote
   before any ships, and each stage keeps it true.
 - The decisions here are Rok's, made on 2026-12-17 or in the plan he approved that day, and are
-  his to change.
+  his to change. That the host fails closed, for every program, was added later that day, before
+  any of it was built.

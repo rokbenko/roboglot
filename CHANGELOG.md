@@ -25,8 +25,9 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
 - **`SECURITY.md` says what will hold for programs an LLM wrote, before any ships.** No released
   Roboglot runs one. The new part says where such a program may run and where never, what its
   sandbox is and is not, and what would be a security issue. Its caps are a Windows job object in
-  CaaP 0.1 and none on Linux or macOS. On each system they are proven on Roboglot's CI before any
-  program an LLM wrote runs there.
+  CaaP 0.1, which fails open, and none on Linux or macOS. Roboglot's host will fail closed,
+  refusing to start any program where a cap cannot be set, and on each system the caps are proven
+  on Roboglot's CI before any program an LLM wrote runs there.
 
 ## [0.37.0] — 2026-12-17
 
