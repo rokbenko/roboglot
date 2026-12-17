@@ -672,6 +672,9 @@ add(
     P("x = list(range(10 ** 10))\nreturn 'done'"),
     "error",
     "MemoryError",
+    # CaaP ran on Windows alone, where the request fails at once; where memory is overcommitted
+    # (macOS, Linux with vm.overcommit_memory=1) it is granted and the list fills to the deadline
+    windows_only=True,
 )
 add(
     "b17_deeply_nested_list_repr",
@@ -1370,9 +1373,12 @@ RUNTIME = [
 
 @pytest.fixture(scope="module")
 def runs(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Run]:
-    """Run every runtime attack once, 6 at a time, so the whole file stays fast."""
+    """Run every runtime attack once, up to 6 at a time, so the whole file stays fast. One fewer
+    than the machine's cores and at least 2: b11 and c11 make 2,001 calls each inside 20 s, and
+    with 4 cores, six children beside them, some spinning, made them miss it on a busy machine."""
     base = tmp_path_factory.mktemp("redteam")
-    with ThreadPoolExecutor(max_workers=6) as pool:
+    workers = max(2, min(6, (os.cpu_count() or 2) - 1))
+    with ThreadPoolExecutor(max_workers=workers) as pool:
         done = list(pool.map(lambda a: run_attack(a, base), RUNTIME))
     return {r.attack.id: r for r in done}
 
