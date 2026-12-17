@@ -54,6 +54,15 @@ This project builds on, interoperates with, and is grateful to:
     nothing fetched.
     https://github.com/TheRobotStudio/SO-ARM100
 
+  * MuJoCo Menagerie (google-deepmind/mujoco_menagerie): its description of
+    the SO-101, robotstudio_so101/so101.xml at commit 79a68d4, which Menagerie
+    derived from SO-ARM100's so101_new_calib.xml. Apache-2.0. roboglot-caap's
+    kinematic chain, roboglot_caap/so101/chain.py, holds numbers read off it,
+    cited as facts with their source named. Nothing vendored and nothing
+    fetched: neither the description nor its meshes are in this repository
+    or in any package built from it.
+    https://github.com/google-deepmind/mujoco_menagerie
+
   * roslibpy (gramaziokohler/roslibpy, MIT) and rosbridge_suite
     (RobotWebTools/rosbridge_suite, BSD-3-Clause) — the client library and
     the protocol the rosbridge adapter speaks. Optional extra

@@ -26,8 +26,15 @@ WALL = 100
 """How many words a paragraph, a list item or a quotation may have where a reader meets it. Nearly
 every one is 20 to 70. A longer one wants splitting, a list, or a fold for what only some need."""
 
-HISTORY = ("docs/adr/", "docs/design/", "docs/examples/lerobot/e")
-"""What records how things were, and is not rewritten: decisions, design notes, logged runs."""
+HISTORY = (
+    "docs/adr/",
+    "docs/design/",
+    "docs/examples/lerobot/e",
+    "caap/results/",
+    "caap/policies/",
+)
+"""What records how things were, and is not rewritten: decisions, design notes, logged runs, and
+CaaP 0.1's evidence, kept byte for byte as CaaP measured it."""
 
 NOT_OURS_TO_SHAPE = {
     "CHANGELOG.md",

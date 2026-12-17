@@ -2,12 +2,15 @@
 
 `roboglot_caap.so101.kinematics` is CaaP's `caap/kinematics.py` with its MuJoCo calls swapped for
 `roboglot_caap.so101.chain`. `tests/test_caap_kinematics.py` is CaaP's own tests of it; this holds
-the port to what CaaP's class answered. A script run in CaaP's environment, at the commit and with
-the MuJoCo the file names, asked CaaP's `Kinematics` about poses, inverse kinematics, plans and the
-shortest time a path takes, and wrote the questions and the answers to
+the port to what CaaP's class answered. `scripts/caap_kinematics_check.py`, run on CaaP's own
+interpreter at the commit the file names, asked CaaP's `Kinematics` about poses, inverse
+kinematics, plans and the shortest time a path takes, and wrote the questions and the answers to
 `tests/golden/caap_kinematics_reference.json`. Here the port answers the same questions from the
-same numbers. CaaP's frozen programs read a refusal and retry on too_fast, so a refusal has to be
-the same to the letter, and some plans sit a hair either side of a too_fast refusal on purpose.
+same numbers. CaaP's frozen programs read a refusal's reason, step and joint, retry on too_fast
+and log the rest, so a refusal has to be the same to the letter, and some plans sit a hair either
+side of a too_fast refusal on purpose. The questions are CaaP's tests', its seed program's and
+others like them. Where CaaP's own answer turns on the last bits of a double, as at a singular
+pose of the arm, no port can be held to it, and the script says which questions those are.
 """
 
 from __future__ import annotations
@@ -36,9 +39,10 @@ FLOORS: list[dict[str, Any]] = REFERENCE["floors"]
 ATOL = 1e-9
 """How near CaaP's answers the port has to be, in degrees, metres, seconds, degrees per second or
 a rotation's entries alike. The file keeps thirteen significant digits, 5e-11 at worst for any
-number in it. Asked the same questions at full precision, the port and CaaP's class differed by
-1e-11 deg/s at most in a peak joint speed, 5e-13 of a degree in a joint angle and 2e-16 m in a
-position, so this leaves room for the file's rounding and for another platform's last bits."""
+number in it. Asked the same questions in one process when the file was written, the port and
+CaaP's class differed by 6.4e-12 deg/s at most in a peak joint speed, 5.3e-13 degrees in a joint
+angle and 1.1e-16 m in a position, so this leaves room for the file's rounding and for another
+platform's last bits."""
 
 
 def _kinematics(arm: str) -> K.Kinematics:

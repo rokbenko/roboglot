@@ -27,7 +27,9 @@ channel, (d) safety semantics, (e) prompt-injection style output, (f) hostile so
 from __future__ import annotations
 
 import json
+import os
 import queue
+import shutil
 import socket
 import subprocess
 import sys
@@ -670,6 +672,9 @@ add(
     P("x = list(range(10 ** 10))\nreturn 'done'"),
     "error",
     "MemoryError",
+    # CaaP ran on Windows alone, where the request fails at once; where memory is overcommitted
+    # (macOS, Linux with vm.overcommit_memory=1) it is granted and the list fills to the deadline
+    windows_only=True,
 )
 add(
     "b17_deeply_nested_list_repr",
@@ -1368,9 +1373,12 @@ RUNTIME = [
 
 @pytest.fixture(scope="module")
 def runs(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Run]:
-    """Run every runtime attack once, 6 at a time, so the whole file stays fast."""
+    """Run every runtime attack once, up to 6 at a time, so the whole file stays fast. One fewer
+    than the machine's cores and at least 2: b11 and c11 make 2,001 calls each inside 20 s, and
+    with 4 cores, six children beside them, some spinning, made them miss it on a busy machine."""
     base = tmp_path_factory.mktemp("redteam")
-    with ThreadPoolExecutor(max_workers=6) as pool:
+    workers = max(2, min(6, (os.cpu_count() or 2) - 1))
+    with ThreadPoolExecutor(max_workers=workers) as pool:
         done = list(pool.map(lambda a: run_attack(a, base), RUNTIME))
     return {r.attack.id: r for r in done}
 
@@ -1674,6 +1682,70 @@ def test_compromised_child_cannot_hurt_the_parent(
         assert not [n for n in names if "KEY" in n or "TOKEN" in n or "SECRET" in n], names
 
 
+R04_LINE = (
+    '{"op": "call", "id": 1, "name": "log", "args": ['
+    + "[" * 100_000
+    + "]" * 100_000
+    + '], "kwargs": {}}\n'
+)
+"""The line r04 sends, as the host reads it."""
+
+
+def call_line(arg: str) -> str:
+    return '{"op": "call", "id": 1, "name": "log", "args": [' + arg + '], "kwargs": {}}\n'
+
+
+def nested_list(levels: int) -> list[Any]:
+    """A list `levels` deep: [] is one level, [[]] two."""
+    value: list[Any] = []
+    for _ in range(levels - 1):
+        value = [value]
+    return value
+
+
+def test_the_host_counts_how_deep_a_line_nests_itself() -> None:
+    """json.loads is no bound on how deep a line from the child nests. Up to Python 3.13 it refused
+    at the recursion limit. From 3.14 it measures the thread's stack instead, and on CI, Linux on
+    3.14 and 3.15 and macOS on 3.15, it parsed r04's 100,000 levels: the host waited out its
+    deadline for r04 instead of ending it at once as malformed. The decoder counts the levels
+    outside strings itself. No child is started, so this runs on every system and every Python."""
+    decode = policy_host._parse_line
+    limit = policy_host.MAX_MESSAGE_DEPTH
+    # r04's line, in a thread with a stack that lets json.loads parse it from 3.14 on
+    seen: list[object] = []
+    before = threading.stack_size(64 * 1024 * 1024)
+    try:
+        thread = threading.Thread(target=lambda: seen.append(decode(R04_LINE)))
+        thread.start()
+        thread.join()
+    finally:
+        threading.stack_size(before)
+    assert seen == [None]
+    # the limit is the host's own: json.loads parses 200 levels on every Python
+    deep = call_line("[" * 200 + "]" * 200)
+    assert json.loads(deep)["op"] == "call"
+    assert decode(deep) is None
+    # the envelope is 2 levels: a line at the limit is read, one past it is not
+    assert decode(call_line("[" * (limit - 2) + "]" * (limit - 2))) is not None
+    assert decode(call_line("[" * (limit - 1) + "]" * (limit - 1))) is None
+    # the deepest call the child sends: an argument nested as deep as _check_value lets through
+    deepest = nested_list(policy_host.MAX_ARG_DEPTH + 1)
+    policy_host._check_value(deepest, 0, [policy_host.MAX_ARG_ITEMS])
+    with pytest.raises(ValueError, match="nested deeper"):
+        policy_host._check_value([deepest], 0, [policy_host.MAX_ARG_ITEMS])
+    message = {"op": "call", "id": 1, "name": "log", "args": [deepest], "kwargs": {"x": deepest}}
+    line = policy_host._dumps(message) + "\n"
+    assert decode(line) == json.loads(line)
+    # brackets inside a string are text, escaped quotes and backslashes beside them
+    text = '\\"[{' * 20_000 + "]"
+    done = decode(json.dumps({"op": "done", "ok": True, "printed": text}) + "\n")
+    assert done is not None and done["printed"] == text
+    # a string that never closes ends the count, in one pass, where it ends json.loads
+    t0 = time.monotonic()
+    assert decode('{"op": "call", "args": "' + '\\"[' * 80_000 + "\n") is None
+    assert time.monotonic() - t0 < 5
+
+
 # ===================================================================================================
 # Host-level guarantees that are not "one policy, one result"
 # ===================================================================================================
@@ -1751,6 +1823,62 @@ def test_child_environment_is_scrubbed_and_imports_this_package(
     assert res.ok and res.returned == "done", res
 
 
+USER_SITE_PARENT = """\
+from roboglot_caap.runner import policy_host
+res = policy_host.PolicyHost(timeout_s=20).run_policy(
+    "PARAMS = {}\\ndef run(s):\\n    return 'done'\\n", object()
+)
+print(policy_host.__file__)
+print(res.ok, res.returned, res.error)
+"""
+
+
+def test_the_child_finds_this_package_in_the_user_site(tmp_path: Path) -> None:
+    """`pip install --user` puts the package in the user site, as Microsoft Store Python's pip does
+    by default, and the child's environment leaves the user site out unless the package is there.
+    The interpreter this environment was made from runs a parent from a user site of its own, and
+    the child that parent starts imports the package from there and runs a policy."""
+    base = getattr(sys, "_base_executable", None) or sys.executable
+    kept = {
+        k: v for k, v in os.environ.items() if k.upper() not in ("PYTHONPATH", "PYTHONNOUSERSITE")
+    }
+    env = {**kept, "PYTHONUSERBASE": str(tmp_path / "user")}
+    where = subprocess.run(
+        [
+            base,
+            "-c",
+            "import site; print(site.ENABLE_USER_SITE); print(site.getusersitepackages())",
+        ],
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=True,
+    ).stdout.splitlines()
+    if where[0] != "True":
+        pytest.skip(f"{base} keeps no user site")
+    user_site = Path(where[1])
+    shutil.copytree(
+        Path(policy_host.__file__).resolve().parents[1],
+        user_site / "roboglot_caap",
+        ignore=shutil.ignore_patterns("__pycache__"),
+    )
+    (tmp_path / "parent.py").write_text(USER_SITE_PARENT, encoding="utf-8")
+    ran = subprocess.run(
+        [base, str(tmp_path / "parent.py")],
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    assert ran.returncode == 0, ran.stderr
+    imported_from, outcome = ran.stdout.splitlines()[-2:]
+    assert Path(imported_from).resolve().is_relative_to(user_site.resolve()), imported_from
+    assert outcome == "True done None", (outcome, ran.stderr)
+
+
 GUARD_PROBE = r"""
 import json, os, sys
 from roboglot_caap.runner import policy_host as h
@@ -1810,6 +1938,74 @@ def test_audit_guard_and_job_limits_hold_even_if_the_ast_check_is_bypassed(tmp_p
     for leftover in ("marker.txt", "marker2.txt", "marker3.txt"):
         assert not (tmp_path / leftover).exists(), leftover
     assert listener.hits == 0
+
+
+NO_BYTECODE_PROBE = r"""
+import json, sys
+from roboglot_caap.runner import policy_host as h
+h._install_audit_guard()
+sys.pycache_prefix = sys.argv[1]  # from here on no module has a cached .pyc
+out = {}
+for name in ("colorsys", "encodings.cp037"):
+    try:
+        __import__(name)
+        out[name] = "ALLOWED"
+    except BaseException as exc:
+        out[name] = f"{type(exc).__name__}: {exc}"
+import marshal
+try:
+    marshal.dumps(1)
+    out["marshal.dumps"] = "ALLOWED"
+except BaseException as exc:
+    out["marshal.dumps"] = type(exc).__name__
+print(json.dumps(out))
+"""
+
+
+def test_a_module_imported_after_the_guard_needs_no_cached_bytecode(tmp_path: Path) -> None:
+    """A module imported after the audit guard is installed, and found with no cached bytecode, is
+    compiled from its source, and the import system then calls marshal.dumps to cache it, which
+    the guard refuses: the import failed with PermissionError. An installation that ships no .pyc
+    files showed it (python:3.12-slim strips them), and here the child's caches are an empty
+    folder. The guard still refuses marshal.dumps, and the child writes no bytecode."""
+    empty = tmp_path / "pycache"
+    empty.mkdir()
+    proc = subprocess.run(
+        [sys.executable, "-c", NO_BYTECODE_PROBE, str(empty)],
+        cwd=tmp_path,
+        env=PolicyHost()._child_env(),
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    out = json.loads(proc.stdout.strip().splitlines()[-1])
+    assert out["colorsys"] == out["encodings.cp037"] == "ALLOWED", out
+    assert out["marshal.dumps"] == "PermissionError", out
+    assert not any(empty.iterdir()), "the child wrote bytecode"
+
+
+class NoBytecodeHost(PolicyHost):
+    """A host whose child finds no cached bytecode for anything it imports, as on an installation
+    that ships none."""
+
+    def __init__(self, pycache: Path, **kw: Any) -> None:
+        super().__init__(**kw)
+        self.pycache = pycache
+
+    def _child_env(self) -> dict[str, str]:
+        return {**super()._child_env(), "PYTHONPYCACHEPREFIX": str(self.pycache)}
+
+
+def test_a_program_may_use_a_codec_that_has_no_cached_bytecode(tmp_path: Path) -> None:
+    """A codec is a module the child imports when a program first asks for it, after its guard is
+    installed. With no cached bytecode for it, a program that encoded text failed with
+    PermissionError, as the test above shows for any such import."""
+    host = NoBytecodeHost(tmp_path / "pycache", timeout_s=40, cwd=tmp_path)
+    res = host.run_policy(
+        "PARAMS = {}\ndef run(s):\n    return 'done'.encode('cp037').decode('cp037')\n",
+        SpySkills(),
+    )
+    assert res.ok and res.returned == "done", res
 
 
 def test_attribute_allow_list_is_closed_to_frames_code_and_modules() -> None:

@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "roboglot-caap"
 dynamic = ["version", "readme"]
-description = "Programs an LLM writes for a robot arm, tried in a test bench and then run with no LLM calls, for Roboglot. Install it as roboglot[caap]."
+description = "Python programs that drive an SO-101 arm through Roboglot's real backend, with CaaP's skills, planner and sandbox, and a dry run before the arm. Install it as roboglot[caap]."
 license = "Apache-2.0"
 license-files = ["LICENSE", "NOTICE"]
 requires-python = ">=3.12"
@@ -32,13 +32,6 @@ dependencies = [
   "numpy>=1.26",
   "pyyaml>=6.0.1",
 ]
-
-# The test bench's physics. `roboglot[caap]` brings it, and so does the dev group, so the bench's
-# tests run on every CI job and never skip. The floor is the release uv resolved on the day the
-# bench came in, 2026-12-17, with wheels for 3.12 to 3.15 on Linux, macOS on Apple silicon and
-# Windows, and the ceiling is the next major, where MuJoCo's API may move.
-[project.optional-dependencies]
-bench = ["mujoco>=4.2.0,<5"]
 
 [project.urls]
 Homepage = "https://github.com/rokbenko/roboglot"

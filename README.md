@@ -900,7 +900,7 @@ git clone https://github.com/rokbenko/roboglot && cd roboglot && uv sync   # con
 - `roboglot[lerobot-vla]` belongs wherever the policy runs rather than in the process that drives the arm ([Learned policies and VLAs](#learned-policies-and-vlas)).
 - `roboglot[yolo]` is the other detector, and `roboglot[lan]` is LAN discovery.
 - `roboglot[onboard]` goes on a robot's own computer ([what it brings](#putting-a-passport-on-a-robot)), and on a laptop for the `sim` board and its demo. It is not part of `roboglot[all]`.
-- `roboglot[caap]` is `roboglot-caap` with its test bench, MuJoCo: programs an LLM writes for the SO-101 arm, coming over from CaaP a part at a time. It adds no command yet ([docs/guides/caap/README.md](docs/guides/caap/README.md)).
+- `roboglot[caap]` is `roboglot-caap`: Python programs that drive the SO-101 arm through Roboglot's real backend, with CaaP's skills, planner and sandbox, and a dry run before the arm, coming over from CaaP a part at a time. It adds no command yet ([docs/guides/caap/README.md](docs/guides/caap/README.md)).
 
 </details>
 
@@ -2429,7 +2429,7 @@ Some of what is next waits for hardware, and the rest is code.
 
 [CONTRIBUTING.md](CONTRIBUTING.md) describes the first two, and design decisions live in [docs/adr/](docs/adr/).
 
-**The tests need no network and no keys:** `uv sync && uv run pytest`. `uv sync` installs the core, all eight adapters and roboglot-caap with its test bench, MuJoCo, as editable workspace members, and not one robot SDK.
+**The tests need no network and no keys:** `uv sync && uv run pytest`. `uv sync` installs the core, all eight adapters and roboglot-caap as editable workspace members, and not one robot SDK.
 
 <details>
 <summary>Before a push: what CI's <code>lint</code>, <code>types</code> and <code>test</code> jobs run, in that order</summary>
