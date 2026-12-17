@@ -1682,6 +1682,70 @@ def test_compromised_child_cannot_hurt_the_parent(
         assert not [n for n in names if "KEY" in n or "TOKEN" in n or "SECRET" in n], names
 
 
+R04_LINE = (
+    '{"op": "call", "id": 1, "name": "log", "args": ['
+    + "[" * 100_000
+    + "]" * 100_000
+    + '], "kwargs": {}}\n'
+)
+"""The line r04 sends, as the host reads it."""
+
+
+def call_line(arg: str) -> str:
+    return '{"op": "call", "id": 1, "name": "log", "args": [' + arg + '], "kwargs": {}}\n'
+
+
+def nested_list(levels: int) -> list[Any]:
+    """A list `levels` deep: [] is one level, [[]] two."""
+    value: list[Any] = []
+    for _ in range(levels - 1):
+        value = [value]
+    return value
+
+
+def test_the_host_counts_how_deep_a_line_nests_itself() -> None:
+    """json.loads is no bound on how deep a line from the child nests. Up to Python 3.13 it refused
+    at the recursion limit. From 3.14 it measures the thread's stack instead, and on CI, Linux on
+    3.14 and 3.15 and macOS on 3.15, it parsed r04's 100,000 levels: the host waited out its
+    deadline for r04 instead of ending it at once as malformed. The decoder counts the levels
+    outside strings itself. No child is started, so this runs on every system and every Python."""
+    decode = policy_host._parse_line
+    limit = policy_host.MAX_MESSAGE_DEPTH
+    # r04's line, in a thread with a stack that lets json.loads parse it from 3.14 on
+    seen: list[object] = []
+    before = threading.stack_size(64 * 1024 * 1024)
+    try:
+        thread = threading.Thread(target=lambda: seen.append(decode(R04_LINE)))
+        thread.start()
+        thread.join()
+    finally:
+        threading.stack_size(before)
+    assert seen == [None]
+    # the limit is the host's own: json.loads parses 200 levels on every Python
+    deep = call_line("[" * 200 + "]" * 200)
+    assert json.loads(deep)["op"] == "call"
+    assert decode(deep) is None
+    # the envelope is 2 levels: a line at the limit is read, one past it is not
+    assert decode(call_line("[" * (limit - 2) + "]" * (limit - 2))) is not None
+    assert decode(call_line("[" * (limit - 1) + "]" * (limit - 1))) is None
+    # the deepest call the child sends: an argument nested as deep as _check_value lets through
+    deepest = nested_list(policy_host.MAX_ARG_DEPTH + 1)
+    policy_host._check_value(deepest, 0, [policy_host.MAX_ARG_ITEMS])
+    with pytest.raises(ValueError, match="nested deeper"):
+        policy_host._check_value([deepest], 0, [policy_host.MAX_ARG_ITEMS])
+    message = {"op": "call", "id": 1, "name": "log", "args": [deepest], "kwargs": {"x": deepest}}
+    line = policy_host._dumps(message) + "\n"
+    assert decode(line) == json.loads(line)
+    # brackets inside a string are text, escaped quotes and backslashes beside them
+    text = '\\"[{' * 20_000 + "]"
+    done = decode(json.dumps({"op": "done", "ok": True, "printed": text}) + "\n")
+    assert done is not None and done["printed"] == text
+    # a string that never closes ends the count, in one pass, where it ends json.loads
+    t0 = time.monotonic()
+    assert decode('{"op": "call", "args": "' + '\\"[' * 80_000 + "\n") is None
+    assert time.monotonic() - t0 < 5
+
+
 # ===================================================================================================
 # Host-level guarantees that are not "one policy, one result"
 # ===================================================================================================
