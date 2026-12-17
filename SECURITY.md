@@ -659,6 +659,78 @@ pinned checkpoint from its cache without asking. A project's `.env` that names t
 turns on Hugging Face's staging Hub, is [refused](#what-a-projects-env-may-choose) before
 anything is fetched, and one that names the cache is said on stderr, naming the file.
 
+### Programs for the arm
+
+**No released Roboglot runs such a program yet.** Roboglot is taking in CaaP, Code as a
+Policy, as a package of its own, `roboglot-caap`: a Python program for one task, which a person or
+an LLM wrote, is tried in a dry run over a simulated arm, and the arm runs it with no LLM call
+([ADR-0081](docs/adr/0081-caap-joins-as-a-tenth-package-and-a-program-reaches-the-arm-as-a-policy.md)).
+None of it ships yet. This part says what will hold when it does
+([ADR-0084](docs/adr/0084-code-an-llm-wrote-runs-only-in-a-sandboxed-child.md)).
+
+**A program is untrusted input,** as a shared task file is. It is Python, often written by an
+LLM, whose only way to the arm is the arm's skills, such as `look`, `move_to` and
+`close_gripper`. Any LLM can write anything, so everything below holds whoever or whatever wrote
+it.
+
+**It runs only in a sandboxed child process,** in two places: the dry run that tries it over a
+simulated arm, and the policy server that serves it to the arm
+(`roboglot policy serve --policy program:PATH`, which no release takes yet). A loop in which an
+LLM writes and tests programs would be a third, and waits. It never runs in the core, the
+`roboglot` package, or in the process of a `roboglot` command, and never in the arm's own
+process, the one that owns its serial bus.
+
+**The sandbox comes from CaaP 0.1, and has five walls:**
+
+* **An allow-list, checked before anything starts.** A program may import `math` and nothing
+  else. Its builtins are a short list, such as `abs`, `min` and `range`, and every attribute it
+  touches is on a closed list, such as a number's, a string's, a container's, `math`'s or a
+  skill's. The skills are its only way to act on the arm or the world.
+* **A child process of its own.** It reaches the skills through a proxy, and the skills run in the
+  process that started it. Its environment holds no API key and no token. What it prints goes back
+  to that process in a bounded buffer.
+* **An audit hook in the child.** It refuses writing a file, reading one that is not Python's own
+  code or the package's, a socket, a new process, and running code built from a string.
+* **A wall-clock deadline,** after which the parent kills the child.
+* **Caps on the child's memory and CPU time,** which differ by system (below).
+
+**What the sandbox is not:**
+
+* **Not a container, a virtual machine or another user.** The child has the rights of the user who
+  started it, and the allow-list and the audit hook are what keep a program from them. Python's
+  own documentation says audit hooks are not suitable for implementing a sandbox, so here the hook
+  stands behind the allow-list, never in its place.
+* **Not a judge of what a program does with the arm.** A program inside every wall can still move
+  the arm badly. What bounds that is what bounds any policy: the arm's step cap, and the checks the
+  arm makes on every reply ([the policy server](#the-policy-server)).
+
+**A program is named by its hash,** as a checkpoint is named by a whole commit or a tag and never
+a branch, and a hash cannot come to mean other code between two runs. The server prints the
+file's hash, the run's record keeps it, and the server serves a file only after the same hash
+passed a dry run for that arm. **A task file still executes nothing,** a program's included.
+
+**What would be a security issue:**
+
+* a program reaching a file, the network, a process or the arm's bus
+* a program running anywhere but a sandboxed child process
+* a program served to the arm whose hash has not passed a dry run for that arm
+* a cap not holding on a system Roboglot supports.
+
+**What holds on each system.** In Roboglot, nothing yet: no release has the sandbox. In CaaP 0.1,
+which it comes from:
+
+* **Windows:** a job object caps the child at 512 MB of committed memory and 600 s of CPU time,
+  allows it no second process and turns crash dialogs off. If a call that sets it up fails, the
+  child runs on without the caps, and nothing says so.
+* **Linux and macOS:** no caps at all, and CaaP's red-team suite skips the attacks that need them.
+  Whether macOS can hold a memory cap on a process has not been checked yet.
+
+**Roboglot's host will fail closed** where CaaP 0.1's fails open: it will refuse to start a
+program, whoever wrote it, on any system where a cap cannot be set. So programs will run on
+Windows only at first, where CaaP's red-team suite passes on Roboglot's CI with none of its
+attacks skipped, and Linux and macOS refuse them until caps are written and proven on CI there.
+This part says what holds as each lands.
+
 ### The Open Duck Mini's bridge and camera
 
 **The bridge** (`bridge/open_duck/roboglot_duck_bridge.py`) is a TCP listener that walks a 42 cm
