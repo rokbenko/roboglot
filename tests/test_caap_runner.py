@@ -28,11 +28,12 @@ import pytest
 
 from roboglot_caap.runner import barrier
 from roboglot_caap.runner.barrier import PATIENCE_S, Ending
-from roboglot_caap.runner.policy_host import PolicyHost
+from roboglot_caap.runner.policy_host import PolicyHost, SandboxRefused, sandbox_refusal
 from roboglot_caap.runner.program import (
     LOWEST_RATE_HZ,
     MIN_ANSWER_S,
     PROBE_ROWS,
+    EpisodeRecord,
     ProgramError,
     ProgramRunner,
 )
@@ -63,6 +64,7 @@ from roboglot_lerobot.policy.protocol import MAX_CHUNK
 from roboglot_lerobot.policy.runner import Chunk, Observation
 from roboglot_lerobot.real import GRIPPER_SETTLE, HOLD_MAX, HOLD_MIN, SETTLE_GAP_S, LeRobotReal
 from roboglot_lerobot.verbs import STALL_DEG, TICK_S, SegmentEnd
+from tests.caap_helpers import skip_where_the_host_refuses
 from tests.test_lerobot_adapter import REWIRED, FakeArm, FakeBus, FakeCalibration
 from tests.test_policy_loop import LockstepClock, _segment_end
 
@@ -220,6 +222,32 @@ def _watching(children: list[subprocess.Popen[str]]) -> type[PolicyHost]:
     return Watched
 
 
+def _silent(
+    children: list[subprocess.Popen[str]], waiting: threading.Event, raised: list[BaseException]
+) -> type[PolicyHost]:
+    """`PolicyHost` whose child never says that it has capped itself, so that its start waits for
+    the child as it would for one slow to start. `waiting` is set once it waits, `children` keeps
+    each child it starts and `raised` what its `run_policy` raised."""
+
+    class Silent(PolicyHost):
+        def _child_command(self) -> list[str]:
+            return [self.python, "-c", "import time; time.sleep(60)"]
+
+        def _await_caps(self, proc: subprocess.Popen[str], errors: threading.Thread) -> None:
+            children.append(proc)
+            waiting.set()
+            super()._await_caps(proc, errors)
+
+        def run_policy(self, src: str, skills: Any, *, timeout_s: float | None = None) -> Any:
+            try:
+                return super().run_policy(src, skills, timeout_s=timeout_s)
+            except BaseException as e:
+                raised.append(e)
+                raise
+
+    return Silent
+
+
 def _refusal() -> str | None:
     """Why `PolicyHost` runs no program here, in its own words, or None where it runs one."""
     try:
@@ -234,12 +262,11 @@ def _refusal() -> str | None:
 @pytest.fixture(scope="module")
 def sandbox() -> None:
     """Skip a test that runs a program's text where the sandbox's host starts no program, with
-    the host's refusal as the reason. On Windows the host starts one (ADR-0084), so there its
-    refusal is a fault, and fails the test."""
+    the host's own refusal as the reason (`skip_where_the_host_refuses`). On Windows the host
+    starts one (ADR-0084), so there its refusal is a fault, and fails the test."""
+    skip_where_the_host_refuses()
     if (why := _refusal()) is not None:
-        if sys.platform == "win32":
-            pytest.fail(why)
-        pytest.skip(why)
+        pytest.fail(why)
 
 
 def _listed(calls: Sequence[tuple[Any, ...]] = (), **kw: Any) -> tuple[ProgramRunner, ListedHost]:
@@ -556,6 +583,70 @@ async def test_a_program_that_thinks_past_its_wall_time_is_killed_there(sandbox:
     assert record is not None and record.ending == "wall", record
     assert len(children) == 1 and _ended(children, within=30.0), "the child outlived its time"
     assert len(arm.actions) == PROBE_ROWS
+
+
+def _finished(runner: ProgramRunner, index: int, *, within: float) -> EpisodeRecord:
+    """The record of `runner`'s episode `index` once its thread has ended, or as it stands after
+    `within` seconds."""
+    deadline = time.monotonic() + within
+    while not (record := runner.episodes[index]).finished and time.monotonic() < deadline:
+        time.sleep(0.05)
+    return record
+
+
+@pytest.mark.parametrize("how", ["reset", "close"])
+def test_an_episode_stopped_while_its_host_waits_for_its_child_is_stopped_not_refused(
+    how: str,
+) -> None:
+    """The host reads a stop that comes while it waits for its child to say it has capped
+    itself as the child's refusal, and the runner, whose stop it was, records the stop."""
+    skip_where_the_host_refuses()
+    children: list[subprocess.Popen[str]] = []
+    waiting = threading.Event()
+    raised: list[BaseException] = []
+    runner = _program(UNREAD, host=_silent(children, waiting, raised))
+    runner.reset("first")
+    try:
+        assert waiting.wait(30.0), "the host never started its child"
+        began = time.perf_counter()
+        if how == "reset":
+            runner.reset("second")
+        else:
+            runner.close()
+        assert time.perf_counter() - began < 1.0, "the stop waited for the host"
+    finally:
+        runner.close()
+    assert runner.join(30.0) and _ended(children, within=30.0), "a child outlived its episode"
+    first = _finished(runner, 0, within=30.0)
+    assert first.finished and first.ending == "stopped", first
+    said = "a new segment started" if how == "reset" else "the program's runner was closed"
+    assert first.reason == said, first
+    assert raised and isinstance(raised[0], SandboxRefused), raised
+
+
+@pytest.mark.parametrize("platform", ["linux", "darwin"])
+async def test_where_the_host_refuses_the_segment_ends_with_its_own_words(
+    platform: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """On every system, with `sys.platform` set to the one it stands for, as the sandbox's own
+    tests set it: the host refuses before any process starts."""
+    started: list[Any] = []
+
+    def no_process(self: subprocess.Popen[Any], args: Any, *rest: Any, **kw: Any) -> None:
+        started.append(args)
+        raise AssertionError(f"a process was started on {platform}: {args!r}")
+
+    monkeypatch.setattr(subprocess.Popen, "_execute_child", no_process)
+    monkeypatch.setattr(sys, "platform", platform)
+    refusal = sandbox_refusal()
+    assert refusal is not None
+    runner = _program(MOVE_AND_BACK)
+    ended, arm = await _manipulate(runner)
+    assert ended.how == "error", ended.reason
+    assert f"ProgramError: the program's host would not run it: {refusal}" in ended.reason
+    record = runner.episode
+    assert record is not None and record.ending == "refused", record
+    assert started == [] and len(arm.actions) == PROBE_ROWS, started
 
 
 # ── the runner's rules, over the listed host ────────────────────────────────────────────
