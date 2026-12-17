@@ -397,6 +397,15 @@ stops it the same way.
 A run a press ended has that press behind its fold: it asked for the fold, and is not taken for
 one during it. `q` during that fold stops it, and a second Ctrl-C quits at once, as below.
 
+At the terminal that gave a goal (`roboglot onboard goal`):
+
+* **A second Ctrl-C during that fold stops it** as `q` does, and that terminal is let go while
+  the run ends, since the service never quits for one terminal. Until 0.37.0 it only let the
+  terminal go, and the fold went on to its pose.
+* **A Ctrl-C at a question** is the same stop as one while the terminal reads the run's lines.
+* **An end of input at a question** is nobody's stop, as the terminal going away is, and a fold
+  goes on to its pose after it.
+
 **A fold told to stop ends at its next call to the arm, and is waited for until it has.** The
 wait is 2 s. If the fold is still going it is told again and has 2 s more. Presses made
 meanwhile, a Ctrl-C held down among them, never shorten that wait, so a fold that takes a moment

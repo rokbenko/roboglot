@@ -351,7 +351,7 @@ def test_the_goals_terminal_answers_as_a_person_on_its_own_channel_until_it_has_
     the channel it came on; once its connection has ended nobody is there, and no record says
     somebody answered."""
     front, _out = _front()
-    for asker in (front.confirm, front.decide, front.acknowledge, front.judge):
+    for asker in (front.confirm, front.decide, front.acknowledge):
         assert a_person_was_asked(asker) and who_answered(asker) == A_PERSON
         assert asked_on(asker) == {"channel": ONBOARD_CHANNEL}
     front.on_end()
@@ -364,14 +364,12 @@ def test_each_kind_of_question_is_put_in_the_words_the_terminal_uses() -> None:
     try:
         assert front.decide("unsure of the payload") is True
         assert front.acknowledge("it cannot see a fall") is True
-        assert front.judge("the last segment ran") is True
     finally:
         answering.set()
     asks = [(x["kind"], x["question"], x["detail"]) for x in _lines(out) if x["ev"] == "ask"]
     assert asks == [
         ("decide", "Go ahead anyway?", "unsure of the payload"),
         ("acknowledge", "Are you watching the robot right now?", "it cannot see a fall"),
-        ("judge", "Did the arm do it?", "the last segment ran"),
     ]
 
 
@@ -451,7 +449,7 @@ async def test_a_goal_whose_client_answers_with_yes_is_never_taken_for_a_person(
     from roboglot.verbs.registry import NoParams, Verb, VerbContext, VerbResult
 
     front, out = _front()
-    for asker in (front.confirm, front.decide, front.acknowledge, front.judge):
+    for asker in (front.confirm, front.decide, front.acknowledge):
         asker.answers_as = "--yes"
     ran = _dangerous(registry)
 
@@ -464,7 +462,7 @@ async def test_a_goal_whose_client_answers_with_yes_is_never_taken_for_a_person(
     )
     answering = _answer_every_question(front, out)  # the client, saying yes to every ask
     try:
-        for asker in (front.confirm, front.decide, front.acknowledge, front.judge):
+        for asker in (front.confirm, front.decide, front.acknowledge):
             assert not a_person_was_asked(asker) and who_answered(asker) == "--yes"
         for verb, refusal in (("nuke", "only a person can clear it"), ("grip", "each time")):
             ex, seen = logged(registry, mock_transport, allow=verb)
@@ -505,11 +503,13 @@ async def test_an_answer_at_the_goals_terminal_clears_what_a_persons_does_and_sa
     registry: VerbRegistry, mock_transport: MockTransport, hello_glot: Any, tmp_path: Any
 ) -> None:
     """A yes from the terminal that gave a goal is a person's, though the run cannot see them,
-    and the record names it in a terminal's words: `a human said yes` in the confirm gate's
-    reason, `a person` as the doubt's `answered_by` and in the pilot's result, with the channel
-    on the `prompt` row. Nothing in it names the page, whose words went with it in 0.37.0. What
-    the answer allows is checked beside it: a dangerous verb and a verb a person answers each
-    time both run on that yes, and a doubt answered go lets the body move."""
+    and the record says so in the words it keeps for a person: `a human said yes` in each
+    confirm gate's reason, `a person` as the doubt's `answered_by` and in what the pilot is told,
+    and the onboard channel on every `prompt` row, never the page's words, which went with it in
+    0.37.0. Held field by field: a search of every row for `page` read the run's own command line
+    too, which names whatever the test run was handed. What the answer allows is checked beside
+    it: a dangerous verb and a verb a person answers each time both run on that yes, and a doubt
+    answered go lets the body move."""
     from roboglot.agent.loop import RunConfig, run_glot
     from roboglot.agent.providers.base import ToolCall
     from roboglot.agent.providers.fake import FakeProvider
@@ -527,7 +527,7 @@ async def test_an_answer_at_the_goals_terminal_clears_what_a_persons_does_and_sa
         Verb("grip", "a person answers it", grip, safety_class="confirm", no_standing_answer=True)
     )
     answering = _answer_every_question(front, out)
-    rows: list[dict[str, Any]] = []
+    prompts: list[dict[str, Any]] = []
     try:
         for verb in ("nuke", "grip"):
             ex, seen = logged(registry, mock_transport, allow=verb)
@@ -535,7 +535,7 @@ async def test_an_answer_at_the_goals_terminal_clears_what_a_persons_does_and_sa
             assert (await ex.run_verb(verb)).ok
             (gate,) = [e.data for e in seen if e.kind == "gate" and e.data["gate"] == "confirm"]
             assert gate["reason"] == "a human said yes", gate
-            rows += [e.data for e in seen]
+            prompts += [e.data for e in seen if e.kind == "prompt"]
         assert ran == ["nuke", "grip"]
         result = await run_glot(
             RunConfig(
@@ -562,10 +562,9 @@ async def test_an_answer_at_the_goals_terminal_clears_what_a_persons_does_and_sa
     assert assessed["answered_by"] == A_PERSON, assessed
     told = str(assessed.get("summary"))
     assert "a person read that and said go" in told, told
-    (prompt,) = [e for e in events if e["kind"] == "prompt"]
-    assert prompt["channel"] == ONBOARD_CHANNEL, prompt
-    said = json.dumps(rows + [e for e in events if e["kind"] != "run_start"])
-    assert "page" not in said, said
+    prompts += [e for e in events if e["kind"] == "prompt"]
+    assert len(prompts) == len(("nuke", "grip", "the doubt")), prompts
+    assert {prompt["channel"] for prompt in prompts} == {ONBOARD_CHANNEL}, prompts
 
 
 # ── a run's stop ──

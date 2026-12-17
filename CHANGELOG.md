@@ -17,9 +17,9 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   connection was built on, and a question taken back said `the page went away` or `nobody is at
   the page to answer it`. They say `stopped from roboglot onboard goal`, `the goal's terminal went
   away` and `nobody is at the goal's terminal to answer it` now, and the service's own log names
-  the goal's terminal where it named the page. The stops do what they did: the first is a
-  person's, which stops the fold a run ends with, and the second is nobody's, which lets a fold go
-  on to its pose. Goals recorded before keep their words.
+  the goal's terminal where it named the page. Each does what it did: a stop from that terminal
+  is a person's, which stops a fold the run began by itself, and the terminal going away is
+  nobody's, which lets a fold go on to its pose. Goals recorded before keep their words.
 
 ### Removed
 
@@ -52,6 +52,24 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   party's adapter that declares `CONNECT`, which only the page showed, lists as before, and
   nothing reads the block. 0.36.0 stays on PyPI with the page. This removal had no release of
   warning, at the project owner's word.
+
+### Fixed
+
+- **A second Ctrl-C at `roboglot onboard goal` stops the fold the first one asked for.** The
+  first Ctrl-C stops the goal's run, and the run puts the arm down as it ends, as a person's
+  first press asks. The terminal sends every Ctrl-C after its first asking to be let go at once,
+  and the service let it go and told the run nothing, so the fold went on to its pose under the
+  hand that had pressed twice, where a person's fresh press stops a fold everywhere else: `q`
+  and a second Ctrl-C at a run's own terminal, and a team's switch. The run hears that press
+  now, the fold stops where the arm is, and the record says so. The terminal is let go as
+  before, while the run ends.
+- **A Ctrl-C at a question of `roboglot onboard goal` is a person's stop.** Pressed while the
+  terminal waited for the answer to one of the run's questions, it left without a word to the
+  service, which could read only the connection's end: the run ended as
+  `the goal's terminal went away`, and its record named nobody for a stop a person made. The
+  terminal sends the stop first now, as it does for a Ctrl-C while the run's lines come, and goes
+  on showing the run to its end, where a second Ctrl-C stops the fold. An end of input at a
+  question still sends nothing, and the run still ends for the terminal going away.
 
 ## [0.36.0] — 2026-12-17
 

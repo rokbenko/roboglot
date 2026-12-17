@@ -10,7 +10,7 @@ it is stopped.
 **The protocol**, one JSON object per line, after the control connection's own hello:
 
     in      {"op": "stop"}                          stop the run
-            {"op": "stop", "now": true}             after a stop, let the terminal go at once
+            {"op": "stop", "now": true}             a fresh press, and let the terminal go
             {"op": "answer", "id": 3, "yes": true}  answer question 3, and no other
             end of input                            a stop nobody pressed
 
@@ -45,7 +45,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import IO, TYPE_CHECKING, Any
 
-from roboglot.answers import DID_IT, GO_AHEAD, WATCHING, QuestionWithdrawn, confirm_question
+from roboglot.answers import GO_AHEAD, WATCHING, QuestionWithdrawn, confirm_question
 
 if TYPE_CHECKING:
     from roboglot.log import LogEvent
@@ -484,8 +484,9 @@ class Front:
 
         self.command = command
         self._channel = channel
-        #: what a second stop does: a goal is one run of many, and the service never quits for
-        #: one terminal, so the terminal is let go while the run ends (`OnboardService._let_go`)
+        #: what a stop with `now` does after the first: a goal is one run of many, and the
+        #: service never quits for one terminal, so the terminal is let go while the run ends
+        #: (`Service._let_go`)
         self._quit_now = quit_now
         self.questions = Questions(channel)
         self._status = ui.RunStatus()
@@ -501,7 +502,6 @@ class Front:
         self.confirm = Answerer(self, "confirm", _confirm_words)
         self.decide = Answerer(self, "decide", lambda why: (GO_AHEAD, why))
         self.acknowledge = Answerer(self, "acknowledge", lambda why: (WATCHING, why))
-        self.judge = Answerer(self, "judge", lambda why: (DID_IT, why))
 
     # ── lines out ──
 
@@ -650,10 +650,11 @@ class Front:
     def stop(self, *, now: bool = False, gone: bool = False) -> None:
         """A stop from the goal's terminal, its Ctrl-C. The first is the kill switch's first
         press: the abort is set, which ends the verb that is moving and sends a stop, and the
-        run's teardown runs as for any run a person stopped. A repeat is the same stop, and a
-        person's fresh press, which stops the fold a run ends with as `q` does (`_pressed_again`).
-        `now`, after a stop, is the second press: the terminal is let go at once (`quit_now`),
-        while the run ends.
+        run's teardown runs as for any run a person stopped, with the fold that press asked for.
+        Every stop after the first is a person's fresh press, which stops that fold as `q` does
+        (`_pressed_again`), `now` among them: `roboglot onboard goal` sends each Ctrl-C after its
+        first with `now`, and the terminal is then let go at once (`quit_now`) while the run
+        ends, the run told of the press first.
 
         `gone` is the stop the connection's ending makes, which nobody pressed: the run ends as
         `TERMINAL_GONE` says, and a fold the run began by itself goes on to its pose, as it does
@@ -671,7 +672,10 @@ class Front:
         if first and aio is not None:
             with contextlib.suppress(RuntimeError):  # the loop has already closed
                 aio.call_soon_threadsafe(self._stop_on_loop)
-        elif not gone and not now and aio is not None:
+        elif not gone and aio is not None:
+            # a fresh press, `now` among them, told to the run before the terminal is let go:
+            # told nothing, the run let the fold the first stop asked for go on to its pose
+            # under the hand that pressed again
             with contextlib.suppress(RuntimeError):  # the loop has already closed
                 aio.call_soon_threadsafe(self._pressed_again)
         # Every stop, a repeat and `now` among them, closes the questions: none is put from now

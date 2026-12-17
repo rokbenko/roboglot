@@ -698,6 +698,64 @@ def test_everything_onboard_goal_prints_from_the_service_carries_no_escape(
     assert shown.getvalue().count("\\x1b[3A\\x1b[J") == 3, shown.getvalue()
 
 
+def _one_question() -> tuple[SimpleNamespace, list[dict[str, Any]]]:
+    """The service's end as `onboard goal` reads it, one question and then the connection's end,
+    and the list of every op the client sends."""
+    lines: list[dict[str, Any]] = [
+        {"ev": "ask", "id": 1, "kind": "confirm", "question": "run walk(vx=0.2)?"}
+    ]
+    sent: list[dict[str, Any]] = []
+    return SimpleNamespace(read=lambda: lines.pop(0) if lines else None, send=sent.append), sent
+
+
+def _the_answer_is(monkeypatch: pytest.MonkeyPatch, raised: type[BaseException]) -> None:
+    """The person's answer at `typer.confirm`, as the prompt's own read gets it, in Typer's copy
+    of click (`visible_prompt_func`), which turns a Ctrl-C and an end of input into `Abort`
+    itself, as it does for a real one."""
+    from roboglot import cli
+
+    def reads(*_args: Any, **_kwargs: Any) -> str:
+        raise raised
+
+    monkeypatch.setattr(sys.modules[cli.typer.confirm.__module__], "visible_prompt_func", reads)
+
+
+def test_a_ctrl_c_at_a_goals_question_is_the_persons_stop_and_the_client_reads_on(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A Ctrl-C while `onboard goal` waited for the answer to a question left the client with no
+    word to the service: the prompt turns it into `Abort`, and the connection closed under the
+    run, which could read only its end, a stop nobody pressed. The run ended as the goal's
+    terminal going away, its record named nobody for a stop a person made, and the count before
+    an arm's first fold ran on to the fold. The press is the person's stop now, sent before
+    anything else, as a Ctrl-C while the lines are read is, and the client reads on to the run's
+    end, here the connection's."""
+    from roboglot import cli
+
+    _the_answer_is(monkeypatch, KeyboardInterrupt)
+    conn, sent = _one_question()
+    try:
+        code: int | None = cli._follow_goal(conn, yes=False)
+    except cli.typer.Abort:
+        code = None
+    assert sent == [{"op": "stop"}], f"a Ctrl-C at the question sent {sent}, and the client left"
+    assert code == 1, "the client did not read on to the end after the stop"
+
+
+def test_an_end_of_input_at_a_goals_question_is_no_stop(monkeypatch: pytest.MonkeyPatch) -> None:
+    """An end of input where `onboard goal` waits for an answer, its stdin closed under it, is
+    no person's press: the client sends nothing and leaves as the prompt's `Abort` says, and the
+    connection's end tells the run that nobody is there. A client that took every `Abort` for a
+    Ctrl-C would record a person's stop nobody made."""
+    from roboglot import cli
+
+    _the_answer_is(monkeypatch, EOFError)
+    conn, sent = _one_question()
+    with pytest.raises(cli.typer.Abort):
+        cli._follow_goal(conn, yes=False)
+    assert sent == [], sent
+
+
 @pytest.mark.skipif(os.name == "nt", reason="Windows has no such modes")
 def test_preflight_says_when_others_can_read_a_secret(
     tmp_path: Path, robot_file: Path, secret: Path

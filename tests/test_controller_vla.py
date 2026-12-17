@@ -41,10 +41,9 @@ from roboglot.agent.providers.base import (
 )
 from roboglot.agent.providers.vla import VlaProvider
 from roboglot.agent.transcript import Transcript
-from roboglot.front import ONBOARD_CHANNEL
 from roboglot.glotfile.parser import parse_glot_text
 from roboglot.glotfile.schema import INSTRUCTION_MAX_CHARS, POLICY_VERB, Budgets
-from roboglot.log import A_PERSON, LineLog, LogEvent, a_person_was_asked, render_lines
+from roboglot.log import LineLog, LogEvent, a_person_was_asked, render_lines
 from roboglot.registry import Registry, RobotEntry
 from roboglot.safety import Budget, BudgetExceeded, allow_all
 from roboglot_lerobot import LeRobotAdapter
@@ -77,14 +76,6 @@ def _person(answer: bool, heard: list[str] | None = None) -> Callable[[str], boo
         return answer
 
     ask.asks_a_person = True  # type: ignore[attr-defined]
-    return ask
-
-
-def _goals_terminal(answer: bool) -> Callable[[str], bool]:
-    """The terminal that gave a goal at `roboglot onboard goal`, as its answerers mark themselves
-    (`roboglot.front.Answerer`): a person's mark, and the onboard channel."""
-    ask = _person(answer)
-    ask.channel = ONBOARD_CHANNEL  # type: ignore[attr-defined]
     return ask
 
 
@@ -411,34 +402,6 @@ async def test_a_budget_after_the_question_does_not_ask_it_twice(tmp_path: Path)
     assert result.outcome == "budget", result.reason
     assert "max_llm_calls" in result.reason and len(heard) == 1
     assert result.reason.endswith("a person watched what ran and said it did not")
-
-
-@pytest.mark.parametrize("answer", [True, False], ids=["yes", "no"])
-async def test_an_answer_from_a_goals_terminal_judges_the_run_as_a_persons(
-    tmp_path: Path, answer: bool
-) -> None:
-    """An answer at the terminal that gave a goal is a person's, though the run cannot see them.
-    The words 0.36.0 wrote for an answer over the page's channel went with the page in 0.37.0,
-    and an answer on the goal's own channel is a person's in every row: the declare, the outcome,
-    a budget's reason and the doubt's `answered_by`, with the channel on each `prompt` row. A yes
-    is the run's success and a no its failure, and a budget that ends the list still asks and
-    quotes the answer."""
-    result = await _run(
-        tmp_path / "all", judge=_goals_terminal(answer), decide=_goals_terminal(True)
-    )
-    assert result.outcome == ("success" if answer else "failure"), result.reason
-    did = "it did the task" if answer else "it did not do the task"
-    assert f"a person watched the arm and said {did}" in result.reason, result.reason
-    (assessed,) = [e for e in _events(result) if e["kind"] == "assess"]
-    assert assessed["answered_by"] == A_PERSON, assessed
-    prompts = [e for e in _events(result) if e["kind"] == "prompt"]
-    assert prompts and all(e["channel"] == ONBOARD_CHANNEL for e in prompts), prompts
-    rows = json.dumps([e for e in _events(result) if e["kind"] != "run_start"])
-    assert "page" not in rows, rows
-    cut = await _run(tmp_path / "cut", judge=_goals_terminal(answer), total_s=2 * SEGMENT_S)
-    assert cut.outcome == "budget", cut.reason
-    ends = "said the arm did it" if answer else "said it did not"
-    assert cut.reason.endswith(f"a person watched what ran and {ends}"), cut.reason
 
 
 async def test_a_run_sized_to_its_turns_runs_every_segment_it_confirmed(tmp_path: Path) -> None:

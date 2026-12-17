@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Any
 
 import pytest
 from typer.testing import CliRunner
@@ -283,16 +284,23 @@ def test_a_record_the_page_wrote_replays_as_it_did(tmp_path: Path) -> None:
     `channel: web` and `front: jsonl`, and its Stop as the reason the run ended. Every writer of
     them went with the page, and a replay that worked any of them out again from a name that is
     gone would now say a person answered, or fail on a key it no longer knows. It prints what
-    the record holds, line for line as before the removal, and draws no line of its own from
-    `channel` or `front`."""
+    the record holds, line for line as before the removal, and draws nothing of its own from
+    `channel` or `front`: the same rows without them replay the same, byte for byte. A search of
+    the output for `web` read the run's own folder too, named after whatever the test run was
+    handed."""
     run = tmp_path / "20261216-120000-hello-world"
     run.mkdir()
-    (run / "transcript.jsonl").write_text(
-        "".join(json.dumps(row) + "\n" for row in PAGE_RECORD), encoding="utf-8"
-    )
-    result = runner.invoke(app, ["--no-color", "log", str(run)], env={"COLUMNS": "200"})
-    assert result.exit_code == 0, result.output
-    said = plain_text(result.output)
+
+    def replayed(rows: list[dict[str, Any]]) -> str:
+        (run / "transcript.jsonl").write_text(
+            "".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8"
+        )
+        result = runner.invoke(app, ["--no-color", "log", str(run)], env={"COLUMNS": "200"})
+        assert result.exit_code == 0, result.output
+        return result.output
+
+    whole = replayed(PAGE_RECORD)
+    said = plain_text(whole)
     for line in (
         "assess uncertain: the floor may be wet (the page's channel said go)",
         "asked confirm: run walk(vx=0.1, vy=0, wz=0, duration_s=1)? -> yes",
@@ -301,7 +309,11 @@ def test_a_record_the_page_wrote_replays_as_it_did(tmp_path: Path) -> None:
         "stop button",
     ):
         assert line in said, (line, said)
-    assert "jsonl" not in said and "web" not in said, said
+    unread = [
+        {key: value for key, value in row.items() if key not in ("front", "channel")}
+        for row in PAGE_RECORD
+    ]
+    assert replayed(unread) == whole, "the replay drew a line of its own from `front` or `channel`"
 
 
 # ── the ToddlerBot daemon's --sim ───────────────────────────────────────────────────────────

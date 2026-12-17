@@ -471,7 +471,9 @@ gave it over the service's control connection.
 * **In.** The terminal's ops, a stop or an answer, read on a thread of its own.
 * **Questions** are put by id and taken back by raising, never answered no. The record names an
   answer there as a person's, on the `onboard` channel.
-* **A stop** sets the run's abort on its own loop, as the kill switch's first press does.
+* **A stop** sets the run's abort on its own loop, as the kill switch's first press does. Each
+  one after it is a fresh press, which stops the fold the first asked for, and one sent with
+  `now`, as the client sends every Ctrl-C after its first, lets the terminal go as well.
 * **The terminal going away** is a stop nobody pressed.
 
 #### `roboglot/drive/`

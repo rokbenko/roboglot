@@ -7371,6 +7371,38 @@ def test_the_field_a_team_holds_its_members_with_is_the_last_of_the_run_s_config
     assert names[-1] == "wait_for_team", names[-3:]
 
 
+def test_every_callback_a_run_calls_is_one_something_in_the_package_hands_it() -> None:
+    """`RunConfig.on_frame`, a live view the loop handed the steering camera's picture at every
+    frame, outlived the page that set it: nothing in the package set it any more, and two
+    branches of the loop called it for no run. A field of `RunConfig` the loop calls is one some
+    code in `roboglot/` hands a run, by name in a `RunConfig(...)` or a `replace(...)`, or the
+    call is a branch no run takes."""
+    import ast
+
+    import roboglot
+    from roboglot.agent import loop as loop_module
+
+    called = {
+        node.func.attr
+        for node in ast.walk(ast.parse(Path(loop_module.__file__).read_text(encoding="utf-8")))
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and isinstance(node.func.value, ast.Attribute)
+        and node.func.value.attr == "cfg"
+    }
+    handed: set[str] = set()
+    for path in Path(roboglot.__file__).parent.rglob("*.py"):
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if not isinstance(node, ast.Call):
+                continue
+            func = node.func
+            name = func.id if isinstance(func, ast.Name) else getattr(func, "attr", None)
+            if name in ("RunConfig", "replace"):
+                handed |= {keyword.arg for keyword in node.keywords if keyword.arg}
+    assert called, "the loop calls no field of its config, so this reads the wrong module"
+    assert called <= handed, f"called by the loop and handed by nothing: {sorted(called - handed)}"
+
+
 def _later(answer: bool) -> Callable[[str], Awaitable[bool]]:
     """A person who answers `answer` from a coroutine, as a drive session's goal asks the person
     driving while the session goes on reading lines."""

@@ -9690,15 +9690,24 @@ def _follow_goal(conn: Any, *, yes: bool) -> int:
 
     Everything printed from the service goes through `ui.printable`: a status names the call the
     LLM chose in its own words, on the line before the question it is about, and a reason or a
-    path may carry a robot's or a server's."""
+    path may carry a robot's or a server's.
+
+    A Ctrl-C is the person's stop wherever it lands, while the lines are read or at a question,
+    and each one after the first also asks to be let go at once (`now`). An end of input at a
+    question is nobody's stop: the client leaves, and the connection's end tells the run."""
     stops = 0
+
+    def pressed() -> None:
+        nonlocal stops
+        stops += 1
+        conn.send({"op": "stop", **({"now": True} if stops > 1 else {})})
+        ui.err_console.print(_warn_line("stop: stopping the run"))
+
     while True:
         try:
             line = conn.read()
         except KeyboardInterrupt:
-            stops += 1
-            conn.send({"op": "stop", **({"now": True} if stops > 1 else {})})
-            ui.err_console.print(_warn_line("stop: stopping the run"))
+            pressed()
             continue
         if line is None:
             ui.err_console.print(_warn_line("the service closed the connection"))
@@ -9719,7 +9728,19 @@ def _follow_goal(conn: Any, *, yes: bool) -> int:
                 # the person read: in the pilot's words, so through `ui.printable`
                 detail = ui.printable(str(line["detail"]))
                 ui.err_console.print(Text(detail, style=ui.STYLES["warn"]))
-            answer = True if yes else typer.confirm(question, default=False)
+            try:
+                answer = True if yes else typer.confirm(question, default=False)
+            except (KeyboardInterrupt, typer.Abort) as e:
+                # the prompt turns a Ctrl-C, and an end of input, into `Abort`, and keeps which
+                # it was as the exception it was handling. Leaving without a word for a Ctrl-C
+                # ended the run as the terminal going away, nobody's stop, for a stop a person
+                # made.
+                if not isinstance(e, KeyboardInterrupt) and not isinstance(
+                    e.__context__, KeyboardInterrupt
+                ):
+                    raise
+                pressed()
+                continue
             conn.send({"op": "answer", "id": line.get("id"), "yes": answer})
         elif ev == "status" and line.get("text"):
             said = ui.printable(str(line["text"]))

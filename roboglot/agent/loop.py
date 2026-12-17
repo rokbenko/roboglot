@@ -445,8 +445,6 @@ class RunConfig:
     max_steps: int | None = None
     heartbeat_period_s: float = 0.5
     log: Any = lambda _m: None
-    on_frame: Any = None
-    """Optional callback (img, caption) for a live view. Called on every captured frame."""
     keep_images_for_last_n: int = 2
     hand_off: HandOff | None = None
     """Somebody at the robot, ready to place it by hand (`roboglot run --by-hand`).
@@ -1365,23 +1363,17 @@ class AgentLoop:
     # ── frames ──────────────────────────────────────────────────────────────────────
 
     def _on_frames(self, frames: Sequence[CameraFrame], caption: str) -> None:
-        """Every camera's picture to the record, the primary's to whoever asked for a frame.
-
-        `cfg.on_frame` is a live view, which draws one picture rather than a contact sheet, so
-        it keeps being handed the view that steers."""
+        """Every camera's picture to the record."""
         if not frames:
             return
         # the body's camera list rather than this step's frames: a two-camera arm that hands
         # back one picture still writes it as `0000-side.png`, because a bare `0000.png` in
-        # the middle of a run is a file nothing says the lens of
+        # the middle of a run is a file nothing says the lens of. `several` is the body's list
+        # and not len(frames): save_frames already takes the named branch for two pictures, so
+        # this only adds the case where one arrived
         self.transcript.save_frames(
             list(frames), caption, several=len(camera_names_of(self.cfg.transport)) > 1
         )
-        # `several` is the body's list and not len(frames): save_frames already takes the
-        # named branch for two pictures, so this only adds the case where one arrived
-        if self.cfg.on_frame is not None:
-            primary = primary_of(frames)
-            self.cfg.on_frame(primary if primary is not None else frames[0].image, caption)
 
     async def _on_frames_off_loop(
         self, frames: Sequence[CameraFrame], caption: str
@@ -1403,9 +1395,6 @@ class AgentLoop:
         saved = await self.transcript.save_frames_off_loop(
             list(frames), caption, several=len(camera_names_of(self.cfg.transport)) > 1
         )
-        if self.cfg.on_frame is not None:
-            primary = primary_of(frames)
-            self.cfg.on_frame(primary if primary is not None else frames[0].image, caption)
         return number, [one.png for one in saved]
 
     async def _park_before_the_run_began(self) -> None:

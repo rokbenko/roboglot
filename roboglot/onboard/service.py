@@ -1353,7 +1353,7 @@ class Service:
             # the client answers every question itself (`_follow_goal`), so the run's record
             # says --yes answered, never a person, and the executor's rules for a dangerous
             # verb and a verb with no standing answer see that nobody is asked
-            for asker in (front.confirm, front.decide, front.acknowledge, front.judge):
+            for asker in (front.confirm, front.decide, front.acknowledge):
                 asker.answers_as = "--yes"
         steps = op.get("max_steps")
         why = self.slot.goal(
@@ -1369,8 +1369,9 @@ class Service:
 
     def _let_go(self, text: str, channel: Any, conn: Any) -> None:
         """A goal's terminal asking its run to quit at once, its second Ctrl-C. The service
-        never quits for one terminal, and the run has had its stop already, so what quits at
-        once is the terminal: told the run is still ending, and let go, while the run ends."""
+        never quits for one terminal, and the run has had its stop already, and this press as a
+        fresh one, which stops the fold the first asked for (`Front.stop`), so what quits at once
+        is the terminal: told the run is still ending, and let go, while the run ends."""
         self.log(LET_GO.format(text=text))
         channel.close({"ev": "notice", "text": STILL_ENDING})
         # the terminal may be gone already, and then there is nothing left to let go
