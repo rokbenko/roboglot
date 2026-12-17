@@ -777,20 +777,37 @@ NEWLINE = "\n"
 _ADAPTER_HINT = "roboglot list-adapters shows the eight that ship and their backends"
 
 
-def _expand(patterns: list[str]) -> list[str]:
-    """Each pattern's matches, sorted, or the pattern itself where nothing matches, so that
-    PowerShell, which globs nothing, gets what a POSIX shell would have handed over.
+NO_TASK_FILE_MATCHES = (
+    "no task file matches this pattern: only names that end in .glot, .task or .brief are read"
+)
+"""What `roboglot validate` says of a pattern none of whose matches is named as a task file, the
+same whether it matched other files or nothing, so it names no file that is not a task file."""
+
+
+def _expand(patterns: list[str]) -> list[tuple[str, bool]]:
+    """Each pattern's matches named as task files, sorted, so that PowerShell, which globs
+    nothing, gets what a POSIX shell would have handed over, each with False; a pattern that
+    matched no task file, itself with True. An argument with no glob character is handed on as
+    it is, so nothing at a plain name or path is asked about before the loader's rule has judged
+    it (a stat on Windows opens what it names, a serial port among them). The matches that are
+    no task file's are left out without a word, since their names are what a pattern must not
+    show.
 
     On Windows `glob` joins what a wildcard matched with a backslash and leaves the part typed
     before it as it was typed, so `docs/examples/lerobot/e00[1-5]/*.glot` came back as
     `docs/examples/lerobot\\e001\\circle.glot` and a table of files read in two slash styles.
     A pattern written with forward slashes gets its matches back written that way too."""
-    out: list[str] = []
+    from roboglot.glotfile.parser import named_as_a_task
+
+    out: list[tuple[str, bool]] = []
     for pat in patterns:
-        matches = glob.glob(pat)
+        if not any(c in pat for c in "*?["):
+            out.append((pat, False))
+            continue
+        matches = [m for m in glob.glob(pat) if named_as_a_task(Path(m).name)]
         if "/" in pat and os.sep != "/":
             matches = [m.replace(os.sep, "/") for m in matches]
-        out.extend(sorted(matches) if matches else [pat])
+        out.extend([(m, False) for m in sorted(matches)] if matches else [(pat, True)])
     return out
 
 
@@ -1382,9 +1399,12 @@ def validate(
     # which refused an arm's task for verbs the arm has.
     vocabulary: VerbRegistry | None = None
     rows: list[dict[str, Any]] = []
-    for path in _expand(glotfiles):
+    for path, matched_none in _expand(glotfiles):
         row: dict[str, Any] = {"file": path, "name": None, "verbs": None, "robots": [], "ok": True}
         rows.append(row)
+        if matched_none:
+            row.update(ok=False, problems=[NO_TASK_FILE_MATCHES], summary=[NO_TASK_FILE_MATCHES])
+            continue
         try:
             glot = load_glot(path)
         except GlotParseError as e:
@@ -4432,9 +4452,16 @@ _YES = typer.Option(
     False,
     "--yes",
     "-y",
+    # every question it answers, so a script's author who adds -y reads what it skips: the
+    # confirm gates (`allow_all`), the pilot's doubt (`_yes_to_go`), the watching question
+    # (`acknowledge`, `_yes_watching`) and a task file's own robot (`_files_robots_agreed`), and
+    # the confirms the executor keeps for a person whatever it says: a `dangerous` verb's
+    # (ADR-0056) and one whose backend sets `no_standing_answer` (ADR-0078)
     help=(
-        "Auto-confirm gated verbs, but for one its backend keeps for a person (careful on "
-        "hardware)."
+        "Say yes for you, asking nobody: to every confirm gate but a dangerous verb's and one its "
+        f'backend keeps for a person, to the pilot\'s "{GO_AHEAD}", to whether you are watching '
+        "a robot that cannot see its own fall, and to connecting a robot only the task file "
+        "names. Careful on hardware."
     ),
     rich_help_panel="Task",
 )

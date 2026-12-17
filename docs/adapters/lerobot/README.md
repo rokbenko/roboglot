@@ -1512,7 +1512,7 @@ roboglot policy check --policy-url http://127.0.0.1:9875 --bench --seconds 3
 
 ```text
   http://127.0.0.1:9875
-policy           scripted:sweep (roboglot-policy 1, Roboglot 0.35.0)
+policy           scripted:sweep (roboglot-policy 1, Roboglot 0.36.0)
 features         whatever the arm has (a scripted policy)
 rate             10 Hz, from scripted:sweep's own, the verbs' tick
 chunks           10 actions, 10 played from each
@@ -1789,7 +1789,7 @@ roboglot policy check --policy roboglot-test/tiny-act@v1 --bench --seconds 3
 
 ```text
   served here for the check, at http://127.0.0.1:53804
-policy           roboglot-test/tiny-act@v1 (roboglot-policy 1, Roboglot 0.35.0)
+policy           roboglot-test/tiny-act@v1 (roboglot-policy 1, Roboglot 0.36.0)
 features         state 6, action 6, images observation.images.front 64x48
 rate             10 Hz, from
                  roboglot-test/tiny-data@ed2440c0bf574309f37e0a639e02d7b34cb2939c
@@ -3505,6 +3505,8 @@ in a `rest pose` row:
 | `returned to it` | `doctor` drove it back, and torque dropped at the end |
 | `none recorded (roboglot robot rest-pose <name>)` | nothing to park to. The probe keeps a real arm's torque on where it stands, and says so under the table, with the ways to put it down and to give it a pose. The mock goes limp |
 | `not reached: ...` | the probe **fails**, and the arm kept its torque. [The torque-left-on line](#the-line-an-arm-left-holding-itself-up-gets) comes out as an advisory under the table: [put it down](#your-arm-is-holding-itself-up-right-now) |
+
+A body that takes no rest pose, every one but this arm, has no `rest pose` row at all.
 
 #### Before `doctor` folds a real arm
 

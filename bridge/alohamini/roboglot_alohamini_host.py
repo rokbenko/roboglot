@@ -15,6 +15,10 @@ upstream's host loop, unmodified, with three things done around it:
 3. **Every observation says so**, with three `roboglot_` fields. Roboglot refuses the arm verbs
    unless it can see them, which is how a stock host is told apart from this one.
 
+Upstream's host binds every address the robot has, and nothing on its wire is authenticated, so
+the wrapper refuses to start it there unless `--allow-no-token` says that is on purpose.
+`--bind 127.0.0.1` keeps its sockets to the robot itself, for an ssh tunnel (`bind_only`).
+
 This file must never import roboglot: Roboglot's dependencies do not belong on a robot. It ships
 in the sdist and never in the wheel. It is plain standard library plus whatever upstream
 already needed, and the two functions that do the work take any object with the right
@@ -27,19 +31,22 @@ an older one as well, back to ab4462b of 2026-07-24, and stops the lift of each 
     cd lerobot_alohamini
     git checkout d78dd5c0ee563566266d118538f77ba5bbe5c7c9
     pip install -e ".[all]"
-    python roboglot_alohamini_host.py --robot_model alohamini2
+    python roboglot_alohamini_host.py --robot_model alohamini2 --bind 127.0.0.1
 """
 
 from __future__ import annotations
 
 import argparse
+import ipaddress
 import logging
+import socket
 import sys
 from typing import Any
 
-VERSION = "1"
+VERSION = "2"
 """Stamped into every observation under FIELD_VERSION. Roboglot does not read it yet, so no
-version is refused, and it stayed "1" when 0.35.0 renamed the fields below."""
+version is refused. It stayed "1" when 0.35.0 renamed the fields below, and is "2" from when the
+wrapper refused an address beyond loopback unless `--allow-no-token`."""
 DESCRIPTION = "Roboglot's AlohaMini host: upstream's own host, with the arms switched on."
 """What `--help` opens with: this module docstring's first line, spelled out because `python -OO`
 strips docstrings, and building it from `__doc__` died before a flag was parsed."""
@@ -47,6 +54,14 @@ strips docstrings, and building it from `__doc__` died before a flag was parsed.
 FIELD_TORQUE = "roboglot_arm_torque"
 FIELD_CALIBRATED = "roboglot_calibrated"
 FIELD_VERSION = "roboglot_host_version"
+
+EVERY_ADDRESS = "*"
+"""Where upstream's host binds its sockets, `tcp://*:` and a port (alohamini_host.py:39 and 47 at
+d78dd5c, 34 and 42 at ab4462b), and its camera stream its own (camera_stream.py:172): every address
+the robot has. Its config has no field for another and its host no flag, so this is what `--bind`
+means when it is not given."""
+LOOPBACK = "127.0.0.1"
+"""The address `--bind` keeps upstream's sockets to, for an ssh tunnel, as every bridge's own is."""
 
 
 def enable_arm_torque(robot: Any) -> bool:
@@ -123,9 +138,103 @@ def install(robot_cls: Any) -> None:
     robot_cls._roboglot_installed = True
 
 
+def bind_address(text: str) -> str:
+    """`--bind`: every address (`EVERY_ADDRESS`), as upstream binds, or one IPv4 address, spelled
+    as libzmq takes it. libzmq binds a number or an interface and never a host's name, so
+    `localhost` is `LOOPBACK`, and `127.1` is read as the socket layer reads it, as 127.0.0.1."""
+    if text == EVERY_ADDRESS:
+        return text
+    if text.lower() == "localhost":
+        return LOOPBACK
+    try:
+        return str(ipaddress.IPv4Address(socket.inet_aton(text)))
+    except OSError:
+        raise argparse.ArgumentTypeError(
+            f"{text!r} is neither {EVERY_ADDRESS} nor an IPv4 address"
+        ) from None
+
+
+def is_loopback(bind: str) -> bool:
+    """Whether `bind` reaches this robot alone: the name localhost in any case, or an address the
+    address module calls loopback, read as the socket layer reads it, so `127.1` is 127.0.0.1.
+    Upstream's host has no token and no way to add one, so anywhere else it starts only with
+    --allow-no-token: the owner's decision of 2026-11-16 for every bridge, a copy of the rule in
+    each of their daemons, since this file imports nothing of Roboglot's."""
+    if bind.lower() == "localhost":
+        return True
+    try:
+        address = ipaddress.ip_address(bind)
+    except ValueError:  # not in the address module's spelling: try the socket layer's for IPv4
+        try:
+            address = ipaddress.ip_address(socket.inet_aton(bind))
+        except OSError:  # no address at all, such as every address or a name other than localhost
+            return False
+    return address.is_loopback
+
+
+def _where(bind: str) -> str:
+    return f"every address ({EVERY_ADDRESS})" if bind == EVERY_ADDRESS else repr(bind)
+
+
+def wide_bind_refusal(bind: str, *, allow_no_token: bool) -> str | None:
+    """Why upstream's host will not start: an address beyond loopback, not asked for on purpose.
+    The wrapper used to start it there without a word, as upstream's own host does."""
+    if is_loopback(bind) or allow_no_token:
+        return None
+    return (
+        f"refusing to bind {_where(bind)}: it is not a loopback address, and upstream's host takes "
+        "commands that drive this robot's wheels, lift and arms, and answers with what its cameras "
+        "see, with no authentication and no way to add any, from anything that can reach it. "
+        f"Pass --bind {LOOPBACK} and reach it with ssh -L, or pass --allow-no-token to serve it "
+        "there on purpose."
+    )
+
+
+def wide_bind_warning(bind: str) -> str | None:
+    """What to say when upstream's host starts beyond loopback, as `--allow-no-token` asked."""
+    if is_loopback(bind):
+        return None
+    return (
+        f"binding {_where(bind)} with no token, on purpose (--allow-no-token): anything that can "
+        "reach this robot's ports can drive its wheels, lift and arms, and see what its cameras "
+        f"see. Prefer --bind {LOOPBACK} and an ssh tunnel."
+    )
+
+
+def bind_only(address: str, socket_cls: Any) -> None:
+    """Have each socket of `socket_cls` that binds every address (`EVERY_ADDRESS`) bind `address`
+    alone. Upstream's host takes no address, so this is the one way to keep it to loopback that
+    leaves its loop as it is: it binds its sockets where it always did, at the address given, its
+    camera stream's in a thread of its own as well. Rebinding them after its own bind left them
+    open meanwhile, and missed that thread's."""
+    every = f"tcp://{EVERY_ADDRESS}:"
+    original = socket_cls.bind
+
+    def bind(self: Any, addr: Any, *args: Any, **kwargs: Any) -> Any:
+        if isinstance(addr, str) and addr.startswith(every):
+            addr = f"tcp://{address}:{addr.removeprefix(every)}"
+        return original(self, addr, *args, **kwargs)
+
+    socket_cls.bind = bind
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=DESCRIPTION)
     parser.add_argument("--check", action="store_true", help="Install the wrappers and exit.")
+    parser.add_argument(
+        "--bind",
+        type=bind_address,
+        default=EVERY_ADDRESS,
+        help=f"the IPv4 address upstream's host binds its sockets to. Every address by default, "
+        f"as upstream binds, which is refused without --allow-no-token: {LOOPBACK} keeps them to "
+        "this robot, for an ssh tunnel",
+    )
+    parser.add_argument(
+        "--allow-no-token",
+        action="store_true",
+        help="start on an address beyond loopback, on purpose. Upstream's host has no token, so "
+        "without this the wrapper refuses to",
+    )
     args, rest = parser.parse_known_args(argv)
 
     try:
@@ -148,6 +257,17 @@ def main(argv: list[str] | None = None) -> int:
     if args.check:
         sys.stderr.write(f"Roboglot alohamini host v{VERSION}: wrappers installed, not starting\n")
         return 0
+    # before upstream's main(), which connects the motors before it binds a socket
+    refusal = wide_bind_refusal(args.bind, allow_no_token=args.allow_no_token)
+    if refusal is not None:
+        sys.stderr.write(f"Roboglot alohamini host: {refusal}\n")
+        return 2
+    if (warning := wide_bind_warning(args.bind)) is not None:
+        sys.stderr.write(f"Roboglot alohamini host: {warning}\n")
+    if args.bind != EVERY_ADDRESS:
+        import zmq  # upstream's own, which its host binds with
+
+        bind_only(args.bind, zmq.Socket)
     # upstream's own main() parses its own arguments from sys.argv
     sys.argv = [sys.argv[0], *rest]
     alohamini_host.main()

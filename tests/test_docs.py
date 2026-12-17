@@ -210,14 +210,17 @@ def _the_gates_before_the_question() -> list[tuple[str, str]]:
 
 
 def test_the_safety_and_drive_pages_say_everything_yes_answers() -> None:
-    """`--yes` on `run` and `drive` answers more than the confirm gates its line in `--help`
-    names: the pilot's doubt, with go, the question whether somebody is watching a body that
-    cannot see its own fall, and the question before a robot only the task file named connects.
-    The help stays as it is until its owner says otherwise, so both pages say all of it, in one
-    sentence each that a script's author can find."""
+    """`--yes` on `run` and `drive` answers more than the confirm gates: the pilot's doubt, with
+    go, the question whether somebody is watching a body that cannot see its own fall, and the
+    question before a robot only the task file named connects. Its line in `--help` names all
+    four (`tests/test_cli.py`), and both pages say all of it too, in one sentence each that a
+    script's author can find. The sentence names both confirms it leaves for a person, a
+    `dangerous` verb's, which the executor refuses under any standing answer (ADR-0056), and
+    one its backend keeps; it named only the second."""
     said = (
         "All that `--yes` answers on `roboglot run` and `roboglot drive`, so nobody is asked: "
-        "every confirm gate, but for a verb its backend keeps for a person; the pilot's `Go "
+        "every confirm gate, but for a `dangerous` verb and a verb its backend keeps for a "
+        "person, both left for a person at a terminal; the pilot's `Go "
         "ahead anyway?`, with go; the question whether somebody is watching a body that cannot "
         "see its own fall; and the question put before a robot only the task file's `robots:` "
         "line names connects."

@@ -99,13 +99,24 @@ POLL_MS = 200
 CONNECT_TIMEOUT_S = 5.0
 CALL_TIMEOUT_S = 3.0
 STOP_REPEATS = 3
-"""How many times a stop to an older host sends its payload, one after the other. `stop_base` writes
-with num_retry=0 and shares a bus with the lift, so one lost serial packet loses the stop, but the
-three leave within one host cycle on a socket that keeps only the newest message, into the host's,
-which does the same (`up.CMD_SOCKET_CONFLATE`): as a rule the host takes one and makes one write of
-it. If that packet is lost, what stops the base and the lift is the host's own watchdog, a second
-after the last command it took (`WATCHDOG_MS`), if its loop still runs. A stop to a newer host is
-said again after each answer, which is a cycle of its own (`_settling`)."""
+"""How many times a stop to an older host says its payload, one host cycle apart
+(`OLDER_HOST_CYCLE_S`). `stop_base` writes with num_retry=0 and shares a bus with the lift, so one
+lost serial packet loses the stop (`up.STOP_BASE_IS_NOT_RETRIED`), and the host's command socket
+keeps only the newest message (`up.CMD_SOCKET_CONFLATE`). Said one after the other, the three left
+within one host cycle and the host made one write of them, so one lost packet left the base and the
+lift to its watchdog, a second after the last command it took (`WATCHDOG_MS`). A cycle apart, each
+is taken in a cycle of its own. The second and the third are not said where a verb's word has been
+written since, which they would undo, where the link has been closed since, or where an answer
+meanwhile says that the host is a newer one, which refuses these words and is stopped in its own
+(`_stop_a_newer_host`). A stop to a newer host is said again after each answer, which is a cycle of
+its own (`_settling`)."""
+OLDER_HOST_CYCLE_S = 1.0 / min(
+    float(up.MAX_LOOP_FREQ_HZ.name), float(up.OLDER_MAX_LOOP_FREQ_HZ.name)
+)
+"""One cycle of the slowest host a stop is said to in an older host's words: those ran at 30 Hz
+until 2026-08-29 and at 50 since (`up.OLDER_MAX_LOOP_FREQ_HZ`, `up.MAX_LOOP_FREQ_HZ`), and a host
+that has not answered yet is spoken to as one of them. Each takes the newest command once a cycle,
+so two words of one stop this far apart are taken in two cycles, whichever host it is."""
 HOLD_READ_S = 0.2
 """How long a stop looks for a reading from after it began, once the wheels and the lift are
 stopped: a request and its reply, where an older host answers one request a cycle at 30 Hz and a
@@ -168,16 +179,17 @@ for that command to have got there. Past the two another stop puts nothing off, 
 whatever moves the robot by then is somebody else."""
 UNNAMED_CLIENT = "legacy"
 """What a newer host calls a client that gives no name (`up.UNNAMED_CLIENT_IS_LEGACY`)."""
-CAMERAS_AT_MOST = 5
-"""The camera positions upstream's config declares (`up.CAMERAS_CONFIG`), every one enabled. Each
-is a name and a JPEG in a reply (`up.OBSERVATION_MULTIPART`). An alohamini2edu has six of its own,
-small ones, and the sixth is left out with the warning that says so."""
+CAMERAS_AT_MOST = 6
+"""The most cameras a host of upstream's has, every one enabled: an alohamini2edu's six of its own,
+small ones, one more than the five positions upstream's config declares for any other AlohaMini
+(`up.CAMERAS_CONFIG`). Each is a name and a JPEG in a reply (`up.OBSERVATION_MULTIPART`), and a
+name past this many is left out with the warning that says so."""
 CAMERA_MAX_PIXELS = 1920 * 1080
 """The largest frame one of them is taken to send: a 1080p webcam, the largest a USB webcam
 commonly gives, as the LeRobot adapter bounds a policy's camera. The host's config sets each
 camera's size in Python on the robot, and nothing on the wire says what it is."""
 OBSERVATION_MAX_BYTES = CAMERAS_AT_MOST * CAMERA_MAX_PIXELS * 3 + (1 << 20)
-"""The largest reply the host may send, 32,152,576 bytes: every camera's JPEG at the raw size of
+"""The largest reply the host may send, 38,373,376 bytes: every camera's JPEG at the raw size of
 its frame, three bytes a pixel, and a megabyte for the token, the state as JSON and the names,
 which take a few kilobytes. The host's JPEG at quality 70 stays under that raw size even for a
 frame of noise, the worst picture for JPEG, so no reply of the world comes near it. A frame past it
@@ -541,6 +553,14 @@ class AlohaMiniZmq:
         something else has been said since (`_stop_stands`). Noted by the thread that wrote it."""
         self._said_at: float | None = None
         """When the last command of any kind went out, or None before the first."""
+        self._words = 0
+        """How many commands of any kind have gone out, numbered as each went (`_send_locked`)."""
+        self._verb_word = 0
+        """The number of the last of them that was no stop's, a verb's, which a stop to an older
+        host that is still to be said again would undo (`_stopped`)."""
+        self._closes = 0
+        """How many times the link has been closed, so a stop said again a cycle later is not said
+        over a link closed meanwhile (`_stopped`)."""
         self._asked: deque[tuple[int, float]] = deque(maxlen=REQUESTS_KEPT)
         """The last requests, each by its token and when it went out."""
         self._read_at: float | None = None
@@ -750,12 +770,12 @@ class AlohaMiniZmq:
         stop: bool = False,
         asks: int = 0,
         own: frozenset[int] = frozenset(),
-    ) -> None:
+    ) -> int:
         """Write `payload` with the arms named in it, and note it as it is written: a cancel ends
         whoever waits for this and not this, so a note taken out there said that a stop was the
         last word where a twist had been written behind it. `ends` is whether it leaves nothing
         going (`_send`), and `own` the stamps of the goals it is the word of, if any
-        (`send_intent`).
+        (`send_intent`). Returns the number it went out under (`_words`).
 
         A payload is built before it waits for the lock, and other words, stops among them, are
         written meanwhile. So every word names the arms here, as it is written: a `stop` from the
@@ -804,10 +824,13 @@ class AlohaMiniZmq:
                     self._arm_goals_said = {**self._arm_goals_said, **lapsed}
                 raise
             self._said_at = time.monotonic()
+            self._words += 1
             if not stop:
                 self._carried.update({key: max(self._carried.get(key, 0), asks) for key in carried})
+                self._verb_word = self._words
             if ends:
                 self._stop_said = (self.sequence, self._said_at)
+            return self._words
 
     def _request_locked(self, timeout_ms: int) -> _Reply | None:
         with self._lock:
@@ -848,9 +871,10 @@ class AlohaMiniZmq:
                 "and also when a motor draws too much current, so check it on the robot."
             ) from e
 
-    async def _send(self, *, stop: bool = False, own: frozenset[int] = frozenset()) -> None:
+    async def _send(self, *, stop: bool = False, own: frozenset[int] = frozenset()) -> int:
         """Send what stands now (`_payload`), as a `stop` where it is one, the arms named as it is
-        written (`_send_locked`), as the word of the goals stamped `own`, if any.
+        written (`_send_locked`), as the word of the goals stamped `own`, if any, and return the
+        number it went out under.
 
         Whether it stops a newer host, which is not told that again at once while it answers nothing
         (`_stop_stands`), is read from what goes out. A stop that still settles while the next verb
@@ -861,7 +885,8 @@ class AlohaMiniZmq:
         driven = self._lift_target_mm is not None or any(payload[key] for key in VEL_KEYS)
         ends = stop and not driven and LIFT_VEL_KEY not in payload
         holds = self.guarded and self._lift_target_mm is None  # as `_payload` chose
-        await self._call(self._send_locked, payload, ends, holds, stop, asks, own)
+        word: int = await self._call(self._send_locked, payload, ends, holds, stop, asks, own)
+        return word
 
     async def _pump(self, timeout_ms: int = POLL_MS) -> bool:
         """One request/reply round. Returns True only when a reply actually decoded. A reply behind
@@ -1004,6 +1029,7 @@ class AlohaMiniZmq:
             await self.stop()
             if self.stop_error:
                 self.close_note = f"{CLOSE_STOP_NOTE}{self.stop_error}"
+            self._closes += 1  # a stop still to say its word again does not say it from here on
             with contextlib.suppress(Exception):
                 # Under the lock: a worker left behind by a timed-out `_call` may still be
                 # inside a poll on this socket, and closing it underneath one is undefined.
@@ -1192,16 +1218,20 @@ class AlohaMiniZmq:
 
     async def _stop_intent(self) -> Ack:
         """A `stop` intent: to an older host the wheels and the lift at once, then the arms where
-        they stand (`_stopping`), and that said once more. A newer host, or one whose answer says it
-        is one, is stopped as `stop` stops it, and the intent is taken where that stop went out."""
+        they stand (`_stopping`), and that said once more, a host cycle after the first where that
+        went out (`_a_cycle_after`). A newer host, or one whose answer says it is one, is stopped as
+        `stop` stops it, and the intent is taken where that stop went out."""
+        at: float | None = None
         if not self.guarded:
-            await self._stopping()
+            _, at = await self._stopping()
         if self.guarded:  # or the answer it waited for said so
             await self.stop()
             return Ack(
                 accepted=self.stop_error is None or self.stop_unconfirmed,
                 reason=self.stop_error,
             )
+        if at is not None:
+            await self._a_cycle_after(at)
         try:
             await self._send(stop=True)
         except TransportError as e:
@@ -1248,21 +1278,39 @@ class AlohaMiniZmq:
         self._zero_base()
         self._lift_target_mm = None  # so `_payload` says what stops the lift on this host
 
-    async def _stopping(self) -> bool:
+    async def _stopping(self) -> tuple[bool, float | None]:
         """The wheels and the lift of an older host, at once, and then the arms where they stand;
-        whether it asked the host for a reading to hold them by.
+        whether it asked the host for a reading to hold them by, and when on the transport's clock
+        (`now`) its word for the wheels went out, or None where it said none.
 
         A stop that left the goals alone was a stop only for the base: an arm on its way
         somewhere got there, with a person's hand in the way or not. A reading here takes a
         request and a reply, so the base does not wait on it."""
         self._halt()
         fresh = asked = False
+        at: float | None = None
         if self._unheld:
             with contextlib.suppress(Exception):
                 await self._send(stop=True)
+                at = self.now()
             fresh, asked = await self._reading_from_now_on(), True
         self._hold_the_arms(fresh)
-        return asked
+        return asked, at
+
+    async def _a_cycle_after(self, at: float) -> None:
+        """Let one cycle of the slowest older host pass from `at` (`OLDER_HOST_CYCLE_S`), on the
+        transport's own clock (`now`). It is read again after each pause, since an event loop wakes
+        a timer early by as much as its clock's grain, which on Windows before Python 3.13 is
+        15.6 ms, nearly half a cycle. A cancel goes on up from here."""
+        end = at + OLDER_HOST_CYCLE_S
+        while (left := end - self.now()) > 0:
+            await self._pause(left)
+
+    async def _pause(self, seconds: float) -> None:
+        """The wait between two words of a stop (`_a_cycle_after`): the event loop's own sleep, and
+        not `sleep`, which a verb waits with, so that a test can turn a host in step with the
+        transport for it and beat no heartbeat inside a stop."""
+        await asyncio.sleep(seconds)
 
     async def _reading_from_now_on(self) -> bool:
         """Whether the host has answered, `HOLD_READ_ANSWERS` times, requests sent after this
@@ -1657,17 +1705,29 @@ class AlohaMiniZmq:
             if self.guarded:
                 return word
             # restarted as an older one since, which takes other words
-        asked = await self._stopping()
+        asked, _ = await self._stopping()
         if self._link is None:
             return None, False
+        closes, mine = self._closes, 0
+        at: float | None = None
         for sent in range(STOP_REPEATS):  # how many went out before this one
+            if at is not None:
+                # a cycle of the host's after this stop's last word, or it takes one of the two.
+                # The first waits for nothing: it says the wheels and the lift as well, so where
+                # `_stopping` said them a moment ago it holds the arms that much sooner
+                await self._a_cycle_after(at)
+            if self.guarded:
+                break  # an answer meanwhile says it is a newer host, stopped in its words below
+            if sent and (self._verb_word > mine or self._closes != closes):
+                break  # a verb's word since, which this would undo, or the link closed since
             try:
-                await self._send(stop=True)
+                mine = await self._send(stop=True)
             except Exception as e:
                 # Raising would turn a stop into a failed verb and hide that the stop failed
                 if not sent:
                     return f"the stop could not be sent ({e}). {self._watchdog()}", False
                 break
+            at = self.now()
         if not asked and self._stale_ms() > self.stale_limit_ms:
             await self._reading_from_now_on()  # asked after the stop went: what does it say now
         if self.guarded:

@@ -1564,6 +1564,19 @@ def test_a_robot_with_no_rest_pose_recorded_says_how_to_record_one_and_still_pas
     assert arm.close_note is None
 
 
+@pytest.mark.parametrize("spec", ["microduck:mock", "open_duck:mock", "toddlerbot:mock"])
+def test_a_body_that_takes_no_rest_pose_has_no_rest_pose_row(spec: str) -> None:
+    """The probe told the owner of every body to record a rest pose, a Microduck's among them,
+    and `roboglot robot rest-pose` refuses every body but an arm it parks, so the advice could
+    not be followed. The owner decided the row goes (B9): a body that takes no rest pose has
+    no such row, as a body with no map has no map row, and the verdict is what it was."""
+    report = doctor.collect(spec, address="mock://x")
+    rows = [row.what for row in _probe_of(report).rows]
+    assert "connected" in rows, rows
+    assert "rest pose" not in rows, f"{spec} was told to record a rest pose it cannot take"
+    assert report.ok is True
+
+
 def test_an_arm_that_arrived_and_was_still_held_at_the_close_fails_the_verdict_too(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
