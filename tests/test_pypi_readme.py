@@ -378,30 +378,55 @@ OVER_THE_CAP = {
     CAAP_FILM: "CaaP's evidence, byte for byte, which encoding it again would make another file",
 }
 """Every asset the large-file hook leaves out, with the reason it is over the general cap. Each
-is held to a number of its own by a test below."""
+has a number of its own in `_own_caps` as well."""
+
+EXCLUDE = (
+    r"^(docs/assets/lerobot\.gif|docs/assets/caap-arm\.gif"
+    r"|docs/examples/[^/]+/e[0-9]+/log/(part-[0-9]+/)?run\.gif)$"
+)
+"""The large-file hook's exclude, to the character. The tests here hold what it reaches in the
+folders they walk, and a wider pattern can reach a file nobody has added yet, anywhere. So a hole
+in the cap is written here as well as where the hook makes it, and widening it is a choice this
+file sees."""
+
+
+def _own_caps() -> dict[str, int]:
+    """Each asset over the general cap, with the number that holds it instead: the hero's from the
+    script that cuts it, and the film's its own size."""
+    found = _script_constant("lerobot_hero.py", "HERO_MAX_BYTES")
+    assert len(found) == 1, f"docs/assets/lerobot_hero.py names HERO_MAX_BYTES {len(found)} times"
+    return {HERO: found[0], CAAP_FILM: CAAP_FILM_BYTES}
 
 
 def test_the_assets_over_the_general_cap_are_the_hero_and_caaps_film() -> None:
-    """An exclude in the hook is a hole in its cap. In `docs/assets` it has to reach exactly the
-    files in OVER_THE_CAP, each with its reason there and its own number in a test, or "excluded
-    from the cap" quietly becomes "no cap". Each is over the cap too, or it needs no exception,
-    and the general cap still applies to every other asset (the test after these)."""
+    """An exclude in the hook is a hole in its cap. It has to be the one written here, and in
+    `docs/assets` it has to reach exactly the files in OVER_THE_CAP, each with its reason there
+    and its own number in `_own_caps`, or "excluded from the cap" quietly becomes "no cap". Each is
+    over the general cap, or it needs no exception, and under its own, and the general cap still
+    applies to every other asset (the test after these)."""
     maxkb, excluded = _hook_cap()
+    assert excluded.pattern == EXCLUDE, (
+        "the large-file hook's exclude in .pre-commit-config.yaml is not the one in EXCLUDE here. "
+        "A hole in the cap is written in both places, with its own reason and its own number."
+    )
     exempt = sorted(
         path.relative_to(REPO).as_posix()
         for path in (REPO / "docs" / "assets").iterdir()
         if excluded.search(path.relative_to(REPO).as_posix())
     )
-    assert exempt == sorted(OVER_THE_CAP), (
-        f"the large-file hook excludes {exempt} in docs/assets, and the assets meant to be over "
-        f"the cap are {sorted(OVER_THE_CAP)}. A third exception needs its own reason and its own "
-        "number."
+    caps = _own_caps()
+    assert exempt == sorted(OVER_THE_CAP) == sorted(caps), (
+        f"the large-file hook excludes {exempt} in docs/assets, the assets with a reason to be "
+        f"over the cap are {sorted(OVER_THE_CAP)}, and those with a number are {sorted(caps)}. "
+        "A third exception needs its own reason and its own number."
     )
     for name in exempt:
-        assert (REPO / name).stat().st_size // 1024 > maxkb, (
+        size = (REPO / name).stat().st_size
+        assert size // 1024 > maxkb, (
             f"{name} is under the {maxkb} KB cap now, so it needs no exception: drop it from the "
             "exclude in .pre-commit-config.yaml and let the hook hold it like the rest."
         )
+        assert size <= caps[name], f"{name} is {size} bytes against its own cap of {caps[name]}"
 
 
 def test_the_hero_has_a_cap_of_its_own_and_it_is_written_down() -> None:
@@ -410,17 +435,16 @@ def test_the_hero_has_a_cap_of_its_own_and_it_is_written_down() -> None:
     a page with. So it is excluded from the hook's cap and carries one of its own, in the script
     that cuts it, where a person reads it."""
     maxkb, _ = _hook_cap()
-    hero = REPO / HERO
-    found = _script_constant("lerobot_hero.py", "HERO_MAX_BYTES")
-    assert len(found) == 1, f"docs/assets/lerobot_hero.py names HERO_MAX_BYTES {len(found)} times"
+    size = (REPO / HERO).stat().st_size
+    cap = _own_caps()[HERO]
     # and its other cap, the one for the frames sheet, still claims to mirror the hook
     general = _script_constant("lerobot_hero.py", "MAX_BYTES")
     assert general == [maxkb * 1024], (
         f"docs/assets/lerobot_hero.py caps everything but the hero at {general}, and the hook "
         f"refuses anything over {maxkb} KB ({maxkb * 1024} bytes). Move one of the two."
     )
-    assert hero.stat().st_size <= found[0], (
-        f"{HERO} is {hero.stat().st_size} bytes against its own cap of {found[0]}. "
+    assert size <= cap, (
+        f"{HERO} is {size} bytes against its own cap of {cap}. "
         "Lower --width, then --fps, then --colours."
     )
 
@@ -444,6 +468,10 @@ def test_caaps_film_is_caaps_own_file_to_the_byte_and_its_number_is_written_down
             f"{where} does not say {written}, the number the large-file hook's exception for "
             f"{CAAP_FILM} is held to"
         )
+    catalogue = (REPO / "docs" / "assets" / "README.md").read_text(encoding="utf-8")
+    assert CAAP_FILM_SHA256 in catalogue, (
+        f"docs/assets/README.md does not give {CAAP_FILM}'s sha256 as {CAAP_FILM_SHA256}"
+    )
 
 
 def test_every_recorded_asset_is_under_that_cap_today() -> None:

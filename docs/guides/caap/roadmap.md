@@ -14,8 +14,8 @@ Roboglot.
 
 On 17 December 2026, at the owner's word, the work was cut to one goal: a person writes a Python
 program for a task, and Roboglot runs it on the SO-101 arm. That goal comes over a part at a time,
-and the table says how far each part has got. Everything under "The ladder" and "Engineering that
-waits" is paused, and none of it is built.
+and the table says how far each part has got. Everything from "Three levels" to "Engineering that
+waits" is paused, and none of the work it plans is built.
 
 | Part | Built in Roboglot | Tested without an arm | Run on the arm |
 |---|---|---|---|
@@ -63,7 +63,7 @@ The plan is one run that can use three kinds of control, the cheapest first.
 
 | | Level 1: program | Level 2: policy | Level 3: pilot |
 |---|---|---|---|
-| What it is | a frozen Python file that an LLM wrote and that passed its tests in simulation | a learned policy, such as ACT, SmolVLA, pi0.5 or GR00T | an LLM that picks one tool call per turn |
+| What it is | a frozen Python file that an LLM wrote and that passed its tests on the arm's backend over a simulated follower | a learned policy, such as ACT, SmolVLA, pi0.5 or GR00T | an LLM that picks one tool call per turn |
 | LLM calls per task | 0 | none, but one inference per chunk of motion, on a GPU | about ten in the run in Roboglot's README |
 | Good at | the tasks it was built for: fast and repeatable | contact and motion it was trained on | new tasks, planning, judging |
 | In Roboglot today | not yet: a program a person writes runs once the parts in Status are in, and no loop writes one | present, never run on a real arm | present, run on a real SO-101 |
@@ -83,7 +83,7 @@ weeks. The dates are gone with the pause, and the gates stay.
 |---|---|---|
 | CaaP 0.2 | CaP-Gym robosuite with a program alone: above 44.6%, target 80%. A frozen program as a policy in Inspect Robots, run on our SO-101. On the arm, the cube found by the camera on ten spots that were never taught | the write loop, the comparison with CaaP's simulator, a verb for a program, gate 1 |
 | CaaP 0.4 | RoboDojo-RC Tier 1 above the best learned policy on its board, at $0 per attempt, if Robocurve gives access. Otherwise RoboLab-120 above 42.9% with open LLMs at run time | the three levels in one run, wire version 2, task files at `glot: 5`, the skills as the pilot's tools, gate 2, benchmark robots as Roboglot robots, hunt and repair |
-| CaaP 0.6 | RoboLab-120 above 61.0%. A skill library built by a closed LLM against one built by an open LLM | level 2 joins, real failures replayed in simulation, a learned correction of the arm's error, skills that follow a moving object |
+| CaaP 0.6 | RoboLab-120 above 61.0%. A skill library built by a closed LLM against one built by an open LLM | level 2 joins, real failures replayed over the simulated follower, a learned correction of the arm's error, skills that follow a moving object |
 | CaaP 0.8 | a LoRA adapter for Nemotron, trained on the programs' own successes and repairs, beats stock Nemotron | on the SO-101: three levels against a learned policy alone and a pilot alone, six tasks, ten trials each |
 | CaaP 1 | RoboLab-120 at 80% or more over 3,000 episodes, LIBERO-PRO at 90%, robosuite at 95% | every row reproduces with one command |
 
@@ -179,14 +179,14 @@ benchmark gate is a loop of five steps:
 
 1. **Sweep.** Ask the planner about the whole area the task declares, before any episode. The
    planner answers without moving anything.
-2. **Hunt.** In simulation, search for the scenes where the program fails, and save each as a
-   test.
+2. **Hunt.** Over the simulated follower, search for the scenes where the program fails, and save
+   each as a test.
 3. **Repair.** The LLM gets the failing scenes and writes a patch. The patch must pass every test
    ever saved for the task, then a new hunt, then placements nothing has seen.
 4. **Envelope.** The program's card records what its tests covered. At run time, a scene outside
    it is handed up before anything moves.
-5. **Replay.** Every real failure is rebuilt in simulation. If the simulation fails the same way,
-   the scene is a permanent test. If not, the simulation is wrong and is corrected.
+5. **Replay.** Every real failure is rebuilt over the simulated follower. If it fails the same way
+   there, the scene is a permanent test. If not, the simulated world is wrong and is corrected.
 
 Rules the loop keeps: nothing on a robot changes by itself, a fix counts only on placements it
 never saw, a repair must beat a file written anew, and a patch may not name a test.
@@ -199,16 +199,16 @@ policy. Reinforcement learning waits for contact tasks that code cannot do.
 
 | Part | What it is | Where it stands |
 |---|---|---|
-| The write loop | an LLM writes a program, simulation tries it, the LLM revises it, the last one is frozen. `roboglot caap write` and `roboglot caap report` | not ported. CaaP at `733c0ba`: `orchestrator.py`, `prompts.py`, `run_session.py`, `gate.py`, `params.py`, `loop_types.py`, `report.py` |
+| The write loop | an LLM writes a program, the arm's backend over a simulated follower tries it, the LLM revises it, the last one is frozen. `roboglot caap write` and `roboglot caap report` | not ported. CaaP at `733c0ba`: `orchestrator.py`, `prompts.py`, `run_session.py`, `gate.py`, `params.py`, `loop_types.py`, `report.py` |
 | The comparison with CaaP's simulator | the arm's real backend over a simulated follower, with MuJoCo for a released cube's fall. CaaP 0.1's four frozen programs on 50 held-out placements each, with at most 2 of 50 verdicts differing per program | designed in [ADR-0082](../../adr/0082-the-test-bench-is-the-real-backend-over-a-simulated-follower.md), not built. CaaP's simulator reproduces all 200 of its records, so they are a stable reference |
 | Caps on Linux and macOS | the sandbox's limits on memory and CPU time, proven on CI. Whether macOS can hold a memory cap is unchecked | [ADR-0084](../../adr/0084-code-an-llm-wrote-runs-only-in-a-sandboxed-child.md). Until then a program runs on Windows only |
 | The camera finds the object | CaaP's cube detector, and the calibration of the wrist camera. It has never found an object on the physical arm | not ported. CaaP at `733c0ba`: `perception.py` |
 | A verb for a program | a program runs as one `manipulate` segment, for as long as its task file's `policy.segment_s` allows: 60 s at most, and 10 s where no task file says. `manipulate` is ok when a segment stalls or runs out of time, so the segment's ending cannot say how a program ended, and only the runner's own record can. `perform` is taken | [ADR-0081](../../adr/0081-caap-joins-as-a-tenth-package-and-a-program-reaches-the-arm-as-a-policy.md) |
 | Gate 1 | the same program, by hash, on the same arm on the same day, through CaaP's own path and through Roboglot | needs the verb first |
 | The three levels in one run | wire version 2, task files at `glot: 5`, the skills as the pilot's tools, a second policy server per run, records per level | not designed in detail |
-| Gate 2 | Roboglot's pilot, given the skills as tools, finishes failed episodes as often as [CaaP's supervisor did](results.md#when-a-program-gave-up-caaps-supervisor) | needs a simulated world that outlives a segment |
+| Gate 2 | Roboglot's pilot, given the skills as tools, finishes failed episodes as often as [CaaP's supervisor did](results.md#when-a-program-gave-up-caaps-supervisor) | needs a simulated follower whose world outlives a segment |
 | Self-contact | CaaP's planner never checks the arm against itself. Near the base, the wrist camera's mount can meet the shoulder | [ADR-0082](../../adr/0082-the-test-bench-is-the-real-backend-over-a-simulated-follower.md). The cell is to keep plans away from the base until a check exists |
-| Speed | through Roboglot the arm reaches about 30 degrees a second, and CaaP planned for 60. A faster rule for programs is a safety change with a record of its own | measure first |
+| Speed | through Roboglot the arm reaches about 30 degrees a second. CaaP's planner allowed 60 by default, and 36 and 78 in its runs on the arm. A faster rule for programs is a safety change with a record of its own | measure first |
 
 ## Picking it up again
 
