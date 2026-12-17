@@ -2,6 +2,13 @@
 
 **Status:** accepted · **Date:** 2026-10-26 · Amends [ADR-0054](0054-a-reflex-may-look-through-a-decision-llm.md) (a stop asked for from beside a verb ends `move`, `go_to`, `search_scan` and `approach_and`, not `watch` alone) and [ADR-0012](0012-safety-executor.md) (the executor can end every verb moving the body for a newer command, and refuses one admitted before it that has not started) · Implemented in `roboglot/verbs/core.py` (`_twist`, `_Interrupted`, `_ended_by`, `move`, `search_scan`, `approach_and`), `roboglot/verbs/registry.py` (`STOP_ENDED`), `roboglot/safety.py` (`Executor.preempt`, `Preempted`, `_run_verb`, `_run_admitted`, `_record`, `context`) and `adapters/moss/src/roboglot_moss/verbs.py` (`_braked`) · Documented in [docs/guides/drive.md](../guides/drive.md#one-mover-at-a-time) and [docs/guides/mcp.md](../guides/mcp.md)
 
+**Amended 2026-12-17:** the Microduck's `watch`, the one verb that read the stop beside it before
+this ADR, was removed with every decision LLM, and
+[ADR-0054](0054-a-reflex-may-look-through-a-decision-llm.md), which this ADR amends, is
+superseded. "Only `watch` read it" in the Context is the record of then. The stop beside a verb
+(`VerbContext.interrupted`) stays, and the verbs this ADR and the notes below gave it still read
+it. See the CHANGELOG's Unreleased entry.
+
 **Amended 2026-12-15:** the MOSS and Huebot adapters were removed, and `_braked` in MOSS's
 `verbs.py` with them. No verb an adapter brings asks for the stop beside it now, though the core's
 `STOP_ENDED` still lets one. What the amendments below say of the Huebot holds for the Microduck

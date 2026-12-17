@@ -116,8 +116,7 @@ it:
 - **A preset walk,** such as `forward` or `turn left`, is worked out from the body's own clamps
   and runs at once too.
 - **Anything else is a goal,** which the pilot flies as a run of its own and the reply marks
-  `pilot`, with its steps folded under it. With a decision LLM on Setup, a line no verb names is
-  put to it first, marked `fast`.
+  `pilot`, with its steps folded under it.
 
 `stop`, `halt`, `brake` or `q` brakes at once, and a newer line that moves the body ends whatever
 is still moving it. Questions are answered with their buttons, never by typing, so a line is
@@ -164,14 +163,10 @@ refused on the page before the run starts, in the words `roboglot run` uses for 
 whether the arm keeps moving while the next chunk is on its way, and whether to accept a policy
 learned on an arm calibrated another way.
 
-Its pilot asks no LLM. So while it is chosen the pilot LLM's settings and the decision LLM leave
+Its pilot asks no LLM. So while it is chosen the pilot LLM's settings leave
 the command, which `roboglot run` would otherwise refuse. The
 [Policies screen](#runs-robots-memory-and-policies) starts a server on this computer and fills the
 address in. [Policies](policies.md) has the rest.
-
-**A decision LLM** is the optional stepper in front of the pilot in a goal. In a chat it is the
-fast lane for a line, and a chat's goals have the stepper too only with a mode chosen
-([Decision LLMs](decision-llms/README.md)).
 
 ## Every other option
 

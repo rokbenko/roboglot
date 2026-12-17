@@ -7,8 +7,8 @@ from it the same day. The page offers each command's options as the command defi
 by the panel `--help` puts them in, and builds the argv from the ones a person changed, which is
 also the "same as" line it shows: the command to type at a terminal for the same run.
 
-**Secrets never go on a command line.** `--api-key`, `--token`, `--host-token`, `--policy-token`
-and `--decision-key` are offered as session keys instead, and reach the run through its environment,
+**Secrets never go on a command line.** `--api-key`, `--token`, `--host-token` and `--policy-token`
+are offered as session keys instead, and reach the run through its environment,
 under the variable Roboglot reads for each (`SECRET_ENV`, and the vendor's or the robot's own for
 the first two). A process's command line is readable by every user on a Linux machine. The extra
 body is chosen as any other option and reaches the run through its environment too
@@ -42,7 +42,6 @@ page refuses all three (ADR-0069), so it does not offer them."""
 SECRET_ENV = {
     "host_token": "ROBOGLOT_HOST_TOKEN",
     "policy_token": "ROBOGLOT_POLICY_TOKEN",
-    "decision_key": "ROBOGLOT_DECISION_KEY",
 }
 """The variable a secret flag's value reaches a run through, where it has one fixed name. The
 pilot's key and a robot's token are named by the vendor and the robot (`catalog`)."""
@@ -80,14 +79,12 @@ class Option:
 def _choices() -> dict[str, tuple[str, ...]]:
     """The words an option takes where Roboglot checks them itself rather than through Click, read
     from where Roboglot defines them."""
-    from roboglot.agent.decision.factory import MODES
     from roboglot.agent.providers.factory import EFFORTS
     from roboglot.cli import CONTROLLERS
     from roboglot.perception import DETECTOR_CHOICES
 
     return {
         "effort": tuple(EFFORTS),
-        "decision_mode": tuple(MODES),
         "detector": tuple(DETECTOR_CHOICES),
         "controller": tuple(CONTROLLERS),
     }
@@ -182,22 +179,14 @@ def by_panel(command: str) -> dict[str, list[Option]]:
 LLM_OPTIONS = ("llm", "base_url", "api_key", "extra_body", "vision", "effort", "price", "image")
 """What an LLM takes, which a VLA pilot asks none of."""
 
-DECISION_OPTIONS = (
-    "decision_llm",
-    "decision_url",
-    "decision_key",
-    "decision_mode",
-    "decision_frames",
-)
-
 
 def pilot_rule(values: Mapping[str, Any]) -> dict[str, Any]:
     """`values` with what `--controller vla` refuses taken out, whoever set it: a scripted pilot
-    asks no LLM of either kind, and `roboglot run` refuses a pilot LLM's flag, a picture and
-    `--play` beside it rather than drop them without a word."""
+    asks no LLM, and `roboglot run` refuses a pilot LLM's flag, a picture and `--play` beside it
+    rather than drop them without a word."""
     out = dict(values)
     if out.get("controller") == "vla":
-        for name in (*LLM_OPTIONS, *DECISION_OPTIONS):
+        for name in LLM_OPTIONS:
             out.pop(name, None)
         if out.get("play") is True:
             out.pop("play")

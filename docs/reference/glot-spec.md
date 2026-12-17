@@ -57,15 +57,10 @@ Unknown keys anywhere are errors (`extra="forbid"`).
 
 - **`budgets.max_minutes`.** It is checked again when the LLM answers, so a provider that
   replies late cannot spend the overrun. A verb that watches for it ends at its next tick once
-  the minutes are spent, as `move`, `go_to`, `watch` and the arm's `move_joints` do. One that
+  the minutes are spent, as `move`, `go_to` and the arm's `move_joints` do. One that
   does not runs to its own end, so a run can overshoot by that verb's own timeout.
 - **`budgets.max_llm_calls`.** The verb the last allowed call chooses runs, and the run ends on
   this budget when it would make one call more.
-- **The same with the stepper on** (`--decision-mode on`). A turn the stepper answers charges
-  no call. So after the last allowed one the stepper's turns go on, each a decision LLM request
-  and a verb. They go on until it hands the turn back after its streak (eight turns in a row,
-  or half of `max_steps`, whichever is less) or the steps or minutes run out. The run ends on
-  this budget when the pilot would be asked again.
 
 ### `requires` and `robots` (v1)
 
@@ -176,8 +171,7 @@ Anything the robot's manifest provides (`roboglot list-verbs`, or `list-verbs --
 
 - the core verbs `observe report_state stop say move go_to search_scan approach_and map
   mark_place forget_place go_to_place` on any robot that meets their requirements,
-- a robot's own extensions (Microduck: `sit stand stand_up kick grab gaze quack`, and `watch`
-  on a run started with `--decision-frames`),
+- a robot's own extensions (Microduck: `sit stand stand_up kick grab gaze quack`),
 - any registered learned verb.
 
 The 0.3 names `get_frame`, `walk_to` and `walk` are permanent aliases of `observe`, `go_to` and
@@ -307,7 +301,7 @@ A v3 task file says which words those may be and how long the policy may drive:
 
 | Field | Type | Default | Enforced by | Meaning |
 |---|---|---|---|---|
-| `policy.instructions` | list of unique one-line strings, at most 12, each at most 200 characters | `[]` | **executor** | The only instructions `manipulate` takes, word for word. They become an enum in the verb's own schema, so the pilot is shown exactly these, the executor refuses any other words, and a decision LLM can be offered each one. Empty lets the pilot word each subtask itself, held to the same one line and the same length, as the target the pilot gives `pick` is. A list refuses `pick` in `verbs.allow`, because `pick` tells the policy a target of the pilot's own. |
+| `policy.instructions` | list of unique one-line strings, at most 12, each at most 200 characters | `[]` | **executor** | The only instructions `manipulate` takes, word for word. They become an enum in the verb's own schema, so the pilot is shown exactly these, the executor refuses any other words. Empty lets the pilot word each subtask itself, held to the same one line and the same length, as the target the pilot gives `pick` is. A list refuses `pick` in `verbs.allow`, because `pick` tells the policy a target of the pilot's own. |
 | `policy.segment_s` | number > 0, at most 60 | 10 | robot and **executor** | How long one segment runs in the robot's time, unless it ends sooner. The robot is told it before the first segment, and the executor's timeout for `manipulate` is this plus 10 s. |
 | `policy.total_s` | number > 0, at most 3600, and at least `segment_s` | 120 | **executor** | The seconds of segments the run may spend in all, `pick`'s as well as `manipulate`'s. Checked before each segment, so the last may run past it by at most its own length. Once it is spent the next `pick` or `manipulate` is refused as a budget. |
 
@@ -324,9 +318,6 @@ robot refused before it began says it ran 0 s. Each segment is still one step ag
 - A second task file loaded over MCP is held to its own section, narrowed from the arm's own
   verb rather than from the first file's list. The seconds of segments the session has run
   still count, those it ran before any task file was loaded among them.
-- A decision LLM is offered each listed instruction and never takes one, whatever
-  `--decision-mode` says. Its answer is recorded beside the pilot's, and the pilot starts every
-  segment ([guides/decision-llms/README.md](../guides/decision-llms/README.md)).
 
 ```yaml
 ---

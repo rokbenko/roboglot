@@ -136,14 +136,11 @@ def manifest_for(
         ]
     offered = offered_skill_verbs(body, skills)
     gated = body.skill_verbs or {}
-    # `watch` looks through the camera, so it is a verb of a duck that has one, declared below
     extensions = [
         verb_spec(v, core=False)
         for n, v in verbs.items()
-        if n not in ("say", "watch") and (n not in gated or n in offered)
+        if n != "say" and (n not in gated or n in offered)
     ]
-    if camera and "watch" in verbs:
-        extensions.append(verb_spec(verbs["watch"], core=False))
     sensors: list[Sensor] = list(body.sensors)
     if camera:
         sensors.insert(0, "camera")
@@ -164,8 +161,6 @@ def manifest_for(
         "go_to": ["standing"],
         "search_scan": ["standing"],
         "approach_and": ["standing"],
-        # the head alone, as `gaze`: a seated duck may watch, and a fallen or held one may not
-        "watch": ["not_fallen"],
         "go_to_place": ["standing"],  # it walks; where it is the verb checks
     }
     declared = {spec.name for spec in core + extensions}
@@ -253,10 +248,6 @@ class MicroduckAdapter:
         self.backend = transport.name
         self.robot_id = robot_id or self.body.name
         self.manifest: RobotManifest | None = None
-        self.last_look: tuple[float, float, float] | None = None
-        """The trunk-frame point of the newest look the duck accepted, or None before any:
-        where its head was last sent, which `watch` starts from. Not where the state says the
-        camera points, which on a robotd that glances shows the glance."""
 
     # ── protocol ────────────────────────────────────────────────────────────────────
 
@@ -303,15 +294,7 @@ class MicroduckAdapter:
         return await self.transport.get_frame()
 
     async def send_intent(self, intent: Intent) -> Ack:
-        ack = await self.transport.send_intent(intent)
-        if intent.kind == "look" and ack.accepted:
-            p = intent.params
-            self.last_look = (
-                float(p.get("x", 1.0)),
-                float(p.get("y", 0.0)),
-                float(p.get("z", 0.0)),
-            )
-        return ack
+        return await self.transport.send_intent(intent)
 
     async def health(self) -> Health:
         try:
@@ -396,15 +379,6 @@ class MicroduckAdapter:
         return frame_period_of(self.transport)
 
     @property
-    def frames_upright(self) -> bool:
-        """Whether every frame this duck hands out is upright and known fresh, which `watch` needs,
-        since it turns the head by where a thing is across the picture, and uses a frame only once
-        it was taken after the head settled: on the mock always, whose frames are whatever its test
-        hands it, and on `jsonrpc` from mediad's `/frame` alone, whose frames say when they were
-        taken. A transport that does not say is taken for one whose frames may be neither."""
-        return getattr(self.transport, "frames_upright", False) is True
-
-    @property
     def twist_shown_since(self) -> Callable[[float], bool] | None:
         """The transport's own `twist_shown_since` on `jsonrpc`, and None on the mock, which says
         nothing of the kind. `search_scan` reads it off the object it was
@@ -431,29 +405,6 @@ class MicroduckAdapter:
         backend that draws its frame when asked."""
         fps = getattr(self.transport, "camera_fps", None)
         return float(fps) if isinstance(fps, int | float) and not isinstance(fps, bool) else None
-
-    @property
-    def frame_fetch_s(self) -> float | None:
-        """How long the newest fetch of an HTTP camera took, on `jsonrpc`, which `watch` sizes its
-        wait for a fresh frame by (`roboglot.transport.base.frame_fetch_of`)."""
-        fetch = getattr(self.transport, "frame_fetch_s", None)
-        return (
-            float(fetch) if isinstance(fetch, int | float) and not isinstance(fetch, bool) else None
-        )
-
-    def frame_asked_at(self) -> float | None:
-        """When the newest fetch of an HTTP camera was asked for, on `jsonrpc`, answered or not
-        (`roboglot.transport.base.frame_asked_at_of`), and None everywhere else."""
-        asked = getattr(self.transport, "frame_asked_at", None)
-        return asked() if callable(asked) else None
-
-    @property
-    def look_head(self) -> dict[str, float] | None:
-        """The four head joints robotd answered the newest `robot.look` with (`LookResult.head`),
-        on `jsonrpc`, which `watch` records beside the look it sent. None on every backend that
-        answers a look with no joints."""
-        head = getattr(self.transport, "look_head", None)
-        return dict(head) if isinstance(head, dict) else None
 
     def lens_given(self, fov_deg: float) -> None:
         """Hand the field of view `--fov-deg` gave to the transport, when it keeps a record of

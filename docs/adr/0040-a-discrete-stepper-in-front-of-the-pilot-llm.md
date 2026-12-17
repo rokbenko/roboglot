@@ -1,6 +1,15 @@
 # ADR-0040: A discrete stepper in front of the pilot LLM
 
-**Status:** accepted, amended · **Date:** 2026-09-18 · Extends [ADR-0010](0010-providers.md) (what a provider is, and what Roboglot asks of one) and [ADR-0032](0032-datasheets-and-the-verdict.md) (the feasibility verdict and why it is prose) · Implemented in `roboglot/agent/decision/` and one hook in `roboglot/agent/loop.py` ([page](../guides/decision-llms/README.md))
+**Status:** superseded · **Date:** 2026-09-18 · Extends [ADR-0010](0010-providers.md) (what a provider is, and what Roboglot asks of one) and [ADR-0032](0032-datasheets-and-the-verdict.md) (the feasibility verdict and why it is prose) · Implemented in `roboglot/agent/decision/` and one hook in `roboglot/agent/loop.py` ([page](https://github.com/rokbenko/roboglot/blob/v0.35.0/docs/guides/decision-llms/README.md))
+
+**Superseded 2026-12-17:** the discrete stepper was removed from Roboglot, at its owner's word,
+with every decision LLM, `--decision-llm`, `--decision-mode` and its shadow mode, and the package
+`roboglot/agent/decision/`. Everything below is left as the record of what 0.10 to 0.36 shipped,
+as `--jev` in 0.10 and 0.11 and as `--decision-llm` from 0.12, and none of the stepper, its
+floors, its gates or its records applies to the current tree. The rule that says which calls are
+a choice lives on: `discrete_calls` and `MAX_CALLS_PER_VERB` moved to `roboglot/drive/lanes.py`,
+where drive's exact lane reads its labels (`kick(leg=left)`) from them. See the CHANGELOG's
+Unreleased entry for the removal.
 
 **Amended 2026-09-22 by [ADR-0043](0043-decision-llms-are-a-wire-format-and-a-data-row.md):** Jev turned out to be the first of many, so everything below
 that names the vendor now names the format. `--jev off|shadow|on` is `--decision-llm NAME`,

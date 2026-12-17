@@ -770,28 +770,13 @@ def test_list_models_points_a_slashed_id_with_no_vendor_at_openrouter(_wide: Non
 
 def test_list_models_lists_only_pilots_unless_asked(_wide: None) -> None:
     """`--kind` was added beside a command people already script against, so with no `--kind`
-    it prints the pilots alone, as it always has, and a decision LLM or a policy type is listed
-    only when asked for."""
+    it prints the pilots alone, as it always has, and a policy type is listed only when asked
+    for."""
     flat = " ".join(runner.invoke(app, ["list-models"]).output.split())
-    assert "decision LLMs (" not in flat and "policy types (" not in flat
+    assert "policy types (" not in flat
     assert flat == " ".join(runner.invoke(app, ["list-models", "--kind", "pilot"]).output.split())
     every = " ".join(runner.invoke(app, ["list-models", "--kind", "all"]).output.split())
-    assert "LLMs (--llm" in every and "decision LLMs (" in every and "policy types (" in every
-
-
-def test_list_models_kind_decision_prints_every_preset_in_doctors_order(_wide: None) -> None:
-    """Until `--kind decision`, `roboglot doctor` was the one command that said which decision
-    LLMs Roboglot names, buried under the providers."""
-    from roboglot.agent.decision.catalogue import PRESET_NAMES, PRESETS
-
-    result = runner.invoke(app, ["list-models", "--kind", "decision"])
-    assert result.exit_code == 0, result.output
-    flat = " ".join(result.output.split())
-    places = [flat.index(f" {name} ") for name in PRESET_NAMES]
-    assert places == sorted(places), "the decision LLMs are not in the order doctor prints them"
-    for name in PRESET_NAMES:
-        assert PRESETS[name].summary in flat, f"{name}'s row does not say what it is"
-    assert "LLMs (--llm" not in flat, "asking for the decision LLMs printed the pilots too"
+    assert "LLMs (--llm" in every and "policy types (" in every
 
 
 @pytest.mark.parametrize(
@@ -855,24 +840,22 @@ def test_policy_list_json_says_which_it_serves(_wide: None) -> None:
 def test_list_models_json_tags_every_row_with_its_kind(_wide: None) -> None:
     """One stream for a script, whichever kinds it asked for: every row says which it is."""
     from roboglot.adapters.policies import FAMILIES, NOT_SERVED
-    from roboglot.agent.decision.catalogue import PRESET_NAMES
 
     result = runner.invoke(app, ["list-models", "--kind", "all", "--json"])
     assert result.exit_code == 0, result.output
     rows = [json.loads(line) for line in result.output.splitlines() if line.strip()]
     kinds = [row["kind"] for row in rows]
     assert kinds.count("pilot") == sum(len(llm_ids(name)) for name in CLOUD_NAMES)
-    assert kinds.count("decision") == len(PRESET_NAMES)
     assert kinds.count("policy") == len(FAMILIES) + len(NOT_SERVED)
-    assert kinds == sorted(kinds, key=("pilot", "decision", "policy").index), "kinds interleave"
+    assert kinds == sorted(kinds, key=("pilot", "policy").index), "kinds interleave"
 
 
 def test_list_models_refuses_a_kind_it_does_not_know_and_llm_beside_another_kind() -> None:
     """`--llm` narrows the pilot table to one vendor, and has nothing to narrow in the others,
     so it is refused beside them rather than silently ignored."""
     bad = runner.invoke(app, ["list-models", "--kind", "vla"])
-    assert bad.exit_code == 1 and "--kind is pilot, decision, policy or all" in bad.output
-    for kind in ("decision", "policy", "all"):
+    assert bad.exit_code == 1 and "--kind is pilot, policy or all, not 'vla'" in bad.output
+    for kind in ("policy", "all"):
         both = runner.invoke(app, ["list-models", "--kind", kind, "--llm", "openai"])
         assert both.exit_code == 1, kind
         assert "--llm narrows the pilot rows only" in " ".join(both.output.split()), kind

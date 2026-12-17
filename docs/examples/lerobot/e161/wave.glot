@@ -1,7 +1,7 @@
 # SO-101 run sheet. E161: Time to first motion.
 # Run from the root of this checkout, against the arm registered as arm-01:
-#   roboglot run docs/examples/lerobot/e161/wave.glot --robot arm-01 --camera-url "opencv://1?name=front" --llm openai:gpt-6-sol --decision-mode off --max-steps 10 --no-memory --run-name off-1
-# The run sheet has all 6 runs of this file, one per --run-name.
+#   roboglot run docs/examples/lerobot/e161/wave.glot --robot arm-01 --camera-url "opencv://1?name=front" --llm openai:gpt-6-sol --max-steps 10 --no-memory --run-name trial-1
+# The run sheet has all 3 runs of this file, one per --run-name.
 ---
 glot: 1
 name: e161-wave

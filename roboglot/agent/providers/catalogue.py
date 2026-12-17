@@ -89,8 +89,8 @@ class Price:
     cache_write: float | None = None
     source: str = "catalogue"
     """Where this rate came from, for the record: `catalogue`, `fake`, `self-hosted`,
-    `published`, `openrouter` (read off OpenRouter's list when the run started), or the name of
-    the flag or variable that overrode it."""
+    `openrouter` (read off OpenRouter's list when the run started), or the name of the flag or
+    variable that overrode it."""
     checked: str | None = None
     """The day this rate was read, where that is not `PRICES_CHECKED`: OpenRouter's rows were
     read on a day of their own, and a rate taken from its list at run time on the day of the
@@ -110,11 +110,9 @@ class Price:
             "source": self.source,
             # A date for the rates Roboglot read off a page, and none for a rate somebody
             # handed it: they know where theirs came from, and stamping it with Roboglot's
-            # check date would be Roboglot vouching for a number it has never seen. The
-            # stepper's published rate is re-read whenever this table is, so it shares
-            # the date. A rate read on a day of its own says that day instead.
-            "checked": self.checked
-            or (PRICES_CHECKED if self.source in ("catalogue", "published") else None),
+            # check date would be Roboglot vouching for a number it has never seen. A rate
+            # read on a day of its own says that day instead.
+            "checked": self.checked or (PRICES_CHECKED if self.source == "catalogue" else None),
         }
 
 

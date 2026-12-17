@@ -94,12 +94,9 @@ handed (`Executor._execute`): the abort it races, a pause granted to a robot met
 command (`Executor.preempt`), the verb's own timeout, or the caller going away. A verb that keeps
 a record of its own names its ending by it."""
 
-Source = Literal["agent", "mcp", "cli", "person", "decision", "peer"]
-"""Who asked for this verb. `decision` is the discrete stepper answering a turn the pilot LLM
-never saw, whichever decision LLM was behind it: which one that was is recorded once for the
-run (`run_start.decision_llm`) rather than on every verb, so swapping Jev for a server you run
-yourself changes nothing here. The log already prints `from <source>` for anything that is not
-the agent, so the record says who chose a verb without a renderer knowing the word. `peer` is
+Source = Literal["agent", "mcp", "cli", "person", "peer"]
+"""Who asked for this verb. The log already prints `from <source>` for anything that is not the
+agent, so the record says who chose a verb without a renderer knowing the word. `peer` is
 a robot met over Robot Passport, through the courtesy handler and nothing else
 (`roboglot.passport_courtesy`), and the `peer` gate holds it to the two verbs a courtesy runs.
 `person` is somebody at `roboglot drive`'s keyboard naming one call, and `cli` a line drive read
@@ -133,7 +130,7 @@ WHILE_PAUSED = frozenset(
 )
 """What still runs while a pause this robot granted holds: the brake, and the verbs Roboglot knows
 move no part of the body. It is not `BEFORE_VERDICT`, which is what a pilot needs before it
-judges: `gaze`, `look` and `watch` turn a head and `express` moves antennas, and a robot that
+judges: `gaze` and `look` turn a head and `express` moves antennas, and a robot that
 answered that it is holding still holds still. A verb this set does not name waits, a sensor a
 third party marked `read_only` among them, since a flag on a verb Roboglot has never seen is no
 promise that nothing turns, and a learned verb waits whatever it is called."""
@@ -211,13 +208,6 @@ class Budget:
     now: Callable[[], float] = time.monotonic
     steps: int = 0
     llm_calls: int = 0
-    stepper_calls: int = 0
-    """Turns the discrete stepper answered (`roboglot run --decision-mode on`).
-
-    Not a limit and never checked. A stepper turn runs a verb, and the verb charges a step
-    like every other one, so `max_steps` already bounds it and a second number in the `.glot`
-    would bound nothing the first two do not. This exists so `status()` can say where the
-    turns went."""
     started_at: float | None = None
     policy_total_s: float = DEFAULT_POLICY_TOTAL_S
     """How many seconds of policy segments, `pick`'s and `manipulate`'s alike
@@ -257,10 +247,9 @@ class Budget:
     def check_step(self) -> None:
         """Whether a verb may take a step now: the steps and the clock, and never the LLM calls.
         A verb's step ran the whole of `check`, so once the loop had charged the last allowed
-        call, the verb that call chose was refused for `max_llm_calls`, billed and for nothing,
-        and so was a stepper's turn after it, which charges no call. The calls are read where
-        one is about to be charged (`note_llm_call`), and the run ends when it would make one
-        more."""
+        call, the verb that call chose was refused for `max_llm_calls`, billed and for nothing.
+        The calls are read where one is about to be charged (`note_llm_call`), and the run ends
+        when it would make one more."""
         if self.steps >= self.limits.max_steps:
             raise BudgetExceeded(f"max_steps ({self.limits.max_steps}) reached")
         self.check_time()
@@ -272,14 +261,6 @@ class Budget:
     def note_llm_call(self) -> None:
         self.check()
         self.llm_calls += 1
-
-    def note_stepper_call(self) -> None:
-        """A turn the stepper answered: no pilot LLM call to charge, and the verb charges the step.
-
-        The clock is the one budget a turn with no pilot LLM call can still hit, so it is the one
-        that is checked here."""
-        self.check_time()
-        self.stepper_calls += 1
 
     def check_policy(self) -> None:
         """Before a `pick` or a `manipulate`: refuse it once the segments have spent
@@ -300,11 +281,9 @@ class Budget:
         return (
             f"step {self.steps}/{self.limits.max_steps}, "
             f"{self.calls_word} {self.llm_calls}/{self.limits.max_llm_calls}, "
-            # absent until the stepper has answered once, so every run without one reads
-            # exactly as it always has: this string is in every observation the pilot LLM is
-            # handed, and `roboglot log` parses it back out
-            + (f"{self.stepper_calls} by the stepper, " if self.stepper_calls else "")
-            # the same rule, for the seconds a policy has driven the body
+            # absent until a policy has driven the body, so every run without one reads exactly
+            # as it always has: this string is in every observation the pilot LLM is handed, and
+            # `roboglot log` parses it back out
             + (f"policy {self.policy_s:.1f}/{self.policy_total_s:g} s, " if self.policy_s else "")
             + f"{self.elapsed_s / 60:.1f}/{self.limits.max_minutes:g} min"
         )
@@ -823,9 +802,6 @@ class Executor:
     event_log: EventLog | None = None
     """Where the executor narrates itself: `verb_start`, every `gate` that fires, every
     `intent` a verb sends, `verb_end`. None is silent, which is what tests get."""
-    eyes: Any = None
-    """What `watch` looks through, handed to every verb's context (`VerbContext.eyes`), or None
-    on every run that did not ask for frames."""
     stops: int = 0
     """How many times `stop` has been asked for through this executor, from any caller. A
     verb's context compares it with the count when the verb began (`VerbContext.interrupted`),
@@ -1253,7 +1229,6 @@ class Executor:
             ),
             # an adapter carries its manifest after connect; a bare transport has none
             manifest=self.manifest or getattr(self.transport, "manifest", None),
-            eyes=self.eyes,
             interrupted=self._interruption(stops_then),
             abort_when=self._abort_rule_reader(name),
             places=self.place_book(),
@@ -1329,7 +1304,6 @@ class Executor:
         *,
         source: Source = "agent",
         nested: bool = False,
-        picked_by: str | None = None,
         outer_stops: int | None = None,
     ) -> VerbResult:
         """Every verb call, from the agent loop, an MCP client or a composite.
@@ -1339,10 +1313,8 @@ class Executor:
         verb that started and vanished. `ok`/`fail` are the verb's own verdict; `refused`,
         `denied`, `budget` and `aborted` are the executor's, and `error` is a bug.
 
-        `picked_by` names the decision LLM that read a person's own words as this call, where
-        one did (`roboglot drive`'s fast lane): the call is still theirs for the verdict gate,
-        and the record says who chose it. `outer_stops` is a composite's count of stops, which
-        its nested call answers to in place of one of its own (`context`)."""
+        `outer_stops` is a composite's count of stops, which its nested call answers to in place
+        of one of its own (`context`)."""
         params = params or {}
         canonical = self.registry.canonical(name)
         started = time.perf_counter()
@@ -1363,7 +1335,6 @@ class Executor:
                     params=params,
                     source=source,
                     nested=nested,
-                    **({"picked_by": picked_by} if picked_by else {}),
                 )
                 result = await self._run_verb(
                     name,
@@ -1372,7 +1343,6 @@ class Executor:
                     sent=counter,
                     source=source,
                     nested=nested,
-                    picked_by=picked_by,
                     outer_stops=outer_stops,
                     marks=marks,
                 )
@@ -1440,7 +1410,6 @@ class Executor:
         sent: Tally,
         source: Source,
         nested: bool,
-        picked_by: str | None = None,
         outer_stops: int | None = None,
         marks: dict[str, str] | None = None,
     ) -> VerbResult:
@@ -1468,7 +1437,6 @@ class Executor:
             params,
             source=source,
             nested=nested,
-            picked_by=picked_by,
             preempts=preempts,
             stops=stops,
             after=after,
@@ -1519,7 +1487,6 @@ class Executor:
                 params or {},
                 source=source,
                 nested=False,
-                picked_by=None,
                 preempts=self.preempts,
                 stops=self.stops,
                 after={},
@@ -1540,7 +1507,6 @@ class Executor:
         *,
         source: Source,
         nested: bool,
-        picked_by: str | None,
         preempts: int,
         stops: int,
         after: dict[str, str],
@@ -1594,23 +1560,17 @@ class Executor:
         self._hold_still_for(name, canonical, verb, after)
         if self.require_verdict and not looks and not self.cleared and source in PERSONS:
             # the person's own command is the verdict for its own call, and the record says
-            # whose word it was, the way an answer to a confirm says it (`who_answered`), and
-            # who read their words as this call where somebody did. A verb that call runs is
-            # covered by its row, as a pilot's nested verbs are by its verdict, and has none of
-            # its own: each used to say a person had named it, which nobody had.
+            # whose word it was, the way an answer to a confirm says it (`who_answered`). A verb
+            # that call runs is covered by its row, as a pilot's nested verbs are by its verdict,
+            # and has none of its own: each used to say a person had named it, which nobody had.
             if not nested:
                 said = A_PERSON if source == "person" else A_PIPE
-                whose = (
-                    f"{picked_by} read what {said} typed as this call"
-                    if picked_by
-                    else f"{said} named this call"
-                )
                 self._emit(
                     "gate",
                     name=name,
                     gate="verdict",
                     outcome="allowed",
-                    reason=f"{whose}, which stands for the verdict for it alone",
+                    reason=f"{said} named this call, which stands for the verdict for it alone",
                 )
         elif self.require_verdict and not looks and not self.cleared:
             raise self._no_verdict(name, after)
@@ -2309,7 +2269,7 @@ class Executor:
             # and one that ended by itself is owed none, even by a call cancelled after it.
             # Nothing the verb does from here can be trusted to end, so take the legs back. The
             # cancel says why, which a verb that keeps a record of its own reads off the
-            # `CancelledError` it is handed (`watch`'s `ended`).
+            # `CancelledError` it is handed.
             owes_a_stop = verb_task not in done or halted is not None
             if owes_a_stop:
                 if halted is not None:

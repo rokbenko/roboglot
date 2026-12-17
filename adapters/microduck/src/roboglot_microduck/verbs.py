@@ -23,36 +23,9 @@ from roboglot.safety import WHILE_PAUSED
 from roboglot.transport.base import Intent, RobotState
 from roboglot.verbs.core import CORE, SayParams, _ended_by, _waited_out, send_or_fail
 from roboglot.verbs.registry import STOPPED, NoParams, Precondition, Verb, VerbContext, VerbResult
-from roboglot.verbs.watch import HeadSpec, watch_verb
 from roboglot_microduck import upstream_api as up
 from roboglot_microduck.body import KICK_SKILLS, MICRODUCK, SIT_TOGGLE, Body
 from roboglot_microduck.drivers import AS_ASKED, Driver, as_asked
-
-MICRODUCK_HEAD = HeadSpec(
-    # `gaze`'s own `left` and `right`, half the 90 its `bearing_deg` may ask for.
-    yaw_deg=45.0,
-    # Up as far as `gaze`'s `up` goes (atan 0.25), and down as far as robotd's own glances tilt it,
-    # 0.2 rad (`up.IDLE_HEAD`). Wider than `gaze` downward, and nothing more until a duck is
-    # measured: nobody has commanded a real Microduck's head further than either.
-    pitch_up_deg=14.0,
-    pitch_down_deg=11.5,
-    step_yaw_deg=15.0,
-    step_pitch_deg=8.0,
-    # About 0.3 s for the head to get there, and 0.1 s more because mediad's PNG carries no
-    # capture time, so a frame is taken for after the move only once its request is.
-    settle_s=0.4,
-    # Sent again at half of robotd's wait before it counts the duck still and glances
-    # (`up.IDLE_HEAD`), as the transport holds a gaze (`GAZE_HOLD_S`). Against a robotd whose own
-    # drivers take the head a second after a client's last word on it, the transport's hold of each
-    # look goes out in between (`SHARED_GAZE_HOLD_S`).
-    hold_s=up.IDLE_AFTER_S / 2,
-    idle_after_s=up.IDLE_AFTER_S,
-    source=(
-        "gaze's own reach and robotd's idle glances, until a Microduck's head is measured "
-        f"(up.IDLE_HEAD, read {up.READ_ON})"
-    ),
-)
-"""The Microduck's head as `watch` holds it: starting values, until a duck is measured."""
 
 
 class KickParams(BaseModel):
@@ -201,7 +174,7 @@ def _not_fallen(body: Body, state: RobotState) -> str | None:
         return held
     if (unread := _unread(state)) is not None:
         # The flag nobody can read may be the one saying somebody holds it, which `_held` reads
-        # only from a boolean. `gaze` and `watch` stand on this, and turned the head on one.
+        # only from a boolean. `gaze` stands on this, and turned the head on one.
         return f"{unread}, so Roboglot cannot tell whether somebody is holding {noun}"
     if (driven := _driven(body, state)) is not None:
         return driven
@@ -545,9 +518,6 @@ async def gaze(ctx: VerbContext, p: GazeParams) -> VerbResult:
     )
 
 
-_WATCH = watch_verb(MICRODUCK_HEAD)
-
-
 def _fitted(body: Body, verb: Verb) -> Verb:
     """`verb` as this body runs it while one of its own drivers may have it, by the kind it is
     (`drivers`): one that does what it was asked goes past a driver that gives way, one that moves
@@ -612,9 +582,6 @@ def verbs_for(body: Body) -> dict[str, Verb]:
             timeout_s=5,
             core=True,
         ),
-        # Declared only on a duck with a camera (`microduck_manifest`), and offered only on a run
-        # that can look through a decision LLM (`roboglot.verbs.watch.withdraw_watch`).
-        _WATCH,
     )
     return {verb.name: _fitted(body, verb) for verb in family if verb.name in body.verbs}
 

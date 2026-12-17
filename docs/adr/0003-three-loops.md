@@ -2,6 +2,12 @@
 
 **Status:** accepted, amended · **Date:** 2026-08-28 · Amended by [ADR-0024](0024-open-duck-mini.md) (0.5: on an Open Duck Mini v2, whose runtime has no network control API, Roboglot's own daemon hosts the reflex loop. It still writes none of the control code, and feeds that loop the same command vector a gamepad would, so "Roboglot never touches this" below should be read as "Roboglot never writes this")
 
+**Amended 2026-12-17:** the decision LLMs were removed from Roboglot, and the Microduck's `watch`
+with them, so the third kind of loop the 2026-10-19 note below adds is gone, and no composite verb
+asks an LLM of any kind now. "Composite verbs never call the LLM" below holds as it was written.
+The second kind, the arm's policy loop of the 2026-09-28 note, stands. See the CHANGELOG's
+Unreleased entry.
+
 **Amended 2026-09-28 by [ADR-0048](0048-policies-are-the-arms-executor.md):** the steering tier has a second kind of loop on the
 SO-101 arm. A segment of the arm's learned policy, `pick` or `manipulate`, is a loop in Roboglot's
 process, paced on the arm's clock at the policy's own rate, anywhere from 1 to 60 Hz rather

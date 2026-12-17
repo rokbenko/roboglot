@@ -159,7 +159,7 @@ rather than a robot Roboglot is tested on:
 They are at the foot of [adapters/lerobot/hardware-checklist.md](lerobot/hardware-checklist.md),
 in a list that has since grown to ask whether a slow `move_joints` looks like one motion and
 arrives when its time is up, whether a joint let go at the edge of its travel settles onto its
-fold, and what the hand placed start and a decision LLM leave open.
+fold, and what the hand placed start leaves open.
 
 ### The second afternoon
 

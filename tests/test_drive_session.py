@@ -13,7 +13,6 @@ from typing import Any
 import pytest
 
 from roboglot.adapters.factory import RobotSpec, make_adapter
-from roboglot.agent.decision.commands import CommandChooser, offers_for
 from roboglot.agent.providers.fake import FakeProvider
 from roboglot.drive.run import session_glot
 from roboglot.drive.session import Answered, DriveSession
@@ -46,28 +45,9 @@ class _Clock:
         return self.now
 
 
-class _Llm:
-    """A decision LLM that answers the fast lane's one question as told, after `wait`."""
-
-    name = "scripted"
-    llm_id = "test"
-    url = None
-
-    def __init__(self, choice: str, confidence: float = 0.99, wait: asyncio.Event | None = None):
-        self.choice, self.confidence, self.wait = choice, confidence, wait
-        self.calls = 0
-
-    async def decide(self, state: Any, questions: Any) -> Any:
-        self.calls += 1
-        if self.wait is not None:
-            await self.wait.wait()
-        return {"answers": {"command": {"choice": self.choice, "confidence": self.confidence}}}
-
-
 async def _drive(
     tmp_path: Path,
     *,
-    llm: Any = None,
     yes: bool = False,
     clock: Any = None,
     dry_run: bool = False,
@@ -100,16 +80,9 @@ async def _drive(
         heartbeat=heartbeat,
     )
     await robot.connect()
-    chooser = None
-    if llm is not None:
-        verbs = {n: executor.registry.get(n) for n in executor.registry.names()}
-        from roboglot.drive.presets import presets_for
-
-        chooser = CommandChooser(llm, offers_for(verbs, presets_for(executor.manifest, verbs)), "")
     drive = DriveSession(
         robot,
         record=lambda kind, **data: records.append({"kind": kind, **data}),
-        chooser=chooser,
         pilot=lambda goal: FakeProvider.for_glot("goal", goal),
         goals=tmp_path / "goals",
         goal_verbs=["report_state", "observe", "search_scan", "go_to", "kick", "move", "stop"],
@@ -148,15 +121,13 @@ def _turned(body: MockTransport) -> list[Any]:
     return [i for i in body.intents_of("move") if i.params.get("wz")]
 
 
-async def test_a_line_that_names_a_call_runs_it_and_asks_no_decision_llm(tmp_path: Path) -> None:
+async def test_a_line_that_names_a_call_runs_it_and_records_no_verdict(tmp_path: Path) -> None:
     """A person's "forward" is the verdict for its own call and needs nobody's interpretation."""
-    llm = _Llm("stand")
-    drive, _body, _records = await _drive(tmp_path, llm=llm)
+    drive, _body, _records = await _drive(tmp_path)
     walked = drive.submit("forward")
     await _settled(walked)
     assert (await walked.routed).lane == "exact" and (await walked.ended).outcome == "ok"
     assert _body.intents_of("move"), "the walk never reached the body"
-    assert llm.calls == 0
     assert drive.robot.executor.verdict is None, "a person's call recorded a verdict"
     await drive.robot.close()
 
@@ -177,21 +148,6 @@ async def test_a_newer_command_stops_the_walk_before_its_own_first_twist(tmp_pat
     assert ("stop", 0) in kinds[:first_turn], "the walk was not stopped before the turn began"
     last_walk = max(k for k, (kind, wz) in enumerate(kinds[:first_turn]) if kind == "move")
     assert any(kind == "stop" for kind, _wz in kinds[last_walk:first_turn])
-    await drive.robot.close()
-
-
-async def test_a_fast_answer_that_comes_after_the_brake_moves_nothing(tmp_path: Path) -> None:
-    held = asyncio.Event()
-    drive, body, records = await _drive(tmp_path, llm=_Llm("forward", wait=held))
-    asked = drive.submit("go on ahead")
-    await asyncio.sleep(0)
-    braked = drive.submit("")
-    held.set()
-    await _settled(asked, braked)
-    assert (await asked.ended).outcome == "dropped"
-    await asyncio.gather(*drive._brakes)
-    assert body.intents_of("move") == [], "the answer that came after the brake moved the body"
-    assert any(r["kind"] == "brake" for r in records)
     await drive.robot.close()
 
 
@@ -412,19 +368,6 @@ async def test_the_sessions_abort_ends_a_goal_it_is_running(tmp_path: Path) -> N
     await drive.robot.close()
 
 
-async def test_the_fast_lanes_question_is_on_the_record(tmp_path: Path) -> None:
-    """Its confidence, its floor and its gate are what the floors are to be measured by, and the
-    session wrote none of them down."""
-    drive, _body, records = await _drive(tmp_path, llm=_Llm("kick(leg=left)", confidence=0.99))
-    kicked = drive.submit("give the ball a boot")
-    await _settled(kicked)
-    assert (await kicked.routed).lane == "fast"
-    (fast,) = [r for r in records if r["kind"] == "fast"]
-    assert (fast["n"], fast["gate"], fast["choice"]) == (kicked.n, "taken", "kick(leg=left)")
-    assert fast["confidence"] == 0.99 and fast["floor"] is not None and fast["class"] == "motion"
-    await drive.robot.close()
-
-
 def _hold_first(body: Any, name: str) -> asyncio.Event:
     """Hold only the first call of the body's `name` until the event is set."""
     released = asyncio.Event()
@@ -458,26 +401,6 @@ async def test_a_walk_typed_after_a_brake_is_not_ended_by_that_brake(tmp_path: P
     await drive.robot.close()
     walk = next(r for r in records if r["kind"] == "ended" and r["n"] == 2)
     assert walk["outcome"] == "ok", walk["summary"]
-
-
-async def test_a_call_the_fast_lane_took_unasked_is_recorded_as_its_reading(
-    tmp_path: Path,
-) -> None:
-    """The decision LLM chose kick(leg=left) from "give the ball a boot" and nobody was asked,
-    and the verdict gate's record said a person had named the call."""
-    drive, _body, _records = await _drive(tmp_path, llm=_Llm("kick(leg=left)", confidence=0.99))
-    gates: list[LogEvent] = []
-    event_log = drive.robot.executor.event_log
-    assert event_log is not None
-    event_log.add(lambda e: gates.append(e) if e.kind == "gate" else None)
-    kicked = drive.submit("give the ball a boot")
-    await _settled(kicked)
-    await drive.robot.close()
-    assert (await kicked.routed).gate == "taken" and (await kicked.ended).outcome == "ok"
-    (verdict,) = [e.data for e in gates if e.data.get("gate") == "verdict"]
-    assert verdict["reason"] == (
-        "scripted read what a person typed as this call, which stands for the verdict for it alone"
-    )
 
 
 async def _nested_session(tmp_path: Path, then: Verb) -> tuple[DriveSession, list[str]]:

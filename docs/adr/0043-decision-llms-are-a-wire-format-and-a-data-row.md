@@ -1,6 +1,15 @@
 # ADR-0043: Decision LLMs are a wire format and a data row, not a vendor
 
-**Status:** accepted, amended · **Date:** 2026-09-22 · Extends [ADR-0040](0040-a-discrete-stepper-in-front-of-the-pilot-llm.md) (the stepper, its floors and its gates, all unchanged) and borrows the discovery pattern from [ADR-0037](0037-adapters-are-their-own-packages.md) (adapters announce themselves through an entry point group) · Amends [ADR-0040](0040-a-discrete-stepper-in-front-of-the-pilot-llm.md) and [ADR-0041](0041-the-record-says-when-it-ran-and-what-it-cost.md) (their Jev-specific spellings) · Retires `--jev` outright, with none of the release of grace [ADR-0042](0042-the-log-is-the-whole-screen.md) gave the trace spellings · Also merges `--provider` and `--model` into `--llm`, amending [ADR-0031](0031-llm-catalogue.md) · Implemented in `roboglot/agent/decision/` (was `roboglot/agent/jev.py`) ([page](../guides/decision-llms/README.md))
+**Status:** superseded · **Date:** 2026-09-22 · Extends [ADR-0040](0040-a-discrete-stepper-in-front-of-the-pilot-llm.md) (the stepper, its floors and its gates, all unchanged) and borrows the discovery pattern from [ADR-0037](0037-adapters-are-their-own-packages.md) (adapters announce themselves through an entry point group) · Amends [ADR-0040](0040-a-discrete-stepper-in-front-of-the-pilot-llm.md) and [ADR-0041](0041-the-record-says-when-it-ran-and-what-it-cost.md) (their Jev-specific spellings) · Retires `--jev` outright, with none of the release of grace [ADR-0042](0042-the-log-is-the-whole-screen.md) gave the trace spellings · Also merges `--provider` and `--model` into `--llm`, amending [ADR-0031](0031-llm-catalogue.md) · Implemented in `roboglot/agent/decision/` (was `roboglot/agent/jev.py`) ([page](https://github.com/rokbenko/roboglot/blob/v0.35.0/docs/guides/decision-llms/README.md))
+
+**Superseded 2026-12-17:** the decision LLMs were removed from Roboglot, at its owner's word,
+with all seven rows, `jev`, `openai`, `kev`, `openjev`, `opendecision`, `local` and `laya`, the
+`roboglot.decision_llms` entry point group, `--decision-llm`, `--decision-url` and
+`--decision-key`, and the extras `roboglot[decision]` and `roboglot[laya]`. Everything below is
+left as the record of what 0.12 to 0.36 shipped, and none of the wire format, the rows or the
+plugins applies to the current tree. What this ADR decided about the pilot's flag stands:
+`--llm VENDOR[:LLM]` and `ROBOGLOT_LLM` still name the pilot LLM. See the CHANGELOG's Unreleased
+entry for the removal.
 
 **Amended 2026-11-14:** the `von` row is gone. Its README has said "Von is no longer maintained and
 these weights will not be updated" since 2026-10-17, and its repository is archived now, so its row,

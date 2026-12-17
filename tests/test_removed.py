@@ -4,7 +4,9 @@
 the physics backends, three commands, five run flags on six commands, the Microduck's `explore`
 and `find`, three bundled tasks and the ToddlerBot daemon's `--sim`, with the `von` decision LLM
 beside them. 0.36.0's takes out the MOSS and Huebot adapters, whose names are refused saying
-which release took them. Each row here is one refusal, and every expected word was
+which release took them. 0.37.0's takes out every decision LLM: five flags on `run` and on
+`drive`, `list-models --kind decision`, the Microduck's `watch` and its bundled task, and ten
+variables. Each row here is one refusal, and every expected word was
 pasted from one real run of the refused command against a mock, never typed from the changelog,
 so a test fails on the day the refusal changes what it says.
 
@@ -12,9 +14,9 @@ Guarded elsewhere, and not repeated: `--team N` (`tests/test_cli_pilots.py`), th
 task-file settings (`tests/test_glotfile.py`) and `list-llms` (`tests/test_llm_wording.py`).
 
 The removed variables are named on stderr when one is set, by the owner's answer: the seven
-that went with the simulators, the one that went with the MOSS adapter, and the two the removal
-of `--jev` renamed without a word. Their rows are at the end. The three `ROBOGLOT_TRACE*` names
-have theirs in `tests/test_cli_log.py`.
+that went with the simulators, the one that went with the MOSS adapter, and the ten that went
+with the decision LLMs, three of them the names the removal of `--jev` had renamed. Their rows
+are at the end. The three `ROBOGLOT_TRACE*` names have theirs in `tests/test_cli_log.py`.
 """
 
 from __future__ import annotations
@@ -146,23 +148,60 @@ def test_the_microduck_has_no_explore_or_find() -> None:
     assert "go_to_place" in verbs and not {"explore", "find"} & verbs, verbs
 
 
-@pytest.mark.parametrize("task", ["team-kick", "find-the-ball", "favourite-spot"])
+@pytest.mark.parametrize(
+    "task", ["team-kick", "find-the-ball", "favourite-spot", "microduck-watch"]
+)
 def test_a_removed_bundled_task_is_not_found(task: str) -> None:
     said = _refused(["validate", task], 1)
     assert f"{task}: file not found (also not a bundled starter task)" in said, said
 
 
-# ── the decision LLM that is gone ───────────────────────────────────────────────────────────
+# ── the decision LLMs, which 0.37.0 took out ────────────────────────────────────────────────
+
+DECISION_FLAGS = [
+    ["--decision-llm", "jev"],
+    ["--decision-url", "http://127.0.0.1:8009"],
+    ["--decision-key", "a-key-of-your-own"],
+    ["--decision-mode", "on"],
+    ["--decision-frames"],
+    ["--no-decision-frames"],
+]
+"""The five flags `run` and `drive` took for a decision LLM, the frames switch in both spellings."""
 
 
-def test_the_von_decision_llm_is_an_unknown_name_and_local_is_offered() -> None:
-    """A Von server someone still runs is reached as `--decision-llm local`, which the refusal
-    lists among the names it takes."""
-    argv = ["run", "hello-world", "--robot", "microduck:mock", "--llm", "fake"]
-    said = _refused([*argv, "--decision-llm", "von", "--no-memory"], 1)
-    opening = "unknown decision LLM 'von' from --decision-llm; choose one of "
-    assert opening in said, said
-    assert "local" in _names(said.split(opening, 1)[1]), said
+@pytest.mark.parametrize("command", [["run"], ["drive"]], ids=" ".join)
+@pytest.mark.parametrize("flag", DECISION_FLAGS, ids=[f[0] for f in DECISION_FLAGS])
+def test_a_flag_that_went_with_the_decision_llms_is_no_option(
+    command: list[str], flag: list[str]
+) -> None:
+    """A script written for 0.36.0 that names a decision LLM has to stop at its first word, rather
+    than fly the robot on the pilot alone with a flag that quietly did nothing. Click refuses it
+    by name, as it refuses 0.35.0's run flags, and `--help` comes last, so a flag that came back
+    would print the help and exit 0 here rather than start anything."""
+    said = _refused([*command, *flag, "--help"], 2)
+    worded = (f"No such option: {flag[0]}", f"No such option '{flag[0]}'.")
+    assert any(words in said for words in worded), said
+
+
+def test_list_models_refuses_the_decision_kind_naming_the_release_that_took_it() -> None:
+    """`--kind decision` listed the decision LLMs. A value is no option, so Click cannot refuse it
+    for the command, and the command's own refusal named the kinds it takes and nothing else,
+    which left somebody who listed them on 0.36.0 wondering whether they had mistyped. It names
+    the release that took it now, as a removed adapter's refusal does."""
+    said = _refused(["list-models", "--kind", "decision"], 1)
+    assert "--kind is pilot, policy or all, not 'decision': Roboglot 0.37.0 removed it" in said, (
+        said
+    )
+
+
+def test_the_microduck_has_no_watch() -> None:
+    """`watch` looked through a decision LLM to keep something in view, and went with them. A
+    body that still offered it would hand the pilot a verb that could only refuse, so it is gone
+    from what the duck declares, and `gaze`, which turns the head on the pilot's word, stays."""
+    duck = runner.invoke(app, ["list-verbs", "--robot", "microduck:mock"], env={"COLUMNS": "200"})
+    assert duck.exit_code == 0, duck.output
+    verbs = verb_column(duck.output)
+    assert "gaze" in verbs and "watch" not in verbs, verbs
 
 
 # ── the ToddlerBot daemon's --sim ───────────────────────────────────────────────────────────
@@ -198,12 +237,22 @@ GONE_WITH_THE_MOSS_ADAPTER = ["ROBOGLOT_MOSS_TOKEN"]
 """The one variable the MOSS adapter alone read, which went with it in 0.36.0. It has no
 successor."""
 
-RENAMED_WITHOUT_A_WORD = [
-    ("ROBOGLOT_JEV_PRICE", "ROBOGLOT_DECISION_PRICE"),
-    ("ROBOGLOT_LIVE_JEV", "ROBOGLOT_LIVE_DECISION"),
+GONE_WITH_THE_DECISION_LLMS = [
+    "ROBOGLOT_DECISION_LLM",
+    "ROBOGLOT_DECISION_URL",
+    "ROBOGLOT_DECISION_KEY",
+    "ROBOGLOT_DECISION_MODE",
+    "ROBOGLOT_DECISION_FRAMES",
+    "ROBOGLOT_DECISION_PRICE",
+    "ROBOGLOT_LIVE_DECISION",
+    "ROBOGLOT_JEV",
+    "ROBOGLOT_JEV_PRICE",
+    "ROBOGLOT_LIVE_JEV",
 ]
-"""The two the changelog's `--jev` removal renamed and said "go without a word": the rate of a
-stepper question, and the switch of the stepper's paid tests."""
+"""The ten that went with the decision LLMs in 0.37.0: the six that chose and configured one, the
+switch of their paid tests, and the three older names the removal of `--jev` had renamed to some of
+those, which were named with their new names until the new names went too. None has a
+successor."""
 
 
 def _stderr_lines(name: str, monkeypatch: pytest.MonkeyPatch) -> list[str]:
@@ -243,14 +292,17 @@ def test_a_variable_that_went_with_the_moss_adapter_is_named_once_when_it_is_set
     ], said
 
 
-@pytest.mark.parametrize(
-    ("old", "new"), RENAMED_WITHOUT_A_WORD, ids=[o for o, _ in RENAMED_WITHOUT_A_WORD]
-)
-def test_a_variable_the_jev_removal_renamed_is_named_with_its_new_name(
-    old: str, new: str, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("name", GONE_WITH_THE_DECISION_LLMS)
+def test_a_variable_that_went_with_the_decision_llms_is_named_once_when_it_is_set(
+    name: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The removal of `--jev` named `ROBOGLOT_JEV` when it was set and let these two go without a
-    word, so a `.env` that still priced the stepper by the old name was costed at the preset's
-    rate and never told. Each gets the line every renamed variable gets now."""
-    said = _stderr_lines(old, monkeypatch)
-    assert said == [f"{old} is not read any more and this run ignores it; set {new} instead"], said
+    """A `.env` written for 0.36.0 keeps the line that chose a decision LLM, and unread it would
+    leave somebody believing a stepper answered turns that the pilot flew alone. The three older
+    names were told to set a variable that is gone itself, which sends a reader after nothing. Each
+    gets the line the simulators' variables get, naming what it went with, and the command answers
+    as before."""
+    said = _stderr_lines(name, monkeypatch)
+    assert said == [
+        f"{name} no longer does anything and this run ignores it: it went with the decision LLMs, "
+        "so delete it"
+    ], said

@@ -2,23 +2,131 @@
 words, and the exact lane, which matches a line that names a call outright in microseconds.
 
 Everything here is pure and synchronous. A line the brake takes never waits on a network, a
-parse or a lock, and a line the exact lane cannot read goes on to the fast lane or the pilot.
+parse or a lock, and a line the exact lane cannot read goes on to the pilot.
 """
 
 from __future__ import annotations
 
 import ast
 import itertools
+import json
 import math
 import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
-from roboglot.agent.decision.stepper import MAX_CALLS_PER_VERB, discrete_calls
 from roboglot.drive.presets import Preset
 from roboglot.verbs.aliases import ALIASES
 from roboglot.verbs.registry import Verb
+
+MAX_CALLS_PER_VERB = 12
+"""The most calls a verb may have and still be read as a closed set of them, which the exact lane
+takes whole. The widest verb Roboglot ships has six (`gripper` on a two-armed body: three sides
+times open or shut), so this is headroom rather than a limit, and the exact lane's own bounds are
+derived from it (`CHOSEN_VALUES`, `MAX_KEYS_PER_VERB`). A task file lists at most this many
+instructions for `manipulate` (`MAX_INSTRUCTIONS`), so each of them is one call."""
+
+
+@dataclass(frozen=True)
+class Call:
+    """One concrete call a verb allows, and how it is spelled: `gripper(open=false)`, which the
+    exact lane reads as the call written out and the session's record prints."""
+
+    name: str
+    arguments: dict[str, Any]
+    label: str
+
+
+def _closed_values(spec: Mapping[str, Any]) -> list[Any] | None:
+    """The values this property can take, when they are a closed set, else None."""
+    if "const" in spec:
+        return [spec["const"]]
+    if isinstance(spec.get("enum"), list):
+        return list(spec["enum"])
+    if spec.get("type") == "boolean":
+        return [True, False]
+    return None
+
+
+def _allows_null(spec: Mapping[str, Any]) -> bool:
+    if spec.get("type") == "null":
+        return True
+    return any(
+        isinstance(member, Mapping) and member.get("type") == "null"
+        for member in spec.get("anyOf") or ()
+    )
+
+
+def _inert(spec: Mapping[str, Any], *, required: bool) -> bool:
+    """Whether leaving this property out chooses nothing by leaving it out.
+
+    This is the hinge of the whole rule, and the two cases it separates look alike until you
+    read the default. `gaze` has a nullable `bearing_deg` defaulting to null: omitted, it has
+    no value at all, and the verb does exactly what its enum says. `move` has `vx` defaulting
+    to 0.15, so `move()` walks the robot at 0.15 m/s, a speed chosen by not choosing. A
+    default of null means nothing, and a default of 0.15 means 0.15."""
+    if required:
+        return False
+    return "default" in spec and spec["default"] is None and _allows_null(spec)
+
+
+def _label_value(value: Any) -> str:
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, str):
+        return value
+    return json.dumps(value)
+
+
+def _label(name: str, arguments: Mapping[str, Any]) -> str:
+    """How one concrete call is spelled, everywhere it is spelled. Sorted by key, so the same call
+    reads the same whatever order its arguments arrived in: the exact lane reads a label back as
+    the call written out (`ExactLane._written`), so the spelling is load-bearing."""
+    shown = ", ".join(f"{prop}={_label_value(arguments[prop])}" for prop in sorted(arguments))
+    return f"{name}({shown})" if shown else name
+
+
+def discrete_calls(schema: Mapping[str, Any]) -> list[Call] | None:
+    """Every concrete call this tool allows, or None when it is not a closed set of calls.
+
+    Takes a whole tool schema, as `Verb.tool_schema()` builds it. A tool is one when every
+    property it has is either a closed set, an enum, a const or a boolean, or inert. One property
+    that is a number, a free string, an object or an array, and the call is a value rather than
+    one of a few: the exact lane reads such a verb only written out, or as the text it takes.
+    """
+    name = str(schema.get("name") or "")
+    inner = schema.get("input_schema") or {}
+    properties: Mapping[str, Any] = inner.get("properties") or {}
+    required = set(inner.get("required") or ())
+    closed: list[tuple[str, list[Any]]] = []
+    for prop in sorted(properties):
+        spec = properties[prop]
+        if not isinstance(spec, Mapping):
+            return None
+        # An object or an array is continuous whatever else it says about itself. The arm's
+        # `positions` is the case this exists for: a free-form map of joint name to degrees
+        # whose keys the schema never lists.
+        if spec.get("type") in ("object", "array"):
+            return None
+        values = _closed_values(spec)
+        if values is not None:
+            closed.append((prop, values))
+        elif not _inert(spec, required=prop in required):
+            return None
+    total = 1
+    for _prop, values in closed:
+        total *= max(len(values), 1)
+    if total > MAX_CALLS_PER_VERB:
+        return None
+    calls: list[Call] = []
+    for combination in itertools.product(*(values for _prop, values in closed)):
+        arguments = {
+            prop: value for (prop, _values), value in zip(closed, combination, strict=True)
+        }
+        calls.append(Call(name=name, arguments=arguments, label=_label(name, arguments)))
+    return calls
+
 
 BRAKE_WORDS = ("", "stop", "halt", "brake", "q")
 """A line that is one of these, or starts with one as a whole word, brakes: an empty Enter, `stop`,
@@ -37,21 +145,21 @@ PRESET_VERBS = ("walk", "go", "move")
 
 CHOSEN_VALUES = int(math.log2(MAX_CALLS_PER_VERB))
 """The most values one call can carry when each is a choice of two or more: as many twos as
-multiply to no more than the stepper's `MAX_CALLS_PER_VERB`, which is three under its twelve."""
+multiply to no more than `MAX_CALLS_PER_VERB`, which is three under its twelve."""
 
 MAX_KEYS_PER_VERB = MAX_CALLS_PER_VERB * math.factorial(CHOSEN_VALUES)
 """The most lines the exact lane takes for one verb's calls, each call's values said in every
 order: as many as a verb can need while every value it is said with is a choice, which is
 `MAX_CALLS_PER_VERB` calls of `CHOSEN_VALUES` values each, seventy-two. The widest verb Roboglot
 ships needs twelve. Only a parameter of one value, a `const` or an enum of one, takes a verb past
-it: it adds a value to say and no call, so the stepper lets it by (`discrete_calls`), and every
+it: it adds a value to say and no call, so `discrete_calls` lets it by, and every
 ordering of it was a key, built on the event loop after the robot had connected and its heartbeat
 started. Ten of them were 3,628,800 keys for each name the verb is said by."""
 
 UNTAKEN = (
     "{verb}: the exact lane cannot read it, since its calls said with their values in every "
     "order would be {ways} lines, past the {most} it takes for one verb, so a line naming it goes "
-    "on to the fast lane or the pilot"
+    "on to the pilot"
 )
 """Said once, as the session opens, of each verb past `MAX_KEYS_PER_VERB`."""
 
@@ -128,7 +236,7 @@ class ExactLane:
     """Every line that names a call outright, for one body and one contract, built once when the
     session connects.
 
-    Its keys are the stepper's own labels for every closed-set call an allowed verb has
+    Its keys are the labels of every closed-set call an allowed verb has
     (`discrete_calls`, `kick(leg=left)`), the verb's name with those values in any order
     ("kick left"), the bare name of a verb with nothing required, which is the call with the verb's
     own defaults, each alias of those, and the presets' phrasings. A verb's own call beats a

@@ -2,6 +2,13 @@
 
 **Status:** accepted · **Date:** 2026-10-27 · Amends [ADR-0065](0065-a-person-drives-one-robot-a-command-at-a-time.md) (a goal's questions reach the person driving, and drive takes run's flags for its goals) and [ADR-0069](0069-a-page-drives-roboglots-own-commands-over-json-lines.md) (a chat in the page takes a VLA pilot) · Implemented in `roboglot/answers.py`, `roboglot/safety.py` (`ConfirmFn`), `roboglot/agent/loop.py` (`RunConfig.places`), `roboglot/drive/session.py` (`GoalSettings`, `GoalAsker`, `_goal_answerers`, `_vla_refusal`, `_charge`), `roboglot/drive/run.py` (`DriveArgs`, `SESSION_POLICY_S`, `_given_lens`), `roboglot/drive/terminal.py` (`Asker`, `PageAsker`), `roboglot/drive/attached.py` (`lens_given`), `roboglot/cli.py` (`_drive_refusal`, `_vla_refusal`), `roboglot/mcp_server.py` (`fleet_from_flags`) and `roboglot/agent/decision/laya.py` (`_predict`) · Documented in [docs/guides/drive.md](../guides/drive.md)
 
+**Amended 2026-12-17:** the fast lane and a goal's stepper were removed with every decision LLM,
+so the section on `--decision-llm` staying the fast lane, `--decision-mode` and
+`--decision-frames` among drive's flags, `--decision-llm` let through beside a VLA pilot, and
+laya's `_predict` describe nothing in the current tree: Click refuses each of those flags. A goal
+still flies as a run does on every other flag named below, and still asks the person driving. See
+the CHANGELOG's Unreleased entry.
+
 ## Context
 
 `roboglot drive` flies a goal as a whole run of its own on the body the session holds (ADR-0065),

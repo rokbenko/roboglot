@@ -10,6 +10,8 @@ it, and that the record says what became of it, with no clock of the test's own 
 from __future__ import annotations
 
 import asyncio
+import importlib
+import platform
 import sys
 import threading
 import types
@@ -19,6 +21,7 @@ from typing import Any
 import pytest
 
 from roboglot.agent.loop import RunConfig, run_glot
+from roboglot.agent.providers import sdk_warm
 from roboglot.agent.providers.base import Exchange, ProviderTurn, ToolCall
 from roboglot.agent.providers.fake import FakeProvider
 from roboglot.agent.transcript import Transcript
@@ -196,3 +199,58 @@ def test_each_sdks_own_look_at_its_platform_is_handed_to_the_pilots_client(
         OpenAIProvider(llm_id="gpt-6-sol", client=client).warm()
     assert asked == [sdk]
     assert client._platform == "Windows"
+
+
+def test_without_the_sdks_own_function_the_standard_library_is_asked_in_the_warm_up(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A release that keeps its look somewhere else, and a machine without the SDK, still have the
+    costly half asked before the first request: CPython keeps `platform.platform()`'s answer for
+    the life of the process, so whatever asks it later finds it waiting."""
+    monkeypatch.setitem(sys.modules, "openai._base_client", None)
+    real = platform.platform
+    asked: list[str] = []
+
+    def recorded(*args: Any, **kwargs: Any) -> str:
+        asked.append("platform")
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(platform, "platform", recorded)
+    client = _KeepsItsPlatform()
+    sdk_warm.warm_client(client, "openai")
+    assert asked == ["platform"]
+    assert client._platform is None, "no answer of the SDK's own to hand the client"
+
+
+def test_a_look_at_the_platform_that_fails_never_stops_the_warm_up(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """It only saves the first request some time, so a release whose look fails leaves the client
+    to ask for itself, the way it always did, and nothing is raised to whoever warmed it."""
+
+    def get_platform() -> str:
+        raise OSError("ver would not start")
+
+    module = types.ModuleType("openai._base_client")
+    module.get_platform = get_platform  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "openai._base_client", module)
+    client = _KeepsItsPlatform()
+    sdk_warm.warm_client(client, "openai")
+    assert client._platform is None
+
+
+def test_the_warm_up_loads_anyios_backend_so_no_first_request_waits_for_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The SDK's HTTP client asks `anyio` for its asyncio backend on its first connection, and
+    `anyio` imports it then, inside the first request. The warm-up asks for it first."""
+    asked: list[str] = []
+    real = importlib.import_module
+
+    def recording(name: str, package: str | None = None) -> Any:
+        asked.append(name)
+        return real(name, package)
+
+    monkeypatch.setattr(importlib, "import_module", recording)
+    sdk_warm.warm_client(_KeepsItsPlatform(), "openai")
+    assert sdk_warm.ANYIO_BACKEND in asked

@@ -8,8 +8,7 @@ the eleven openai releases from 1.66.0 to 3.22.1 uv had cached, read 2026-10-10,
 Linux the distribution's own file. On Windows `platform.platform()` asks the system for its
 version, by a WMI query from Python 3.12 and by `cmd /c ver` in a subprocess on 3.11. CPython
 keeps the answer for the life of the process, so it is paid once, and it used to be paid inside
-the first request: a decision LLM's first turn, against that turn's one second, and the pilot's
-first call, in the seconds a person waits for the robot to move.
+the first request: the pilot's first call, in the seconds a person waits for the robot to move.
 
 The first request paid one more thing that has nothing to do with the platform. The SDK's HTTP
 client reaches the network through `anyio`, which imports its asyncio backend, a module of its
@@ -17,8 +16,8 @@ own, the first time it is asked for one (`ANYIO_BACKEND`). Timed on 2026-10-10 o
 running the whole suite beside it, the first turn imported it and took some 10 to 15 ms longer
 than the turns after it.
 
-`warm_client` asks both now: the decision client's build calls it, before the robot connects,
-and the pilot's client is warmed in a thread while the robot connects (`AgentLoop.run`). Nothing
+`warm_client` asks both now: the pilot's client is warmed in a thread while the robot connects
+(`AgentLoop.run`). Nothing
 here sends a request, reads a key or opens a connection, and nothing here may fail what called
 it, because all it ever does is save a first request some time: a client left to ask for itself
 is the client as it was.

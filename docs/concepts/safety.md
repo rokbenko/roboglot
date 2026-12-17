@@ -40,27 +40,10 @@ recorded, and made *before* the first leg moved.
 body rather than the one in front. In `roboglot drive` the [brake](#the-brake-waits-on-nothing)
 ends every verb moving the body.
 
-> [!NOTE]
-> **The optional discrete stepper changes none of this.** With `--decision-mode on`
-> ([guides/decision-llms/README.md](../guides/decision-llms/README.md)) some turns are answered
-> by a decision LLM instead of the pilot LLM, whichever one `--decision-llm` named and wherever
-> it runs.
->
-> * **Every one of those calls goes through the same `Executor.run_verb` as every other.** So
->   the allowlist, the budgets, the confirm gates, the preconditions and the body's own safety
->   authority bind it exactly as they bind the LLM.
-> * **It can never author a number.** A verb with a free number in its schema is never offered
->   to it at all.
-> * **It can never author a sentence.** So it cannot record a feasibility verdict, cannot
->   declare an outcome, and cannot end a run.
->
-> The last two are structural rather than enforced, which is stronger. The judgement layer above
-> is untouched: it is still the *LLM* that says whether the task fits the body.
-
 ## The executor (mirrors upstream's own rules)
 
 Every verb call passes these gates in this order and stops at the first one that refuses it. The
-agent loop, an MCP session and the discrete stepper all go through `Executor.run_verb`.
+agent loop and an MCP session both go through `Executor.run_verb`.
 
 The **gate** column is the word the log and the transcript print, so a refusal tells you which
 row you are on. A link in a row leads to the rest of that gate's rules.
@@ -127,7 +110,7 @@ reason, so it says the call was agreed to before it was refused.
 Besides `stop`, the verbs that move nothing run: `observe`, `report_state`, `say`, `quack`,
 `introspect`, `map`, `mark_place` and `forget_place`.
 
-* **`gaze`, `look`, `watch` and `express` wait as well,** since they turn a head or move
+* **`gaze`, `look` and `express` wait as well,** since they turn a head or move
   antennas.
 * **A verb already moving the body** when the pause is granted is ended there and then, as an
   abort ends one, and a stop is sent after it. It is not counted among `abort_when`'s failures
@@ -137,8 +120,8 @@ Besides `stop`, the verbs that move nothing run: `observe`, `report_state`, `say
 ### What runs before the verdict
 
 A pilot has to look at a thing before judging whether it can lift it. So these run before the
-verdict: `stop`, the eight verbs that run through a pause, `gaze`, `look`, `watch` and
-`express`, and any verb its adapter declared `read_only`.
+verdict: `stop`, the eight verbs that run through a pause, `gaze`, `look` and `express`, and
+any verb its adapter declared `read_only`.
 
 In `roboglot drive` a call a person or a pipe named clears this gate by itself, for that call
 alone, and the record says whose word it was.
@@ -164,10 +147,6 @@ starting.
 * **`max_llm_calls` is the loop's.** It is read where the loop is about to make a call, and
   never at this gate. So the verb the last allowed call chose runs, and the run ends when it
   would make one call more.
-* **The stepper's turns charge no LLM call.** They go on after the last allowed call until its
-  streak hands the turn back: eight in a row, or half of `max_steps`, whichever is less. Each is
-  a decision LLM request and a verb. The run ends on `max_llm_calls` when the pilot would be
-  asked again.
 * **Policy segments have seconds of their own:** `policy.total_s`, 120 s unless a `glot: 3` file
   says. Each segment is charged the seconds it ran however it ended, so the last may overrun by
   its own length and no more.
@@ -384,8 +363,8 @@ by that close. The kill switch itself never takes torque off anything.
 
 ### The first press
 
-**During a run it does not wait on an LLM.** A pilot's call, or a decision LLM's, still out when
-the press lands is given up on the spot, and its answer, whenever it comes, is thrown away. So
+**During a run it does not wait on an LLM.** A pilot's call still out when the press
+lands is given up on the spot, and its answer, whenever it comes, is thrown away. So
 the run ends `aborted`, and the robot is put down without waiting a minute for an LLM to finish
 thinking.
 
@@ -537,8 +516,7 @@ its way, before it sends anything
 
 ### A person's own command is the verdict for its own call
 
-It is recorded as a person's from the keyboard, as a pipe's from a pipe or a file, and as a
-decision LLM's reading where the fast lane took it unasked
+It is recorded as a person's from the keyboard and as a pipe's from a pipe or a file
 ([ADR-0066](../adr/0066-a-persons-command-is-the-verdict-for-its-own-call.md)). Nothing is kept
 for any other call, and a goal's pilot judges its own task.
 
@@ -661,8 +639,6 @@ line:
 
 Those minutes are the budget's clock, the wall's on a real robot. A mock's own clock does not
 move while the loop waits, so there only the schedule bounds the waits.
-
-The decision LLM is left as it was, since a turn it could not decide already goes to the pilot.
 
 **None of this has met a real 429 or 529.** It has run against stand-ins of the SDKs'
 exceptions, and against the real openai SDK talking to the stand-in server above.

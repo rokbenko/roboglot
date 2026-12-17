@@ -241,8 +241,6 @@ class LeRobotMock(LeRobotReal):
 
     name = "mock"
     label = "mock"
-    frames_upright = True
-    """Its frames are drawn, and drawn the right way up."""
 
     KEEPS_TORQUE_WITHOUT_A_POSE = False
     """The mock's arm drops on nothing, and a run of it needs no rest pose (it is not among

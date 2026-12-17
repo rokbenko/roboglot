@@ -17,7 +17,6 @@ from roboglot.command import command_text
 from roboglot.ui import printable_lines
 from roboglot.webui import catalog, jobs, launch, widgets
 from roboglot.webui.options import (
-    DECISION_OPTIONS,
     LLM_OPTIONS,
     SECRET_ENV,
     argv_for,
@@ -46,16 +45,9 @@ CURATED = frozenset(
         "policy_token",
         "accept_other_frame",
         "async_chunks",
-        "decision_llm",
-        "decision_url",
-        "decision_key",
-        "decision_mode",
-        "decision_frames",
     }
 )
 """The options the robot and pilot sections choose; the rest are offered under their panels."""
-
-NO_DECISION = "none"
 
 
 def screen() -> None:
@@ -64,8 +56,7 @@ def screen() -> None:
         "Choose a robot and its pilot once. Goal and Chat both run with what is chosen here."
     )
     _robot()
-    controller = _pilot()
-    _decision(controller)
+    _pilot()
     _everything_else()
     _same_as()
 
@@ -335,45 +326,6 @@ def _key_status(vendor: str) -> None:
     else:
         st.caption(f"{env}: not set")
     widgets.key_field(env, f"{env} for this session")
-
-
-def _decision(controller: str) -> None:
-    st.subheader("Decision LLM")
-    if controller == "vla":
-        for name in DECISION_OPTIONS:
-            widgets.forget(name)
-        st.caption("A VLA pilot asks no decision LLM: each instruction goes to the arm's policy.")
-        return
-    presets = catalog.decision_llms()
-    names = [NO_DECISION, *[p.name for p in presets]]
-    name = widgets.pick(
-        "_decision",
-        "Decision LLM",
-        names,
-        default=NO_DECISION,
-        help="A stepper beside the pilot in a goal, and the fast lane for a chat line. A chat's "
-        "goals have the stepper too only with a mode chosen below.",
-    )
-    if name == NO_DECISION:
-        widgets.forget("decision_llm")
-        return
-    llm_id = widgets.text(
-        "_decision_llm", "Its LLM, where it serves several", placeholder="its default"
-    )
-    widgets.write("decision_llm", f"{name}:{llm_id}" if llm_id else name)
-    preset = next(p for p in presets if p.name == name)
-    if preset.key_env:
-        widgets.key_field(preset.key_env, f"{preset.key_env} for this session")
-    for option_name in ("decision_mode", "decision_frames", "decision_url"):
-        option = _option("both", option_name)
-        if option is not None:
-            note = "goal only" if _option("drive", option_name) is None else ""
-            widgets.option_widget(option, note=note)
-    if catalog.decision_server(preset):
-        # a row reached over the network, which a server of your own may answer for: its key
-        # goes in place of the word, and only to an address that is not the vendor's own
-        env = SECRET_ENV["decision_key"]
-        widgets.key_field(env, f"Your decision server's key ({env})")
 
 
 def _everything_else() -> None:

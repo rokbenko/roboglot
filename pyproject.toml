@@ -21,7 +21,6 @@ keywords = [
   "mcp", "model-context-protocol",
   "claude", "openai", "gemini", "grok", "mistral", "deepseek", "cohere", "qwen", "kimi", "glm", "meta",
   "openrouter",
-  "jev", "kev", "openjev", "opendecision", "laya",
   "vla", "vision-language-action", "huggingface", "gr00t", "smolvla", "pi0",
   "ollama", "vllm", "llama-cpp", "local-llm", "jetson",
 ]
@@ -98,22 +97,6 @@ kimi = ["openai>=1.66,<4"]
 glm = ["openai>=1.66,<4"]
 meta = ["openai>=1.66,<4"]
 openrouter = ["openai>=1.66,<4"]
-# The System One protocol client: the optional discrete stepper in front of the pilot LLM
-# (`roboglot run --decision-llm`, `roboglot/agent/decision/`, docs/guides/decision-llms/README.md).
-# Every decision LLM Roboglot knows that is a System One server is reached by repointing its base
-# URL, so this one wheel covers Jev, Kev, OpenJev, OpenDecision and whatever else answers
-# at `--decision-url`. That is why the extra is named for the protocol and not for a vendor.
-# `--decision-llm openai` speaks OpenAI's own format instead, through the `openai` extra above.
-# Not a provider, and deliberately not in `all`: it answers typed questions about a state and
-# generates nothing, so it cannot pilot a robot and does not belong in `--llm`. Nothing here
-# is imported unless a run names a decision LLM.
-# Pinned under 1.0 the way every vendor SDK here is: the format is young, and
-# `roboglot/agent/decision/systemone.py` reads its answers tolerantly for that reason. A 0.x
-# minor is allowed to break it.
-decision = ["typesafe-sdk>=0.7,<1"]
-# The one decision LLM that runs in this process rather than behind a server: no port, no key,
-# and no request leaving the machine. It pulls torch and transformers, so it is out of `all`.
-laya = ["laya>=0.3,<1"]
 all = ["anthropic>=2.0,<3", "openai>=1.66,<4", "google-genai>=3.0,<4"]
 # ultralytics brings `opencv-python`, the build that wants a display's libraries, and a headless
 # Linux box has none. The core's own headless wheel used to answer `import cv2` there, so the wheel
@@ -201,7 +184,7 @@ dev = [
   "hatchling>=1.27",
   # 8.2.0 cannot collect a test file kept outside the checkout under a folder that holds another
   # it may not read, as a CI runner's /tmp does (pytest #12120, fixed in 8.2.1), and one test of
-  # tests/test_decisions_api.py runs a pytest session on such a file
+  # tests/test_suite_guard.py runs a pytest session on such a file
   "pytest>=8.2.1",
   # 0.23.3 and older fail to collect a test package under pytest 8 (`Package` has no `obj`),
   # which ci.yml's `lowest` met at the floor; 0.23.4 refuses pytest 8; 0.23.5 collects tests/
@@ -389,16 +372,11 @@ markers = [
     # the machine's reasons. CI runs these after the rest, on their own (ci.yml).
     "serial: holds a margin on a wall clock, and runs alone on CI, after the parallel stage",
     # Cost money and reach the network. Opt-in twice: this marker and ROBOGLOT_LIVE_LLM=1, so a
-    # bare `pytest -m live_llm` on a machine with a key still skips until it is asked for.
+    # bare `pytest -m live_llm` on a machine with a key still skips until it is asked for. The
+    # marker is what tests/conftest.py reads before it lets a request through the real openai SDK
+    # reach a host under openai.com, or leaves a test its OPENAI_API_KEY: any other test that
+    # tries fails.
     "live_llm: calls a real LLM over the network (needs OPENAI_API_KEY and ROBOGLOT_LIVE_LLM=1)",
-    # The same bargain for the stepper, and the only tests that can measure how long a real
-    # decision LLM takes: four of the eight publish a figure for their own hardware and their
-    # own task, OpenAI only a ratio to its own Responses API, and none of those is a measurement
-    # of answering a robot through Roboglot. This marker and live_llm are what tests/conftest.py
-    # reads before it lets a request through the real openai SDK reach a host under openai.com, or
-    # leaves a test its OPENAI_API_KEY: any other test that tries fails.
-    """live_decision: calls a real decision LLM over the network (needs that preset's key, \
-TYPESAFE_API_KEY for jev or OPENAI_API_KEY for openai, and ROBOGLOT_LIVE_DECISION=1)""",
 ]
 # A single test that runs five minutes has hung. pytest then dumps every thread's stack to
 # stderr and carries on, so the job timeout in ci.yml ends a hang with the blocked frame in

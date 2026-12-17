@@ -38,9 +38,9 @@ TASKS = REPO / "tasks"
 
 EXIT_GRACE_S = 120
 
-VENDOR_LIBRARIES = ("anthropic", "google.genai", "openai", "typesafe_sdk")
-"""What `roboglot[all]` and `roboglot[decision]` install, by the name Python imports: the libraries
-the wire tests drive against a stand-in, and skip without."""
+VENDOR_LIBRARIES = ("anthropic", "google.genai", "openai")
+"""What `roboglot[all]` installs, by the name Python imports: the libraries the wire tests drive
+against a stand-in, and skip without."""
 
 
 _IMPORT_EACH = """
@@ -58,7 +58,7 @@ def missing_vendor_libraries() -> list[str]:
 
     Imported by a child Python on this one's interpreter, never by this one: a library imported
     here would sit in `sys.modules` before the first test, where tests hold that the default
-    path imports none of them (`test_decision_llms.py`, `test_extras_absent.py`)."""
+    path imports none of them (`test_extras_absent.py`)."""
     found = subprocess.run(
         [sys.executable, "-I", "-c", _IMPORT_EACH, *VENDOR_LIBRARIES],
         capture_output=True,
@@ -84,7 +84,7 @@ def pytest_configure(config: pytest.Config) -> None:
     if missing := missing_vendor_libraries():
         raise pytest.UsageError(
             f"ROBOGLOT_REQUIRE_SDKS=1, and these do not import here: {'; '.join(missing)}. "
-            "uv sync --extra all --extra decision installs them"
+            "uv sync --extra all installs them"
         )
 
 
@@ -415,31 +415,22 @@ def _log_off(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.fixture(autouse=True)
 def _no_llm_override(monkeypatch: pytest.MonkeyPatch) -> None:
-    """`ROBOGLOT_LLM` pins the pilot, and `ROBOGLOT_DECISION_LLM` switches a decision LLM on for
-    every run, and `ROBOGLOT_DECISION_FRAMES` shows it the camera. The CLI loads a developer's
-    `.env` in its root callback, so one line in an untracked file could make half this suite
-    assert against a pilot nobody chose, pay for a stepper nobody asked for, or refuse a run
-    for frames nobody asked for. `ROBOGLOT_DECISION_KEY` would send a key where the suite
-    asserts the word. Empty reads as unset everywhere any of them is consumed, and unlike
-    `delenv` it survives `load_dotenv`, which does not overwrite a name already in the
-    environment. The tests that exercise them set them themselves."""
+    """`ROBOGLOT_LLM` pins the pilot. The CLI loads a developer's `.env` in its root callback, so
+    one line in an untracked file could make half this suite assert against a pilot nobody chose.
+    Empty reads as unset wherever it is consumed, and unlike `delenv` it survives `load_dotenv`,
+    which does not overwrite a name already in the environment. The tests that exercise it set it
+    themselves."""
     monkeypatch.setenv("ROBOGLOT_LLM", "")
-    monkeypatch.setenv("ROBOGLOT_DECISION_LLM", "")
-    monkeypatch.setenv("ROBOGLOT_DECISION_MODE", "")
-    monkeypatch.setenv("ROBOGLOT_DECISION_URL", "")
-    monkeypatch.setenv("ROBOGLOT_DECISION_KEY", "")
-    monkeypatch.setenv("ROBOGLOT_DECISION_FRAMES", "")
 
 
 @pytest.fixture(autouse=True)
 def _no_price_override(monkeypatch: pytest.MonkeyPatch) -> None:
-    """`ROBOGLOT_PRICE` and `ROBOGLOT_DECISION_PRICE` cost a run money, and the CLI loads a
-    developer's `.env` in its root callback, so one line in an untracked file could have half this
-    suite asserting against a rate nobody chose. Empty reads as unset everywhere either is consumed,
-    and unlike `delenv` it survives `load_dotenv`, which does not overwrite a name already in
-    the environment. The tests that exercise them set them themselves."""
+    """`ROBOGLOT_PRICE` costs a run money, and the CLI loads a developer's `.env` in its root
+    callback, so one line in an untracked file could have half this suite asserting against a
+    rate nobody chose. Empty reads as unset wherever it is consumed, and unlike `delenv` it
+    survives `load_dotenv`, which does not overwrite a name already in the environment. The tests
+    that exercise it set it themselves."""
     monkeypatch.setenv("ROBOGLOT_PRICE", "")
-    monkeypatch.setenv("ROBOGLOT_DECISION_PRICE", "")
 
 
 @pytest.fixture(autouse=True)
@@ -497,16 +488,16 @@ def _no_openrouter_listing(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 class ReachedOpenAI(AssertionError):
-    """What the guard below raises in place of a request to OpenAI. The stepper takes it for a
-    failed turn, and a pilot for a failed call, which is why it is not what fails the test."""
+    """What the guard below raises in place of a request to OpenAI. A pilot takes it for a failed
+    call, which is why it is not what fails the test."""
 
 
 OPENAI_DOMAIN = "openai.com"
 """Whose requests the guard stops: OpenAI's, at this domain or any host under it."""
 
-LIVE = ("live_decision", "live_llm")
-"""The markers of the tests that mean to pay OpenAI for a real answer: the decision LLM's and
-the pilot's. Every other test is held to the guard."""
+LIVE = ("live_llm",)
+"""The markers of the tests that mean to pay OpenAI for a real answer. Every other test is held
+to the guard."""
 
 
 def openai_address(url: object) -> str | None:
@@ -519,13 +510,13 @@ def openai_address(url: object) -> str | None:
     machine in DNS, so it comes off.
 
     Wider than the hosts Roboglot sends a key to (`openai_headers.OPENAI_HOSTS`), on purpose, and
-    a rule of the guard's own rather than `decisions_api.is_openai_host`: a test may replace
+    a rule of the guard's own rather than `openai_headers.is_openai_host`: a test may replace
     that one to have a stand-in on 127.0.0.1 treated as OpenAI's and see what the key does there
-    (`tests/test_decisions_api_wire.py` does), and a guard that replacement could talk round
-    would guard nothing. The key is not all that is at stake either. A request Roboglot sends a
-    host of OpenAI's it has no key for, at a `--decision-url` of `https://chatgpt.openai.com` or
-    a region OpenAI never named, carries the word `local` rather than the key and the robot's
-    state all the same, and that state is what must not reach OpenAI from a test."""
+    (`tests/test_openai_headers_wire.py` does), and a guard that replacement could talk round
+    would guard nothing. The key is not all that is at stake either. A request to a host of
+    OpenAI's that Roboglot sends no key to, `https://chatgpt.openai.com` or a region OpenAI never
+    named, carries a mock robot's state all the same, and that state is what must not reach
+    OpenAI from a test."""
     host = getattr(url, "host", None)
     if not isinstance(host, str):
         try:
@@ -546,7 +537,7 @@ def guard_openai_sdk(monkeypatch: pytest.MonkeyPatch, base: Any, reached: list[s
     `base` is the SDK's `openai._base_client`, where the method is, in every release from 1.66.0
     to 3.22.1 that uv had cached, read 2026-10-11, with the same signature, and where it builds
     every request any client of the SDK sends, sync or async, the generic `post` and every
-    resource method alike, the pilot's chat completions as much as the stepper's decisions. The
+    resource method alike, the pilot's chat completions among them. The
     request it hands back is about to go, with its address merged and final, so the guard reads
     the very address the request would have gone to, and nothing has been sent yet."""
     build = base.BaseClient._build_request
@@ -569,8 +560,8 @@ def _openai_base() -> Any:
     Imported here rather than left for a test to import, because the guard stands on the class,
     and a module first imported in the middle of a test would bring a class nobody had guarded.
     A module already in `sys.modules` under that name is taken as it is, which is how a session
-    of the suite's own that has put the fake there (`tests/fake_decisions_api.py`,
-    `base_module`) sees the guard fire with no SDK installed. Asked once a session, because
+    of the suite's own that has put a stand-in there (`tests/test_suite_guard.py`) sees the guard
+    fire with no SDK installed. Asked once a session, because
     looking for a package that is not there walks every entry of the path, and the guard asks
     before every test."""
     base = sys.modules.get("openai._base_client")
@@ -595,27 +586,24 @@ def _no_request_reaches_openai(
 
     The danger is a developer's machine rather than CI. Somebody who pilots with OpenAI has the
     SDK installed and `OPENAI_API_KEY` in a `.env`, which the CLI loads, so a test that names
-    `--decision-llm openai` at its default address, or `--llm openai` without a fake, would build
-    the real client with the real key, pay for an answer about a mock arm and leave that arm's
-    state in OpenAI's logs. So two things hold for every test without a `LIVE` marker.
+    `--llm openai` without a fake would build the real client with the real key, pay for an answer
+    about a mock arm and leave that arm's state in OpenAI's logs. So two things hold for every test
+    without a `LIVE` marker.
 
     In this process, every request the SDK builds for an OpenAI host is stopped before it is
     sent (`guard_openai_sdk`), whichever client built it and whatever host under openai.com it
-    names, and what it was going to is written down here. It used to stand in front of
-    `DecisionsAPILLM._post` alone, which left the pilot, and any call to the SDK that did not go
-    through the stepper's backend, free to reach OpenAI.
+    names, and what it was going to is written down here.
 
     And `OPENAI_API_KEY` is empty, so a process a test starts inherits an empty key, which
-    `load_dotenv` does not replace, and has none to send: both the stepper's client and the
-    pilot's refuse to build without one at OpenAI's own API. Neither reaches a process that the
-    test starting it hands a key of its own. The one test here that does is the guard's own
-    proof in `tests/test_decisions_api.py`, whose session loads this file as a plugin and sends
-    nothing anywhere but to a fake.
+    `load_dotenv` does not replace, and has none to send: the pilot's client refuses to build
+    without one at OpenAI's own API. Neither reaches a process that the test starting it hands a
+    key of its own. The one test here that does is the guard's own proof in
+    `tests/test_suite_guard.py`, whose session loads this file as a plugin and sends nothing
+    anywhere.
 
-    The list fails the test, at teardown, and the raise that stopped the request does not. A
-    decision LLM's exception is a failed turn by design: the stepper catches everything one
-    raises and records the turn as `gate: error`, which is the rule that keeps a failed turn from
-    ending a run, and here it would have kept a test that reached for OpenAI passing.
+    The list fails the test, at teardown, and the raise that stopped the request does not: a
+    pilot reports the raise as a failed call (`ProviderError`), and a test that expected a
+    failure, or swallowed one, would have passed having reached for OpenAI.
 
     The fakes never build a request, so they answer in this process, and the stand-in on
     127.0.0.1 is the whole point of the wire tests. The fixture's value is the list, for the
@@ -629,10 +617,9 @@ def _no_request_reaches_openai(
     yield reached
     assert not reached, (
         f"this test tried to send a request through the real openai SDK to OpenAI "
-        f"({'; '.join(reached)}), and the guard stopped it before it left. Point a decision LLM "
-        "at the stand-in with --decision-url (tests/fake_openai_decisions.py), install the fake "
-        "SDK (tests/fake_decisions_api.py) or hand the pilot a client of its own, or, for a test "
-        "that means to pay for a real answer, mark it live_decision or live_llm"
+        f"({'; '.join(reached)}), and the guard stopped it before it left. Install the fake SDK "
+        "(tests/fake_openai_sdk.py) or hand the pilot a client of its own, or, for a test that "
+        "means to pay for a real answer, mark it live_llm"
     )
 
 

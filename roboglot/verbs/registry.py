@@ -23,13 +23,12 @@ from roboglot.verbs.aliases import ALIASES
 if TYPE_CHECKING:
     from roboglot.adapters.manifest import RobotManifest
     from roboglot.space.places import PlaceBook
-    from roboglot.verbs.watch import Eyes
 
 SafetyClass = Literal["safe", "confirm", "dangerous"]
 
 STOPPED = "a stop was sent while it ran"
 """What `VerbContext.interrupted` says once a `stop` has run since the verb began, from any
-caller, so a verb can tell the brake from a budget that ran out (`watch` ends on both)."""
+caller, so a verb can tell the brake from a budget that ran out."""
 STOP_ENDED = "stop"
 """`ended_by` in the result of a verb a `stop` from beside it ended (`STOPPED`), which
 `abort_when`'s count of failures in a row passes over, as it passes over a pause a robot met was
@@ -80,21 +79,16 @@ class VerbContext:
     """Composites call other verbs through the executor, so allowlists still apply."""
     manifest: RobotManifest | None = None
     """The connected robot's manifest, so composite verbs can pick a strategy (0.4)."""
-    eyes: Eyes | None = None
-    """What `watch` looks through: a decision LLM that may be shown the camera, on a run that
-    asked with `--decision-frames` (`roboglot.agent.decision.eyes`). None on every other run, and
-    then `watch` refuses before it sends anything. Still not the pilot: it answers two closed
-    questions about one frame and nothing else (ADR-0054)."""
     takes_no_arguments: Callable[[str], bool] = lambda _verb: True
     """Whether a verb can be called with nothing said, for a composite that has nothing to say to
     it: `approach_and`, which walks first and would otherwise find out at the end of the walk."""
     interrupted: Callable[[], str | None] = lambda: None
     """Why a verb that runs for a while should end now, or None while nothing says so: the run's
     time budget spent, in the budget's own words, or a `stop` run since the verb began, as
-    `STOPPED`. The executor builds it for each call. `watch` reads it, and so do the core verbs
-    that move the body for a while, `move`, `go_to`, `search_scan` and `approach_and`, before
-    each twist and between steps: a `stop` asked for beside one of them used to send its stop and
-    then watch the verb's next twist undo it, over MCP and anywhere else two calls overlap."""
+    `STOPPED`. The executor builds it for each call. The core verbs that move the body for a
+    while read it, `move`, `go_to`, `search_scan` and `approach_and`, before each twist and
+    between steps: a `stop` asked for beside one of them used to send its stop and then watch the
+    verb's next twist undo it, over MCP and anywhere else two calls overlap."""
     places: PlaceBook | None = None
     """This robot's places read against where it is now (`roboglot.space.places`), on a body whose
     transport says where it is; None on every other."""
@@ -212,20 +206,6 @@ class VerbRegistry:
     def get(self, name: str) -> Verb:
         try:
             return self._verbs[self.canonical(name)]
-        except KeyError:
-            raise VerbNotFound(name) from None
-
-    def remove(self, name: str) -> Verb:
-        """Take a verb out, by any name it answers to, and hand it back.
-
-        For a verb a run cannot offer although its body declares it, withdrawn once the robot
-        has connected: `watch` on a run with nothing to look through. `stop` is refused, because
-        the brake is the one verb every registry keeps whatever else is taken out of it."""
-        canonical = self.canonical(name)
-        if canonical == "stop":
-            raise ValueError("stop is never removed: it is the one verb every registry keeps")
-        try:
-            return self._verbs.pop(canonical)
         except KeyError:
             raise VerbNotFound(name) from None
 

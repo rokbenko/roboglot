@@ -2,6 +2,13 @@
 
 **Status:** accepted · **Date:** 2026-10-25 · Extends [ADR-0031](0031-llm-catalogue.md) (the catalogue is the one source of LLM names), [ADR-0043](0043-decision-llms-are-a-wire-format-and-a-data-row.md) (a decision LLM is a data row) and [ADR-0060](0060-hugging-face-serves-many-vlas.md) (what the policy server serves is data in the core) · Implemented in `scripts/models_docs.py`, `docs/models/`, `roboglot/agent/providers/catalogue.py` (`KEY_FALLBACKS`) and `roboglot list-models --kind` in `roboglot/cli.py` ([docs/models/](../models/README.md))
 
+**Amended 2026-12-17:** the decision LLMs were removed from Roboglot, with `decision/catalogue.py`
+and `docs/models/decision-llms.md`, so the tables are rendered from two catalogues now, the
+pilots' and the policy types', and `docs/models/` has a page for each of those two roles beside
+the vendors' page and the overview. `roboglot list-models --kind` takes `pilot`, `policy` or
+`all`, and refuses `decision`. The rest of the decision stands. See the CHANGELOG's Unreleased
+entry.
+
 **Amended 2026-11-05, and undone 2026-11-14:** on 2026-11-05 the folder became `docs/llms/` and
 the command `roboglot list-llms`, and the policies' page moved to `docs/guides/vlas.md` and their
 rows to `roboglot policy list`, because a policy is no LLM. The folder and the command hold every

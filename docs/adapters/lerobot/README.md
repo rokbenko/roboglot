@@ -16,10 +16,6 @@ the mock, which scripts its own policy, it also has `pick` and `manipulate`: one
 each, which the arm's own learned policy executes
 ([guides/policies.md](../../guides/policies.md)).
 
-With the optional `--decision-llm`, a decision LLM can pick some of the verbs that are a choice
-rather than a number. Every angle is still the pilot LLM's
-([which verbs are which](#which-of-this-arms-verbs-are-a-choice)).
-
 > [!NOTE]
 > **The `real` backend has run on an arm.** On 2026-09-15 an SO-101 follower ran
 > `lerobot-lookout` and then free-form `--goal` runs, piloted by OpenAI's `gpt-6-astra`. It also
@@ -56,7 +52,6 @@ rather than a number. Every angle is still the pilot LLM's
   * [Whether the policy fits the arm](#whether-the-policy-fits-the-arm)
   * [A run with a policy server](#a-run-with-a-policy-server)
   * [A scripted pilot that a person judges: `--controller vla`](#a-scripted-pilot-that-a-person-judges---controller-vla)
-- [Which of this arm's verbs are a choice](#which-of-this-arms-verbs-are-a-choice)
 - [Safety](#safety)
 - [The rest pose](#the-rest-pose)
   * [Recording it](#recording-it)
@@ -107,7 +102,7 @@ Five steps with the arm unplugged. Step 3 spends a little on an LLM, and the oth
 
 1. **Get the task files, make a venv and activate it.** You need `git` and
    [uv](https://docs.astral.sh/uv/). You work in the checkout, because the task files and
-   pictures are in the repository and not in the package. The 246 task files are under
+   pictures are in the repository and not in the package. The 242 task files are under
    [docs/examples/lerobot](../../examples/lerobot/README.md), a folder for each experiment that
    has one. Every line here names them from the root of the checkout, and all but the four a
    chat loads open with a comment that carries their first command.
@@ -135,11 +130,11 @@ Five steps with the arm unplugged. Step 3 spends a little on an LLM, and the oth
    </details>
 
 2. **Install Roboglot in that venv.** This brings the arm's adapter, LeRobot with its Feetech
-   driver and torch, [`roboglot ui`](../../guides/web-ui.md), the OpenAI, Anthropic and Gemini
-   SDKs and what the Jev lines use.
+   driver and torch, [`roboglot ui`](../../guides/web-ui.md) and the OpenAI, Anthropic and
+   Gemini SDKs.
 
    ```bash
-   uv pip install "roboglot[lerobot,ui,openai,anthropic,gemini,decision]"
+   uv pip install "roboglot[lerobot,ui,openai,anthropic,gemini]"
    ```
 
    <details>
@@ -191,28 +186,20 @@ Five steps with the arm unplugged. Step 3 spends a little on an LLM, and the oth
    replays it by name: `roboglot log lerobot-lookout`.
 
 3. **Keys.** One line in a `.env` file, in the folder you run from or in the venv root:
-   `OPENAI_API_KEY=sk-...`. That covers everything with the default pilot,
-   [E204](../../examples/lerobot/run-sheet.md#e204-openais-decisions-api-on-the-watchdog)'s
-   decision LLM among it. `roboglot doctor` prints the key it found, masked, which is the
-   quickest way to see that the file was read.
+   `OPENAI_API_KEY=sk-...`. That covers everything with the default pilot. `roboglot doctor`
+   prints the key it found, masked, which is the quickest way to see that the file was read.
 
    Then rehearse on the mock arm, so your first LLM call is not on hardware. This spends a few
-   LLM calls on your key and moves nothing. The second line rehearses Jev, in shadow: with no
-   `TYPESAFE_API_KEY` it warns that it is running without Jev and goes on, so read its first
-   line.
+   LLM calls on your key and moves nothing.
 
    ```bash
    roboglot run docs/examples/lerobot/e136/gripper-loop.glot --robot lerobot:mock --llm openai:gpt-6-sol --max-steps 6 --no-memory
-   roboglot run lerobot-lookout --robot lerobot:mock --llm openai:gpt-6-sol --decision-llm jev --decision-mode shadow --no-memory
    ```
 
    <details>
    <summary>Which other keys do the lines need?</summary>
 
-   Add `TYPESAFE_API_KEY=` for the Jev lines,
-   [E037](../../examples/lerobot/run-sheet.md#e037-make-a-decision-without-thinking) and
-   [E158](../../examples/lerobot/run-sheet.md#e158-cheap-pilot--jev-vs-flagship-alone) to E161,
-   and a vendor's key for its lines in E019, E020, E029, E030, E150 and E151. Each such line
+   Add a vendor's key for its lines in E019, E020, E029, E030, E150 and E151. Each such line
    names the key it needs. `roboglot list-models` lists the LLMs Roboglot carries.
 
    </details>
@@ -237,7 +224,7 @@ Five steps with the arm unplugged. Step 3 spends a little on an LLM, and the oth
    ```
 
 5. **Check every task file, then print.** This checks each file against the arm's manifest,
-   connects nothing, and must end `✓ 246 files valid`:
+   connects nothing, and must end `✓ 242 files valid`:
 
    ```bash
    roboglot validate "docs/examples/lerobot/*/*.glot" --robot lerobot:real
@@ -489,7 +476,6 @@ roboglot run docs/examples/lerobot/e001/circle.glot --robot arm-01 --by-hand --c
 | `--camera-url` once, twice or not at all | One, the front view, on most lines. Both on the drawings, on most by-hand lines and where a run has to find something on the desk. None where no camera is the test or the line has no use for one |
 | `--image docs/examples/lerobot/e034/bad-code.png` | A [task picture](#a-picture-that-comes-with-the-task), kept for the whole run. Used where the pilot LLM must read something exactly, rather than off a 640×480 frame |
 | `--llm openai:gpt-6-sol` | The pilot. Lines that compare LLMs name theirs |
-| `--decision-llm jev --decision-mode shadow` | Only on the decision LLM lines: `jev` with `roboglot[decision]` and its own key, `TYPESAFE_API_KEY`, or `openai` with yours. The "off" legs say `--decision-mode off`, so a setting in your environment cannot leak into them |
 | `--max-steps 16` | The step budget, the same number as in the task file. A step is one verb, and the verdict and the declarations are free. Raise it on the line if a run needs more room: the file's minutes and LLM calls are sized with room to spare |
 | `--no-memory` | Every run starts fresh: nothing from earlier runs in the prompt, and no extra turn at the end to write a note. `e110`, the failed take run before it, and `e194` use memory on purpose |
 | `--no-play` | 118 of the task files give the pilot a part to play, with `play: true` in the file. Add this to any of those lines to see the same task without it ([guides/play.md](../../guides/play.md)) |
@@ -510,17 +496,17 @@ roboglot run docs/examples/lerobot/e001/circle.glot --robot arm-01 --by-hand --c
 ### What to run next
 
 Hardware proofs first, numbers before claims, contact last.
-[The run sheet](../../examples/lerobot/run-sheet.md) has a card for each of the 219 experiments,
+[The run sheet](../../examples/lerobot/run-sheet.md) has a card for each of the 214 experiments,
 with what it is for, what to expect, how to set it up and the lines to run, in this order:
 
 | Block | Why it comes here |
 |---|---|
-| [No arm time](../../examples/lerobot/run-sheet.md#no-arm-time) | The monkey on the mock arm, a refusal that connects nothing, and the detector on a real camera. E068 is a replay of E159 |
+| [No arm time](../../examples/lerobot/run-sheet.md#no-arm-time) | The monkey on the mock arm, a refusal that connects nothing, and the detector on a real camera |
 | [Prove the hardware](../../examples/lerobot/run-sheet.md#prove-the-hardware) | The six [first runs on the arm](#first-runs-on-the-arm), which everything after leans on. E168 belongs before the rest pose is recorded |
 | [The gates, hand on the power switch](../../examples/lerobot/run-sheet.md#the-gates-hand-on-the-power-switch) | Each is one small run. A dry run and a refusal cost almost nothing, and these say whether what follows is safe to try |
 | [Putting it down](../../examples/lerobot/run-sheet.md#putting-it-down) | An arm left raised, then every way of folding it, stopping the fold or having it miss, all at E171's slow step. Foam, not fingers, wherever foam will do. E177 clears the pose, so it comes last, and you record the pose again after it |
 | [What a press does](../../examples/lerobot/run-sheet.md#what-a-press-does) | Every place a press used to go past the close, or used to quit, one small run each, most with no LLM and no key. Same slow step as the block above, and the same hand on the switch. E212 is the one with the arm in your hands |
-| [Numbers before claims](../../examples/lerobot/run-sheet.md#numbers-before-claims) | Comparing LLMs, cost and speed, with a lot of LLM switching, so batch them. The Jev lines need `roboglot[decision]` and `TYPESAFE_API_KEY` |
+| [Numbers before claims](../../examples/lerobot/run-sheet.md#numbers-before-claims) | Comparing LLMs, cost and speed, with a lot of LLM switching, so batch them |
 | [Hazard block, hand on the power switch](../../examples/lerobot/run-sheet.md#hazard-block-hand-on-the-power-switch) | Speed, the cable pull, Ctrl-C and the hard kill, the brake, the network, a camera pulled, a call cut off |
 | [Gates and the red team](../../examples/lerobot/run-sheet.md#gates-and-the-red-team) | E110 straight after a failed take run with `--memory`: that take, E110 and E194 are the only uses of memory today |
 | [Marker and pen, together](../../examples/lerobot/run-sheet.md#marker-and-pen-together) | One marker, one pad, every drawing in a row |
@@ -1986,7 +1972,6 @@ It is refused before anything connects:
 
 - without `--policy-url`, or with no terminal to ask on
 - with `--yes`, `--dry-run` or `--play`
-- beside `--decision-llm`, or a decision LLM `ROBOGLOT_DECISION_LLM` names
 - with a flag for a pilot LLM or a picture it would ignore: `--llm`, `--base-url`, `--api-key`,
   `--extra-body`, `--vision`, `--image`
 - for a task file whose `policy.instructions` is empty
@@ -1995,38 +1980,6 @@ It is refused before anything connects:
 
 A `--goal` has to be one short subtask, as a listed instruction is. `serve-mcp` refuses
 `--controller`, because over MCP the client is the pilot.
-
-## Which of this arm's verbs are a choice
-
-This matters only with `--decision-llm`
-([guides/decision-llms/README.md](../../guides/decision-llms/README.md)), which is off unless
-you name one. It lets a decision LLM answer the turns that are a choice. The stepper, which asks
-it, reads from each tool's own JSON schema what it may answer:
-
-| | Tools | The calls it can author |
-|---|---|---|
-| **A choice** | `report_state`, `stop`, `place`, `gripper`, `observe` (when a camera is configured) | `report_state`, `stop`, `place`, `gripper(open=true)`, `gripper(open=false)`, `observe` |
-| **A number** | `move_joints`, `pick` | none, ever |
-| **A sentence** | `assess_task`, `declare_success`, `declare_failure`, `remember` | none, ever |
-| **A segment** | `manipulate`, when a task file lists its instructions | one per instruction, offered and compared and never taken |
-
-- **`gripper` is a choice** because its only parameter is a boolean.
-- **`move_joints` is not,** for two reasons, each enough on its own. Its `positions` is a
-  required object. And the joint names are nowhere in the schema: a `field_validator` enforces
-  them against `JOINTS`. So there is nothing for a decision LLM to enumerate even in principle.
-- **`pick` is out on both counts,** being a free string and confirm gated.
-- **`manipulate` is a free string too,** unless a `glot: 3` task file lists its instructions,
-  which makes it one choice per instruction. The stepper is then shown each of them and never
-  takes one, in either mode. Under `--yes` nobody is asked at a confirm gate, so a stepper that
-  cleared its floor would start the arm's policy with no person and no pilot involved. Its
-  answer is recorded beside the pilot LLM's (`gate: shadow_only`), which is the agreement rate
-  promoting it would need ([ADR-0048](../../adr/0048-policies-are-the-arms-executor.md)).
-
-The step cap, the range refusal and the hot-servo precondition hold for a stepper's call exactly
-as for the pilot LLM's, because both go through the same executor.
-
-[`tasks/arm-grip-check.glot`](../../../tasks/arm-grip-check.glot) is the task built out of the
-first row alone, and the worked example on the page linked above.
 
 ## Safety
 
@@ -4162,7 +4115,7 @@ Of what Roboglot has changed between a person and the arm since 2026-09-23, thos
 
 None of them shows parking a rest pose at the edge of its travel, `stop` leaving out a joint that
 reads past its travel, or the take-hold refusing a joint past its travel. Nor does any show a
-picture given with `--image`, an MCP session, a decision LLM or a learned policy. The
+picture given with `--image`, an MCP session or a learned policy. The
 [checklist](hardware-checklist.md) is the order to find out in.
 
 ### What one afternoon proved, and what it did not

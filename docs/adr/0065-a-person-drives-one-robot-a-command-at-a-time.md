@@ -2,6 +2,14 @@
 
 **Status:** accepted · **Date:** 2026-10-26 · Extends [ADR-0003](0003-three-loops.md) (a person's loop above the pilot's, which reaches the body through the same executor) and [ADR-0040](0040-a-discrete-stepper-in-front-of-the-pilot-llm.md) (the stepper's labels and floors answer a person's line as well as a turn) · Implemented in `roboglot/drive/` (`session.py`, `lanes.py`, `presets.py`, `attached.py`, `terminal.py`, `run.py`), `roboglot/agent/decision/commands.py`, `roboglot/agent/loop.py` (`stop_reason`) and `roboglot/cli.py` (`roboglot drive`) · Documented in [docs/guides/drive.md](../guides/drive.md)
 
+**Amended 2026-12-17:** the fast lane was removed with every decision LLM, and
+`roboglot/agent/decision/commands.py` with it, so decision 2's fourth lane, its `fast` rows and
+the consequence about its floors describe nothing in the current tree: a line the exact lane
+cannot read goes straight to the pilot as a goal. Drive's lanes are now the brake, the session's
+own words, the exact lane and the pilot. The exact lane still reads the stepper's labels
+(`kick(leg=left)`), from `discrete_calls` in `roboglot/drive/lanes.py`. See the CHANGELOG's
+Unreleased entry.
+
 ## Context
 
 Rok asked on 2026-10-25 for a command line that answers as close to real time as it can, after

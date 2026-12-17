@@ -477,7 +477,6 @@ def test_a_password_the_parser_splits_never_reaches_the_record(typed: str, spell
     [
         ("--base-url", "rok:s3cret-typed@gateway.example/api/v1"),
         ("--address", "rok:s3cret-typed@duck.local:9871"),
-        ("--decision-url", "rok:s3cret-typed@stepper.example:8000/v1"),
     ],
 )
 @pytest.mark.parametrize("spelling", ["separate", "equals"])

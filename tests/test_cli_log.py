@@ -94,46 +94,56 @@ def test_log_replays_a_finished_run(tmp_path: Path) -> None:
     assert "SUCCESS" in out and "LLM calls" in out
 
 
-def test_a_decision_block_with_no_cost_key_gains_no_cost_counter(
+def test_a_decision_llms_block_in_an_older_record_adds_nothing_to_its_counters(
     tmp_path: Path,
 ) -> None:
-    """Every stepper run recorded before this change already wrote its own block, so gating
-    the cost counter on that block gave those records a fourth counter reading `cost unpriced`
-    that they never had and that says nothing true about them: nobody tried to price them.
-    The gate is a cost key, and a stepper block without one is a run from before there were
-    any."""
+    """A run recorded before Roboglot 0.37.0 may carry the block its decision LLM wrote, with
+    that LLM's bill, the spread of its answers and the seconds `watch` spent in it. 0.37.0
+    removed the decision LLMs, and `roboglot log` reads none of that block now: the counters
+    are the pilot LLM's alone and so is the cost. A replay that still added the block's bill
+    in, drew its spread or split its seconds out would show here, and so would one that gave a
+    record with no cost key of its own a counter reading `cost unpriced`, which says nothing
+    true about a run nobody tried to price."""
+    from roboglot.cli import run_counters
+
+    pilot: dict[str, Any] = {
+        "glot": "arm-grip-check",
+        "outcome": "success",
+        "reason": "the gripper reported closed",
+        "steps": 6,
+        "llm_calls": 4,
+        "usage": {"input_tokens": 9000, "output_tokens": 120},
+        "wall_s": 31.2,
+        "llm_latency_s": 20.0,
+    }
+    # the block as a stepper wrote it, with `watch` in it and an estimated bill
+    block = {
+        "mode": "on",
+        "llm": "jev",
+        "model": "jev-1.13.0",
+        "asked": 6,
+        "taken": 4,
+        "errors": 0,
+        "latency_s": 0.7,
+        "latency_p50_s": 0.1,
+        "latency_p90_s": 0.2,
+        "latency_max_s": 0.3,
+        "cost_usd": 0.000022,
+        "cost_estimated": True,
+        "watch": {"latency_s": 0.4},
+    }
+    for record in (pilot, {**pilot, "cost_usd": 0.01}):
+        assert run_counters({**record, "decision": block}) == run_counters(record), record
+
+    older = {**pilot, "decision": block}
     run_dir = tmp_path / "20260101-120000-arm-grip-check"
     run_dir.mkdir()
-    (run_dir / "summary.json").write_text(
-        json.dumps(
-            {
-                "glot": "arm-grip-check",
-                "outcome": "success",
-                "reason": "the gripper reported closed",
-                "steps": 6,
-                "llm_calls": 4,
-                "elapsed_s": 31.2,
-                "usage": {"input_tokens": 9000, "output_tokens": 120},
-                "decision": {
-                    "mode": "on",
-                    "llm": "jev",
-                    "model": "jev-1.13.0",
-                    "asked": 6,
-                    "taken": 4,
-                    "errors": 0,
-                    "latency_s": 0.7,
-                },
-            }
-        ),
-        encoding="utf-8",
-    )
+    (run_dir / "summary.json").write_text(json.dumps(older), encoding="utf-8")
     (run_dir / "transcript.jsonl").write_text("", encoding="utf-8")
-
     code, out = _replay(tmp_path, run_dir.name)
     assert code == 0, out
     assert "steps 6" in out and "LLM calls 4" in out and "tokens 9000+120" in out
-    assert "cost" not in out, out
-    assert "time" not in out, "and no clock either: it recorded none"
+    assert "cost" not in out and "stepper" not in out and "decision LLM" not in out, out
 
 
 def test_a_session_recorded_before_it_added_up_its_goals_claims_no_zeros() -> None:
@@ -724,10 +734,10 @@ def test_a_run_that_asked_the_llm_again_says_so_in_its_counters() -> None:
 
 
 def test_the_counters_say_how_the_calls_spread_and_when_the_robot_first_moved() -> None:
-    """The median, the ninetieth percentile and the longest call of the pilot LLM and of the
-    stepper, and how long the robot took to move and after how many LLM calls, each said only
-    where its keys are. A record written before them replays with the counters it always had,
-    and a spread with one figure missing is no spread rather than a counter with a hole in it."""
+    """The median, the ninetieth percentile and the longest call of the pilot LLM, and how long
+    the robot took to move and after how many LLM calls, each said only where its keys are. A
+    record written before them replays with the counters it always had, and a spread with one
+    figure missing is no spread rather than a counter with a hole in it."""
     from roboglot.cli import run_counters
     from roboglot.log import fmt_duration
 
@@ -740,21 +750,11 @@ def test_the_counters_say_how_the_calls_spread_and_when_the_robot_first_moved() 
     }
     old = run_counters(end)
     spread = {"llm_latency_p50_s": 6.2, "llm_latency_p90_s": 8.0, "llm_latency_max_s": 8.2}
-    stepper = {"latency_p50_s": 0.31, "latency_p90_s": 0.62, "latency_max_s": 0.7}
-    new = run_counters(
-        {
-            **end,
-            **spread,
-            "decision": {"latency_s": 2.0, **stepper},
-            "first_motion_s": 25.5,
-            "first_motion_llm_calls": 3,
-        }
-    )
+    new = run_counters({**end, **spread, "first_motion_s": 25.5, "first_motion_llm_calls": 3})
     llm = f"LLM calls p50 {fmt_duration(6.2)}, p90 {fmt_duration(8.0)}, max {fmt_duration(8.2)}"
     assert llm in new, new
-    assert f"stepper p50 {fmt_duration(0.31)}, p90 {fmt_duration(0.62)}" in " · ".join(new), new
     assert f"first motion at {fmt_duration(25.5)}, after 3 LLM calls" in new, new
-    assert not any(c.startswith(("LLM calls p50", "stepper p50", "first motion")) for c in old), old
+    assert not any(c.startswith(("LLM calls p50", "first motion")) for c in old), old
 
     one = run_counters({**end, "first_motion_s": 9.0, "first_motion_llm_calls": 1})
     assert f"first motion at {fmt_duration(9.0)}, after 1 LLM call" in one, one

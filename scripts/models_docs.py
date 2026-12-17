@@ -4,9 +4,8 @@ decides what Roboglot takes, or check that the pages still hold what the code sa
 Every table on those pages that names a model, a vendor, a flag, a key or a rate sits between two
 markers this script owns, and the rows between them are the catalogues rendered:
 `roboglot/agent/providers/catalogue.py` and `factory.py` for the pilots, `local.py` for the local
-servers, `roboglot/agent/decision/catalogue.py` for the decision LLMs and
-`roboglot/adapters/policies.py` for the policy types. So a row is changed in the code and this
-script run, never in a table, and a test runs it on every commit and fails when a page says
+servers and `roboglot/adapters/policies.py` for the policy types. So a row is changed in the code
+and this script run, never in a table, and a test runs it on every commit and fails when a page says
 something the code no longer does.
 
     uv run --no-sync python scripts/models_docs.py          # rewrite the pages
@@ -27,14 +26,6 @@ from docs_blocks import Block, Script, anywhere, table
 
 from roboglot.adapters.catalogue import ARM_BENCH, MARK
 from roboglot.adapters.policies import FAMILIES, NOT_SERVED, PolicyFamily
-from roboglot.agent.decision.catalogue import (
-    DECISIONS_API,
-    IN_PROCESS,
-    PRESET_NAMES,
-    PRESETS,
-    SYSTEM_ONE,
-    DecisionSpec,
-)
 from roboglot.agent.providers.catalogue import (
     CLOUD_NAMES,
     KEY_FALLBACKS,
@@ -73,8 +64,8 @@ MAKERS: dict[str, str] = {
     "lmstudio": "LM Studio",
 }
 
-#: The company or project behind each name `--llm` and `--decision-llm` take, as one row of
-#: `vendors.md` names it, so a company that fills two roles is one row there.
+#: The company or project behind each name `--llm` takes, as one row of `vendors.md` names it,
+#: so a company that fills two roles is one row there.
 COMPANIES: dict[str, str] = {
     "anthropic": "Anthropic",
     "openai": "OpenAI",
@@ -93,13 +84,6 @@ COMPANIES: dict[str, str] = {
     "vllm": "vLLM",
     "llamacpp": "llama.cpp",
     "lmstudio": "LM Studio",
-    "decision:jev": "TypeSafe",
-    "decision:openai": "OpenAI",
-    "decision:kev": "Kev (jaredpalmer/kev)",
-    "decision:openjev": "OpenJev (razorback16/openjev)",
-    "decision:opendecision": "OpenDecision",
-    "decision:local": "any server that speaks System One",
-    "decision:laya": "Laya",
 }
 
 #: What the README's table of pilots calls each one a person picks: the LLM's name where its vendor
@@ -299,69 +283,6 @@ def pilot_ids() -> str:
     return "\n\n".join(out)
 
 
-def _wire(spec: DecisionSpec) -> str:
-    return {
-        SYSTEM_ONE: "System One, `POST /v1/systemone`",
-        DECISIONS_API: "OpenAI's Decisions API, `POST /v1/decisions`",
-        IN_PROCESS: "none: asked in this process",
-    }.get(spec.backend, spec.backend)
-
-
-def _runs(spec: DecisionSpec) -> str:
-    if spec.backend == IN_PROCESS:
-        return "in this process"
-    if spec.key_env:
-        return "hosted, by its maker"
-    return "a server you run" if spec.url else "a server you run, at `--decision-url`"
-
-
-def _decision_address(spec: DecisionSpec) -> str:
-    if spec.url:
-        return f"`{spec.url}`"
-    if spec.backend == IN_PROCESS:
-        return "none"
-    return "the SDK's own" if spec.key_env else "the one you give"
-
-
-def _decision_rate(spec: DecisionSpec) -> str:
-    if spec.price is None:
-        return "nothing billed: it is yours"
-    return f"{rate(spec.price.input)} / {rate(spec.price.output)}, {spec.price.source}"
-
-
-def decision_rows() -> str:
-    rows = [
-        [
-            f"`{name}`",
-            PRESETS[name].summary,
-            _wire(PRESETS[name]),
-            _runs(PRESETS[name]),
-            f"`{PRESETS[name].key_env}`" if PRESETS[name].key_env else "none",
-            f"`roboglot[{PRESETS[name].extra}]`" if PRESETS[name].extra else "none",
-            _decision_address(PRESETS[name]),
-            f"`{PRESETS[name].llm_id}`" if PRESETS[name].llm_id else "the server's own",
-            "with `--decision-frames`" if PRESETS[name].sees else "no",
-            _decision_rate(PRESETS[name]),
-            f"[{name}](../guides/decision-llms/{name}.md)",
-        ]
-        for name in PRESET_NAMES
-    ]
-    header = (
-        "`--decision-llm`",
-        "What it is",
-        "Wire",
-        "Runs",
-        "Key",
-        "Extra",
-        "Address",
-        "Default LLM",
-        "Frames",
-        "USD per Mtok in / out",
-        "Guide",
-    )
-    return table(header, rows)
-
-
 def roles() -> str:
     ids = sum(len(llms_for(name)) for name in CLOUD_NAMES)
     vlas = sum(1 for family in FAMILIES if family.takes_words)
@@ -373,13 +294,6 @@ def roles() -> str:
             f"{ids} ids from {number_word(len(CLOUD_NAMES))} cloud vendors, more through "
             f"OpenRouter's own list, and {number_word(len(LOCAL_NAMES))} local presets",
             "[pilot-llms.md](pilot-llms.md)",
-        ],
-        [
-            "**Decision LLM**",
-            "`--decision-llm NAME[:LLM]`",
-            "no, and off unless a run names one",
-            f"{number_word(len(PRESET_NAMES))} decision LLMs, hosted or your own",
-            "[decision-llms.md](decision-llms.md)",
         ],
         [
             "**Learned policy**",
@@ -414,7 +328,7 @@ def _flown() -> str:
 
 
 def readme_roles() -> str:
-    """The same three roles as a front page says them: what each does, and how far it has got."""
+    """The same two roles as a front page says them: what each does, and how far it has got."""
     ids = sum(len(llms_for(name)) for name in CLOUD_NAMES)
     vlas = sum(1 for family in FAMILIES if family.takes_words)
     servers = _listed([company(name) for name in LOCAL_NAMES if LOCAL_PRESETS[name]], "or")
@@ -427,14 +341,6 @@ def readme_roles() -> str:
             f"{ids} LLM ids from {number_word(len(CLOUD_NAMES))} cloud vendors, more through "
             f"OpenRouter, and any LLM your own {servers} serves",
             _flown(),
-        ],
-        [
-            "**Decision LLM**, optional",
-            "`--decision-llm NAME[:LLM]`",
-            "answers the turns that are a choice among calls the body already has, with a "
-            "probability, and writes nothing",
-            f"{number_word(len(PRESET_NAMES))} decision LLMs, hosted or your own",
-            f"{MARK['bound']} stand-ins only. None has answered a real robot",
         ],
         [
             "**Learned policy**, the SO-101 arm only",
@@ -530,14 +436,12 @@ def policy_refused() -> str:
 
 
 def vendor_roles() -> str:
-    """One row per company or project, the roles it fills merged: OpenAI's pilot and decision
-    rows are one row, and so are Physical Intelligence's two policy types."""
+    """One row per company or project, the roles it fills merged: Physical Intelligence's two
+    policy types are one row."""
     seen: dict[str, dict[str, list[str]]] = {}
 
     def row(who: str) -> dict[str, list[str]]:
-        return seen.setdefault(
-            who, {"pilot": [], "decision": [], "policy": [], "key": [], "extra": []}
-        )
+        return seen.setdefault(who, {"pilot": [], "policy": [], "key": [], "extra": []})
 
     def add(entry: dict[str, list[str]], column: str, value: str) -> None:
         if value not in entry[column]:
@@ -548,12 +452,6 @@ def vendor_roles() -> str:
         add(entry, "pilot", f"`{name}`")
         add(entry, "key", key_cell(name) if name in CLOUD_NAMES else "none needed")
         add(entry, "extra", f"`roboglot[{EXTRA_FOR[name]}]`")
-    for name in PRESET_NAMES:
-        spec = PRESETS[name]
-        entry = row(company(f"decision:{name}"))
-        add(entry, "decision", f"`{name}`")
-        add(entry, "key", f"`{spec.key_env}`" if spec.key_env else "none needed")
-        add(entry, "extra", f"`roboglot[{spec.extra}]`" if spec.extra else "none")
     for family in FAMILIES:
         entry = row(family.maker)
         add(entry, "policy", f"`{family.type}`")
@@ -568,21 +466,13 @@ def vendor_roles() -> str:
         [
             who,
             ", ".join(entry["pilot"]) or " ",
-            ", ".join(entry["decision"]) or " ",
             ", ".join(entry["policy"]) or " ",
             ", ".join(entry["key"]),
             ", ".join(entry["extra"]),
         ]
         for who, entry in seen.items()
     ]
-    header = (
-        "Who",
-        "Pilot, `--llm`",
-        "Decision LLM, `--decision-llm`",
-        "Learned policy, its `type`",
-        "Key",
-        "Extra",
-    )
+    header = ("Who", "Pilot, `--llm`", "Learned policy, its `type`", "Key", "Extra")
     return table(header, rows)
 
 
@@ -596,11 +486,10 @@ SCRIPT = Script(
         "pilot-vendors": Block("roboglot/agent/providers/factory.py", anywhere(pilot_vendors)),
         "pilot-local": Block("roboglot/agent/providers/local.py", anywhere(pilot_local)),
         "pilot-ids": Block(_PILOTS, anywhere(pilot_ids)),
-        "decision-rows": Block("roboglot/agent/decision/catalogue.py", anywhere(decision_rows)),
         "policy-served": Block(_POLICIES, anywhere(policy_served)),
         "policy-refused": Block(_POLICIES, anywhere(policy_refused)),
-        "vendor-roles": Block("the three catalogues", anywhere(vendor_roles)),
-        "readme-roles": Block("the three catalogues and ARM_BENCH", anywhere(readme_roles)),
+        "vendor-roles": Block("the two catalogues", anywhere(vendor_roles)),
+        "readme-roles": Block("the two catalogues and ARM_BENCH", anywhere(readme_roles)),
         "readme-pilots": Block(
             "roboglot/agent/providers/factory.py and local.py", anywhere(readme_pilots)
         ),
@@ -609,7 +498,6 @@ SCRIPT = Script(
         "README.md": ("readme-roles", "readme-pilots"),
         "docs/models/README.md": ("roles",),
         "docs/models/pilot-llms.md": ("pilot-vendors", "pilot-local", "pilot-ids"),
-        "docs/models/decision-llms.md": ("decision-rows",),
         "docs/models/vlas.md": ("policy-served", "policy-refused"),
         "docs/models/vendors.md": ("vendor-roles",),
     },

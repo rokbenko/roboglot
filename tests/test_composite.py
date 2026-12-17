@@ -599,7 +599,7 @@ async def test_a_stop_from_beside_go_to_ends_it_before_its_next_twist(
 ) -> None:
     """A stop asked for while `go_to` steered sent its stop, and the next tick's twist walked
     the body on. No twist goes out once the stop is counted, and the verb says why it ended, in
-    the words `watch` uses for the same brake."""
+    the words every verb a stop ends says it in (`STOPPED`)."""
     body = _Braked(lambda b: b.twists >= 3)
     params = {"target": "ball", "timeout_s": 60}
     result, _ex = await _braked(registry, body, _BallAway(), "walk_to", params)

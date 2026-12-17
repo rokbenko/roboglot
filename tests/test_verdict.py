@@ -818,8 +818,8 @@ async def test_a_persons_own_command_clears_the_verdict_gate_for_that_call_alone
 ) -> None:
     """Somebody at `roboglot drive` who names one call of this body's has made the judgement the
     gate waits for, for that call: it runs with no verdict recorded, the record says whose word it
-    was, as an answer to a confirm says it, and the verdict is never written, so a pilot's, an
-    MCP client's or the stepper's next call is refused as before."""
+    was, as an answer to a confirm says it, and the verdict is never written, so a pilot's or an
+    MCP client's next call is refused as before."""
     executor, transport, events = _executor(require_verdict=True)
     walk = {"vx": 0.1, "duration_s": 0.1}
     assert (await executor.run_verb("walk", walk, source=source)).ok  # type: ignore[arg-type]
@@ -828,7 +828,7 @@ async def test_a_persons_own_command_clears_the_verdict_gate_for_that_call_alone
     assert gate["outcome"] == "allowed"
     assert str(gate["reason"]).startswith(f"{said} named this call"), gate
     assert executor.verdict is None and not executor.cleared
-    for other in ("agent", "mcp", "decision"):
+    for other in ("agent", "mcp"):
         with pytest.raises(VerdictRequired):
             await executor.run_verb("walk", walk, source=other)  # type: ignore[arg-type]
 

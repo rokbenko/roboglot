@@ -2,6 +2,12 @@
 
 **Status:** accepted, amended · **Date:** 2026-08-28
 
+**Amended 2026-12-17:** the decision LLMs were removed from Roboglot, with the Microduck's `watch`
+verb and `--decision-frames`, so the 2026-10-19 note below describes nothing in the current tree,
+and no decision LLM is shown a frame. The `Detector` is still the only perception in the 10 Hz
+loop, and the pilot still reads features, as the decision below says. See the CHANGELOG's
+Unreleased entry.
+
 **Amended 2026-09-25 by [ADR-0046](0046-the-jetson-is-reached-not-run-on.md):** a `Detector`
 whose model runs on another machine arrived before `mediad`'s feature stream did, and it is not
 that stream. `HostDetector` (`roboglot/perception/host.py`) still takes the image. It sends the

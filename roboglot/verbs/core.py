@@ -432,8 +432,8 @@ async def _ended_by(
     **data: Any,
 ) -> VerbResult:
     """Stop the body for a verb told to end from beside it, and fail saying why and how far it
-    got, as `watch` does. `stop_of` is the verb a stop that did not land is said of, when it is
-    not `verb` (`send_or_fail`, whose `verb` is its intent).
+    got. `stop_of` is the verb a stop that did not land is said of, when it is not `verb`
+    (`send_or_fail`, whose `verb` is its intent).
 
     The `stop` that ended it has stopped the body already, and this stops it again, after the
     last twist the verb sent rather than before it. A `stop` is marked `ended_by` (`STOP_ENDED`),

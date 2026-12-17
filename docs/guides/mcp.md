@@ -330,15 +330,6 @@ roboglot serve-mcp --no-log                            # no result carries a log
 A line that names no robot serves the one adapter installed, on its `mock`, and is refused where
 several are installed.
 
-
-
-> [!NOTE]
-> `--decision-llm`, `--decision-url`, `--decision-key` and `--decision-mode` are not among these,
-> on purpose. Over MCP the deciding happens in the client, and Roboglot only hands out tools and
-> enforces the contract, so it has no think path to put a stepper in front of. They belong to
-> `roboglot run`, where it owns the loop
-> ([guides/decision-llms/README.md](decision-llms/README.md)).
-
 ### A policy server for an arm
 
 `--policy-url` names the policy server a real LeRobot arm, `lerobot:real`, hands its `pick` and

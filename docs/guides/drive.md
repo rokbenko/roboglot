@@ -41,7 +41,7 @@ record   runs\20261026-034255-drive
 **Reading it.** A line that names a call is read without asking anybody, in under a millisecond
 above. Each first line names the lane that took the line, what it came to, and the milliseconds
 from the moment the line arrived to the moment that lane took it. Here that is Roboglot's own
-time, since no line went to a decision LLM. A question put to you after it, `run it? [y/N]`, is
+time. A question put to you after it, `run it? [y/N]`, is
 never counted in it, and the robot's link and the robot itself come after it.
 
 **Places.** A robot that says where it is can name a spot with `mark_place NAME` and walk back
@@ -49,8 +49,8 @@ to it with `go_to_place NAME` ([guides/places.md](places.md)).
 
 ## What a line can be
 
-Every line goes through five lanes in this order, and the first that takes it wins: the brake,
-the session's own words, the exact lane, the fast lane, the pilot.
+Every line goes through four lanes in this order, and the first that takes it wins: the brake,
+the session's own words, the exact lane, the pilot.
 
 A dangerous verb is never run by drive, however it is named, and not inside another call either:
 only a person answering at a terminal in `roboglot run` may clear one.
@@ -84,8 +84,8 @@ The brake waits on nothing:
 
 It takes a line that names a call outright, in these forms:
 
-* every call of the body's that is a choice rather than a value, labelled as Roboglot's decision
-  stepper labels them, such as `kick(leg=left)`,
+* every call of the body's that is a choice rather than a value, labelled by its name and its
+  values, such as `kick(leg=left)`,
 * the same call as its name followed by its values in any order, `kick left`,
 * the bare name of a verb with nothing required, which runs it with its own defaults,
 * each alias of those (`walk`, `walk_to`, `get_frame`),
@@ -105,38 +105,14 @@ anybody's.
 <summary>The verbs this lane leaves out: more than 72 lines</summary>
 
 A verb whose calls, each said with its values in every order, would be more than 72 lines is
-left out of this lane, written out too. A line naming it goes on to the fast lane or the pilot.
+left out of this lane, written out too. A line naming it goes on to the pilot.
 The session names such a verb once, in a `note` line, as it opens.
 
-72 is the most a verb can need while every value it is said with is a choice, since the decision
-stepper offers no verb more than twelve calls. So only parameters of a single value take one
-past it. The widest verb Roboglot ships needs twelve.
+72 is the most a verb can need while every value it is said with is a choice, since a verb with
+more than twelve calls is not read as a closed set of them. So only parameters of a single value
+take one past it. The widest verb Roboglot ships needs twelve.
 
 </details>
-
-### The fast lane
-
-You have it only with a decision LLM named, by `--decision-llm` or `ROBOGLOT_DECISION_LLM`. A
-line no verb names, "have a seat", is put to the decision LLM as one closed question: which of
-the body's calls or presets does the person mean, is it something for the pilot, or is it
-unclear?
-
-* **A call it is sure enough of** runs. One it is less sure of is asked about first,
-  `did you mean kick(leg=left)? [y/N]`.
-* **`unclear`** asks you to say it another way.
-* **A line it says is for the pilot** goes to the pilot, asked about first where it is less
-  sure.
-* **A question nobody could answer** hands the line to the pilot: one declined, unreadable,
-  failed or out of its second.
-
-At a pipe every such question is answered no. Nothing moves on a guess.
-
-**What leaves this machine.** The line you typed goes wherever that LLM runs, a vendor's host
-for a hosted one. With it go what the robot is doing, the line of a command still running among
-it, and a line about the body.
-
-**What bounds it** is what bounds a run's stepper: its own second, its own floors and the
-`.glot`'s confirm gates.
 
 ### The pilot
 
@@ -206,8 +182,7 @@ moves anything.
 
 **Who the record names.** Those lines came from a pipe, and a line typed at the keyboard says
 `a person` there. Lines read from a pipe or a file clear the gate the same way, and are never
-recorded as a person's. A call the fast lane took without asking you is recorded as the decision
-LLM's reading of what you typed, and one you said yes to as yours.
+recorded as a person's.
 
 ### A verb that needs a yes
 
@@ -381,12 +356,6 @@ goal of the session:
 | `--fov-deg` | The camera's field of view, told to the body once, as the session connects. |
 | `--policy-url`, `--policy-token`, `--accept-other-frame`, `--async-chunks` | The arm's policy server, whose `manipulate` a goal may then hand a subtask to. |
 | `--controller vla` | Each goal is one instruction to the arm's policy ([below](#a-vla-pilot-a-line-at-a-time)). |
-| `--decision-mode`, `--decision-frames` | A goal's stepper, which asks the fast lane's own decision LLM. |
-
-`--decision-llm` on its own is the fast lane and nothing more, as it always was: a goal gets a
-stepper only with `--decision-mode` on the command line. drive reads neither
-`ROBOGLOT_DECISION_MODE` nor `ROBOGLOT_DECISION_FRAMES`, so a `.env` written for `roboglot run` changes
-no session.
 
 Each goal reads the session's places, so a place you mark between two goals is there for the
 second. What a goal marks or forgets is kept only under `--memory`. Without it a goal changes a
@@ -449,8 +418,7 @@ itself. After it, whether the arm did it. Only your yes makes the goal a success
 
 **What it is refused with.** It needs somebody to ask and something real for them to judge. So
 it is refused with `--yes`, with `--dry-run`, through a pipe, and beside a pilot LLM's flag,
-`--play`, `--effort` or a goal's stepper, as a run refuses it. `--decision-llm` alone is let
-through, as the fast lane.
+`--play` or `--effort`, as a run refuses it.
 
 ```
 $ printf 'pick up the red cube\nquit\n' | roboglot --no-color drive --robot lerobot:mock --controller vla --policy-url http://127.0.0.1:8080
@@ -470,7 +438,6 @@ says how the session ended, so `roboglot log` replays it. Between them it holds 
 
 - `command` for each line typed or read as a command, and who sent it,
 - `routed` for the lane that took it, with its milliseconds,
-- `fast` for each question the fast lane put, with its confidence, its floor and its gate,
 - `started` for each call as it goes to the executor, whose gates may still refuse it, and
   `ended` for each line once what it came to is over,
 - `brake` for every brake,
@@ -531,5 +498,3 @@ All figures are milliseconds:
 - **A session whose link has failed** refuses every call but `stop`, as a run's executor does
   once its heartbeat has failed, and ends any goal it is flying. Quit, and start again once the
   robot answers.
-- **The fast lane's floors** are the stepper's, and no decision LLM has been measured on this
-  question.

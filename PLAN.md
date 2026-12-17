@@ -64,9 +64,6 @@ The other six:
     refused. Past a laser dot, a ball or the follower, `move`, `sit`, `stand` and `stand_up` go
     through, and a verb that looks first or goes by what it saw is refused. Whether a real
     duck's frames say so is a thing to see.
-  - **0.20.0's `watch`** has never turned a real duck's head. There it needs `mediad`'s
-    `/frame`, since Roboglot reads no capture time off the WebRTC track. The numbers its head is
-    held to are starting values to measure on the duck.
   - **`stand_up`** waits up to ten seconds for the duck to stand, and 16.5 seconds where
     `robotd` tries again by itself, from daemon-v0.21.0. How long the policy takes to get a real
     duck up is the number to measure against it.
@@ -306,35 +303,6 @@ What is left to build in this repository, or to run and measure with it.
 
 ### Something to run, with a key or a server
 
-- ⬜ **Nobody has run the discrete stepper against a real decision LLM.** Not TypeSafe's hosted
-  API, not OpenAI's Decisions API, not a `kev`, `openjev` or `opendecision` server, not `laya`
-  in this process, and not on hardware in any of those shapes. `--decision-llm` ships off unless
-  you name one and is exercised against stubs and fakes.
-  - **So there is no agreement rate and no calibration curve,** and the only latency figure
-    anywhere is TypeSafe's own, on TypeSafe's own task, for Jev alone.
-  - **The floors** every one of the seven names is gated on were shaped around Jev, two of them
-    TypeSafe's published numbers and two Roboglot's own. The other six inherit all four
-    unmeasured, which is a guess wearing a number's clothes until somebody checks it.
-  - **How this line stops being true.** `--decision-mode shadow` is built to produce all three
-    without changing a run, on `lerobot:mock` or on a real arm. Until somebody runs it, the
-    speed and cost figures in [the decision-LLM
-    hub](docs/guides/decision-llms/README.md#how-much-faster-and-how-much-cheaper) are
-    arithmetic rather than a result.
-  - **No frame has gone to OpenAI.** 0.20.0's `--decision-frames` and `watch` have run against
-    stand-ins alone, so what a frame costs on `gpt-6-luna` and how much slower it makes a turn
-    are unmeasured too.
-  - **A typed line.** 0.27.0's `roboglot drive` asks the same decision LLM which call one means,
-    held to the stepper's floors, and only stand-ins have answered it. Once somebody drives with
-    one, those floors are measured by a session's `fast` records, with each person's yes or no
-    to a `did you mean` in the `routed` row after. A pipe's lines, which nobody is asked about,
-    are written declined too, and only their `command` row tells them apart.
-- ⬜ **The stepper only shadows `manipulate`.** A `glot: 3` task file's instructions make it a
-  choice, and the stepper is offered it and never takes it, in `--decision-mode on` as in
-  shadow, because under `--yes` nobody is asked at its confirm gate
-  ([ADR-0048](docs/adr/0048-policies-are-the-arms-executor.md)). Every turn that offered one
-  writes a `decision_shadow` record beside the pilot LLM's choice. No real decision LLM has run
-  beside a policy, so no record holds an agreement rate yet. Promoting it needs one measured from
-  real runs, and a decision of its own, not a floor.
 - ⬜ **No `cost_usd` Roboglot reports has been checked against an invoice.** What would close
   this is one run on a metered account, reconciled against that account's own billing page, on
   any vendor. Until then `--price` is the answer to a disagreement and the catalogue is a table

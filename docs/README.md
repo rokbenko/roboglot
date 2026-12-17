@@ -26,7 +26,6 @@ How to do one thing with Roboglot.
 | [Pilot your robots from Claude](guides/mcp.md) | `roboglot serve-mcp`: a robot, or a team of them, as MCP tools that Claude Code or Claude Desktop pilots |
 | [Local and open-source LLMs](guides/local-llms.md) | Ollama, vLLM, llama.cpp, LM Studio and any other OpenAI-compatible server as the pilot |
 | [OpenRouter](guides/openrouter.md) | one key for other vendors' LLMs as the pilot: which ids Roboglot takes and refuses, where a prompt goes, and what a turn is billed |
-| [Decision LLMs](guides/decision-llms/README.md) | the optional discrete stepper in front of the pilot LLM, with a page for each one Roboglot names: [Jev](guides/decision-llms/jev.md), [OpenAI's Decisions API](guides/decision-llms/openai.md), [Kev](guides/decision-llms/kev.md), [OpenJev](guides/decision-llms/openjev.md), [OpenDecision](guides/decision-llms/opendecision.md), [local](guides/decision-llms/local.md) and [Laya](guides/decision-llms/laya.md) |
 | [Policies](guides/policies.md) | a learned policy as the arm's executor, served by `roboglot policy serve` |
 | [Registered robots and teams](guides/registry.md) | a name for a robot, and for a team, kept between runs |
 | [Memory](guides/memory.md) | what a robot keeps between runs |
@@ -40,21 +39,19 @@ How to do one thing with Roboglot.
 ## Models
 
 Robots have [adapters/](adapters/), and models have [models/](models/README.md): a page for
-each of the three roles a model can have in a run and one for the companies behind them.
+each of the two roles a model can have in a run and one for the companies behind them.
 Their tables are rendered from the code by `scripts/models_docs.py`, so they say what this
 build takes.
 
 | Page | What it covers |
 |---|---|
-| [Models](models/README.md) | the three roles side by side, how one run uses all three, and how to choose |
+| [Models](models/README.md) | the two roles side by side, how one run uses both, and how to choose |
 | [Pilot LLMs](models/pilot-llms.md) | every vendor `--llm` takes and every LLM id, with its extra, its key, its address and its rate |
-| [Decision LLMs](models/decision-llms.md) | every decision LLM `--decision-llm` names, where it runs, its key and its rate |
 | [VLAs and the other learned policies](models/vlas.md) | the policy types the arm's policy server serves, where they run, and what is not served and why |
 | [Who makes what](models/vendors.md) | each company and project, the roles it fills, and the key and the extra it needs |
 
 How to set each one up is a guide: [local LLMs](guides/local-llms.md),
-[OpenRouter](guides/openrouter.md), [decision LLMs](guides/decision-llms/README.md) and
-[policies](guides/policies.md).
+[OpenRouter](guides/openrouter.md) and [policies](guides/policies.md).
 
 ## Robots
 

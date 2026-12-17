@@ -57,9 +57,10 @@ to do in words: `pick` its target, `manipulate` an instruction. The executor cha
 seconds of each against the section's `total_s`, and a section that lists instructions refuses
 `pick` beside it, since the target `pick` would tell the policy is words the list never held."""
 MAX_INSTRUCTIONS = 12
-"""The most instructions a task may list. The stepper's `MAX_CALLS_PER_VERB`, so that every
-listed instruction is one choice a decision LLM can be offered; spelled here rather than
-imported because the stepper imports half the agent, and a test holds the two together."""
+"""The most instructions a task may list. `roboglot.drive.lanes.MAX_CALLS_PER_VERB`, so that every
+listed instruction is one call `roboglot drive`'s exact lane can take; spelled here rather than
+imported because a task file's schema has no business importing drive, and a test holds the two
+together."""
 INSTRUCTION_MAX_CHARS = 200
 """How long one instruction may be. A policy is told one short subtask in the words it was
 trained on, which is a line and not a paragraph."""

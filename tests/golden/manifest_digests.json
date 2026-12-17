@@ -6,24 +6,24 @@
 "jsonrpc False None None": "16ce396320eceb9a",
 "jsonrpc False True 62.2": "16ce396320eceb9a",
 "jsonrpc False True None": "16ce396320eceb9a",
-"jsonrpc True False 62.2": "f50d0c2630c2c444",
-"jsonrpc True False None": "c8a84dfc0cd94e40",
-"jsonrpc True None 62.2": "6b492557cccaaf17",
-"jsonrpc True None None": "3c2d20622624062f",
-"jsonrpc True True 62.2": "6b492557cccaaf17",
-"jsonrpc True True None": "3c2d20622624062f",
+"jsonrpc True False 62.2": "e960cf67e5c27999",
+"jsonrpc True False None": "ac2d463d15dc3c9e",
+"jsonrpc True None 62.2": "6363b2e3ab9f29aa",
+"jsonrpc True None None": "9a161a8f71c272e3",
+"jsonrpc True True 62.2": "6363b2e3ab9f29aa",
+"jsonrpc True True None": "9a161a8f71c272e3",
 "mock False False 62.2": "084b6b268b0c9907",
 "mock False False None": "084b6b268b0c9907",
 "mock False None 62.2": "16ce396320eceb9a",
 "mock False None None": "16ce396320eceb9a",
 "mock False True 62.2": "16ce396320eceb9a",
 "mock False True None": "16ce396320eceb9a",
-"mock True False 62.2": "f50d0c2630c2c444",
-"mock True False None": "c8a84dfc0cd94e40",
-"mock True None 62.2": "6b492557cccaaf17",
-"mock True None None": "3c2d20622624062f",
-"mock True True 62.2": "6b492557cccaaf17",
-"mock True True None": "3c2d20622624062f"
+"mock True False 62.2": "e960cf67e5c27999",
+"mock True False None": "ac2d463d15dc3c9e",
+"mock True None 62.2": "6363b2e3ab9f29aa",
+"mock True None None": "9a161a8f71c272e3",
+"mock True True 62.2": "6363b2e3ab9f29aa",
+"mock True True None": "9a161a8f71c272e3"
 },
 "verbs": {
 "084b6b268b0c9907": [
@@ -56,7 +56,7 @@
 "quack",
 "gaze"
 ],
-"3c2d20622624062f": [
+"6363b2e3ab9f29aa": [
 "report_state",
 "stop",
 "say",
@@ -75,10 +75,9 @@
 "grab",
 "stand_up",
 "quack",
-"gaze",
-"watch"
+"gaze"
 ],
-"6b492557cccaaf17": [
+"9a161a8f71c272e3": [
 "report_state",
 "stop",
 "say",
@@ -97,10 +96,9 @@
 "grab",
 "stand_up",
 "quack",
-"gaze",
-"watch"
+"gaze"
 ],
-"c8a84dfc0cd94e40": [
+"ac2d463d15dc3c9e": [
 "report_state",
 "stop",
 "say",
@@ -115,10 +113,9 @@
 "grab",
 "stand_up",
 "quack",
-"gaze",
-"watch"
+"gaze"
 ],
-"f50d0c2630c2c444": [
+"e960cf67e5c27999": [
 "report_state",
 "stop",
 "say",
@@ -133,8 +130,7 @@
 "grab",
 "stand_up",
 "quack",
-"gaze",
-"watch"
+"gaze"
 ]
 }
 }

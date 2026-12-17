@@ -9,7 +9,6 @@ from typing import Any
 import pytest
 import typer
 
-from roboglot.agent.decision.factory import MODES
 from roboglot.agent.providers.factory import EFFORTS
 from roboglot.cli import CONTROLLERS, app
 from roboglot.command import SECRET_FLAGS
@@ -17,7 +16,6 @@ from roboglot.perception import DETECTOR_CHOICES
 from roboglot.webui.options import (
     LEFT_OUT,
     PANELS,
-    SECRET_ENV,
     _kind,
     argv_for,
     body_refusal,
@@ -62,11 +60,11 @@ def test_every_kind_of_option_comes_back_through_roboglots_own_parser() -> None:
         "async_chunks": False,
         "effort": "high",
         "robot": "microduck:mock",
-        "decision_frames": True,
+        "vision": True,
     }
     argv = argv_for("run", chosen)
     assert argv[:2] == ["run", "hello-world"]
-    assert "--no-play" in argv and "--no-async-chunks" in argv and "--decision-frames" in argv
+    assert "--no-play" in argv and "--no-async-chunks" in argv and "--vision" in argv
     got = parsed(argv)
     back = {name: list(v) if isinstance(v, tuple) else v for name, v in got.items()}
     assert {name: back[name] for name in chosen} == chosen
@@ -113,24 +111,11 @@ def test_a_secret_never_reaches_the_command_line() -> None:
         "token": "t0k",
         "host_token": "h0st",
         "policy_token": "p0l",
-        "decision_key": "d3c",
     }
     argv = argv_for("run", {**secrets, "goal": "wave"})
     assert argv == ["run", "--goal", "wave"]
     assert not set(argv) & set(SECRET_FLAGS)
     assert {o.name for o in options("run") if o.secret} == set(secrets)
-
-
-@pytest.mark.parametrize("command", ["run", "drive"])
-def test_a_decision_servers_key_reaches_a_run_by_its_variable_alone(command: str) -> None:
-    """`--decision-key` is offered as a session key, handed to a run as `ROBOGLOT_DECISION_KEY`,
-    which both commands read when the flag is absent, and never put on the command line, beside
-    the decision LLM it goes with or not."""
-    option = next(o for o in options(command) if o.name == "decision_key")
-    assert option.secret and SECRET_ENV["decision_key"] == "ROBOGLOT_DECISION_KEY"
-    chosen = {"decision_llm": "local", "decision_url": "http://127.0.0.1:8000", "decision_key": "d"}
-    argv = argv_for(command, chosen)
-    assert "--decision-llm" in argv and not any("--decision-key" in a or a == "d" for a in argv)
 
 
 @pytest.mark.parametrize("command", ["run", "drive"])
@@ -189,7 +174,6 @@ def test_one_set_of_choices_makes_both_commands() -> None:
 def test_the_words_an_option_takes_come_from_where_roboglot_defines_them() -> None:
     by_name = {o.name: o for o in options("run")}
     assert by_name["effort"].choices == tuple(EFFORTS)
-    assert by_name["decision_mode"].choices == tuple(MODES)
     assert by_name["detector"].choices == tuple(DETECTOR_CHOICES)
     assert by_name["controller"].choices == tuple(CONTROLLERS)
 
@@ -200,7 +184,7 @@ def test_the_panels_come_in_the_order_help_shows_them() -> None:
     assert by_panel("run")["Task"][0].kind == "task"
 
 
-def test_a_vla_pilot_takes_no_llm_and_no_decision_llm_however_it_was_chosen() -> None:
+def test_a_vla_pilot_takes_no_llm_however_it_was_chosen() -> None:
     """`roboglot run` refuses an LLM's flag, a picture and --play beside --controller vla, and
     the Policies screen chooses a VLA without passing through Setup's pilot section."""
     values = {
@@ -209,18 +193,17 @@ def test_a_vla_pilot_takes_no_llm_and_no_decision_llm_however_it_was_chosen() ->
         "policy_url": "http://127.0.0.1:9875",
         "llm": "fake",
         "vision": True,
-        "decision_llm": "jev",
         "play": True,
     }
     argv = argv_for("run", {**values, "goal": "pick up the cube"})
     assert "--controller" in argv and "--policy-url" in argv
-    for flag in ("--llm", "--vision", "--decision-llm", "--play"):
+    for flag in ("--llm", "--vision", "--play"):
         assert flag not in argv, flag
     llm_run = argv_for("run", {**values, "controller": "llm", "goal": "x"})
-    assert "--llm" in llm_run and "--decision-llm" in llm_run
+    assert "--llm" in llm_run
     chat = argv_for("drive", values)
     assert "--controller" in chat and "--policy-url" in chat, "drive takes a VLA pilot too"
-    for flag in ("--llm", "--vision", "--decision-llm", "--play"):
+    for flag in ("--llm", "--vision", "--play"):
         assert flag not in chat, flag
 
 

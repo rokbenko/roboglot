@@ -55,6 +55,7 @@ from roboglot.agent.providers.factory import KEY_ENV, OPENAI_COMPATIBLE, make_pr
 from roboglot.agent.providers.openrouter import ATTRIBUTION
 from roboglot.cli import app
 from tests import fake_openai_sdk as fake_sdk
+from tests.conftest import _openai_base
 from tests.fake_openrouter import SCRIPTS, completion
 
 KEY = "sk-test-not-a-real-key"
@@ -692,3 +693,29 @@ async def test_the_suites_model_of_the_installed_release_is_the_installed_releas
     sent = sorted((k.lower(), v) for k, v in request.headers.multi_items() if k.lower() in names)
     model = sorted((k.lower(), v) for k, v in fake_sdk.sent(fake, kind) if k.lower() in names)
     assert sent == model
+
+
+# ── the suite's own guard, on the real SDK ──────────────────────────────────────────────────
+
+
+async def test_the_suites_guard_stops_the_pilots_request_before_it_is_sent(
+    monkeypatch: pytest.MonkeyPatch, _no_request_reaches_openai: list[str]
+) -> None:
+    """`tests/conftest.py` stands in front of the SDK's own `BaseClient._build_request`, where
+    every request any of its clients builds is made, and this is the test that notices the SDK
+    moving it: the guard is on the very module the client comes from, and a real pilot built with a
+    key at OpenAI's own API has its request stopped there, built and never sent. Before the guard
+    stood there, a test that built the real pilot with a key was free to pay OpenAI for a turn. The
+    pilot reports the call failed, as it reports any call that does."""
+    import openai._base_client as sdk_base
+
+    from roboglot.agent.providers.openai import OpenAIProvider
+
+    assert _openai_base() is sdk_base, "the guard stands somewhere other than the SDK"
+    # the pilot is handed no address, so the SDK's own variable would otherwise be its address
+    monkeypatch.delenv("OPENAI_BASE_URL", raising=False)
+    pilot = OpenAIProvider(api_key=KEY, api="chat")
+    with pytest.raises(ProviderError, match="ReachedOpenAI"):
+        await pilot.step("You fly a mock arm.", [], [])
+    assert _no_request_reaches_openai == ["POST https://api.openai.com/v1/chat/completions"]
+    _no_request_reaches_openai.clear()

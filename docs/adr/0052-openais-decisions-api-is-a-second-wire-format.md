@@ -1,6 +1,16 @@
 # ADR-0052: OpenAI's Decisions API is a second wire format, built in
 
-**Status:** accepted, amended · **Date:** 2026-10-10 · Amends [ADR-0043](0043-decision-llms-are-a-wire-format-and-a-data-row.md) (decision LLMs speak two wire formats rather than one, two rows carry a published rate rather than Jev's alone, and the hosts a key may go to live beside the client that sends it rather than in a row) and [ADR-0041](0041-the-record-says-when-it-ran-and-what-it-cost.md) (two rows carry a published rate, and a count Roboglot estimated wears its `~` whatever the rate), and extends [ADR-0040](0040-a-discrete-stepper-in-front-of-the-pilot-llm.md) (a question the decision LLM declines ends the turn on a gate of its own, `refused`, read before every other, a number the gates read is a probability from 0 to 1 or the turn is `unreadable`, and a request an interrupt cuts off is on the record, on `interrupted`) · Implemented in `roboglot/agent/decision/decisions_api.py`, with changes in the catalogue, `base.py`, the factory, the stepper, the CLI and `roboglot log` · Documented in [docs/guides/decision-llms/openai.md](../guides/decision-llms/openai.md)
+**Status:** superseded · **Date:** 2026-10-10 · Amends [ADR-0043](0043-decision-llms-are-a-wire-format-and-a-data-row.md) (decision LLMs speak two wire formats rather than one, two rows carry a published rate rather than Jev's alone, and the hosts a key may go to live beside the client that sends it rather than in a row) and [ADR-0041](0041-the-record-says-when-it-ran-and-what-it-cost.md) (two rows carry a published rate, and a count Roboglot estimated wears its `~` whatever the rate), and extends [ADR-0040](0040-a-discrete-stepper-in-front-of-the-pilot-llm.md) (a question the decision LLM declines ends the turn on a gate of its own, `refused`, read before every other, a number the gates read is a probability from 0 to 1 or the turn is `unreadable`, and a request an interrupt cuts off is on the record, on `interrupted`) · Implemented in `roboglot/agent/decision/decisions_api.py`, with changes in the catalogue, `base.py`, the factory, the stepper, the CLI and `roboglot log` · Documented in [docs/guides/decision-llms/openai.md](https://github.com/rokbenko/roboglot/blob/v0.35.0/docs/guides/decision-llms/openai.md)
+
+**Superseded 2026-12-17:** OpenAI's Decisions API was removed from Roboglot, at its owner's word,
+with every other decision LLM: the `openai` row, `roboglot/agent/decision/decisions_api.py`,
+`--decision-llm openai` and the stand-in `tests/fake_openai_decisions.py`. Everything below is
+left as the record of what 0.19 to 0.36 shipped, and none of the backend, its translation or its
+gates applies to the current tree. Two things it leaned on were the pilot's and stay: the rule
+for the variables the openai SDK reads for itself, with `is_openai_host`, in
+`roboglot/agent/providers/openai_headers.py`, and the suite's guard that stops a test reaching
+OpenAI, now proved in `tests/test_suite_guard.py`. `--llm openai` and the `openai` extra are
+untouched. See the CHANGELOG's Unreleased entry for the removal.
 
 **Amended 2026-10-19 by [ADR-0053](0053-a-decision-llm-may-be-shown-the-camera.md):** `sees` is true on `openai`, which may be shown the robot's
 camera on a run that asks with `--decision-frames`, at OpenAI's own hosts alone, and on no other

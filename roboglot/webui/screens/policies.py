@@ -19,7 +19,7 @@ import streamlit as st
 
 from roboglot.ui import printable, printable_lines
 from roboglot.webui import catalog, jobs, launch, widgets
-from roboglot.webui.options import DECISION_OPTIONS, LLM_OPTIONS
+from roboglot.webui.options import LLM_OPTIONS
 
 DEFAULT_PORT = 9875
 
@@ -70,7 +70,7 @@ def _local() -> None:
                 widgets.write("_controller", "vla")  # the picker on Setup
                 widgets.write("controller", "vla")
                 widgets.write("policy_url", url)
-                for name in (*LLM_OPTIONS, *DECISION_OPTIONS):  # as Setup's own VLA choice does
+                for name in LLM_OPTIONS:  # as Setup's own VLA choice does
                     widgets.forget(name)
                 st.success("Setup now flies the arm with this policy.")
             # a check and a Stop it both run off the script thread: the Stop over the screen

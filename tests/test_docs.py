@@ -13,7 +13,6 @@ from types import ModuleType
 
 import pytest
 
-from roboglot.agent.decision.catalogue import PRESET_NAMES, PRESETS
 from roboglot.agent.providers.catalogue import OPENROUTER_PRICES_CHECKED, PRICES_CHECKED
 from roboglot.agent.providers.factory import (
     CLOUD_NAMES,
@@ -996,9 +995,8 @@ def test_the_catalogue_is_documented_where_it_is_configured() -> None:
 
 
 def test_the_list_models_row_names_every_kind_it_lists() -> None:
-    """`--kind` is how a reader finds the decision LLMs and the policy types from a terminal, so
-    the command table says each one it takes, and that `roboglot policy list` prints the policies
-    as well."""
+    """`--kind` is how a reader finds the policy types from a terminal, so the command table says
+    each one it takes, and that `roboglot policy list` prints the policies as well."""
     from roboglot.cli import MODEL_KINDS
 
     row = next(
@@ -1083,20 +1081,17 @@ def _emitted_kinds(*modules: str) -> set[str]:
 def test_the_docs_describe_every_log_event_the_code_emits() -> None:
     """architecture.md is the one place that enumerates the transcript, so it is the one
     place this can go stale."""
-    # the modules that write a *run* transcript: the loop, the executor and the log, the eyes
-    # `watch` looks through, which write its two kinds, and a drive session, whose record is a
-    # run's with kinds of its own (`record`). The team keeps its own `team.jsonl`
-    # (docs/guides/team.md) and the MCP server's two envelope kinds are documented in
+    # the modules that write a *run* transcript: the loop, the executor and the log, and a drive
+    # session, whose record is a run's with kinds of its own (`record`). The team keeps its own
+    # `team.jsonl` (docs/guides/team.md) and the MCP server's two envelope kinds are documented in
     # docs/guides/mcp.md.
     emitted = _emitted_kinds(
         "agent/loop.py",
         "safety.py",
         "log.py",
-        "agent/decision/eyes.py",
         "drive/session.py",
         "drive/run.py",
     )
-    assert {"watch_frame", "watch_tick"} <= emitted, "the reader stopped seeing what eyes emit"
     assert {"command", "routed", "goal_start"} <= emitted, "the reader stopped seeing drive's"
     doc = (REPO / "docs" / "concepts" / "architecture.md").read_text(encoding="utf-8")
     missing = [kind for kind in sorted(emitted) if f"`{kind}`" not in doc]
@@ -1209,7 +1204,6 @@ def test_how_long_a_run_waits_is_documented_where_it_is_configured() -> None:
             ),
         ),
         ("docs/concepts/safety.md", ("bounded by the same minutes", "max_minutes")),
-        ("docs/guides/decision-llms/README.md", ("asked beside the pilot LLM's call",)),
     ):
         text = (REPO / path).read_text(encoding="utf-8")
         for needle in needles:
@@ -1222,71 +1216,18 @@ def test_the_price_of_a_run_is_documented_where_it_is_configured() -> None:
 
     A rate is the one knob here somebody only goes looking for after a bill, so it has to be
     findable from the page they are already on: the README's usage table for the flag, the
-    architecture page for the order the three sources are tried in, `.env.example` for the
-    variable, and the decision LLM hub for the stepper's own rate, which is a separate variable
-    because it prices a separate vendor's tokens.
+    architecture page for the order the three sources are tried in, and `.env.example` for the
+    variable.
 
-    The `.env.example` needles carry their `=` on purpose. `ROBOGLOT_PRICE` is also spelled in
-    the prose above the stepper's variable ("the same syntax as ROBOGLOT_PRICE above"), so a
-    bare substring check would still pass with the line that actually sets it deleted."""
+    The `.env.example` needle carries its `=` on purpose: `ROBOGLOT_PRICE` is also spelled in the
+    prose around it, so a bare substring check would still pass with the line that actually sets
+    it deleted."""
     for path, needles in (
         ("README.md", ("--price", "--run-name")),
         ("docs/concepts/architecture.md", ("ROBOGLOT_PRICE", "--price", "--run-name")),
-        ("docs/guides/decision-llms/README.md", ("ROBOGLOT_DECISION_PRICE",)),
-        (".env.example", ("ROBOGLOT_PRICE=", "ROBOGLOT_DECISION_PRICE=")),
+        (".env.example", ("ROBOGLOT_PRICE=",)),
         # where somebody lands who has already been surprised by a figure, or by its absence
         ("docs/faq.md", ("--price", "--run-name", "unpriced")),
-    ):
-        text = (REPO / path).read_text(encoding="utf-8")
-        for needle in needles:
-            assert needle in text, f"{path} does not mention {needle!r}"
-
-
-def test_the_decision_llm_is_documented_where_it_is_configured() -> None:
-    """The same rule again, for the five flags and the five variables that decide whether a
-    discrete stepper answers a turn before the pilot LLM is ever called, which key a server of
-    your own is sent, and whether it is shown the camera when it does.
-
-    There are many decision LLMs now rather than one, so the names a reader has to be able to
-    find are not a vendor's: they are `--decision-llm`, `--decision-mode` and `--decision-frames`
-    on the front page, because that is where somebody decides whether to read any further, and on
-    the page itself the address for a server Roboglot has never heard of, the two extras that
-    install the two ways of reaching one, the entry point group a third party publishes into, and
-    the flag and the variable that send a picture of wherever the robot is off the machine, which
-    SECURITY.md names too, and the flag and the variable that send a key of yours to a server of
-    your own, which it names as well.
-
-    `TYPESAFE_API_KEY=`, `ROBOGLOT_DECISION_FRAMES=` and `ROBOGLOT_DECISION_KEY=` carry their `=`
-    because each is also named in the prose around it, and a variable nobody can find the line
-    for is one nobody sets on purpose."""
-    key, key_env = "--decision-key", "ROBOGLOT_DECISION_KEY"
-    for path, needles in (
-        ("README.md", ("--decision-llm", "--decision-mode", "--decision-frames")),
-        (
-            "docs/guides/decision-llms/README.md",
-            (
-                "--decision-url",
-                "roboglot[decision]",
-                "roboglot[laya]",
-                "roboglot.decision_llms",
-                "--decision-frames",
-                "ROBOGLOT_DECISION_FRAMES",
-                key,
-                key_env,
-            ),
-        ),
-        ("SECURITY.md", ("--decision-frames", "frames/NNNN-decision.jpg", key, key_env)),
-        (
-            ".env.example",
-            (
-                "ROBOGLOT_DECISION_LLM",
-                "ROBOGLOT_DECISION_MODE",
-                "ROBOGLOT_DECISION_URL",
-                "ROBOGLOT_DECISION_FRAMES=",
-                "TYPESAFE_API_KEY=",
-                f"{key_env}=",
-            ),
-        ),
     ):
         text = (REPO / path).read_text(encoding="utf-8")
         for needle in needles:
@@ -3285,190 +3226,6 @@ def test_the_docs_map_links_every_guide_robot_reference_and_concept_page() -> No
     assert not missing, f"docs/README.md does not link: {missing}"
 
 
-# ── a page per decision LLM, and the row it has to agree with ───────────────────────────
-
-
-@pytest.mark.parametrize("name", PRESET_NAMES)
-def test_every_decision_llm_preset_has_a_page_that_agrees_with_its_row(name: str) -> None:
-    """A decision LLM is a row of data, and its page is where a reader checks the row.
-
-    The reason this is a test and not a convention: the hub's table once carried a `kev`
-    install line that had lost `KEV_DTYPE=bf16` and the `uv run --extra serve` prefix the
-    catalogue still had, and nothing in the suite could see it. A reader copying that cell
-    ran bare `python` outside the synced environment. So every value a page quotes is read
-    back off the page and compared with the row it came from.
-
-    The three literals at the end are the honesty rule `docs/adapters/writing-an-adapter.md` puts on
-    an adapter page, applied to a server: say what you read and when, say what you are assuming, and
-    keep the word never until somebody has actually run it.
-    """
-    spec = PRESETS[name]
-    path = REPO / "docs" / "guides" / "decision-llms" / f"{name}.md"
-    assert path.exists(), f"every preset has a page: docs/guides/decision-llms/{name}.md is missing"
-    page = path.read_text(encoding="utf-8")
-    for field in ("url", "llm_id", "key_env", "install"):
-        value = getattr(spec, field)
-        if value is not None:
-            assert value in page, f"{path.name} does not carry the row's {field}: {value!r}"
-    if spec.extra:
-        assert f"roboglot[{spec.extra}]" in page, f"{path.name} does not name its extra"
-    if spec.price is not None:
-        assert f"{spec.price.input:g}" in page, f"{path.name} does not carry its published rate"
-    assert f"--decision-llm {name}" in page, f"{path.name} does not show how to name it"
-    assert "--decision-mode shadow" in page, f"{path.name} does not point at shadow mode"
-    # As headings, and in that spelling: `"VERIFIED" in page` is satisfied by the word
-    # UNVERIFIED, so the first half of this pair could not fail on any page that had the
-    # second. The status line is checked literally for the same reason -- `never` on its own
-    # is a word that turns up seven times in ordinary prose on one of these pages.
-    for honesty in ("\n## VERIFIED", "\n## UNVERIFIED"):
-        assert honesty in page, f"{path.name} has no {honesty.strip()} section"
-    assert "**Nothing here has ever answered a real robot.**" in page, (
-        f"{path.name} drops the status line before anybody has run it"
-    )
-    if name == "local":
-        assert "--decision-url" in page and "/v1/systemone" in page
-
-
-@pytest.mark.parametrize("page", ["docs/guides/decision-llms/openai.md", "SECURITY.md"])
-def test_a_page_that_says_where_openais_key_goes_names_the_hosts_it_goes_to(page: str) -> None:
-    """`openai_headers.OPENAI_HOSTS` is every host `OPENAI_API_KEY` may be sent to, and these two
-    pages name them host by host, which is a list easy to leave behind: the code and the pages
-    once named four where OpenAI document eleven for this endpoint. So every host of OpenAI's API a
-    page names is one the key goes to, and every one the key goes to is named."""
-    from roboglot.agent.providers.openai_headers import OPENAI_HOSTS
-
-    text = (REPO / page).read_text(encoding="utf-8")
-    named = set(re.findall(r"\b(?:[a-z]{2}\.)?api\.openai\.com\b", text))
-    assert named == set(OPENAI_HOSTS), f"{page}: {sorted(named ^ set(OPENAI_HOSTS))}"
-
-
-def test_the_decision_url_help_names_every_host_the_openai_key_goes_to() -> None:
-    """`--decision-url`'s help says where `OPENAI_API_KEY` goes, and it went on naming the three
-    regional hosts the SDK's own regional choice names after `openai_headers.OPENAI_HOSTS` had
-    grown to the ten OpenAI's data controls page lists for this endpoint. It names them as the
-    prefixes in front of `api.openai.com`, in one parenthesis, and they are read back here and
-    held to the hosts the key goes to, both ways, so a host added to one fails here until the
-    other names it."""
-    from roboglot.agent.providers.openai_headers import OPENAI_HOSTS
-    from roboglot.cli import _DECISION_URL
-
-    said = " ".join(str(_DECISION_URL.help).split())
-    listed = re.search(
-        r"\(((?:[a-z]{2}\., )+[a-z]{2}\. or [a-z]{2}\.) in front of api\.openai\.com\)", said
-    )
-    assert listed and "https://api.openai.com" in said, said
-    regions = re.findall(r"([a-z]{2})\.", listed.group(1))
-    named = {"api.openai.com", *(f"{region}.api.openai.com" for region in regions)}
-    assert named == set(OPENAI_HOSTS), sorted(named ^ set(OPENAI_HOSTS))
-
-
-def test_a_page_that_says_how_an_address_is_read_keeps_a_system_one_path() -> None:
-    """A System One row's client puts `/v1/systemone` after whatever address it is handed, path
-    and all, and Roboglot hands it the address as given: `factory.resolve_decision_address` holds
-    only `openai` to the host alone. So a server behind a gateway that serves the format under a
-    prefix of its own is reached by naming the prefix. The `jev` and `local` pages, the hub's
-    table of flags and the flag's own help said such an address takes no path, which the hub's
-    own paragraph on OpenRouter's System One endpoint contradicts, since reaching it would take
-    an address with a path.
-
-    So the factory keeps the path for every System One row and refuses it for `openai`, and each
-    of those four places, read as one line, says the path is kept and no longer says the address
-    takes no path. A catalogue row's own address still has none, and saying so is not this."""
-    from roboglot.agent.decision.base import DecisionError
-    from roboglot.agent.decision.catalogue import SYSTEM_ONE
-    from roboglot.agent.decision.factory import resolve_decision_address
-    from roboglot.cli import _DECISION_URL
-
-    gateway = "https://gateway.example/decide"
-    rows = [name for name, spec in PRESETS.items() if spec.backend == SYSTEM_ONE]
-    assert rows and all(resolve_decision_address(PRESETS[n], gateway) == gateway for n in rows)
-    with pytest.raises(DecisionError, match="has a path"):
-        resolve_decision_address(PRESETS["openai"], gateway)
-    pages = REPO / "docs" / "guides" / "decision-llms"
-    hub = (pages / "README.md").read_text(encoding="utf-8")
-    (row,) = [line for line in hub.splitlines() if line.startswith("| `--decision-url URL` |")]
-    places = {
-        "the hub's row for --decision-url": row,
-        "--decision-url's help": str(_DECISION_URL.help),
-        "jev.md": (pages / "jev.md").read_text(encoding="utf-8"),
-        "local.md": (pages / "local.md").read_text(encoding="utf-8"),
-    }
-    for where, text in places.items():
-        flat = _one_line(text)
-        wrong = re.findall(r"takes a scheme, a host and a port|takes no path|\bno path[:,]", flat)
-        assert not wrong, f"{where} still says {wrong} of a System One address"
-        assert re.search(r"keeps a path|path and all|is kept", flat), (
-            f"{where} does not say a System One address keeps its path"
-        )
-
-
-def test_the_decision_llms_hub_links_every_preset_page_from_its_table() -> None:
-    """The table is the way in, so it carries the links, in the order `doctor` prints.
-
-    It also carries each install line verbatim, which is the cell that drifted before: a
-    table nobody reads against the code is a table that describes an older release.
-    """
-    hub = (REPO / "docs" / "guides" / "decision-llms" / "README.md").read_text(encoding="utf-8")
-    lines = hub.splitlines()
-    rows: dict[str, int] = {}
-    for name in PRESET_NAMES:
-        row = next((i for i, line in enumerate(lines) if line.startswith(f"| `{name}` |")), None)
-        assert row is not None, f"the hub's table has no row for {name}"
-        rows[name] = row
-        assert f"]({name}.md)" in lines[row], f"{name}'s row does not link its page"
-        assert PRESETS[name].install in lines[row], f"{name}'s row does not quote its install line"
-    assert list(rows) == sorted(rows, key=lambda n: rows[n]), "the table is not in doctor's order"
-    linked = set(re.findall(r"\]\(([a-z_]+)\.md\)", hub))
-    assert linked == set(PRESET_NAMES), f"the hub links {sorted(linked)}"
-
-
-def test_the_warning_decision_mode_on_prints_names_the_rows_the_hub_estimates() -> None:
-    """`--decision-mode on` tells the person switching it on that the hub's figures are estimates,
-    and for which rows. It said the hub had them for Jev and nothing at all for anything else
-    after the hub had begun costing an `openai` turn at OpenAI's published rate, and no test read
-    the sentence. A row with a published rate is one the hub works a cost out for, so the warning
-    names each of them, as `for NAME at` its maker, and no other, and says a server you run has
-    neither; the hub's section on speed and cost names the same rows. A row given a rate fails
-    here until the warning names it."""
-    from roboglot.cli import _DECISION_MODE_ON_UNMEASURED as said
-
-    priced = {
-        name for name, spec in PRESETS.items() if spec.price and spec.price.source == "published"
-    }
-    assert set(re.findall(r"\bfor (\w+) at\b", said)) == priced, said
-    assert "a server you run" in said and "docs/guides/decision-llms/README.md" in said
-    hub = (REPO / "docs" / "guides" / "decision-llms" / "README.md").read_text(encoding="utf-8")
-    section = hub.split("\n## How much faster, and how much cheaper\n", 1)[1].split("\n### ", 1)[0]
-    for name in priced:
-        assert f"`{name}`" in section, f"the hub's estimates say nothing of {name}"
-
-
-def test_the_pages_on_decision_frames_say_what_the_code_sends_and_prints() -> None:
-    """`--decision-frames` sends a picture of wherever the robot is off the machine, so what the
-    pages say about it is read back off the code: the size, the quality and the detail of a frame
-    on the `openai` page from `frames.py`, the size wherever else a page or the flag's own help
-    states it, and the line a run with the mode off prints, which the page quotes, from the CLI's
-    own `_frames_notice`. A frame made larger, or a notice reworded, fails here until the pages
-    follow."""
-    from roboglot.agent.decision.frames import DETAIL, JPEG_QUALITY, MAX_SIDE_PX
-    from roboglot.cli import _DECISION_FRAMES, _frames_notice
-
-    page = (REPO / "docs" / "guides" / "decision-llms" / "openai.md").read_text(encoding="utf-8")
-    flat = " ".join(page.split())
-    for said in (
-        f"at most {MAX_SIDE_PX} pixels",
-        f"at quality {JPEG_QUALITY}",
-        f"detail `{DETAIL}`",
-    ):
-        assert said in flat, f"openai.md does not say {said!r}"
-    assert f"⚠ {_frames_notice('off', None)}" in page, "openai.md misquotes the mode-off notice"
-    for path in ("SECURITY.md", "README.md"):
-        text = " ".join((REPO / path).read_text(encoding="utf-8").split())
-        sizes = re.findall(r"(\d+) pixels on its longest side", text)
-        assert sizes and set(sizes) == {str(MAX_SIDE_PX)}, f"{path}: {sizes}"
-    assert f"at most {MAX_SIDE_PX} pixels" in str(_DECISION_FRAMES.help)
-
-
 ADR = REPO / "docs" / "adr"
 """Where the decisions live, each in a file named for its number."""
 
@@ -3486,187 +3243,14 @@ def _notes(number: str) -> str:
     return _adr(number).split("\n## ", 1)[0]
 
 
-def test_adr_0041_names_every_row_with_a_rate_and_says_an_estimate_needs_none() -> None:
-    """ADR-0043's note on ADR-0041 ended "the estimate and its `~` exist only where a non-zero
-    rate does, which today is Jev alone". ADR-0052 gave `openai` a published rate and left that
-    note standing, and its first half had never held: a turn whose count Roboglot worked out for
-    itself wears the `~` on its log line whatever the rate, so a server you run prints `~$0`
-    there. ADR-0052 amends ADR-0041 for both and says so in its header.
-
-    So ADR-0041's notes, read without the sentences they quote in order to overturn them, name
-    every row the catalogue gives a published rate, and a row given one fails here until a note
-    names it too. And they say what a server you run prints on such a turn, which is drawn here
-    by `roboglot log`'s own renderer rather than taken on trust: a note that quoted a line the
-    renderer no longer draws would fail as well."""
-    from roboglot.log import LogEvent, render_lines
-
-    said = re.sub(r'"[^"]*"', "", _notes("0041"))
-    priced = {
-        name for name, spec in PRESETS.items() if spec.price and spec.price.source == "published"
-    }
-    unnamed = sorted(name for name in priced if f"`{name}`" not in said)
-    assert not unnamed, f"ADR-0041's notes never name {unnamed}, which carry a published rate"
-    estimated = {
-        "gate": "error",
-        "error": "TimeoutError: no answer within 1.0 s",
-        "latency_s": 1.0,
-        "usage": {"input_tokens": 400, "output_tokens": 0},
-        "usage_estimated": True,
-        "cost_usd": 0.0,
-    }
-    drawn = " ".join(text for text, _ in render_lines(LogEvent("decision", 0.0, estimated)))
-    assert "~$0," in drawn, f"roboglot log no longer draws an estimated $0 turn as ~$0: {drawn}"
-    assert "`~$0`" in said, "ADR-0041's notes do not say a server you run prints ~$0"
-    amends = _notes("0052").split(" Amends ", 1)[1].split(" extends ", 1)[0]
-    assert "](0041-" in amends, "ADR-0052's header does not say it amends ADR-0041"
-
-
-def test_adr_0040_names_every_gate_adr_0052_says_it_added() -> None:
-    """ADR-0052 extends ADR-0040's stepper with gates of its own, says which in its header, and
-    leaves ADR-0040 a note by it. That note said no other gate changed after the same work had
-    added `interrupted`, for a request a second Ctrl-C or a team's cancel cuts off. So every
-    gate the header names is one the stepper writes, and ADR-0040's note by ADR-0052 names each
-    of them, so a gate added to one fails here until the other has it."""
-    extends = _notes("0052").split("extends [ADR-0040]", 1)[1].split(" · ", 1)[0]
-    added = set(re.findall(r"`(\w+)`", extends))
-    stepper = (REPO / "roboglot" / "agent" / "decision" / "stepper.py").read_text(encoding="utf-8")
-    unwritten = sorted(gate for gate in added if f'"{gate}"' not in stepper)
-    assert added and not unwritten, f"ADR-0052 names gates the stepper never writes: {unwritten}"
-    note = _notes("0040").split("**Amended 2026-10-10 by [ADR-0052]", 1)[1].split("\n\n", 1)[0]
-    missing = sorted(gate for gate in added if f"`{gate}`" not in note)
-    assert not missing, f"ADR-0040's note by ADR-0052 does not name {missing}"
-
-
-def test_a_page_that_says_what_the_suites_guard_stops_names_every_marker_it_lets_through() -> None:
-    """`tests/conftest.py` stops any request the SDK builds for a host under openai.com in every
-    test but the ones marked with one of `LIVE`: the decision LLM's live tests and the pilot's,
-    which mean to pay OpenAI for a real answer. The CHANGELOG and the `openai` page said any test
-    but the decision LLM's own live ones was stopped, which a live test of the pilot's is not. So
-    every sentence of the `openai` page's and ADR-0052's that says a request is stopped before it
-    is sent names each marker the guard lets through, read from the guard itself. The CHANGELOG's
-    entry said the same when it shipped in 0.19.0, and a section that has shipped is history, which
-    no later guard may ask to change."""
-    from tests.conftest import LIVE
-
-    pages = {
-        "ADR-0052": _adr("0052"),
-        "openai.md": (REPO / "docs" / "guides" / "decision-llms" / "openai.md").read_text(
-            encoding="utf-8"
-        ),
-    }
-    for where, text in pages.items():
-        sentences = re.split(r"(?<=\.) ", " ".join(text.split()))
-        said = [sentence for sentence in sentences if "stopped before it is sent" in sentence]
-        assert said, f"{where} no longer says what the guard stops"
-        for sentence in said:
-            missing = [marker for marker in LIVE if f"`{marker}`" not in sentence]
-            assert not missing, f"{where} leaves {missing} out of what the guard lets through"
-
-
-def test_the_decision_llms_client_keeps_no_header_rule_of_its_own() -> None:
-    """`OPENAI_CUSTOM_HEADERS`, `OPENAI_ORG_ID` and `OPENAI_PROJECT_ID` go where one rule says for
-    every client Roboglot builds on OpenAI's SDK (`providers/openai_headers.py`, ADR-0010's
-    amendment of 2026-10-12). The decision LLM's client was written beside a copy of that rule of
-    its own, which kept every line of the variable away from OpenAI's own API too, where the rule
-    sends all three as the SDK sends them, and the pages said what the copy did. So
-    `decisions_api.py` defines none of the rule's pieces and takes them from the module, and a copy
-    that comes back fails here."""
-    source = (REPO / "roboglot" / "agent" / "decision" / "decisions_api.py").read_text(
-        encoding="utf-8"
-    )
-    for piece in (
-        "def is_openai_host(",
-        "def ambient_headers(",
-        "def request_headers(",
-        "def foreign_authorization(",
-        "def foreign_headers(",
-        "OPENAI_HOSTS = ",
-        "ACCOUNT_HEADERS = ",
-    ):
-        assert piece not in source, f"decisions_api.py keeps a piece of the rule again: {piece}"
-    assert "from roboglot.agent.providers.openai_headers import" in source
-
-
-def test_the_hub_says_a_server_nobody_started_reads_as_a_timeout_on_windows() -> None:
-    """Windows refuses a connection to a port on the same machine that nothing listens on only
-    after longer than the stepper's second, so a decision server nobody started is a turn the
-    stepper's own bound ends. Its record then says what the record says of a server too slow to
-    answer. In `on` the turn waits out its second before the pilot LLM is asked, because the stepper
-    is asked first, and in shadow the second runs beside the pilot's call, which goes out at once
-    (`AgentLoop._settle_beside`). The hub said only that such a server costs a turn and never the
-    run, and then that it costs the second in either mode, which shadow no longer does.
-
-    So its section on what a decision LLM may never do says it for Windows, and quotes the record
-    in the stepper's own words for a turn its bound ended, which are read off `stepper._failure`
-    here: a change to those words fails until the hub follows. It says it of a server on your own
-    machine, because a refused connection to 127.0.0.1 is what was timed, and a closed port on
-    another machine was not."""
-    from roboglot.agent.decision.stepper import _failure
-
-    said = _failure(TimeoutError(), ran_out=True)
-    hub = (REPO / "docs" / "guides" / "decision-llms" / "README.md").read_text(encoding="utf-8")
-    section = hub.split("\n## What it is never allowed to do\n", 1)[1].split("\n## ", 1)[0]
-    windows = [" ".join(p.split()) for p in section.split("\n\n") if "On Windows" in p]
-    assert windows, "the hub no longer says what a server nobody started costs on Windows"
-    assert f"`{said}`" in windows[0], f"the hub does not quote the record's own words, {said!r}"
-    assert "not listening" in windows[0], windows[0]
-    assert "In `on` the stepper is asked before the pilot LLM" in windows[0], windows[0]
-    assert "In `shadow` it is asked beside the pilot LLM's call" in windows[0], windows[0]
-    assert "either mode" not in windows[0], windows[0]
-    opening = windows[0].split(". ", 1)[0]
-    assert "on your own machine" in opening, f"the hub says more than was timed: {opening}"
-
-
-def test_no_living_document_claims_the_wrong_number_of_decision_llms() -> None:
-    """Eight is `len(PRESET_NAMES)`, and the README says it in a status cell.
-
-    The same shape as the cloud-provider guard above, and for the same reason: a count in
-    prose is a fact about the code that nothing else would notice going stale."""
-    right = len(PRESET_NAMES)
-    wrong = [word for count, word in _NUMBER_WORDS.items() if count != right]
-    for path in _living_docs():
-        prose = _prose(path.read_text(encoding="utf-8")).lower()
-        for word in wrong:
-            assert f"{word} decision llms" not in prose, (
-                f"{path.name} says {word} decision LLMs and the catalogue has {right}"
-            )
-
-
-#: TypeSafe's confidence page publishes exactly two numbers, 0.5 and 0.9, which are Roboglot's
-#: brake and confirm-gated floors. The read floor at 0.60 and the motion floor at 0.85 are
-#: Roboglot's own, set between those two, and nothing published sits there. The claim that all
-#: four are theirs was written once and then copied onto nine pages and a README row, where it
-#: outlived two rounds of editing, so it is a string now rather than a convention. A number
-#: nobody published is a number nobody has calibrated either, and that is the whole reason
-#: `--decision-mode shadow` exists.
-_FLOORS_ARE_NOT_ALL_PUBLISHED = (
-    "floors are jev's published numbers",
-    "floors are jev's numbers",
-    "these are jev's own published numbers",
-    "floors on this page are jev's published numbers",
-    "floors set on jev's published numbers",
-    "floors are typesafe's published numbers",
-    "every one of them a number typesafe publish",
-    "typesafe's own universal floor",
-    "confidence floors are typesafe's own published numbers",
-)
-#: An ADR body is what was believed on the day it was accepted, and both of these ADRs still
-#: say it there. What has to be true today is the amendment note above the first heading,
-#: which is the house's own correction mechanism, so that is the part read back -- minus
-#: anything in quotation marks, because a note corrects a sentence by quoting it and a
-#: checker that cannot tell a citation from a claim would forbid the fix along with the bug.
-
-
 def _one_line(text: str, *, seams: bool = False) -> str:
     """A file as one lowercase line, with nothing broken by where it happened to wrap.
 
     Two things hide a sentence from a substring check, and both are ordinary formatting rather
     than evasion. Python splits a long message across adjacent string literals, so a warning
-    reading `"... floors are Jev\'s " "published numbers."` carries a quote, a newline and an
-    indent in the middle of its own sentence; that is exactly how the line `--decision-mode
-    on` prints kept the old floor credit through a correction that was looking for it, with
-    the file in scope. And markdown wraps prose at the column, so any sentence long enough
-    falls across two lines and stops matching.
+    carries a quote, a newline and an indent in the middle of its own sentence, and a check that
+    reads the file as written misses the sentence it is looking for. And markdown wraps prose at
+    the column, so any sentence long enough falls across two lines and stops matching.
 
     Literal seams are joined only where `seams` says so, which is for Python sources: in
     markdown, two quotes with a space between them are two quotes and nothing is being
@@ -3676,44 +3260,6 @@ def _one_line(text: str, *, seams: bool = False) -> str:
     if seams:
         text = re.sub(r'"\s*\n\s*"', "", text)
     return " ".join(text.split()).lower()
-
-
-def test_no_living_document_credits_all_four_confidence_floors_to_typesafe() -> None:
-    """Two of the four are Roboglot's own, and the docs have said otherwise twice.
-
-    `https://docs.typesafe.ai/confidence` states 0.5 (genuinely unsure, route to a human) and
-    0.9 (high stakes, proceed with confirmation), and says the right values are domain-specific.
-    Roboglot's brake and confirm floors sit on those. Its read floor (0.60) and motion floor
-    (0.85) sit between them and are nobody's published guidance, so a page that credits all
-    four to a vendor is telling a reader those numbers carry an authority they do not have.
-
-    The history files are exempt the way they always are, with one addition: ADR-0040 and
-    ADR-0043 both state the old claim in their Consequences, and both now carry an amendment
-    note correcting it. A body records what was believed and is left alone. The note is the
-    live document, so the text above the ADR's first heading is what is read back, with
-    quoted spans removed: both notes work by quoting the sentence they are overturning.
-    """
-    # Every source file, not just the stepper's. The one live site this correction missed was
-    # the warning `--decision-mode on` prints, in `roboglot/cli.py`, which said the forbidden
-    # sentence word for word while the guard read markdown and one module. A string a person
-    # reads on their own terminal is the most live site there is.
-    sources = [
-        *sorted((REPO / "roboglot").rglob("*.py")),
-        REPO / "docs" / "adr" / "0040-a-discrete-stepper-in-front-of-the-pilot-llm.md",
-        REPO / "docs" / "adr" / "0043-decision-llms-are-a-wire-format-and-a-data-row.md",
-    ]
-    for path in _living_docs() + sources:
-        text = path.read_text(encoding="utf-8")
-        if "adr" in path.parts:
-            # the metadata line and the amendment notes, which stop at the first section,
-            # and not the sentences they quote in order to overturn them
-            text = re.sub(r'"[^"]*"', "", text.split("\n## ", 1)[0])
-        text = _one_line(text, seams=path.suffix == ".py")
-        for wrong in _FLOORS_ARE_NOT_ALL_PUBLISHED:
-            assert wrong not in text, (
-                f"{path.relative_to(REPO)} says {wrong!r}, but TypeSafe publish only 0.5 and "
-                "0.9; the 0.60 read floor and the 0.85 motion floor are Roboglot's own"
-            )
 
 
 #: What the pages written for the arm said, each beside what the code does. Each read well, and
@@ -5012,12 +4558,6 @@ def test_the_models_pages_name_every_row_in_the_code() -> None:
             assert f"`{name}:{m.id}`" in pilots, f"pilot-llms.md never names {name}:{m.id}"
     for name in LOCAL_NAMES:
         assert f"| `{name}` |" in pilots, f"pilot-llms.md has no row for the {name} preset"
-    decisions = (MODELS_DOCS / "decision-llms.md").read_text(encoding="utf-8")
-    for name in PRESET_NAMES:
-        assert f"| `{name}` |" in decisions, f"decision-llms.md has no row for {name}"
-        assert f"(../guides/decision-llms/{name}.md)" in decisions, (
-            f"decision-llms.md does not link {name}'s own page"
-        )
 
 
 def test_a_rate_read_on_a_day_of_its_own_is_dated_so_on_the_page() -> None:
@@ -5036,8 +4576,6 @@ def test_the_models_pages_say_what_has_never_run() -> None:
     a vendor cannot read as if it had been flown when it has only met a stand-in."""
     pilots = (MODELS_DOCS / "pilot-llms.md").read_text(encoding="utf-8")
     assert "**No OpenRouter LLM has answered a real Roboglot request.**" in pilots
-    decisions = (MODELS_DOCS / "decision-llms.md").read_text(encoding="utf-8")
-    assert "**Nothing here has ever answered a real robot.**" in decisions
 
 
 _PAGES_THAT_COUNT_PICTURES = (
@@ -5183,7 +4721,7 @@ def test_no_living_document_claims_the_wrong_number_of_policy_types() -> None:
 
 
 def test_the_readme_says_which_models_work_after_which_robots_work() -> None:
-    """The three kinds were spread over some twenty-five places in the README, and a
+    """The kinds were spread over some twenty-five places in the README, and a
     reader asking which models Roboglot takes had no one section to read."""
     from roboglot.adapters.policies import FAMILIES
 
@@ -5195,11 +4733,9 @@ def test_the_readme_says_which_models_work_after_which_robots_work() -> None:
     for needle in (
         "docs/models/README.md",
         "### Pilot LLMs",
-        "### Decision LLMs",
         "### Learned policies and VLAs",
         "roboglot policy serve",
         "roboglot policy endpoint up",
-        "--decision-mode shadow",
     ):
         assert needle in section, f"the README's models section does not say {needle!r}"
     for family in FAMILIES:

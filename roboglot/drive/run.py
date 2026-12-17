@@ -28,7 +28,6 @@ from roboglot.drive.lanes import BRAKE_WORDS
 from roboglot.drive.session import Answered, DriveSession, GoalSettings
 from roboglot.glotfile.parser import glot_from_goal
 from roboglot.glotfile.schema import POLICY_TOTAL_MAX_S, POLICY_VERB, Budgets, GlotFile
-from roboglot.verbs.watch import WATCH
 
 if TYPE_CHECKING:
     from roboglot.front import Front
@@ -124,11 +123,6 @@ class DriveArgs:
     host_token: str | None = None
     detector: str | None = None
     llm: str | None = None
-    decision_llm: str | None = None
-    decision_url: str | None = None
-    decision_key: str | None = None
-    """`--decision-key`, the key a decision server of your own is sent in place of the word, as
-    typed: `ROBOGLOT_DECISION_KEY` is read behind it where the decision LLM is resolved."""
     glotfile: str | None = None
     map_address: str | None = None
     yes: bool = False
@@ -149,10 +143,6 @@ class DriveArgs:
     extra_body: str | None = None
     effort: str | None = None
     price: str | None = None
-    decision_mode: str | None = None
-    """As typed. Only this gives a goal a stepper: `ROBOGLOT_DECISION_MODE` is not read here."""
-    decision_frames: bool | None = None
-    """As typed, and read only from the line too: `ROBOGLOT_DECISION_FRAMES` is not read here."""
     memory: bool = False
     memory_dir: str | None = None
     fov_deg: float | None = None
@@ -492,17 +482,6 @@ async def run_drive(
     passed (`team_from_flags(ask_later=True)`), or None where nobody can answer, which refuses
     that robot."""
     from roboglot.adapters.base import backend_name
-    from roboglot.agent.decision.factory import (
-        decision_llm_is_available,
-        make_decision_llm,
-        parse_decision_llm,
-        resolve_decision_address,
-        resolve_decision_frames,
-        resolve_decision_key,
-        resolve_decision_mode,
-        resolve_decision_price,
-    )
-    from roboglot.agent.decision.notices import MODE_ON_UNMEASURED, frames_notice
     from roboglot.agent.providers.factory import make_provider, resolve_llm
     from roboglot.agent.transcript import Transcript, new_run_dir
     from roboglot.glotfile.parser import load_glot
@@ -609,63 +588,6 @@ async def run_drive(
         # `--effort` it takes no setting for, an `--extra-body` that is no JSON object) is
         # refused before anything connects, as `roboglot run` refuses it
         built = make_provider(vendor, llm_id=llm_id, source=llm_source, **llm_kw)
-    # The decision LLM: the fast lane's, as it always was, and a goal's stepper's only where the
-    # command line asks for one. `ROBOGLOT_DECISION_MODE` and `ROBOGLOT_DECISION_FRAMES` are not
-    # read, so a `.env` written for `roboglot run` changes no session, and a session started as
-    # one always was is driven as it always was.
-    named = parse_decision_llm(args.decision_llm)
-    said_off = (args.decision_llm or "").strip().lower() == "off"
-    decision = (
-        resolve_decision_mode(args.decision_mode, named=named is not None, refused=said_off)
-        if (args.decision_mode or "").strip()
-        else "off"
-    )
-    frames = bool(args.decision_frames) and resolve_decision_frames(
-        True,
-        spec=named[0] if named is not None else None,
-        url=args.decision_url,
-        refused=said_off,
-    )
-    stepper = decision != "off" or frames
-    if named is not None and stepper:
-        # an address the named row can never be handed is a typo, refused on every machine, as
-        # `roboglot run` refuses it before it asks whether the decision LLM is here at all
-        resolve_decision_address(named[0], args.decision_url)
-    # a key of your own, refused on every machine where it was typed and could go nowhere a key
-    # of your own goes, as `roboglot run` refuses it, before it asks whether the decision LLM is
-    # here at all
-    resolve_decision_key(
-        args.decision_key,
-        spec=named[0] if named is not None else None,
-        url=args.decision_url,
-        refused=said_off,
-    )
-    chooser_llm = None
-    decision_price = None
-    if named is not None:
-        spec, decision_llm_id = named
-        available, why = decision_llm_is_available(spec, url=args.decision_url)
-        if not available:
-            say(f"{'note':<8} --decision-llm {spec.name} asked for, driving without it: {why}")
-            decision, frames, stepper = "off", False, False
-        else:
-            # one client, the fast lane's and every goal's stepper's: a closed question each,
-            # and the in-process one takes them one at a time (`LayaLLM._predict`). Built to be
-            # shown frames only where they were asked for, and handed a key only where one was
-            # typed, so every other session builds it as a session always has
-            built_with: dict[str, Any] = {}
-            if frames:
-                built_with["frames"] = True
-            if args.decision_key is not None:
-                built_with["key"] = args.decision_key
-            chooser_llm = make_decision_llm(
-                spec, llm_id=decision_llm_id, url=args.decision_url, **built_with
-            )
-            if stepper:
-                try:
-                    decision_price = resolve_decision_price(spec, url=args.decision_url)
-                except ValueError as e:
-                    raise DriveError(str(e)) from None
     # one key for the robot's memory and its places, its registered name or adapter:backend
     memory_key = session_memory_key(name, adapter, plan.memory_keys)
     # the robot's memory for the goals the pilot flies, where --memory asked for it: off in
@@ -681,10 +603,10 @@ async def run_drive(
             "verbs.allow, or drive without --glotfile"
         )
     if plan.files_robots and adopted is not None:
-        # The robot only the --glotfile named, asked about now: once the pilot LLM is built,
-        # the decision LLM resolved and the vla check made, none of which needs anything
-        # connected, so nobody says yes to a robot for a session that is then refused, and
-        # before anything connects. `ask` is there, or the plan would have refused it.
+        # The robot only the --glotfile named, asked about now: once the pilot LLM is built and
+        # the vla check made, neither of which needs anything connected, so nobody says yes to a
+        # robot for a session that is then refused, and before anything connects. `ask` is
+        # there, or the plan would have refused it.
         from roboglot.registry import (
             files_robots_question,
             files_robots_refused,
@@ -808,35 +730,13 @@ async def run_drive(
         # by `is_allowed`, which reads an alias as the verb it names: a `.glot` allowing `walk`
         # allows `move`, and matching the names alone left it out
         verbs = {n: registry.get(n) for n in registry.names() if executor.is_allowed(n)}
-        contract = robot.glot.frontmatter if robot.glot is not None else None
-        # the `.glot`'s own confirm gates, which the fast lane's floors answer to as the run's
-        # stepper's do (`verb_class`)
-        gated = frozenset(
-            registry.canonical(c) for c in (contract.verbs.confirm if contract is not None else ())
-        )
         goal_verbs = sorted(n for n, v in verbs.items() if v.safety_class == GOAL_VERBS_SAFE)
-        # `watch`, which the session withdrew for having nothing to look through, for goals that
-        # do: shown the camera through the decision LLM, as `roboglot run` offers it on a run that
-        # asked for frames, and only where the session's own `.glot`, if it has one, allows it
-        manifest = executor.manifest
-        watch = (
-            frames
-            and manifest is not None
-            and WATCH in manifest.verb_names()
-            and (args.glotfile is None or executor.is_allowed(WATCH))
-        )
-        if watch and WATCH not in goal_verbs:
-            goal_verbs = sorted([*goal_verbs, WATCH])
         settings = GoalSettings(
             max_steps=args.max_steps,
             play=args.play,
             price=args.price,
             memory=memory,
             fov_deg=args.fov_deg,
-            decision=decision,
-            decision_llm=chooser_llm if stepper else None,
-            decision_price=decision_price,
-            decision_frames=frames,
             vla=vla,
             policy=args.policy_url is not None and POLICY_VERB in registry,
         )
@@ -852,18 +752,6 @@ async def run_drive(
                 return make_provider("fake", task_name="goal", goal=goal, **llm_kw)
             return built
 
-        chooser = None
-        if chooser_llm is not None:
-            from roboglot.agent.decision.commands import CommandChooser, offers_for
-            from roboglot.drive.presets import presets_for
-
-            warm = getattr(chooser_llm, "warm", None)
-            if callable(warm):
-                await warm()
-            blurb = executor.manifest.blurb if executor.manifest is not None else ""
-            chooser = CommandChooser(
-                chooser_llm, offers_for(verbs, presets_for(executor.manifest, verbs), gated), blurb
-            )
         from roboglot.drive.terminal import (
             Asker,
             PageAsker,
@@ -879,7 +767,6 @@ async def run_drive(
         drive = DriveSession(
             robot,
             record=record,
-            chooser=chooser,
             pilot=pilot,
             goals=run_dir / "goals",
             goal_verbs=goal_verbs,
@@ -895,10 +782,6 @@ async def run_drive(
         for verb, ways in drive.exact.untaken.items():
             said = lanes.UNTAKEN.format(verb=verb, ways=ways, most=lanes.MAX_KEYS_PER_VERB)
             say(f"{'note':<8} {said}")
-        if frames and chooser_llm is not None:
-            say(f"{'note':<8} {frames_notice(decision, chooser_llm.url, watch=watch)}")
-        if decision == "on":
-            say(f"{'note':<8} {MODE_ON_UNMEASURED}")
         record(
             "run_start",
             glot="drive",
@@ -913,7 +796,6 @@ async def run_drive(
             drive={
                 "presets": {p.name: p.call for p in drive.presets.values()},
                 "brake_words": [w for w in BRAKE_WORDS if w],
-                "decision_llm": getattr(chooser_llm, "name", None),
                 "pilot": vendor,
             },
             # the policy server the arm hands its segments to, as a run's record names it,
@@ -1013,8 +895,7 @@ async def run_drive(
             "reason": reason,
             "steps": executor.budget.steps if executor.budget is not None else 0,
             # the pilot's calls and tokens over its goals, which `roboglot log` prints under the
-            # session. No `cost_usd`: a session's fast lane and a goal's stepper can bill as well
-            # and are not in these, so a total here would be a wrong one.
+            # session. No `cost_usd`: each goal's own summary says what that goal cost.
             "provider": vendor,
             "llm_calls": executor.budget.llm_calls if executor.budget is not None else 0,
             "usage": spent.model_dump() if spent is not None else {},

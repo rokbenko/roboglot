@@ -42,27 +42,6 @@ with a colon of its own survives.
 what they serve. An Ollama that answers is also asked where it put each loaded LLM
 (`GET /api/ps`): all on the GPU, a share of it, or on the CPU.
 
-> [!NOTE]
-> **A decision LLM is not one of these, and this is the page where that is easiest to get
-> wrong.** It answers typed questions about a state and generates no text at all, so it cannot
-> pilot a robot. `--llm` does not take one, and naming one there, `--llm kev` say, is refused
-> as an unknown provider.
->
-> * **Two names are in both lists,** and the flag says which is meant. `--llm local` is an LLM
->   server of your own flying the robot, and `--decision-llm local` a System One server of your
->   own in front of it. `--llm openai` is OpenAI's chat LLMs, and `--decision-llm openai` their
->   Decisions API.
-> * **Several are servers you run on your own machine too,** each with a page under
->   [the hub's table](decision-llms/README.md#the-ones-roboglot-names). A System One server
->   speaks `POST /v1/systemone` rather than OpenAI's Chat Completions, so neither `--base-url`
->   nor `--host` reaches one. `--decision-url` does, on a Jetson too, `--decision-llm` names
->   which one, and `--decision-key` is its key where it checks one, as `--api-key` is the
->   pilot's.
->
-> A decision LLM sits in front of whichever provider you did pick, for the turns whose answer
-> is a choice rather than a number. It is off unless you name one:
-> [guides/decision-llms/README.md](decision-llms/README.md).
-
 ## Server setup
 
 Tool calling has to be switched on in some servers. These are the flags that matter.

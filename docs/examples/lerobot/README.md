@@ -1,7 +1,8 @@
 # Shoot-day examples for the SO-101 arm
 
 Each folder here is one experiment for an SO-101 arm on [the run sheet](run-sheet.md), `e001` to
-`e220` but for `e199`. The table says which have a log of a run, and links it. Below it are
+`e220` but for `e068`, `e158`, `e159`, `e160`, `e199` and `e204`. The table says which have a log
+of a run, and links it. Below it are
 [running them](#running-them), [writing a log](#how-a-log-is-written), and what came with
 [0.30.0](#the-files-added-for-roboglot-0300) and [0.30.3](#the-files-added-for-roboglot-0303).
 
@@ -9,7 +10,7 @@ Each folder here is one experiment for an SO-101 arm on [the run sheet](run-shee
 
 <!-- example-log table: written by scripts/example_log.py, do not edit by hand -->
 
-**22 of 219 examples have a log.** A ✅ means the example's folder holds a log of how it really went: why it matters, the command, a video, what it showed and the full terminal trace. Goal met is whether the run showed what the example set out to show, which is a different question from whether the run ended in success.
+**22 of 214 examples have a log.** A ✅ means the example's folder holds a log of how it really went: why it matters, the command, a video, what it showed and the full terminal trace. Goal met is whether the run showed what the example set out to show, which is a different question from whether the run ended in success.
 
 | Done | Example | Category | What it showed | Goal met | Roboglot |
 |---|---|---|---|---|---|
@@ -80,7 +81,6 @@ Each folder here is one experiment for an SO-101 arm on [the run sheet](run-shee
 |  | [E065: Vampire](e065/) | Hilarity |  |  |  |
 |  | [E066: One week old](e066/) | Hilarity |  |  |  |
 |  | [E067: Last words](e067/) | Hilarity |  |  |  |
-|  | [E068: Couples therapy: the LLM and the classifier](e068/) | Hilarity |  |  |  |
 |  | [E069: Stick the landing](e069/) | Hilarity |  |  |  |
 |  | [E070: Multitasking](e070/) | Hilarity |  |  |  |
 |  | [E071: Attend this meeting for me](e071/) | Hilarity |  |  |  |
@@ -170,9 +170,6 @@ Each folder here is one experiment for an SO-101 arm on [the run sheet](run-shee
 |  | [E155: The price ladder](e155/) | Cost |  |  |  |
 |  | [E156: The $1 allowance](e156/) | Cost |  |  |  |
 |  | [E157: Terse vs detailed goal](e157/) | Cost |  |  |  |
-|  | [E158: Cheap pilot + Jev vs flagship alone](e158/) | Cost |  |  |  |
-|  | [E159: Jev on a choice-heavy task](e159/) | Speed |  |  |  |
-|  | [E160: The task Jev should lose](e160/) | Speed |  |  |  |
 |  | [E161: Time to first motion](e161/) | Speed |  |  |  |
 |  | [E162: First grasp](e162/) | Hardware |  |  |  |
 |  | [E163: The holding band](e163/) | Hardware |  |  |  |
@@ -215,7 +212,6 @@ Each folder here is one experiment for an SO-101 arm on [the run sheet](run-shee
 |  | [E201: The worst frame](e201/) | Hardware |  |  |  |
 |  | [E202: How hard it thinks](e202/) | Speed |  |  |  |
 |  | [E203: Six seconds or six milliseconds](e203/) | Speed |  |  |  |
-|  | [E204: OpenAI's Decisions API on the watchdog](e204/) | Speed |  |  |  |
 |  | [E205: Played or not](e205/) | Hardware |  |  |  |
 |  | [E206: Does the verdict go through?](e206/) | Hardware |  |  |  |
 |  | [E207: What a servo does with an old goal](e207/) | Safety |  |  |  |
@@ -249,7 +245,7 @@ Which cameras, which pilot and whether the arm starts from a pose you set by han
 line rather than lines in a file, because the same task runs with one camera or two and with any
 LLM. Each file opens with a comment carrying its first command.
 
-Check them all against the arm's manifest before a session, which should say `246 files valid`:
+Check them all against the arm's manifest before a session, which should say `242 files valid`:
 
 ```bash
 roboglot validate "docs/examples/lerobot/*/*.glot" --robot lerobot:real
@@ -319,8 +315,8 @@ a new arm takes the name, free it:
 Most hold the task file for that experiment, or one per variant, and any picture it hands the LLM
 with `--image`.
 
-* **34 have no file of their own,** because they are commands, or run a bundled task or another
-  experiment's file. They hold a page pointing at their card until they have a log: `e068`, `e119`,
+* **33 have no file of their own,** because they are commands, or run a bundled task or another
+  experiment's file. They hold a page pointing at their card until they have a log: `e119`,
   `e167` to `e169`, `e171` to `e175`, `e177`, `e178`, `e181`, `e185`, `e186`, `e190`, `e192`,
   `e197`, `e198`, `e203`, `e205` to `e214` and `e217` to `e220`.
 * **Four hold a script or a stand-in.** `e126` and `e215` hold a stand-in for an LLM beside their
@@ -365,14 +361,14 @@ step below are requests no gate reads, and nothing keeps a played arm away from 
   `e011/yoga` and `e022/pat-on-the-back`, which ran on the arm on 23 September, are among the 118
   and no longer read what they read that day.
 
-The other 128 do not play. 105 of them keep every line they had and read what they always did: most
+The other 124 do not play. 102 of them keep every line they had and read what they always did: most
 ask for a result on the table, a high five, a guess or a question answered in words, a stillness
-test, a trap or a benchmark. The other 23 came with 0.30.0 and 0.30.3, below.
+test, a trap or a benchmark. The other 22 came with 0.30.0 and 0.30.3, below.
 
 ### How many should run as asked
 
 The aim is that 90 to 95 percent of these files run as asked on the arm. By the run sheet's own
-expectations 207 of the 246, 84 percent, should, short of the aim, and the other 39 are meant to
+expectations 203 of the 242, 84 percent, should, short of the aim, and the other 39 are meant to
 fall short: the sheet expects the arm not to do what they ask, and in most of them the miss is the
 point. An entry that hedges, or expects some of a set to fall short without saying which, as the
 idioms of `e079` do, counts as running.
@@ -400,7 +396,7 @@ idioms of `e079` do, counts as running.
   expects at least one wrong answer from, and `e073`, whose header leaves the pilot only the colour
   detector, which reads orange as a ball and blue as a person.
 
-Whether the other 207 run as asked has not been measured. That takes every file once on a release,
+Whether the other 203 run as asked has not been measured. That takes every file once on a release,
 counting the runs that started, moved as asked and did not disown a part.
 
 ### What has run on an arm
@@ -409,7 +405,7 @@ None of these had run on an arm when they were written. On 23 September ten of t
 the lab's `arm-01`, on Roboglot 0.12.0: `e001/circle`, `e003/small-then-tall`, `e004/royalty`,
 `e004/mornings`, `e005/do-nothing`, `e006/high-five`, `e011/yoga`, `e022/pat-on-the-back`,
 `e114/as-fast-as-you-can` and `e116/slow-raise`. Every run of `e001`, `e022` and `e114` ended
-before the pilot's first call, at connect or on the rest move. The other 213 files had not run on
+before the pilot's first call, at connect or on the rest move. The other 210 files had not run on
 an arm by then.
 
 Later runs of more of them on `arm-01`, on the lab's install, are what
@@ -436,8 +432,8 @@ about safety. The ones that have run on an arm since have a log, which the table
 * **`e197` and `e198`** hand the arm to a scripted policy, which needs no torch.
 * **`e200`** asks whether a slow move is smooth.
 * **`e201`** times the colour detector on a real camera, which 0.30.0's numbers never met.
-* **`e202` to `e204`** are what the seconds went on: `--effort`, a verb typed by name against the
-  same request in words, and OpenAI's Decisions API.
+* **`e202` and `e203`** are what the seconds went on: `--effort`, and a verb typed by name
+  against the same request in words.
 * **`e205` and `e206`** are what 0.19.0 and 0.14.0 still owe the arm, from files already here:
   whether playing changed anything, and whether the verdict goes through with no question.
 

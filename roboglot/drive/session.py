@@ -1,9 +1,9 @@
 """A drive session: one robot, one command at a time, from a person at the keyboard or a pipe.
 
 Every line goes through the lanes in order, and the first that takes it wins: the brake, the
-session's own words, the exact lane, the fast lane where the session has a decision LLM, and the
-pilot. The executor runs every call with every gate it has, and a person's own command clears
-the verdict gate for its own call and nothing else (`roboglot.safety.PERSONS`). One mover at a
+session's own words, the exact lane, and the pilot. The executor runs every call with every gate
+it has, and a person's own command clears the verdict gate for its own call and nothing else
+(`roboglot.safety.PERSONS`). One mover at a
 time: a command that moves the body ends whatever it finds moving it (`Executor.preempt`), a goal
 included, while a read runs alongside. The brake ends everything at once and waits on none of it.
 """
@@ -49,11 +49,7 @@ from roboglot.safety import (
 )
 
 if TYPE_CHECKING:
-    from roboglot.agent.decision.base import DecisionLLM
-    from roboglot.agent.decision.catalogue import DecisionMode
-    from roboglot.agent.decision.commands import Choice, CommandChooser
     from roboglot.agent.providers.base import LLMProvider, Usage
-    from roboglot.agent.providers.catalogue import Price
     from roboglot.glotfile.schema import GlotFile, GlotFrontmatter
     from roboglot.log import Sink
     from roboglot.mcp_server import RobotSession
@@ -175,14 +171,6 @@ class GoalSettings:
     fov_deg: float | None = None
     """`--fov-deg`, which each goal measures through as the session does. The session told the
     body once, as it connected, and a goal never tells it again (`AttachedBody.lens_given`)."""
-    decision: DecisionMode = "off"
-    """`--decision-mode`: how much a goal's stepper may do. `off` unless the command line said
-    otherwise: `--decision-llm` alone is the fast lane, and never a goal's stepper."""
-    decision_llm: DecisionLLM | None = None
-    """The decision LLM a goal's stepper asks, the fast lane's own client, where a goal has one."""
-    decision_price: Price | None = None
-    decision_frames: bool = False
-    """`--decision-frames`: whether a goal's stepper is shown the camera, and `watch` offered."""
     vla: bool = False
     """`--controller vla`: each goal is one instruction to the arm's learned policy, which a
     scripted pilot hands over and the person driving judges."""
@@ -234,13 +222,12 @@ class Routed:
     verb: str | None = None
     arguments: dict[str, Any] = field(default_factory=dict)
     preset: str | None = None
-    gate: str | None = None
     latency_ms: float = 0.0
     note: str = ""
 
     def record(self) -> dict[str, Any]:
         out: dict[str, Any] = {"lane": self.lane, "latency_ms": self.latency_ms}
-        for name in ("label", "verb", "preset", "gate", "note"):
+        for name in ("label", "verb", "preset", "note"):
             if value := getattr(self, name):
                 out[name] = value
         if self.verb is not None:
@@ -351,7 +338,6 @@ class DriveSession:
         robot: RobotSession,
         *,
         record: Callable[..., None],
-        chooser: CommandChooser | None = None,
         pilot: Callable[[str], LLMProvider] | None = None,
         goals: Path | None = None,
         goal_verbs: Sequence[str] = (),
@@ -365,7 +351,6 @@ class DriveSession:
     ) -> None:
         self.robot = robot
         self.record = record
-        self.chooser = chooser
         self.pilot = pilot
         self.goals = goals
         self.goal_verbs = list(goal_verbs)
@@ -552,7 +537,7 @@ class DriveSession:
                 self.tell(stopped.summary)
 
     def doing(self) -> str:
-        """What the robot is doing now, in a few words, for the fast lane's question."""
+        """What the robot is doing now, in a few words, which `status` answers with."""
         if self._goal is not None:
             return "working on a goal"
         if self._mover is not None:
@@ -620,13 +605,6 @@ class DriveSession:
         if (matched := self.exact.parse(cmd.text)) is not None:
             await self._matched(cmd, matched, "exact")
             return
-        if self.chooser is not None:
-            choice = await self.chooser.choose(cmd.text, self.doing())
-            # the question as it was answered: its confidence, floor and gate, with the person's
-            # yes or no to it in the `routed` row after, are what the floors are measured by
-            self.record("fast", n=cmd.n, **choice.record)
-            if await self._chosen(cmd, choice):
-                return
         await self._run_goal(cmd, lane="pilot")
 
     def _session_says(self, word: str) -> str:
@@ -642,30 +620,6 @@ class DriveSession:
             return self.doing()
         return "goodbye"
 
-    async def _chosen(self, cmd: Command, choice: Choice) -> bool:
-        """What the fast lane's answer comes to. True where it settled the line, False where the
-        pilot takes it."""
-        cmd.decided_at = self.clock()
-        gate = choice.gate
-        if gate in ("taken", "ask") and choice.offer is not None:
-            offer = choice.offer
-            matched = Matched(offer.verb, dict(offer.arguments), offer.label, preset=offer.preset)
-            if gate == "ask" and not await self._asked(f"did you mean {offer.label}?"):
-                self._route(cmd, Routed("fast", label=offer.label, gate=gate, note="declined"))
-                self._end(cmd, Ended("declined", f"not {offer.label}"))
-                return True
-            await self._matched(cmd, matched, "fast", gate=gate)
-            return True
-        if gate == "unclear":
-            self._route(cmd, Routed("fast", gate=gate))
-            self._end(cmd, Ended("unclear", "say it another way"))
-            return True
-        if gate == "pilot_ask" and not await self._asked("should the pilot take this on?"):
-            self._route(cmd, Routed("fast", gate=gate, note="declined"))
-            self._end(cmd, Ended("declined", "not for the pilot"))
-            return True
-        return False
-
     async def _asked(
         self, question: str, *, detail: str | None = None, kind: str = "drive"
     ) -> bool:
@@ -675,15 +629,12 @@ class DriveSession:
 
     # ── running ──
 
-    def _chooser_name(self) -> str:
-        return str(getattr(getattr(self.chooser, "llm", None), "name", None) or "the decision LLM")
-
     def _moves(self, name: str) -> bool:
         executor = self.robot.executor
         verb = executor.registry.get(name)
         return executor._may_move(executor.registry.canonical(name), verb)
 
-    async def _matched(self, cmd: Command, matched: Matched, lane: str, gate: str = "") -> None:
+    async def _matched(self, cmd: Command, matched: Matched, lane: str) -> None:
         if cmd.decided_at is None:
             cmd.decided_at = self.clock()
         routed = Routed(
@@ -692,7 +643,6 @@ class DriveSession:
             verb=matched.verb,
             arguments=dict(matched.arguments),
             preset=matched.preset,
-            gate=gate or None,
         )
         if matched.refused is not None:
             routed.lane, routed.note = "refused", matched.refused
@@ -740,15 +690,9 @@ class DriveSession:
         to_start = round((cmd.started_at - cmd.at) * 1000, 3)
         self.stats.to_start_ms.setdefault(lane, []).append(to_start)
         self.record("started", n=cmd.n, verb=matched.verb, to_start_ms=to_start)
-        # A call the fast lane took without asking is the decision LLM's reading of what the
-        # person typed, and the verdict gate's record says so; one the person said yes to, as
-        # one they typed outright, is theirs.
-        picked_by = self._chooser_name() if lane == "fast" and gate == "taken" else None
         token = _ANSWER.set(answer)
         try:
-            result = await executor.run_verb(
-                matched.verb, matched.arguments, source=cmd.by, picked_by=picked_by
-            )
+            result = await executor.run_verb(matched.verb, matched.arguments, source=cmd.by)
             ended = Ended("ok" if result.ok else "fail", result.summary)
         except Preempted as e:
             ended = Ended("preempted", str(e))
@@ -1051,12 +995,8 @@ class DriveSession:
                     fov_deg=settings.fov_deg,
                     decide=decide,
                     judge=judge,
-                    decision=settings.decision,
-                    decision_llm=settings.decision_llm,
-                    decision_price=settings.decision_price,
                     price=settings.price,
                     play=settings.play,
-                    decision_frames=settings.decision_frames,
                     # the session's own places, so one marked between two goals is there for
                     # the second, and what a goal marks or forgets is kept where the session
                     # keeps a memory: without one a goal changes a copy that lasts as long as it

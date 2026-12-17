@@ -332,7 +332,6 @@ MICRODUCK = Body(
             "quack",
             "gaze",
             "say",
-            "watch",
         }
     ),
     core_texts=MappingProxyType(

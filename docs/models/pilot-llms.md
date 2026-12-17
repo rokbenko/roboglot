@@ -3,8 +3,8 @@
 The pilot is the LLM that flies a run. It reads the robot's manifest and datasheet, says
 whether this body can do the task at all, plans, calls the robot's verbs one turn at a time and
 judges whether the task got done. Every run has one, and it is the only model a run needs. The
-other two kinds a run can have, a decision LLM in front of it and a learned policy that drives
-the arm for it, are on [the models page](README.md).
+other kind a run can have, a learned policy that drives the arm for it, is on
+[the models page](README.md).
 
 ## Naming one
 

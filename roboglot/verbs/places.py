@@ -58,7 +58,7 @@ class MarkPlaceParams(BaseModel):
     @field_validator("note")
     @classmethod
     def _one_line(cls, value: str | None) -> str | None:
-        """One line of words, as `watch`'s target is. The note is kept in the robot's places
+        """One line of words. The note is kept in the robot's places
         file and printed by `roboglot places list` in a later session, so an escape sequence
         in it would be written to a person's terminal, and a second line is where an
         instruction to the next pilot would hide."""

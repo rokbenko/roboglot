@@ -32,7 +32,7 @@ def test_the_pilots_are_the_catalogues_own() -> None:
     assert catalog.llms("anthropic")[0].id == default_llm_for("anthropic")
     assert catalog.llms("ollama") == [], "a local server serves what it was started with"
     assert "ollama" in catalog.local_presets()
-    assert catalog.decision_llms() and catalog.policy_families()
+    assert catalog.policy_families()
 
 
 def test_a_key_comes_from_the_page_then_the_shell_then_dotenv_and_is_only_ever_masked() -> None:

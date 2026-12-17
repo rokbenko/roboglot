@@ -148,9 +148,9 @@ jobs:
       # With the vendors' libraries, because mypy reads a library it cannot find as `Any`: without
       # them a call that no longer fits a new major of anthropic or google-genai types cleanly, and
       # two did, unseen, until a run with the libraries met them.
-      - name: Sync (dev, and Claude's, OpenAI's, Gemini's and TypeSafe's libraries, typed as they are)
+      - name: Sync (dev, and Claude's, OpenAI's and Gemini's libraries, typed as they are)
         id: sync
-        run: uv sync --python ${{ matrix.python }} --extra all --extra decision
+        run: uv sync --python ${{ matrix.python }} --extra all
       - name: Types, as Linux has them
         run: uv run mypy --platform linux
       # whatever the platform before it said, as long as there is an environment to read
@@ -329,11 +329,11 @@ jobs:
         run: |
           set -euo pipefail
           uv venv --python 3.11 "$RUNNER_TEMP/lowest"
-          editable=(-e ".[all,decision]")
+          editable=(-e ".[all]")
           for adapter in adapters/*/; do editable+=(-e "$adapter"); done
           uv pip install --python "$RUNNER_TEMP/lowest" --resolution lowest-direct "${editable[@]}" --group dev
       - name: Which releases this run is about
-        run: uv pip freeze --python "$RUNNER_TEMP/lowest" | grep -iE '^(typer|rich|pydantic|pyyaml|numpy|pillow|segno|python-dotenv|mcp|anyio|cryptography|prompt-toolkit|anthropic|openai|google-genai|typesafe-sdk)=='
+        run: uv pip freeze --python "$RUNNER_TEMP/lowest" | grep -iE '^(typer|rich|pydantic|pyyaml|numpy|pillow|segno|python-dotenv|mcp|anyio|cryptography|prompt-toolkit|anthropic|openai|google-genai)=='
       - name: The suite on them
         run: |
           "$RUNNER_TEMP/lowest/bin/python" -m pytest -n auto -m "not serial" --junitxml="${{ runner.temp }}/junit/tests.xml"
@@ -350,8 +350,8 @@ jobs:
   # the lock move every week, and `test` installs no vendor's library, so this is where a release of
   # one that sends something else is met before a person meets it.
   #
-  # The job has no key and reaches no vendor. The newest Python is here beside the oldest because
-  # from 3.14 on TypeSafe's library compresses a long request by itself.
+  # The job has no key and reaches no vendor. The newest Python is here beside the oldest, the two
+  # ends of what pyproject.toml declares, since a library may send a request differently on either.
   vendors:
     name: vendors · py${{ matrix.python }} · the real libraries, the vendors played on 127.0.0.1
     needs: changes # a pull request of pages alone runs none of this
@@ -376,12 +376,12 @@ jobs:
         with:
           version: "0.13.15"
           enable-cache: true # zizmor: ignore[cache-poisoning] no run here publishes what it builds
-      - name: Sync (dev, Claude's, OpenAI's and Gemini's libraries, and TypeSafe's for the decision LLM)
-        run: uv sync --python ${{ matrix.python }} --extra all --extra decision
+      - name: Sync (dev, and Claude's, OpenAI's and Gemini's libraries)
+        run: uv sync --python ${{ matrix.python }} --extra all
       - name: Which releases this run is about
-        run: uv pip freeze | grep -iE '^(anthropic|openai|google-genai|typesafe-sdk|httpx2?|pydantic)=='
+        run: uv pip freeze | grep -iE '^(anthropic|openai|google-genai|httpx2?|pydantic)=='
       - name: Every request through the real libraries
-        run: uv run pytest tests/test_anthropic_wire.py tests/test_gemini_wire.py tests/test_openai_headers_wire.py tests/test_openrouter_wire.py tests/test_decisions_api_wire.py tests/test_systemone_wire.py --junitxml="${{ runner.temp }}/junit/vendors.xml"
+        run: uv run pytest tests/test_anthropic_wire.py tests/test_gemini_wire.py tests/test_openai_headers_wire.py tests/test_openrouter_wire.py --junitxml="${{ runner.temp }}/junit/vendors.xml"
       - name: Failed tests, in the job's summary
         if: ${{ !cancelled() }}
         run: uv run --no-project python scripts/ci_failed_tests.py "${{ runner.temp }}/junit/vendors.xml"

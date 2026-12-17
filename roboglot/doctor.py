@@ -84,8 +84,6 @@ EXTRAS = {
     "anthropic": ("anthropic", "roboglot[anthropic]"),
     "openai": ("openai", "roboglot[openai] and every OpenAI-compatible vendor"),
     "gemini": ("google.genai", "roboglot[gemini]"),
-    "decision (System One client)": ("typesafe_sdk", "roboglot[decision]"),
-    "laya (in-process decision LLM)": ("laya", "roboglot[laya]"),
     "yolo": ("ultralytics", "roboglot[yolo]"),
     "lan (zeroconf)": ("zeroconf", "roboglot[lan]"),
     "lan (mqtt)": ("paho.mqtt.client", "roboglot[lan]"),
@@ -105,11 +103,8 @@ _LEROBOT_EXTRAS = ("roboglot[lerobot]", "roboglot[lerobot-vla]")
 # torch into a diagnostics command, which is exactly what doctor is not. rustypot is the half of
 # `roboglot[lerobot]` that opens the serial port and drives the arm's motors, a native library
 # doctor has no reason to load, and a lerobot installed without its `[feetech]` extra imports
-# cleanly and then cannot build a follower, so doctor asks for it by name.
-# Laya is here for the same reason as lerobot rather than for its own: it is the one decision
-# LLM that runs in this process, so it carries torch too, and the decision table below prints a
-# version for every row on a machine that is only reading the table. transformers is the half
-# of `roboglot[lerobot-vla]` the arm's own extra lacks, the one a SmolVLA or a pi05 checkpoint
+# cleanly and then cannot build a follower, so doctor asks for it by name. transformers is the
+# half of `roboglot[lerobot-vla]` the arm's own extra lacks, the one a SmolVLA or a pi05 checkpoint
 # loads its tokenizer with in the policy server, and importing it costs seconds. ultralytics
 # brings torch too, and this table is read after the arm's close, with nothing moving and
 # maybe somebody still pressing Ctrl-C (`safety.AfterTheClose`).
@@ -117,7 +112,6 @@ _SDK_BY_METADATA = {
     "anthropic": "anthropic",
     "openai": "openai",
     "google.genai": "google-genai",
-    "typesafe_sdk": "typesafe-sdk",
     "zeroconf": "zeroconf",
     "paho.mqtt.client": "paho-mqtt",
     "roslibpy": "roslibpy",
@@ -133,7 +127,6 @@ metadata says the package is installed."""
 _METADATA_ONLY = {
     "lerobot": "lerobot",
     "rustypot": "rustypot",
-    "laya": "laya",
     "transformers": "transformers",
     "streamlit": "streamlit",
     "ultralytics": "ultralytics",
@@ -254,27 +247,19 @@ class ProviderRow:
     extra: str
     version: str | None
     key: str
-    """Masked, or empty when there is none. `set` for a key of your own (`key_from`), which is
-    shown nowhere, not even masked."""
+    """Masked, or empty when there is none."""
     key_env: str
     key_optional: bool
     """A local server does not need one; a cloud provider cannot run without it."""
     llm_id: str
-    url: str = ""
-    """Where a decision LLM listens, and empty for everything that has no address: every
-    provider, whose vendor owns its own, and `jev`, whose SDK does. `openai` has one, because
-    its backend always hands the SDK the row's address rather than letting it find one."""
     pinned: bool = False
-    """The environment named this LLM rather than the row taking its default: ROBOGLOT_LLM for
-    a provider, the SDK's own variable for a decision LLM that honours one."""
+    """The environment named this LLM rather than the row taking its default: ROBOGLOT_LLM."""
     refused_llm: str = ""
     """A ROBOGLOT_LLM whose LLM half this vendor does not list, which is why `model` is the
     vendor's default and not what the environment asked for."""
     key_from: str = ""
     """The second name the key was found under (`KEY_FALLBACKS`), when `key_env` was empty: the
-    provider reads it there too, so a row that said `key_env unset` would be wrong about a run.
-    For a decision LLM, `ROBOGLOT_DECISION_KEY`, on a row a server of your own answers for, which
-    is sent that key in place of the word."""
+    provider reads it there too, so a row that said `key_env unset` would be wrong about a run."""
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -286,7 +271,6 @@ class ProviderRow:
             "key_from": self.key_from or None,
             "key_optional": self.key_optional,
             "llm_id": self.llm_id,
-            "url": self.url or None,
             "pinned": self.pinned,
             "refused_llm": self.refused_llm or None,
         }
@@ -633,14 +617,6 @@ class DoctorReport:
 
     A vendor that does not exist stops a run before it starts, and the providers table cannot
     show that on its own: the row it would have pinned is the row that is missing."""
-    steppers: list[ProviderRow] = field(default_factory=list)
-    """Decision LLMs. Not providers, and kept out of that list on purpose.
-
-    A decision LLM answers typed questions about a state and generates nothing, so it can
-    never pilot a robot and must never appear under `--llm`. The concrete reason for the
-    separate list is `cloud_keys`, which reads `providers` to say "no key for ...": a machine
-    with no TypeSafe key is not a machine with a problem, because no decision LLM runs unless
-    somebody names one."""
     servers: list[ServerRow] = field(default_factory=list)
     adapters: list[dict[str, Any]] = field(default_factory=list)
     transports: list[TransportRow] = field(default_factory=list)
@@ -686,7 +662,6 @@ class DoctorReport:
             "bundled_tasks": self.bundled_tasks,
             "providers": [p.to_dict() for p in self.providers],
             "llm_env_error": self.llm_env_error or None,
-            "steppers": [s.to_dict() for s in self.steppers],
             "servers": [s.to_dict() for s in self.servers],
             "adapters": self.adapters,
             "transports": [t.to_dict() for t in self.transports],
@@ -1860,68 +1835,6 @@ def collect(
             )
         )
 
-    # Asked for whether or not anybody uses one, because "which decision LLM could run here?"
-    # is a question a reader of this screen should be able to answer without starting a task,
-    # and the answer is almost always "none of them yet". Every row Roboglot names is printed on
-    # a machine with none of them installed: this is a catalogue and not an inventory, so the
-    # missing rows are the informative ones. Nothing here is probed over the network -- the
-    # providers table does not knock on OpenAI either, and these servers do not all publish a
-    # listing endpoint to knock on.
-    from roboglot.agent.decision.catalogue import IN_PROCESS, SYSTEM_ONE
-    from roboglot.agent.decision.factory import (
-        ENV_KEY,
-        find_preset,
-        preset_names,
-        resolve_decision_llm,
-        resolve_decision_url,
-        sends_your_key,
-    )
-
-    own_key = (os.environ.get(ENV_KEY) or "").strip()
-    for decision_name in preset_names():
-        spec = find_preset(decision_name)
-        decision_key = os.environ.get(spec.key_env, "") if spec.key_env else ""
-        # A key of your own is said to be set, and where it came from, on the rows a run with no
-        # --decision-url would send it to in place of the word, and on no other: a vendor's
-        # hosted API is sent its own key, and the row's own cell says whether that one is set.
-        # None of it is shown, not even masked as a vendor's key is: it is a key somebody chose
-        # for a server of their own, short enough perhaps that its ends are most of it, and this
-        # screen is pasted into issues.
-        own_key_goes = bool(own_key) and sends_your_key(spec)
-        where = resolve_decision_url(spec) or ""
-        if spec.backend == IN_PROCESS:
-            # It has no address at all, and a blank cell there reads as an address somebody
-            # forgot to set rather than one that was never wanted.
-            where = "in this process"
-        elif where:
-            # ROBOGLOT_DECISION_URL is a URL a person typed, so it can carry a password in its
-            # userinfo the way --base-url can, and this screen is pasted into issues.
-            where = redacted_url(where)
-        elif spec.backend == SYSTEM_ONE and spec.key_env is None:
-            # `local` is the row that exists to be told an address, and `make_decision_llm`
-            # refuses it without one. The same sentence here as in that refusal, so the fix a
-            # reader copies off this screen is the one the run would have asked them for.
-            where = "unset: --decision-url or ROBOGLOT_DECISION_URL"
-        report.steppers.append(
-            ProviderRow(
-                name=spec.name,
-                extra=f"roboglot[{spec.extra}]" if spec.extra else "",
-                # A plugin was found through its own metadata, so it is installed by
-                # definition and has no import to probe: "?" is this file's word for "here,
-                # and it did not say which version".
-                version=_installed(spec.sdk) if spec.sdk else "?",
-                key="set" if own_key_goes else (_mask(decision_key) if decision_key else ""),
-                key_env=spec.key_env or "",
-                # A server you run yourself wants no key and is sent NO_KEY, so an empty cell
-                # there is not a machine with something missing.
-                key_optional=spec.key_env is None,
-                llm_id=resolve_decision_llm(spec) or "auto (the server names it)",
-                url=where,
-                pinned=bool(spec.llm_env and os.environ.get(spec.llm_env)),
-                key_from=ENV_KEY if own_key_goes else "",
-            )
-        )
-
     answers = asking.answers(_LATE_LLMS)
     for slot in slots:
         if isinstance(slot, ServerRow):
@@ -2344,54 +2257,6 @@ def _providers_table(report: DoctorReport) -> Any:
     return table
 
 
-def _steppers_table(report: DoctorReport) -> Any:
-    """The providers table's shape, so a reader recognises it, and its own section, so nobody
-    reads a decision LLM as something `--llm` takes.
-
-    One row per decision LLM Roboglot names, plus whatever a plugin added, installed or not: the
-    table is here to show what this machine would have to install, so a row for something that
-    is not here yet is the one worth printing. The url column is the difference from the
-    providers table, because most of these are a server somebody runs themselves."""
-    table = ui.table()
-    table.add_column("decision llm", style=ui.STYLES["key"], no_wrap=True)
-    # unwrapped, with the hint on a line of its own: a hint is pasted as a url is, so it is never
-    # cut, and `(roboglot[decision])` is wider than the column a hundred columns would leave it
-    table.add_column("extra", no_wrap=True)
-    table.add_column("key")
-    table.add_column("LLM", overflow="fold")
-    # folded, not elided: a url with an ellipsis through it cannot be pasted into --decision-url
-    table.add_column("url", overflow="fold")
-    for row in report.steppers:
-        extra = (
-            Text(str(row.version), style=ui.STYLES["ok"])
-            if row.version
-            else Text.assemble(("missing", ui.STYLES["warn"]), "\n", (f"({row.extra})", ""))
-        )
-        key: Any
-        if row.key and row.key_from:
-            # a key of your own, said to be set by the name of the variable it came from, in the
-            # words the cells around it use for a vendor's, and none of it shown. That one cell
-            # folds rather than elides, because the name is what a reader looks up, and every
-            # other cell is cut where it always was
-            key = Text(f"{row.key_from} set", style=ui.STYLES["ok"], overflow="fold")
-        elif row.key:
-            key = ui.plain(row.key, style=ui.STYLES["ok"])
-        elif row.key_optional:
-            key = Text("none needed", style=ui.STYLES["muted"])
-        else:
-            key = Text(f"{row.key_env} unset", style=ui.STYLES["muted"])
-        table.add_row(
-            Text(row.name),
-            extra,
-            key,
-            Text(row.llm_id, style=ui.STYLES["ok"] if row.pinned else ""),
-            # muted wherever the cell is a sentence about an address rather than an address,
-            # which is how the servers table prints a preset it was never given one for
-            Text(row.url, style="" if row.url.startswith("http") else ui.STYLES["muted"]),
-        )
-    return table
-
-
 def _servers_table(report: DoctorReport) -> Any:
     table = ui.table()
     table.add_column("preset", style=ui.STYLES["key"], no_wrap=True)
@@ -2607,20 +2472,6 @@ def render(console: Console, report: DoctorReport) -> None:
     console.print(_providers_table(report))
     if report.llm_env_error:
         console.print(Text(report.llm_env_error, style=ui.STYLES["warn"]), soft_wrap=True)
-
-    _section(
-        console,
-        "discrete stepper: decision LLMs (roboglot run --decision-llm; off unless you name one)",
-    )
-    console.print(_steppers_table(report))
-    console.print(
-        ui.plain(
-            "One of these answers the turns that are a choice among calls this body can make. "
-            "Every pose, every sentence and every verdict is still the pilot LLM's "
-            "(docs/guides/decision-llms/README.md).",
-            style=ui.STYLES["muted"],
-        )
-    )
 
     at_host = report.host is not None and bool(report.host.address)
     # the 1.5 s is PROBE_TIMEOUT_S, written out because tests/test_llm_wording.py reads these

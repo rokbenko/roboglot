@@ -1073,7 +1073,6 @@ def build_observation_text(
     inbox: Sequence[Mapping[str, Any]] | None = None,
     inbox_for: str | None = None,
     cameras: Sequence[str] | None = None,
-    stepped: Sequence[str] | None = None,
     nearby: Sequence[str] | None = None,
     places: str | None = None,
 ) -> str:
@@ -1106,15 +1105,6 @@ def build_observation_text(
         # robots met over Robot Passport, already quoted as JSON and held to a budget by the
         # talk glue, which also left a stranger's words out (docs/passport/security.md)
         lines.extend(nearby)
-    if stepped:
-        # Turns the discrete stepper answered while the pilot LLM was not asked (`--decision-mode on`).
-        # None of it is in the pilot LLM's history, because none of it is anything the pilot LLM
-        # said, so this line is the whole of what it knows about that time. It has to say
-        # who chose them: a pilot that thinks it closed the gripper itself will not think
-        # to check.
-        lines.append("While you were not asked, the stepper chose these (newest last):")
-        # each carries the summary of a verb the stepper ran, put on one line as the last verb's is
-        lines.extend(f"- {one_line(line)}" for line in stepped)
     lines.append("Choose exactly one tool.")
     return "\n".join(lines)
 

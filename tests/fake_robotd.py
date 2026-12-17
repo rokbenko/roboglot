@@ -842,8 +842,8 @@ STAND_IN = Body(
     intents=("twist", "skill", "sound"),
     sensors=("tof", "microphone"),
     limits=MappingProxyType({"max_vx": 0.15, "max_vy": 0.1, "max_wz": 0.75}),
-    # No `gaze` or `watch`, since its shim does not answer `robot.look`, and no `grab`, so that a
-    # body with less is offered less.
+    # No `gaze`, since its shim does not answer `robot.look`, and no `grab`, so that a body with
+    # less is offered less.
     verbs=frozenset({"sit", "stand", "kick", "stand_up", "quack", "say"}),
     core_texts=MappingProxyType(
         {
@@ -976,7 +976,6 @@ STAND_IN = Body(
     withheld=MappingProxyType(
         {
             "gaze": _NO_LOOK,
-            "watch": _NO_LOOK,
             "grab": "nobody has said what ground_pick does on the stand-in",
         }
     ),

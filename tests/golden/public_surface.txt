@@ -40,11 +40,6 @@ flag      roboglot drive --vision / --no-vision <switch>
 flag      roboglot drive --extra-body <str>
 flag      roboglot drive --effort <str>
 flag      roboglot drive --price <str>
-flag      roboglot drive --decision-llm <str>
-flag      roboglot drive --decision-url <str>
-flag      roboglot drive --decision-key <str>
-flag      roboglot drive --decision-mode <str>
-flag      roboglot drive --decision-frames / --no-decision-frames <switch>
 flag      roboglot drive --glotfile <str>
 flag      roboglot drive --map-address <str>
 flag      roboglot drive --yes, -y <switch>
@@ -337,11 +332,6 @@ flag      roboglot run --api-key <str>
 flag      roboglot run --vision / --no-vision <switch>
 flag      roboglot run --extra-body <str>
 flag      roboglot run --effort <str>
-flag      roboglot run --decision-llm <str>
-flag      roboglot run --decision-url <str>
-flag      roboglot run --decision-key <str>
-flag      roboglot run --decision-mode <str>
-flag      roboglot run --decision-frames / --no-decision-frames <switch>
 flag      roboglot run --controller <str>
 flag      roboglot run --team <str>
 flag      roboglot run --run-name <str>
@@ -617,14 +607,12 @@ extra     roboglot[all]
 extra     roboglot[alohamini]
 extra     roboglot[anthropic]
 extra     roboglot[cohere]
-extra     roboglot[decision]
 extra     roboglot[deepseek]
 extra     roboglot[gemini]
 extra     roboglot[glm]
 extra     roboglot[grok]
 extra     roboglot[kimi]
 extra     roboglot[lan]
-extra     roboglot[laya]
 extra     roboglot[lerobot]
 extra     roboglot[lerobot-vla]
 extra     roboglot[meta]

@@ -28,14 +28,12 @@ updates:
           - "pytest-*"
           - "coverage"
           - "types-*"
-      # the LLM vendors' SDKs behind the vendor extras and the decision LLM
+      # the LLM vendors' SDKs behind the vendor extras
       vendor-libraries:
         patterns:
           - "anthropic"
           - "openai"
           - "google-genai"
-          - "typesafe-sdk"
-          - "laya"
       # lerobot and what its pins hold back (the ignores below say which), and the radio, serial
       # and wire libraries that talk to a robot
       robot-libraries:

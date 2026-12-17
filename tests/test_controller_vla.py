@@ -688,25 +688,6 @@ ARM = ("--robot", ARM_NAME, "--policy-url", DEAD, "--policy-token", TOKEN)
             ("--goal", "x" * (INSTRUCTION_MAX_CHARS + 1), *ARM), "characters", id="long-goal"
         ),
         pytest.param(("--goal", "one\ntwo", *ARM), "one line of plain text", id="two-lines"),
-        pytest.param(
-            (*GOAL, *ARM, "--decision-llm", "jev"),
-            "no pilot LLM for a decision LLM to step in front of, and --decision-llm names one",
-            id="decision-llm",
-        ),
-        # frames build a decision LLM whatever the mode, and this pilot has none to show one
-        pytest.param(
-            (
-                *GOAL,
-                *ARM,
-                "--decision-llm",
-                "openai",
-                "--decision-mode",
-                "off",
-                "--decision-frames",
-            ),
-            "no pilot LLM for a decision LLM to step in front of, and --decision-llm names one",
-            id="decision-frames",
-        ),
     ],
 )
 def test_a_vla_run_is_refused_before_anything_connects(
@@ -729,17 +710,6 @@ def test_a_vla_run_with_nobody_at_a_terminal_is_refused(
     assert result.exit_code == 1, result.output
     assert "there is no terminal to ask on" in plain_text(result.output)
     assert _no_run(tmp_path)
-
-
-def test_a_decision_llm_in_the_environment_is_refused_by_its_own_name(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(cli, "_can_prompt", lambda: True)
-    monkeypatch.setenv("ROBOGLOT_DECISION_LLM", "jev")
-    result = _cli(tmp_path, *GOAL, *ARM, "--controller", "vla")
-    assert result.exit_code == 1 and "ROBOGLOT_DECISION_LLM names one" in plain_text(result.output)
-    off = _cli(tmp_path, *GOAL, *ARM, "--controller", "vla", "--decision-llm", "off")
-    assert "decision LLM" not in plain_text(off.output), "--decision-llm off opts this run out"
 
 
 def test_a_task_file_that_lists_no_instruction_is_refused(

@@ -44,33 +44,6 @@ with a scripted policy. What it cannot tell you is how the arm moves.
 By default, yes, and nothing changes unless you ask it to. A run's pilot is the provider you
 named, and every verb, every joint angle and every sentence comes from it.
 
-`--decision-llm` is the one exception, and it is off unless you name one. It puts an optional
-non-generative stepper, a decision LLM, in front of the pilot LLM.
-
-* **It answers** the turns whose answer is a choice among calls the body already has: a read,
-  the brake, a gripper, a gaze.
-* **It needs** its own extra and, for a hosted one, its own key.
-* **It cannot** author a number or a sentence, end a run or record a feasibility verdict. It
-  is also not a provider, and `--llm` does not take one.
-
-### Is a decision LLM a second pilot LLM?
-
-No, and that is the whole reason it is allowed near a robot.
-
-* **A pilot LLM generates tokens.** Asking it for a verb means asking it to write one, and it
-  could just as easily write a joint angle.
-* **A decision LLM generates nothing.** It scores the options you hand it against a state and
-  returns which one, with a probability for each. There is no text in the answer, so there is
-  nowhere for an invented verb or an improvised angle to come from.
-
-TypeSafe, whose Jev was the first of them and gave the wire format its name, put it as *"LLMs
-produce words for people. Jev produces typed decisions"*. The same holds for OpenAI's
-Decisions API, the open servers you run yourself, the checkpoint that loads into this process,
-and anything else you point `--decision-url` at, with `--decision-key` for one that checks a key.
-
-[guides/decision-llms/README.md](guides/decision-llms/README.md) says what they do, what they
-deliberately cannot, and roughly what they save.
-
 ### Does `uvx roboglot run … --llm anthropic` work with no extras?
 
 No, and it now takes two of them rather than one. The default install is light on purpose: a
@@ -659,8 +632,6 @@ Any from 3.11 to 3.15. A real SO-101 arm, and the learned policies that drive it
   rows name the Pythons that have one.
 * **CI runs the whole test suite** on all five on Linux, and on 3.11 and 3.15 on macOS and
   Windows, with no robot and no provider's SDK installed.
-* **If you wrote a System One decision server,** the requests to it go compressed from 3.14 on
-  ([guides/decision-llms/local.md](guides/decision-llms/local.md#what-the-wire-format-requires)).
 
 ### Can two different robots share a task?
 
