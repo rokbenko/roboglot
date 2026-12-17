@@ -117,8 +117,11 @@ A detection projects the cube with the camera at the reading plus the jitter, ba
 the nominal camera at the look pose, then adds the bias. The draws decide the bar. In CaaP's
 records the program Nemotron 3.5 Super VL ended with at its default reasoning fails exactly where
 its first detection is off by more than about 9 mm: its 5 failures by 9.4 mm or more, every
-success by 8.2 mm or less. With other draws other placements cross that line, so a bench could
-match each file's count of successes and still differ on most of the failing placements.
+success by 8.2 mm or less. The records' logs show that for 44 of the 45 successes. Placement 113's
+record keeps only the last 12 lines of its log, which leave out its first look, and a re-run of it
+in CaaP's simulator found one detection, 2.6 mm off. With other draws other placements cross that
+line, so a bench could match each file's count of successes and still differ on most of the
+failing placements.
 
 **The detections are checked before the comparison.** CaaP's detections per placement, each
 `detect_cube`'s x, y and yaw with the reading at the call, are captured once from a run of CaaP's
