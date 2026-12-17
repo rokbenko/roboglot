@@ -72,6 +72,7 @@ import numpy as np
 from roboglot_caap.so101 import chain
 from roboglot_caap.so101.dryrun.follower import SimulatedFollower
 from roboglot_caap.so101.kinematics import JointMap, Kinematics
+from roboglot_caap.so101.senses import Reading
 from roboglot_caap.so101.types import JOINTS, Detection
 from roboglot_lerobot.follower import GRIPPER
 
@@ -461,7 +462,7 @@ class World:
             x=float(body.pos[0]), y=float(body.pos[1]), yaw_deg=wrap90(body.yaw_deg), conf=1.0
         )
 
-    def detect_cube(self, reading: object = None) -> Detection | None:
+    def detect_cube(self, reading: Reading | None = None) -> Detection | None:
         """The first item where the camera finds it, or None: CaaP's `detect_cube`
         (backend_sim.py 448-487), drawing on the scene's generator as it did. Without a `Sight`,
         the item's true place, wherever the arm is, unless the jaws hold it."""
@@ -469,8 +470,8 @@ class World:
             sight, body = self.scene.sight, self.bodies[0]
             if sight is None or self._rng is None or self._look is None:
                 return None if body is self.held else self._seen()
-            reading = self.follower.reading()
-            if float(np.max(np.abs(reading[:5] - self._look[:5]))) > sight.tol_deg:
+            joints = self.follower.reading()
+            if float(np.max(np.abs(joints[:5] - self._look[:5]))) > sight.tol_deg:
                 return None
             pos = body.pos
             if body is self.held or pos[2] > body.item.size_m:
@@ -480,7 +481,7 @@ class World:
             if not (x0 - margin <= pos[0] <= x1 + margin and y0 - margin <= pos[1] <= y1 + margin):
                 return None
             jitter = self.jitter
-            cam_pos, cam_rot = self.kin.camera_pose(np.append(reading[:5] + jitter, reading[5]))
+            cam_pos, cam_rot = self.kin.camera_pose(np.append(joints[:5] + jitter, joints[5]))
             uv = self._project(sight, cam_pos, cam_rot, pos)
             if uv is None:
                 return None
@@ -509,7 +510,9 @@ class World:
             self._last = found
             return found
 
-    def refine_cube(self, hover_z: float = 0.05, reading: object = None) -> Detection | None:
+    def refine_cube(
+        self, hover_z: float = 0.05, reading: Reading | None = None
+    ) -> Detection | None:
         """The last detection again while the first item still rests in reach, or None: CaaP's
         `refine_cube` (backend_sim.py 489-498), which cannot see better from a hover because the
         camera rides on the arm. Without a `Sight`, the item's true place."""
@@ -523,7 +526,7 @@ class World:
 
     # ── what is so ──────────────────────────────────────────────────────────────────────
 
-    def is_holding(self, reading: object = None) -> bool:
+    def is_holding(self, reading: Reading | None = None) -> bool:
         """The jaws have an item and the gripper reads more than `Grasp.held_rad` above the low
         end of its range: CaaP's `is_holding` (backend_sim.py 427-428)."""
         with self.lock:
@@ -543,7 +546,7 @@ class World:
             and z < bowl.wall_h_m
         )
 
-    def cube_in_bowl(self, reading: object = None) -> bool:
+    def cube_in_bowl(self, reading: Reading | None = None) -> bool:
         """The first item in the bowl (`in_bowl`)."""
         with self.lock:
             return self.in_bowl(self.bodies[0])

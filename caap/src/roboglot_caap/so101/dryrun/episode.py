@@ -17,6 +17,10 @@ A program passes when it ends with "done", with no time-out and no error, and, i
 judge, CaaP's cube task's, with the judge's checks passed as well. The record keeps CaaP's fields
 where they apply (caap/sim_runner.py 296-340 at 733c0ba), with the sends the step cap cut, the
 answers' timing and the program's hash as CaaP computes it.
+
+`dry_run` is the one call for a program's file: the program runner
+(`roboglot_caap.runner.program.ProgramRunner`) over the world as its `Senses`, and the record.
+`run_episode` plays any runner, as the tests' own scripted ones.
 """
 
 from __future__ import annotations
@@ -29,11 +33,14 @@ import threading
 import time
 from collections.abc import Callable, Mapping
 from dataclasses import asdict, dataclass, field
+from pathlib import Path
 from typing import Any
 
 from roboglot.glotfile.schema import SEGMENT_MAX_S
 from roboglot.transport.base import Intent
 from roboglot.verbs.registry import VerbContext, VerbResult
+from roboglot_caap.runner.policy_host import PolicyHost
+from roboglot_caap.runner.program import Host, ProgramRunner
 from roboglot_caap.so101.dryrun.clock import WorldClock
 from roboglot_caap.so101.dryrun.cube import cube_scene
 from roboglot_caap.so101.dryrun.follower import Servo, SimulatedFollower, follower_config
@@ -461,6 +468,43 @@ def _record(
     )
 
 
+async def dry_run(
+    path: str | Path,
+    settings: Settings | None = None,
+    *,
+    host: Callable[[], Host] | None = None,
+) -> DryRunRecord:
+    """A program's dry run: the file at `path` played by the program runner
+    (`roboglot_caap.runner.program.ProgramRunner`) through the real backend over the world that
+    `settings` give, ADR-0082's by default, and the record of how it ended.
+
+    The file is read as Python reads a source file, its byte-order mark dropped and its line
+    endings made LF, so the text that runs is the text the record's hash is of. The runner plays
+    at `Settings.rate_hz`, counts `Settings.budget_s` of the arm's time, and the skills plan at
+    `Settings.speed_scale`. `host` makes the program's host, the sandbox's own (`PolicyHost`) by
+    default, which starts a program only where ADR-0084 lets it; a host that refuses ends the dry
+    run failed, with its reason. A program the sandbox's check turns away is a ValueError, as the
+    runner raises it, before any arm is built."""
+    settings = settings or Settings()
+    program = Path(path)
+    source = await asyncio.to_thread(program.read_text, encoding="utf-8-sig")
+    config = load_config()
+    config["control"] = dict(config.get("control") or {}) | {"speed_scale": settings.speed_scale}
+
+    def runner_for(world: World, settings: Settings) -> ProgramRunner:
+        return ProgramRunner(
+            source,
+            senses=world,
+            name=program.name,
+            rate_hz=settings.rate_hz,
+            budget_s=settings.budget_s,
+            host=host if host is not None else PolicyHost,
+            config=config,
+        )
+
+    return await run_episode(runner_for, settings, program=source)
+
+
 __all__ = [
     "ANSWER_LIMIT_S",
     "BUDGET_S",
@@ -475,6 +519,7 @@ __all__ = [
     "RunnerFor",
     "Settings",
     "TimedRunner",
+    "dry_run",
     "episode_outcome",
     "outcome_of",
     "program_hash",

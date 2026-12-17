@@ -31,6 +31,7 @@ from roboglot_caap.so101.dryrun.episode import (
     ProgramOutcome,
     Settings,
     TimedRunner,
+    dry_run,
     program_hash,
     run_episode,
 )
@@ -52,6 +53,7 @@ __all__ = [
     "World",
     "WorldClock",
     "cube_scene",
+    "dry_run",
     "judge_cube",
     "program_hash",
     "run_episode",

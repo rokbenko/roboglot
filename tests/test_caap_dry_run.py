@@ -1,14 +1,16 @@
-"""The dry run's parts that run no program, on every system: CaaP's placements and draws, CaaP's
-own detections, the follower's servo and its count of cut sends, the clock, the attach rule, the
-carry, the fall and the judge, and whole episodes through Roboglot's real backend with runners of
-this file's own.
+"""The dry run. Its parts that run no program are tested on every system: CaaP's placements and
+draws, CaaP's own detections, the follower's servo and its count of cut sends, the clock, the
+attach rule, the carry, the fall and the judge, and whole episodes through Roboglot's real backend
+with runners of this file's own. CaaP's seed program, played by the program runner on the four
+placements ADR-0082 names, runs where the sandbox's host starts a program, and skips elsewhere
+with the host's refusal as the reason.
 
 `tests/golden/caap_dry_run_detections.json` is what CaaP's own simulator detected on the seed
 program's four placements and on placement 113 of nemotron-default-reasoning's program, written
 by `scripts/caap_dry_run_detections.py` on CaaP's own interpreter from episodes whose records
 are CaaP's committed ones. The world is held to it twice: with the cube where MuJoCo had it at
-each call, to the last bits, and with the cube where the world rests it, to what MuJoCo's contact
-moved it by.
+each call, to float rounding, and with the cube where the world rests it, to what MuJoCo's
+contact moved it by.
 """
 
 from __future__ import annotations
@@ -27,6 +29,7 @@ from typing import Any
 import numpy as np
 import pytest
 
+from roboglot_caap.runner.policy_host import PolicyHost
 from roboglot_caap.so101.dryrun import (
     Item,
     ProgramOutcome,
@@ -35,11 +38,12 @@ from roboglot_caap.so101.dryrun import (
     World,
     WorldClock,
     cube_scene,
+    dry_run,
     judge_cube,
     program_hash,
     run_episode,
 )
-from roboglot_caap.so101.dryrun.episode import episode_outcome
+from roboglot_caap.so101.dryrun.episode import ANSWER_LIMIT_S, episode_outcome
 from roboglot_caap.so101.dryrun.follower import (
     Servo,
     SimulatedFollower,
@@ -48,6 +52,7 @@ from roboglot_caap.so101.dryrun.follower import (
     travel_for,
 )
 from roboglot_caap.so101.dryrun.world import Body, wrap90
+from roboglot_caap.so101.senses import Reading, Senses
 from roboglot_caap.so101.skills import DEFAULT_POSES, load_config
 from roboglot_caap.so101.types import JOINTS, Detection
 from roboglot_lerobot.arms import ARMS, ROBOT_TYPE
@@ -220,10 +225,11 @@ def test_the_world_answers_the_runners_senses_as_the_runner_asks_them() -> None:
     (roboglot_caap.so101.senses), and the world answers from its follower, which reads the same
     on the world's clock."""
     world = _world()
-    reading = object()
+    assert isinstance(world, Senses)
     look = dict(zip(JOINTS, DEFAULT_POSES["look"], strict=True))
     world.follower.place(look)
     world.step()
+    reading = Reading(tick=1, t=0.1, joints=look, still_s=0.6)
     found = world.detect_cube(reading)
     assert found is not None
     assert world.refine_cube(0.05, reading) == found
@@ -817,3 +823,99 @@ def test_a_programs_hash_is_caaps_policy_hash() -> None:
     assert program_hash(text) == hashlib.sha256(seed.read_bytes()).hexdigest()
     assert program_hash("\ufeff" + text.replace("\n", "\r\n")) == program_hash(text)
     assert program_hash(text.replace("\n", "\r")) == program_hash(text)
+
+
+# ── CaaP's seed program, where the sandbox's host starts one ────────────────────────────────
+
+SEED_PROGRAM = REPO / "caap" / "policies" / "seed_policy.py"
+SEED_RECORDS: dict[int, dict[str, Any]] = {
+    row["seed"]: row
+    for row in (
+        json.loads(line)
+        for line in (HELD_OUT / "seed_policy.jsonl").read_text(encoding="utf-8").splitlines()
+        if line
+    )
+}
+PROBE = "PARAMS = {}\n\ndef run(s):\n    return 'done'\n"
+"""The least program the sandbox's check lets through, which the host runs to say whether it runs
+programs here at all."""
+NUMBER = re.compile(r"-?\d+(?:\.\d+)?")
+HOLD_PCT = 19.016885235940272
+"""Where the jaws stop on CaaP's 30 mm cube, as the gripper's 0 to 100 (CaaP's search on the
+chain's jaw gap): the dry run reads that where CaaP's records read 18.85 to 18.87, MuJoCo's jaws
+driven by the same servo, and 0.0 or near it on nothing where they read 1.05 to 1.06."""
+
+
+def _host_refusal() -> str | None:
+    """Why the sandbox's host runs no program here, in its own words, or None where it runs one."""
+    try:
+        result = PolicyHost(timeout_s=60).run_policy(PROBE, object())
+    except Exception as e:
+        return f"the sandbox runs no program here: {type(e).__name__}: {e}"
+    if result.ok and result.returned == "done":
+        return None
+    return f"the sandbox runs no program here: {result.error}"
+
+
+@pytest.fixture(scope="module")
+def sandbox() -> None:
+    """Skip a test that runs a program's text where the sandbox's host starts no program, with
+    the host's refusal as the reason."""
+    if (why := _host_refusal()) is not None:
+        pytest.skip(why)
+
+
+def _story(log: Sequence[str]) -> list[tuple[str, list[str]]]:
+    """Each line of a program's log as what it says, with its time left out and its numbers
+    masked, and the numbers as it printed them."""
+    said = [line.split("] ", 1)[-1] for line in log]
+    return [(NUMBER.sub("#", line), NUMBER.findall(line)) for line in said]
+
+
+def _unit(printed: str) -> float:
+    """One unit in the last place a number was printed to."""
+    return 10.0 ** -len(printed.partition(".")[2])
+
+
+@pytest.mark.parametrize("seed", [100, 104, 126, 139])
+async def test_the_seed_program_ends_on_its_four_placements_as_caap_recorded(
+    sandbox: None, seed: int
+) -> None:
+    """CaaP's seed program, byte for byte, played by the program runner at ADR-0082's settings,
+    ends as CaaP's simulator recorded it: success, refusals, recoveries and error, what it
+    returned, the segments it marked, where the arm, the jaws and the cube ended, and what its log
+    says happened, line by line, with every number as CaaP printed it to its last place but the
+    jaws' readings. The step cap cuts no send, and no answer takes over 3 s on the wall.
+
+    The log's times are the arm's, and later here than CaaP's: the program runner reads a frame
+    only once the arm has stood still for half a second (roboglot_caap.so101.senses)."""
+    record = await dry_run(SEED_PROGRAM, Settings(seed=seed))
+    want = SEED_RECORDS[seed]
+    assert record.program_hash == hashlib.sha256(SEED_PROGRAM.read_bytes()).hexdigest()
+    assert record.placement == want["placement"] == f"seed{seed}"
+    got = (record.success, record.refusals, record.recoveries, record.error)
+    assert got == (want["success"], want["refusals"], want["recoveries"], want["error"])
+    assert record.passed is want["success"]
+    assert record.cut_sends == 0 and record.sends > 0
+    assert 0 < record.answers["longest_s"] <= ANSWER_LIMIT_S
+    notes, had = record.notes, want["notes"]
+    assert notes["returned"] == had["returned"]
+    assert list(notes["marks"]) == list(had["marks"])
+    assert notes["failing_segment"] == had["failing_segment"]
+    assert notes["timed_out"] is had["timed_out"] is False
+    env, was = notes["env"], had["env"]
+    for key in ("in_bowl", "gripper", "home_dev_deg", "failed_checks"):
+        assert env[key] == was[key], key
+    assert math.dist(env["cube_xyz"], was["cube_xyz"]) < 0.01
+    assert notes["gripper_at_grasp"] == pytest.approx(
+        HOLD_PCT if had["gripper_at_grasp"] > 10 else 0.0, abs=0.05
+    )
+    ours, theirs = _story(notes["log"]), _story(had["log"])
+    assert [line for line, _ in ours] == [line for line, _ in theirs]
+    for (line, numbers), (_, printed) in zip(ours, theirs, strict=True):
+        if "opening" in line:
+            assert float(numbers[-1]) in (round(HOLD_PCT, 1), 0.0), line
+            continue
+        for a, b in zip(numbers, printed, strict=True):
+            assert abs(float(a) - float(b)) <= _unit(b) + 1e-9, (line, numbers, printed)
+    assert notes["runner"]["threads_ended"] is True
