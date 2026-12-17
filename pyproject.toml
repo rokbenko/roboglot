@@ -320,6 +320,9 @@ ignore = ["RUF012", "B008", "UP046", "UP047"]
 # Prose-heavy files: upstream citations and LLM-facing prompt text read better unwrapped.
 "adapters/microduck/src/roboglot_microduck/upstream_api.py" = ["E501"]
 "roboglot/agent/prompts.py" = ["E501"]
+# CaaP's red team writes every hostile program, script and probe out a line of source to a line of
+# the test, as it runs, and its notes as CaaP wrote them.
+"tests/test_caap_sandbox_redteam.py" = ["E501"]
 
 [tool.ruff.format]
 line-ending = "lf"

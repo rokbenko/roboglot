@@ -14,9 +14,10 @@ class RobotBackend(Protocol):
     """Implemented by test fakes, and by the simulated and the real backend still to come over from
     CaaP (its backend_sim.py and backend_real.py).
 
-    All joint values are degrees (gripper 0 closed .. 100 open) in the order of roboglot_caap.so101.types.JOINTS.
-    Backends must be safe to use from one thread only. The real backend is the only thing that
-    may open the serial port or the camera, and only one process may do so at a time."""
+    All joint values are degrees (gripper 0 closed .. 100 open) in the order of
+    roboglot_caap.so101.types.JOINTS. Backends must be safe to use from one thread only. The real
+    backend is the only thing that may open the serial port or the camera, and only one process
+    may do so at a time."""
 
     name: str  # "sim" | "real" | "fake"
     dt: float  # control tick in seconds (0.02 = 50 Hz)

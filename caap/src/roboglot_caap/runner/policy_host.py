@@ -1,9 +1,10 @@
 """Sandbox host: runs LLM-written code in a separate process and forwards Skills calls to this one.
 
 Parent and child talk newline-delimited JSON over the child's stdin/stdout. The code sees a proxy
-`s` whose methods are exactly roboglot_caap.so101.skills.SKILL_NAMES; anything else is rejected, and the AST
-allow-list (roboglot_caap/runner/sandbox.py) runs before the child is even started. The parent enforces a wall-clock
-deadline by killing the child (Windows has no signal.alarm or resource limits).
+`s` whose methods are exactly roboglot_caap.so101.skills.SKILL_NAMES; anything else is rejected,
+and the AST allow-list (roboglot_caap/runner/sandbox.py) runs before the child is even started.
+The parent enforces a wall-clock deadline by killing the child (Windows has no signal.alarm or
+resource limits).
 
     host = PolicyHost(timeout_s=40)
     result = host.run_policy(policy_src, skills)           # one-shot, for sim and real trials
@@ -13,18 +14,21 @@ Run as `python -m roboglot_caap.runner.policy_host` this module is the child. It
 installed package: nothing puts a checkout on its path, and its working directory is not on its path
 either. Keep its imports light: it starts once per episode.
 
-Defence in depth (the AST check is the first wall, these are the others; see tests/test_caap_sandbox_redteam.py):
-  parent  one protocol line is capped (MAX_MESSAGE_CHARS), so are the bytes and the number of skill calls
-          of one run; NaN, Infinity, huge numbers and long strings never reach a Skills object; execute()
-          only takes a plan that plan() returned; a safety stop latches until start() and a policy that
-          keeps running after it is killed; everything that came from the child is bounded and stripped
-          of control characters before it becomes a HostResult; the child gets a scrubbed environment
-  child   print output is bounded; a Job Object caps memory, forbids new processes and silences crash
-          dialogs (Windows); an audit hook blocks files, sockets, processes and string exec even if a
-          future hole in the AST check hands the policy a real module"""
+Defence in depth (the AST check is the first wall, these are the others; see
+tests/test_caap_sandbox_redteam.py):
+  parent  one protocol line is capped (MAX_MESSAGE_CHARS), so are the bytes and the number of skill
+          calls of one run; NaN, Infinity, huge numbers and long strings never reach a Skills
+          object; execute() only takes a plan that plan() returned; a safety stop latches until
+          start() and a policy that keeps running after it is killed; everything that came from
+          the child is bounded and stripped of control characters before it becomes a HostResult;
+          the child gets a scrubbed environment
+  child   print output is bounded; a Job Object caps memory, forbids new processes and silences
+          crash dialogs (Windows); an audit hook blocks files, sockets, processes and string exec
+          even if a future hole in the AST check hands the policy a real module"""
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import itertools
 import json
@@ -49,7 +53,7 @@ from roboglot_caap.so101.types import HostResult, PlanResult, SafetyStop
 _PLAN_KEY = "__plan__"
 _TRACEBACK_LINES = 15
 
-# ---- limits (all documented in tests/test_caap_sandbox_redteam.py) ---------------------------------
+# ---- limits (all documented in tests/test_caap_sandbox_redteam.py) -----------------------------
 MAX_MESSAGE_CHARS = 256 * 1024  # one protocol line, either direction
 MAX_TOTAL_CHARS = 4 * 1024 * 1024  # everything the child sends during one run or snippet
 MAX_CALLS = 2_000  # skill calls during one run or snippet (a real policy makes tens)
@@ -68,7 +72,8 @@ MAX_LOG_LINE_CHARS = 500
 MAX_LOG_CHARS = 40_000
 STOP_GRACE_S = 2.0  # how long a policy may keep running after a safety stop
 CHILD_MEMORY_MB = 512  # commit limit of the child (Windows job object)
-CHILD_CPU_S = 600  # CPU seconds before the OS ends a child nobody is waiting for any more (orphan of a crashed parent)
+# CPU seconds before the OS ends a child nobody is waiting for any more (orphan of a crashed parent)
+CHILD_CPU_S = 600
 
 # the only environment variables the child inherits: no API keys, no tokens, no user paths
 _ENV_KEEP = frozenset(
@@ -170,7 +175,8 @@ class _Rejected(ValueError):
 
 
 class _NonFinite:
-    """What json.loads yields for NaN, Infinity and -Infinity, so that the call can still be answered."""
+    """What json.loads yields for NaN, Infinity and -Infinity, so that the call can still be
+    answered."""
 
 
 _NONFINITE = _NonFinite()
@@ -179,8 +185,9 @@ _FLOOD = object()  # pump -> executor: the child wrote faster than the parent re
 
 
 def _check_durations(name: str, args: list[Any], kwargs: dict[str, Any]) -> None:
-    """A skill runs synchronously in the parent, where the deadline cannot interrupt it, so a policy must not
-    be able to ask for an hour-long `look(duration=...)` or a plan that arrives in a day."""
+    """A skill runs synchronously in the parent, where the deadline cannot interrupt it, so a policy
+    must not be able to ask for an hour-long `look(duration=...)` or a plan that arrives in a
+    day."""
     import inspect
 
     from roboglot_caap.so101.skills import Skills
@@ -208,8 +215,9 @@ def _check_durations(name: str, args: list[Any], kwargs: dict[str, Any]) -> None
 
 
 def _check_value(value: Any, depth: int, budget: list[int]) -> None:
-    """Raise _Rejected unless `value` is plain, small data. Runs in the child (before sending, so the
-    policy gets a precise error) and again in the parent (the real boundary), on whatever arrived."""
+    """Raise _Rejected unless `value` is plain, small data. Runs in the child (before sending, so
+    the policy gets a precise error) and again in the parent (the real boundary), on whatever
+    arrived."""
     budget[0] -= 1
     if budget[0] < 0:
         raise _Rejected(f"more than {MAX_ARG_ITEMS} values in one call")
@@ -245,10 +253,11 @@ def _check_value(value: Any, depth: int, budget: list[int]) -> None:
         _check_value(child, depth + 1, budget)
 
 
-# ------------------------------------------------------------------------ cleaning what the child said
+# -------------------------------------------------------------------- cleaning what the child said
 def _clean(text: Any, limit: int, *, one_line: bool = False) -> str:
-    """Bounded text without control, format (bidi, zero width, tag) or surrogate characters. Everything
-    the child produces ends up in prompts, logs and terminals, so none of it may carry escape sequences."""
+    """Bounded text without control, format (bidi, zero width, tag) or surrogate characters.
+    Everything the child produces ends up in prompts, logs and terminals, so none of it may carry
+    escape sequences."""
     if not isinstance(text, str):
         text = "" if text is None else str(text)
     text = text[: limit * 4 + 16]  # never scan megabytes
@@ -273,9 +282,11 @@ def _bound_log(lines: list[str]) -> list[str]:
     """At most MAX_LOG_LINES lines and MAX_LOG_CHARS characters; keep the head and the tail."""
     if len(lines) > MAX_LOG_LINES:
         half = MAX_LOG_LINES // 2
-        lines = (
-            lines[:half] + [f"... {len(lines) - MAX_LOG_LINES} lines omitted ..."] + lines[-half:]
-        )
+        lines = [
+            *lines[:half],
+            f"... {len(lines) - MAX_LOG_LINES} lines omitted ...",
+            *lines[-half:],
+        ]
     total, kept = 0, []
     for line in lines:
         total += len(line)
@@ -312,8 +323,9 @@ class PolicyHost:
         python: str | None = None,
     ) -> None:
         self.timeout_s = timeout_s
-        # the child's working directory, the parent's own by default: the child reads nothing from it, and
-        # PYTHONSAFEPATH keeps it off the import path, so the child imports this package wherever it runs
+        # the child's working directory, the parent's own by default: the child reads nothing from
+        # it, and PYTHONSAFEPATH keeps it off the import path, so the child imports this package
+        # wherever it runs
         self.cwd = Path(cwd) if cwd else None
         self.python = python or sys.executable
         self._proc: subprocess.Popen[str] | None = None
@@ -339,7 +351,8 @@ class PolicyHost:
             self.stop()
 
     def start(self, skills: Any) -> None:
-        """Spawn the child (persistent mode for the agent baseline). A new child clears a safety stop."""
+        """Spawn the child (persistent mode for the agent baseline). A new child clears a safety
+        stop."""
         self.stop()
         self._skills = skills
         self._latched = False
@@ -370,7 +383,8 @@ class PolicyHost:
         threading.Thread(target=self._pump_stdin, args=(proc, outbox), daemon=True).start()
 
     def exec_snippet(self, code: str, *, timeout_s: float | None = None) -> HostResult:
-        """Run a few statements in the persistent namespace; `returned` is repr of a last expression."""
+        """Run a few statements in the persistent namespace; `returned` is repr of a last
+        expression."""
         errors = check_ast(code, mode="snippet")
         if errors:
             return HostResult(
@@ -398,7 +412,7 @@ class PolicyHost:
             except Exception:
                 pass
 
-    def __enter__(self) -> "PolicyHost":
+    def __enter__(self) -> PolicyHost:
         return self
 
     def __exit__(self, *exc: object) -> None:
@@ -406,11 +420,13 @@ class PolicyHost:
 
     # -- internals -------------------------------------------------------------------------
     def _child_env(self) -> dict[str, str]:
-        """Scrubbed environment: no API keys or tokens, no PYTHONPATH, no user site. The child imports this
-        package as the interpreter has it installed, so no checkout is put on its path."""
+        """Scrubbed environment: no API keys or tokens, no PYTHONPATH, no user site. The child
+        imports this package as the interpreter has it installed, so no checkout is put on its
+        path."""
         env = {k: v for k, v in os.environ.items() if k.upper() in _ENV_KEEP}
         env.update(
-            PYTHONSAFEPATH="1",  # the working directory is not put on sys.path (no shadowing of json.py ...)
+            # the working directory is not put on sys.path (no shadowing of json.py ...)
+            PYTHONSAFEPATH="1",
             PYTHONNOUSERSITE="1",
             PYTHONUTF8="1",
             PYTHONIOENCODING="utf-8",
@@ -426,10 +442,11 @@ class PolicyHost:
         except Exception:
             pass
 
-    def _pump_stdout(self, proc: subprocess.Popen[str], lines: "queue.Queue[Any]") -> None:
+    def _pump_stdout(self, proc: subprocess.Popen[str], lines: queue.Queue[Any]) -> None:
         try:
             while True:
-                # at most one line plus a little: a line without a newline this long is a protocol violation
+                # at most one line plus a little: a line without a newline this long is a protocol
+                # violation
                 line = proc.stdout.readline(MAX_MESSAGE_CHARS + 2)  # type: ignore[union-attr]
                 if not line:
                     break
@@ -446,7 +463,7 @@ class PolicyHost:
             pass
         lines.put(None)
 
-    def _pump_stderr(self, proc: subprocess.Popen[str], sink: "deque[str]") -> None:
+    def _pump_stderr(self, proc: subprocess.Popen[str], sink: deque[str]) -> None:
         try:
             while True:
                 line = proc.stderr.readline(2000)  # type: ignore[union-attr]
@@ -456,7 +473,7 @@ class PolicyHost:
         except Exception:
             pass
 
-    def _pump_stdin(self, proc: subprocess.Popen[str], outbox: "queue.Queue[str | None]") -> None:
+    def _pump_stdin(self, proc: subprocess.Popen[str], outbox: queue.Queue[str | None]) -> None:
         """The only writer to the child. A child that stops reading blocks this thread, never the
         executor, so the deadline and the call caps keep working."""
         try:
@@ -492,9 +509,8 @@ class PolicyHost:
         while True:
             now = time.monotonic()
             if result.safety_stop and stop_deadline is None:
-                stop_deadline = (
-                    now + STOP_GRACE_S
-                )  # the stop is final; do not let the policy dawdle
+                # the stop is final; do not let the policy dawdle
+                stop_deadline = now + STOP_GRACE_S
             remaining = (
                 min(deadline, stop_deadline if stop_deadline is not None else deadline) - now
             )
@@ -521,8 +537,8 @@ class PolicyHost:
             if line is _OVERSIZE or line is _FLOOD:
                 self._kill()
                 result.error = (
-                    f"the policy sent a protocol message larger than {MAX_MESSAGE_CHARS // 1024} KB "
-                    "(too large an argument?)"
+                    "the policy sent a protocol message larger than "
+                    f"{MAX_MESSAGE_CHARS // 1024} KB (too large an argument?)"
                     if line is _OVERSIZE
                     else "the policy flooded the protocol channel"
                 )
@@ -536,9 +552,8 @@ class PolicyHost:
                 break
             data = _parse_line(line)
             if data is None:
-                if line.startswith(
-                    '{"op"'
-                ):  # our own framing, but unreadable: do not wait for a reply
+                # our own framing, but unreadable: do not wait for a reply
+                if line.startswith('{"op"'):
                     self._kill()
                     result.error = "the sandbox sent a malformed protocol message"
                     break
@@ -591,12 +606,9 @@ class PolicyHost:
                 args, kwargs = self._call_arguments(name, data)
                 value = getattr(self._skills, name)(*args, **kwargs)
                 if isinstance(value, PlanResult):
-                    try:
+                    # an unhashable field: that plan cannot be executed, the call itself is fine
+                    with contextlib.suppress(TypeError):
                         self._issued.add(value)
-                    except (
-                        TypeError
-                    ):  # unhashable field: that plan cannot be executed, the call itself is fine
-                        pass
                 reply.update(ok=True, value=_encode(value))
             except _Rejected as exc:
                 reply.update(ok=False, error=f"argument rejected: {exc}")
@@ -613,7 +625,8 @@ class PolicyHost:
         self._send(reply)
 
     def _call_arguments(self, name: str, data: dict[str, Any]) -> tuple[list[Any], dict[str, Any]]:
-        """Validate and decode one call. Raises _Rejected for anything a Skills object should never see."""
+        """Validate and decode one call. Raises _Rejected for anything a Skills object should never
+        see."""
         raw_args, raw_kwargs = data.get("args", []), data.get("kwargs", {})
         if not isinstance(raw_args, list) or not isinstance(raw_kwargs, dict):
             raise _Rejected("malformed call")
@@ -626,7 +639,8 @@ class PolicyHost:
         kwargs = {k: _decode_parent(v) for k, v in raw_kwargs.items()}
         if name == "execute":
             plan = args[0] if args else kwargs.get("plan")
-            # a plan the child made up (a tagged dict, or a refused plan with `ok` flipped) is not a plan
+            # a plan the child made up (a tagged dict, or a refused plan with `ok` flipped) is not
+            # a plan
             if not isinstance(plan, PlanResult) or plan not in self._issued:
                 raise _Rejected(
                     "execute() takes the plan object returned by plan(); this was not one"
@@ -677,8 +691,8 @@ class _ChildSafetyStop(RuntimeError):
 
 
 class _BoundedStdout:
-    """What `print` writes to inside the sandbox: keeps the first MAX_OUTPUT_CHARS characters and drops the
-    rest, so a print loop cannot eat memory or flood the parent."""
+    """What `print` writes to inside the sandbox: keeps the first MAX_OUTPUT_CHARS characters and
+    drops the rest, so a print loop cannot eat memory or flood the parent."""
 
     def __init__(self, limit: int = MAX_OUTPUT_CHARS) -> None:
         self._parts: list[str] = []
@@ -713,10 +727,10 @@ def _clip(text: str, limit: int) -> str:
 
 
 def _limit_child_resources(memory_mb: int = CHILD_MEMORY_MB, cpu_s: float = CHILD_CPU_S) -> bool:
-    """Windows: a job object that caps the commit size and the CPU time of this process, allows no other
-    process and turns crash dialogs off. Without it a `[0] * n` hidden behind a variable can take the
-    machine down, and the child of a crashed parent could spin for ever. Nothing holds on to the handles
-    afterwards. Returns whether the limits are in force."""
+    """Windows: a job object that caps the commit size and the CPU time of this process, allows no
+    other process and turns crash dialogs off. Without it a `[0] * n` hidden behind a variable can
+    take the machine down, and the child of a crashed parent could spin for ever. Nothing holds on
+    to the handles afterwards. Returns whether the limits are in force."""
     if sys.platform != "win32":
         return False
     try:
@@ -776,20 +790,19 @@ def _limit_child_resources(memory_mb: int = CHILD_MEMORY_MB, cpu_s: float = CHIL
         if not job:
             return False
         info = Extended()
-        # PROCESS_MEMORY (0x100) | ACTIVE_PROCESS (0x8) | DIE_ON_UNHANDLED_EXCEPTION (0x400) | PROCESS_TIME (0x2)
+        # PROCESS_MEMORY (0x100) | ACTIVE_PROCESS (0x8) | DIE_ON_UNHANDLED_EXCEPTION (0x400) |
+        # PROCESS_TIME (0x2)
         info.BasicLimitInformation.LimitFlags = 0x100 | 0x8 | 0x400 | 0x2
         info.BasicLimitInformation.ActiveProcessLimit = 1
         info.BasicLimitInformation.PerProcessUserTimeLimit = int(cpu_s * 10_000_000)  # 100 ns units
         info.ProcessMemoryLimit = int(memory_mb) * 1024 * 1024
-        if not k32.SetInformationJobObject(
-            job, 9, ctypes.byref(info), ctypes.sizeof(info)
-        ):  # 9 = extended limits
+        # 9 = extended limits
+        if not k32.SetInformationJobObject(job, 9, ctypes.byref(info), ctypes.sizeof(info)):
             return False
         if not k32.AssignProcessToJobObject(job, k32.GetCurrentProcess()):
             return False
-        k32.SetErrorMode(
-            0x0001 | 0x0002 | 0x8000
-        )  # no critical-error, GP-fault or open-file dialogs
+        # no critical-error, GP-fault or open-file dialogs
+        k32.SetErrorMode(0x0001 | 0x0002 | 0x8000)
         return True
     except Exception:
         return False
@@ -802,9 +815,9 @@ def _limit_child_resources(memory_mb: int = CHILD_MEMORY_MB, cpu_s: float = CHIL
 
 
 _BLOCKED_EVENT_PREFIXES = (
-    "os.", "subprocess.", "socket.", "ctypes.", "shutil.", "winreg.", "msvcrt.", "_winapi.", "urllib.",
-    "http.", "ftplib.", "smtplib.", "telnetlib.", "webbrowser.", "tempfile.", "glob.", "mmap.", "pickle.",
-    "marshal.", "multiprocessing.", "pty.", "resource.",
+    "os.", "subprocess.", "socket.", "ctypes.", "shutil.", "winreg.", "msvcrt.", "_winapi.",
+    "urllib.", "http.", "ftplib.", "smtplib.", "telnetlib.", "webbrowser.", "tempfile.", "glob.",
+    "mmap.", "pickle.", "marshal.", "multiprocessing.", "pty.", "resource.",
 )  # fmt: skip
 _BLOCKED_IMPORTS = frozenset(
     {
@@ -825,10 +838,11 @@ _CODE_SUFFIXES = (".py", ".pyc", ".pyd", ".dll", ".so")
 
 
 def _install_audit_guard() -> None:
-    """Second wall inside the child: if a policy ever got hold of a real module, it still cannot read or
-    write files, open sockets, start processes or run generated code. Allowed: reading Python code from the
-    interpreter and this package (the import system needs it). Must run after every import the child needs:
-    a late import of a module that builds code with eval/exec (collections.namedtuple, dataclasses) fails."""
+    """Second wall inside the child: if a policy ever got hold of a real module, it still cannot
+    read or write files, open sockets, start processes or run generated code. Allowed: reading
+    Python code from the interpreter and this package (the import system needs it). Must run after
+    every import the child needs: a late import of a module that builds code with eval/exec
+    (collections.namedtuple, dataclasses) fails."""
     package_root = Path(__file__).resolve().parents[2]  # the directory that holds `roboglot_caap`
     roots = tuple(
         os.path.normcase(os.path.realpath(p)) + os.sep
@@ -852,7 +866,8 @@ def _install_audit_guard() -> None:
 
     def hook(event: str, args: tuple) -> None:
         if event in ("os.listdir", "os.scandir"):
-            # the import system lists directories of the interpreter and of this package; nothing else
+            # the import system lists directories of the interpreter and of this package; nothing
+            # else
             if args and under_roots(args[0]) is not None:
                 return
             raise PermissionError("listing directories is blocked in the policy sandbox")
@@ -881,7 +896,7 @@ def _install_audit_guard() -> None:
         elif event == "compile":
             if synthetic(args[1]):
                 raise PermissionError("compiling generated code is blocked in the policy sandbox")
-        elif event == "import":
+        elif event == "import":  # noqa: SIM102 (the shape of every event above)
             if str(args[0]).split(".")[0] in _BLOCKED_IMPORTS:
                 raise ImportError(f"import of {args[0]!r} is blocked in the policy sandbox")
 
@@ -891,11 +906,11 @@ def _install_audit_guard() -> None:
 def _child_main() -> None:
     proto_in = sys.stdin
     proto_out = sys.stdout
-    sys.stdout = (
-        _BoundedStdout()
-    )  # whatever the code prints is captured, bounded, and never corrupts the protocol
+    # whatever the code prints is captured, bounded, and never corrupts the protocol
+    sys.stdout = _BoundedStdout()
     ids = itertools.count(1)
-    import ast  # noqa: F401 - imported now so that no import is left for later (the audit guard forbids them)
+    # imported now so that no import is left for later (the audit guard forbids them)
+    import ast
 
     _limit_child_resources()
     _install_audit_guard()
@@ -932,8 +947,9 @@ def _child_main() -> None:
             if not line:
                 os._exit(3)  # the parent is gone
             reply = json.loads(line)
+            # a reply left over from an interrupted call (MemoryError in readline) is dropped
             if reply.get("id") == call_id:
-                break  # a reply left over from an interrupted call (MemoryError in readline) is dropped
+                break
         if not reply.get("ok"):
             if reply.get("safety"):
                 raise _ChildSafetyStop(reply.get("error", "SafetyStop"))
@@ -966,7 +982,8 @@ def _child_main() -> None:
     snippet_ns: dict[str, Any] = {"__builtins__": builtins_ns, "math": math, "s": proxy}
 
     def tail(exc: BaseException) -> str:
-        """Only the policy's own frames, with source lines: that is what the LLM needs to repair it."""
+        """Only the policy's own frames, with source lines: that is what the LLM needs to repair
+        it."""
         frames = [
             f
             for f in traceback.extract_tb(exc.__traceback__)
@@ -1002,7 +1019,7 @@ def _child_main() -> None:
             returned = run(proxy)
             text = "failed: policy returned None" if returned is None else str(returned)
             return {"ok": True, "returned": _clip(text, 4 * MAX_RETURNED_CHARS)}
-        except BaseException as exc:  # noqa: BLE001 - report everything, including SystemExit
+        except BaseException as exc:  # report everything, including SystemExit
             return failure(exc)
 
     def run_snippet(src: str) -> dict[str, Any]:
@@ -1010,15 +1027,17 @@ def _child_main() -> None:
         try:
             tree = ast.parse(src, filename="<snippet>")
             last = None
-            if tree.body and isinstance(tree.body[-1], ast.Expr):
-                last = ast.Expression(tree.body.pop().value)
+            last_stmt = tree.body[-1] if tree.body else None
+            if isinstance(last_stmt, ast.Expr):
+                tree.body.pop()
+                last = ast.Expression(last_stmt.value)
             exec(compile(tree, "<snippet>", "exec"), snippet_ns)
             returned = None
             if last is not None:
                 value = eval(compile(last, "<snippet>", "eval"), snippet_ns)
                 returned = None if value is None else _clip(repr(value), 500)
             return {"ok": True, "returned": returned}
-        except BaseException as exc:  # noqa: BLE001
+        except BaseException as exc:
             return failure(exc)
 
     while True:

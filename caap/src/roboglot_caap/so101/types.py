@@ -3,8 +3,9 @@ change them only through the main session (M), then tell everyone."""
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass, field
-from typing import Any, Literal, Protocol, Sequence
+from typing import Any, Literal, Protocol
 
 JOINTS: tuple[str, ...] = (
     "shoulder_pan",
@@ -85,9 +86,10 @@ class SceneInfo:
 
 @dataclass(frozen=True)
 class CheckResult:
-    """One row of `caap doctor`. Produced by doctor (S1) and hardware checks (S3), rendered by ui (S5)."""
+    """One row of `caap doctor`. Produced by doctor (S1) and hardware checks (S3), rendered by ui
+    (S5)."""
 
-    group: str  # "System" | "Robot and camera" | "Models and keys" | "Simulation"
+    group: str  # `"System" | "Robot and camera" | "Models and keys" | "Simulation"`
     name: str
     status: Literal["pass", "warn", "fail"]
     detail: str = ""

@@ -10,15 +10,17 @@ Units: metres, degrees, seconds. Base frame: x forward, y left, z up. The grippe
 
 This module is imported by every sandbox child process, so it stays light: no numpy, mujoco or yaml
 at import time. The class is backend-agnostic: it only uses the RobotBackend methods, the config,
-the poses and a kinematics object (roboglot_caap.so101.kinematics or anything with the same functions)."""
+the poses and a kinematics object (roboglot_caap.so101.kinematics or anything with the same
+functions)."""
 
 from __future__ import annotations
 
 import inspect
 import math
+from collections.abc import Mapping, Sequence
 from dataclasses import replace
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Mapping, Sequence
+from typing import TYPE_CHECKING, Any
 
 from roboglot_caap.so101.types import JOINTS, Detection, PlanResult, SafetyStop
 
@@ -52,7 +54,7 @@ SKILL_NAMES: tuple[str, ...] = (
 
 # Taught poses live in config/poses.yaml (null = not taught). Until they are taught, the sim and
 # the first real runs use these code defaults: degrees in JOINTS order, gripper 0-100. They were
-# found with tools/reach.py's pose search on the Menagerie model:
+# found with tools/reach.py's pose search on Menagerie's description of the arm:
 #   home   arm raised and folded, gripper open, camera sees little (the safe start and end pose)
 #   look   camera 24 cm above the table, looking down at the spawn box (x 0.15-0.25, y 0.02-0.10)
 #   bowl   tip 10 cm above the bowl centre (0.22, -0.08), approach axis 20 deg off vertical
@@ -108,8 +110,9 @@ def load_config(config_dir: str | Path | None = None) -> dict[str, Any]:
 
 
 def load_poses(config_dir: str | Path | None = None) -> dict[str, Any]:
-    """config/poses.yaml as {name: [6 numbers] | None}, from config_folder(config_dir). The package's
-    own folder holds none, so nothing is taught there and every pose is a code default."""
+    """config/poses.yaml as {name: [6 numbers] | None}, from config_folder(config_dir). The
+    package's own folder holds none, so nothing is taught there and every pose is a code
+    default."""
     import yaml
 
     path = config_folder(config_dir) / "poses.yaml"
@@ -127,7 +130,8 @@ def _fmt(values: Sequence[float]) -> str:
 
 
 class Skills:
-    """Robot skills. All motions are validated and rate-limited; a refused motion never moves the arm."""
+    """Robot skills. All motions are validated and rate-limited; a refused motion never moves the
+    arm."""
 
     def __init__(
         self,
@@ -140,9 +144,9 @@ class Skills:
         speed_scale: float | None = None,
         episode_timeout_s: float | None = None,
     ) -> None:
-        """backend: a RobotBackend. kinematics: roboglot_caap.so101.kinematics or an object with the same
-        plan_waypoints/fk functions (default: the module). config: so101.yaml + task yaml merged
-        (load_config()). poses: poses.yaml content; null entries fall back to DEFAULT_POSES.
+        """backend: a RobotBackend. kinematics: roboglot_caap.so101.kinematics or an object with the
+        same plan_waypoints/fk functions (default: the module). config: so101.yaml + task yaml
+        merged (load_config()). poses: poses.yaml content; null entries fall back to DEFAULT_POSES.
         safety: optional object with check(target_joints_dict); it may raise SafetyStop.
         One instance per episode: telemetry() accumulates."""
         self.backend = backend
@@ -217,7 +221,8 @@ class Skills:
             vals.append(self._open_pct)
         if len(vals) != 6:
             raise ValueError(
-                f"pose {name!r} in poses.yaml must hold 6 numbers (see roboglot_caap.so101.types.JOINTS)"
+                f"pose {name!r} in poses.yaml must hold 6 numbers "
+                "(see roboglot_caap.so101.types.JOINTS)"
             )
         return vals
 
@@ -229,7 +234,7 @@ class Skills:
             raise EpisodeTimeout("episode time budget used up")
         if self._t0 is None:
             self._t0 = self._now()
-        arm = {j: float(v) for j, v in zip(JOINTS, target)}
+        arm = {j: float(v) for j, v in zip(JOINTS, target, strict=False)}
         before = self._now()
         try:
             if self.safety is not None:
@@ -258,7 +263,7 @@ class Skills:
         if seconds <= 0:
             return
         cmd = self._last_cmd if self._last_cmd is not None else self._observed()
-        for _ in range(max(1, int(math.ceil(seconds / self.dt - 1e-9)))):
+        for _ in range(max(1, math.ceil(seconds / self.dt - 1e-9))):
             self._send(cmd)
 
     def _move_joints(self, target: Sequence[float], duration: float, settle_s: float = 0.0) -> None:
@@ -277,10 +282,10 @@ class Skills:
         )
         if total > float(duration) + 0.05:
             self._note(f"move stretched from {duration:.2f} s to {total:.2f} s (speed limit)")
-        n = max(1, int(math.ceil(total / self.dt - 1e-9)))
+        n = max(1, math.ceil(total / self.dt - 1e-9))
         for k in range(1, n + 1):
             s = _sigma(k / n)
-            self._send([c + s * (t - c) for c, t in zip(cur, tgt)])
+            self._send([c + s * (t - c) for c, t in zip(cur, tgt, strict=False)])
         self._hold(settle_s)
 
     def _move_gripper(self, pct: float, duration: float) -> None:
@@ -291,7 +296,7 @@ class Skills:
         delta = abs(tgt[5] - cur[5])
         total = max(float(duration), 1.875 * delta / _GRIPPER_VMAX_PCT_S * 1.02, self.dt)
         self._floor_s += 1.875 * delta / _GRIPPER_VMAX_PCT_S
-        n = max(1, int(math.ceil(total / self.dt - 1e-9)))
+        n = max(1, math.ceil(total / self.dt - 1e-9))
         for k in range(1, n + 1):
             s = _sigma(k / n)
             row = list(cur)
@@ -299,9 +304,10 @@ class Skills:
             self._send(row)
 
     def _settle_jaws(self) -> None:
-        """A real gripper arrives well after its command. A lift that starts on time would start before the
-        cube is squeezed, and is_holding() would say yes while empty jaws are still closing. So wait until the
-        backend says that they stand still. The simulator has no `jaws_moving` and keeps its timing."""
+        """A real gripper arrives well after its command. A lift that starts on time would start
+        before the cube is squeezed, and is_holding() would say yes while empty jaws are still
+        closing. So wait until the backend says that they stand still. The simulator has no
+        `jaws_moving` and keeps its timing."""
         moving = getattr(self.backend, "jaws_moving", None)
         if not callable(moving):
             return
@@ -317,9 +323,8 @@ class Skills:
         self, waypoints: Sequence[Sequence[float]], open_pct: float | None = None
     ) -> PlanResult:
         start = self._observed()
-        if (
-            self._last_cmd is not None
-        ):  # keep squeezing: the command on a held cube is tighter than what is observed
+        # keep squeezing: the command on a held cube is tighter than what is observed
+        if self._last_cmd is not None:
             start[5] = min(float(start[5]), float(self._last_cmd[5]))
         wps = [tuple(float(v) for v in w) for w in waypoints]
         res, traj = self.kin.plan_waypoints(
@@ -494,7 +499,7 @@ class Skills:
     # ---- checks, recovery, logging -----------------------------------------------------------
     def cube_in_bowl(self) -> bool:
         """True if the cube is inside the bowl. Moves to the bowl check pose if needed (about 1 s);
-        if the arm was at home it goes back there afterwards, otherwise it stays at the check pose."""
+        if the arm was at home it goes back there afterwards, otherwise it stays at the check pose."""  # noqa: E501 (the prompt, see skills_docs)
         pose = self._pose("check")
         home = self._pose("home")
         start = self._observed()

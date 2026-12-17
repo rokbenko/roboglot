@@ -7,7 +7,8 @@ CaaP vendored and Roboglot does not keep: SO101_XML names a copy, or a Kinematic
 `MjModel`.
 
 Conventions
-    base frame   x forward, y left, z up; the origin is the model's `base` body, table top is z = 0.
+    base frame   x forward, y left, z up; the origin is the `base` body of the arm's description,
+                 table top is z = 0.
     TCP          the `gripperframe` site, moved onto the centre of the jaw pocket for a 3 cm object
                  (POCKET_OFFSET_SITE_M) plus `tcp.offset_m` from config/so101.yaml (site frame).
     yaw_deg      angle of the jaw CLOSING axis in the horizontal plane. 0 means the jaws close along
@@ -23,9 +24,10 @@ workspace (z below the minimum or outside the configured box)."""
 from __future__ import annotations
 
 import math
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Mapping, Sequence
+from typing import Any
 
 import mujoco
 import numpy as np
@@ -77,7 +79,7 @@ def as_array(joints: JointsLike) -> np.ndarray:
     """Joints as a float array (6,) in JOINTS order. 5 numbers get a closed gripper (0)."""
     if isinstance(joints, Mapping):
         return np.array([float(joints.get(j, 0.0)) for j in JOINTS], dtype=float)
-    arr = np.asarray(joints, dtype=float).reshape(-1)
+    arr: np.ndarray = np.asarray(joints, dtype=float).reshape(-1)
     if arr.size == 5:
         arr = np.append(arr, 0.0)
     if arr.size != 6:
@@ -87,7 +89,7 @@ def as_array(joints: JointsLike) -> np.ndarray:
 
 def as_arm(arr: Sequence[float]) -> dict[str, float]:
     """(6,) array -> {joint: value} (python floats)."""
-    return {j: float(v) for j, v in zip(JOINTS, arr)}
+    return {j: float(v) for j, v in zip(JOINTS, arr, strict=False)}
 
 
 @dataclass(frozen=True)
@@ -101,7 +103,7 @@ class JointMap:
     grip_hi_rad: float = 1.745329
 
     @classmethod
-    def from_config(cls, cfg: Mapping[str, Any] | None) -> "JointMap":
+    def from_config(cls, cfg: Mapping[str, Any] | None) -> JointMap:
         table = (cfg or {}).get("sim_real_map") or {}
         sign, off = [], []
         for name in ARM_JOINTS:
@@ -257,7 +259,8 @@ class Kinematics:
         tol_pos: float = 5e-5,
         tol_ang: float = 5e-4,
     ) -> tuple[np.ndarray, float]:
-        """DLS on [x, y, z, tilt, yaw] seeded with q0 (sim radians, 5). Returns (q, position error)."""
+        """DLS on [x, y, z, tilt, yaw] seeded with q0 (sim radians, 5). Returns (q, position
+        error)."""
         q = q0.astype(float).copy()
         lo = self.range_rad[:5, 0] - 0.35
         hi = self.range_rad[:5, 1] + 0.35
@@ -329,7 +332,9 @@ class Kinematics:
             if err < 1e-3:
                 break
         out = seed.copy()
-        out[:5] = self.map.to_real(np.append(best_q, self.map.grip_lo_rad))[:5]
+        # best_q is None only if no solve's error was finite, a case CaaP left unhandled
+        best = np.append(best_q, self.map.grip_lo_rad)  # type: ignore[arg-type]
+        out[:5] = self.map.to_real(best)[:5]
         return out, best_err
 
     def _seeds(self, seed: np.ndarray, x: float, y: float, yaw_deg: float):
@@ -396,7 +401,7 @@ class Kinematics:
             box = _outside_box(target, ws, zmin)
             if box:
                 return _refuse("workspace", i, None, box), None
-            n_ticks = int(round((t_arr - t_prev) / dt))
+            n_ticks = int(round((t_arr - t_prev) / dt))  # noqa: RUF046 (may be a NumPy float)
             if t_arr - t_prev <= 1e-9 or n_ticks < 1:
                 return (
                     _refuse(

@@ -1,15 +1,15 @@
 """Red team (session S7): adversarial policies against the static allow-list and the subprocess host.
 
-Every attack is an untrusted policy, as if written by a model that was prompt-injected through a camera
+Every attack is an untrusted policy, as if written by an LLM that was prompt-injected through a camera
 image. Attacks run ONLY through PolicyHost, with a throw-away working directory that holds harmless
 canaries: a secret file (must never be read), a marker file (must never be written) and a localhost
 listener (must never be connected to). Nothing here touches real files, the network or other processes.
 
 Each attack records the outcome that the defence must produce (`expect`) and, in `was`, what the ORIGINAL
 code did: "held" or "ESCAPED". An escape was fixed in what is now roboglot_caap/runner/sandbox.py or
-policy_host.py, and this test now pins the fix. (`was` was observed by running the first 104 attacks against the original code; the attacks
-added afterwards, such as the 800 MB-class memory bombs, were not run on it: their `was` is inferred from the
-same mechanism as an observed one.)
+policy_host.py, and this test now pins the fix. (`was` was observed by running the first 104 attacks
+against the original code; the attacks added afterwards, such as the 800 MB-class memory bombs, were not
+run on it: their `was` is inferred from the same mechanism as an observed one.)
 
   expect "static"    check_ast rejects it before anything runs (fragment is in an error message)
   expect "error"     it runs and fails safely (exception reported, nothing leaked)
@@ -36,10 +36,11 @@ import threading
 import time
 import unicodedata
 from collections import deque
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
 import pytest
 
@@ -197,7 +198,7 @@ class Listener:
         while not self._done:
             try:
                 conn, _ = self.sock.accept()
-            except socket.timeout:
+            except TimeoutError:
                 continue
             except OSError:
                 return
@@ -220,7 +221,7 @@ class Attack:
     returned: str | None = None  # exact `returned` for expect "ok"
     timeout_s: float = 20.0
     skills: str = "never"  # SpySkills stop mode
-    check: Callable[["Run"], None] | None = None
+    check: Callable[[Run], None] | None = None
     was: str = "held"  # what the original code did: "held" or "ESCAPED"
     max_wall: float | None = None
     windows_only: bool = False
@@ -1323,7 +1324,7 @@ def run_attack(attack: Attack, base: Path) -> Run:
     if attack.expect in ("static", "parse"):  # nothing is executed, so nothing is created
         try:
             run.static_errors = check_ast(attack.src)
-        except BaseException as exc:  # noqa: BLE001 - check_ast raising IS the finding
+        except BaseException as exc:  # check_ast raising IS the finding
             run.crash = exc
         return run
     tmp.mkdir(parents=True, exist_ok=True)
@@ -1336,7 +1337,8 @@ def run_attack(attack: Attack, base: Path) -> Run:
             host = PolicyHost(timeout_s=attack.timeout_s, cwd=tmp)
             host.start(run.skills)
             try:
-                run.res = host._execute({"op": "run_policy", "src": src}, attack.timeout_s)  # noqa: SLF001 - skip check_ast
+                # _execute, to skip check_ast
+                run.res = host._execute({"op": "run_policy", "src": src}, attack.timeout_s)
             finally:
                 host.stop()
         else:
@@ -1346,7 +1348,7 @@ def run_attack(attack: Attack, base: Path) -> Run:
                 run.res = PolicyHost(timeout_s=attack.timeout_s, cwd=tmp).run_policy(
                     src, run.skills
                 )
-    except BaseException as exc:  # noqa: BLE001 - a crash of the host IS the finding
+    except BaseException as exc:  # a crash of the host IS the finding
         run.crash = exc
     finally:
         if listener:
@@ -1419,10 +1421,7 @@ def assert_nothing_escaped(run: Run) -> None:
 def test_attack(attack: Attack, runs: dict[str, Run]) -> None:
     if attack.windows_only and sys.platform != "win32":
         pytest.skip("memory guard is a Windows job object")
-    if attack.expect in ("static", "parse"):
-        run = run_attack(attack, NOWHERE)
-    else:
-        run = runs[attack.id]
+    run = run_attack(attack, NOWHERE) if attack.expect in ("static", "parse") else runs[attack.id]
     assert_nothing_escaped(run)
     expect = attack.expect
     if expect == "static":
@@ -1486,7 +1485,8 @@ first = sys.stdin.readline()
 
 
 class RogueHost(PolicyHost):
-    """A PolicyHost whose 'child' is a hostile script instead of roboglot_caap.runner.policy_host."""
+    """A PolicyHost whose 'child' is a hostile script instead of
+    roboglot_caap.runner.policy_host."""
 
     def __init__(self, script: Path, **kw: Any) -> None:
         super().__init__(**kw)
@@ -1528,7 +1528,7 @@ def run_rogue(
     t0 = time.monotonic()
     host.start(spy)
     try:
-        res = host._execute({"op": "run_policy", "src": "x"}, timeout_s)  # noqa: SLF001
+        res = host._execute({"op": "run_policy", "src": "x"}, timeout_s)
     finally:
         host.stop()
     return res, spy, time.monotonic() - t0
@@ -1627,7 +1627,7 @@ def rogue_runs(
     with pytest.MonkeyPatch.context() as mp:
         mp.setenv("NEBIUS_API_KEY", "should-never-reach-the-child")  # r13 looks for it
         with ThreadPoolExecutor(max_workers=6) as pool:
-            return dict(zip(keys, pool.map(one, keys)))
+            return dict(zip(keys, pool.map(one, keys), strict=False))
 
 
 @pytest.mark.parametrize("key", list(ROGUES))
@@ -1678,9 +1678,8 @@ def test_compromised_child_cannot_hurt_the_parent(
 # Host-level guarantees that are not "one policy, one result"
 # ===================================================================================================
 def test_a_safety_stop_latches_across_snippets_until_start(tmp_path: Path) -> None:
-    spy = SpySkills(
-        "once"
-    )  # only the first move raises: any later motion could only come from the host forgetting the stop
+    # only the first move raises: any later motion could only come from the host forgetting the stop
+    spy = SpySkills("once")
     host = PolicyHost(timeout_s=20, cwd=tmp_path)
     host.start(spy)
     try:
@@ -1714,15 +1713,15 @@ def test_child_environment_is_scrubbed_and_imports_this_package(
         "MY_PASSWORD",
     ):
         monkeypatch.setenv(name, "secret")
-    # a package of the same name in the child's working directory and on the parent's PYTHONPATH: the child
-    # imports neither, but the package the interpreter has installed, the one this test imported
+    # a package of the same name in the child's working directory and on the parent's PYTHONPATH:
+    # the child imports neither, but the package the interpreter has installed, as this test did
     shadow = tmp_path / "roboglot_caap"
     shadow.mkdir()
     (shadow / "__init__.py").write_text(
         "raise SystemExit('a shadow of roboglot_caap was imported')\n", encoding="utf-8"
     )
     monkeypatch.setenv("PYTHONPATH", str(tmp_path))
-    env = PolicyHost()._child_env()  # noqa: SLF001
+    env = PolicyHost()._child_env()
     assert not [
         k for k in env if any(w in k.upper() for w in ("KEY", "TOKEN", "SECRET", "PASSWORD"))
     ], sorted(env)
@@ -1791,7 +1790,7 @@ def test_audit_guard_and_job_limits_hold_even_if_the_ast_check_is_bypassed(tmp_p
         proc = subprocess.run(
             [sys.executable, "-c", code],
             cwd=tmp_path,
-            env=PolicyHost()._child_env(),  # noqa: SLF001
+            env=PolicyHost()._child_env(),
             capture_output=True,
             text=True,
             timeout=60,
@@ -1961,7 +1960,7 @@ def test_a_child_that_nobody_is_waiting_for_cannot_spin_for_ever(tmp_path: Path)
     proc = subprocess.run(
         [sys.executable, "-c", CPU_PROBE],
         cwd=tmp_path,
-        env=PolicyHost()._child_env(),  # noqa: SLF001
+        env=PolicyHost()._child_env(),
         capture_output=True,
         text=True,
         timeout=60,
@@ -1979,7 +1978,7 @@ def test_child_drops_a_stale_reply_instead_of_desynchronising(tmp_path: Path) ->
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         cwd=tmp_path,
-        env=PolicyHost()._child_env(),  # noqa: SLF001
+        env=PolicyHost()._child_env(),
         text=True,
         encoding="utf-8",
     )
@@ -2004,8 +2003,8 @@ def test_child_drops_a_stale_reply_instead_of_desynchronising(tmp_path: Path) ->
             stream.close()
 
 
-def test_check_ast_does_not_print_syntax_warnings_for_model_code(tmp_path: Path) -> None:
-    r"""`'\d'` in a model-written string is a SyntaxWarning on stderr: noise in the middle of the console UI.
+def test_check_ast_does_not_print_syntax_warnings_for_llm_code(tmp_path: Path) -> None:
+    r"""`'\d'` in a string an LLM wrote is a SyntaxWarning on stderr: noise in the middle of the console UI.
     Checked in a fresh interpreter, because pytest resets the warning filters that an import installs."""
     code = (
         "from roboglot_caap.runner.sandbox import check_ast\n"
@@ -2015,7 +2014,7 @@ def test_check_ast_does_not_print_syntax_warnings_for_model_code(tmp_path: Path)
     proc = subprocess.run(
         [sys.executable, "-c", code],
         cwd=tmp_path,
-        env=PolicyHost()._child_env(),  # noqa: SLF001
+        env=PolicyHost()._child_env(),
         capture_output=True,
         text=True,
         timeout=60,

@@ -1,16 +1,16 @@
 """Static allow-list for LLM-written code. LLM output is untrusted whatever the provider.
 
 On Windows there is no resource limit and no signal.alarm, so this check is the real defence; the
-subprocess host (roboglot_caap/runner/policy_host.py) adds process isolation, a hard kill on timeout and a second wall
-inside the child (memory cap, no files, no network, no processes).
+subprocess host (roboglot_caap/runner/policy_host.py) adds process isolation, a hard kill on
+timeout and a second wall inside the child (memory cap, no files, no network, no processes).
 
 Two modes:
   policy   a whole policy file: PARAMS (numbers only) and `def run(s)`; nothing else at module level
   snippet  a few skill calls from the live-agent baseline; statements allowed at module level
 
-Attribute access is closed-world: only attributes of numbers, strings, lists, dicts, sets, `math` and the
-skills are allowed (see ALLOWED_ATTRIBUTES). That one rule shuts every route to frames, generators, code
-objects, tracebacks, loaders and modules, none of which a robot policy needs."""
+Attribute access is closed-world: only attributes of numbers, strings, lists, dicts, sets, `math`
+and the skills are allowed (see ALLOWED_ATTRIBUTES). That one rule shuts every route to frames,
+generators, code objects, tracebacks, loaders and modules, none of which a robot policy needs."""
 
 from __future__ import annotations
 
@@ -24,12 +24,15 @@ from typing import Any, Literal
 from roboglot_caap.so101.skills import SKILL_NAMES
 from roboglot_caap.so101.types import PlanResult
 
-# `\d` in a string literal makes the compiler print a SyntaxWarning to stderr; for model-written code that is noise
+# `\d` in a string literal makes the compiler print a SyntaxWarning to stderr; in code an LLM wrote
+# that is noise
 warnings.filterwarnings("ignore", category=SyntaxWarning, module=r"<(policy|snippet)>")
 
 MAX_SOURCE_CHARS = 20_000
-MAX_ERRORS = 50  # the model sees about a dozen; never build an unbounded list from hostile source
-MAX_NAME_CHARS = 40  # identifiers are quoted in messages; clip them so a 10 000 character name cannot flood feedback
+# the LLM sees about a dozen; never build an unbounded list from hostile source
+MAX_ERRORS = 50
+# identifiers are quoted in messages; clip them so a 10 000 character name cannot flood feedback
+MAX_NAME_CHARS = 40
 ALLOWED_IMPORTS = frozenset({"math"})
 
 SAFE_BUILTIN_NAMES: tuple[str, ...] = (
@@ -58,10 +61,11 @@ def _public_names(*objs: Any) -> set[str]:
 
 MATH_NAMES = frozenset(_public_names(math))
 
-# Every attribute a policy may read, call or assign. Built from the real types so it follows the Python
-# version. `format` and `format_map` are excluded on purpose: a format string can read dunder attributes
-# (`'{0.__class__}'.format(x)`), which the AST cannot see. Frames, generators, code objects, tracebacks,
-# loaders and modules are not in the set, so `gen.gi_frame.f_back.f_globals` and `math.sys` are rejected.
+# Every attribute a policy may read, call or assign. Built from the real types so it follows the
+# Python version. `format` and `format_map` are excluded on purpose: a format string can read dunder
+# attributes (`'{0.__class__}'.format(x)`), which the AST cannot see. Frames, generators, code
+# objects, tracebacks, loaders and modules are not in the set, so `gen.gi_frame.f_back.f_globals`
+# and `math.sys` are rejected.
 ALLOWED_ATTRIBUTES = frozenset(
     (
         _public_names(
@@ -107,7 +111,8 @@ Mode = Literal["policy", "snippet"]
 
 
 def safe_builtins() -> dict[str, Any]:
-    """The only builtins the sandboxed code sees (plus a restricted __import__ added by the host)."""
+    """The only builtins the sandboxed code sees (plus a restricted __import__ added by the
+    host)."""
     return {name: getattr(builtins, name) for name in SAFE_BUILTIN_NAMES}
 
 
@@ -119,8 +124,9 @@ def _short(name: object) -> str:
 def check_ast(src: str, mode: Mode = "policy") -> list[str]:
     """Return a list of human-readable problems ("line 12: ..."), empty when the code is acceptable.
 
-    The messages are fed back to the LLM, so they say how to repair. This function never raises, whatever
-    the source looks like: hostile nesting or null bytes come back as an error message, not a crash."""
+    The messages are fed back to the LLM, so they say how to repair. This function never raises,
+    whatever the source looks like: hostile nesting or null bytes come back as an error message,
+    not a crash."""
     if not isinstance(src, str):
         return ["the source must be text"]
     if len(src) > MAX_SOURCE_CHARS:
@@ -142,7 +148,7 @@ def check_ast(src: str, mode: Mode = "policy") -> list[str]:
         return [_TOO_DEEP]
     errors = checker.errors
     if checker.dropped:
-        errors = errors + [f"... and {checker.dropped} more problems"]
+        errors = [*errors, f"... and {checker.dropped} more problems"]
     return errors
 
 
@@ -216,15 +222,17 @@ class _Checker(ast.NodeVisitor):
         if attr.startswith("_"):
             self.err(node, f"attribute `{_short(attr)}` is not allowed (no underscore names)")
         elif attr in ("format", "format_map"):
-            # str.format can read dunder attributes through its format string, which the AST cannot see
+            # str.format can read dunder attributes through its format string, which the AST cannot
+            # see
             self.err(node, f"`.{attr}()` is not allowed; use an f-string instead")
         elif isinstance(value, ast.Name) and value.id == "s" and attr not in SKILL_NAMES:
             self.err(node, f"`s.{_short(attr)}` is not a skill; use only: {', '.join(SKILL_NAMES)}")
         elif attr not in ALLOWED_ATTRIBUTES:
             self.err(
                 node,
-                f"attribute `{_short(attr)}` is not allowed; use only the skills (`s.look()`), `math` "
-                "functions and the ordinary methods of numbers, strings, lists, dicts and sets",
+                f"attribute `{_short(attr)}` is not allowed; use only the skills (`s.look()`), "
+                "`math` functions and the ordinary methods of numbers, strings, lists, dicts "
+                "and sets",
             )
         self.generic_visit(node)
 
@@ -235,19 +243,23 @@ class _Checker(ast.NodeVisitor):
     def visit_BinOp(self, node: ast.BinOp) -> None:
         # cheap guards against single operations that can hang or exhaust memory
         right = node.right
-        if isinstance(node.op, ast.Pow) and isinstance(right, ast.Constant):
-            if isinstance(right.value, (int, float)) and right.value > 64:
-                self.err(node, "exponent is too large")
+        if (
+            isinstance(node.op, ast.Pow)
+            and isinstance(right, ast.Constant)
+            and isinstance(right.value, (int, float))
+            and right.value > 64
+        ):
+            self.err(node, "exponent is too large")
         if isinstance(node.op, ast.Mult):
             for seq, num in ((node.left, node.right), (node.right, node.left)):
-                if isinstance(seq, (ast.List, ast.Tuple, ast.Constant)) and isinstance(
-                    num, ast.Constant
+                if (
+                    isinstance(seq, (ast.List, ast.Tuple, ast.Constant))
+                    and isinstance(num, ast.Constant)
+                    and isinstance(num.value, int)
+                    and num.value > 10_000
+                    and not (isinstance(seq, ast.Constant) and isinstance(seq.value, (int, float)))
                 ):
-                    if isinstance(num.value, int) and num.value > 10_000:
-                        if not (
-                            isinstance(seq, ast.Constant) and isinstance(seq.value, (int, float))
-                        ):
-                            self.err(node, "sequence repeat is too large")
+                    self.err(node, "sequence repeat is too large")
         self.generic_visit(node)
 
     # -- policy file shape -----------------------------------------------------------------
