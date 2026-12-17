@@ -45,6 +45,7 @@ WHOLE_FILES: dict[str, str] = {
     r"scripts/example_log\.py": "holds the pattern, and reads the key an older run wrote",
     # history
     r"docs/adr/0030-.*|docs/adr/0047-.*": "ADRs about the simulators, kept as written",
+    r"caap/(results|policies)/.*": "CaaP 0.1's evidence, kept byte for byte as it was measured",
     # policies
     r"adapters/lerobot/src/roboglot_lerobot/policy/.*": "learned policies",
     r"roboglot/adapters/policies\.py": "learned policies",
@@ -602,8 +603,11 @@ def test_text_about_every_kind_of_model_says_models() -> None:
     """0.32.0 wrote `LLMs and policies` where the word meant every kind of model a run can have,
     and named a folder and a command for LLMs that list policies too. They say models again, and
     a sentence that counts the kinds as LLMs and a policy fails here. A released section of the
-    changelog and a run's log keep what they said."""
-    kept = re.compile(r"CHANGELOG\.md|docs/examples/lerobot/e\d+/.*|tests/test_llm_wording\.py")
+    changelog, a run's log and CaaP 0.1's evidence keep what they said."""
+    kept = re.compile(
+        r"CHANGELOG\.md|docs/examples/lerobot/e\d+/.*|caap/(results|policies)/.*"
+        r"|tests/test_llm_wording\.py"
+    )
     found = []
     for path in git_ls_files(REPO, "--cached", "--others", "--exclude-standard"):
         if not READ.fullmatch(path) or kept.fullmatch(path):

@@ -1719,15 +1719,22 @@ def _may_change(path: Path) -> str:
 
 def _markdown_files() -> list[Path]:
     """Every Markdown file in the repository, the dated ones among them, since a table GitHub
-    cuts short is cut short in an ADR as much as on a living page.
+    cuts short is cut short in an ADR as much as on a living page. CaaP 0.1's evidence is left
+    out: `caap/results/` and `caap/policies/` are kept byte for byte as CaaP measured them, so a
+    row there could be mended nowhere.
 
     Walked rather than globbed, so the virtual environments are never entered. A hidden
     directory is not the repository's own, `.github` aside: `.pytest_cache` writes a README of
     its own, and a virtual environment carries its packages' files."""
+    evidence = {REPO / "caap" / "results", REPO / "caap" / "policies"}
     found: list[Path] = []
     for root, dirs, files in os.walk(REPO):
         dirs[:] = [
-            d for d in dirs if (d == ".github" or not d.startswith(".")) and d != "node_modules"
+            d
+            for d in dirs
+            if (d == ".github" or not d.startswith("."))
+            and d != "node_modules"
+            and Path(root, d) not in evidence
         ]
         found += [Path(root) / name for name in files if name.endswith(".md")]
     return sorted(found)
@@ -2144,7 +2151,9 @@ def test_no_document_still_promises_a_removal_that_happened() -> None:
 #: document may not offer any of it, and neither may anything a person reads or runs: the
 #: package, the adapters, roboglot-caap, the bridges, the scripts, the task files, the issue
 #: templates and the workflows. The history files keep them, and the tests that prove each is
-#: refused name them.
+#: refused name them. So does CaaP 0.1's evidence, which is not read here: `caap/results/`
+#: quotes the CaaP command that made its held-out records, `--seeds` and all, and is kept byte
+#: for byte as CaaP measured it.
 #: `--gif` alone is not here, since `scripts/example_log.py` takes one of its own, a clip made
 #: from a video of the arm; nor are `--seed` and `--live`, which `roboglot onboard` keeps.
 _SIMULATOR_SPELLINGS = (

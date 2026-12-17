@@ -24,6 +24,12 @@ CaaP's first files, from its commit `733c0ba`, in two parts:
 
 Nothing in Roboglot runs any of it yet, and it adds no command.
 
+CaaP 0.1's evidence came from the same commit, byte for byte.
+[`caap/results/`](../../../caap/results/) holds what CaaP measured on 2 December 2026, in its test
+bench and on the arm, with the programs the LLMs wrote, and `caap/policies/seed_policy.py` is the
+baseline written by hand. Neither is in a wheel or an sdist, and nothing here edits them: a fix
+would change what was measured.
+
 ## What it is not
 
 - **No robot adapter.** It declares no `roboglot.adapters` entry point, so
