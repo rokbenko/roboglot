@@ -659,9 +659,9 @@ pinned checkpoint from its cache without asking. A project's `.env` that names t
 turns on Hugging Face's staging Hub, is [refused](#what-a-projects-env-may-choose) before
 anything is fetched, and one that names the cache is said on stderr, naming the file.
 
-### Programs an LLM wrote
+### Programs for the arm
 
-**No released Roboglot runs a program an LLM wrote.** Roboglot is taking in CaaP, Code as a
+**No released Roboglot runs such a program yet.** Roboglot is taking in CaaP, Code as a
 Policy, as a package of its own, `roboglot-caap`: a Python program for one task, which a person or
 an LLM wrote, is tried in a dry run over a simulated arm, and the arm runs it with no LLM call
 ([ADR-0081](docs/adr/0081-caap-joins-as-a-tenth-package-and-a-program-reaches-the-arm-as-a-policy.md)).

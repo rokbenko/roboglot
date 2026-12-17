@@ -10,8 +10,10 @@ the policy server, the arm's cell, a guide and a short README section. The polic
 `program:PATH`, one file or a folder of them, where the instruction names a folder's file, and the
 server serves a file only after the same file, by its hash, passed a dry run for that arm's cell.
 Paused with the benchmarks, and kept below as the design they return to: stage 3's loop in which an
-LLM writes programs and its commands, a verb of a program's own, wire version 2, task files at
-`glot: 5` and the README's full section. A roadmap file beside the guide will say what each needs.
+LLM writes programs and its commands, CaaP's camera detector (`perception.py`), a verb of a
+program's own, wire version 2, task files at `glot: 5` and the README's full section. Until a
+detector returns, `look()` and `detect_cube()` answer from a named spot in the arm's cell. A
+roadmap file beside the guide will say what each paused part needs.
 
 ## Context
 

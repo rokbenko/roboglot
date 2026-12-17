@@ -1,13 +1,15 @@
 # ADR-0084: Code an LLM wrote runs only in a sandboxed child process, never in the core or the arm's process
 
-**Status:** accepted, amended · **Date:** 2026-12-17 · Follows [ADR-0048](0048-policies-are-the-arms-executor.md) (a checkpoint, which is code, never loads in the process that owns the arm's bus) · Not yet implemented: the sandbox, its host and its caps land in stage 1 of the merge ([ADR-0081](0081-caap-joins-as-a-tenth-package-and-a-program-reaches-the-arm-as-a-policy.md)), and no released Roboglot runs a program an LLM wrote · Documented in [SECURITY.md](../../SECURITY.md#programs-an-llm-wrote)
+**Status:** accepted, amended · **Date:** 2026-12-17 · Follows [ADR-0048](0048-policies-are-the-arms-executor.md) (a checkpoint, which is code, never loads in the process that owns the arm's bus) · Not yet implemented: the sandbox, its host and its caps land in stage 1 of the merge ([ADR-0081](0081-caap-joins-as-a-tenth-package-and-a-program-reaches-the-arm-as-a-policy.md)), and no released Roboglot runs a program an LLM wrote · Documented in [SECURITY.md](../../SECURITY.md#programs-for-the-arm)
 
 **Amended 2026-12-17, later the same day:** programs run on Windows only for now. The caps on
 Linux and macOS are paused with the rest of what the merge no longer builds now
 ([ADR-0081](0081-caap-joins-as-a-tenth-package-and-a-program-reaches-the-arm-as-a-policy.md)), so
 on those two systems the host refuses to start any program, and a test shows it. On Windows the
-red-team suite passes on CI with none of its attacks skipped. The rest of the decision below
-stands, and so does each system's proof on CI before a program runs there.
+red-team suite passes on CI with none of its attacks skipped. Every program runs in the sandbox
+whoever wrote it, since the server cannot tell who did: most will be a person's, and the decision
+below, made for code an LLM wrote, holds for all of them. The rest of the decision stands, and so
+does each system's proof on CI before a program runs there.
 
 ## Context
 
@@ -93,7 +95,7 @@ and never a branch. A hash cannot come to mean other code between two runs.
 - A program inside every wall is still a policy the arm plays under its step cap and its loop's
   guards. The sandbox keeps a program from the machine, and what keeps it from moving the arm badly
   is what keeps any policy from that.
-- [SECURITY.md](../../SECURITY.md#programs-an-llm-wrote) has a section on programs an LLM wrote
+- [SECURITY.md](../../SECURITY.md#programs-for-the-arm) has a section on programs for the arm
   before any ships, and each stage keeps it true.
 - The decisions here are Rok's, made on 2026-12-17 or in the plan he approved that day, and are
   his to change. That the host fails closed, for every program, was added later that day, before

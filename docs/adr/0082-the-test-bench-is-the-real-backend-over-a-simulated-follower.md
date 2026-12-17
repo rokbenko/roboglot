@@ -7,12 +7,16 @@ Rok cut the merge to programs a person writes and runs on the arm
 ([ADR-0081](0081-caap-joins-as-a-tenth-package-and-a-program-reaches-the-arm-as-a-policy.md)), and
 the comparison is there for programs a loop wrote, which wait with that loop. Its design stands
 for when the benchmarks resume. Built now is a dry run: the same real backend over a simulated
-follower on a clock that steps the world, whose world keeps CaaP's cube, bowl, rule for a held cube
-and judge, and lets a released cube fall straight down by a rule, with no MuJoCo. It is held to
+follower on a clock that steps the world, with no MuJoCo. On CaaP's cube task its world keeps
+CaaP's cube, bowl, rule for a held cube and judge, and lets a released cube fall straight down by a
+rule. On any other task it takes its objects from the arm's cell, one at each named spot, which
+the attach rule lets the jaws hold, and a bowl where the cell names one. A program passes when it
+ends with "done", with no time-out and no error, and on the cube task with the cube in the bowl as
+well; whether another task succeeded is for the person at the arm to judge. The arm is served a
+program only after the same file passed a dry run for that arm's cell. The dry run is held to
 CaaP's records on four placements of the seed program, 100, 104, 126 and 139, at the settings
 below: 10 sends a second, CaaP's servo, a cap of 60 a send and CaaP's draws in CaaP's order. A
-planned move has to reach its target at Roboglot's default cap of 5 as well. The arm is served a
-program only after the same file passed a dry run for that arm's cell.
+planned move has to reach its target at Roboglot's default cap of 5 as well.
 
 ## Context
 
