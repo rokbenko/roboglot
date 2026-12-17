@@ -36,6 +36,7 @@ import linecache
 import math
 import os
 import queue
+import re
 import site
 import subprocess
 import sys
@@ -56,6 +57,11 @@ _TRACEBACK_LINES = 15
 
 # ---- limits (all documented in tests/test_caap_sandbox_redteam.py) -----------------------------
 MAX_MESSAGE_CHARS = 256 * 1024  # one protocol line, either direction
+# How deep the brackets of one line from the child may nest. The deepest the child sends is a call
+# whose argument is nested as deep as _check_value lets it, MAX_ARG_DEPTH: 2 levels of envelope and
+# 9 of argument, 11. json.loads is no bound of its own: it refused at the recursion limit up to
+# Python 3.13, and from 3.14 it nests as deep as the thread's stack lets it.
+MAX_MESSAGE_DEPTH = 32
 MAX_TOTAL_CHARS = 4 * 1024 * 1024  # everything the child sends during one run or snippet
 MAX_CALLS = 2_000  # skill calls during one run or snippet (a real policy makes tens)
 MAX_QUEUED_LINES = 1_000  # unread protocol lines before the child counts as flooding
@@ -305,8 +311,44 @@ def _clean_lines(text: Any) -> list[str]:
     ]
 
 
+_STRUCTURE = re.compile(r'["\[\]{}]')
+# what follows the opening quote of a JSON string, up to the quote that closes it: plain characters
+# and one escape at a time, so it is matched in one pass and never backtracks
+_STRING_REST = re.compile(r'[^"\\]*(?:\\.[^"\\]*)*', re.DOTALL)
+
+
+def _nested_deeper_than(line: str, limit: int) -> bool:
+    """Whether the brackets of a JSON text nest deeper than `limit` outside its strings, in one pass
+    that stops at the first bracket past it. A string that never closes stops it too, as it stops
+    json.loads, which has nested no deeper than this has counted by then."""
+    if line.count("[") + line.count("{") <= limit:
+        return False  # the brackets inside strings counted too
+    depth, pos = 0, 0
+    while (found := _STRUCTURE.search(line, pos)) is not None:
+        char, pos = found.group(), found.end()
+        if char == '"':
+            rest = _STRING_REST.match(line, pos)
+            pos = rest.end() if rest else pos
+            if not line.startswith('"', pos):
+                return False
+            pos += 1
+        elif char in "[{":
+            depth += 1
+            if depth > limit:
+                return True
+        else:
+            depth -= 1
+    return False
+
+
 def _parse_line(line: str) -> dict[str, Any] | None:
-    """One protocol line -> dict, or None for stray output."""
+    """One protocol line -> dict, or None for stray output and for a line nested deeper than
+    MAX_MESSAGE_DEPTH, which _execute ends as malformed. The depth is counted here, because
+    json.loads from Python 3.14 measures the thread's stack instead of counting levels: on CI it
+    parsed a call nested 100,000 deep, so the host refused only its argument and then waited out
+    its deadline for the child that sent it, rather than ending it at once."""
+    if _nested_deeper_than(line, MAX_MESSAGE_DEPTH):
+        return None
     try:
         data = json.loads(line, parse_constant=lambda _name: _NONFINITE)
     except (ValueError, RecursionError):  # JSONDecodeError is a ValueError
@@ -857,7 +899,13 @@ def _install_audit_guard() -> None:
     read or write files, open sockets, start processes or run generated code. Allowed: reading
     Python code from the interpreter and this package (the import system needs it). Must run after
     every import the child needs: a late import of a module that builds code with eval/exec
-    (collections.namedtuple, dataclasses) fails."""
+    (collections.namedtuple, dataclasses) fails.
+
+    It turns the writing of bytecode off first, here rather than in the child's environment, so
+    that it goes wherever the hook goes and holds however the process was started. The import
+    system caches a module it has compiled through marshal.dumps, which the hook refuses with the
+    rest of `marshal.`, so a module imported later and found with no cached .pyc failed to import:
+    a codec a program asks for, on an installation that ships no .pyc files."""
     package_root = Path(__file__).resolve().parents[2]  # the directory that holds `roboglot_caap`
     roots = tuple(
         os.path.normcase(os.path.realpath(p)) + os.sep
@@ -915,6 +963,7 @@ def _install_audit_guard() -> None:
             if str(args[0]).split(".")[0] in _BLOCKED_IMPORTS:
                 raise ImportError(f"import of {args[0]!r} is blocked in the policy sandbox")
 
+    sys.dont_write_bytecode = True
     sys.addaudithook(hook)
 
 
