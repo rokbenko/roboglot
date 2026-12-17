@@ -11,5 +11,5 @@ imports it. Install it through Roboglot, which brings its test bench, MuJoCo, wi
 uv pip install "roboglot[caap]"
 ```
 
-What has come over so far, and what has not:
+What has come over so far:
 [docs/guides/caap/README.md](https://github.com/rokbenko/roboglot/blob/main/docs/guides/caap/README.md).
