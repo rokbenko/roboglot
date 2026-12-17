@@ -1814,44 +1814,36 @@ def _block_the_loop(seconds: float) -> None:
     time.sleep(seconds)
 
 
-async def test_a_heartbeat_stop_ends_though_python_3_11_lost_its_cancel() -> None:
-    """A transport waits for its answers through `asyncio.wait_for`, and Python 3.11's loses a
-    cancel that lands as its call returns. The loop then beat on for good and `stop`, the first
-    line of a run's teardown, waited on it, which held a macOS job to its limit. The cancel is
-    still asked for, and the loop honours it at its next turn. On 3.12 no cancel is lost, so only
-    a 3.11 job can fail this."""
-    loop = asyncio.get_running_loop()
-    fetched, go = threading.Event(), threading.Event()
-    stopping: list[asyncio.Task[None]] = []
+async def test_a_heartbeat_stop_ends_though_its_beat_answered_the_cancel() -> None:
+    """A transport's call that takes a cancel and answers anyway loses it, as Python's own
+    `wait_for` did up to 3.11 with a cancel that landed as its call returned. The heartbeat's loop
+    then beat on for good and `stop`, the first line of a run's teardown, waited on it, which held
+    a macOS job to its limit. The cancel is still asked for, and the loop honours it at its next
+    turn, so this fails if the loop stops asking."""
+    reading = asyncio.Event()
+    swallowed: list[None] = []
     beats: list[None] = []
 
-    def answer() -> None:
-        beats.append(None)
-        if not fetched.is_set():
-            fetched.set()
-            go.wait(10.0)
-            # the stop lands in the turn after this call's own answer, before wait_for has
-            # resumed the loop: the turn it loses a cancel in
-            loop.call_soon_threadsafe(lambda: loop.call_soon(begin))
-
-    class Beating(MockTransport):
+    class AnswersAnyway(MockTransport):
         async def heartbeat(self) -> None:
-            await asyncio.wait_for(asyncio.to_thread(answer), timeout=5.0)
+            beats.append(None)
+            if swallowed:
+                return
+            reading.set()
+            try:
+                await asyncio.sleep(HANG_S)  # its answer is still on its way when the stop comes
+            except asyncio.CancelledError:
+                swallowed.append(None)  # and it answers all the same
 
     abort = asyncio.Event()
-    beat = Heartbeat(Beating(), abort, period_s=0.01)
-
-    def begin() -> None:
-        stopping.append(asyncio.create_task(beat.stop()))
-
+    beat = Heartbeat(AnswersAnyway(), abort, period_s=FAST_BEAT_S)
     beat.start()
-    assert await asyncio.to_thread(fetched.wait, 5.0), "a beat is out"
-    go.set()
-    _block_the_loop(0.3)  # the stop and the beat's answer queue up in that order
-    await until_async(lambda: stopping, what="the stop was never asked for")
-    done, _ = await asyncio.wait(stopping, timeout=5.0)
+    await asyncio.wait_for(reading.wait(), timeout=HANG_S)
+    stopping = asyncio.create_task(beat.stop())
+    done, _ = await asyncio.wait({stopping}, timeout=HANG_S)
     abort.set()  # ends a loop that did not stop, so a failure here is a failure and no hang
-    await asyncio.wait(stopping, timeout=5.0)
+    await asyncio.wait({stopping}, timeout=HANG_S)
+    assert swallowed, "the test's own premise: the beat took the stop's cancel"
     assert done, f"the heartbeat beat on past its cancel: {len(beats)} beats"
 
 
@@ -1909,8 +1901,8 @@ class _RealTime(MockTransport):
 
 class _SwallowsOneCancel(_RealTime):
     """The first twist's answer is still on its way when the verb is cancelled, and the call that
-    waits for it returns the answer instead of raising the cancel: Python 3.11's `wait_for` with
-    its call done, or a third party's send that catches it."""
+    waits for it returns the answer instead of raising the cancel: Python's own `wait_for` with
+    its call done, up to 3.11, or a third party's send that catches it."""
 
     def __init__(self) -> None:
         super().__init__()
@@ -1994,10 +1986,10 @@ async def test_a_timeout_ends_a_verb_whose_cancel_a_send_swallowed() -> None:
 async def test_an_abort_ends_a_walk_over_a_transport_that_waits_through_wait_for(
     registry: VerbRegistry,
 ) -> None:
-    """No stand-in swallows anything here: `asyncio.wait_for` does, on Python 3.11, when the
-    abort's cancel lands in the turn the twist's answer does, as it can over the zmq hosts and
-    the bridges that wait for every answer through it. On 3.12 no cancel is lost, so only a 3.11
-    job can fail this."""
+    """No stand-in swallows anything here: the abort's cancel lands in the turn the twist's
+    answer does, over a real `asyncio.wait_for`, as it can over the zmq hosts and the bridges
+    that wait for every answer through it, and Python 3.11's `wait_for` lost it there. This holds
+    the path over the real call, and `_SwallowsOneCancel` loses one on purpose."""
     loop = asyncio.get_running_loop()
     fetched, go = threading.Event(), threading.Event()
     ex_box: list[Executor] = []
@@ -3852,8 +3844,8 @@ KICK_AFTER_APPROACH = "approach_then_kick, kicks_once"
 
 class _NestedReadLosesOneCancel(MockTransport):
     """The composite's own admission read answers at once; the nested call's is still out when
-    the composite is ended, and answers instead of raising that cancel, as Python 3.11's
-    `wait_for` does when the answer lands with it."""
+    the composite is ended, and answers instead of raising that cancel, as Python's own `wait_for`
+    did up to 3.11 when the answer landed with it, and as a third party's read still can."""
 
     def __init__(self) -> None:
         super().__init__()
@@ -3913,8 +3905,9 @@ async def test_no_kick_goes_out_after_its_composite_timed_out_over_wait_for(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """No stand-in loses anything here: the nested call's read goes through
-    `wait_for(run_in_executor(...))`, the shape of the LeRobot camera call, and Python 3.11 loses
-    the composite's cancel in it. On 3.12 nothing is lost, so only a 3.11 job can fail this."""
+    `wait_for(run_in_executor(...))`, the shape of the LeRobot camera call, where Python 3.11's
+    `wait_for` lost the composite's cancel. This holds the path over the real call, and
+    `_NestedReadLosesOneCancel` loses one on purpose."""
     asked, go = threading.Event(), threading.Event()
     reads: list[int] = []
 
@@ -3968,7 +3961,8 @@ HALT_BOUND_S = 3 * ENDING_S
 
 class _SleepLosesOneCancel(MockTransport):
     """A wall-clock body whose `sleep` swallows the first cancel it is handed, as a verb that
-    polls a state or a segment the transport runs loses one over 3.11's `wait_for`."""
+    polled a state or a segment the transport runs lost one over Python's own `wait_for` up to
+    3.11, and as a third party's call still can."""
 
     def __init__(self) -> None:
         super().__init__()
@@ -4038,7 +4032,8 @@ async def test_a_newer_command_or_a_pause_ends_a_verb_that_lost_its_cancel_withi
 
 async def test_a_newer_command_ends_a_verb_whose_cancel_wait_for_lost_within_the_bound() -> None:
     """No stand-in loses anything here: the twist's answer goes through `wait_for(to_thread)`,
-    and the newer command lands in the turn Python 3.11 loses it in. Only a 3.11 job can fail."""
+    and the newer command lands in the turn Python 3.11's `wait_for` lost it in. This holds the
+    path over the real call, and `_SleepLosesOneCancel` loses one on purpose."""
     loop = asyncio.get_running_loop()
     fetched, go = threading.Event(), threading.Event()
     box: list[Executor] = []
@@ -4100,8 +4095,9 @@ class _ClockedStop(MockTransport):
 
 
 class _FetchLosesOneCancel(_ClockedStop):
-    """A frame fetch that catches the first cancel and fetches again, as Python 3.11's
-    `wait_for` does over a fetch whose frame lands with the cancel."""
+    """A frame fetch that catches the first cancel and fetches again, as Python's own `wait_for`
+    did up to 3.11 over a fetch whose frame landed with the cancel, and as a third party's fetch
+    still can."""
 
     def __init__(self) -> None:
         super().__init__()
@@ -4151,7 +4147,8 @@ async def test_the_stop_after_an_abort_goes_out_without_waiting_for_the_verb() -
 
 async def test_the_stop_after_an_abort_goes_out_at_once_over_wait_for() -> None:
     """No stand-in loses anything here: the fetch goes through `wait_for(to_thread)` and the
-    abort lands in the turn its frame does. Only a 3.11 job can fail this."""
+    abort lands in the turn its frame does, where Python 3.11's `wait_for` lost it. This holds the
+    path over the real call, and `_FetchLosesOneCancel` loses one on purpose."""
     loop = asyncio.get_running_loop()
     fetched, go = threading.Event(), threading.Event()
     box: list[Executor] = []
@@ -4719,20 +4716,22 @@ async def test_the_last_command_the_body_receives_after_an_abort_is_a_stop() -> 
 
 
 async def test_a_call_cancelled_as_its_admission_read_answers_does_not_run() -> None:
-    """Python 3.11's `wait_for` loses a cancel that lands as the admission read answers, and
-    nothing after the read asked whether the call had been cancelled: one MCP cancel, or the
-    second Ctrl-C, was lost and the walk ran to its end. On 3.12 nothing is lost, so only a 3.11
-    job can fail this."""
-    asked, go = threading.Event(), threading.Event()
+    """A read that takes a cancel and answers anyway loses it, as Python's own `wait_for` did up
+    to 3.11 with a cancel that landed as the read answered, and nothing after the admission read
+    asked whether the call had been cancelled: one MCP cancel, or the second Ctrl-C, was lost and
+    the walk ran to its end. The admission asks now (`Task.cancelling`), so this fails if it
+    stops asking."""
+    reading = asyncio.Event()
+    swallowed: list[None] = []
 
-    def read() -> None:
-        asked.set()
-        go.wait(10.0)
-
-    class ThroughWaitFor(MockTransport):
+    class AnswersAnyway(MockTransport):
         async def get_state(self) -> RobotState:
-            loop = asyncio.get_running_loop()
-            await asyncio.wait_for(loop.run_in_executor(None, read), timeout=5.0)
+            if not swallowed:
+                reading.set()
+                try:
+                    await asyncio.sleep(HANG_S)  # still reading when the cancel comes
+                except asyncio.CancelledError:
+                    swallowed.append(None)  # and it answers all the same
             return await super().get_state()
 
     async def stroll(ctx: VerbContext, _p: NoParams) -> VerbResult:
@@ -4744,23 +4743,21 @@ async def test_a_call_cancelled_as_its_admission_read_answers_does_not_run() -> 
 
     reg = VerbRegistry()
     reg.register(Verb("stroll", "walks", stroll, timeout_s=60))
-    transport = ThroughWaitFor()
+    transport = AnswersAnyway()
     ex = Executor(reg, transport, contract=glot("stroll").frontmatter)
     running = asyncio.create_task(ex.run_verb("stroll"))
     try:
-        assert await asyncio.to_thread(asked.wait, 5.0), "the admission read is out"
-        go.set()
-        _block_the_loop(ENDING_S)  # the read's answer is queued before the cancel
+        await asyncio.wait_for(reading.wait(), timeout=HANG_S)
         running.cancel()
-        await asyncio.wait({running}, timeout=10 * MOVE_RESEND_S)
+        await asyncio.wait({running}, timeout=HANG_S)
         moves = len(transport.intents_of("move"))
+        assert swallowed, "the test's own premise: the admission read took the cancel"
         assert running.done()
         assert running.cancelled() and moves == 0, (
             f"python {sys.version_info[:2]}: the walk ran though its call was cancelled: "
             f"{moves} twists"
         )
     finally:
-        go.set()
         await _ended(running)
 
 
@@ -4771,9 +4768,9 @@ STOP_ANSWER_S = ENDING_S / 2
 
 
 class _LateWrite(MockTransport):
-    """A send the cancel does not reach (Python 3.11's `wait_for`, or a third party's send that
-    finishes its write), which comes back once written: after the stop's write, and before the
-    stop's answer."""
+    """A send the cancel does not reach (a third party's send that finishes its write, as Python's
+    own `wait_for` did up to 3.11), which comes back once written: after the stop's write, and
+    before the stop's answer."""
 
     def __init__(self) -> None:
         super().__init__()

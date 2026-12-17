@@ -65,7 +65,7 @@ def test_a_piped_session_ends_its_process_after_a_press_with_no_line_to_come(
     tmp_path: Path,
 ) -> None:
     """drive read each line in asyncio's default executor, which `asyncio.run` joins as it
-    closes, with no bound on Python 3.11, so after a Ctrl-C the session and the robot closed in
+    closes and the interpreter as it ends, so after a Ctrl-C the session and the robot closed in
     order and the process then stayed until a line or the end of input came: from a producer that
     keeps its end open, never. The child here reads its stdin, which this test keeps open and never
     writes, and is cancelled once that read has begun; it has to end by itself, cleanly."""

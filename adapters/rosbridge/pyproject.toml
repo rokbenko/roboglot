@@ -8,14 +8,13 @@ dynamic = ["version", "readme"]
 description = "Any wheeled base that speaks rosbridge, as a Roboglot robot. Install it as roboglot[rosbridge]."
 license = "Apache-2.0"
 license-files = ["LICENSE", "NOTICE"]
-requires-python = ">=3.11"
+requires-python = ">=3.12"
 authors = [{ name = "Rok Benko" }]
 keywords = ["rosbridge", "ros", "ros2", "robotics", "embodied-ai", "physical-ai", "llm-agents"]
 classifiers = [
   "Development Status :: 3 - Alpha",
   "Intended Audience :: Developers",
   "Programming Language :: Python :: 3",
-  "Programming Language :: Python :: 3.11",
   "Programming Language :: Python :: 3.12",
   "Programming Language :: Python :: 3.13",
   "Programming Language :: Python :: 3.14",
@@ -24,7 +23,7 @@ classifiers = [
   "Topic :: Scientific/Engineering :: Artificial Intelligence",
   "Typing :: Typed",
 ]
-dependencies = ["roboglot>=0.35.0,<0.36"]
+dependencies = ["roboglot>=0.36.0,<0.37"]
 
 [project.optional-dependencies]
 sdk = ["roslibpy>=2,<3"]

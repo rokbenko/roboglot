@@ -196,11 +196,11 @@ its weights are loaded, so a pinned model whose JSON carries the key anywhere, w
 value, is refused."""
 JSON_LEVELS = 500
 """How deep a downloaded JSON file may nest its lists and objects, half of Python's default
-recursion limit (1000), which is where Python 3.11's `json` stops, so every supported Python reads
-a file this deep from inside the calls a server makes. Python's own limit was the only bound, and
-it moves: 3.12 follows about three thousand levels, and from 3.14 on it is whatever the thread's
-stack holds, a hundred thousand levels on Linux, so a file one Python refused went on to the build
-on another. A model's config or tokenizer nests a handful."""
+recursion limit (1000), so every supported Python reads a file this deep from inside the calls a
+server makes. Python's own limit was the only bound, and it moves: 3.12 follows about three
+thousand levels, and from 3.14 on it is whatever the thread's stack holds, a hundred thousand
+levels on Linux, so a file one Python refused went on to the build on another. A model's config
+or tokenizer nests a handful."""
 KERNELS_MODULE = "kernels"
 """The package, and the distribution that installs it, through which transformers 5 fetches
 kernels from the Hub and runs them: for an attention a config names by a repository, for a flash

@@ -215,9 +215,10 @@ pipe without it is refused.
 ### What `--yes` answers
 
 All that `--yes` answers on `roboglot run` and `roboglot drive`, so nobody is asked: every confirm
-gate, but for a verb its backend keeps for a person; the pilot's `Go ahead anyway?`, with go; the
-question whether somebody is watching a body that cannot see its own fall; and the question put
-before a robot only the task file's `robots:` line names connects.
+gate, but for a `dangerous` verb and a verb its backend keeps for a person, both left for a person
+at a terminal; the pilot's `Go ahead anyway?`, with go; the question whether somebody is watching
+a body that cannot see its own fall; and the question put before a robot only the task file's
+`robots:` line names connects.
 
 ## One mover at a time
 
@@ -284,8 +285,8 @@ brake    the fold was stopped where it was, and nothing was released: torque is 
 arm is still moving. The arm's close then says, as at the end of a run, whether torque was left
 on, and names a stopped fold as `a fold to it was stopped partway`.
 
-**A press the opening fold does not hear,** as Python 3.11's `asyncio.wait_for` can lose one,
-still ends the session there, once that fold has gone on to its end:
+**A press the opening fold does not hear,** as one whose code takes the cancel and answers anyway
+does not, still ends the session there, once that fold has gone on to its end:
 
 ```
 brake    the fold the session opened with did not stop for the press and went on to its end, so the session ends here, and nothing folds the arm again

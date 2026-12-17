@@ -130,10 +130,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # The oldest Python, the one `.python-version` names and the newest: the packages the lock
+        # The oldest Python, which `.python-version` names, and the newest: the packages the lock
         # holds on each differ, numpy and its stubs above all, so each is read in an environment of
         # its own.
-        python: ["3.11", "3.12", "3.15"]
+        python: ["3.12", "3.15"]
     env:
       # every `uv run` stays on the cell's Python, as in `test`
       UV_PYTHON: ${{ matrix.python }}
@@ -191,14 +191,12 @@ jobs:
         # Every Python the packages' classifiers declare, all of them on Linux, and the oldest
         # and the newest on macOS and Windows, whose runners are slower and fewer. A new Python is
         # added here and to the classifiers together, which tests/test_workflows.py holds.
-        python: ["3.11", "3.12", "3.13", "3.14", "3.15"]
+        python: ["3.12", "3.13", "3.14", "3.15"]
         exclude:
           # `coverage` runs this one, under pytest-cov, so that the suite runs once on it
           - { os: ubuntu-latest, python: "3.12" }
-          - { os: macos-latest, python: "3.12" }
           - { os: macos-latest, python: "3.13" }
           - { os: macos-latest, python: "3.14" }
-          - { os: windows-latest, python: "3.12" }
           - { os: windows-latest, python: "3.13" }
           - { os: windows-latest, python: "3.14" }
     env:
@@ -307,7 +305,7 @@ jobs:
   # newest, and a floor nothing ever installed is one nobody knows is true. A floor the suite fails
   # on is raised to the lowest release it passes on.
   lowest:
-    name: lowest · py3.11 · every direct dependency at its floor
+    name: lowest · py3.12 · every direct dependency at its floor
     needs: changes # a pull request of pages alone runs none of this
     if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
@@ -328,7 +326,7 @@ jobs:
       - name: The lowest releases pyproject.toml allows, and no lock
         run: |
           set -euo pipefail
-          uv venv --python 3.11 "$RUNNER_TEMP/lowest"
+          uv venv --python 3.12 "$RUNNER_TEMP/lowest"
           editable=(-e ".[all]")
           for adapter in adapters/*/; do editable+=(-e "$adapter"); done
           uv pip install --python "$RUNNER_TEMP/lowest" --resolution lowest-direct "${editable[@]}" --group dev
@@ -361,7 +359,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python: ["3.11", "3.15"]
+        python: ["3.12", "3.15"]
     env:
       # without it a library that did not install would skip its tests and the job would go green
       # having proved nothing (tests/conftest.py)
@@ -613,14 +611,14 @@ jobs:
         run: uv run --no-project python scripts/ci_failed_tests.py "${{ runner.temp }}/junit/ui.xml"
 
   onboard:
-    name: onboard · py${{ matrix.python }} · bleak and dbus-fast
+    name: onboard · py3.12 · bleak and dbus-fast
     needs: changes # a pull request of pages alone runs none of this
     if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
     # `roboglot onboard` runs on a robot's own computer, and its Bluetooth half is BlueZ over D-Bus,
     # so bleak and dbus-fast install on Linux only and only with the onboard extra. Everything of
     # the radio that is plain Python (the advert, the link frames, proximity, rotation, the sim
-    # air) runs in `test`, on all nine cells, without them. What this job adds is the two packages
+    # air) runs in `test`, on all eight cells, without them. What this job adds is the two packages
     # themselves: mypy against their own types, the D-Bus objects held to BlueZ's documented
     # interfaces, and the BlueZ radio registering its advert and GATT service with a fake BlueZ
     # and carrying a central's link frames, on a private bus that dbus-run-session starts and
@@ -630,20 +628,14 @@ jobs:
     # of the real paho client runs here: every other job skips it, as its own skip says. The openai
     # library comes with the onboard extra for the robot's brain, and its requests are `vendors`'.
     #
-    # A matrix of two, because dbus-fast has a wheel per Python and a Jetson's JetPack 6 runs 3.10
-    # or a uv-managed 3.12, and 3.11 is the floor Roboglot keeps. The newer Pythons run in `test`
-    # alone: a board's own is 3.12 at the newest, which is JetPack 7's Ubuntu 24.04.
+    # Not a matrix: dbus-fast has a wheel per Python, and a Jetson runs Roboglot on 3.12. JetPack 6
+    # has 3.10, under Roboglot's floor, so there it is a uv-managed 3.12, and 3.12 is what JetPack
+    # 7's Ubuntu 24.04 has itself. The newer Pythons run in `test` alone.
     timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        python: ["3.11", "3.12"]
     env:
       # without it a runner where dbus-fast or the bus went missing would skip the D-Bus tests
       # and go green having proved nothing
       ROBOGLOT_REQUIRE_DBUS: "1"
-      # the 3.11 cell stays on 3.11 for every `uv run`, as in `test`
-      UV_PYTHON: ${{ matrix.python }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -657,7 +649,7 @@ jobs:
           version: "0.13.15"
           enable-cache: true # zizmor: ignore[cache-poisoning] no run here publishes what it builds
       - name: Sync (dev, the onboard extra, which on Linux brings bleak and dbus-fast, and lan for paho-mqtt)
-        run: uv sync --python ${{ matrix.python }} --extra onboard --extra lan
+        run: uv sync --python 3.12 --extra onboard --extra lan
       - name: Prove the imports before blaming the radio
         run: uv run python -c "import bleak, dbus_fast, zeroconf, openai, paho.mqtt.client; print('bleak, dbus-fast, openai and paho-mqtt import')"
       - name: Types, with bleak's and dbus-fast's own present
@@ -689,8 +681,8 @@ jobs:
   # which keeps the torch already there. Nothing here holds huggingface-hub below 2, as diffusers
   # does in uv.lock, so this job runs the newest hub LeRobot allows. `--no-sync` from then on, or
   # `uv run` would sync them both away again. Not a matrix: nothing here differs by platform that
-  # the default suite does not already run nine times, and LeRobot has no build for 3.11 or for
-  # 3.14 and newer, so it is on 3.12, the Python `.python-version` names. Pillow is the lock's here
+  # the default suite does not already run eight times, and LeRobot has no build for 3.14 and
+  # newer, so it is on 3.12, the Python `.python-version` names. Pillow is the lock's here
   # as in every job, 13 being Roboglot's floor and inside LeRobot 0.7.1's cap, so no job runs an
   # older one.
   policy:

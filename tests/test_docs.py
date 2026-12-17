@@ -209,14 +209,17 @@ def _the_gates_before_the_question() -> list[tuple[str, str]]:
 
 
 def test_the_safety_and_drive_pages_say_everything_yes_answers() -> None:
-    """`--yes` on `run` and `drive` answers more than the confirm gates its line in `--help`
-    names: the pilot's doubt, with go, the question whether somebody is watching a body that
-    cannot see its own fall, and the question before a robot only the task file named connects.
-    The help stays as it is until its owner says otherwise, so both pages say all of it, in one
-    sentence each that a script's author can find."""
+    """`--yes` on `run` and `drive` answers more than the confirm gates: the pilot's doubt, with
+    go, the question whether somebody is watching a body that cannot see its own fall, and the
+    question before a robot only the task file named connects. Its line in `--help` names all
+    four (`tests/test_cli.py`), and both pages say all of it too, in one sentence each that a
+    script's author can find. The sentence names both confirms it leaves for a person, a
+    `dangerous` verb's, which the executor refuses under any standing answer (ADR-0056), and
+    one its backend keeps; it named only the second."""
     said = (
         "All that `--yes` answers on `roboglot run` and `roboglot drive`, so nobody is asked: "
-        "every confirm gate, but for a verb its backend keeps for a person; the pilot's `Go "
+        "every confirm gate, but for a `dangerous` verb and a verb its backend keeps for a "
+        "person, both left for a person at a terminal; the pilot's `Go "
         "ahead anyway?`, with go; the question whether somebody is watching a body that cannot "
         "see its own fall; and the question put before a robot only the task file's `robots:` "
         "line names connects."
@@ -4171,37 +4174,36 @@ def test_the_release_procedure_writes_outside_the_checkout_and_tags_only_what_ci
     )
 
 
-def test_releasing_md_checks_that_its_first_mypy_runs_under_3_11() -> None:
-    """Step 7 type-checks under 3.11 and 3.12, because CI's 3.12 jobs see stricter numpy
-    stubs, and its first mypy runs in whatever `.venv` is. That is 3.11 in the main checkout
-    and nothing makes it so anywhere else: 0.16.1 was cut in a worktree whose `.venv` is 3.12,
-    where the step as written would have checked 3.12 twice and said nothing. So the line
-    before that mypy fails unless the interpreter it runs in is 3.11, and the other mypy names
-    `.venv312`."""
+def test_releasing_md_checks_that_its_mypy_runs_under_the_oldest_python() -> None:
+    """Step 7's mypy runs in whatever `.venv` is and reads the stubs of that Python. 0.16.1 was
+    cut in a worktree whose `.venv` was another Python than the step took it to be, and the step
+    as written checked that one and said nothing. So the line before its mypy fails unless the
+    interpreter it runs in is the oldest the packages declare, the first CI's `types` job
+    checks, and this fails if that line goes or names another Python."""
+    import tomllib
+
+    project = tomllib.loads((REPO / "pyproject.toml").read_text(encoding="utf-8"))["project"]
+    oldest = tuple(int(n) for n in project["requires-python"].removeprefix(">=").split("."))
     steps = _releasing_section("Cutting a release")
     fence = next(
         fence for fence in re.findall(r"```bash\n(.*?)```", steps, flags=re.S) if "mypy" in fence
     )
     lines = [line.strip() for line in fence.split("\n")]
-    assert "UV_PROJECT_ENVIRONMENT=.venv312 uv run --no-sync mypy" in lines, (
-        "RELEASING.md's step 7 no longer type-checks in .venv312"
-    )
     first = lines.index("uv run --no-sync mypy")
     check = lines[first - 1]
     assert check.startswith("uv run --no-sync python -c") and (
-        "sys.version_info[:2] == (3, 11)" in check
-    ), f"RELEASING.md's step 7 runs its first mypy without checking it is 3.11, after {check!r}"
+        f"sys.version_info[:2] == {oldest}" in check
+    ), f"RELEASING.md's step 7 runs its mypy without checking it is {oldest}, after {check!r}"
 
 
 #: The four pages that tell a contributor what to run before a push.
 _GATE_PAGES = ("CONTRIBUTING.md", ".github/PULL_REQUEST_TEMPLATE.md", "README.md", "RELEASING.md")
 
 #: What a release runs beside CI's gates on the owner's machine (RELEASING.md, step 7), with its
-#: `--no-sync` taken out: the check that `.venv` is 3.11, mypy again in `.venv312`, and the two
-#: pytest stages again as GitHub's runners see them.
+#: `--no-sync` taken out: the check that `.venv` is the oldest Python the packages declare, and the
+#: two pytest stages again as GitHub's runners see them.
 _RELEASE_ONLY_GATES = (
-    "uv run python -c 'import sys; assert sys.version_info[:2] == (3, 11), sys.version'",
-    "UV_PROJECT_ENVIRONMENT=.venv312 uv run mypy",
+    "uv run python -c 'import sys; assert sys.version_info[:2] == (3, 12), sys.version'",
     'GITHUB_ACTIONS=true uv run pytest -n auto -m "not serial"',
     "GITHUB_ACTIONS=true uv run pytest -m serial",
 )
@@ -4259,7 +4261,7 @@ def test_every_page_that_says_what_to_run_before_a_push_names_each_gate_ci_runs(
     page names it.
     RELEASING.md runs the same block with `--no-sync`, because a running MCP server holds
     `.venv`'s `roboglot.exe` open on the release machine, among lines of its own that
-    `_RELEASE_ONLY_GATES` names. CI runs the suite on five Pythons and three platforms, which a
+    `_RELEASE_ONLY_GATES` names. CI runs the suite on four Pythons and three platforms, which a
     contributor need not, so the paragraph beside each block names every one of them."""
     gates, matrix = _ci_gates()
     assert gates[0] == "uv lock --check" and "uv run mypy" in gates, gates

@@ -267,8 +267,8 @@ def test_a_record_naming_only_an_address_no_robot_can_be_at_is_no_robot_found(
 ) -> None:
     """An unspecified or a multicast address is no robot's, and a record naming one aimed the
     signed hello wherever such a post goes. A record that names a real address beside one is
-    read at the real one. An IPv4 address written as IPv6 is the address it maps, which
-    Python 3.11's `ipaddress` does not look through by itself."""
+    read at the real one. An IPv4 address written as IPv6 is the address it maps, on every
+    Python, whatever its own `ipaddress` does."""
 
     def record(*addresses: str) -> Any:
         return passport_record(

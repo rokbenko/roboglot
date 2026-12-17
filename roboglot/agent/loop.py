@@ -1188,8 +1188,8 @@ class AgentLoop:
             await cancel_and_wait(calling, stopping)
             raise BudgetExceeded(timing.result())
         # Told twice, each time waited for no longer than `cancel_and_wait` waits, and then left:
-        # a call that takes the first cancel and waits on, as one whose own `wait_for` lost it on
-        # Python 3.11 can, gets a second, and the turn ends on the stop whatever the call does.
+        # a call that takes the first cancel and waits on, as a third party's call can, gets a
+        # second, and the turn ends on the stop whatever the call does.
         if not await cancel_and_wait(*(racing - {stopping})):
             await cancel_and_wait(*(racing - {stopping}))
         raise Aborted(self._abort_reason())

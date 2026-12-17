@@ -8,7 +8,7 @@ uv pip install "roboglot[lerobot]"       # the mock, and the real arm through Le
 uv pip install "roboglot[lerobot-vla]"   # the policy server: LeRobot, torch and transformers, on the same two
 ```
 
-LeRobot has no build for Python 3.11, or for 3.14 and newer. There both installs succeed and bring
+LeRobot has no build for Python 3.14 and newer. There both installs succeed and bring
 the adapter with its mock, and `roboglot doctor` says which Python the real arm needs.
 
 <!-- generated: arm-history, by scripts/hardware_docs.py from ARM_BENCH in roboglot/adapters/catalogue.py. Change a row there and run the script, not this block. -->

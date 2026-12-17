@@ -1125,6 +1125,9 @@ def probe(
     asked = False
     connected = False
     would_ask = False
+    # Whether this body takes a rest pose at all, as `roboglot robot rest-pose` asks it: one that
+    # takes none is never told to record one, an advice it would refuse
+    takes_rest_pose = False
     # every address and camera URL this probe was given or read, which no line it writes shows
     # with a credential in it
     known = [address, map_address or "", *_url_list(camera_url)]
@@ -1141,7 +1144,7 @@ def probe(
     async def probed() -> tuple[
         Any, Any, dict[str, Any] | None, dict[str, Any], RestResult, str | None, list[str]
     ]:
-        nonlocal error_note, asked, connected, would_ask
+        nonlocal error_note, asked, connected, would_ask, takes_rest_pose
         parsed = parse_robot_spec(spec)
         adapter = make_adapter(
             RobotSpec(parsed.adapter, parsed.backend, name or None, robot_type=robot_type),
@@ -1152,6 +1155,7 @@ def probe(
             host=host,
             map_address=map_address or None,
         )
+        takes_rest_pose = bool(getattr(adapter, "supports_rest_pose", False))
         if before_connect is not None:
             before_connect(adapter)
         live = await adapter.connect()
@@ -1355,7 +1359,9 @@ def probe(
                 add(ProbeRow("  error", str(cam["error"]), "fail"))
     rest_ok = parked.reached or not parked.recorded
     if not parked.recorded:
-        add(ProbeRow("rest pose", "none recorded (roboglot robot rest-pose <name>)"))
+        # no row for a body that takes no rest pose, as a body with no map has no map row
+        if takes_rest_pose:
+            add(ProbeRow("rest pose", "none recorded (roboglot robot rest-pose <name>)"))
     elif parked.how == "already":
         add(ProbeRow("rest pose", "at it already", "ok"))
     elif parked.how == "arrived":

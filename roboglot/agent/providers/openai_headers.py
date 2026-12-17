@@ -141,8 +141,8 @@ def is_openai_host(url: str) -> bool:
     headers somewhere else. Two are known. A user in the address:
     `https://evil.example\\@api.openai.com` is `api.openai.com` with a user called `evil.example\\`
     to `urlsplit`, and `evil.example` to a client that follows the WHATWG URL standard, which ends
-    the host at a backslash. And brackets, on Python 3.11.0 to 3.11.3, which `requires-python`
-    allows: before 3.11.4 (gh-103848) `urlsplit` never checked what stands between `[` and `]`,
+    the host at a backslash. And brackets, on Python 3.11.0 to 3.11.3, which Roboglot ran on until
+    0.37.0: before 3.11.4 (gh-103848) `urlsplit` never checked what stands between `[` and `]`,
     and read `https://evil.example[api.openai.com]` as the host `api.openai.com`, while the client
     is handed the authority whole. An authority that is exactly one of OpenAI's hosts leaves two
     readings nothing to disagree about. A port other than 443 is refused by the same comparison,

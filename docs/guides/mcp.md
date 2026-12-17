@@ -132,7 +132,7 @@ else the first declared.
 | `robot_run_verb(robot?, verb, params?)` | Run any verb through that robot's executor (`search_scan`, `go_to` or its alias `walk_to`, `kick`, `gaze`, `express`, …). Refusals come back as `ok: false`, and a verb the manifest does not list is a refusal too. The result carries a `log` list of [what happened behind it](#what-the-log-shows). |
 | `robot_observe(robot?)` | The `observe` verb through the executor, which counts against the budget. Returns the camera frame as a PNG image, a one-line detection summary, and the log. See [several cameras](#several-cameras). |
 | `robot_say(robot?, text)` | The `say` verb, with a `log` like `robot_run_verb`. No robot here has text to speech, so it degrades: one of seven tones on a Microduck and one of the duck's own sounds on an Open Duck. A robot without a `sound` intent refuses with `ok: false`. |
-| `robot_load_glotfile(robot?, path)` | Adopt a `.glot` contract on one robot. `path` is a file, of any name, or a bundled task's name, as `roboglot run` takes one. The body is returned as instructions. Team tasks are refused. See [loading a task file](#loading-a-task-file). |
+| `robot_load_glotfile(robot?, path)` | Adopt a `.glot` contract on one robot. `path` is a task file, whose name ends in `.glot`, `.task` or `.brief`, or a bundled task's name, as `roboglot run` takes one. The body is returned as instructions. Team tasks are refused. See [loading a task file](#loading-a-task-file). |
 | `robot_recall(robot?)` | What that robot remembers from earlier sessions and runs: the notes a pilot saved and how its recent runs ended ([guides/memory.md](memory.md)). On a body that says where it is it adds `places`, every place it knows read against where it stands, and each note saved where it knew says how far that was from them. Costs no step. The server's instructions ask the LLM to call it early. |
 | `robot_remember(robot?, text, tags?)` | Keep one short fact for future sessions on that robot. Moves nothing and costs no step. The same sentence twice updates the old note. On a body that says where it is the note keeps where it stood, read off the body. Off with `--no-memory`. |
 
@@ -200,6 +200,19 @@ refused once they pass it.
 
 **What is refused:**
 
+* A path that leads to no task file the server can read, before anything there is read:
+  * by its name alone, before the system is asked anything about it: a name that does not end
+    in `.glot`, `.task` or `.brief`, in ASCII letters of either case, and is no bundled task's;
+    a `..` after a named part, such as `notes/../x.glot` (a leading `..` is fine); and on
+    Windows a name with a colon, a device's name such as `NUL` or `NUL.glot`, and a path in
+    the device namespace, `\\.\` or `\\?\` followed by anything but a drive letter.
+  * once the system has answered: nothing there, a folder or a junction, a link to a file of
+    any other name or to nothing, a folder the server's user may not search, and a task file
+    it may not read.
+
+  Every one of them gets the same line, whatever is or is not at the path: `no task file to
+  read there: a task is read only from a file whose name ends in .glot, .task or .brief, or by
+  the name of one bundled with Roboglot, so check the name and the path`.
 * A file larger than 65536 bytes, before it is read.
 * A frontmatter that is not valid YAML, by the error's kind and its line and nothing of the
   file's text: `frontmatter is not valid YAML: ScannerError at line 2 of the frontmatter, column

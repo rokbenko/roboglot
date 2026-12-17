@@ -42,7 +42,7 @@ says so, and, on Linux, that `--board generic` names a robot's own computer.
 
 ### What a computer needs
 
-- Linux and Python 3.11 or newer.
+- Linux and Python 3.12 or newer.
 - BlueZ 5.55 or newer, and 5.62 or newer for a link this robot dials to write more than 20 bytes at a
   time.
 - A Bluetooth adapter that can scan, advertise and serve GATT.

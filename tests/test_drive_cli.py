@@ -641,8 +641,8 @@ async def test_a_press_during_the_opening_fold_holds_the_arm_and_nothing_folds_i
 async def test_a_press_the_opening_fold_loses_still_ends_the_session_there(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A fold can lose the cancel a press is, as Python 3.11's `asyncio.wait_for` loses one that
-    lands as its call returns (`release.FOLD_WENT_ON`), and go on to its pose; the connect awaits
+    """A fold can lose the cancel a press is, as one whose code takes it and answers anyway does
+    (`release.FOLD_WENT_ON`), and go on to its pose; the connect awaits
     its fold directly, so it then returned, and the session opened and ran as if nobody had
     pressed, with nothing in its record of the press. The stand-in is the arm mock's
     `_drive_to_rest` taking the cancel on the opening fold and saying it arrived. The session must
@@ -834,7 +834,7 @@ async def test_a_press_while_the_close_stops_the_heartbeat_still_ends_the_record
     `RobotSession.close`, which raises the press it meets once the close has run: through it, the
     press went past the session's end, and the record had no `run_end` and no `summary.json`. The
     beat stand-in takes the cancel `Heartbeat.stop` sends it and answers once let go after the
-    press, as a beat whose cancel Python 3.11's `wait_for` lost does. The line `quit` is read
+    press, as a beat whose call takes the cancel and answers does. The line `quit` is read
     once the beat is under way, so the close finds it there."""
     import threading
 
@@ -981,8 +981,8 @@ async def test_a_second_press_while_the_hold_is_out_still_says_what_became_of_it
 async def test_a_closing_fold_that_will_not_end_when_told_is_never_said_to_have_stopped(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A fold can lose the cancel a press is (Python 3.11's `asyncio.wait_for`, a third party's
-    fold) and go on. Raced against the press (`fold_unless_stopped`), it is told to stop twice
+    """A fold can lose the cancel a press is, as a third party's fold that catches it does, and
+    go on. Raced against the press (`fold_unless_stopped`), it is told to stop twice
     and, still going, said to have gone on (`FOLD_WENT_ON`); awaited directly, the session waited
     on it for good. The stand-in takes every cancel until the test lets it go. It waits the code's
     own `STOPPED_FOLD_S` twice, and what it asserts does not depend on how long that takes."""

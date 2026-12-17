@@ -73,9 +73,9 @@ These four steps energise nothing.
      lerobot's own `[feetech]` extra rather than its base dependencies, so a lerobot installed
      without it imports perfectly and then cannot build a follower.
    * **If `lerobot` itself stays `not installed`** after a successful install, read what `doctor`
-     says beside it. LeRobot has no build for Python 3.11, nor for 3.14 and newer, so there the
-     install leaves you the adapter, `lerobot:mock` and no arm. `doctor` then names the Pythons
-     that have one, 3.12 and 3.13.
+     says beside it. LeRobot has no build for Python 3.14 and newer, so there the install
+     leaves you the adapter, `lerobot:mock` and no arm. `doctor` then names the Pythons that have
+     one, 3.12 and 3.13.
 
 ## First power: the port, then the calibration
 

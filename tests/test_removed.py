@@ -152,8 +152,11 @@ def test_the_microduck_has_no_explore_or_find() -> None:
     "task", ["team-kick", "find-the-ball", "favourite-spot", "microduck-watch"]
 )
 def test_a_removed_bundled_task_is_not_found(task: str) -> None:
+    from roboglot.glotfile.parser import NOT_A_TASK_FILE
+
     said = _refused(["validate", task], 1)
-    assert f"{task}: file not found (also not a bundled starter task)" in said, said
+    # a name that is no task file's and no bundled task's, so nothing of that name is read
+    assert f"{task}: {NOT_A_TASK_FILE}" in said, said
 
 
 # ── the decision LLMs, which 0.37.0 took out ────────────────────────────────────────────────

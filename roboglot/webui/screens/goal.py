@@ -12,6 +12,7 @@ from typing import Any
 
 import streamlit as st
 
+from roboglot.glotfile.parser import upload_name_refused
 from roboglot.ui import printable
 from roboglot.webui import catalog, jobs, launch, widgets
 from roboglot.webui.options import argv_for, body_refusal, environment_for
@@ -93,7 +94,14 @@ def _form() -> None:
                 }
         else:
             uploaded = st.file_uploader("A .glot file", type=["glot", "task", "brief"])
-            if uploaded is not None:
+            if uploaded is not None and upload_name_refused(uploaded.name):
+                # written under its own name, such a name would land somewhere else than a task
+                # file: a stream inside another file, or a device on Windows
+                st.error(
+                    "Roboglot could not take it: give the file a plain name that ends in "
+                    ".glot, .task or .brief"
+                )
+            elif uploaded is not None:
                 folder = _folder() / ".roboglot-ui" / "uploads"
                 folder.mkdir(parents=True, exist_ok=True)
                 path = folder / Path(uploaded.name).name

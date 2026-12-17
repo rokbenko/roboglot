@@ -166,7 +166,7 @@ and each thing it serves asks for a little more:
 - **Detections** need ultralytics, and a torch built for the board's GPU. With the torch pip
   installs by default they run on the CPU, and `/hello` says which.
 
-`roboglot onboard` is the exception, because it is Roboglot itself. It needs Python 3.11 or
+`roboglot onboard` is the exception, because it is Roboglot itself. It needs Python 3.12 or
 newer, so on JetPack 6 it runs on one uv fetches, with `--python 3.12`
 ([Robot Passport on the board](#robot-passport-on-the-board)).
 
@@ -606,7 +606,7 @@ What the board needs for them:
 - **An Orin on JetPack 6 or 7.2, L4T 36 or 39, or a Thor on JetPack 7, L4T 38 or 39.**
   `roboglot onboard` reads the board from its device tree and `/etc/nv_tegra_release`, and
   refuses a Xavier and JetPack 5 with the reason.
-- **Python 3.11 or newer.** JetPack 6 ships 3.10, so there the second command is
+- **Python 3.12 or newer.** JetPack 6 ships 3.10, so there the second command is
   `uv tool install --python 3.12 "roboglot[onboard]"`, and uv fetches a Python of its own for the
   tool. JetPack's own `python3` is left to the host daemon.
 - **A Bluetooth adapter BlueZ can drive,** advertising and accepting a link at once.

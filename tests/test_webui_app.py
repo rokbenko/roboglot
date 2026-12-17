@@ -1098,6 +1098,34 @@ def test_what_a_command_a_file_or_a_server_said_is_shown_as_text_never_as_markdo
     shown(_screen("policies"), f"Delete {link.format('endpoint')} on Hugging Face?")
 
 
+def test_an_upload_whose_name_the_task_rule_refuses_is_never_written(
+    page: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The page saved an upload under its own name, and the uploader's filter looks only at the
+    ending, so `notes.txt:x.glot` was written as a stream inside `uploads/notes.txt`, a file it
+    made, before `validate` refused it. A name the task file rule refuses, a colon among them,
+    is turned away before anything is written, and nothing is checked or run."""
+    import streamlit as st
+
+    ran: list[list[str]] = []
+
+    def run_command(argv: list[str], **_kw: Any) -> Any:
+        ran.append(list(argv))
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    upload = SimpleNamespace(name="notes.txt:x.glot", getvalue=lambda: b"---\nname: x\n---\n")
+    monkeypatch.setattr(jobs, "run_command", run_command)
+    monkeypatch.setattr(st, "file_uploader", lambda *_a, **_kw: upload)
+    monkeypatch.setattr(jobs, "_TABLE", jobs.Jobs(cwd=page))
+    for name, value in (("_task", "file"), ("_file_from", "upload"), ("robot", "microduck:mock")):
+        state.setup().set(name, value)
+    at = _screen("goal")
+    assert any("Roboglot could not take it" in str(e.value) for e in at.error), at.error
+    uploads = page / ".roboglot-ui" / "uploads"
+    assert not uploads.exists() or not list(uploads.iterdir()), list(uploads.iterdir())
+    assert not any(argv[:1] == ["validate"] for argv in ran), ran
+
+
 def test_a_key_typed_in_the_page_never_reaches_the_same_as_line() -> None:
     at = _screen("setup")
     vendor = next(s for s in at.selectbox if s.label == "Vendor")
