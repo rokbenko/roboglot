@@ -25,6 +25,9 @@ to, and nowhere else:
   move the arm as a stall;
 - a move whose goals creep, a slow one or the slow ends of any, holds the ticks of the goals that
   would make such a second instead of sending them (`Skills._paced`), and keeps its time;
+- a gripper move goes out a round at a time, and stops at the first round that finds the jaws
+  stopped against something, its target sent in place of the rest (`Skills._in_rounds`), so a
+  slow close ends at the cube and not on a stall;
 - a move ends by sending its target again while the loop's step cap cut its last goal short and
   the arm went where it was sent, and a gripper move waits for the jaws to stop
   (`Skills._finish`), where CaaP stopped a plan on the first goal its safety layer clamped;
@@ -95,9 +98,10 @@ PLAN_DT = 0.02
 """CaaP's control tick, the grid every plan is made and checked on, whatever rate its goals go out
 at: so a plan is refused, too_fast included, exactly where CaaP's was."""
 ROUND_S = 0.2
-"""How long one round of a move's target sent again lasts (`Skills._finish`), two goals at the
-least: short enough that a round sent to an arm stopped against something stays well inside the
-second of still goals the policy loop calls a stall."""
+"""How long one round of a move's target sent again lasts (`Skills._finish`), and one round of a
+gripper move's goals (`Skills._in_rounds`), two goals at the least: short enough that a round sent
+to an arm stopped against something stays well inside the second of still goals the policy loop
+calls a stall."""
 SENT_EPS = 1e-6
 """How far a goal the loop sent may be from the one asked for and still be it: the float
 arithmetic of the step cap's sum, and never a cut."""
@@ -483,8 +487,60 @@ class Skills:
         rows = self._ramp(cur, tgt, total)
         moved = self._moves(rows)
         if moved:
-            self._paced(rows)
+            self._in_rounds(rows)
         self._finish(tgt, jaws=True, again=moved)
+
+    def _in_rounds(self, rows: Sequence[Sequence[float]]) -> None:
+        """Send a gripper move's goals as `_paced` sends a move's, the creeping ones held, but a
+        round (`ROUND_S`) at a time, and stop at the first round that finds the jaws stopped
+        against something: `_finish`'s test, of jaws that went less than half the way the loop's
+        last goal sent them. The rest of the move is not sent, and `_finish`, which sends its
+        target in its place, ends it there.
+
+        A close's goals go on past where the cube stops the jaws, and the policy loop counts each
+        tick that sends one, with no joint moving, toward its stall (`STALL_S`): sent whole, a
+        slow close that meets the cube a second before its end ends the segment on every grasp.
+        In rounds, what goes out after the jaws stop is a round or two of the move and
+        `_finish`'s round of its target, whatever the move's duration. A round is judged only
+        where the loop sent the jaws twice `STILL_DEG` or more from where they read: closer, a
+        servo's deadband and its reading's noise could pass for a stop. Each round's reading
+        costs the move a tick with nothing sent, as each of `_finish`'s rounds does, so a move
+        ends a tick later for each round but its last. Its goals keep the ramp's steps, and the
+        jaws, given a tick to catch up, stand no farther from each as it goes out than they would
+        sent whole, so the step cap cuts none that it would not cut then."""
+        jaws = JOINTS[5]
+        reading = self.backend.reading()
+        here = [float(reading.joints[j]) for j in JOINTS]
+        anchor = self._anchor
+        if anchor is None or any(abs(h - a) > STILL_DEG for h, a in zip(here, anchor, strict=True)):
+            self._anchor, self._still_sends = here, 0  # the loop counts from the reading too
+        was = here[5]
+        held = sent = 0
+        last = len(rows) - 1
+        for k, row in enumerate(rows):
+            if sent == self._round and k < last:
+                sent = 0
+                reading = self.backend.reading()
+                now = float(reading.joints[jaws])
+                told = abs(float(reading.sent.get(jaws, was)) - was)
+                if told >= 2 * STILL_DEG and abs(now - was) < told / 2:
+                    return  # against whatever stopped them
+                was = now
+            goal = [float(v) for v in row]
+            anchor = self._anchor
+            creeps = (
+                anchor is not None
+                and self._still_sends >= self._still_limit
+                and all(abs(g - a) <= STILL_DEG for g, a in zip(goal, anchor, strict=True))
+            )
+            if creeps and k < last and held < self._pace_ticks:
+                held += 1
+                continue
+            if held:
+                self._hold(held * self.period)
+                held = 0
+            self._send(goal)
+            sent += 1
 
     def _cmd_or_observed(self) -> list[float]:
         return list(self._last_cmd) if self._last_cmd is not None else self._observed()
@@ -743,7 +799,7 @@ class Skills:
         first motion}, log lines, refusals ["too_fast@3"], motion_s (time inside motion calls),
         wall_s (robot seconds from the first motion to the last), floor_s (physical minimum of the
         motions made, at vmax), recoveries, grasp_opening, safety_stop and timed_out flags, and
-        catch_ups (rounds of a move's target sent again after the step cap cut it short)."""
+        catch_ups (rounds of a move's target sent again after its last goal fell short of it)."""
         return {
             "marks": dict(self._marks),
             "log": list(self._log_lines),

@@ -5,6 +5,8 @@ CaaP's own limits (`config/so101.yaml`) and which stands at CaaP's home pose, on
 as the mock's is, with `--no-async-chunks` unless a test says otherwise. Its step cap is `UNCUT`,
 which no goal of these programs reaches in a tick, unless a test is about the cap. The runner and
 the skills are built on CaaP's own cube task (`cube_task()`), named, as every caller names its arm.
+A gripper's slow moves play their segments in the dry run instead (`roboglot_caap.so101.dryrun`):
+its jaws stop on CaaP's cube, and its servo trails its goals.
 
 Two hosts run the programs. Where the sandbox starts a program, `PolicyHost` runs each program's
 text in its child, as the arm would; elsewhere those tests skip with the host's own refusal
@@ -38,6 +40,8 @@ from roboglot_caap.runner.program import (
     ProgramRunner,
 )
 from roboglot_caap.so101 import kinematics
+from roboglot_caap.so101.dryrun import DryRunRecord, Settings, World, cube_scene, run_episode
+from roboglot_caap.so101.dryrun.world import wrap90
 from roboglot_caap.so101.holding import HOLD_GAP, holding
 from roboglot_caap.so101.senses import STILL_DEG, STILL_S, Reading
 from roboglot_caap.so101.skills import (
@@ -1166,6 +1170,107 @@ async def test_a_plan_that_closes_the_jaws_on_the_cube_holds_it(step: float) -> 
     ended, _ = await _manipulate(runner, arm=_caap_arm(object_in_jaws=True), step=step)
     assert ended.how == "chunks", ended.reason
     assert [value for name, value in host.made if name != "plan"] == [True, True, True]
+
+
+async def _in_the_dry_run(
+    calls: Sequence[tuple[Any, ...]], *, seed: int = 100
+) -> tuple[DryRunRecord, ListedHost, World]:
+    """`calls` made by a `ListedHost`'s program in the dry run, over CaaP's cube task placed by
+    `seed` at the dry run's own settings, with the world it played in."""
+    host = ListedHost(calls)
+    worlds: list[World] = []
+
+    def runner_for(world: World, settings: Settings) -> ProgramRunner:
+        worlds.append(world)
+        return ProgramRunner(
+            UNREAD,
+            senses=world,
+            host=host,
+            rate_hz=settings.rate_hz,
+            budget_s=settings.budget_s,
+            **cube_task(),
+        )
+
+    record = await run_episode(runner_for, Settings(seed=seed))
+    return record, host, worlds[0]
+
+
+async def test_a_slow_close_ends_at_the_cube_holding_it_and_the_segment_goes_on() -> None:
+    """A person's gentle close, `close_gripper(60, 4.0)`, meets the cube with more than a second of
+    it still to go: sent whole, that second is goals that move no joint, and the loop ends the
+    segment on it as a stall. The close ends at the cube instead, with a round of its target sent
+    in place of the rest of it, and the jaws hold the cube up through the lift."""
+    cube = cube_scene(100).items[0]
+    x, y = cube.xy
+    yaw = wrap90(cube.yaw_deg)
+    calls = [
+        ("move_to", x, y, 0.07, yaw, 3.0),
+        ("move_to", x, y, 0.016, yaw, 1.5),
+        ("close_gripper", 60.0, 4.0),
+        ("is_holding",),
+        ("move_to", x, y, 0.08, yaw, 1.4),
+        ("is_holding",),
+    ]
+    record, host, world = await _in_the_dry_run(calls)
+    assert record.notes["segment"]["ended"] == "chunks", record.notes["segment"]
+    assert [name for name, _ in host.made] == [name for name, *_ in calls]
+    values = [value for _, value in host.made]
+    assert values[2] == pytest.approx(world.bodies[0].hold_pct, abs=0.05), "shut on the cube"
+    assert values[:2] + values[3:] == [True] * 5
+    assert record.notes["runner"]["catch_ups"] == 1, "the close's target, in place of its rest"
+    assert record.notes["env"]["cube_xyz"][2] > 0.05, "the cube stayed on the table"
+
+
+async def test_a_slow_close_on_nothing_and_a_slow_open_each_reach_their_target() -> None:
+    """The same 4 s with nothing between the jaws: no round finds them stopped, so each move runs
+    its course to its target, no target is sent again, and the move after them plays out."""
+    cube = cube_scene(100).items[0]
+    record, host, _ = await _in_the_dry_run(
+        [
+            ("close_gripper", 60.0, 4.0),
+            ("open_gripper", 100.0, 4.0),
+            ("gripper",),
+            ("move_to", *cube.xy, 0.07, wrap90(cube.yaw_deg), 3.0),
+        ]
+    )
+    assert record.notes["segment"]["ended"] == "chunks", record.notes["segment"]
+    shut, _, opened, moved = (value for _, value in host.made)
+    assert shut == pytest.approx(0.0, abs=0.05)
+    assert opened == pytest.approx(100.0, abs=0.05)
+    assert moved is True
+    assert record.notes["runner"]["catch_ups"] == 0, "a round took the jaws for stopped"
+
+
+class Deadband(Standing):
+    """`Standing` whose joints go where each goal sent puts them, by the next read, but for a
+    goal within `band` of where they stand, which leaves them there, as a servo's deadband does;
+    and whose reading says the goal sent last."""
+
+    def __init__(self, rate_hz: float, band: float) -> None:
+        super().__init__(rate_hz)
+        self.band = band
+        self.played = 0
+
+    def reading(self) -> Reading:
+        for goal in self.sent[self.played :]:
+            for joint, value in goal.items():
+                if abs(value - self.joints[joint]) > self.band:
+                    self.joints[joint] = value
+        self.played = len(self.sent)
+        last = self.sent[-1] if self.sent else {}
+        return Reading(tick=0, t=0.0, joints=dict(self.joints), sent=dict(last))
+
+    def get_joints(self) -> dict[str, float]:
+        return dict(self.reading().joints)
+
+
+def test_a_slow_close_a_servo_s_deadband_holds_back_at_first_is_not_taken_for_stopped() -> None:
+    """The first goals of a slow close tell the jaws to go less than a servo's deadband, so they
+    stay where they are, as if something stopped them. A round that told them so little is not
+    judged, and the close runs its course."""
+    skills = Skills(Deadband(RATE, band=STILL_DEG / 2), **cube_task())
+    assert skills.close_gripper(60.0, 4.0) == pytest.approx(0.0, abs=STILL_DEG / 2)
+    assert skills.telemetry()["catch_ups"] == 0, "a round took the jaws for stopped"
 
 
 # ── the arm's holding rule ──────────────────────────────────────────────────────────────
