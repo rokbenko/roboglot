@@ -111,12 +111,12 @@ def test_show_json_is_one_object_and_fails_as_the_text_does(base: Path) -> None:
     said = json.loads(lines[0])
     assert said["ok"] is True and said["robot"] == ROBOT and len(said["sha256"]) == 64
     cell = _cell()
-    cell["budget_s"] = 0
+    cell["speeds"]["arm_deg_s"] = 0
     _write(base, cell)
     broken = runner.invoke(app, ["caap", "cell", "show", "--robot", ROBOT, "--json", *_reg(base)])
     assert broken.exit_code == 1
     said = json.loads(broken.stdout)
-    assert said["ok"] is False and said["problems"][0]["field"] == "budget_s"
+    assert said["ok"] is False and said["problems"][0]["field"] == "speeds.arm_deg_s"
 
 
 @pytest.mark.parametrize(
@@ -141,10 +141,10 @@ def test_a_robot_that_is_no_registered_so101_is_refused_in_one_line(
 
 
 def test_a_yaml_mistake_is_refused_with_its_line(base: Path) -> None:
-    text = yaml.safe_dump(_cell(), sort_keys=False) + "budget_s: 30\n"
+    text = yaml.safe_dump(_cell(), sort_keys=False) + "detect: bowl\n"
     _write(base, text)
     shown = runner.invoke(app, ["caap", "cell", "show", "--robot", ROBOT, *_reg(base)])
-    assert shown.exit_code == 1 and "'budget_s' is given twice" in _flat(shown.output)
+    assert shown.exit_code == 1 and "'detect' is given twice" in _flat(shown.output)
 
 
 def test_without_roboglot_caap_the_commands_name_the_extra(

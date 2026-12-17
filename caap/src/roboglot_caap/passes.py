@@ -113,9 +113,10 @@ def record_pass(
 
 def passes(registry: Path) -> Iterator[Pass]:
     """Every pass the record under `registry` holds, oldest first. A line that is not a whole
-    pass, cut short by a crash or edited by hand, is passed over: it vouches for nothing. Lines
-    are split at LF and CR alone, as bytes, since JSON leaves a U+2028 or a NEL in a name or a
-    summary unescaped, and text's own splitting would cut a pass in two there."""
+    pass, cut short by a crash, edited by hand or nested past what JSON's reader recurses to, is
+    passed over: it vouches for nothing. Lines are split at LF and CR alone, as bytes, since JSON
+    leaves a U+2028 or a NEL in a name or a summary unescaped, and text's own splitting would cut
+    a pass in two there."""
     path = passes_path(registry)
     try:
         lines = path.read_bytes().splitlines()
@@ -127,7 +128,7 @@ def passes(registry: Path) -> Iterator[Pass]:
             if not isinstance(raw, dict) or set(raw) != set(Pass.__dataclass_fields__):
                 continue
             found = Pass(**raw)
-        except (ValueError, TypeError):
+        except (ValueError, TypeError, RecursionError):
             continue
         texts = (
             found.program_sha256,

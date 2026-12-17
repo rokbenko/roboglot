@@ -23,7 +23,7 @@ import numpy as np
 import pytest
 import yaml
 
-from roboglot.glotfile.schema import SEGMENT_MAX_S
+from roboglot.glotfile.schema import DEFAULT_SEGMENT_S, SEGMENT_MAX_S
 from roboglot.registry import Registry, RobotEntry
 from roboglot_caap.cell import (
     CellError,
@@ -75,20 +75,23 @@ def _tip(sign=SIGN, offsets=OFFSETS, tool=TOOL) -> K.Kinematics:
     return cell_read.tip_kinematics(sign, offsets, tool)
 
 
-def _on_table(kin: K.Kinematics, x: float, y: float, *, tilt: float = 20.0) -> dict[str, float]:
+def _on_table(
+    kin: K.Kinematics, x: float, y: float, *, tilt: float = 20.0, table: float = 0.0
+) -> dict[str, float]:
     """The five arm joints that put `kin`'s point on the table at (x, y), by the planner's own
-    inverse kinematics, then the shoulder's lift moved until the point is on z = 0 to the last
-    bit, so that a fit on these marks has nothing to explain but the offsets."""
-    joints, err = kin.ik(x, y, 0.0, 0.0, DEFAULT_POSES["home"], tilt_deg=tilt)
+    inverse kinematics, then the shoulder's lift moved until the point is on the table, at z =
+    `table`, to the last bit, so that a fit on these marks has nothing to explain but the
+    offsets."""
+    joints, err = kin.ik(x, y, table, 0.0, DEFAULT_POSES["home"], tilt_deg=tilt)
     assert err < K.IK_TOL_M, (x, y, err)
     reading = {joint: float(v) for joint, v in zip(ARM, joints, strict=False)}
     step = 1e-6
     for _ in range(20):
-        z = kin.fk(reading)[2]
+        z = kin.fk(reading)[2] - table
         if abs(z) < 1e-15:
             break
         nudged = dict(reading, shoulder_lift=reading["shoulder_lift"] + step)
-        reading["shoulder_lift"] -= z * step / (kin.fk(nudged)[2] - z)
+        reading["shoulder_lift"] -= z * step / (kin.fk(nudged)[2] - table - z)
     return reading
 
 
@@ -116,7 +119,6 @@ def _cell(**changes: Any) -> dict[str, Any]:
         "tool_offset_m": list(TOOL),
         "travel": _travel(),
         "workspace": {"x": [0.08, 0.35], "y": [-0.25, 0.25], "z": [0.01, 0.30]},
-        "budget_s": 40.0,
     }
     cell.update(changes)
     return cell
@@ -155,7 +157,7 @@ def test_a_whole_cell_loads_with_its_values_and_the_sha256_of_its_bytes(base: Pa
     assert cell.bowl is not None and cell.bowl_spot is not None
     assert cell.bowl_spot.object_m is None and cell.bowl.inner_m == (0.12, 0.12)
     assert dict(cell.poses["home"]) == dict(zip(JOINTS, DEFAULT_POSES["home"], strict=True))
-    assert (cell.arm_deg_s, cell.gripper_per_s, cell.budget_s) == (30.0, 40.0, 40.0)
+    assert (cell.arm_deg_s, cell.gripper_per_s) == (30.0, 40.0)
     with pytest.raises(TypeError):
         cell.poses["home"]["shoulder_pan"] = 0.0  # type: ignore[index]
 
@@ -238,7 +240,7 @@ def test_the_template_lists_every_value_to_measure_and_each_gap_is_a_problem(bas
     problems = _problems(base)
     assert sorted(problems) == sorted(leaves)
     assert set(problems.values()) == {"is empty"}
-    assert not any(leaf.startswith(("version", "robot", "detect", "budget_s")) for leaf in leaves)
+    assert not any(leaf.startswith(("version", "robot", "detect", "bowl.spot")) for leaf in leaves)
     with pytest.raises(CellError) as refused:
         load_cell(ROBOT, registry_dir=base)
     said = str(refused.value)
@@ -273,8 +275,10 @@ def test_the_templates_numbers_are_the_chains_and_roboglots() -> None:
     assert f"{behind * 1000:.1f} mm behind the shoulder's" in text
     assert f"add {behind:.4f} to x" in text
     assert f"may pass the {cap_speed():g} a second" in text
-    assert f"{SEGMENT_MAX_S:g} at the most" in text
+    assert f"turning axis, past {behind:.4f}," in text
+    assert f"at least {cell_read.POCKET_M * 1000:.1f} mm above the" in text
     assert f"roboglot doctor --robot {ROBOT}" in text
+    assert "budget" not in text
 
 
 def test_the_templates_turn_for_a_sign_of_one_is_the_chains() -> None:
@@ -380,7 +384,22 @@ WRONG: list[tuple[str, Callable[[dict[str, Any]], None], str, str]] = [
     ("travel turn", _set("travel.wrist_roll", [-200, 200]), "travel.wrist_roll", "half a turn"),
     ("travel shape", _set("travel.wrist_roll", 90), "travel.wrist_roll", "[low, high]"),
     ("box", _set("workspace.z", [0.3, 0.01]), "workspace.z", "low end"),
-    ("budget", _set("budget_s", 0), "budget_s", "manipulate segment"),
+    ("box in mm", _set("workspace.x", [80, 350]), "workspace.x", "give it in metres"),
+    ("box huge", _set("workspace.y", [-1e300, 1e300]), "workspace.y", "beyond anything"),
+    ("box behind", _set("workspace.x", [0.0, 0.35]), "workspace.x", "turning axis at 0.0388"),
+    ("box floor", _set("workspace.z", [-0.2, 0.3]), "workspace.z", "the tip can go into the"),
+    ("budget", _set("budget_s", 40), "budget_s", "is not one of this block's fields"),
+    ("arm slow", _set("speeds.arm_deg_s", 2.0), "speeds.arm_deg_s", "too slow for wrist_roll"),
+    ("grip slow", _set("speeds.gripper_per_s", 1e-300), "speeds.gripper_per_s", "too slow"),
+    ("cap tie", _set("speeds.arm_deg_s", 50.000001), "speeds.arm_deg_s", "is 50.000001 degrees"),
+    (
+        "sign near 1",
+        _set("chain.elbow_flex.sign", 1 + 1e-10),
+        "chain.elbow_flex.sign",
+        "1.0000000001,",
+    ),
+    ("yaw", _set("spots.cube.yaw_deg", 1e300), "spots.cube.yaw_deg", "more than half a turn"),
+    ("no bowl block", _drop("bowl"), "spots.bowl.object_m", "no bowl block names one"),
     ("bowl empty", _set("bowl", None), "bowl", "leave the block out for no bowl"),
     ("bowl size", _set("bowl.wall_h_m", 40), "bowl.wall_h_m", "give it in metres"),
     ("bowl width", _set("bowl.inner_m", [0.12]), "bowl.inner_m", "[x, y] belongs"),
@@ -395,6 +414,7 @@ WRONG: list[tuple[str, Callable[[dict[str, Any]], None], str, str]] = [
     ("spot joints", _set("spots.cube.joints", [1, 2]), "spots.cube.joints", "block of fields"),
     ("spots", _set("spots", None), "spots", "is empty"),
     ("mark", _set("marks", {"m1": {"x_m": 0.2, "joints": {}}}), "marks.m1.y_m", "is missing"),
+    ("mark far", _set("marks", {"m1": {"x_m": 250, "y_m": 0.0}}), "marks.m1.x_m", "in metres"),
 ]
 
 
@@ -443,11 +463,33 @@ def test_a_speed_above_the_step_caps_is_a_problem(base: Path) -> None:
         assert f"faster than the {cap:g}" in problems[f"speeds.{key}"]
 
 
-def test_a_budget_longer_than_a_segment_is_a_problem(base: Path) -> None:
-    _write(base, _cell(budget_s=SEGMENT_MAX_S))
+def test_a_programs_time_is_the_tasks_segment_and_no_part_of_the_cell(base: Path) -> None:
+    """The budget is the segment a program runs as, the task file's, else Roboglot's default; a
+    budget that is no segment's length is refused where it is given."""
+    _write(base, _cell())
+    loaded = load_cell(ROBOT, registry_dir=base)
+    assert skills_inputs(loaded).config["budgets"] == {"episode_timeout_s": DEFAULT_SEGMENT_S}
+    longest = skills_inputs(loaded, budget_s=SEGMENT_MAX_S).config["budgets"]
+    assert longest == {"episode_timeout_s": SEGMENT_MAX_S}
+    for wrong in (0.0, -1.0, SEGMENT_MAX_S + 1, math.nan, math.inf):
+        with pytest.raises(ValueError, match="manipulate segment"):
+            skills_inputs(loaded, budget_s=wrong)
+
+
+def test_a_speed_too_slow_to_cross_a_travel_in_a_segment_is_a_problem(base: Path) -> None:
+    """The slowest speed is the one at which the joint with the widest travel crosses it in the
+    longest segment: what the message says is enough, is."""
+    spans = {joint: hi - lo for joint, (lo, hi) in _travel().items()}
+    widest = max(ARM, key=spans.__getitem__)
+    least = math.ceil(spans[widest] / SEGMENT_MAX_S * 10) / 10
+    gripper = math.ceil(spans["gripper"] / SEGMENT_MAX_S * 10) / 10
+    _write(base, _cell(speeds={"arm_deg_s": least - 0.2, "gripper_per_s": gripper - 0.2}))
+    problems = _problems(base)
+    assert f"too slow for {widest} to cross" in problems["speeds.arm_deg_s"]
+    assert f"{least:g} at the least" in problems["speeds.arm_deg_s"]
+    assert f"{gripper:g} at the least" in problems["speeds.gripper_per_s"]
+    _write(base, _cell(speeds={"arm_deg_s": least, "gripper_per_s": gripper}))
     load_cell(ROBOT, registry_dir=base)
-    _write(base, _cell(budget_s=SEGMENT_MAX_S + 1))
-    assert "manipulate segment" in _problems(base)["budget_s"]
 
 
 def test_a_spot_the_chain_puts_outside_the_workspace_is_a_problem(base: Path) -> None:
@@ -456,6 +498,38 @@ def test_a_spot_the_chain_puts_outside_the_workspace_is_a_problem(base: Path) ->
     problems = _problems(base)
     assert "x 0.250 m, outside the workspace's x [0.08, 0.24]" in problems["spots.cube"]
     assert "spots.bowl" not in problems
+
+
+def test_the_floor_stands_a_pocket_above_the_highest_table_the_spots_put(base: Path) -> None:
+    """Spots taught where the chain's table is 3 cm up: CaaP's floor of 1 cm would let the
+    planner's point, and the tip below it, into that table. The floor the problem names is
+    enough, and a hair below it is not."""
+    kin = _tip()
+    spots = {
+        "cube": {"joints": _on_table(kin, 0.25, 0.05, table=0.03), "object_m": 0.03},
+        "bowl": {"joints": _on_table(kin, 0.22, -0.08, table=0.02)},
+    }
+    _write(base, _cell(spots=spots))
+    said = _problems(base)["workspace.z"]
+    assert "the table as high as 0.030 m (cube)" in said
+    least = math.ceil((0.03 + cell_read.POCKET_M) * 1000) / 1000
+    assert f"the floor is {least:.3f} m at the least" in said
+    assert math.hypot(*K.POCKET_OFFSET_SITE_M) == pytest.approx(cell_read.POCKET_M)
+    box = {"x": [0.08, 0.35], "y": [-0.25, 0.25]}
+    _write(base, _cell(spots=spots, workspace=dict(box, z=[least, 0.3])))
+    assert load_cell(ROBOT, registry_dir=base).spots["cube"].z == pytest.approx(0.03)
+    _write(base, _cell(spots=spots, workspace=dict(box, z=[0.03 + cell_read.POCKET_M - 1e-6, 0.3])))
+    assert "workspace.z" in _problems(base)
+
+
+def test_a_box_starts_in_front_of_the_shoulders_turning_axis(base: Path) -> None:
+    axis = chain.BODIES["shoulder"].pos[0]
+    assert axis == cell_read.PAN_AXIS_X_M
+    box = {"y": [-0.25, 0.25], "z": [0.01, 0.3]}
+    _write(base, _cell(workspace=dict(box, x=[axis, 0.35])))
+    assert "not in front of the shoulder's turning axis" in _problems(base)["workspace.x"]
+    _write(base, _cell(workspace=dict(box, x=[axis + 1e-6, 0.35])))
+    assert "workspace.x" not in {p.field for p in inspect_cell(ROBOT, registry_dir=base).problems}
 
 
 def test_a_cube_as_wide_as_the_dry_run_takes_is_whole_and_a_hair_wider_is_not(base: Path) -> None:
@@ -524,12 +598,34 @@ def test_bytes_that_are_not_utf8_are_refused(base: Path) -> None:
 
 def test_problems_come_in_the_order_of_the_file(base: Path) -> None:
     cell = _cell()
-    cell["budget_s"] = 0
+    cell["workspace"]["y"] = [0.25, -0.25]
     cell["poses"]["home"]["shoulder_pan"] = None
     cell["speed"] = 1
     _write(base, cell)
     fields = [p.field for p in inspect_cell(ROBOT, registry_dir=base).problems]
-    assert fields == ["speed", "poses.home.shoulder_pan", "budget_s"]
+    assert fields == ["speed", "poses.home.shoulder_pan", "workspace.y"]
+
+
+@pytest.mark.parametrize(
+    ("written", "read_as"),
+    [("030", "24"), ("1:05", "65"), ("0x1E", "30"), ("3_0", "30"), ("1:05.5", "65.5")],
+)
+def test_a_number_yaml_reads_otherwise_than_written_is_a_problem(
+    base: Path, written: str, read_as: str
+) -> None:
+    """YAML 1.1 reads a leading 0 as octal, a colon as base 60, and drops underscores: a reading
+    copied as `030` would be 24 degrees. Each is refused by its field, with what YAML made of it."""
+    text = yaml.safe_dump(_cell(), sort_keys=False)
+    assert text.count("arm_deg_s: 30.0\n") == 1
+    _write(base, text.replace("arm_deg_s: 30.0\n", f"arm_deg_s: {written}\n"))
+    said = _problems(base)["speeds.arm_deg_s"]
+    assert said.startswith(f"is '{written}', which YAML reads as {read_as}: write it in plain")
+
+
+def test_a_file_nested_past_pythons_recursion_is_refused_as_no_cell(base: Path) -> None:
+    _write(base, "poses: " + "[" * 20_000 + "]" * 20_000 + "\n")
+    with pytest.raises(CellError, match="nests blocks and lists deeper than a cell ever does"):
+        load_cell(ROBOT, registry_dir=base)
 
 
 # ── the chain's view ──────────────────────────────────────────────────────────────────
@@ -590,7 +686,7 @@ def test_skills_inputs_leave_no_key_for_a_default_to_fill(base: Path) -> None:
     assert config["workspace"] == _cell()["workspace"]
     bowl = loaded.bowl_spot
     assert bowl is not None and config["scene"] == {"bowl_xy": [bowl.x, bowl.y]}
-    assert config["budgets"] == {"episode_timeout_s": 40.0}
+    assert config["budgets"] == {"episode_timeout_s": DEFAULT_SEGMENT_S}
     assert K.JointMap.from_config(config) == loaded.joint_map()
     assert config["tcp"]["offset_m"] == list(TOOL)
     assert inputs.poses == {name: dict(loaded.poses[name]) for name in ("home", "look")}
@@ -706,6 +802,43 @@ def test_the_fit_needs_three_marks() -> None:
     with pytest.raises(ValueError, match="needs 3 marks"):
         fit_marks(marks[:2], sign=SIGN, offset_deg=None, tool_offset_m=TOOL)
     assert fit_marks(marks[:3], sign=SIGN, offset_deg=None, tool_offset_m=TOOL).settled
+
+
+def test_marks_that_cannot_tell_an_offset_say_so_however_small_their_misses() -> None:
+    """One reading copied three times is one mark: it gives three numbers for four offsets, so
+    the fit matches it exactly and its misses are 0. The offsets it cannot tell have an infinite
+    standard error and the note names them, where a standard error of 0 would claim them pinned."""
+    one = _marks((3.0, -2.0, 1.5, -2.5, 0.0))[2]
+    copies = [cell_read.Mark(f"m{i}", one.x_m + 0.004, one.y_m, one.joints) for i in range(3)]
+    fit = fit_marks(copies, sign=SIGN, offset_deg=None, tool_offset_m=TOOL)
+    assert fit.rms_after_m < 1e-9
+    untold = [joint for joint, err in fit.stderr_deg.items() if math.isinf(err)]
+    assert untold == list(FITTED), fit.stderr_deg  # one reading: no number left to judge by
+    assert f"the marks do not tell {', '.join(untold)}" in fit.note()
+    assert all(fit.to_json()["stderr_deg"][joint] is None for joint in untold)
+    # one pose with three ruler readings: the pan is told, and the three joints that can trade
+    # angles with the tip held still are not
+    rulers = [cell_read.Mark(f"m{i}", one.x_m + 0.001 * i, one.y_m, one.joints) for i in range(3)]
+    fit = fit_marks(rulers, sign=SIGN, offset_deg=None, tool_offset_m=TOOL)
+    untold = [joint for joint, err in fit.stderr_deg.items() if math.isinf(err)]
+    assert untold == ["shoulder_lift", "elbow_flex", "wrist_flex"], fit.stderr_deg
+    assert 0 < fit.stderr_deg["shoulder_pan"] < math.inf
+    spread = fit_marks(
+        _marks((3.0, -2.0, 1.5, -2.5, 0.0), reading_deg=0.3),
+        sign=SIGN,
+        offset_deg=None,
+        tool_offset_m=TOOL,
+    )
+    assert "do not tell" not in spread.note()
+
+
+def test_the_rolls_offset_is_left_at_0_while_the_cell_gives_none() -> None:
+    fit = fit_marks(
+        _marks((3.0, -2.0, 1.5, -2.5, 0.0)), sign=SIGN, offset_deg=None, tool_offset_m=TOOL
+    )
+    assert "the wrist roll's offset is left at 0, as the cell gives no offsets yet" in fit.note()
+    assert f"{roll_lever_m(TOOL) * 1000:.0f} mm off the roll's axis" in fit.note()
+    assert roll_lever_m(TOOL) == pytest.approx(0.012, abs=5e-5)
 
 
 def test_the_rolls_lever_is_how_far_a_degree_of_roll_moves_the_tip() -> None:

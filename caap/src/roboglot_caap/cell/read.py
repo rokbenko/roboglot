@@ -29,10 +29,14 @@ What it holds, at version 1 (the template says how each value is read on the arm
 - `tool_offset_m`: the jaws' tip from the gripper's site, in the site's frame.
 - `travel`: each joint's travel, as the arm's calibration allows it and `roboglot doctor` prints
   it.
-- `workspace`: the box every plan has to stay inside, which keeps plans away from the base.
-- `budget_s`: a program's time on the arm, in one `manipulate` segment.
+- `workspace`: the box every plan has to stay inside, which keeps plans away from the base: in
+  front of the shoulder's turning axis, within the arm's reach, and with its floor far enough
+  above the table the spots put that the jaws' tip stays out of it (`POCKET_M`).
 - `marks`, which may be left out: points on the table measured with a ruler, each with the joints
   read with the tip on it, from which three or more fit the offsets (`roboglot_caap.cell.fit`).
+
+A program's time on the arm is no part of the cell: it is the task's, the `manipulate` segment it
+runs as (`skills_inputs`'s `budget_s`).
 
 Reading is strict, as the registry's is, because a value read wrong moves an arm. A key the format
 does not name, a key given twice, a value that is not a number and every gap are each a problem
@@ -93,7 +97,6 @@ TOP_LEVEL = (
     "tool_offset_m",
     "travel",
     "workspace",
-    "budget_s",
     "marks",
 )
 """Every field a cell has, in the template's order."""
@@ -117,6 +120,15 @@ JAW_SEARCH_TOP_RAD = 1.0
 
 JAW_CLEARANCE_M = 0.0005
 """How much wider than a cube the jaws stand where they stop on it (backend_sim.py 249)."""
+
+PAN_AXIS_X_M = float(chain.BODIES["shoulder"].pos[0])
+"""Where the shoulder's turning axis stands on x, 38.8 mm in front of the base's origin. A plan
+at or behind it folds the arm back over its base, so a workspace starts in front of it."""
+
+POCKET_M = float(math.hypot(*POCKET_OFFSET_SITE_M))
+"""How far the planner's point, the centre of the jaws' pocket, is from the jaws' tip, 6.7 mm:
+the most the tip can be below the point a plan puts at the workspace's floor, whichever way the
+jaws face. So the floor stands at least this far above the table."""
 
 _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}\Z")
 """A spot's or a mark's name: what a program and a field's path say it by, so no dot or space."""
@@ -236,7 +248,6 @@ class Cell:
     tool_offset_m: tuple[float, float, float]
     travel: Mapping[str, tuple[float, float]]
     workspace: Mapping[str, tuple[float, float]]
-    budget_s: float
     marks: Mapping[str, Mark]
 
     @property
@@ -278,11 +289,12 @@ class SkillsInputs:
         return {"kinematics": self.kinematics, "config": self.config, "poses": self.poses}
 
 
-def skills_inputs(cell: Cell) -> SkillsInputs:
-    """Everything the skills and the planner take from an arm, built from its cell and nothing
-    else, with no key left for a default to fill. The skills read their config with CaaP's value
+def skills_inputs(cell: Cell, *, budget_s: float | None = None) -> SkillsInputs:
+    """Everything the skills and the planner take from an arm, built from its cell, with no key
+    of their config left for a default to fill. The skills read their config with CaaP's value
     beside each key (`Skills.__init__`), and a key left out would take it: CaaP's speed scale of
-    0.5, its limits, its workspace, its bowl at (0.22, -0.08). So every key they read is here:
+    0.5, its limits, its workspace, its bowl at (0.22, -0.08). So every key they read there is
+    here:
 
     - `control`: `vmax_deg_s`, the cell's arm speed, at a `speed_scale` of 1, so that the
       planner's limit is the cell's speed; `plan_margin_deg` (`PLAN_MARGIN_DEG`); and
@@ -290,11 +302,23 @@ def skills_inputs(cell: Cell) -> SkillsInputs:
     - `limits`: every joint's travel, which the skills narrow by the margin.
     - `workspace`: the cell's box.
     - `scene`: `bowl_xy`, the bowl's spot, or None for a table with no bowl.
-    - `budgets`: `episode_timeout_s`, the cell's `budget_s`.
+    - `budgets`: `episode_timeout_s`, `budget_s`: a program's time on the arm, which is the
+      task's and not the arm's, the `manipulate` segment it runs as: the task file's
+      `policy.segment_s`, and Roboglot's default segment (`DEFAULT_SEGMENT_S`) for None, as where
+      no task file says.
     - `tcp` and `sim_real_map`: the tool offset and the joint map as CaaP's config held them, for
       whatever builds a planner from a config (`JointMap.from_config`).
 
-    The poses are `home` and `look`, all six joints each."""
+    The poses are `home` and `look`, all six joints each. A `budget_s` that is no segment's
+    length, above 0 and `SEGMENT_MAX_S` at the most, is a ValueError."""
+    from roboglot.glotfile.schema import DEFAULT_SEGMENT_S, SEGMENT_MAX_S
+
+    budget = DEFAULT_SEGMENT_S if budget_s is None else float(budget_s)
+    if not (math.isfinite(budget) and 0 < budget <= SEGMENT_MAX_S):
+        raise ValueError(
+            f"budget_s is {budget_s!r}, and a program runs as one manipulate segment, which lasts "
+            f"more than 0 s and {SEGMENT_MAX_S:g} s at the most"
+        )
     bowl = cell.bowl_spot
     config: dict[str, Any] = {
         "control": {
@@ -306,7 +330,7 @@ def skills_inputs(cell: Cell) -> SkillsInputs:
         "limits": {joint: list(cell.travel[joint]) for joint in JOINTS},
         "workspace": {axis: list(cell.workspace[axis]) for axis in AXES},
         "scene": {"bowl_xy": None if bowl is None else [bowl.x, bowl.y]},
-        "budgets": {"episode_timeout_s": cell.budget_s},
+        "budgets": {"episode_timeout_s": budget},
         "tcp": {"offset_m": list(cell.tool_offset_m)},
         "sim_real_map": {
             joint: {"sign": sign, "offset": offset}
@@ -385,6 +409,36 @@ class _Loader(yaml.SafeLoader):
 
 _MERGE = "tag:yaml.org,2002:merge"
 
+_PLAIN_INT = re.compile(r"[-+]?(0|[1-9][0-9]*)\Z")
+_PLAIN_FLOAT = re.compile(
+    r"[-+]?([0-9]+\.[0-9]*|\.[0-9]+)([eE][-+][0-9]+)?\Z|[-+]?(0|[1-9][0-9]*)\Z"
+    r"|[-+]?\.(inf|Inf|INF)\Z|\.(nan|NaN|NAN)\Z"
+)
+
+
+class _Unplain(str):
+    """A number written as YAML 1.1 reads otherwise than a person may mean: octal for a leading
+    0 (`-012` is -10), base 60 for a colon (`1:05` is 65), hexadecimal, binary, or with
+    underscores. It is kept as the text it was, with what YAML would have made of it, and
+    `_Reading.number` refuses it by its field."""
+
+    read_as: Any
+
+    def __new__(cls, text: str, read_as: Any) -> _Unplain:
+        made = super().__new__(cls, text)
+        made.read_as = read_as
+        return made
+
+
+def _plain(pattern: re.Pattern[str], construct: Any) -> Any:
+    def build(loader: _Loader, node: yaml.ScalarNode) -> Any:
+        text = loader.construct_scalar(node)
+        if pattern.match(text):
+            return construct(loader, node)
+        return _Unplain(text, construct(loader, node))
+
+    return build
+
 
 def _mapping_once(loader: _Loader, node: yaml.MappingNode) -> dict[Any, Any]:
     seen: set[Any] = set()
@@ -408,11 +462,18 @@ def _mapping_once(loader: _Loader, node: yaml.MappingNode) -> dict[Any, Any]:
 
 
 _Loader.add_constructor(yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, _mapping_once)
+_Loader.add_constructor(
+    "tag:yaml.org,2002:int", _plain(_PLAIN_INT, yaml.SafeLoader.construct_yaml_int)
+)
+_Loader.add_constructor(
+    "tag:yaml.org,2002:float", _plain(_PLAIN_FLOAT, yaml.SafeLoader.construct_yaml_float)
+)
 
 
 def _parse(raw: bytes, path: Path, robot: str) -> Any:
     """The file's bytes as YAML: UTF-8 with or without a byte-order mark, or UTF-16 with one,
-    which PyYAML tells from the mark."""
+    which PyYAML tells from the mark. A file nested deeper than Python's recursion goes is no
+    cell either, and is refused as one."""
     try:
         return yaml.load(raw, Loader=_Loader)
     except yaml.MarkedYAMLError as e:
@@ -422,11 +483,22 @@ def _parse(raw: bytes, path: Path, robot: str) -> Any:
         raise CellError(path, [Problem("", f"{where}{said}")], robot=robot) from e
     except yaml.YAMLError as e:
         raise CellError(path, [Problem("", f"not YAML: {e}")], robot=robot) from e
+    except RecursionError as e:
+        raise CellError(
+            path, [Problem("", "nests blocks and lists deeper than a cell ever does")], robot=robot
+        ) from e
 
 
 def _shown(value: Any) -> str:
     said = repr(value)
     return said if len(said) <= _SHOWN_CHARS else said[: _SHOWN_CHARS - 3] + "..."
+
+
+def _num(value: float) -> str:
+    """A number as short as it reads exactly, and every digit where the short form would round
+    it, so that a value just past a limit never reads as the limit itself."""
+    short = f"{value:g}"
+    return short if float(short) == value else repr(value)
 
 
 def _at(parent: str, key: str) -> str:
@@ -461,7 +533,6 @@ class _Reading:
     tool_offset_m: tuple[float, float, float] | None = None
     travel: dict[str, tuple[float, float]] | None = None
     workspace: dict[str, tuple[float, float]] | None = None
-    budget_s: float | None = None
     marks: dict[str, Mark] = field(default_factory=dict)
     mark_count: int = 0
 
@@ -470,12 +541,19 @@ class _Reading:
 
     def number(self, value: Any, at: str) -> float | None:
         """A finite number, or None and a problem. YAML reads `3e-2`, with no point, as text, and
-        a problem says to write it with one."""
+        `-012` as octal, and a problem says how to write each."""
         if value is None:
             self.problem(at, "is empty")
             return None
         if isinstance(value, bool):
             self.problem(at, f"is {str(value).lower()}, not a number")
+            return None
+        if isinstance(value, _Unplain):
+            self.problem(
+                at,
+                f"is {_shown(str(value))}, which YAML reads as {_shown(value.read_as)}: write it "
+                "in plain decimals, with no leading 0, colon or underscore",
+            )
             return None
         if isinstance(value, int | float):
             try:
@@ -554,7 +632,9 @@ class _Reading:
         if lo is None or hi is None:
             return None
         if not lo < hi:
-            self.problem(at, f"is [{lo:g}, {hi:g}], and its low end has to be below its high end")
+            self.problem(
+                at, f"is [{_num(lo)}, {_num(hi)}], and its low end has to be below its high end"
+            )
             return None
         return lo, hi
 
@@ -582,7 +662,7 @@ class _Reading:
         if number is None:
             return None
         if not 0 < number <= most:
-            self.problem(at, f"is {number:g}, and {why}")
+            self.problem(at, f"is {_num(number)}, and {why}")
             return None
         return number
 
@@ -600,7 +680,6 @@ def _read(raw: Any, robot: str) -> _Reading:
     _read_tool(reading, top)
     _read_speeds(reading, top)
     _read_workspace(reading, top)
-    _read_budget(reading, top)
     _read_bowl(reading, top)
     _read_spots(reading, top)
     _read_detect(reading, top)
@@ -647,13 +726,13 @@ def _read_travel(reading: _Reading, top: dict[str, Any]) -> None:
             continue
         lo, hi = span
         if joint == "gripper" and not (lo >= 0.0 and hi <= 100.0):
-            reading.problem(at, f"is [{lo:g}, {hi:g}], beyond the gripper's 0 to 100")
+            reading.problem(at, f"is [{_num(lo)}, {_num(hi)}], beyond the gripper's 0 to 100")
             continue
         if joint != "gripper" and not (lo >= -HALF_TURN_DEG and hi <= HALF_TURN_DEG):
             reading.problem(
                 at,
-                f"is [{lo:g}, {hi:g}], beyond half a turn either way, which no calibration of "
-                "the arm gives",
+                f"is [{_num(lo)}, {_num(hi)}], beyond half a turn either way, which no "
+                "calibration of the arm gives",
             )
             continue
         travel[joint] = span
@@ -680,13 +759,13 @@ def _read_chain(reading: _Reading, top: dict[str, Any]) -> None:
         if "sign" in row:
             sign = reading.number(row["sign"], f"{at}.sign")
             if sign is not None and sign not in (1.0, -1.0):
-                reading.problem(f"{at}.sign", f"is {sign:g}, and a sign is 1 or -1")
+                reading.problem(f"{at}.sign", f"is {_num(sign)}, and a sign is 1 or -1")
             elif sign is not None:
                 signs.append(sign)
         if "offset_deg" in row:
             offset = reading.number(row["offset_deg"], f"{at}.offset_deg")
             if offset is not None and abs(offset) > HALF_TURN_DEG:
-                reading.problem(f"{at}.offset_deg", f"is {offset:g}, more than half a turn")
+                reading.problem(f"{at}.offset_deg", f"is {_num(offset)}, more than half a turn")
             elif offset is not None:
                 offsets.append(offset)
     if len(signs) == len(ARM):
@@ -698,6 +777,17 @@ def _read_chain(reading: _Reading, top: dict[str, Any]) -> None:
 TOOL_REACH_M = float(math.hypot(*chain.SITE.pos))
 """How far the gripper's site sits from the wrist roll's joint, about 10 cm: the jaws' tip lies
 within that of the site, so a tool offset beyond it is a slip of units, millimetres for metres."""
+
+REACH_M = (
+    sum(
+        math.hypot(*chain.BODIES[body].pos)
+        for body in ("shoulder", "upper_arm", "lower_arm", "wrist", "gripper")
+    )
+    + 2 * TOOL_REACH_M
+)
+"""Farther from the base's origin than the jaws' tip ever is, about 0.65 m: every link from the
+base to the gripper, the site's reach and the longest tool offset a cell may give, laid end to
+end. A place or a box beyond it is one given in millimetres or centimetres."""
 
 
 def _read_tool(reading: _Reading, top: dict[str, Any]) -> None:
@@ -717,14 +807,31 @@ def _read_tool(reading: _Reading, top: dict[str, Any]) -> None:
     if math.hypot(x, y, z) > TOOL_REACH_M:
         reading.problem(
             "tool_offset_m",
-            f"is [{x:g}, {y:g}, {z:g}], {math.hypot(x, y, z):.3g} m from the gripper's site, "
-            f"and the site is {TOOL_REACH_M:.3f} m from the wrist: give it in metres",
+            f"is [{_num(x)}, {_num(y)}, {_num(z)}], {math.hypot(x, y, z):.3g} m from the "
+            f"gripper's site, and the site is {TOOL_REACH_M:.3f} m from the wrist: give it in "
+            "metres",
         )
         return
     reading.tool_offset_m = (x, y, z)
 
 
+def _slowest_speed(reading: _Reading, key: str) -> tuple[float, str, float] | None:
+    """The slowest a speed may be: one at which the joint with the widest travel crosses it in
+    the longest segment a program runs as, with that joint and its travel; None while the travel
+    does not read right. Any slower and a move across the travel outlasts every segment, and a
+    speed near 0 is a slip that would make the skills plan for ever."""
+    from roboglot.glotfile.schema import SEGMENT_MAX_S
+
+    if reading.travel is None:
+        return None
+    joints = ("gripper",) if key == "gripper_per_s" else ARM
+    span, joint = max((hi - lo, joint) for joint in joints for lo, hi in (reading.travel[joint],))
+    return span / SEGMENT_MAX_S, joint, span
+
+
 def _read_speeds(reading: _Reading, top: dict[str, Any]) -> None:
+    from roboglot.glotfile.schema import SEGMENT_MAX_S
+
     if "speeds" not in top:
         return
     keys = ("arm_deg_s", "gripper_per_s")
@@ -740,13 +847,24 @@ def _read_speeds(reading: _Reading, top: dict[str, Any]) -> None:
         speed = reading.number(block[key], at)
         if speed is None:
             continue
+        slowest = _slowest_speed(reading, key)
         if speed <= 0:
-            reading.problem(at, f"is {speed:g}, and a speed is above 0")
+            reading.problem(at, f"is {_num(speed)}, and a speed is above 0")
         elif speed > cap:
             reading.problem(
                 at,
-                f"is {speed:g} {units[key]} a second, faster than the {cap:g} that Roboglot's "
-                f"step cap allows at the program runner's {RUNNER_RATE_HZ:g} sends a second",
+                f"is {_num(speed)} {units[key]} a second, faster than the {_num(cap)} that "
+                f"Roboglot's step cap allows at the program runner's {RUNNER_RATE_HZ:g} sends a "
+                "second",
+            )
+        elif slowest is not None and speed < slowest[0]:
+            least, joint, span = slowest
+            across = f"{span:.0f} degrees" if key == "arm_deg_s" else f"{span:.0f}"
+            reading.problem(
+                at,
+                f"is {_num(speed)} {units[key]} a second, too slow for {joint} to cross its "
+                f"travel of {across} in the {SEGMENT_MAX_S:g} s a segment lasts at the most: "
+                f"{math.ceil(least * 10) / 10:g} at the least",
             )
         elif key == "arm_deg_s":
             reading.arm_deg_s = speed
@@ -755,6 +873,9 @@ def _read_speeds(reading: _Reading, top: dict[str, Any]) -> None:
 
 
 def _read_workspace(reading: _Reading, top: dict[str, Any]) -> None:
+    """The box, each axis within the arm's reach, and x starting in front of the shoulder's
+    turning axis; its floor is held to the table once the spots are placed
+    (`_check_against_workspace`)."""
     if "workspace" not in top:
         return
     block = reading.block(top["workspace"], "workspace", AXES, required=AXES)
@@ -762,30 +883,30 @@ def _read_workspace(reading: _Reading, top: dict[str, Any]) -> None:
         return
     box: dict[str, tuple[float, float]] = {}
     for axis in AXES:
-        if axis in block:
-            span = reading.pair(block[axis], f"workspace.{axis}")
-            if span is not None:
-                box[axis] = span
+        if axis not in block:
+            continue
+        at = f"workspace.{axis}"
+        span = reading.pair(block[axis], at)
+        if span is None:
+            continue
+        lo, hi = span
+        if lo < -REACH_M or hi > REACH_M:
+            reading.problem(
+                at,
+                f"is [{_num(lo)}, {_num(hi)}], beyond anything the jaws' tip reaches, "
+                f"{REACH_M:.2f} m from the base's origin: give it in metres",
+            )
+            continue
+        if axis == "x" and lo <= PAN_AXIS_X_M:
+            reading.problem(
+                at,
+                f"starts at {_num(lo)}, not in front of the shoulder's turning axis at "
+                f"{PAN_AXIS_X_M:.4f} m: a plan there folds the arm back over its base",
+            )
+            continue
+        box[axis] = span
     if len(box) == len(AXES):
         reading.workspace = box
-
-
-def _read_budget(reading: _Reading, top: dict[str, Any]) -> None:
-    from roboglot.glotfile.schema import SEGMENT_MAX_S
-
-    if "budget_s" not in top:
-        return
-    budget = reading.number(top["budget_s"], "budget_s")
-    if budget is None:
-        return
-    if not 0 < budget <= SEGMENT_MAX_S:
-        reading.problem(
-            "budget_s",
-            f"is {budget:g}, and a program runs as one manipulate segment, which lasts more "
-            f"than 0 s and {SEGMENT_MAX_S:g} s at the most",
-        )
-        return
-    reading.budget_s = budget
 
 
 def _read_bowl(reading: _Reading, top: dict[str, Any]) -> None:
@@ -843,11 +964,16 @@ def _read_spots(reading: _Reading, top: dict[str, Any]) -> None:
         return
     spots = reading.named(top["spots"], "spots", "spots")
     widest = jaws_widest_m()
+    if not reading.has_bowl:
+        no_bowl = "no bowl block names one"
+    elif reading.bowl_named is None:
+        no_bowl = "bowl.spot names none yet"
+    else:
+        no_bowl = f"bowl.spot names {reading.bowl_named}"
     for name, value in spots.items():
         at = f"spots.{name}"
         on_bowl = name == reading.bowl_named
-        required = ("joints",) if on_bowl else ("joints", "object_m")
-        block = reading.block(value, at, ("joints", "object_m", "yaw_deg"), required=required)
+        block = reading.block(value, at, ("joints", "object_m", "yaw_deg"), required=("joints",))
         if block is None:
             reading.spots[name] = _SpotRead(None, None, None, whole=False)
             continue
@@ -870,6 +996,11 @@ def _read_spots(reading: _Reading, top: dict[str, Any]) -> None:
             )
             whole = whole and size is not None
         elif not on_bowl:
+            reading.problem(
+                f"{at}.object_m",
+                f"is missing: a dry run stands a cube of this side on every spot but the bowl's, "
+                f"and {no_bowl}",
+            )
             whole = False
         yaw = None
         if on_bowl and "yaw_deg" in block:
@@ -877,6 +1008,11 @@ def _read_spots(reading: _Reading, top: dict[str, Any]) -> None:
             whole = False
         elif "yaw_deg" in block:
             yaw = reading.number(block["yaw_deg"], f"{at}.yaw_deg")
+            if yaw is not None and abs(yaw) > HALF_TURN_DEG:
+                reading.problem(
+                    f"{at}.yaw_deg", f"is {_num(yaw)}, more than half a turn either way"
+                )
+                yaw = None
             whole = whole and yaw is not None
         reading.spots[name] = _SpotRead(joints, size, yaw, whole)
     named = reading.bowl_named
@@ -920,6 +1056,21 @@ def _read_poses(reading: _Reading, top: dict[str, Any]) -> None:
                 reading.poses[name] = joints
 
 
+def _within_reach(reading: _Reading, block: dict[str, Any], at: str, key: str) -> float | None:
+    """A mark's measure along x or y, a number no farther out than the jaws' tip reaches."""
+    if key not in block:
+        return None
+    value = reading.number(block[key], f"{at}.{key}")
+    if value is not None and abs(value) > REACH_M:
+        reading.problem(
+            f"{at}.{key}",
+            f"is {_num(value)}, beyond anything the jaws' tip reaches, {REACH_M:.2f} m from the "
+            "base's origin: give it in metres",
+        )
+        return None
+    return value
+
+
 def _read_marks(reading: _Reading, top: dict[str, Any]) -> None:
     if top.get("marks") is None:
         return  # left out, or left empty: an arm with no marks yet
@@ -931,8 +1082,8 @@ def _read_marks(reading: _Reading, top: dict[str, Any]) -> None:
         block = reading.block(value, at, keys, required=keys)
         if block is None:
             continue
-        x = reading.number(block["x_m"], f"{at}.x_m") if "x_m" in block else None
-        y = reading.number(block["y_m"], f"{at}.y_m") if "y_m" in block else None
+        x = _within_reach(reading, block, at, "x_m")
+        y = _within_reach(reading, block, at, "y_m")
         joints = None
         if "joints" in block:
             joints = reading.joints(block["joints"], f"{at}.joints", ARM, JOINTS)
@@ -960,7 +1111,8 @@ def _check_against_travel(reading: _Reading) -> None:
             lo, hi = travel[joint]
             if not lo <= value <= hi:
                 reading.problem(
-                    f"{at}.{joint}", f"is {value:g}, outside its travel [{lo:g}, {hi:g}]"
+                    f"{at}.{joint}",
+                    f"is {_num(value)}, outside its travel [{_num(lo)}, {_num(hi)}]",
                 )
 
 
@@ -972,10 +1124,10 @@ def tip_kinematics(
 ) -> Kinematics:
     """The planner's kinematics with its point at the jaws' tip rather than in the jaws' pocket.
 
-    The planner's point is the centre of the jaws' pocket for a 3 cm cube, a few millimetres up
-    and across from the tip (`POCKET_OFFSET_SITE_M`), so that a plan that puts it on a cube's
-    centre grasps the cube. A spot and a mark are where the tip touched the table, so the tip is
-    what the chain is asked about there, through the planner's own `fk`."""
+    The planner's point is the centre of the jaws' pocket for a 3 cm cube, 4.5 mm back along the
+    jaws from their tip and 5 mm across (`POCKET_OFFSET_SITE_M`), so that a plan that puts it on a
+    cube's centre grasps the cube. A spot and a mark are where the tip touched the table, so the
+    tip is what the chain is asked about there, through the planner's own `fk`."""
     tip = [t - p for t, p in zip(tool_offset_m, POCKET_OFFSET_SITE_M, strict=True)]
     return Kinematics(JointMap(sign=tuple(sign), offset_deg=tuple(offset_deg)), tip)
 
@@ -993,9 +1145,11 @@ def _placer(reading: _Reading) -> Kinematics | None:
     return tip_kinematics(reading.sign, offsets, reading.tool_offset_m)
 
 
-def _check_spots_in_workspace(reading: _Reading, placed: Mapping[str, Placed | None]) -> None:
-    """Every spot's tip inside the workspace's x and y, once the chain can place it with the
-    cell's own offsets: a spot outside it is a place every plan is refused at."""
+def _check_against_workspace(reading: _Reading, placed: Mapping[str, Placed | None]) -> None:
+    """Once the chain places the spots with the cell's own offsets: every spot's tip inside the
+    workspace's x and y, since a spot outside it is a place every plan is refused at; and the
+    workspace's floor at least `POCKET_M` above the highest table any spot puts, since the floor
+    is where the planner's point may go, and the jaws' tip can be that far below it."""
     box = reading.workspace
     if box is None or reading.offset_deg is None:
         return
@@ -1003,7 +1157,7 @@ def _check_spots_in_workspace(reading: _Reading, placed: Mapping[str, Placed | N
         if tip is None:
             continue
         outside = [
-            f"{axis} {value:.3f} m, outside the workspace's {axis} [{lo:g}, {hi:g}]"
+            f"{axis} {value:.3f} m, outside the workspace's {axis} [{_num(lo)}, {_num(hi)}]"
             for axis, value in (("x", tip.x), ("y", tip.y))
             for lo, hi in (box[axis],)
             if not lo <= value <= hi
@@ -1014,6 +1168,20 @@ def _check_spots_in_workspace(reading: _Reading, placed: Mapping[str, Placed | N
                 f"the chain puts its tip at {' and '.join(outside)}, where every plan is refused: "
                 "check its joints, the chain and the workspace",
             )
+    tables = [(tip.z, name) for name, tip in placed.items() if tip is not None]
+    if not tables:
+        return
+    table, highest = max(tables)
+    floor = box["z"][0]
+    if floor < table + POCKET_M:
+        least = math.ceil((table + POCKET_M) * 1000) / 1000
+        reading.problem(
+            "workspace.z",
+            f"starts at {_num(floor)}, and the spots put the table as high as {table:.3f} m "
+            f"({highest}): the planner's point, the jaws' pocket, can stand {POCKET_M * 1000:.1f} "
+            f"mm above their tip, so the floor is {least:.3f} m at the least, or the tip can go "
+            "into the table",
+        )
 
 
 def _in_file_order(problems: Sequence[Problem]) -> tuple[Problem, ...]:
@@ -1156,7 +1324,7 @@ def inspect_cell(robot: str, *, registry_dir: str | Path | None = None) -> CellR
                 spots[name] = place(placer, spot.joints)
         for name, mark in reading.marks.items():
             marks[name] = place(placer, mark.joints)
-    _check_spots_in_workspace(reading, spots)
+    _check_against_workspace(reading, spots)
     fit, fit_note = _fit(reading)
     return CellReport(
         robot=robot,
@@ -1195,7 +1363,6 @@ def _cell(
         or reading.tool_offset_m is None
         or reading.travel is None
         or reading.workspace is None
-        or reading.budget_s is None
         or set(reading.poses) != set(POSES)
         or (reading.has_bowl and reading.bowl is None)
     ):
@@ -1232,7 +1399,6 @@ def _cell(
         tool_offset_m=reading.tool_offset_m,
         travel=MappingProxyType(dict(reading.travel)),
         workspace=MappingProxyType(dict(reading.workspace)),
-        budget_s=reading.budget_s,
         marks=MappingProxyType(dict(reading.marks)),
     )
 
