@@ -285,8 +285,9 @@ def test_every_file_built_is_checked_as_pypi_reads_it_and_installed_as_a_person_
     strict = r"uvx twine==\d+\.\d+\.\d+ check --strict dist/\*\.whl dist/\*\.tar\.gz"
     assert re.search(strict, twine), twine
     adapters = len(list((REPO / "adapters").glob("*/pyproject.toml")))
-    counted = 'test "${#files[@]}" -eq 18'
-    assert counted in twine and 2 * (adapters + 1) == 18, "a wheel and an sdist each"
+    packages = 1 + adapters + 1  # the core, each adapter and roboglot-caap
+    counted = 'test "${#files[@]}" -eq 20'
+    assert counted in twine and 2 * packages == 20, "a wheel and an sdist each"
     (every,) = [run for run in runs if "dist/*.whl" in run and "twine" not in run]
     for needed in ('"list-verbs"', '"--llm", "fake"', "hello-world.glot", "-lookout.glot"):
         assert needed in every, needed
@@ -383,12 +384,15 @@ def test_every_floor_is_installed_and_the_suite_runs_on_it() -> None:
     """The floors in pyproject.toml were never installed: `typer>=0.12` stood while the console sat
     on a private method of a Rich that came later. `lowest` installs every direct dependency at the
     lowest release it allows, the vendors' libraries among them and outside the lock on purpose, on
-    the oldest Python, requires the vendors' libraries, and runs the whole suite."""
+    the oldest Python, requires the vendors' libraries, and runs the whole suite. roboglot-caap is
+    installed from the checkout with its bench, which the dev group asks for, so MuJoCo is at its
+    floor too and nothing resolves roboglot-caap from PyPI."""
     job = _workflow("ci.yml")["jobs"]["lowest"]
     runs = _runs("lowest")
     (install,) = [run for run in runs if "--resolution lowest-direct" in run]
     assert f"uv venv --python {_declared_pythons()[0]} " in install
     assert '-e ".[all]"' in install and "adapters/*/" in install and "--group dev" in install
+    assert '-e "./caap[bench]"' in install
     assert not any("uv sync" in run for run in runs)
     assert job["env"]["ROBOGLOT_REQUIRE_SDKS"] == "1"
     suite = [run for run in runs if "-m pytest" in run]
@@ -401,9 +405,12 @@ def test_coverage_goes_to_the_summary_and_an_artifact_and_gates_nothing() -> Non
     """The suite's coverage was measured nowhere. `coverage` runs it under pytest-cov in place of
     `test`'s cell on Linux and `.python-version`'s Python, puts each package's share in the job's
     summary and keeps the XML for a week, with its data outside the checkout, where the sdist
-    would take it (#224). No number fails the job."""
+    would take it (#224). No number fails the job. roboglot-caap is measured by its source alone,
+    since its evidence holds programs nothing here runs."""
     runs = _runs("coverage")
     assert any("COVERAGE_FILE=$RUNNER_TEMP/" in run for run in runs)
+    suite = [run for run in runs if "pytest" in run]
+    assert suite and all("--cov=caap/src " in run for run in suite), suite
     assert not any("--cov-fail-under" in run or "fail_under" in run for run in runs)
     assert any("$GITHUB_STEP_SUMMARY" in run for run in runs)
     (upload,) = [

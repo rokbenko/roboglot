@@ -354,6 +354,7 @@ def test_every_image_open_that_ships_names_its_formats() -> None:
     shipped = [
         *REPO.glob("roboglot/**/*.py"),
         *REPO.glob("adapters/*/src/**/*.py"),
+        *REPO.glob("caap/src/**/*.py"),
         *REPO.glob("bridge/**/*.py"),
     ]
     found = {path: list(_opens(path)) for path in shipped}

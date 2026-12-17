@@ -1,0 +1,71 @@
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[project]
+name = "roboglot-caap"
+dynamic = ["version", "readme"]
+description = "Programs an LLM writes for a robot arm, tried in a test bench and then run with no LLM calls, for Roboglot. Install it as roboglot[caap]."
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
+requires-python = ">=3.12"
+authors = [{ name = "Rok Benko" }]
+keywords = ["lerobot", "so-101", "robotics", "embodied-ai", "physical-ai", "llm-agents"]
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Intended Audience :: Developers",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Programming Language :: Python :: 3.14",
+  "Programming Language :: Python :: 3.15",
+  "Programming Language :: Python :: Implementation :: CPython",
+  "Topic :: Scientific/Engineering :: Artificial Intelligence",
+  "Typing :: Typed",
+]
+# The arm the programs are written for is the SO-101, so the arm's package comes with the core,
+# both in the window every package here is released in. numpy and PyYAML are imported here
+# directly, so they are named here, at the core's floors, rather than leaned on through it.
+dependencies = [
+  "roboglot>=0.37.0,<0.38",
+  "roboglot-lerobot>=0.37.0,<0.38",
+  "numpy>=1.26",
+  "pyyaml>=6.0.1",
+]
+
+# The test bench's physics. `roboglot[caap]` brings it, and so does the dev group, so the bench's
+# tests run on every CI job and never skip. The floor is the release uv resolved on the day the
+# bench came in, 2026-12-17, with wheels for 3.12 to 3.15 on Linux, macOS on Apple silicon and
+# Windows, and the ceiling is the next major, where MuJoCo's API may move.
+[project.optional-dependencies]
+bench = ["mujoco>=4.2.0,<5"]
+
+[project.urls]
+Homepage = "https://github.com/rokbenko/roboglot"
+Repository = "https://github.com/rokbenko/roboglot"
+Issues = "https://github.com/rokbenko/roboglot/issues"
+Documentation = "https://github.com/rokbenko/roboglot/blob/main/docs/guides/caap/README.md"
+Changelog = "https://github.com/rokbenko/roboglot/blob/main/CHANGELOG.md"
+
+[tool.hatch.version]
+path = "src/roboglot_caap/__init__.py"
+
+# README.md is the PyPI long description, and its links name files on `main`. `hatch_build.py`, a
+# copy of the root's that the sdist carries too, moves them to the version's tag at build time and
+# reads a relative link from `folder`, as every adapter's copy does (tests/test_pypi_readme.py).
+[tool.hatch.metadata.hooks.custom]
+path = "hatch_build.py"
+folder = "caap"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/roboglot_caap"]
+
+# The slash in front holds each pattern to this folder's root. Without it `README.md` would take
+# the READMEs under `results/` too, which are the evidence CaaP measured and are in no published
+# file, as `policies/` is not.
+[tool.hatch.build.targets.sdist]
+include = ["/src", "/README.md", "/LICENSE", "/NOTICE", "/pyproject.toml", "/hatch_build.py"]
+
+[tool.uv.sources]
+roboglot = { workspace = true }
+roboglot-lerobot = { workspace = true }

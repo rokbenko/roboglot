@@ -1,8 +1,8 @@
-"""Set Roboglot's version, in the nine places that have to agree.
+"""Set Roboglot's version, in the ten places that have to agree.
 
-The core and each adapter carry their own `__version__`, because an adapter's sdist contains
-only its own source and cannot read the core's. They are released together and must not
-drift, so this writes all of them and the dependency windows that tie them together.
+The core, each adapter and roboglot-caap carry their own `__version__`, because a package's
+sdist contains only its own source and cannot read the core's. They are released together and
+must not drift, so this writes all of them and the dependency windows that tie them together.
 
 A window starts at the release itself and ends before the next minor, `>=X.Y.Z,<X.Y+1`. So a
 patch raises every window's floor to itself, and a minor or a major moves the whole window. An
@@ -26,8 +26,22 @@ WINDOW = re.compile(r'"roboglot(-[a-z-]+)?(\[[a-z]+\])?>=\d+\.\d+(?:\.\d+)?,<\d+
 
 
 def version_files() -> list[Path]:
-    """Every file holding a `__version__` this owns: the core, then each adapter package."""
-    return [REPO / "roboglot" / "__init__.py", *sorted(REPO.glob("adapters/*/src/*/__init__.py"))]
+    """Every file holding a `__version__` this owns: the core, each adapter package, then
+    roboglot-caap."""
+    return [
+        REPO / "roboglot" / "__init__.py",
+        *sorted(REPO.glob("adapters/*/src/*/__init__.py")),
+        *sorted(REPO.glob("caap/src/*/__init__.py")),
+    ]
+
+
+def pyproject_files() -> list[Path]:
+    """Every `pyproject.toml` a window may stand in: the core's, each adapter's, roboglot-caap's."""
+    return [
+        REPO / "pyproject.toml",
+        *sorted(REPO.glob("adapters/*/pyproject.toml")),
+        REPO / "caap" / "pyproject.toml",
+    ]
 
 
 def main(argv: list[str]) -> int:
@@ -48,7 +62,7 @@ def main(argv: list[str]) -> int:
         )
         print(f"{path.relative_to(REPO)}: {new}")
 
-    for path in [REPO / "pyproject.toml", *sorted(REPO.glob("adapters/*/pyproject.toml"))]:
+    for path in pyproject_files():
         text = path.read_text(encoding="utf-8")
         fixed = WINDOW.sub(
             lambda m: f'"roboglot{m.group(1) or ""}{m.group(2) or ""}>={new},<{nxt}"', text

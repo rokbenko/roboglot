@@ -48,6 +48,8 @@ jobs:
           echo "PY=$(python_in)" >> "$GITHUB_ENV"
           editable=(-e .)
           for adapter in adapters/*/; do editable+=(-e "$adapter"); done
+          # with its bench, as the dev group has it, so the bench's tests run here too
+          editable+=(-e "./caap[bench]")
           uv pip install --python "$(python_in)" "${editable[@]}" \
             pytest pytest-asyncio pytest-timeout pytest-xdist hatchling pyzmq opencv-python-headless
       - name: Which versions this run is about

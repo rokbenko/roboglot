@@ -2,14 +2,14 @@
 
 PyPI refuses a file name it has had once, even after the file is deleted, so a wheel without a
 licence or a page full of dead links stays the one that version has. This opens what
-`uv build --all-packages` wrote, the wheel and the sdist of the core and of each adapter, and
-says what is wrong with them, one line for each thing:
+`uv build --all-packages` wrote, the wheel and the sdist of the core, of each adapter and of
+roboglot-caap, and says what is wrong with them, one line for each thing:
 
     python scripts/check_dist.py dist      # exit 0, or 1 with the list, or 2 for no such folder
 
 What each file has to say is read from the tree this script sits in, so it is run from the tree
 the files were built from: a release runs the copy in the tag's own archive (RELEASING.md, step
-10). `tests/test_workspace.py` holds that tree's nine `pyproject.toml` files to each other, and
+10). `tests/test_workspace.py` holds that tree's ten `pyproject.toml` files to each other, and
 this holds the files to the tree. Standard library only, so it runs on whatever Python is there.
 """
 
@@ -41,7 +41,8 @@ MOST_BYTES = {CORE: 2_000_000, "roboglot-lerobot": 500_000}
 MOST_BYTES_OTHERWISE = 250_000
 
 #: What an sdist holds at its root: what a build of it reads, the hook that writes its PyPI page
-#: among them. An adapter's adds its source, and the core's its package, the task files its wheel
+#: among them. An adapter's adds its source, and so does roboglot-caap's, whose evidence under
+#: `results/` and `policies/` stays out. The core's adds its package, the task files its wheel
 #: carries, and `bridge/`, which a robot or a board copies a file from and no wheel has.
 SDIST_ROOT = {
     "PKG-INFO",
@@ -141,9 +142,13 @@ class Project:
 
 
 def projects(repo: Path) -> list[Project]:
-    """The core and every adapter under `repo`, the core first."""
+    """The core, every adapter and roboglot-caap under `repo`, the core first."""
     found = []
-    for path in [repo / "pyproject.toml", *sorted(repo.glob("adapters/*/pyproject.toml"))]:
+    for path in [
+        repo / "pyproject.toml",
+        *sorted(repo.glob("adapters/*/pyproject.toml")),
+        *sorted(repo.glob("caap/pyproject.toml")),
+    ]:
         data = tomllib.loads(path.read_text(encoding="utf-8"))
         project, hatch = data["project"], data["tool"]["hatch"]
         source = path.parent / hatch["version"]["path"]

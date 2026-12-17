@@ -1098,7 +1098,12 @@ def test_no_client_is_built_on_openais_sdk_anywhere_but_through_the_rule() -> No
     there to wherever it points. So every module Roboglot ships is read for a way to reach the SDK,
     and `openai_headers.sdk_parts` is the one place that may: every client is built from what it
     hands back, and by its rule."""
-    roots = [REPO / "roboglot", REPO / "bridge", *sorted((REPO / "adapters").glob("*/src"))]
+    roots = [
+        REPO / "roboglot",
+        REPO / "bridge",
+        *sorted((REPO / "adapters").glob("*/src")),
+        REPO / "caap" / "src",
+    ]
     reached = {
         path.relative_to(REPO).as_posix(): where
         for root in roots

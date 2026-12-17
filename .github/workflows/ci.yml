@@ -211,7 +211,7 @@ jobs:
         with:
           version: "0.13.15"
           enable-cache: true # zizmor: ignore[cache-poisoning] no run here publishes what it builds
-      - name: Sync (default deps + the dev group — every adapter, no SDKs, no keys)
+      - name: Sync (default deps + the dev group — every adapter, no SDKs, roboglot-caap and its bench, no keys)
         run: uv sync --python ${{ matrix.python }}
       - name: Tests (no network, no API keys)
         # Each pytest step writes a JUnit file outside the checkout, and the last step of the job
@@ -258,10 +258,11 @@ jobs:
       - name: Where the coverage data goes
         run: echo "COVERAGE_FILE=$RUNNER_TEMP/coverage/.coverage" >> "$GITHUB_ENV" && mkdir -p "$RUNNER_TEMP/coverage"
       - name: Tests (no network, no API keys), under coverage
-        run: uv run pytest -n auto -m "not serial" --cov=roboglot --cov=adapters --cov=bridge --cov-report= --junitxml="${{ runner.temp }}/junit/tests.xml"
+        # roboglot-caap by its source alone: its results/ and policies/ hold programs nothing runs
+        run: uv run pytest -n auto -m "not serial" --cov=roboglot --cov=adapters --cov=caap/src --cov=bridge --cov-report= --junitxml="${{ runner.temp }}/junit/tests.xml"
       - name: The tests that hold a margin on a wall clock, on their own, under coverage
         if: ${{ !cancelled() }}
-        run: uv run pytest -m serial --cov=roboglot --cov=adapters --cov=bridge --cov-append --cov-report= --junitxml="${{ runner.temp }}/junit/serial.xml"
+        run: uv run pytest -m serial --cov=roboglot --cov=adapters --cov=caap/src --cov=bridge --cov-append --cov-report= --junitxml="${{ runner.temp }}/junit/serial.xml"
       - name: Validate starter tasks
         run: uv run roboglot validate tasks/*.glot
       - name: Each package's share of lines run, in the job's summary
@@ -275,11 +276,12 @@ jobs:
           import sys
           from collections import defaultdict
 
-          # by package: the core, each adapter and each bridge, as its path in the checkout says
+          # by package: the core, each adapter, roboglot-caap and each bridge, as its path in the
+          # checkout says
           lines, run = defaultdict(int), defaultdict(int)
           for path, measured in json.load(open(sys.argv[1]))["files"].items():
               parts = path.replace("\\", "/").split("/")
-              package = parts[0] if parts[0] == "roboglot" else "/".join(parts[:2])
+              package = parts[0] if parts[0] in ("roboglot", "caap") else "/".join(parts[:2])
               lines[package] += measured["summary"]["num_statements"]
               run[package] += measured["summary"]["covered_lines"]
           print("| package | statements | run | share |\n|---|--:|--:|--:|")
@@ -329,6 +331,8 @@ jobs:
           uv venv --python 3.12 "$RUNNER_TEMP/lowest"
           editable=(-e ".[all]")
           for adapter in adapters/*/; do editable+=(-e "$adapter"); done
+          # with its bench, which the dev group asks for, so MuJoCo is at its floor too
+          editable+=(-e "./caap[bench]")
           uv pip install --python "$RUNNER_TEMP/lowest" --resolution lowest-direct "${editable[@]}" --group dev
       - name: Which releases this run is about
         run: uv pip freeze --python "$RUNNER_TEMP/lowest" | grep -iE '^(typer|rich|pydantic|pyyaml|numpy|pillow|python-dotenv|mcp|anyio|cryptography|prompt-toolkit|anthropic|openai|google-genai)=='
@@ -412,11 +416,11 @@ jobs:
         run: python scripts/check_dist.py dist
       # PyPI's own reading of each file's metadata and page, a warning failing as an error does. The
       # release is pinned here and stands in no lock, as the hooks' runner is.
-      - name: All 18 files pass twine's strict check
+      - name: All 20 files pass twine's strict check
         run: |
           set -euo pipefail
           files=(dist/*.whl dist/*.tar.gz)
-          test "${#files[@]}" -eq 18
+          test "${#files[@]}" -eq 20
           uvx twine==7.0.0 check --strict dist/*.whl dist/*.tar.gz
       - name: Every adapter's wheel at once, and each one's mock runs a task
         shell: bash

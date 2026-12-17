@@ -854,13 +854,14 @@ async def test_a_persons_composite_runs_the_calls_it_is_made_of() -> None:
 def test_only_roboglot_drive_says_a_call_is_a_persons() -> None:
     """`person` and `cli` clear the verdict gate by themselves (`PERSONS`), so any other caller
     that claimed one would be a pilot, an MCP client or a peer walking past the gate. Every
-    `source=` written as a literal in Roboglot and its adapters is held to drive's own code."""
+    `source=` written as a literal in Roboglot, its adapters and roboglot-caap is held to drive's
+    own code."""
     import ast
 
     from roboglot.safety import PERSONS
 
     drive = REPO / "roboglot" / "drive"
-    roots = [REPO / "roboglot", *sorted((REPO / "adapters").glob("*/src"))]
+    roots = [REPO / "roboglot", *sorted((REPO / "adapters").glob("*/src")), REPO / "caap" / "src"]
     claims: list[str] = []
     for root in roots:
         for path in sorted(root.rglob("*.py")):

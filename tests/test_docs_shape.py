@@ -39,12 +39,13 @@ NOT_OURS_TO_SHAPE = {
 
 def _pages() -> list[Path]:
     """Every page somebody reads to find out how Roboglot is now, the root's, `.github`'s and the
-    adapters' and bridges' own among them."""
+    adapters', roboglot-caap's and the bridges' own among them."""
     found = [
         *REPO.glob("*.md"),
         *(REPO / ".github").rglob("*.md"),
         *(REPO / "docs").rglob("*.md"),
         *(REPO / "adapters").glob("*/README.md"),
+        REPO / "caap" / "README.md",
         *(REPO / "bridge").glob("*/README.md"),
     ]
     kept = []

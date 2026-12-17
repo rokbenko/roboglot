@@ -165,18 +165,21 @@ def adapter_interface() -> Iterator[str]:
 
 
 def packaging() -> Iterator[str]:
-    """The extras' names, the adapters there are, and the Pythons Roboglot says it runs on."""
+    """The extras' names, the packages beside the core, which are the adapters and roboglot-caap,
+    and the Pythons Roboglot says it runs on."""
     root = tomllib.loads((REPO / "pyproject.toml").read_text(encoding="utf-8"))["project"]
     yield f"python    {root['requires-python']}"
     for extra in sorted(root["optional-dependencies"]):
         yield f"extra     roboglot[{extra}]"
-    for path in sorted((REPO / "adapters").glob("*/pyproject.toml")):
+    members = [*sorted((REPO / "adapters").glob("*/pyproject.toml")), REPO / "caap/pyproject.toml"]
+    for path in members:
         one = tomllib.loads(path.read_text(encoding="utf-8"))["project"]
         yield f"package   {one['name']}"
 
 
 def _sources() -> Iterator[Path]:
-    for folder in ("roboglot", "adapters", "bridge"):
+    # roboglot-caap by its source alone: its results/ and policies/ are evidence, not its code
+    for folder in ("roboglot", "adapters", "caap/src", "bridge"):
         for path in sorted((REPO / folder).rglob("*.py")):
             # an environment on any Python is no source, as `.gitignore`'s `.venv*/` says
             parts = set(path.parts)

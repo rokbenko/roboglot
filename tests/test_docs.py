@@ -1864,8 +1864,9 @@ def test_the_counts_of_bodies_and_distributions_follow_the_adapters() -> None:
     """Huebot made eight bodies and nine distributions, and the README's badge still said seven
     bodies while the README and the docs map said eight packages and eight distributions: no
     guard read either shape. The badge is the first number a reader meets, and the number of
-    distributions is what one version ships, so both follow `ADAPTER_NAMES`, the core counted in
-    for the second."""
+    distributions is what one version ships, so both follow `ADAPTER_NAMES`, the core and
+    roboglot-caap counted in for the second. roboglot-caap is no body, so the badge never counts
+    it."""
     from roboglot.adapters.catalogue import ADAPTERS, DESCRIBED_BODIES
     from roboglot.adapters.factory import ADAPTER_NAMES
 
@@ -1883,15 +1884,17 @@ def test_the_counts_of_bodies_and_distributions_follow_the_adapters() -> None:
     )
     counts = (bodies, on_hardware, len(DESCRIBED_BODIES))
     assert tuple(int(g) for g in badge.groups()) == counts + counts, badge.group(0)
+    distributions = bodies + 2
     for doc in _living_docs():
         prose = _prose(doc.read_text(encoding="utf-8")).lower()
         for count, word in _NUMBER_WORDS.items():
-            if count == bodies + 1:
+            if count == distributions:
                 continue
             for claim in (f"{word} distributions", f"the {word} packages"):
                 assert claim not in prose, (
                     f"{doc.relative_to(REPO)} says {claim!r}; Roboglot ships "
-                    f"{_NUMBER_WORDS[bodies + 1]}, the core and {', '.join(ADAPTER_NAMES)}"
+                    f"{_NUMBER_WORDS[distributions]}, the core, {', '.join(ADAPTER_NAMES)} "
+                    "and roboglot-caap"
                 )
 
 
@@ -2139,8 +2142,9 @@ def test_no_document_still_promises_a_removal_that_happened() -> None:
 #: What went with the simulators on 2026-11-15, outright and with no release of warning: the
 #: backends, the commands and flags only they took, their extras and their variables. A living
 #: document may not offer any of it, and neither may anything a person reads or runs: the
-#: package, the adapters, the bridges, the scripts, the task files, the issue templates and the
-#: workflows. The history files keep them, and the tests that prove each is refused name them.
+#: package, the adapters, roboglot-caap, the bridges, the scripts, the task files, the issue
+#: templates and the workflows. The history files keep them, and the tests that prove each is
+#: refused name them.
 #: `--gif` alone is not here, since `scripts/example_log.py` takes one of its own, a clip made
 #: from a video of the arm; nor are `--seed` and `--live`, which `roboglot onboard` keeps.
 _SIMULATOR_SPELLINGS = (
@@ -2175,9 +2179,12 @@ def test_no_page_or_string_offers_what_went_with_the_simulators() -> None:
         REPO / ".mcp.json",
         REPO / "pyproject.toml",
         *sorted((REPO / "adapters").glob("*/pyproject.toml")),
+        REPO / "caap" / "pyproject.toml",
+        REPO / "caap" / "README.md",
         *sorted((REPO / "roboglot").rglob("*.py")),
         *sorted((REPO / "roboglot").rglob("*.json")),
         *sorted((REPO / "adapters").rglob("*.py")),
+        *sorted((REPO / "caap" / "src").rglob("*.py")),
         *sorted((REPO / "bridge").rglob("*.py")),
         *sorted((REPO / "scripts").rglob("*.py")),
         *sorted((REPO / "tasks").glob("*.glot")),
