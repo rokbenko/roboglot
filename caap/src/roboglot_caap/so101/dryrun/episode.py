@@ -46,7 +46,7 @@ from roboglot_caap.so101.dryrun.cube import cube_scene
 from roboglot_caap.so101.dryrun.follower import Servo, SimulatedFollower, follower_config
 from roboglot_caap.so101.dryrun.world import Scene, World
 from roboglot_caap.so101.kinematics import JointMap
-from roboglot_caap.so101.skills import load_config
+from roboglot_caap.so101.skills import cube_task, load_config
 from roboglot_caap.so101.types import JOINTS
 from roboglot_lerobot.mock import CALL_S
 from roboglot_lerobot.policy.loop import MAX_RATE_HZ, MIN_RATE_HZ, speed_cap
@@ -145,7 +145,7 @@ class ProgramOutcome:
 
 
 RUNNERS_OWN_ENDINGS = frozenset(
-    {"raised", "host", "refused", "time", "wall", "still", "slow", "async"}
+    {"raised", "host", "refused", "time", "wall", "still", "slow", "async", "unasked"}
 )
 """The program runner's endings (`roboglot_caap.runner.barrier.Ending`) that say why a program
 ended other than by what it returned. A `failed` one returned something else, which CaaP's words
@@ -481,14 +481,16 @@ async def dry_run(
     The file is read as Python reads a source file, its byte-order mark dropped and its line
     endings made LF, so the text that runs is the text the record's hash is of. The runner plays
     at `Settings.rate_hz`, counts `Settings.budget_s` of the arm's time, and the skills plan at
-    `Settings.speed_scale`. `host` makes the program's host, the sandbox's own (`PolicyHost`) by
-    default, which starts a program only where ADR-0084 lets it; a host that refuses ends the dry
-    run failed, with its reason. A program the sandbox's check turns away is a ValueError, as the
-    runner raises it, before any arm is built."""
+    `Settings.speed_scale` on CaaP's own cube task's planner, configuration and poses
+    (`roboglot_caap.so101.skills.cube_task`). `host` makes the program's host, the sandbox's own
+    (`PolicyHost`) by default, which starts a program only where ADR-0084 lets it; a host that
+    refuses ends the dry run failed, with its reason. A program the sandbox's check turns away is a
+    ValueError, as the runner raises it, before any arm is built."""
     settings = settings or Settings()
     program = Path(path)
     source = await asyncio.to_thread(program.read_text, encoding="utf-8-sig")
-    config = load_config()
+    task = cube_task()
+    config = task["config"]
     config["control"] = dict(config.get("control") or {}) | {"speed_scale": settings.speed_scale}
 
     def runner_for(world: World, settings: Settings) -> ProgramRunner:
@@ -499,7 +501,9 @@ async def dry_run(
             rate_hz=settings.rate_hz,
             budget_s=settings.budget_s,
             host=host if host is not None else PolicyHost,
+            kinematics=task["kinematics"],
             config=config,
+            poses=task["poses"],
         )
 
     return await run_episode(runner_for, settings, program=source)

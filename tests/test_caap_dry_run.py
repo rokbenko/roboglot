@@ -29,7 +29,6 @@ from typing import Any
 import numpy as np
 import pytest
 
-from roboglot_caap.runner.policy_host import PolicyHost
 from roboglot_caap.so101.dryrun import (
     Item,
     ProgramOutcome,
@@ -59,6 +58,7 @@ from roboglot_caap.so101.types import JOINTS, Detection
 from roboglot_lerobot.arms import ARMS, ROBOT_TYPE
 from roboglot_lerobot.policy.runner import Chunk, Features, Observation
 from roboglot_lerobot.real import LeRobotReal, joint_ranges
+from tests.caap_helpers import skip_where_the_host_refuses
 
 REPO = Path(__file__).resolve().parents[1]
 HELD_OUT = REPO / "caap" / "results" / "simulation" / "held-out"
@@ -803,9 +803,13 @@ def _episode(ending: str, **kw: Any) -> SimpleNamespace:
         (_episode("slow"), "the reason for slow", False),
         (_episode("async"), "the reason for async", False),
         (_episode("refused"), "the reason for refused", False),
+        (_episode("unasked"), "the reason for unasked", False),
         (_episode("stopped"), None, False),
     ],
-    ids=["done", "failed", "raised", "time", "wall", "slow", "async", "refused", "stopped"],
+    ids=[
+        "done", "failed", "raised", "time", "wall", "slow", "async", "refused", "unasked",
+        "stopped",
+    ],
 )  # fmt: skip
 def test_the_program_runners_record_is_read_as_caap_read_its_hosts_result(
     episode: SimpleNamespace, error: str | None, timed_out: bool
@@ -997,9 +1001,6 @@ SEED_RECORDS: dict[int, dict[str, Any]] = {
         if line
     )
 }
-PROBE = "PARAMS = {}\n\ndef run(s):\n    return 'done'\n"
-"""The least program the sandbox's check lets through, which the host runs to say whether it runs
-programs here at all."""
 NUMBER = re.compile(r"-?\d+(?:\.\d+)?")
 HOLD_PCT = 19.016885235940272
 """Where the jaws stop on CaaP's 30 mm cube, as the gripper's 0 to 100 (CaaP's search on the
@@ -1007,23 +1008,12 @@ chain's jaw gap): the dry run reads that where CaaP's records read 18.85 to 18.8
 driven by the same servo, and 0.0 or near it on nothing where they read 1.05 to 1.06."""
 
 
-def _host_refusal() -> str | None:
-    """Why the sandbox's host runs no program here, in its own words, or None where it runs one."""
-    try:
-        result = PolicyHost(timeout_s=60).run_policy(PROBE, object())
-    except Exception as e:
-        return f"the sandbox runs no program here: {type(e).__name__}: {e}"
-    if result.ok and result.returned == "done":
-        return None
-    return f"the sandbox runs no program here: {result.error}"
-
-
 @pytest.fixture(scope="module")
 def sandbox() -> None:
-    """Skip a test that runs a program's text where the sandbox's host starts no program, with
-    the host's refusal as the reason."""
-    if (why := _host_refusal()) is not None:
-        pytest.skip(why)
+    """Skip a test that runs a program's text where the sandbox's host refuses to start one, with
+    the host's refusal as the reason: everywhere but Windows for now. On Windows the test runs,
+    so a host that fails there fails the test and is never passed over as a skip."""
+    skip_where_the_host_refuses()
 
 
 def _story(log: Sequence[str]) -> list[tuple[str, list[str]]]:
