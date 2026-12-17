@@ -27,6 +27,8 @@ How to do one thing with Roboglot.
 | [OpenRouter](guides/openrouter.md) | one key for other vendors' LLMs as the pilot: which ids Roboglot takes and refuses, where a prompt goes, and what a turn is billed |
 | [Policies](guides/policies.md) | a learned policy as the arm's executor, served by `roboglot policy serve` |
 | [CaaP in Roboglot](guides/caap/README.md) | `roboglot-caap`, Python programs that drive the SO-101 arm through Roboglot's real backend, with CaaP's skills, planner and sandbox, and a dry run before the arm: what has come over from CaaP so far |
+| [What CaaP 0.1 measured](guides/caap/results.md) | CaaP 0.1's figures, read from its records: its programs in its own simulator, the same LLM as a live agent and as a program, and two programs on the SO-101 arm, all in its own harness on 2 December 2026 and none through Roboglot |
+| [CaaP roadmap and status](guides/caap/roadmap.md) | how far each part of CaaP in Roboglot has got, and the paused work from CaaP 0.2 to CaaP 1, kept so that it can be picked up again |
 | [Registered robots and teams](guides/registry.md) | a name for a robot, and for a team, kept between runs |
 | [Memory](guides/memory.md) | what a robot keeps between runs |
 | [Places](guides/places.md) | naming a spot a robot stands on and walking back to it, by the robot's own odometry or its map, shown on a wheeled base's mock, and `roboglot map` and `roboglot places` from a shell |
