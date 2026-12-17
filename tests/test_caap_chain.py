@@ -1,13 +1,14 @@
-"""The SO-101 chain in roboglot_caap against MuJoCo's own answers, with no MuJoCo installed.
+"""The SO-101 chain in roboglot_caap against MuJoCo's answers, read from a file, not from MuJoCo.
 
 `roboglot_caap.so101.chain` holds the arm's kinematic chain as numbers read off MuJoCo
 Menagerie's description of the arm, so that CaaP's planner runs without MuJoCo, and neither it
 nor the bench needs the description, which Roboglot may not commit.
 `scripts/caap_chain_check.py` compares it with MuJoCo over thousands of configurations where
-both are installed, and wrote `tests/golden/caap_chain_reference.json`: fifty configurations
-with MuJoCo's answers. CI has neither, so this holds the chain to that file, and checks what
-needs no reference from the kinematics alone: rotations that are rotations, a Jacobian that is
-the derivative of the forward kinematics, the ranges, and jaws that open as their joint does.
+MuJoCo and the description are both at hand, and wrote `tests/golden/caap_chain_reference.json`:
+fifty configurations with MuJoCo's answers. No CI job has the description, so this holds the
+chain to that file, and checks what needs no reference from the kinematics alone: rotations that
+are rotations, a Jacobian that is the derivative of the forward kinematics, the ranges, and jaws
+that open as their joint does.
 """
 
 from __future__ import annotations
@@ -66,12 +67,13 @@ def _random_arms(count: int, seed: int) -> list[chain.Floats]:
 
 def test_the_reference_is_the_one_the_chain_says_it_was_read_by() -> None:
     """The chain's docstring names the description, its commit and the MuJoCo that read it, so
-    a reference written again from another file or by another MuJoCo has to say so there too."""
+    a reference written again from another file or by another MuJoCo has to say so there too.
+    The reference's date is not held to the docstring's: it is the day the file was written,
+    which need not be the day the table was read."""
     source, said = REFERENCE["description"], " ".join((chain.__doc__ or "").split())
     assert source["commit"] in said
     assert source["file"].split()[0] in said
     assert f"with mujoco {REFERENCE['mujoco']} " in said
-    assert f"on {REFERENCE['read']} " in said
     assert len(CASES) == 50
 
 

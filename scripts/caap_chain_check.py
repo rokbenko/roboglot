@@ -3,10 +3,10 @@
 The chain is a table of numbers read off MuJoCo Menagerie's SO-101 description and the
 kinematics that walk it, so that CaaP's planner runs without MuJoCo and Roboglot commits no
 upstream asset (CONTRIBUTING.md). This is where the chain meets MuJoCo, so it runs only where
-MuJoCo can: an environment with `mujoco` installed and the description's `so101.xml`, with its
-`assets/` folder, on disk. Nothing on CI has either. So it is a script rather than a test, which
-would skip on every run CI makes, and `tests/test_caap_chain.py` holds the chain to the reference
-this writes.
+MuJoCo can read the description: an environment with `mujoco` installed and the description's
+`so101.xml`, with its `assets/` folder, on disk. No CI job has the description, so this is a
+script rather than a test, which would skip on every run CI makes, and `tests/test_caap_chain.py`
+holds the chain to the reference this writes.
 
     uv pip install mujoco                                 # into the environment, no pyproject
     python scripts/caap_chain_check.py PATH               # the largest error of each output
@@ -41,7 +41,8 @@ from roboglot_caap.so101 import chain  # noqa: E402
 REFERENCE = REPO / "tests" / "golden" / "caap_chain_reference.json"
 LIMIT = 1e-12
 """The largest error the comparison lets pass, in metres or in a rotation's or a Jacobian's
-entries: four orders above what the two differ by, which is the last bit of a double."""
+entries: about 500 times the largest difference the two have shown, a few last bits of a
+double."""
 
 SEED = 20261217
 CASES = 50
@@ -54,7 +55,7 @@ CAAP_HALF_THICKNESSES = 0.002
 
 
 class Arm:
-    """The compiled description in MuJoCo, asked what chain.py answers, the way CaaP asked it."""
+    """The compiled description in MuJoCo, asked what chain.py answers with the calls CaaP made."""
 
     def __init__(self, path: Path) -> None:
         self.m = mujoco.MjModel.from_xml_path(str(path))

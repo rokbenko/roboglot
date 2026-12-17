@@ -6,8 +6,10 @@ all of it off the arm's description in MuJoCo, which wants the description's fil
 wherever a plan is made. Roboglot commits no upstream asset (CONTRIBUTING.md), and on 2026-12-17
 the owner decided that the numbers may sit in the tree with their source named while the file
 and its meshes may not. So the numbers are here, and the functions below answer what the planner
-and the bench asked MuJoCo: forward kinematics, a point's Jacobian, the site's and the camera's
-poses, the joints' ranges, and the jaws' gap that the bench's grasp stops at.
+and the bench asked MuJoCo: forward kinematics, a point's Jacobian, where the site sits on the
+gripper body, the camera's pose, the joints' ranges, and the jaws' gap that the bench's grasp
+stops at. `site_pose` gives the site's own frame besides, the frame CaaP's tool offset is given
+in, though CaaP never asked MuJoCo for it.
 
 Source: MuJoCo Menagerie (https://github.com/google-deepmind/mujoco_menagerie), the file
 `robotstudio_so101/so101.xml` at commit `79a68d43c43bf2a2b281495be4c0fe7759506db2` (2026-11-27),
@@ -337,10 +339,12 @@ def joint_ranges() -> Floats:
 
 
 def jaw_gap(gripper: float) -> float:
-    """How far apart the two jaw pads' facing sides are, in metres, at the gripper joint's angle
-    in radians, measured as CaaP's simulator measures it to find where its jaws stop on a cube:
-    along the gripper body's x axis, from the fixed pad's centre to the moving pad's, less each
-    pad's half thickness (`geom_size`'s first entry).
+    """How far the jaws stand open, in metres, at the gripper joint's angle in radians, measured
+    as CaaP's simulator measures it to find where its jaws stop on a cube: along the gripper
+    body's x axis, from the fixed pad's centre to the moving pad's, less each pad's half
+    thickness (`geom_size`'s first entry). The pads are parallel only at 0: the moving one turns
+    with the joint, by about 11 degrees where they stop on a 30 mm cube, and the measure leaves
+    that out, as CaaP's does.
 
     It needs no other joint, since both pads ride on the gripper body or outboard of it. It grows
     as the jaw opens, to within 0.03 rad of the top of the gripper's range, where the moving
