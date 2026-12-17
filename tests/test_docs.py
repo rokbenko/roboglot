@@ -675,19 +675,21 @@ def test_no_living_document_still_describes_the_microduck_before_the_re_read() -
     Roboglot, where robotd walks on the newest twist from either, and no way to swap a policy
     over the socket. Each was spelled its own way, and a revert of any one reads as
     current, so the old spellings are kept out of every living page and of everything else a
-    person reads: NOTICE, the CLI's and the adapters' strings, the pyproject comments, the issue
-    templates and the bundled tasks. CHANGELOG, PLAN.md, the ADRs and the design notes keep them,
-    dated, as history. Whitespace is collapsed first, so a revert that was reflowed on its way
-    back is caught too. Since 0.18.1 it also keeps out a robotd that clamps velocities or
-    temperatures: what robotd clamps, at daemon-v0.16.1 and at the four releases of 2026-10-12,
-    is a joint target past its actuator's travel."""
+    person reads: NOTICE, the CLI's, the adapters' and roboglot-caap's strings, the pyproject
+    comments, the issue templates and the bundled tasks. CHANGELOG, PLAN.md, the ADRs and the
+    design notes keep them, dated, as history. Whitespace is collapsed first, so a revert that was
+    reflowed on its way back is caught too. Since 0.18.1 it also keeps out a robotd that clamps
+    velocities or temperatures: what robotd clamps, at daemon-v0.16.1 and at the four releases of
+    2026-10-12, is a joint target past its actuator's travel."""
     sources = [
         *_living_docs(),
         REPO / "NOTICE",
         REPO / "pyproject.toml",
         *sorted((REPO / "adapters").glob("*/pyproject.toml")),
+        REPO / "caap" / "pyproject.toml",
         *sorted((REPO / "roboglot").rglob("*.py")),
         *sorted((REPO / "adapters").rglob("*.py")),
+        *sorted((REPO / "caap" / "src").rglob("*.py")),
         *sorted((REPO / ".github" / "ISSUE_TEMPLATE").glob("*.yml")),
         *sorted((REPO / "tasks").glob("*.glot")),
     ]
@@ -1719,15 +1721,22 @@ def _may_change(path: Path) -> str:
 
 def _markdown_files() -> list[Path]:
     """Every Markdown file in the repository, the dated ones among them, since a table GitHub
-    cuts short is cut short in an ADR as much as on a living page.
+    cuts short is cut short in an ADR as much as on a living page. CaaP 0.1's evidence is left
+    out: `caap/results/` and `caap/policies/` are kept byte for byte as CaaP measured them, so a
+    row there could be mended nowhere.
 
     Walked rather than globbed, so the virtual environments are never entered. A hidden
     directory is not the repository's own, `.github` aside: `.pytest_cache` writes a README of
     its own, and a virtual environment carries its packages' files."""
+    evidence = {REPO / "caap" / "results", REPO / "caap" / "policies"}
     found: list[Path] = []
     for root, dirs, files in os.walk(REPO):
         dirs[:] = [
-            d for d in dirs if (d == ".github" or not d.startswith(".")) and d != "node_modules"
+            d
+            for d in dirs
+            if (d == ".github" or not d.startswith("."))
+            and d != "node_modules"
+            and Path(root, d) not in evidence
         ]
         found += [Path(root) / name for name in files if name.endswith(".md")]
     return sorted(found)
@@ -1864,8 +1873,9 @@ def test_the_counts_of_bodies_and_distributions_follow_the_adapters() -> None:
     """Huebot made eight bodies and nine distributions, and the README's badge still said seven
     bodies while the README and the docs map said eight packages and eight distributions: no
     guard read either shape. The badge is the first number a reader meets, and the number of
-    distributions is what one version ships, so both follow `ADAPTER_NAMES`, the core counted in
-    for the second."""
+    distributions is what one version ships, so both follow `ADAPTER_NAMES`, the core and
+    roboglot-caap counted in for the second. roboglot-caap is no body, so the badge never counts
+    it."""
     from roboglot.adapters.catalogue import ADAPTERS, DESCRIBED_BODIES
     from roboglot.adapters.factory import ADAPTER_NAMES
 
@@ -1883,15 +1893,17 @@ def test_the_counts_of_bodies_and_distributions_follow_the_adapters() -> None:
     )
     counts = (bodies, on_hardware, len(DESCRIBED_BODIES))
     assert tuple(int(g) for g in badge.groups()) == counts + counts, badge.group(0)
+    distributions = bodies + 2
     for doc in _living_docs():
         prose = _prose(doc.read_text(encoding="utf-8")).lower()
         for count, word in _NUMBER_WORDS.items():
-            if count == bodies + 1:
+            if count == distributions:
                 continue
             for claim in (f"{word} distributions", f"the {word} packages"):
                 assert claim not in prose, (
                     f"{doc.relative_to(REPO)} says {claim!r}; Roboglot ships "
-                    f"{_NUMBER_WORDS[bodies + 1]}, the core and {', '.join(ADAPTER_NAMES)}"
+                    f"{_NUMBER_WORDS[distributions]}, the core, {', '.join(ADAPTER_NAMES)} "
+                    "and roboglot-caap"
                 )
 
 
@@ -2139,8 +2151,11 @@ def test_no_document_still_promises_a_removal_that_happened() -> None:
 #: What went with the simulators on 2026-11-15, outright and with no release of warning: the
 #: backends, the commands and flags only they took, their extras and their variables. A living
 #: document may not offer any of it, and neither may anything a person reads or runs: the
-#: package, the adapters, the bridges, the scripts, the task files, the issue templates and the
-#: workflows. The history files keep them, and the tests that prove each is refused name them.
+#: package, the adapters, roboglot-caap, the bridges, the scripts, the task files, the issue
+#: templates and the workflows. The history files keep them, and the tests that prove each is
+#: refused name them. So does CaaP 0.1's evidence, which is not read here: `caap/results/`
+#: quotes the CaaP command that made its held-out records, `--seeds` and all, and is kept byte
+#: for byte as CaaP measured it.
 #: `--gif` alone is not here, since `scripts/example_log.py` takes one of its own, a clip made
 #: from a video of the arm; nor are `--seed` and `--live`, which `roboglot onboard` keeps.
 _SIMULATOR_SPELLINGS = (
@@ -2175,9 +2190,12 @@ def test_no_page_or_string_offers_what_went_with_the_simulators() -> None:
         REPO / ".mcp.json",
         REPO / "pyproject.toml",
         *sorted((REPO / "adapters").glob("*/pyproject.toml")),
+        REPO / "caap" / "pyproject.toml",
+        REPO / "caap" / "README.md",
         *sorted((REPO / "roboglot").rglob("*.py")),
         *sorted((REPO / "roboglot").rglob("*.json")),
         *sorted((REPO / "adapters").rglob("*.py")),
+        *sorted((REPO / "caap" / "src").rglob("*.py")),
         *sorted((REPO / "bridge").rglob("*.py")),
         *sorted((REPO / "scripts").rglob("*.py")),
         *sorted((REPO / "tasks").glob("*.glot")),
@@ -2277,6 +2295,7 @@ def test_no_living_document_still_says_no_robot_has_ever_run_roboglot() -> None:
         REPO / "pyproject.toml",
         *(REPO / "roboglot").rglob("*.py"),
         *(REPO / "adapters").rglob("*.py"),
+        *(REPO / "caap" / "src").rglob("*.py"),
         # the issue templates are read by the one person best placed to correct us, and the
         # arm's said "nobody has run this" for two days after somebody had
         *sorted((REPO / ".github" / "ISSUE_TEMPLATE").glob("*.yml")),
@@ -3299,11 +3318,13 @@ def test_no_page_repeats_a_claim_about_the_arm_the_code_never_made() -> None:
 
     The CHANGELOG's `[Unreleased]`, the ADRs that carry a note about the arm, the arm's own README
     and the source are read along with the living documents, because each of these was in at least
-    one of them. None of them was ever true, so no record has a reason to keep one."""
+    one of them. None of them was ever true, so no record has a reason to keep one. roboglot-caap's
+    README and source are read too, since its `so101` is the same arm."""
     adr = REPO / "docs" / "adr"
     sources = [
         REPO / "CHANGELOG.md",
         REPO / "adapters" / "lerobot" / "README.md",
+        REPO / "caap" / "README.md",
         *(
             path
             for number in ("0016", "0030", "0036", "0045", "0047")
@@ -3311,6 +3332,7 @@ def test_no_page_repeats_a_claim_about_the_arm_the_code_never_made() -> None:
         ),
         *sorted((REPO / "roboglot").rglob("*.py")),
         *sorted((REPO / "adapters" / "lerobot" / "src").rglob("*.py")),
+        *sorted((REPO / "caap" / "src").rglob("*.py")),
     ]
     for path in _living_docs() + sources:
         text = _one_line(_may_change(path), seams=path.suffix == ".py")
@@ -3352,12 +3374,15 @@ def test_no_page_repeats_a_claim_about_the_arms_torque_the_code_never_made() -> 
     """Sentences about when the arm lets go that read well and were wrong. The CHANGELOG's
     `[Unreleased]`, ADR-0036, the arm's own README and its source are read along with the living
     documents, because a release note and the ADR carried them and the source says the same
-    things in docstrings."""
+    things in docstrings. roboglot-caap's README and source are read too, since its `so101` is
+    the same arm."""
     sources = [
         REPO / "CHANGELOG.md",
         REPO / "adapters" / "lerobot" / "README.md",
+        REPO / "caap" / "README.md",
         *sorted((REPO / "docs" / "adr").glob("0036-*.md")),
         *sorted((REPO / "adapters" / "lerobot" / "src").rglob("*.py")),
+        *sorted((REPO / "caap" / "src").rglob("*.py")),
     ]
     for path in _living_docs() + sources:
         text = _one_line(_may_change(path), seams=path.suffix == ".py")
@@ -3724,13 +3749,16 @@ def test_no_page_repeats_a_claim_about_a_policy_run_the_code_never_made() -> Non
     each one, when `--yes` and a pipe on stdin both clear it with nobody asked. ADR-0048 and
     the source carried them, the source in a docstring, so they are read along with the living
     documents, as are the CHANGELOG's `[Unreleased]` and the arm's own README, which says what
-    hands a policy the arm's `pick` and `manipulate`."""
+    hands a policy the arm's `pick` and `manipulate`. roboglot-caap's README and source are read
+    too: the programs it is for run on the same arm."""
     sources = [
         REPO / "CHANGELOG.md",
         REPO / "adapters" / "lerobot" / "README.md",
+        REPO / "caap" / "README.md",
         *sorted((REPO / "docs" / "adr").glob("0048-*.md")),
         *sorted((REPO / "roboglot").rglob("*.py")),
         *sorted((REPO / "adapters" / "lerobot" / "src").rglob("*.py")),
+        *sorted((REPO / "caap" / "src").rglob("*.py")),
     ]
     for path in _living_docs() + sources:
         text = _one_line(_may_change(path), seams=path.suffix == ".py")

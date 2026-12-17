@@ -27,8 +27,10 @@ def adapter_module(name: str, sub: str = "") -> ModuleType:
 
 
 def source_roots() -> tuple[Path, ...]:
-    """Every directory holding Roboglot's own Python: the core, then each adapter package."""
-    return (REPO / "roboglot", *sorted(p for p in (REPO / "adapters").glob("*/src") if p.is_dir()))
+    """Every directory holding Roboglot's own Python: the core, then each adapter package, then
+    roboglot-caap's source, which no robot owns and which is held to the same rules."""
+    adapters = sorted(p for p in (REPO / "adapters").glob("*/src") if p.is_dir())
+    return (REPO / "roboglot", *adapters, REPO / "caap" / "src")
 
 
 def canonical_rel(path: Path) -> str:
@@ -36,12 +38,15 @@ def canonical_rel(path: Path) -> str:
 
     `roboglot/adapters/lerobot/real.py` and `adapters/lerobot/src/roboglot_lerobot/real.py` are
     the same file to anything that reasons about which robot owns it, and both read back as
-    `adapters/lerobot/real.py`. Core files keep their path under `roboglot/`.
+    `adapters/lerobot/real.py`. Core files keep their path under `roboglot/`, and
+    roboglot-caap's, which no robot owns, their path from the repository's root.
     """
     resolved = path.resolve()
     core = REPO / "roboglot"
     if resolved.is_relative_to(core):
         return resolved.relative_to(core).as_posix()
+    if resolved.is_relative_to(REPO / "caap"):
+        return resolved.relative_to(REPO).as_posix()
     packages = REPO / "adapters"
     if resolved.is_relative_to(packages):
         rel = resolved.relative_to(packages).as_posix()

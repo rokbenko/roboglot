@@ -599,6 +599,7 @@ python    >=3.12
 extra     roboglot[all]
 extra     roboglot[alohamini]
 extra     roboglot[anthropic]
+extra     roboglot[caap]
 extra     roboglot[cohere]
 extra     roboglot[deepseek]
 extra     roboglot[gemini]
@@ -631,3 +632,4 @@ package   roboglot-rosarm
 package   roboglot-rosbridge
 package   roboglot-toddlerbot
 package   roboglot-xlerobot
+package   roboglot-caap

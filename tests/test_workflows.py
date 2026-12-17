@@ -167,7 +167,8 @@ def test_the_files_are_linted_once_and_by_the_hooks_a_commit_runs() -> None:
 
     It also runs `.pre-commit-config.yaml` over every file, which nothing did: 71 committed files
     were ones a hook would have rewritten, the recorded logs of real runs among them. A recording is
-    kept byte for byte, so neither of the two hooks that rewrite text may reach one."""
+    kept byte for byte, so neither of the two hooks that rewrite text may reach one. Nor may they or
+    `check-yaml` reach CaaP 0.1's evidence, which is kept byte for byte as CaaP measured it."""
     for job_id in JOBS["ci.yml"] - {"lint"}:
         for run in _runs(job_id):
             assert "ruff" not in run and "uv lock" not in run, f"{job_id}: {run}"
@@ -186,6 +187,16 @@ def test_the_files_are_linted_once_and_by_the_hooks_a_commit_runs() -> None:
     for hook_id in ("end-of-file-fixer", "trailing-whitespace"):
         reached = [path for path in recorded if not re.search(by_id[hook_id]["exclude"], path)]
         assert not reached, f"{hook_id} would rewrite {reached[:3]}"
+    evidence = [
+        path.relative_to(REPO).as_posix()
+        for folder in ("results", "policies")
+        for path in (REPO / "caap" / folder).rglob("*")
+        if path.is_file()
+    ]
+    assert evidence
+    for hook_id in ("end-of-file-fixer", "trailing-whitespace", "check-yaml"):
+        reached = [path for path in evidence if not re.search(by_id[hook_id]["exclude"], path)]
+        assert not reached, f"{hook_id} would read CaaP 0.1's evidence: {reached[:3]}"
     assert "--enforce-all" in by_id["check-added-large-files"]["args"], (
         "the size cap weighs only a file being added, and CI's run over the tree adds none"
     )
@@ -285,8 +296,9 @@ def test_every_file_built_is_checked_as_pypi_reads_it_and_installed_as_a_person_
     strict = r"uvx twine==\d+\.\d+\.\d+ check --strict dist/\*\.whl dist/\*\.tar\.gz"
     assert re.search(strict, twine), twine
     adapters = len(list((REPO / "adapters").glob("*/pyproject.toml")))
-    counted = 'test "${#files[@]}" -eq 18'
-    assert counted in twine and 2 * (adapters + 1) == 18, "a wheel and an sdist each"
+    packages = 1 + adapters + 1  # the core, each adapter and roboglot-caap
+    counted = 'test "${#files[@]}" -eq 20'
+    assert counted in twine and 2 * packages == 20, "a wheel and an sdist each"
     (every,) = [run for run in runs if "dist/*.whl" in run and "twine" not in run]
     for needed in ('"list-verbs"', '"--llm", "fake"', "hello-world.glot", "-lookout.glot"):
         assert needed in every, needed
@@ -383,12 +395,15 @@ def test_every_floor_is_installed_and_the_suite_runs_on_it() -> None:
     """The floors in pyproject.toml were never installed: `typer>=0.12` stood while the console sat
     on a private method of a Rich that came later. `lowest` installs every direct dependency at the
     lowest release it allows, the vendors' libraries among them and outside the lock on purpose, on
-    the oldest Python, requires the vendors' libraries, and runs the whole suite."""
+    the oldest Python, requires the vendors' libraries, and runs the whole suite. roboglot-caap,
+    which the dev group asks for, is installed from the checkout, so nothing resolves it from
+    PyPI."""
     job = _workflow("ci.yml")["jobs"]["lowest"]
     runs = _runs("lowest")
     (install,) = [run for run in runs if "--resolution lowest-direct" in run]
     assert f"uv venv --python {_declared_pythons()[0]} " in install
     assert '-e ".[all]"' in install and "adapters/*/" in install and "--group dev" in install
+    assert '-e "./caap"' in install
     assert not any("uv sync" in run for run in runs)
     assert job["env"]["ROBOGLOT_REQUIRE_SDKS"] == "1"
     suite = [run for run in runs if "-m pytest" in run]
@@ -401,9 +416,12 @@ def test_coverage_goes_to_the_summary_and_an_artifact_and_gates_nothing() -> Non
     """The suite's coverage was measured nowhere. `coverage` runs it under pytest-cov in place of
     `test`'s cell on Linux and `.python-version`'s Python, puts each package's share in the job's
     summary and keeps the XML for a week, with its data outside the checkout, where the sdist
-    would take it (#224). No number fails the job."""
+    would take it (#224). No number fails the job. roboglot-caap is measured by its source alone,
+    since its evidence holds programs nothing here runs."""
     runs = _runs("coverage")
     assert any("COVERAGE_FILE=$RUNNER_TEMP/" in run for run in runs)
+    suite = [run for run in runs if "pytest" in run]
+    assert suite and all("--cov=caap/src " in run for run in suite), suite
     assert not any("--cov-fail-under" in run or "fail_under" in run for run in runs)
     assert any("$GITHUB_STEP_SUMMARY" in run for run in runs)
     (upload,) = [

@@ -13,7 +13,7 @@ part for your change: [a `.glot`](#submit-a-glot), [a verb](#add-a-verb),
 
 ```bash
 git clone https://github.com/rokbenko/roboglot && cd roboglot
-uv sync                        # the core and all eight robots, editable, no robot SDKs, on Python 3.12
+uv sync                        # the core, all eight robots and roboglot-caap, editable, no robot SDKs, on Python 3.12
 uv tool install pre-commit     # the hooks' runner, in an environment of its own, not in the lock
 pre-commit install
 ```
@@ -45,7 +45,7 @@ uv run roboglot validate tasks/*.glot
 CI runs them on Python 3.12, 3.13, 3.14 and 3.15 on Linux, and on 3.12 and 3.15 on macOS and
 Windows. One Python on your own machine is enough before a push.
 
-- **`uv lock --check`** runs before anything else in CI. Nine packages share one lock file,
+- **`uv lock --check`** runs before anything else in CI. Ten packages share one lock file,
   and `uv sync` re-locks in silence when a `pyproject.toml` has drifted, which is how an
   unlocked extra once reached a release. Change a dependency anywhere, run `uv lock`, and
   commit `uv.lock` with the change that caused it.
@@ -71,23 +71,24 @@ Name 3.15 on every `uv run` there, with `UV_PYTHON` or `--python 3.15`. One that
 reads `.python-version` and rebuilds that environment on 3.12. The same two variables run any
 other gate on 3.15, and with another number in both places, on any other Python.
 
-### One repository, nine packages
+### One repository, ten packages
 
 This repository is a uv workspace: `roboglot` is one distribution and each robot under
 `adapters/` is another (`roboglot-microduck`, `roboglot-lerobot`, `roboglot-rosbridge`,
 `roboglot-open-duck`, `roboglot-xlerobot`, `roboglot-alohamini`, `roboglot-toddlerbot`,
-`roboglot-rosarm`).
+`roboglot-rosarm`). The tenth is `roboglot-caap` under `caap/`, programs an LLM writes for the
+SO-101 arm, which is no robot: it declares no entry point, and the core never imports it.
 
-The dev group installs the core and all eight of them editable, so an edit anywhere is live in
-the next test run with nothing to reinstall. None of the robot SDKs come with them, and none
-is needed: the suite drives every adapter against a mock or a fake.
+The dev group installs the core, all eight adapters and `roboglot-caap` editable, so an edit
+anywhere is live in the next test run with nothing to reinstall. None of the robot SDKs come
+with them, and none is needed: the suite drives every adapter against a mock or a fake.
 
 > [!IMPORTANT]
 > What a user gets is not what you have. `uv pip install roboglot` installs no robot at all,
 > and every command that needs a body refuses with the list of extras. You have all eight, so
 > you will never see by accident a message that only fires when one is missing.
 >
-> CI's `packaging` job is the one that checks it. It builds all nine packages, installs the
+> CI's `packaging` job is the one that checks it. It builds all ten packages, installs the
 > core wheel alone, and asserts that `roboglot doctor --json` reports eight adapters and none of
 > them installed.
 
@@ -146,17 +147,18 @@ If you are not sure where yours goes, say so in the pull request and it will be 
 `scripts/set_version.py` runs once per release, on the release branch. So a pull request that
 edits a `__version__` or a window is asking for a release nobody has decided on yet.
 
-- **Versions move together.** The core and each adapter carry their own `__version__`, because
-  an adapter's sdist holds only its own source and cannot read the core's. Each adapter pins a
-  window on the core (`roboglot>=0.37.0,<0.38`).
-- **`uv run python scripts/set_version.py X.Y.Z`** rewrites all nine, and the windows that
+- **Versions move together.** The core, each adapter and `roboglot-caap` carry their own
+  `__version__`, because a package's sdist holds only its own source and cannot read the
+  core's. Each adapter pins a window on the core (`roboglot>=0.37.0,<0.38`), and
+  `roboglot-caap` pins the same one on the core and on the arm's package.
+- **`uv run python scripts/set_version.py X.Y.Z`** rewrites all ten, and the windows that
   tie them together in `pyproject.toml`, each starting at the release itself. A patch raises
   every floor to itself, so an adapter from a patch never installs beside a core from before
   it. A minor moves the whole window.
 - **It cannot reach prose.** At every release the copies of that window quoted in this file
   and in the docs are still edited by hand.
-- **A release** then builds nine wheels and nine sdists with `uv build --all-packages`.
-  The core goes to PyPI first, because every adapter depends on it.
+- **A release** then builds ten wheels and ten sdists with `uv build --all-packages`.
+  The core goes to PyPI first, because every other package depends on it.
 
 [RELEASING.md](RELEASING.md) has the whole rule for a patch, a minor or a major, what the
 surface is, and the order a release is cut in.
@@ -170,6 +172,7 @@ The core holds nothing that is one robot's, and each robot is a package of its o
 | `roboglot/` | the core: the loop, the executor, the verb registry, the `.glot` contract, the MCP server and the mock transport (`roboglot/transport/mock.py`) |
 | `roboglot/adapters/` | what every adapter shares: `base.py` (the `RobotAdapter` protocol and its helpers), `manifest.py`, `catalogue.py` (the eight Roboglot publishes, as strings), `policies.py` (the policy types the arm's policy server serves and the ones it refuses, as strings), `factory.py` (`--robot` to a body) |
 | `adapters/<name>/` | one robot, one distribution: `pyproject.toml`, `README.md`, and the code in `src/roboglot_<name>/` |
+| `caap/` | `roboglot-caap`, Python programs that drive the SO-101 arm through Roboglot's real backend, with CaaP's skills, planner and sandbox, and a dry run before the arm: `pyproject.toml`, `README.md`, and the code in `src/roboglot_caap/`. It is no adapter, and the core never imports it. `results/` and `policies/` are CaaP 0.1's evidence, kept byte for byte as CaaP measured it: never edit them |
 | `bridge/<name>/` | the daemons that run across the network from Roboglot and never import it: on the robot itself (`open_duck`, `alohamini`, `toddlerbot`), and on an NVIDIA Jetson that `--host` names (`jetson`) |
 | `roboglot/onboard/`, `roboglot/boards/`, `roboglot/radio/` | Robot Passport on a robot's own computer, the one part of Roboglot that runs there: `roboglot onboard`, its robot file, keys, service and wizard, the boards it runs on (a Jetson, and `sim` for a laptop and the tests), and Bluetooth LE with the simulated air two robots on one computer share. The protocol itself is `roboglot/passport/`, which imports nothing else from Roboglot |
 | `roboglot/host.py` | the laptop half of the Jetson daemon's protocol: what `--host` accepts, which board a run uses, and the one client every request to it goes through. The board's camera joins a body in `roboglot/adapters/host_camera.py`, and its detector is `roboglot/perception/host.py` |

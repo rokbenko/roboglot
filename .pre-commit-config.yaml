@@ -6,12 +6,16 @@ repos:
     hooks:
       # What lies under an example's `log/` is a recording, kept byte for byte, so no hook rewrites
       # it. A Markdown page keeps its trailing spaces as well: two of them break a line, and a
-      # quoted terminal keeps the one it wrapped at.
+      # quoted terminal keeps the one it wrapped at. CaaP 0.1's evidence, `caap/results/` and
+      # `caap/policies/`, is kept byte for byte as CaaP measured it, so no hook rewrites or parses
+      # it: one that failed on it could be satisfied only by changing what was measured. The size
+      # cap below still weighs it, and it is far under.
       - id: end-of-file-fixer
-        exclude: ^docs/examples/[^/]+/e[0-9]+/log/
+        exclude: ^docs/examples/[^/]+/e[0-9]+/log/|^caap/(results|policies)/
       - id: trailing-whitespace
-        exclude: ^docs/examples/[^/]+/e[0-9]+/log/|\.md$
+        exclude: ^docs/examples/[^/]+/e[0-9]+/log/|^caap/(results|policies)/|\.md$
       - id: check-yaml
+        exclude: ^caap/(results|policies)/
       - id: check-toml
       # Two kinds of file are meant to be over the cap, and each has a cap of its own. The README
       # hero has `HERO_MAX_BYTES` in `docs/assets/lerobot_hero.py`: a render spends bytes on what

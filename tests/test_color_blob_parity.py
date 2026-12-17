@@ -435,7 +435,11 @@ def test_nothing_roboglot_ships_to_a_laptop_imports_opencv() -> None:
     """The daemons under `bridge/` run on a robot or a board, on that machine's own OpenCV, and a
     robot's SDK may bring its own. Nothing else asks for it, because the default install has none:
     the import would pass in this suite, where `dev` carries it, and fail for everybody else."""
-    shipped = [*(REPO / "roboglot").rglob("*.py"), *(REPO / "adapters").rglob("src/**/*.py")]
+    shipped = [
+        *(REPO / "roboglot").rglob("*.py"),
+        *(REPO / "adapters").rglob("src/**/*.py"),
+        *(REPO / "caap" / "src").rglob("*.py"),
+    ]
     assert len(shipped) > 200
     offenders = [
         str(path.relative_to(REPO))

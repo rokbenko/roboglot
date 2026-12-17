@@ -26,6 +26,7 @@ How to do one thing with Roboglot.
 | [Local and open-source LLMs](guides/local-llms.md) | Ollama, vLLM, llama.cpp, LM Studio and any other OpenAI-compatible server as the pilot |
 | [OpenRouter](guides/openrouter.md) | one key for other vendors' LLMs as the pilot: which ids Roboglot takes and refuses, where a prompt goes, and what a turn is billed |
 | [Policies](guides/policies.md) | a learned policy as the arm's executor, served by `roboglot policy serve` |
+| [CaaP in Roboglot](guides/caap/README.md) | `roboglot-caap`, Python programs that drive the SO-101 arm through Roboglot's real backend, with CaaP's skills, planner and sandbox, and a dry run before the arm: what has come over from CaaP so far |
 | [Registered robots and teams](guides/registry.md) | a name for a robot, and for a team, kept between runs |
 | [Memory](guides/memory.md) | what a robot keeps between runs |
 | [Places](guides/places.md) | naming a spot a robot stands on and walking back to it, by the robot's own odometry or its map, shown on a wheeled base's mock, and `roboglot map` and `roboglot places` from a shell |
@@ -82,7 +83,7 @@ to try a real one in.
 
 - [The `.glot` file](reference/glot-spec.md): the task format, spec v0 to v4. It is normative.
 - [The robot manifest](reference/manifest-spec.md): what a connected robot is and can do, as data.
-- [Licenses](reference/licenses.md): the nine distributions, every upstream they reach, and on
+- [Licenses](reference/licenses.md): the ten distributions, every upstream they reach, and on
   what terms.
 
 ## Concepts

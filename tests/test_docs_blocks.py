@@ -26,7 +26,9 @@ def test_every_marker_on_a_page_is_one_scripts_to_fill() -> None:
     ]
     assert len(owned) == len(set(owned)), "two scripts write one block on one page"
     found = []
-    for path in [*REPO.glob("*.md"), *REPO.glob("docs/**/*.md"), *REPO.glob("adapters/**/*.md")]:
+    pages = [*REPO.glob("*.md"), *REPO.glob("docs/**/*.md"), *REPO.glob("adapters/**/*.md")]
+    # roboglot-caap's own page, and not CaaP 0.1's evidence under it, which is kept as it was
+    for path in [*pages, *REPO.glob("caap/*.md")]:
         page = path.relative_to(REPO).as_posix()
         starts = re.findall(
             r"^<!-- generated: ([a-z0-9-]+)\b", path.read_text(encoding="utf-8"), flags=re.M

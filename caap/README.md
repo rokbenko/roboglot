@@ -1,0 +1,16 @@
+# roboglot-caap
+
+Python programs that drive an SO-101 arm through Roboglot's real backend, with CaaP's skills,
+planner and sandbox, and a dry run before the arm, as a package of
+[Roboglot](https://github.com/rokbenko/roboglot). It is coming over from
+[CaaP](https://github.com/rokbenko/caap) a part at a time.
+
+It is no robot adapter. It adds no robot to `--robot` and no command, and Roboglot's core never
+imports it. Install it through Roboglot:
+
+```bash
+uv pip install "roboglot[caap]"
+```
+
+What has come over so far:
+[docs/guides/caap/README.md](https://github.com/rokbenko/roboglot/blob/main/docs/guides/caap/README.md).

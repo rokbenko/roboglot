@@ -32,6 +32,7 @@ resolution-markers = [
 members = [
     "roboglot",
     "roboglot-alohamini",
+    "roboglot-caap",
     "roboglot-lerobot",
     "roboglot-microduck",
     "roboglot-open-duck",
@@ -3612,6 +3613,9 @@ alohamini = [
 anthropic = [
     { name = "anthropic" },
 ]
+caap = [
+    { name = "roboglot-caap" },
+]
 cohere = [
     { name = "openai" },
 ]
@@ -3710,6 +3714,7 @@ dev = [
     { name = "pytest-xdist" },
     { name = "pyzmq" },
     { name = "roboglot-alohamini" },
+    { name = "roboglot-caap" },
     { name = "roboglot-lerobot" },
     { name = "roboglot-microduck" },
     { name = "roboglot-open-duck" },
@@ -3756,6 +3761,7 @@ requires-dist = [
     { name = "rich", specifier = ">=13.8" },
     { name = "roboglot-alohamini", marker = "extra == 'alohamini'", editable = "adapters/alohamini" },
     { name = "roboglot-alohamini", marker = "extra == 'robots'", editable = "adapters/alohamini" },
+    { name = "roboglot-caap", marker = "extra == 'caap'", editable = "caap" },
     { name = "roboglot-lerobot", extras = ["sdk"], marker = "extra == 'lerobot'", editable = "adapters/lerobot" },
     { name = "roboglot-lerobot", extras = ["sdk"], marker = "extra == 'robots'", editable = "adapters/lerobot" },
     { name = "roboglot-lerobot", extras = ["vla"], marker = "extra == 'lerobot-vla'", editable = "adapters/lerobot" },
@@ -3777,7 +3783,7 @@ requires-dist = [
     { name = "zeroconf", marker = "extra == 'lan'", specifier = ">=0.132" },
     { name = "zeroconf", marker = "extra == 'onboard'", specifier = ">=0.132" },
 ]
-provides-extras = ["all", "alohamini", "anthropic", "cohere", "deepseek", "gemini", "glm", "grok", "kimi", "lan", "lerobot", "lerobot-vla", "meta", "microduck", "microduck-camera", "mistral", "onboard", "open-duck", "openai", "openrouter", "qwen", "robots", "rosarm", "rosbridge", "toddlerbot", "xlerobot", "yolo"]
+provides-extras = ["all", "alohamini", "anthropic", "caap", "cohere", "deepseek", "gemini", "glm", "grok", "kimi", "lan", "lerobot", "lerobot-vla", "meta", "microduck", "microduck-camera", "mistral", "onboard", "open-duck", "openai", "openrouter", "qwen", "robots", "rosarm", "rosbridge", "toddlerbot", "xlerobot", "yolo"]
 
 [package.metadata.requires-dev]
 dev = [
@@ -3791,6 +3797,7 @@ dev = [
     { name = "pytest-xdist", specifier = ">=3.5" },
     { name = "pyzmq", specifier = ">=26" },
     { name = "roboglot-alohamini", editable = "adapters/alohamini" },
+    { name = "roboglot-caap", editable = "caap" },
     { name = "roboglot-lerobot", editable = "adapters/lerobot" },
     { name = "roboglot-microduck", editable = "adapters/microduck" },
     { name = "roboglot-open-duck", editable = "adapters/open_duck" },
@@ -3814,6 +3821,25 @@ dependencies = [
 requires-dist = [
     { name = "pyzmq", specifier = ">=26" },
     { name = "roboglot", editable = "." },
+]
+
+[[package]]
+name = "roboglot-caap"
+source = { editable = "caap" }
+dependencies = [
+    { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.14'" },
+    { name = "numpy", version = "2.5.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.14'" },
+    { name = "pyyaml" },
+    { name = "roboglot" },
+    { name = "roboglot-lerobot" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "numpy", specifier = ">=1.26" },
+    { name = "pyyaml", specifier = ">=6.0.1" },
+    { name = "roboglot", editable = "." },
+    { name = "roboglot-lerobot", editable = "adapters/lerobot" },
 ]
 
 [[package]]

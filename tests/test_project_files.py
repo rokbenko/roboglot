@@ -166,10 +166,10 @@ def test_the_readme_gives_the_core_s_size_once() -> None:
 
 def test_every_package_s_readme_opens_with_the_name_pip_installs() -> None:
     """The Open Duck Mini's was headed with its import name, which PyPI shows over a package
-    called something else."""
-    folders = sorted(path.parent for path in (REPO / "adapters").glob("*/pyproject.toml"))
-    assert len(folders) == len(_BODY_WORDS)
-    for folder in folders:
+    called something else. Each adapter's is held to it, and roboglot-caap's."""
+    adapters = sorted(path.parent for path in (REPO / "adapters").glob("*/pyproject.toml"))
+    assert len(adapters) == len(_BODY_WORDS)
+    for folder in [*adapters, REPO / "caap"]:
         name = tomllib.loads((folder / "pyproject.toml").read_text("utf-8"))["project"]["name"]
         title = (folder / "README.md").read_text(encoding="utf-8").splitlines()[0]
         assert title == f"# {name}", folder.name
