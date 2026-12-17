@@ -27,7 +27,6 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import hashlib
 import math
 import threading
 import time
@@ -39,6 +38,7 @@ from typing import Any
 from roboglot.glotfile.schema import SEGMENT_MAX_S
 from roboglot.transport.base import Intent
 from roboglot.verbs.registry import VerbContext, VerbResult
+from roboglot_caap.hashing import program_sha256
 from roboglot_caap.runner.policy_host import PolicyHost
 from roboglot_caap.runner.program import Host, ProgramRunner
 from roboglot_caap.so101.dryrun.clock import WorldClock
@@ -191,11 +191,10 @@ def episode_outcome(episode: Any) -> ProgramOutcome:
     )
 
 
-def program_hash(text: str) -> str:
-    """The sha256 of a program as CaaP's `policy_hash` computes it (caap/gate.py 15-19): its text
-    with every line ending made LF and no byte-order mark, as UTF-8."""
-    text = text.removeprefix("\ufeff").replace("\r\n", "\n").replace("\r", "\n")
-    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+program_hash = program_sha256
+"""The sha256 of a program as CaaP's `policy_hash` computes it (caap/gate.py 15-19): the one rule
+(`roboglot_caap.hashing.program_sha256`), which the program runner's record and the record of
+passes take too."""
 
 
 class TimedRunner:
@@ -319,24 +318,38 @@ def _where(world: World) -> dict[str, Any]:
 
 
 async def run_episode(
-    runner_for: RunnerFor, settings: Settings | None = None, *, program: str | None = None
+    runner_for: RunnerFor,
+    settings: Settings | None = None,
+    *,
+    program: str | None = None,
+    joint_map: JointMap | None = None,
+    tcp_offset_m: tuple[float, float, float] | None = None,
+    stops: Mapping[str, tuple[float, float]] | None = None,
 ) -> DryRunRecord:
     """Play the runner `runner_for` builds through the real backend over `settings`' world, and
-    say how it ended. `program` is the program's text, for its hash."""
+    say how it ended. `program` is the program's text, for its hash.
+
+    `joint_map` and `tcp_offset_m` are the arm's, which the world places the jaws by, and `stops`
+    where its servo stops each joint, as an arm's cell gives them all (`roboglot_caap.check`).
+    The joint map and the tool offset come together or not at all: left out, they are CaaP's cube
+    task's, as `load_config` reads them, and so is the instruction where `Settings.instruction`
+    gives none. `stops` left out are the chain's ranges (`chain_stops`)."""
+    if (joint_map is None) != (tcp_offset_m is None):
+        raise ValueError("an arm's joint map and its tool offset are given together, or neither")
     settings = settings or Settings()
     scene = settings.world_scene()
-    config = load_config()
+    config = load_config() if joint_map is None or settings.instruction is None else {}
+    if joint_map is None or tcp_offset_m is None:
+        joint_map = JointMap.from_config(config)
+        offset = (config.get("tcp") or {}).get("offset_m") or (0.0, 0.0, 0.0)
+        tcp_offset_m = (float(offset[0]), float(offset[1]), float(offset[2]))
     follower = SimulatedFollower(
         follower_config(settings.max_step_deg),
         start=dict(zip(JOINTS, scene.start, strict=True)),
         servo=settings.servo,
+        stops=stops,
     )
-    world = World(
-        scene,
-        follower,
-        JointMap.from_config(config),
-        tuple((config.get("tcp") or {}).get("offset_m") or (0.0, 0.0, 0.0)),  # type: ignore[arg-type]
-    )
+    world = World(scene, follower, joint_map, tcp_offset_m)
     runner = runner_for(world, settings)
     timed = TimedRunner(runner)
     arm = LeRobotReal(

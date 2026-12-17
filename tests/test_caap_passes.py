@@ -1,16 +1,21 @@
-"""The record of programs that passed a dry run on an arm's cell (`roboglot_caap.passes`).
+"""The record of programs that passed a dry run on an arm's cell (`roboglot_caap.passes`), and the
+one rule a program's sha256 and the package's own source are hashed by (`roboglot_caap.hashing`).
 
 A pass lets a program reach an arm, so the key is the point: the program's bytes, the cell's bytes
-and roboglot-caap's version, all three, and a pass for anything else counts for nothing. Every
-record here is under the test's own scratch registry.
+and the roboglot-caap that played it, its version and its own source, and a pass for anything else
+counts for nothing. A pass also says the segment it was checked against, which is the program's
+time on the arm. Every record here is under the test's own scratch registry.
 """
 
 from __future__ import annotations
 
+import ast
 import dataclasses
 import hashlib
 import importlib.metadata
 import json
+import math
+import re
 from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
@@ -18,19 +23,28 @@ from typing import Any
 
 import pytest
 
+import roboglot_caap
+from roboglot.glotfile.schema import SEGMENT_MAX_S
+from roboglot_caap import hashing
 from roboglot_caap.cell import Cell, load_cell
 from roboglot_caap.passes import (
+    SOURCE_HEX,
     Pass,
+    caap_version,
     has_passed,
+    latest_pass,
     passes,
     passes_path,
     program_sha256,
     record_pass,
 )
+from roboglot_caap.runner import program as runner_program
+from roboglot_caap.so101.dryrun import episode
 from tests.test_caap_cell import ROBOT, _cell, _registry, _write
 
 SOURCE = "def main():\n    home()\n    return 'done'\n"
 VERSION = "1.2.3"
+SEGMENT = 12.5
 SUMMARY = {"ended": "done", "steps": 12, "time_s": 4.5}
 
 
@@ -47,12 +61,14 @@ def _record(
     *,
     program: str = "home.py",
     summary: Mapping[str, Any] = SUMMARY,
+    segment_s: float = SEGMENT,
     at: datetime | None = None,
 ) -> Pass:
     return record_pass(
         cell,
         program=program,
         program_sha256=program_sha256(source),
+        segment_s=segment_s,
         summary=summary,
         version=VERSION,
         at=at,
@@ -70,12 +86,14 @@ def test_a_pass_is_one_json_line_under_the_registry_and_holds_for_its_three(cell
         "program": "home.py",
         "cell_sha256": cell.sha256,
         "robot": ROBOT,
+        "segment_s": SEGMENT,
         "version": VERSION,
         "at": "2026-12-17T09:30:05Z",
         "summary": SUMMARY,
     }
     assert list(passes(cell.registry)) == [done]
     assert has_passed(program_sha256(SOURCE), cell, version=VERSION)
+    assert latest_pass(program_sha256(SOURCE), cell, version=VERSION) == done
 
 
 def test_a_pass_on_another_program_cell_or_version_counts_for_nothing(cell: Cell) -> None:
@@ -93,14 +111,91 @@ def test_a_pass_on_another_program_cell_or_version_counts_for_nothing(cell: Cell
     assert has_passed(sha, cell, version=VERSION)
 
 
-def test_the_version_is_the_installed_roboglot_caap_unless_given(cell: Cell) -> None:
+def test_the_version_is_the_installed_roboglot_caap_and_its_source_unless_given(
+    cell: Cell,
+) -> None:
+    """Every build of a checkout says the same version, so a pass keys on the package's own source
+    too: a pass made by yesterday's code is no pass for today's."""
     installed = importlib.metadata.version("roboglot-caap")
     done = record_pass(
-        cell, program="home.py", program_sha256=program_sha256(SOURCE), summary=SUMMARY
+        cell,
+        program="home.py",
+        program_sha256=program_sha256(SOURCE),
+        segment_s=SEGMENT,
+        summary=SUMMARY,
     )
-    assert done.version == installed
+    package = Path(roboglot_caap.__file__).resolve().parent
+    digest = hashing.source_digest(package)[:SOURCE_HEX]
+    assert done.version == caap_version() == f"{installed}+src.{digest}"
+    assert re.fullmatch(rf"{re.escape(installed)}\+src\.[0-9a-f]{{{SOURCE_HEX}}}", done.version)
     assert has_passed(program_sha256(SOURCE), cell)
-    assert not has_passed(program_sha256(SOURCE), cell, version=installed + ".post1")
+    assert not has_passed(program_sha256(SOURCE), cell, version=installed)
+    changed = digest[:-1] + ("1" if digest[-1] == "0" else "0")
+    assert not has_passed(program_sha256(SOURCE), cell, version=f"{installed}+src.{changed}")
+
+
+def test_the_source_digest_is_of_every_py_file_and_not_of_its_line_ends(tmp_path: Path) -> None:
+    root = tmp_path / "pkg"
+    (root / "sub").mkdir(parents=True)
+    (root / "a.py").write_bytes(b"x = 1\n")
+    (root / "sub" / "b.py").write_bytes(b"y = 2\n")
+    (root / "notes.txt").write_bytes(b"not source\n")
+    first = hashing.source_digest(root)
+    (root / "a.py").write_bytes(b"\xef\xbb\xbfx = 1\r\n")
+    (root / "notes.txt").write_bytes(b"still not source\n")
+    assert hashing.source_digest(root) == first
+    (root / "a.py").write_bytes(b"x = 2\n")
+    assert hashing.source_digest(root) != first
+    (root / "a.py").write_bytes(b"x = 1\n")
+    (root / "sub" / "b.py").rename(root / "b.py")
+    assert hashing.source_digest(root) != first
+    (root / "b.py").rename(root / "sub" / "b.py")
+    assert hashing.source_digest(root) == first
+    (root / "c.py").write_bytes(b"")
+    assert hashing.source_digest(root) != first
+
+
+def test_one_rule_hashes_a_program_for_the_runner_the_dry_run_and_the_passes() -> None:
+    """The program runner's record, the dry run's record and the record of passes take a
+    program's sha256 by one function, in a module that imports nothing of the package's."""
+    assert program_sha256 is hashing.program_sha256
+    assert episode.program_hash is hashing.program_sha256
+    assert runner_program.program_sha256 is hashing.program_sha256
+    tree = ast.parse(Path(hashing.__file__).read_text(encoding="utf-8"))
+    imported = {
+        name
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Import | ast.ImportFrom)
+        for name in (
+            [alias.name for alias in node.names]
+            if isinstance(node, ast.Import)
+            else [node.module or ""]
+        )
+    }
+    assert imported == {"__future__", "hashlib", "pathlib"}
+
+
+def test_the_latest_pass_says_the_segment_the_program_was_checked_against(cell: Cell) -> None:
+    sha = program_sha256(SOURCE)
+    assert latest_pass(sha, cell, version=VERSION) is None
+    _record(cell, segment_s=10.0)
+    _record(cell, "other = 1\n", segment_s=45.0)
+    last = _record(cell, segment_s=30.0)
+    found = latest_pass(sha, cell, version=VERSION)
+    assert found == last and found.segment_s == 30.0
+    assert latest_pass(sha, cell, version="1.2.4") is None
+    assert latest_pass(sha, dataclasses.replace(cell, sha256="0" * 64), version=VERSION) is None
+
+
+@pytest.mark.parametrize(
+    "wrong", [0, 0.0, -1.0, math.nan, math.inf, SEGMENT_MAX_S + 0.5, True, "10", None]
+)
+def test_a_segment_no_task_file_gives_is_refused_and_writes_nothing(
+    cell: Cell, wrong: object
+) -> None:
+    with pytest.raises(ValueError, match=r"segment_s is .*60 s at the most"):
+        _record(cell, segment_s=wrong)  # type: ignore[arg-type]
+    assert not passes_path(cell.registry).exists()
 
 
 def test_the_time_is_written_in_utc_to_the_second(cell: Cell) -> None:
@@ -132,7 +227,13 @@ def test_a_program_hash_that_is_no_sha256_is_refused_and_writes_nothing(
     cell: Cell, wrong: object
 ) -> None:
     with pytest.raises(ValueError, match=r"program_sha256 is .*64 lowercase hex digits"):
-        record_pass(cell, program="p.py", program_sha256=wrong, summary={})  # type: ignore[arg-type]
+        record_pass(
+            cell,
+            program="p.py",
+            program_sha256=wrong,  # type: ignore[arg-type]
+            segment_s=SEGMENT,
+            summary={},
+        )
     with pytest.raises(ValueError, match="64 lowercase hex digits"):
         has_passed(wrong, cell, version=VERSION)  # type: ignore[arg-type]
     assert not passes_path(cell.registry).exists()
@@ -166,6 +267,12 @@ def test_lines_that_are_no_whole_pass_vouch_for_nothing(cell: Cell) -> None:
         json.dumps({**good, "program": None}).encode(),
         json.dumps({**good, "at": 1765963805}).encode(),
         json.dumps({**good, "summary": ["done"]}).encode(),
+        # written before the record named a segment, or naming none a task file gives
+        json.dumps({k: v for k, v in good.items() if k != "segment_s"}).encode(),
+        json.dumps({**good, "segment_s": 0}).encode(),
+        json.dumps({**good, "segment_s": True}).encode(),
+        json.dumps({**good, "segment_s": "12.5"}).encode(),
+        json.dumps({**good, "segment_s": SEGMENT_MAX_S + 1}).encode(),
         b'{"program_sha256": "\xff\xfe"}',
         b"",
     ]
