@@ -69,7 +69,7 @@ Each of these is a security issue:
   untrusted input, since people will share them. A file's `robots:` line names a mock on its own
   word and any other backend only on a person's yes. That question is put at a console before
   anything connects, and names the backend and its address. `--robot`, a registered name or `--yes`
-  skips it, and with nobody to ask (a pipe, a file, the page, `serve-mcp`) the command is refused.
+  skips it, and with nobody to ask (a pipe, a file, `serve-mcp`) the command is refused.
 * **An adapter sending a body's "go limp" call as if it were `stop`:** `robot.relax`,
   `disable_motors`, `disable_torque`, an XLeRobot `disconnect()`, a ToddlerBot torque-off. Stop
   means stop, never collapse.
@@ -254,15 +254,6 @@ huggingface_hub then asks `hub-ci.huggingface.co` in place of the Hub, over `HF_
 and that host can hold other files under the same name and tag. Any other value is off, as
 huggingface_hub reads it, and refuses nothing.
 
-**A project's Streamlit secrets are not read by `roboglot ui`.** Streamlit puts every value at
-the top of a secrets file in the page's environment, after the `.env` is checked, and every run
-the page starts inherits it as your shell's. So a project's `.streamlit/secrets.toml`, or a file
-its `.streamlit/config.toml` names, could set any of the above that its `.env` may not.
-
-The page names Streamlit's one secrets file on Streamlit's command line, which outranks both: the
-`.streamlit/secrets.toml` in the home your shell names. A project's own is named on stderr as not
-read. Put what it holds in the `.env`, which the rules above check, or export it in your shell.
-
 **A project's `yolov8n.pt` is not loaded by `--detector yolo`.** Given a weights file's name
 alone, ultralytics looks for it in the folder a command starts in before anywhere else, and loads
 what it finds there with a full pickle load, which runs any code the file holds.
@@ -310,12 +301,6 @@ credential-named key replaced.
 **`roboglot doctor`,** whose output people paste into issues, replaces credentials the same way in
 every URL its robot probe shows or writes to `--json`: the robot's address, registered or typed,
 every camera URL, and an error or a note that quotes one.
-
-**The page `roboglot ui`** hands an extra body to the runs it starts as `ROBOGLOT_EXTRA_BODY`, as
-it hands a key, and puts it on no command line, kept or shown. A password typed in an address goes
-the same way, and the command line holds the address with `***` in its place. Nor is the page's own
-token on the command line of the browser it opens: a file only its owner can read sends the browser
-on to the page.
 
 <details>
 <summary>How the userinfo in an address is found, and what happens to one the parser cannot read</summary>
@@ -464,20 +449,6 @@ an MCP tool result, or either file escaping the directory `--registry-dir` names
   `ROBOGLOT_DUCK_TOKEN`, and `--host-token` or `ROBOGLOT_HOST_TOKEN` for a board.
 * **Roboglot masks both in everything it prints,** `--json` included, which reports only whether
   each is set (`token_set` and `host_token_set`).
-
-### A run started with `--front jsonl`
-
-**Whatever starts a run with `--front jsonl` is trusted as a person would be.** The page
-`roboglot ui` starts every run and drive session it shows as a child with that hidden flag
-([ADR-0069](docs/adr/0069-a-page-drives-roboglots-own-commands-over-json-lines.md)), and the child
-takes each answer on its stdin as a person's.
-
-An answer clears a confirm gate, a `dangerous` verb's among them, says go to the pilot's doubt and
-judges a `--controller vla` run. Whoever starts a run owns its stdin, so the child cannot tell the
-page from another program that starts it the same way. So the record says the answer came over
-the page's channel, and never that a person gave it: `the page's channel said yes` in the confirm
-gate's reason, `the page's channel` as `answered_by`, and `channel: web` on its `prompt` row. Runs
-recorded by 0.35.0 or earlier name such an answer `a person`.
 
 ### The LAN surfaces behind `roboglot[lan]`
 

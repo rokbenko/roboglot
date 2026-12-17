@@ -133,8 +133,8 @@ class AdapterInfo:
     sdk: str | None = None
     """The import name that says whether that extra is installed here."""
     connect: Mapping[str, Connect] = field(default_factory=dict)
-    """What connecting each real backend takes, by backend: the page `roboglot ui` shows it beside
-    the address field. A mock needs nothing, and has no entry."""
+    """What connecting each real backend takes, by backend: the README's table of real robots
+    shows it (`scripts/connect_docs.py`). A mock needs nothing, and has no entry."""
     kind: Kind = "adapter"
     """`adapter` for a package that drives a robot; `described` for the one row whose backends
     are bodies Roboglot describes and drives no part of."""
@@ -221,8 +221,9 @@ class Connect:
     """What connecting one real backend takes, said without importing it, in plain words.
 
     `default` and `token_env` are the transport's own, which a test reads back from it, so this
-    can never say a default the code does not use. A third party's adapter may declare a
-    `CONNECT` mapping of these, by backend, beside its `BACKENDS`."""
+    can never say a default the code does not use. Roboglot reads these for the adapters it
+    publishes alone: a third party's module may still build one, and Roboglot reads none of
+    its."""
 
     address: str
     """What `--address` is for this backend, and the shapes it takes."""
@@ -242,7 +243,7 @@ class Connect:
     """The adapter's page, from the repository's root."""
     caution: str = ""
     """What a connect does to the body that somebody near it has to know first, said before the
-    page offers to check the connection, or nothing."""
+    first connect, or nothing."""
 
 
 @dataclass(frozen=True)
@@ -637,7 +638,7 @@ _CONNECT: dict[str, dict[str, Connect]] = {
     },
 }
 """What connecting each real backend of the eight takes (`AdapterInfo.connect`). `rosarm:ws` has
-none: nobody can connect it until an owner names a date, and the page offers no fields for it."""
+none: nobody can connect it until an owner names a date."""
 
 OFFICIAL = tuple(replace(info, connect=_CONNECT.get(info.name, {})) for info in OFFICIAL)
 

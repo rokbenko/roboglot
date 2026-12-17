@@ -77,13 +77,11 @@ from roboglot.glotfile.narrow import narrow_policy_verb
 from roboglot.glotfile.schema import GlotFile
 from roboglot.latency import spread
 from roboglot.log import (
-    A_PAGE,
     A_PERSON,
     EventLog,
     LogEvent,
     Sink,
     a_person_was_asked,
-    answered_over,
     asked_on,
     fmt_params,
     who_answered,
@@ -238,19 +236,20 @@ KILL_SWITCH = "kill switch"
 """The reason a run's abort carries when it was the kill switch, a Ctrl-C or `q`, that set it,
 rather than a heartbeat that failed or a team stopping its members."""
 
-STOP_BUTTON = "stop button"
-"""The reason a run's abort carries when the Stop button of the page `roboglot ui` set it: a
-person's press, as the kill switch's is, made through the page rather than at the terminal
+GOAL_STOP = "stopped from roboglot onboard goal"
+"""The reason a run's abort carries when a stop from the terminal that gave it a goal set it,
+that terminal's Ctrl-C at `roboglot onboard goal`: a person's press, as the kill switch's is,
+made over the onboard service's connection rather than at the run's own terminal
 (`roboglot.front`)."""
 
-PERSON_STOPS = (KILL_SWITCH, STOP_BUTTON)
+PERSON_STOPS = (KILL_SWITCH, GOAL_STOP)
 """The stops a person makes, which end a fold nobody asked for (`_a_fresh_press`)."""
 
 PRESS_LOOK_S = 0.05
 """How often the count before a run's first fold looks for a person's stop where nobody waits
 on a press of their own (`AgentLoop._hands_away_first`): what it reads is set on the key thread,
-by a signal handler or by the page, and wakes nothing. The watch over a run's last fold looks as
-often for what no stop told to the run wakes it for (`AgentLoop._a_fresh_press`)."""
+by a signal handler or by a goal's connection, and wakes nothing. The watch over a run's last
+fold looks as often for what no stop told to the run wakes it for (`AgentLoop._a_fresh_press`)."""
 
 T = TypeVar("T")
 
@@ -471,8 +470,8 @@ class RunConfig:
     torque on at a missed rest pose exactly as they always have."""
     count_stops: str | None = release.STOPS_AT_THE_KEYS
     """What stops the count before the arm's first fold (`release.count_hands_away`), in the
-    words of whoever hears it: the kill switch's keys at a terminal, the page's Stop behind the
-    page (`release.STOPS_ON_THE_PAGE`), or None where nobody who hears it has a stop to be told
+    words of whoever hears it: the kill switch's keys at a terminal, Ctrl-C alone where no key is
+    read (`release.STOPS_ON_CTRL_C`), or None where nobody who hears it has a stop to be told
     of."""
     say_count: Callable[[str], None] | None = None
     """Who is told that count's line where the run has no `person` to tell: a team's member, whose
@@ -575,10 +574,6 @@ class RunConfig:
     which it builds only for a decision LLM `frames.may_send_frames` allows, Roboglot's own client
     for OpenAI's Decisions API built to be shown them at OpenAI's own address, and refuses for
     any other. After every field older than it, for the reason `play` gives."""
-    front: str | None = None
-    """The front end the run's questions are put through and its narration read by, where it is
-    not the terminal: `jsonl` for the page `roboglot ui` (`roboglot.front`). Written into
-    `run_start`; None is every terminal run, whose record says nothing of it."""
     places: PlaceStore | None = None
     """Where the run marks and reads the robot's places, where its caller holds the store: a
     drive session's own, which each goal shares with the commands typed between goals, so a
@@ -616,8 +611,7 @@ class RunResult:
     record_incomplete: str | None = None
     """The line said on stderr where the run's record refused a write on the way out: how many
     and the first. None for a record that is whole, which is every run on a disk that works. The
-    CLI tells the page over `--front` and exits `EXIT_RECORD_INCOMPLETE` on a run that otherwise
-    succeeded."""
+    CLI exits `EXIT_RECORD_INCOMPLETE` on a run that otherwise succeeded."""
 
     @property
     def ok(self) -> bool:
@@ -932,9 +926,9 @@ class AgentLoop:
     def _say_the_record_is_incomplete(self) -> None:
         """Once, as the run ends: that its record is incomplete, how many writes it refused and
         the first of them, on stderr and on the result (`RunResult.record_incomplete`), which the
-        CLI hands the page over `--front` and turns into a failing exit code. A run whose record
-        refused a write used to raise that write at its very end, so a run whose arm did its job
-        read as a crash, with no verdict and a traceback, and the page was never told it ended."""
+        CLI turns into a failing exit code. A run whose record refused a write used to raise that
+        write at its very end, so a run whose arm did its job read as a crash, with no verdict
+        and a traceback."""
         if not self._refused_writes or self.record_incomplete is not None:
             return
         error = self._unwritten
@@ -1018,7 +1012,7 @@ class AgentLoop:
 
     def a_person_stopped(self) -> None:
         """A person's stop, told by whoever heard it: the run's kill switch
-        (`KillSwitch.on_press`), the page's Stop (`roboglot.front`) or a team's switch. The abort
+        (`KillSwitch.on_press`), a goal's terminal (`roboglot.front`) or a team's switch. The abort
         keeps the first reason it was set for, and a heartbeat that failed or a team that stopped
         its members is named ahead of any press (`_abort_reason`), so the count before the first
         fold reads this as well, and so does the run's last fold, which a fresh one stops. Only
@@ -1526,13 +1520,13 @@ class AgentLoop:
         and an MCP session make as well (`release.count_hands_away`): in the words of whoever
         hears it (`RunConfig.count_stops`), on the transport's clock, and stopped by a person's
         stop: `stopped`, a fresh press on a `--by-hand` run, and on any other a look every
-        `PRESS_LOOK_S` for the kill switch's press or the page's Stop, whatever reason the abort
-        already carries. That was the abort's reason alone, which names a heartbeat that failed or
-        a team that stopped its members ahead of any press, and a press after one was never heard:
-        the count ran out and the arm folded under the hand that had pressed. A heartbeat that
-        fails or a team that stops its members is no reason to leave an arm unfolded, and with
-        nobody pressing the count goes on to its end and the fold after it. Only an arm that does
-        not read at its pose is counted over, on a run that moves it.
+        `PRESS_LOOK_S` for the kill switch's press or a stop from a goal's terminal, whatever
+        reason the abort already carries. That was the abort's reason alone, which names a
+        heartbeat that failed or a team that stopped its members ahead of any press, and a press
+        after one was never heard: the count ran out and the arm folded under the hand that had
+        pressed. A heartbeat that fails or a team that stops its members is no reason to leave an
+        arm unfolded, and with nobody pressing the count goes on to its end and the fold after
+        it. Only an arm that does not read at its pose is counted over, on a run that moves it.
 
         False where a person's stop came first, before the count or during it: nothing moves,
         `_no_fold` keeps the teardown from folding, and `STOPPED_BEFORE_THE_FIRST_FOLD` is said.
@@ -1544,8 +1538,8 @@ class AgentLoop:
         person = cfg.hand_off or cfg.person
 
         def pressed() -> bool:
-            # the count first, which a press writes as it lands, then what the switch and the
-            # page tell the run, then the flag a press sets through the event loop
+            # the count first, which a press writes as it lands, then what the switch and a
+            # goal's terminal tell the run, then the flag a press sets through the event loop
             # (`_a_person_has_stopped_it`)
             return (
                 getattr(person, "presses", 0) > 0
@@ -1665,7 +1659,7 @@ class AgentLoop:
         step cap past where it was, then held there by a stop, with nothing released and the
         torque line said by the close. A team stopping its members, or a heartbeat failing, sets
         the same flag, and is no reason to leave an arm unfolded, so only a person's stop counts,
-        the kill switch's, `q`, the page's Stop button or a team's switch (`_a_fresh_press`).
+        the kill switch's, `q`, a goal's terminal's or a team's switch (`_a_fresh_press`).
         Where one of those, or a press, had set the abort first, the fold used to go on with
         nothing watching, and a press during it was not heard. A second Ctrl-C after the one
         that ended the run still quits at once, where it can. The pause has been waited out just
@@ -1760,7 +1754,7 @@ class AgentLoop:
 
     async def _a_fresh_press(self, since: tuple[int, int], *, any_stop: bool) -> None:
         """Returns at a person's stop made after `since` (`_presses_so_far`): the kill switch's,
-        `q`, the page's Stop or a team's switch, whatever reason the abort already carries. With
+        `q`, a goal's terminal's or a team's switch, whatever reason the abort already carries. With
         `any_stop`, for a fold that began with nothing set, at an abort a person's stop set as
         well (`PERSON_STOPS`). Never for anything else that sets the abort, a team stopping its
         members or a heartbeat: the fold goes on to its pose.
@@ -2877,7 +2871,7 @@ class AgentLoop:
             verdict.human = "go" if answer else "no_go"
             if self.unanswered is None:
                 self.answered_by = who_answered(self.cfg.decide)
-                asked = self.answered_by in (A_PERSON, A_PAGE)
+                asked = self.answered_by == A_PERSON
                 self._ask_recorded("decide", verdict.question(), answer, self.cfg.decide)
         if verdict.verdict == "feasible":
             # Nothing held a pilot's verdict about its OWN body to its own sheet, so a `needs`
@@ -2922,15 +2916,13 @@ class AgentLoop:
             # answer and a pipe all answer go without asking anyone, and the record and the
             # pilot's ears are held to the same rule as a `prompt` row (`a_person_was_asked`):
             # a witness nobody was is worse than none. Its doubt is settled all the same, so
-            # it is told not to raise it again either way. A go over the page's channel is
-            # named as the channel's: whatever started the run with `--front jsonl` gave it.
+            # it is told not to raise it again either way.
             cleared = (
                 "this run was started to go ahead without asking anybody (--yes, a team's "
                 "standing answer or a pipe)"
             )
             if asked:
-                said = "read that and said go" if self.answered_by == A_PERSON else "said go"
-                cleared = f"{self.answered_by} {said}"
+                cleared = f"{self.answered_by} read that and said go"
             return (
                 VerbResult.success(
                     f"recorded {verdict.summary()}; {cleared}, so verbs that move the body now "
@@ -2975,11 +2967,6 @@ class AgentLoop:
                 if self.budget.started_at is not None:
                     self.budget.started_at += max(0.0, self.budget.now() - put_at)
             judged["asked"] = a_person_was_asked(judge)
-            if judged["asked"] and answered_over(asked_on(judge).get("channel")) == A_PAGE:
-                # who the declare and a budget's reason name, for an answer that came over the
-                # page's channel, which counts as a person's and is not said to be one. A
-                # terminal's judgement is as it was, with no `by`: a person is the default.
-                judged["by"] = A_PAGE
             if "raised" not in judged:
                 self._ask_recorded("judge", question, judged["answer"], judge)
         self.judged = judged
@@ -3020,16 +3007,13 @@ class AgentLoop:
             judged = await self._judgement(question)
         if not judged["asked"]:
             return f"{reason}; no person was asked whether the arm did what ran"
-        who = judged.get("by", A_PERSON)
         if "raised" in judged:
-            before = "they answered" if who == A_PERSON else "an answer came"
             return (
-                f"{reason}; {who} was asked whether the arm did what ran, and the prompt "
-                f"raised {judged['raised']} before {before}"
+                f"{reason}; {A_PERSON} was asked whether the arm did what ran, and the prompt "
+                f"raised {judged['raised']} before they answered"
             )
         said = "the arm did it" if judged["answer"] else "it did not"
-        watched = "a person watched what ran and said" if who == A_PERSON else f"{who} said"
-        return f"{reason}; {watched} {said}"
+        return f"{reason}; a person watched what ran and said {said}"
 
     def _remember(self, arguments: dict[str, Any]) -> VerbResult:
         memory = self.cfg.memory
@@ -3744,9 +3728,6 @@ class AgentLoop:
                 # so this is the answer for every detection in the transcript.
                 detector=self._detector_record(manifest),
                 **({"host": self._host_record(manifest)} if cfg.host is not None else {}),
-                # the front end its questions were put through, only where it was not the
-                # terminal, so every record from a terminal reads as it did (`roboglot.front`)
-                **({"front": cfg.front} if cfg.front is not None else {}),
                 # What this run was called and when it began. The directory name held both
                 # until now, at second precision on the local clock, and stopped being
                 # evidence the moment anybody renamed the folder or copied it off the machine.

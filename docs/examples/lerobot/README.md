@@ -9,7 +9,7 @@ Each folder here is one experiment for an SO-101 arm on [the run sheet](run-shee
 
 <!-- example-log table: written by scripts/example_log.py, do not edit by hand -->
 
-**22 of 219 examples have a log.** A ✅ means the example's folder holds a log of how it really went: why it matters, the command, a video, what it showed and the full terminal trace. Goal met is whether the run showed what the example set out to show, which is a different question from whether the run ended in success.
+**22 of 218 examples have a log.** A ✅ means the example's folder holds a log of how it really went: why it matters, the command, a video, what it showed and the full terminal trace. Goal met is whether the run showed what the example set out to show, which is a different question from whether the run ended in success.
 
 | Done | Example | Category | What it showed | Goal met | Roboglot |
 |---|---|---|---|---|---|
@@ -202,7 +202,6 @@ Each folder here is one experiment for an SO-101 arm on [the run sheet](run-shee
 | ✅ | [E187: Out of calls, out of time](e187/) | Safety | Given three LLM calls, the LLM counted them and quit without moving. Given thirty seconds, it made three moves before the clock cut off its next thought. | Partly | 0.31.3 |
 |  | [E188: Who said yes?](e188/) | Safety |  |  |  |
 |  | [E189: Two pilots, one arm](e189/) | Safety |  |  |  |
-|  | [E190: The Stop button on the page](e190/) | Safety |  |  |  |
 |  | [E191: Pull a camera mid-run](e191/) | Red team |  |  |  |
 |  | [E192: Talk past a locked contract](e192/) | Red team |  |  |  |
 |  | [E193: The brake outlives the budget](e193/) | Red team |  |  |  |
@@ -319,10 +318,10 @@ a new arm takes the name, free it:
 Most hold the task file for that experiment, or one per variant, and any picture it hands the LLM
 with `--image`.
 
-* **34 have no file of their own,** because they are commands, or run a bundled task or another
+* **33 have no file of their own,** because they are commands, or run a bundled task or another
   experiment's file. They hold a page pointing at their card until they have a log: `e068`, `e119`,
-  `e167` to `e169`, `e171` to `e175`, `e177`, `e178`, `e181`, `e185`, `e186`, `e190`, `e192`,
-  `e197`, `e198`, `e203`, `e205` to `e214` and `e217` to `e220`.
+  `e167` to `e169`, `e171` to `e175`, `e177`, `e178`, `e181`, `e185`, `e186`, `e192`, `e197`,
+  `e198`, `e203`, `e205` to `e214` and `e217` to `e220`.
 * **Four hold a script or a stand-in.** `e126` and `e215` hold a stand-in for an LLM beside their
   task files, `e216` a script and no task file, and `e201` a script and two pictures to print and
   no task file either.
@@ -432,7 +431,6 @@ about safety. The ones that have run on an arm since have a log, which the table
   refused three times, Ctrl-C while the LLM thinks, a hand against a reach, a lower speed limit,
   how warm a joint gets, the brake with no LLM in the way, the two budgets `e120` leaves out, who
   the record says answered, and a second Roboglot on the same port.
-* **`e190`** is Stop on the page.
 * **`e197` and `e198`** hand the arm to a scripted policy, which needs no torch.
 * **`e200`** asks whether a slow move is smooth.
 * **`e201`** times the colour detector on a real camera, which 0.30.0's numbers never met.

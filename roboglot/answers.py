@@ -28,8 +28,8 @@ if TYPE_CHECKING:
 
 
 class QuestionWithdrawn(Exception):
-    """A question taken back before anybody answered it: by a stop, by the page going away, or
-    by nobody answering in time."""
+    """A question taken back before anybody answered it: by a stop, by the terminal that gave a
+    goal going away, or by nobody answering in time."""
 
 
 WITHDRAWN = "the run was stopped"
@@ -54,8 +54,8 @@ _CONFIRM_NOTE: contextvars.ContextVar[str] = contextvars.ContextVar(
 def noting(note: str) -> Iterator[None]:
     """`confirm_question` says `note` after the call while this lasts. The executor puts it around
     the question it asks for a verb with one (`Verb.confirm_note`): every asker writes the question
-    from the verb's name and its arguments alone, the terminal's, the page's and a drive session's,
-    and each is called inside it."""
+    from the verb's name and its arguments alone, the terminal's, a goal's terminal's and a drive
+    session's, and each is called inside it."""
     token = _CONFIRM_NOTE.set(note)
     try:
         yield
@@ -99,7 +99,7 @@ async def answered(
         return bool(said)
     if abort is not None and abort.is_set():
         # stopped before it was put: a coroutine that never ran has shown nobody anything, and
-        # the page is not handed a question only to see it taken back
+        # nobody is handed a question only to see it taken back
         if inspect.iscoroutine(said):
             said.close()
         else:

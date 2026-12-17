@@ -56,10 +56,6 @@ dependencies = [
   # in the decoders a camera's picture reaches, and LeRobot 0.7.0 allows it, so no install of
   # Roboglot takes an older one any more.
   "pillow>=13",
-  # `roboglot ui`'s QR code for a phone (roboglot/webui/launch.py), and imported nowhere else: pure
-  # Python, a 77 KB wheel and about 300 KB on disk, with nothing under it. Here rather than in the
-  # `ui` extra so that the code survives an upgrade that keeps Streamlit and forgets the extra.
-  "segno>=1.6",
   "python-dotenv>=1.0",
   "mcp>=2.0,<3",
   # `serve-mcp` shields the close of its robots from the cancel the MCP SDK's stdio task group sends
@@ -134,11 +130,6 @@ robots = [
 ]
 # LAN: zeroconf discovery and the MQTT team bus (docs/guides/lan.md). Never imported by default.
 lan = ["zeroconf>=0.132", "paho-mqtt>=2,<3"]
-# The page `roboglot ui` serves, in a browser or on a phone (docs/guides/web-ui.md). Streamlit
-# brings pyarrow and pandas, so it is never core. 1.61 is the floor because the page polls its
-# runs through `st.fragment(run_every=...)`: 1.59 and 1.61 each fixed a TypeError it raised, and
-# 1.60 stopped it rerunning twice a tick. CI tests the version uv.lock pins.
-ui = ["streamlit>=1.61,<2"]
 # Robot Passport on the robot's own computer (`roboglot onboard`): zeroconf for the LAN half on
 # every platform, an OpenAI-compatible client for the robot's brain, and bleak and dbus-fast for
 # the Bluetooth half, which is BlueZ and so Linux only. On Windows and macOS the last two are
@@ -231,8 +222,8 @@ dev = [
   # or onnxruntime, and docs/adapters/status.md claims that test, so CI has to be able to
   # run it.
   "pyzmq>=26",
-  # The oracle roboglot/perception/blobs.py is held to (tests/test_color_blob_parity.py), and what
-  # reads the QR codes back (tests/test_webui_launch.py). Nothing in a Roboglot wheel imports it.
+  # The oracle roboglot/perception/blobs.py is held to (tests/test_color_blob_parity.py). Nothing
+  # in a Roboglot wheel imports it.
   "opencv-python-headless>=4.9",
 ]
 

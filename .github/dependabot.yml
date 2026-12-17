@@ -86,8 +86,7 @@ updates:
       - dependency-name: "ultralytics"
         versions: [">=8.4.124"]
       # google-genai 2.34, behind roboglot[gemini] and roboglot[all], pins websockets>=13.0.0,<18.0,
-      # and streamlit 1.67, behind roboglot[ui], pins websockets>=12.0.0,<18, so 17.x can still
-      # come in the group.
+      # so 17.x can still come in the group.
       - dependency-name: "websockets"
         versions: [">=18.0"]
       # aiortc 1.16, behind roboglot-microduck[camera], takes av>=14.0.0,<20.0.0, and av 19 needs

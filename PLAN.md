@@ -8,14 +8,14 @@ Legend: ✅ done · 🔨 in progress · ⬜ todo · ⏸ blocked (with reason)
 
 Where to look, by what you have:
 
-- **Time to write code:** [something to build](#something-to-build), for Robot Passport, the
-  page `roboglot ui` and the images.
+- **Time to write code:** [something to build](#something-to-build), for Robot Passport and the
+  images.
 - **A key, or an LLM server of your own:**
   [something to run with one](#something-to-run-with-a-key-or-a-server).
 - **A robot:** [seven bodies Roboglot has never met](#seven-robots-roboglot-has-never-touched),
   [the SO-101](#the-so-101), and [something to run on one](#something-to-run-on-a-robot).
-- **A Hugging Face account, a board or a phone:**
-  [four bring-ups](#an-endpoint-a-board-and-a-phone).
+- **A Hugging Face account or a board:**
+  [three bring-ups](#an-endpoint-and-a-board).
 
 ## Only a human can
 
@@ -202,9 +202,9 @@ have a log.
     run once as it is and once with `--no-async-chunks`. Since 0.25.0 that block's
     `async_chunks` says which way the run played its chunks.
 
-### An endpoint, a board and a phone
+### An endpoint and a board
 
-Four bring-ups that are not about one robot.
+Three bring-ups that are not about one robot.
 
 - ⬜ **A first real Hugging Face Endpoint.** `roboglot policy endpoint` and
   `--policy-url hf:NAME` have run against the test suite's stand-ins on 127.0.0.1 alone, and no
@@ -258,18 +258,6 @@ Four bring-ups that are not about one robot.
 
   A board that has run may then find itself, one at a time, through the `roboglot.boards` plugin
   interface.
-- ⬜ **The page `roboglot ui` on a phone.** Its phone path has been seen only in a headless
-  browser at a phone's width, against the page on loopback. The phone steps in
-  [docs/guides/web-ui.md](docs/guides/web-ui.md) were written from the code, and change with
-  what this run finds.
-  - **On one Wi-Fi network:** `roboglot ui --bind 0.0.0.0`, the firewall's question on Windows,
-    the printed QR code scanned, a goal and a chat line, the floating Stop, the screen locked
-    mid-run and the run found again after, a home-screen shortcut that still works after the
-    page restarts, and a wrong token that shows nothing but the refusal.
-  - **Then the same through Tailscale,** bound to its address.
-  - **Closing the terminal window that started the page** is untried too. Killing its process,
-    as `roboglot.exe` and as `python`, left a run waiting on a question to stop and close its
-    record, and a window closed by hand is the case left.
 
 ## Open here
 
@@ -290,17 +278,6 @@ What is left to build in this repository, or to run and measure with it.
   ([ADR-0073](docs/adr/0073-a-robot-carries-its-own-passport-and-its-owner-signs-it.md)), and
   its note, [docs/design/robot-passport-phase-7.md](docs/design/robot-passport-phase-7.md), is
   kept as the record of what was planned.
-- ⬜ **What the page `roboglot ui` does not do yet.** A chat flies its goals with what a goal
-  takes since `roboglot drive` took run's flags for them (ADR-0072), all but a picture, which
-  drive does not take. The JSON front end stays a hidden flag until a second program needs it.
-  Left out on purpose until somebody needs them:
-  - `--by-hand` and the end-of-run questions about an arm, which wait for somebody at the arm
-  - teams
-  - a picture with a chat line
-  - a lock on a robot across processes, so a run started from a terminal beside the page is not
-    seen
-  - HTTPS on a LAN, which Streamlit can serve through its own settings
-  - an app to install on a phone.
 - ⬜ **No asset shows a team of pilots.** The kind of team the README now leads with is two
   different bodies talking, and nothing in [docs/assets](docs/assets/README.md) shows one.
 
@@ -433,7 +410,7 @@ What is left to build in this repository, or to run and measure with it.
 - ⬜ **A VLA pilot in a drive session, on the arm.** `roboglot drive --controller vla` has flown its
   lines on the LeRobot mock's scripted policy alone. Owed: a session on the arm with
   `roboglot policy serve --policy scripted:sweep`, three lines with a brake mid-segment, from the
-  keyboard and from the page, then the same with a trained checkpoint.
+  keyboard, then the same with a trained checkpoint.
 - ⬜ **LeRobot 0.7.0 and 0.7.1 on the arm.** An arm has run 0.7.0 since 2026-11-10 (`e166`
   first), and it shipped in 0.34.0. 0.7.1, which 0.35.0 allows and locks, has run on no arm.
   - **Owed:** the steps CHANGELOG.md's Known limitations lists that no log shows, with a release

@@ -591,8 +591,8 @@ a step line, and `transcript.jsonl` keeps every event whatever becomes of its li
 
 END_WRITES_S = 60.0
 """How long the end of a command waits for a terminal that has stopped taking writes to take
-what was printed before, the verdict among it (`writing`): as long as a page's last line waits
-for the page to read the ones before it (`roboglot.front.END_FLUSH_S`). Past it the process
+what was printed before, the verdict among it (`writing`): as long as a goal's last line waits
+for its terminal to read the ones before it (`roboglot.front.END_FLUSH_S`). Past it the process
 leaves without them, rather than wait on a terminal that may never take another write."""
 
 WAIT_LOOK_S = 0.05
@@ -639,8 +639,8 @@ class TerminalWriter:
     """What Roboglot's consoles print while a command runs, written on a thread of its own, in
     the order it was printed.
 
-    A run's loop shares its thread with the heartbeat, every verb's timeout and the stop the page
-    or the key thread sets, and the live log wrote and flushed every line there, under Rich's
+    A run's loop shares its thread with the heartbeat, every verb's timeout and the stop the key
+    thread sets, and the live log wrote and flushed every line there, under Rich's
     lock. A terminal that held a write, a Windows console with a selection up or a terminal paused
     with Ctrl-S, froze all of that, and the robot was left to its own deadman. While `writing` is
     open the consoles hand this thread each print (`TeeConsole.print`), and the status line each
@@ -1853,7 +1853,7 @@ class RunStatus:
     @property
     def words(self) -> tuple[str, str]:
         """What the line says, without its seconds: the step, and the words after it. For a
-        reader that is not a terminal, the page `roboglot.front` serves."""
+        reader that is not this terminal: the terminal that gave a goal (`roboglot.front`)."""
         with self._lock:
             return self._step, self._text
 

@@ -4,8 +4,8 @@ The service listens on 127.0.0.1 alone, on a port the system picks, and writes t
 fresh token to control.json in the robot's directory, readable by its user only. A client says
 hello with that token, compared in constant time, and sends one op; anybody else on the robot
 who cannot read the file cannot steer it. A goal is the one op that stays: its run's lines come
-back the way `roboglot ui` reads a run's (`roboglot.front`), its questions are asked in the terminal
-that gave it, and that terminal's Ctrl-C stops it, never the service.
+back as JSON lines (`roboglot.front`), its questions are asked in the terminal that gave it, and
+that terminal's Ctrl-C stops it, never the service.
 
     -> {"op": "hello", "token": "..."}
     <- {"ev": "hello", "protocol": 1, "robot": ..., "version": ...}

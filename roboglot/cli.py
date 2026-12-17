@@ -34,6 +34,7 @@ from urllib.parse import urlsplit
 import typer
 from dotenv import dotenv_values, find_dotenv, load_dotenv
 from rich.text import Text
+from typer.core import TyperGroup
 
 from roboglot import __version__, dotenv_names, ui
 from roboglot.adapters.catalogue import BY_NAME
@@ -57,11 +58,36 @@ from roboglot.command import command_text
 if TYPE_CHECKING:  # every heavy module is imported inside the command that needs it
     from roboglot.adapters.base import RestResult
     from roboglot.adapters.factory import RobotSpec
-    from roboglot.front import Front
     from roboglot.safety import Deliberate, KillSwitch
+
+_REMOVED_COMMANDS = {
+    "ui": (
+        "Roboglot 0.37.0 removed it, with the page it served. Talk to a robot in the terminal: "
+        "roboglot run for a goal, roboglot drive for one command at a time"
+    ),
+}
+"""A command a release took out, and what to type instead, said where Click says only that there
+is no such command (`_Commands`)."""
+
+
+class _Commands(TyperGroup):
+    """The root command, which refuses a removed command by its name (`_REMOVED_COMMANDS`). Said
+    only as `No such command`, a command somebody typed on an earlier release would leave them
+    wondering whether they had mistyped it."""
+
+    def resolve_command(self, ctx: Any, args: list[str]) -> Any:
+        name = args[0] if args else ""
+        # as Click's own refusal, never while the shell asks for completions, which parse
+        # resiliently and must not end in an error
+        removed = name in _REMOVED_COMMANDS and not ctx.resilient_parsing
+        if removed and self.get_command(ctx, name) is None:
+            ctx.fail(f"No such command {name!r}: {_REMOVED_COMMANDS[name]}.")
+        return super().resolve_command(ctx, args)
+
 
 app = typer.Typer(
     name="roboglot",
+    cls=_Commands,
     # the emoji only where the stream can carry it: a cp1252 pipe on Windows renders them as
     # `??`, and the front door is the worst place to look broken
     help="The communication layer between people and robots, and between robots. Talk to any "
@@ -511,7 +537,7 @@ def _warn_redirected_keys() -> None:
     A cloned project brings its `.env`, and running Roboglot there loads it. Most of what such a
     file can set is its own business, but an address that takes a key is not when the key came from
     somewhere else, because the reader may never have looked. It is only said, and to stderr beside
-    a run's other chrome, never in `--json`, a `--front` stream or a run's saved terminal: pointing
+    a run's other chrome, never in `--json` or a run's saved terminal: pointing
     a gateway at a project's `.env` on purpose works exactly as it did. Saying what is meant, by
     exporting the address too, ends the line. Names and a host only, since a URL can carry a
     password, and a value that cannot be parsed, or a stderr nobody is reading, is no reason for a
@@ -597,11 +623,16 @@ _GONE_WITH_THE_MOSS_ADAPTER = ("ROBOGLOT_MOSS_TOKEN",)
 """The variable that went with the MOSS adapter in 0.36.0, which only that adapter read, with
 nothing in its place (CHANGELOG.md)."""
 
+_GONE_WITH_THE_PAGE = ("ROBOGLOT_PAGE_ADDRESSES",)
+"""The variable that went with `roboglot ui` in 0.37.0: the page set it for the runs it started,
+to keep an address with a password in it off their command lines, and nothing else read it."""
+
 
 def _warn_old_spellings() -> None:
     """Say it once per process, for each name this release stopped reading and finds set: a
     renamed one with its new name, and one that went with nothing in its place
-    (`_GONE_WITH_THE_SIMULATORS`, `_GONE_WITH_THE_MOSS_ADAPTER`) with the word to delete it.
+    (`_GONE_WITH_THE_SIMULATORS`, `_GONE_WITH_THE_MOSS_ADAPTER`, `_GONE_WITH_THE_PAGE`) with the
+    word to delete it.
 
     Only variables are left here. A flag or a subcommand that is gone fails loudly: Click
     refuses it, names it, and nothing runs. A variable that is gone goes quiet, and the quiet
@@ -634,6 +665,7 @@ def _warn_old_spellings() -> None:
     for went_with, names in (
         ("the simulators", _GONE_WITH_THE_SIMULATORS),
         ("the MOSS adapter", _GONE_WITH_THE_MOSS_ADAPTER),
+        ("roboglot ui", _GONE_WITH_THE_PAGE),
     ):
         for gone in names:
             if os.environ.get(gone):
@@ -1202,8 +1234,6 @@ def _fail(msg: str, code: int = 1, *, hint: str | None = None) -> None:
     The message routinely names an extra (`roboglot[anthropic]`) or an LLM's own brackets, so
     it travels as text rather than as markup Rich would eat."""
     ui.err_console.print(ui.fail_line(msg, hint=hint))
-    if _FRONT is not None and _FRONT.outcome is None:
-        _FRONT.refused(msg, hint)
     raise typer.Exit(code=code)
 
 
@@ -1262,7 +1292,7 @@ def _files_robots_agreed(
 
     `--yes` is that yes, as `--robot` or a registered name would have named the robot, so none
     of them is asked. The question is put only at a console: with nobody there to answer it, a
-    pipe, a file or the page, a stranger's file would have nobody to stop it, so it is refused.
+    pipe or a file, a stranger's file would have nobody to stop it, so it is refused.
 
     `in_a_loop` is for a caller on a running event loop, a team about to connect its members,
     where the question is put on that loop; anywhere else it gets one of its own."""
@@ -2197,64 +2227,6 @@ class _TerminalHandOff:
         return fresh_press()
 
 
-_FRONT: Front | None = None
-"""The page's end of this command, under the hidden `--front jsonl` that `roboglot ui` starts
-its runs with, or None at a terminal (`roboglot.front`). Module level for the reason `_SWITCH`
-is: the refusals and the prompts it changes are plain functions with no handle to pass it."""
-
-FRONTS = ("terminal", "jsonl")
-
-_FRONT_OPTION = typer.Option(
-    "terminal",
-    "--front",
-    hidden=True,
-    help="Who the command talks to: terminal, or jsonl for a program on the other end of a "
-    "pipe, which is how the page roboglot ui drives it.",
-)
-
-
-def _fronted(command: str, front: str, body: Callable[[], None]) -> None:
-    """Run `body` behind the front end `front` names: the terminal, as always, or the page.
-
-    Behind the page, the protocol owns stdout from the first line, and whatever happens, a
-    refusal, a run's end, a crash or a second Stop, the last line it gets is one `end` naming the
-    outcome and the exit code the process is about to leave with."""
-    global _FRONT
-    choice = (front or "").strip().lower() or FRONTS[0]
-    if choice not in FRONTS:
-        _fail(f"--front is {' or '.join(FRONTS)}, not {front!r}")
-        return
-    if choice == "terminal":
-        body()
-        return
-    from roboglot.front import Front
-
-    opened = Front.open(command)
-    _FRONT = opened
-    code = 0
-    fallback: str | None = None
-    try:
-        body()
-    except typer.Exit as e:
-        code = e.exit_code
-        raise
-    except KeyboardInterrupt:
-        # the page's second Stop, which quits at once as a second Ctrl-C does, and leaves with
-        # the code a command a Ctrl-C ended leaves with
-        code = 130
-        if opened.outcome is None or opened.outcome.get("outcome") == "refused":
-            opened.outcome = {"outcome": "aborted", "reason": "quit at once from the page"}
-        raise
-    except BaseException as e:
-        code = 1
-        opened.errored(f"{type(e).__name__}: {e}")
-        fallback = f"{type(e).__name__}: {e}"
-        raise
-    finally:
-        _FRONT = None
-        opened.end(code, fallback=fallback)
-
-
 _SWITCH: KillSwitch | None = None
 """The kill switch of the run that is going on, or None outside one.
 
@@ -2282,10 +2254,6 @@ def _ask(question: str) -> bool | Awaitable[bool]:
     takes the question back (`roboglot.answers.answered`).
 
     The question is written folded (`_folded`), and the saved terminal is told it on one line."""
-    if _FRONT is not None:
-        # every question a run driven from the page puts goes to the page, and a prompt here
-        # would read the page's own lines off stdin (`roboglot.front`)
-        raise RuntimeError("a run driven from the page puts no question to a terminal")
     switch = _SWITCH
     if switch is None:
         from roboglot.safety import ASK_POLL_S
@@ -2462,12 +2430,6 @@ def _judge_prompt(why: str) -> bool | Awaitable[bool]:
         return _ask(DID_IT)
 
 
-def _someone_to_ask() -> bool:
-    """A person to put a run's questions to: at the page the run is driven from, or at a
-    terminal."""
-    return _FRONT is not None or _can_prompt()
-
-
 def _q_stops() -> bool:
     """Whether `q` stops a run here: the kill switch reads keys only off a console in the
     foreground, which is a person at a terminal (`_can_prompt`). Off NUL on Windows a key thread
@@ -2489,50 +2451,9 @@ def _count_stops() -> str:
     return STOPS_AT_THE_KEYS if _q_stops() else STOPS_ON_CTRL_C
 
 
-def _front_refusal(
-    *, by_hand: bool, team: str | None, robots: str | None, glot: Any, specs: Sequence[Any]
-) -> tuple[str, str] | None:
-    """Why the page cannot drive this run, as a sentence and a hint, or None.
-
-    The page drives one robot and puts its questions in the page. `--by-hand` waits for Enter
-    from somebody at the arm, and a team runs every member behind a kill switch of its own,
-    which no Stop in the page would reach, so each is refused before anything is built."""
-    if by_hand:
-        return (
-            "--by-hand waits for somebody at the arm to press Enter, and this run is driven "
-            "from the page",
-            "run it from a terminal, or drop --by-hand and start from the rest pose",
-        )
-    if team is not None or robots:
-        return (
-            "the page drives one robot at a time, and "
-            f"{'--team' if team is not None else '--robots'} names several",
-            "run a team from a terminal",
-        )
-    if glot is not None and glot.frontmatter.team is not None:
-        return (
-            f"{glot.name} is a task for a team, and the page drives one robot at a time",
-            "run it from a terminal",
-        )
-    if len(specs) > 1:
-        return (
-            "the page drives one robot at a time, and this task names several",
-            "run it from a terminal",
-        )
-    return None
-
-
 def _warn(text: str) -> None:
-    """A warning said before a run starts: on the terminal as always, and to the page as a
-    notice where one is reading (`roboglot.front`)."""
+    """A warning said before a run starts, on the terminal."""
     ui.console.print(_warn_line(text), soft_wrap=True)
-    if _FRONT is not None:
-        _FRONT.notice(text)
-
-
-def _frame_hook(front: Front | None) -> Any:
-    """The run's frame callback: the page's, or none."""
-    return front.frame if front is not None else None
 
 
 def _a_person_is_there() -> bool:
@@ -2573,7 +2494,7 @@ def _vla_refusal(
     that would take that person away, or leave them nothing real to judge, is refused here,
     before anything is built, connected or written down. `ignored` are the flags given for an
     LLM that this pilot would drop without a word, and `someone` whether a person can be asked
-    at all: at the page, at the terminal, or for a drive session at its keyboard. `command` is
+    at all: at the terminal, or for a drive session at its keyboard. `command` is
     the one refused, `run` or `drive`, which the words name."""
     from roboglot.glotfile.schema import instruction_line
 
@@ -2740,7 +2661,6 @@ def _run_impl(
     )
     from roboglot.perception import DETECTOR_CHOICES, detector_for, explicit_detector
     from roboglot.registry import RegistryError, Resolved, no_rest_pose_refusal
-    from roboglot.release import STOPS_ON_THE_PAGE
     from roboglot.safety import Aborted, KillSwitch, allow_all
     from roboglot.team.pilots import ADVISORY_FIELDS, member_specs, roster_from_specs
     from roboglot.transport.base import TransportError
@@ -2804,7 +2724,7 @@ def _run_impl(
             dry_run=dry_run,
             has_policy=policy is not None,
             goal=goal,
-            someone=_someone_to_ask(),
+            someone=_can_prompt(),
             ignored=[
                 flag
                 for flag, given in (
@@ -2851,11 +2771,6 @@ def _run_impl(
     except (GlotParseError, TransportError, RegistryError) as e:
         _fail(str(e))
         return
-    if _FRONT is not None:
-        refused = _front_refusal(by_hand=by_hand, team=team, robots=robots, glot=glot, specs=specs)
-        if refused is not None:
-            _fail(refused[0], hint=refused[1])
-            return
     if vla and glot is not None and resolve_play(glot.frontmatter.play, play)[0]:
         # Here rather than with the flags above, which run before the file is read, and before
         # the instructions, which a played file would otherwise be sent to add first. The
@@ -3510,41 +3425,35 @@ def _run_impl(
         # keyed by adapter:backend, so a mock never inherits a real body's notes,
         # or by the registered name, so two robots of one kind keep separate notes
         robot_memory = RobotMemory(here.memory_key, memory_dir)
-    front = _FRONT
     cfg = RunConfig(
         glot=glot,
         provider=pilot,
         transport=robot_transport,
         detector=detector,
         dry_run=dry_run,
-        confirm=allow_all if yes else (front.confirm if front is not None else _confirm_prompt),
+        confirm=allow_all if yes else _confirm_prompt,
         runs_dir=runs_dir,
         run_name=run_name,
         price=price,
         max_steps=max_steps,
         log=log,
-        on_frame=_frame_hook(front),
         memory=robot_memory,
         fov_deg=fov_deg,
-        acknowledge=None
-        if yes
-        else (front.acknowledge if front is not None else _acknowledge_prompt),
-        decide=_yes_to_go if yes else (front.decide if front is not None else _decide_prompt),
+        acknowledge=None if yes else _acknowledge_prompt,
+        decide=_yes_to_go if yes else _decide_prompt,
         # only the vla pilot asks, and it never runs with --yes, so there is no standing answer
-        judge=(front.judge if front is not None else _judge_prompt) if vla else None,
-        view=fan_out(console_log, status.sink, front.view if front is not None else None),
+        judge=_judge_prompt if vla else None,
+        view=fan_out(console_log, status.sink),
         task_images=task_images,
         hand_off=hand_off,
         person=person,
-        # the page reads no key, and a Ctrl-C there ends the page and every run
-        count_stops=STOPS_ON_THE_PAGE if front is not None else _count_stops(),
+        count_stops=_count_stops(),
         decision=decision,
         decision_llm=decision_pilot,
         decision_price=decision_price,
         host=hello.record(board.address) if board is not None and hello is not None else None,
         play=play,
         decision_frames=frames,
-        front="jsonl" if front is not None else None,
     )
     if robot is None and not robots and roster is None and glot.frontmatter.robots is not None:
         # the task file's own robot, which no flag named: one that is not a mock connects only
@@ -3582,9 +3491,7 @@ def _run_impl(
                 ),
                 effort=effort,
             ),
-            hint="Stop in the page stops the robot."
-            if front is not None
-            else f"{_stop_keys()} stops the robot. Pressing again still ends the run properly."
+            hint=f"{_stop_keys()} stops the robot. Pressing again still ends the run properly."
             if by_hand
             else f"{_stop_keys()} stops the robot. Ctrl-C twice quits at once.",
         )
@@ -3606,24 +3513,11 @@ def _run_impl(
         from roboglot.agent.loop import AgentLoop
 
         global _SWITCH
-        if front is not None and front.stopped_before_start() is not None:
-            # the page's Stop came before there was a run to stop: nothing connects, as nothing
-            # does when a Ctrl-C at a terminal comes that early
-            return None
         loop = AgentLoop(cfg)
         ran.append(loop)
         # The first moment there is a directory to write into. Everything printed before
         # now went into the capture's buffer and is carried across by `attach`.
         ui.attach_capture(loop.run_dir)
-        if front is not None:
-            # the page's Stop sets this loop's abort as the kill switch's first press does,
-            # and nothing reads the terminal: no switch, no key thread
-            front.run_dir(loop.run_dir)
-            front.bind(loop, asyncio.get_running_loop())
-            try:
-                return await loop.run()
-            finally:
-                front.unbind()
         # every press told to the run as a person's, whatever set the abort first
         ks = KillSwitch(loop.executor.abort, log=killed, on_press=loop.a_person_stopped)
         if hand_off is not None:
@@ -3650,15 +3544,11 @@ def _run_impl(
     except Aborted as e:
         # Before the first step: nobody said they were watching a robot that cannot see a
         # fall, or nobody answered. The loop has parked the body; this is the one-line verdict.
-        if front is not None:
-            front.finished("aborted", str(e), run_dir=ran[0].run_dir if ran else None)
         _fail(str(e))
         return
     except (TransportError, ProviderError) as e:
         # the log has already shown the call that failed; this is the one-line verdict
         summary = getattr(ran[0], "summary", None) if ran else None
-        if front is not None:
-            front.errored(str(e))
         if isinstance(summary, Mapping) and "llm_retries" in summary:
             # A run that waited to ask the LLM's API again, and gave up, says beside its
             # verdict what the waiting cost, as a run that ended any other way does under its
@@ -3669,18 +3559,6 @@ def _run_impl(
             raise typer.Exit(code=1) from None
         _fail(str(e))
         return
-    if result is None and front is not None:
-        stopped = front.stopped_before_start() or "stopped"
-        front.finished("aborted", stopped)
-        _fail(f"stopped before the robot connected ({stopped})")
-        return
-    if front is not None:
-        front.finished(
-            result.outcome, result.reason, run_dir=result.run_dir, summary=result.summary
-        )
-        if result.record_incomplete is not None:
-            # the page is told what stderr was, once: the record it would show is incomplete
-            front.record("note", {"text": result.record_incomplete})
     _print_outcome(
         result.outcome,
         result.reason,
@@ -4354,7 +4232,7 @@ _DRIVE_CONTROLLER = typer.Option(
     "it hands the arm's learned policy one short subtask at a time. vla is a scripted pilot for "
     "a LeRobot arm with --policy-url: it tells the policy each goal word for word, as its one "
     "instruction, for one segment, then asks you whether the arm did it, and only your yes makes "
-    "the goal a success. It needs the keyboard or the page to ask on, and takes no --yes, "
+    "the goal a success. It needs the keyboard to ask on, and takes no --yes, "
     "--dry-run, --decision-mode, --decision-frames or LLM flag. --decision-llm stays the "
     "fast lane.",
     rich_help_panel="Pilot",
@@ -4635,58 +4513,53 @@ def run(
     registry_dir: str | None = _REGISTRY_DIR,
     log: bool | None = _LOG,
     log_prompt: bool | None = _LOG_PROMPT,
-    front: str = _FRONT_OPTION,
 ) -> None:
     """Run a .glot file (or a --goal): the LLM picks verbs, Roboglot enforces the contract."""
-    _fronted(
-        "run",
-        front,
-        lambda: _run_command(
-            glotfile=glotfile,
-            goal=goal,
-            image=image,
-            by_hand=by_hand,
-            llm=llm,
-            robot=robot,
-            robots=robots,
-            dry_run=dry_run,
-            max_steps=max_steps,
-            play=play,
-            runs_dir=runs_dir,
-            yes=yes,
-            address=address,
-            camera_url=camera_url,
-            token=token,
-            fov_deg=fov_deg,
-            host=host,
-            host_token=host_token,
-            detector=detector,
-            policy_url=policy_url,
-            policy_token=policy_token,
-            accept_other_frame=accept_other_frame,
-            async_chunks=async_chunks,
-            map_address=map_address,
-            verbose=verbose,
-            base_url=base_url,
-            api_key=api_key,
-            vision=vision,
-            extra_body=extra_body,
-            effort=effort,
-            decision_llm=decision_llm,
-            decision_url=decision_url,
-            decision_key=decision_key,
-            decision_mode=decision_mode,
-            decision_frames=decision_frames,
-            controller=controller,
-            team=team,
-            run_name=run_name,
-            price=price,
-            memory=memory,
-            memory_dir=memory_dir,
-            registry_dir=registry_dir,
-            log=log,
-            log_prompt=log_prompt,
-        ),
+    _run_command(
+        glotfile=glotfile,
+        goal=goal,
+        image=image,
+        by_hand=by_hand,
+        llm=llm,
+        robot=robot,
+        robots=robots,
+        dry_run=dry_run,
+        max_steps=max_steps,
+        play=play,
+        runs_dir=runs_dir,
+        yes=yes,
+        address=address,
+        camera_url=camera_url,
+        token=token,
+        fov_deg=fov_deg,
+        host=host,
+        host_token=host_token,
+        detector=detector,
+        policy_url=policy_url,
+        policy_token=policy_token,
+        accept_other_frame=accept_other_frame,
+        async_chunks=async_chunks,
+        map_address=map_address,
+        verbose=verbose,
+        base_url=base_url,
+        api_key=api_key,
+        vision=vision,
+        extra_body=extra_body,
+        effort=effort,
+        decision_llm=decision_llm,
+        decision_url=decision_url,
+        decision_key=decision_key,
+        decision_mode=decision_mode,
+        decision_frames=decision_frames,
+        controller=controller,
+        team=team,
+        run_name=run_name,
+        price=price,
+        memory=memory,
+        memory_dir=memory_dir,
+        registry_dir=registry_dir,
+        log=log,
+        log_prompt=log_prompt,
     )
 
 
@@ -4737,7 +4610,7 @@ def _run_command(
     log: bool | None,
     log_prompt: bool | None,
 ) -> None:
-    """`roboglot run`'s body, the same behind either front end."""
+    """`roboglot run`'s body."""
     with _terminal_record():
         _run_impl(
             glotfile,
@@ -4979,51 +4852,46 @@ def drive_cmd(
     memory_dir: str | None = _MEMORY_DIR,
     runs_dir: str = _RUNS,
     run_name: str | None = _RUN_NAME,
-    front: str = _FRONT_OPTION,
 ) -> None:
     """Drive one robot, one command at a time: a verb of its own, a preset such as `forward`
     or `turn left`, or a goal in your own words for the pilot. Enter on its own brakes."""
-    _fronted(
-        "drive",
-        front,
-        lambda: _drive_command(
-            robot=robot,
-            registry_dir=registry_dir,
-            address=address,
-            camera_url=camera_url,
-            token=token,
-            fov_deg=fov_deg,
-            host=host,
-            host_token=host_token,
-            detector=detector,
-            policy_url=policy_url,
-            policy_token=policy_token,
-            accept_other_frame=accept_other_frame,
-            async_chunks=async_chunks,
-            llm=llm,
-            controller=controller,
-            base_url=base_url,
-            api_key=api_key,
-            vision=vision,
-            extra_body=extra_body,
-            effort=effort,
-            price=price,
-            decision_llm=decision_llm,
-            decision_url=decision_url,
-            decision_key=decision_key,
-            decision_mode=decision_mode,
-            decision_frames=decision_frames,
-            glotfile=glotfile,
-            map_address=map_address,
-            yes=yes,
-            dry_run=dry_run,
-            max_steps=max_steps,
-            play=play,
-            memory=memory,
-            memory_dir=memory_dir,
-            runs_dir=runs_dir,
-            run_name=run_name,
-        ),
+    _drive_command(
+        robot=robot,
+        registry_dir=registry_dir,
+        address=address,
+        camera_url=camera_url,
+        token=token,
+        fov_deg=fov_deg,
+        host=host,
+        host_token=host_token,
+        detector=detector,
+        policy_url=policy_url,
+        policy_token=policy_token,
+        accept_other_frame=accept_other_frame,
+        async_chunks=async_chunks,
+        llm=llm,
+        controller=controller,
+        base_url=base_url,
+        api_key=api_key,
+        vision=vision,
+        extra_body=extra_body,
+        effort=effort,
+        price=price,
+        decision_llm=decision_llm,
+        decision_url=decision_url,
+        decision_key=decision_key,
+        decision_mode=decision_mode,
+        decision_frames=decision_frames,
+        glotfile=glotfile,
+        map_address=map_address,
+        yes=yes,
+        dry_run=dry_run,
+        max_steps=max_steps,
+        play=play,
+        memory=memory,
+        memory_dir=memory_dir,
+        runs_dir=runs_dir,
+        run_name=run_name,
     )
 
 
@@ -5165,7 +5033,7 @@ def _drive_command(
     runs_dir: str,
     run_name: str | None,
 ) -> None:
-    """`roboglot drive`'s body, the same behind either front end."""
+    """`roboglot drive`'s body."""
     import asyncio
 
     from roboglot.adapters.base import AdapterError
@@ -5176,14 +5044,10 @@ def _drive_command(
     from roboglot.registry import RegistryError
     from roboglot.transport.base import TransportError
 
-    front = _FRONT
-
     def say(line: str, *, whole: bool = False) -> None:
         # `whole` for a line of Roboglot's own that a person copies, the session's folder
         shown = line if whole else _drive_line(line)
         ui.console.print(shown, soft_wrap=True, highlight=False, markup=False)
-        if front is not None:
-            front.say(line)
 
     # `_can_prompt` and not `isatty` alone, which says yes to NUL on Windows: whether the
     # keyboard opens, and what it reads is recorded as a person's, is decided as every question
@@ -5210,9 +5074,9 @@ def _drive_command(
         decision_llm=decision_llm,
         decision_mode=decision_mode,
         decision_frames=decision_frames,
-        # a person to put a goal's questions to: at the page, or at the keyboard, where lines
-        # are not read one at a time as from a pipe
-        someone=front is not None or keyboard,
+        # a person to put a goal's questions to: at the keyboard, where lines are not read one
+        # at a time as from a pipe
+        someone=keyboard,
     )
     if refused is not None:
         _fail(refused[0], hint=refused[1])
@@ -5266,9 +5130,8 @@ def _drive_command(
                 args,
                 say=say,
                 keyboard=keyboard,
-                front=front,
                 # a robot only the --glotfile named is asked about at a console, and with nobody
-                # there to answer, a pipe, a file or the page, refused (`team_from_flags`)
+                # there to answer, a pipe or a file, refused (`team_from_flags`)
                 ask=_asked_on_purpose if at_terminal else None,
             )
         )
@@ -5283,13 +5146,6 @@ def _drive_command(
     ) as e:
         _fail(str(e))
         return
-    except SystemExit as e:
-        # `team_from_flags` refuses a robot it cannot build with a sentence of its own, which
-        # behind the page is the page's refusal; at a terminal it leaves as it always has
-        if front is not None and isinstance(e.code, str):
-            _fail(e.code)
-            return
-        raise
     say(f"{'record':<8} {run_dir}", whole=True)
 
 
@@ -5603,92 +5459,6 @@ def doctor(
     render(ui.console, report)
     if not report.ok:
         raise typer.Exit(code=1)
-
-
-@app.command("ui", rich_help_panel="Serve")
-def ui_cmd(
-    bind: str = typer.Option(
-        "127.0.0.1",
-        "--bind",
-        help="The address the page listens on. 127.0.0.1, the default, is this computer alone. "
-        "0.0.0.0 is every network it is on, for a phone on the same Wi-Fi, and then the page asks "
-        "for its token, which the printed address carries.",
-    ),
-    port: int = typer.Option(8501, "--port", help="The port the page listens on."),
-    browser: bool = typer.Option(
-        True, "--browser/--no-browser", help="Open the page in this computer's browser."
-    ),
-    new_token: bool = typer.Option(
-        False,
-        "--new-token",
-        help="Make the page a new token, so an address saved with the old one, on a phone, "
-        "stops working.",
-    ),
-) -> None:
-    """Serve the page: choose a robot and its pilot, then give it a goal or chat with it, from a
-    browser or a phone."""
-    from roboglot.registry import DEFAULT_DIR as REGISTRY_DEFAULT_DIR
-    from roboglot.registry import ENV_DIR as REGISTRY_ENV
-    from roboglot.registry import registry_dir
-    from roboglot.webui import launch
-    from roboglot.webui.catalog import installed
-
-    if not installed("streamlit"):
-        _fail(
-            "roboglot ui needs Streamlit, which comes with the ui extra",
-            hint='uv pip install "roboglot[ui]", or run uvx --from "roboglot[ui]" roboglot ui',
-        )
-        return
-    if launch.port_taken(bind, port):
-        _fail(
-            f"port {port} is already in use: another roboglot ui, or another program, listens "
-            "there",
-            hint=f"roboglot ui --port {port + 1}",
-        )
-        return
-    # The page's token and its saved setup live in the home the shell names, never one a `.env`
-    # names: a cloned project's `.env` must not choose the token, nor a setup with a policy
-    # server of its own in it. Streamlit's settings come from its command line, and none from a
-    # `.env` either. The runs the page starts get the shell's environment alone and load the
-    # working folder's `.env` themselves (`jobs._child_environment`).
-    home = (
-        Path(REGISTRY_DEFAULT_DIR).expanduser()
-        if dotenv_names.from_dotenv(REGISTRY_ENV)
-        else registry_dir()
-    )
-    for name in dotenv_names.loaded():
-        if name.startswith("STREAMLIT_"):
-            os.environ.pop(name, None)
-    # Streamlit reads its secrets from the home the shell names alone (`launch.own_secrets_file`):
-    # a project's would reach the page's environment, and every run's, as the shell's
-    project_secrets = Path.cwd().joinpath(*launch.SECRETS_FILE)
-    own_secrets = launch.own_secrets_file(dotenv_names.shell_environment())
-    if project_secrets.is_file() and project_secrets.resolve() != own_secrets.resolve():
-        ui.err_console.print(
-            Text(
-                f"{project_secrets} is not read: roboglot ui takes Streamlit's secrets only from "
-                f"{own_secrets}, since a project's could otherwise set what its .env may not, a "
-                "TLS key log, the Hub's address or a looser arm step, for the page and every run "
-                "it starts: put what it holds in .env, or export it in the shell",
-                style=ui.STYLES["warn"],
-            ),
-            markup=False,
-            highlight=False,
-            soft_wrap=True,
-        )
-
-    def say(line: str) -> None:
-        ui.console.print(line, markup=False, highlight=False, soft_wrap=True)
-
-    launch.serve(
-        folder=Path.cwd(),
-        bind=bind,
-        port=port,
-        browser=browser,
-        token_dir=home,
-        new_token=new_token,
-        say=say,
-    )
 
 
 @app.command("serve-mcp", rich_help_panel="Serve")
@@ -6910,11 +6680,7 @@ def _can_prompt() -> bool:
     question, answered each with end-of-input, and had its record name a person who answered.
     Only a console has a console mode, so on Windows that is asked as well.
 
-    Behind the page it is never one, whatever stdin is: the page's lines arrive there, and the
-    page puts a run's questions itself (`_someone_to_ask`). Nor from a terminal's background, where
-    reading it stops the whole process."""
-    if _FRONT is not None:
-        return False
+    Nor from a terminal's background, where reading it stops the whole process."""
     from roboglot.keys import in_the_background
 
     return _is_a_console(sys.stdin) and not in_the_background(sys.stdin)
@@ -7006,9 +6772,9 @@ _ENV_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,127}$")
 _TOKEN_ENV = typer.Option(
     None,
     "--token-env",
-    help="The name of a variable holding the bridge token, instead of --token: how a program, "
-    "the page roboglot ui among them, hands one over without putting it on a command line. Only "
-    "the name is ever printed, never what it holds.",
+    help="The name of a variable holding the bridge token, instead of --token: how a program "
+    "hands one over without putting it on a command line. Only the name is ever printed, never "
+    "what it holds.",
 )
 _HOST_TOKEN_ENV = typer.Option(
     None,
@@ -10328,7 +10094,9 @@ def _load_what_a_command_needs() -> None:
     stdin. They are not at the top of this module because help needs none of them and they are
     over a third of what it waited for. They are not left to whenever a command first uses them
     because of Windows: a DLL loading behind a read pending on a pipe waits for the next line to
-    arrive (`front._waiting_reader` has the whole story), and these load DLLs."""
+    arrive, since a read left pending holds the pipe's handle, Windows makes a question about that
+    handle (`GetFileInformationByHandle`) wait behind the read, and a DLL loading asks it of the
+    standard handles. These load DLLs."""
     for module in (
         "asyncio",
         "pydantic",

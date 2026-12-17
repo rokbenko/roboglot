@@ -106,19 +106,19 @@ async def test_a_question_whose_run_is_cancelled_goes_with_it() -> None:
 
 
 async def test_what_an_asker_raises_goes_up_as_it_was() -> None:
-    """click's `Abort` from a y/N prompt, the page's own withdrawal: each site records what was
+    """click's `Abort` from a y/N prompt, a goal's own withdrawal: each site records what was
     raised as a question nobody answered, so it must reach the site unchanged."""
 
     def interrupted(_question: str) -> bool:
         raise RuntimeError("Abort")
 
     async def gone(_question: str) -> bool:
-        raise QuestionWithdrawn("the page went away")
+        raise QuestionWithdrawn("the goal's terminal went away")
 
     abort = asyncio.Event()
     with pytest.raises(RuntimeError, match="Abort"):
         await answered(interrupted, "go?", abort=abort)
-    with pytest.raises(QuestionWithdrawn, match="the page went away"):
+    with pytest.raises(QuestionWithdrawn, match="the goal's terminal went away"):
         await answered(gone, "go?", abort=abort)
     assert not abort.is_set()
 

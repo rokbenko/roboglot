@@ -1,6 +1,6 @@
 # The SO-101 run sheet
 
-A card for each of 219 experiments on an SO-101 arm, E001 to E220 but for E199: what it is for, what to expect, how
+A card for each of 218 experiments on an SO-101 arm, E001 to E220 but for E190 and E199: what it is for, what to expect, how
 to set it up and the lines to run. It is the run sheet the comment at the top of a [task file](README.md) names.
 Start with [the arm's steps](../../adapters/lerobot/README.md#getting-started), which go from an empty laptop to the
 first runs and say how a line is built.
@@ -13,7 +13,7 @@ first runs and say how a line is built.
 > what differs is [worth reporting](../../adapters/lerobot/first-run.md#14-what-to-report).
 
 It was written for one filmed session, so the cards say how to film things, and "the video" in a card means the
-result worth keeping. A card's number is its folder's, so `e001/` holds the task files of E001. 34 experiments
+result worth keeping. A card's number is its folder's, so `e001/` holds the task files of E001. 33 experiments
 have no file of their own because their lines run a bundled task or a command, so their folders only point back here.
 
 The lines run from the root of a checkout, against an arm registered as `arm-01`. `COM5`, `openai:gpt-6-sol` and
@@ -102,12 +102,6 @@ Claude as the pilot. Set the server up once (E145), and remove it when you are d
 No torch and no checkpoint.
 
 [E197](#e197-a-policy-that-holds-still) [E198](#e198-a-policy-that-sweeps)
-
-### From the page
-
-`roboglot ui`, and from a phone if you can.
-
-[E190](#e190-the-stop-button-on-the-page)
 
 ### Last
 
@@ -4543,42 +4537,6 @@ roboglot run docs/examples/lerobot/e189/slow-raise.glot --robot arm-01 --camera-
 
 ```bash
 roboglot run lerobot-lookout --robot arm-01 --llm fake --max-steps 2 --no-memory --run-name e189-second
-```
-
-### E190: The Stop button on the page
-
-Free space.
-
-**Goal.** Fly the arm from `roboglot ui`, press Stop mid-move, and show what it does and does not promise. It has never been tried on an arm or from a phone.
-
-**Expect.** `roboglot ui` prints `Stop in the page is not an emergency stop. Ctrl-C here stops the page and its runs.` Stop asks the run to stop, as a first Ctrl-C does: the verb moving is ended, a stop is sent, the arm folds and the record closes. A second press, **Quit at once**, ends the run without waiting for its fold, as a second Ctrl-C does, so the arm may be left holding. Second take: Ctrl-C in the page's terminal mid-move, which stops each goal as its Stop would. `--by-hand` and the questions over a missed fold stay at the terminal.
-
-- Setup screen: choose `arm-01` and run its check, with the arm at its rest pose: a check connects like anything else. Goal screen: type the goal below and start it.
-- From a phone on the same Wi-Fi, start the page with the second line. Anyone who can reach that address with its token can drive the arm, and it is plain HTTP, so use a network you trust and `roboglot ui --new-token` afterwards.
-- Hand on the switch, not on the phone.
-
-**This computer only**
-
-```bash
-roboglot ui
-```
-
-**Or for a phone on the same Wi-Fi**
-
-```bash
-roboglot ui --bind 0.0.0.0
-```
-
-**The goal to type on the page**
-
-```
-Sweep your shoulder pan slowly from minus 40 to plus 40 degrees over twelve seconds.
-```
-
-**Afterwards, if a phone had the address: this serves the page again with a new token, so Ctrl-C it once it is up**
-
-```bash
-roboglot ui --new-token
 ```
 
 ### E191: Pull a camera mid-run

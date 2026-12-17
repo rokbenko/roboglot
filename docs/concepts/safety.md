@@ -214,10 +214,7 @@ goes on beside it: its heartbeat beats, and a Ctrl-C or a failing heartbeat take
 back.
 
 What is withheld is the testimony. The gate's own reason reads `the confirm gate was allowed`
-where a run somebody stood through reads `a human said yes`. A yes from the page reads `the
-page's channel said yes`: it opens the gate as a person's does, but whatever started the run with
-`--front jsonl` may have given it, and the run cannot tell which
-([SECURITY.md](../../SECURITY.md#a-run-started-with---front-jsonl)).
+where a run somebody stood through reads `a human said yes`.
 
 **This is a safety property and not a nicety.** A run directory is what somebody reaches for
 after a robot did something it should not have, to ask who cleared the verb that did it. A
@@ -234,9 +231,8 @@ The same rule holds for the verdict's own record.
 * **`assess.human`** is the answer the run was given, `go` or `no_go`, whoever gave it. It is
   what the gate reads.
 * **`assess.answered_by`** says who gave it. It is `a person` only where a `prompt` event would
-  say so too, and `the page's channel` where that event has `channel: web`. Otherwise it is
-  `--yes`, `a team's standing answer`, `a pipe`, or `a standing answer` for anything else that
-  answers without asking.
+  say so too. Otherwise it is `--yes`, `a team's standing answer`, `a pipe`, or `a standing
+  answer` for anything else that answers without asking.
 
 The line the terminal and `roboglot log` draw from it names the same, `(--yes said go)` where a
 run was started with `--yes`. A run recorded before `answered_by` existed is drawn as
@@ -256,8 +252,7 @@ written so that it reads back as the value that runs (`duration_s=5`, and `durat
 rather than three figures). The `prompt` event quotes the same words.
 
 **The pilot's text cannot act on the terminal.** In its arguments and its reason for doubting a
-task, every character that could is written out as its escape (`\x1b`). The page shows the same
-as plain text, never as Markdown.
+task, every character that could is written out as its escape (`\x1b`).
 
 **Beside a question that text stays on the lines Roboglot gives it,** so a line break in it is
 shown as the escape too. A reason of `the bowl is out of frame.` and `It may be on the shelf` on
@@ -396,14 +391,11 @@ stopped where it was, and nothing was released: torque is as the fold left it`).
 
 Only a press does that. A team stopping its members, or a heartbeat that fails, ends a run with
 the fold still to come, and the fold goes ahead, until a person presses during it: Ctrl-C, `q`,
-a press at a team's switch or Stop in the page stops it the same way. The page shows Stop then,
-since none was sent to the run.
+a press at a team's switch or Ctrl-C at the terminal that gave a goal (`roboglot onboard goal`)
+stops it the same way.
 
 A run a press ended has that press behind its fold: it asked for the fold, and is not taken for
-one during it. `q` during that fold stops it, and a second Ctrl-C quits at once, as below. After
-the page's Stop the page shows **Quit at once** in its place, which ends the run without waiting
-for its fold, as a second Ctrl-C does. Only while another goal or chat is still going does the
-page show Stop as well, and a press of it then stops this fold too.
+one during it. `q` during that fold stops it, and a second Ctrl-C quits at once, as below.
 
 **A fold told to stop ends at its next call to the arm, and is waited for until it has.** The
 wait is 2 s. If the fold is still going it is told again and has 2 s more. Presses made
@@ -715,8 +707,8 @@ is in the record as a `decide` prompt ([above](#who-the-record-says-was-asked)).
 
 * **A no** ends the run `aborted` and exits 1, not `infeasible` and 3. A person stopping a robot
   is the kill switch's kind of act rather than a statement about the body.
-* **A go** is told to the pilot as a go: its doubt is recorded, a person read it and said go
-  (from the page, the page's channel said go), and the verbs that move the body now run. It is told it should not assess again on the same
+* **A go** is told to the pilot as a go: its doubt is recorded, a person read it and said go,
+  and the verbs that move the body now run. It is told it should not assess again on the same
   doubt, only on something new it sees.
 * **Over MCP** there is no terminal, nobody sets that answer and nothing clears the doubt. The
   verdict stays pending, and the LLM is told to ask the person it is chatting with. It asks you
@@ -978,7 +970,7 @@ calibration, the refusals past it and the rest move are the code that will drive
 **A task file can name the robot, and you are asked first.** Its `robots:` line names a mock on
 its own word and any other backend only on your yes. The question is put at the console before
 anything connects, and names the backend and the address it connects to. `--robot`, a registered
-name or `--yes` skips it. With nobody to ask (a pipe, a file, the page, `serve-mcp`) the command
+name or `--yes` skips it. With nobody to ask (a pipe, a file, `serve-mcp`) the command
 is refused.
 
 ### Where Roboglot takes torque off a robot

@@ -533,14 +533,6 @@ def test_doctor_counts_the_described_bodies_apart_from_the_adapters() -> None:
     assert f"{len(DESCRIBED_BODIES)} described bodies" in said, said
 
 
-def test_the_web_page_offers_no_connect_block_for_a_described_body() -> None:
-    from roboglot.webui import catalog
-
-    assert catalog.drives("microduck") and not catalog.drives(DESCRIBED)
-    assert catalog.connect(DESCRIBED, "unitree-b2") is None
-    assert catalog.drives("nobody-published-this"), "an unknown adapter is left to the page"
-
-
 # ── a team ────────────────────────────────────────────────────────────────────────────────────
 
 

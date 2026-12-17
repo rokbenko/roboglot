@@ -223,7 +223,7 @@ def test_the_reader_finds_a_command_however_a_page_starts_it() -> None:
             "```",
             "",
             "```json",
-            '{"command": "uvx", "args": ["--from", "roboglot[ui]", "roboglot", "ui"]}',
+            '{"command": "uvx", "args": ["--from", "roboglot[lerobot]", "roboglot", "serve-mcp"]}',
             "```",
         ]
     )
@@ -235,8 +235,9 @@ def test_the_reader_finds_a_command_however_a_page_starts_it() -> None:
         ["serve-mcp", "--robot", "arm-01"],
         ["robot", "list", "--probe"],
         ["--no-color", "map"],
-        ["ui"],
+        ["serve-mcp"],
     ]
     assert [args for args in found if _refusal(args)] == []
     assert _refusal(["run", "hello-world", "--max-minutes", "3"])
     assert _refusal(["preflight"])
+    assert _refusal(["ui"]), "0.37.0 removed the page's command, and no page may name it"

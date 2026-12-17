@@ -2563,7 +2563,7 @@ async def test_a_confirm_answered_later_is_waited_for(
 async def test_a_confirm_still_waiting_when_the_run_is_stopped_was_answered_by_nobody(
     registry: VerbRegistry, mock_transport: MockTransport
 ) -> None:
-    """A brake, a newer line or the page's Stop while the question waits takes it back. Nobody
+    """A brake, a newer line or a stop while the question waits takes it back. Nobody
     answered, so no `prompt` row says somebody did, and nothing moves. The call ends as the
     abort ends any call, `run aborted` at the `abort` gate (`QuestionTakenBack`, an `Aborted`),
     and the run on why the abort was set, as a pilot's doubt taken back the same way does. It

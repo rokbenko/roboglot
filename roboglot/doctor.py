@@ -97,7 +97,6 @@ EXTRAS = {
     "microduck camera (webrtc)": ("aiortc", "roboglot[microduck-camera]"),
     "xlerobot": ("zmq", "roboglot[xlerobot]"),
     "alohamini": ("zmq", "roboglot[alohamini]"),
-    "ui (the page roboglot ui serves)": ("streamlit", "roboglot[ui]"),
 }
 _LEROBOT_EXTRAS = ("roboglot[lerobot]", "roboglot[lerobot-vla]")
 """The extras that bring LeRobot, and bring it on some Pythons only (`no_lerobot_here`)."""
@@ -135,7 +134,6 @@ _METADATA_ONLY = {
     "rustypot": "rustypot",
     "laya": "laya",
     "transformers": "transformers",
-    "streamlit": "streamlit",
     "ultralytics": "ultralytics",
     **_SDK_BY_METADATA,
 }

@@ -1,18 +1,15 @@
-"""The page's end of a run or a drive session, in-process: JSON lines out, ops in, questions put
-by id, and a stop that sets the run's abort (`roboglot.front`).
+"""The onboard service's end of a goal's connection, in-process: JSON lines out, ops in,
+questions put by id, and a stop that sets the run's abort (`roboglot.front`).
 
-The commands behind it, run as the page runs them, are in `test_front_run.py` and
-`test_front_drive.py`."""
+A goal given over the service's control port, end to end, is in `test_onboard_service.py`."""
 
 from __future__ import annotations
 
 import asyncio
-import base64
 import contextlib
 import io
 import json
 import os
-import sys
 import threading
 import time
 from collections.abc import Callable
@@ -21,21 +18,19 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from PIL import Image
 
 from roboglot import front as front_mod
-from roboglot.agent.loop import KILL_SWITCH, PERSON_STOPS, STOP_BUTTON
+from roboglot.agent.loop import GOAL_STOP, KILL_SWITCH, PERSON_STOPS
 from roboglot.front import (
-    CHANNEL,
-    PAGE_GONE,
+    ONBOARD_CHANNEL,
+    TERMINAL_GONE,
     Channel,
-    Forgiving,
     Front,
     Questions,
     QuestionWithdrawn,
     trimmed,
 )
-from roboglot.log import A_PAGE, A_PIPE, LogEvent, a_person_was_asked, asked_on, who_answered
+from roboglot.log import A_PERSON, A_PIPE, LogEvent, a_person_was_asked, asked_on, who_answered
 from roboglot.safety import VerbNotAllowed
 from roboglot.transport.mock import MockTransport
 from roboglot.verbs.registry import VerbRegistry
@@ -59,13 +54,14 @@ def _written(out: io.StringIO, line: dict[str, Any]) -> Callable[[], bool]:
     return lambda: line in _lines(out)
 
 
-def _front(command: str = "run") -> tuple[Front, io.StringIO]:
+def _front(quit_now: Callable[[], None] = lambda: None) -> tuple[Front, io.StringIO]:
+    """A goal's front as the service builds one, its terminal's lines written to a string."""
     out = io.StringIO()
-    return Front(Channel(out), command), out
+    return Front(Channel(out), "onboard goal", quit_now=quit_now), out
 
 
 def _answer_every_question(front: Front, out: io.StringIO, yes: bool = True) -> threading.Event:
-    """Answer each question the page is asked, as it is asked, until the event is set."""
+    """Answer each question the terminal is asked, as it is asked, until the event is set."""
     done = threading.Event()
 
     def answer() -> None:
@@ -92,7 +88,7 @@ class _Agent:
 # ── the lines out ──
 
 
-def test_trimmed_keeps_what_a_pipe_should_carry_and_says_what_it_cut() -> None:
+def test_trimmed_keeps_what_a_connection_should_carry_and_says_what_it_cut() -> None:
     long = "x" * (front_mod.TEXT_CAP + 10)
     assert trimmed(long) == f"{'x' * front_mod.TEXT_CAP}... (10 more characters)"
     assert trimmed(b"abc") == "<3 bytes>"
@@ -117,21 +113,7 @@ def test_the_last_line_comes_after_every_line_before_it_and_nothing_after_it() -
     assert lines[-1] == {"ev": "end", "outcome": "success"}
 
 
-def test_a_frame_is_shrunk_and_sent_as_a_jpeg_and_a_second_one_too_soon_is_dropped() -> None:
-    out = io.StringIO()
-    channel = Channel(out)
-    channel.frame(Image.new("RGB", (1280, 960), "red"), "step 1")
-    channel.frame(Image.new("RGB", (1280, 960), "blue"), "step 1 again")
-    _until(lambda: any(line["ev"] == "frame" for line in _lines(out)))
-    channel.close()
-    frames = [line for line in _lines(out) if line["ev"] == "frame"]
-    assert len(frames) == 1, "the second came within FRAME_EVERY_S of the first"
-    (frame,) = frames
-    assert (frame["width"], frame["height"], frame["caption"]) == (640, 480, "step 1")
-    assert base64.b64decode(frame["jpeg"]).startswith(b"\xff\xd8"), "a JPEG"
-
-
-def test_a_broken_page_is_noticed_once_and_nothing_more_is_written() -> None:
+def test_a_broken_connection_is_noticed_once_and_nothing_more_is_written() -> None:
     class Gone(io.StringIO):
         def write(self, _text: str) -> int:
             raise BrokenPipeError
@@ -147,7 +129,7 @@ def test_a_broken_page_is_noticed_once_and_nothing_more_is_written() -> None:
 
 
 def test_a_number_json_has_no_word_for_is_sent_as_text_and_the_line_stays_json() -> None:
-    """A page reads the lines with a strict parser, and `NaN` is not JSON: a record carrying
+    """The terminal reads the lines with a strict parser, and `NaN` is not JSON: a record carrying
     one, a distance nothing was measured for, still arrives, with the number said in words."""
     out = io.StringIO()
     channel = Channel(out)
@@ -165,58 +147,28 @@ def test_a_number_json_has_no_word_for_is_sent_as_text_and_the_line_stays_json()
     ]
 
 
-def test_stderr_behind_the_page_drops_a_write_the_pipe_refuses_and_every_one_after() -> None:
-    """On Windows a write to the pipe of a page that has gone raises OSError (EINVAL), which
-    nothing caught: whatever was saying something, a stop among them, raised instead of
-    finishing. Behind the page stderr drops it, and every write after it."""
-
-    class Pipe(io.StringIO):
-        refuse = False
-
-        def write(self, text: str) -> int:
-            if self.refuse:
-                raise OSError(22, "Invalid argument")
-            return super().write(text)
-
-    pipe = Pipe()
-    err = Forgiving(pipe)
-    assert err.write("said\n") == 5
-    pipe.refuse = True
-    assert err.write("not said\n") == 9
-    err.flush()
-    assert err.dead
-    pipe.refuse = False
-    err.write("nor this\n")
-    assert pipe.getvalue() == "said\n", "once dead, nothing more is written"
-    with pytest.raises(TypeError):
-        err.write(b"bytes")  # type: ignore[arg-type]
-    assert not err.closed, "dead is its own word: the stream itself is open"
-    pipe.close()
-    assert err.closed
-
-
 # ── the ops in ──
 
 
-def _read(data: bytes) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+def _read(chunks: list[bytes]) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """What a reader took from `chunks`, as the connection's `recv` would hand them over, and the
+    lines it said back."""
     out = io.StringIO()
     channel = Channel(out)
     taken: list[dict[str, Any]] = []
     ended = threading.Event()
-    r, w = os.pipe()
-    reader = channel.start_reading(lambda op: taken.append(dict(op)), ended.set, fd=r)
-    os.write(w, data)
-    os.close(w)
+    reader = channel.start_reading(
+        lambda op: taken.append(dict(op)), ended.set, take=lambda: chunks.pop(0) if chunks else b""
+    )
     assert ended.wait(10), "the end of the input was never noticed"
     reader.join(10)
-    os.close(r)
     channel.close()
     return taken, _lines(out)
 
 
 def test_every_op_is_taken_and_a_line_that_is_none_is_said_back() -> None:
     taken, lines = _read(
-        b'{"op": "stop"}\nnot json\n{"no": "op"}\n\n{"op": "answer", "id": 1, "yes": true}'
+        [b'{"op": "stop"}\nnot json\n{"no": "op"}\n\n{"op": "answer", "id": 1, "yes": true}']
     )
     assert taken == [{"op": "stop"}, {"op": "answer", "id": 1, "yes": True}], (
         "the last line counts without its newline"
@@ -229,41 +181,32 @@ def test_a_line_in_longer_than_any_op_is_skipped_with_a_word_and_the_next_is_rea
     """The reader kept a line of any length, and every chunk copied and scanned all of it
     again, so one long line with no newline cost more than its length, a GIL held for every
     copy, and memory without end. A line past `OP_LINE_MAX` is dropped once it is that long,
-    with a notice, and the reader picks up at the next newline. Every line a page or a client
-    really sends fits, a chat line as long as the page lets one be typed included."""
-    from roboglot.front import CHAT_LINE_MAX, OP_LINE_MAX
+    with a notice, and the reader picks up at the next newline. A line exactly that long is
+    still an op, and taken."""
+    from roboglot.front import OP_LINE_MAX
 
-    widest = json.dumps({"op": "line", "text": "\U0001f986" * CHAT_LINE_MAX})
-    assert len(widest.encode("utf-8")) <= OP_LINE_MAX, "a chat line the page allows is dropped"
-    chunks = [b'{"op": "line", "text": "', b"x" * OP_LINE_MAX, b"x" * OP_LINE_MAX, b'"}\n']
-    chunks += [widest.encode("utf-8") + b"\n", b'{"op": "stop"}\n']
-    out = io.StringIO()
-    channel = Channel(out)
-    taken: list[dict[str, Any]] = []
-    ended = threading.Event()
-    reader = channel.start_reading(
-        lambda op: taken.append(dict(op)), ended.set, take=lambda: chunks.pop(0) if chunks else b""
-    )
-    assert ended.wait(10), "the end of the input was never noticed"
-    reader.join(10)
-    channel.close()
-    assert [op["op"] for op in taken] == ["line", "stop"], "the line after the long one was lost"
-    assert taken[0]["text"] == "\U0001f986" * CHAT_LINE_MAX
-    notices = [line["text"] for line in _lines(out) if line["ev"] == "notice"]
+    pad = OP_LINE_MAX - len(json.dumps({"op": "answer", "id": 1, "yes": True, "pad": ""}))
+    longest = json.dumps({"op": "answer", "id": 1, "yes": True, "pad": "x" * pad})
+    assert len(longest.encode("utf-8")) == OP_LINE_MAX
+    chunks = [b'{"op": "stop", "x": "', b"x" * OP_LINE_MAX, b"x" * OP_LINE_MAX, b'"}\n']
+    chunks += [longest.encode("utf-8") + b"\n", b'{"op": "stop"}\n']
+    taken, lines = _read(chunks)
+    assert [op["op"] for op in taken] == ["answer", "stop"], "the line after the long one was lost"
+    assert len(taken[0]["pad"]) == pad
+    notices = [line["text"] for line in lines if line["ev"] == "notice"]
     assert len(notices) == 1 and str(OP_LINE_MAX) in notices[0], notices
 
 
-def test_a_page_that_stops_reading_with_its_pipe_open_is_a_page_that_went_away(
+def test_a_terminal_that_stops_reading_with_its_connection_open_is_one_that_went_away(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Every line was kept for a page that stopped reading with its pipe still open, so every
-    record of the rest of the run queued behind a write that never finished, and `close` left
-    the writer blocked. Once a write has waited `END_FLUSH_S`, the next line finds the page
-    gone, as a broken pipe is: the channel says so once, as it does when the page goes away,
-    which stops the run and takes back its questions, and nothing more is queued."""
-    import roboglot.front as front_module
-
-    monkeypatch.setattr(front_module, "END_FLUSH_S", 0.3)
+    """Every line was kept for a terminal that stopped reading with its connection still open,
+    so every record of the rest of the run queued behind a write that never finished, and
+    `close` left the writer blocked. Once a write has waited `END_FLUSH_S`, the next line finds
+    the terminal gone, as a broken connection is: the channel says so once, as it does when the
+    terminal goes away, which stops the run and takes back its questions, and nothing more is
+    queued."""
+    monkeypatch.setattr(front_mod, "END_FLUSH_S", 0.3)
     r, w = os.pipe()
     out = os.fdopen(w, "w", encoding="utf-8", newline="\n")
     channel = Channel(out)
@@ -275,15 +218,15 @@ def test_a_page_that_stops_reading_with_its_pipe_open_is_a_page_that_went_away(
             channel.send("event", n=n, text=filler)
         time.sleep(0.6)
         channel.send("ask", id=1, kind="confirm", question="run kick()?")
-        assert channel.broken.is_set(), "a stalled page was waited on"
+        assert channel.broken.is_set(), "a stalled terminal was waited on"
         _until(lambda: gone == ["gone"])  # said on a thread of its own, never the sender's
         queued = len(channel._events)
         for n in range(100):
             channel.send("event", n=n, text=filler)
-        assert len(channel._events) <= queued, "lines went on queueing for a page gone"
+        assert len(channel._events) <= queued, "lines went on queueing for a terminal gone"
         started = time.monotonic()
         channel.close()
-        assert time.monotonic() - started < 5, "close waited on a page that was gone"
+        assert time.monotonic() - started < 5, "close waited on a terminal that was gone"
     finally:
         os.close(r)  # the stuck write fails, and the writer ends
         channel._writer.join(10)
@@ -294,15 +237,15 @@ def test_a_page_that_stops_reading_with_its_pipe_open_is_a_page_that_went_away(
 
 
 @pytest.mark.parametrize("when", ["put", "timed out"])
-def test_a_question_put_or_taken_back_on_a_stalled_page_does_not_hang_its_thread(
+def test_a_question_put_or_taken_back_on_a_stalled_terminal_does_not_hang_its_thread(
     when: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A send that finds the page stalled ran the page's end on the thread that sent, and that
-    end takes the questions' lock, which `Questions` holds while it sends a question or takes
-    one back: the thread waited on itself for ever. For a run's question that thread is the
+    """A send that finds the terminal stalled ran the terminal's end on the thread that sent, and
+    that end takes the questions' lock, which `Questions` holds while it sends a question or
+    takes one back: the thread waited on itself for ever. For a run's question that thread is the
     loop's, so the run, its heartbeat and its stop all stopped there. Here the very send that
     finds the stall is a question put, or one taken back when nobody answered it (the way a
-    page that stopped reading always ends): the thread that asked must come back, with the
+    terminal that stopped reading always ends): the thread that asked must come back, with the
     question taken back, and the end must still reach the run."""
     monkeypatch.setattr(front_mod, "END_FLUSH_S", 0.2)
     stuck = threading.Event()
@@ -310,15 +253,15 @@ def test_a_question_put_or_taken_back_on_a_stalled_page_does_not_hang_its_thread
     class StoppedReading:
         def write(self, _text: str) -> int:
             stuck.set()
-            threading.Event().wait()  # the page never reads this line
+            threading.Event().wait()  # the terminal never reads this line
             return 0
 
         def flush(self) -> None:
             pass
 
     channel = Channel(StoppedReading())
-    front = Front(channel, "run")
-    channel.on_broken(front.on_end)  # as `Front.open` wires it
+    front = Front(channel, "onboard goal", quit_now=lambda: None)
+    channel.on_broken(front.on_end)  # as the service wires it
     channel.send("hello")
     assert stuck.wait(5.0)
     outcome: list[str] = []
@@ -339,42 +282,6 @@ def test_a_question_put_or_taken_back_on_a_stalled_page_does_not_hang_its_thread
     _until(lambda: front.questions.gone, 5.0)
 
 
-@pytest.mark.skipif(sys.platform != "win32", reason="a pending read holds a pipe on Windows")
-def test_the_reader_never_holds_a_read_open_on_a_windows_pipe() -> None:
-    """A read left pending on a pipe makes a question about its handle wait behind it, and a DLL
-    loading asks one of the standard handles: a run that imported numpy behind the page's reader
-    sat in the import until the page next sent a line. The reader only reads what is already
-    there, so the question answers at once while nothing has been sent."""
-    import ctypes
-    import msvcrt
-    from ctypes import wintypes
-
-    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-    kernel32.GetFileInformationByHandle.argtypes = [wintypes.HANDLE, ctypes.c_void_p]
-    kernel32.GetFileInformationByHandle.restype = wintypes.BOOL
-    out = io.StringIO()
-    channel = Channel(out)
-    ended = threading.Event()
-    r, w = os.pipe()
-    channel.start_reading(lambda _op: None, ended.set, fd=r)
-    time.sleep(0.3)  # the reader is looking at the pipe, with nothing sent
-    answered = threading.Event()
-    handle = wintypes.HANDLE(msvcrt.get_osfhandle(r))
-    info = (ctypes.c_byte * 64)()  # BY_HANDLE_FILE_INFORMATION is 52 bytes
-    looker = threading.Thread(
-        target=lambda: (kernel32.GetFileInformationByHandle(handle, info), answered.set()),
-        daemon=True,
-    )
-    looker.start()
-    try:
-        assert answered.wait(5), "a question about the pipe waited behind the reader"
-    finally:
-        os.close(w)
-        assert ended.wait(10)
-        os.close(r)
-        channel.close()
-
-
 # ── questions ──
 
 
@@ -391,7 +298,7 @@ def test_a_question_is_answered_by_its_id_once_and_by_nothing_else() -> None:
     assert not questions.answer(1, "yes"), "a yes must be a boolean"
     assert not questions.answer(True, True), "a boolean is not an id"
     assert questions.answer(1, True)
-    assert not questions.answer(1, False), "a second tap answers nothing"
+    assert not questions.answer(1, False), "a second answer answers nothing"
     asking.join(10)
     assert got == {"a": True}
     _until(_written(out, {"ev": "asked", "id": 1, "answer": True}))
@@ -427,41 +334,26 @@ def test_a_question_nobody_answers_in_time_is_taken_back() -> None:
         questions.ask("confirm", "run kick()?", timeout_s=0.05)
 
 
-def test_a_page_that_has_gone_is_asked_nothing() -> None:
+def test_a_terminal_that_has_gone_is_asked_nothing() -> None:
     out = io.StringIO()
     questions = Questions(Channel(out))
     questions.gone = True
-    with pytest.raises(QuestionWithdrawn, match="nobody is at the page"):
+    with pytest.raises(QuestionWithdrawn, match="nobody is at the goal's terminal"):
         questions.ask("confirm", "run kick()?")
     assert not [line for line in _lines(out) if line["ev"] == "ask"]
 
 
-async def test_a_drive_question_waits_as_a_coroutine_and_a_cancel_takes_it_back() -> None:
-    out = io.StringIO()
-    questions = Questions(Channel(out))
-    first = asyncio.ensure_future(questions.ask_async("drive", "did you mean kick?"))
-    await asyncio.to_thread(_until, _asked(out))
-    assert await asyncio.to_thread(questions.answer, 1, False), "answered from another thread"
-    assert await asyncio.wait_for(first, 10) is False
-    second = asyncio.ensure_future(questions.ask_async("drive", "should the pilot take this?"))
-    await asyncio.to_thread(_until, _asked(out, 2))
-    second.cancel()
-    with pytest.raises(asyncio.CancelledError):
-        await second
-    withdrawn = {"ev": "asked", "id": 2, "withdrawn": "taken back before anybody answered it"}
-    await asyncio.to_thread(_until, _written(out, withdrawn))
+# ── the goal's terminal answers as a person ──
 
 
-# ── the page answers as a person ──
-
-
-def test_the_page_is_trusted_as_a_person_on_the_web_channel_until_it_has_gone() -> None:
-    """What the page answers counts as a person's answer, and a record names it as the page's
-    channel's, which is all Roboglot knows of whoever answered there."""
+def test_the_goals_terminal_answers_as_a_person_on_its_own_channel_until_it_has_gone() -> None:
+    """What the terminal that gave a goal answers is a person's answer, and a `prompt` row names
+    the channel it came on; once its connection has ended nobody is there, and no record says
+    somebody answered."""
     front, _out = _front()
     for asker in (front.confirm, front.decide, front.acknowledge, front.judge):
-        assert a_person_was_asked(asker) and who_answered(asker) == A_PAGE
-        assert asked_on(asker) == {"channel": CHANNEL}
+        assert a_person_was_asked(asker) and who_answered(asker) == A_PERSON
+        assert asked_on(asker) == {"channel": ONBOARD_CHANNEL}
     front.on_end()
     assert who_answered(front.confirm) == A_PIPE, "nobody is there, and no record says somebody"
 
@@ -483,14 +375,14 @@ def test_each_kind_of_question_is_put_in_the_words_the_terminal_uses() -> None:
     ]
 
 
-def test_a_page_question_says_the_pilots_doubt_on_the_runs_terminal_with_no_escape_in_it(
+def test_a_goals_question_says_the_pilots_doubt_on_stderr_with_no_escape_in_it(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A run driven from the page also says each question's detail on its own stderr, for the
-    saved terminal and the terminal it was started from, and said it raw: the pilot's
-    `ESC[1A ESC[2K` reached that terminal as the cursor moves they are. The console here writes
-    no escape of its own, so this fails if one comes through again. The page is sent the
-    pilot's words as they were, and shows them as text."""
+    """A goal's run also says each question's detail on the service's own stderr, for its saved
+    terminal and its journal, and said it raw: the pilot's `ESC[1A ESC[2K` reached a terminal
+    reading that stderr as the cursor moves they are. The console here writes no escape of its
+    own, so this fails if one comes through again. The goal's terminal is sent the pilot's words
+    as they were, and prints them as text."""
     from rich.console import Console
 
     from roboglot import ui
@@ -511,12 +403,12 @@ def test_a_page_question_says_the_pilots_doubt_on_the_runs_terminal_with_no_esca
     assert [x["detail"] for x in _lines(out) if x["ev"] == "ask"] == [doubt]
 
 
-async def test_a_dangerous_verb_is_cleared_by_a_yes_in_the_page_and_refused_once_it_has_gone(
+async def test_a_dangerous_verb_is_cleared_by_a_yes_at_the_goals_terminal_and_refused_once_gone(
     registry: VerbRegistry, mock_transport: MockTransport
 ) -> None:
-    """ADR-0056: only a person clears a dangerous verb. The page is a person while it is there,
-    and its answer is recorded on its channel; once its input has ended nobody is asked, and the
-    verb is refused before its question is put."""
+    """ADR-0056: only a person clears a dangerous verb. The terminal that gave a goal is a person
+    while it is there, and its answer is recorded on its channel; once its connection has ended
+    nobody is asked, and the verb is refused before its question is put."""
     ran = _dangerous(registry)
     front, out = _front()
     ex, seen = logged(registry, mock_transport, allow="nuke")
@@ -530,7 +422,7 @@ async def test_a_dangerous_verb_is_cleared_by_a_yes_in_the_page_and_refused_once
     assert gates(seen) == [("confirm", "allowed")]
     prompts = [e.data for e in seen if e.kind == "prompt"]
     assert prompts == [
-        {"what": "confirm", "question": "run nuke()?", "answer": True, "channel": CHANNEL}
+        {"what": "confirm", "question": "run nuke()?", "answer": True, "channel": ONBOARD_CHANNEL}
     ]
 
     front.on_end()
@@ -556,10 +448,9 @@ async def test_a_goal_whose_client_answers_with_yes_is_never_taken_for_a_person(
     from roboglot.agent.providers.base import ToolCall
     from roboglot.agent.providers.fake import FakeProvider
     from roboglot.agent.transcript import Transcript
-    from roboglot.log import a_person_was_asked
     from roboglot.verbs.registry import NoParams, Verb, VerbContext, VerbResult
 
-    front, out = _front("onboard goal")
+    front, out = _front()
     for asker in (front.confirm, front.decide, front.acknowledge, front.judge):
         asker.answers_as = "--yes"
     ran = _dangerous(registry)
@@ -610,25 +501,21 @@ async def test_a_goal_whose_client_answers_with_yes_is_never_taken_for_a_person(
     assert "without asking anybody" in told and "a person read that" not in told, told
 
 
-async def test_an_answer_over_the_page_clears_what_a_persons_does_and_is_recorded_as_the_pages(
+async def test_an_answer_at_the_goals_terminal_clears_what_a_persons_does_and_says_a_person(
     registry: VerbRegistry, mock_transport: MockTransport, hello_glot: Any, tmp_path: Any
 ) -> None:
-    """Roboglot cannot tell the page from any other program that starts a run with `--front
-    jsonl` and answers its questions, so a record that called such an answer a person's claimed
-    more than Roboglot knew: the confirm gate's reason said `a human said yes`, the doubt's
-    `answered_by` said `a person`, and the pilot's result said a person read its doubt. Each
-    now names the page's channel, and the test reads every record row for a person or a human.
-    What the answer allows is unchanged, and checked beside it: a dangerous verb and a verb a
-    person answers each time both run on the page's yes, and a doubt answered go lets the body
-    move, as before."""
+    """A yes from the terminal that gave a goal is a person's, though the run cannot see them,
+    and the record names it in a terminal's words: `a human said yes` in the confirm gate's
+    reason, `a person` as the doubt's `answered_by` and in the pilot's result, with the channel
+    on the `prompt` row. Nothing in it names the page, whose words went with it in 0.37.0. What
+    the answer allows is checked beside it: a dangerous verb and a verb a person answers each
+    time both run on that yes, and a doubt answered go lets the body move."""
     from roboglot.agent.loop import RunConfig, run_glot
     from roboglot.agent.providers.base import ToolCall
     from roboglot.agent.providers.fake import FakeProvider
     from roboglot.agent.transcript import Transcript
-    from roboglot.log import PAGE_CHANNEL
     from roboglot.verbs.registry import NoParams, Verb, VerbContext, VerbResult
 
-    assert CHANNEL == PAGE_CHANNEL, "the record's words and the page's channel are one name"
     front, out = _front()
     ran = _dangerous(registry)
 
@@ -642,14 +529,12 @@ async def test_an_answer_over_the_page_clears_what_a_persons_does_and_is_recorde
     answering = _answer_every_question(front, out)
     rows: list[dict[str, Any]] = []
     try:
-        for asker in (front.confirm, front.decide, front.acknowledge, front.judge):
-            assert a_person_was_asked(asker) and who_answered(asker) == A_PAGE
         for verb in ("nuke", "grip"):
             ex, seen = logged(registry, mock_transport, allow=verb)
             ex.confirm = front.confirm
             assert (await ex.run_verb(verb)).ok
             (gate,) = [e.data for e in seen if e.kind == "gate" and e.data["gate"] == "confirm"]
-            assert gate["reason"] == "the page's channel said yes", gate
+            assert gate["reason"] == "a human said yes", gate
             rows += [e.data for e in seen]
         assert ran == ["nuke", "grip"]
         result = await run_glot(
@@ -674,32 +559,32 @@ async def test_an_answer_over_the_page_clears_what_a_persons_does_and_is_recorde
         answering.set()
     events = Transcript.read(result.run_dir / "transcript.jsonl")
     (assessed,) = [e for e in events if e["kind"] == "assess"]
-    assert assessed["answered_by"] == A_PAGE, assessed
+    assert assessed["answered_by"] == A_PERSON, assessed
     told = str(assessed.get("summary"))
-    assert "the page's channel said go" in told and "verbs that move the body now run" in told
+    assert "a person read that and said go" in told, told
     (prompt,) = [e for e in events if e["kind"] == "prompt"]
-    assert prompt["channel"] == PAGE_CHANNEL, prompt
+    assert prompt["channel"] == ONBOARD_CHANNEL, prompt
     said = json.dumps(rows + [e for e in events if e["kind"] != "run_start"])
-    assert "a person" not in said and "a human" not in said, said
+    assert "page" not in said, said
 
 
 # ── a run's stop ──
 
 
-async def test_the_page_stop_sets_the_abort_and_names_the_stop_button() -> None:
+async def test_a_stop_from_the_goals_terminal_sets_the_abort_and_names_it() -> None:
     front, out = _front()
     agent = _Agent()
     front.bind(agent, asyncio.get_running_loop())
     await asyncio.to_thread(front.stop)
     await asyncio.wait_for(agent.executor.abort.wait(), 10)
-    assert agent.stop_reason == STOP_BUTTON
+    assert agent.stop_reason == GOAL_STOP
     stopping = {"ev": "status", "text": "stopping the robot", "step": None}
     await asyncio.to_thread(_until, _written(out, stopping))
 
 
-async def test_the_line_stays_stopping_after_the_pages_stop() -> None:
-    """What the cancelled call and the verb then wrote went over it: `the call to openrouter failed`
-    on a page whose Stop had just been pressed."""
+async def test_the_line_stays_stopping_after_a_stop() -> None:
+    """What the cancelled call and the verb then wrote went over it: `the call to openrouter
+    failed` on a terminal whose Ctrl-C had just stopped the goal."""
     front, _out = _front()
     agent = _Agent()
     front.bind(agent, asyncio.get_running_loop())
@@ -711,11 +596,11 @@ async def test_the_line_stays_stopping_after_the_pages_stop() -> None:
     assert front._status.words[1] == "finishing"
 
 
-def test_the_stop_button_is_a_person_stop_and_a_page_gone_is_not() -> None:
-    """A person's stop ends a fold the run began by itself; a page that went away is nobody
+def test_a_stop_from_the_goals_terminal_is_a_person_stop_and_its_going_away_is_not() -> None:
+    """A person's stop ends a fold the run began by itself; a terminal that went away is nobody
     pressing anything, so the fold goes on to its pose, as for a heartbeat that failed."""
-    assert STOP_BUTTON in PERSON_STOPS and KILL_SWITCH in PERSON_STOPS
-    assert PAGE_GONE not in PERSON_STOPS
+    assert GOAL_STOP in PERSON_STOPS and KILL_SWITCH in PERSON_STOPS
+    assert TERMINAL_GONE not in PERSON_STOPS
 
 
 async def test_a_stop_sent_before_the_run_began_stops_it_as_it_begins() -> None:
@@ -724,7 +609,7 @@ async def test_a_stop_sent_before_the_run_began_stops_it_as_it_begins() -> None:
     agent = _Agent()
     front.bind(agent, asyncio.get_running_loop())
     assert agent.executor.abort.is_set()
-    assert agent.stop_reason == STOP_BUTTON
+    assert agent.stop_reason == GOAL_STOP
 
 
 async def test_a_stop_after_the_run_ended_stops_nothing() -> None:
@@ -747,19 +632,18 @@ async def test_a_stop_leaves_the_reason_whatever_stopped_the_run_first_gave_it()
     assert agent.stop_reason is None
 
 
-async def test_the_page_going_away_stops_the_run_as_nobody_pressing() -> None:
+async def test_the_terminal_going_away_stops_the_run_as_nobody_pressing() -> None:
     front, _out = _front()
     agent = _Agent()
     front.bind(agent, asyncio.get_running_loop())
     await asyncio.to_thread(front.on_end)
     await asyncio.wait_for(agent.executor.abort.wait(), 10)
-    assert agent.stop_reason == PAGE_GONE
+    assert agent.stop_reason == TERMINAL_GONE
 
 
-def test_only_a_second_stop_now_quits_at_once(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_only_a_second_stop_now_lets_the_terminal_go() -> None:
     quits: list[int] = []
-    monkeypatch.setattr(front_mod._thread, "interrupt_main", lambda: quits.append(1))
-    front, _out = _front()
+    front, _out = _front(lambda: quits.append(1))
     front.stop(now=True)
     assert quits == [], "the first stop is the orderly one, whatever it asks"
     front.stop()
@@ -789,9 +673,9 @@ def test_a_stop_withdraws_the_question_the_run_is_waiting_on() -> None:
 async def test_a_stop_sets_the_abort_even_where_saying_so_fails(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The page's process dying closes its run's stderr, and on Windows the next write to it
-    raises. The stop used to say what it was doing first, raise there, and never set the abort,
-    so the robot went on: the abort is set first now, and a word that fails is not said."""
+    """A stderr that has gone raises on Windows at the next write. The stop used to say what it
+    was doing first, raise there, and never set the abort, so the robot went on: the abort is set
+    first now, and a word that fails is not said."""
     from roboglot import ui
 
     def gone(*_args: Any, **_kwargs: Any) -> None:
@@ -803,12 +687,12 @@ async def test_a_stop_sets_the_abort_even_where_saying_so_fails(
     front.bind(agent, asyncio.get_running_loop())
     await asyncio.to_thread(front.on_end)
     await asyncio.wait_for(agent.executor.abort.wait(), 10)
-    assert agent.stop_reason == PAGE_GONE
+    assert agent.stop_reason == TERMINAL_GONE
 
 
 def test_a_run_already_stopped_puts_no_new_question() -> None:
-    """A question asked once the page's Stop has come would hold the loop, and the heartbeat
-    with it, for an answer nobody is going to give: it is taken back before it is put."""
+    """A question asked once a stop has come would hold the loop, and the heartbeat with it, for
+    an answer nobody is going to give: it is taken back before it is put."""
     front, out = _front()
     front.stop()
     caught: dict[str, str] = {}
@@ -834,9 +718,9 @@ def test_a_run_already_stopped_puts_no_new_question() -> None:
 def test_a_stop_that_comes_while_a_question_is_being_put_is_never_outwaited(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The Stop can land after the run looked for one and before its question is registered,
+    """The stop can land after the run looked for one and before its question is registered,
     where taking back what is waiting finds nothing, and the run would hold its loop on the
-    question with the Stop already pressed. The question is refused there instead."""
+    question with the stop already sent. The question is refused there instead."""
     front, out = _front()
     said = front._say
 
@@ -860,18 +744,17 @@ def test_a_stop_that_comes_while_a_question_is_being_put_is_never_outwaited(
     waited = asking.is_alive()
     front.questions.withdraw_all("the test is over")  # a question wrongly put is let go
     asking.join(10)
-    assert not waited, "the question was put after the Stop, and waited for an answer"
+    assert not waited, "the question was put after the stop, and waited for an answer"
     assert caught == {"why": "the run was stopped"}
     front.end(1)
     assert not [line for line in _lines(out) if line["ev"] == "ask"]
 
 
-def test_the_quit_at_once_comes_before_its_word(monkeypatch: pytest.MonkeyPatch) -> None:
-    """A word on stderr can wait on a page that has stopped reading it, and the quit, and every
-    op behind it, would wait too."""
+def test_the_letting_go_comes_before_its_word(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A word on stderr can wait on a stderr nobody reads, and the letting go, and every op
+    behind it, would wait too."""
     order: list[str] = []
-    monkeypatch.setattr(front_mod._thread, "interrupt_main", lambda: order.append("quit"))
-    front, _out = _front()
+    front, _out = _front(lambda: order.append("quit"))
     monkeypatch.setattr(front, "_say", lambda text, *, warn=False: order.append("said"))
     front.stop()
     order.clear()
@@ -881,7 +764,7 @@ def test_the_quit_at_once_comes_before_its_word(monkeypatch: pytest.MonkeyPatch)
 
 def test_after_a_stop_no_question_is_put_even_past_the_fronts_own_check() -> None:
     """The questions are closed under the lock that puts them, so one asked of them directly,
-    past the check `Front.ask` makes, is refused once a Stop has come, rather than put and
+    past the check `Front.ask` makes, is refused once a stop has come, rather than put and
     waited on with the loop's thread, where no second press reaches."""
     front, out = _front()
     front.stop()
@@ -899,46 +782,39 @@ def test_after_a_stop_no_question_is_put_even_past_the_fronts_own_check() -> Non
     waited = asking.is_alive()
     front.questions.withdraw_all("the test is over")  # a question wrongly put is let go
     asking.join(10)
-    assert not waited, "the question was put after the Stop, and waited for an answer"
+    assert not waited, "the question was put after the stop, and waited for an answer"
     assert caught == {"why": "the run was stopped"}
     front.end(1)
     assert not [line for line in _lines(out) if line["ev"] == "ask"]
 
 
-async def test_a_question_the_page_takes_back_by_going_away_never_names_the_stop_button() -> None:
-    """The page's input ending takes back the question the run waits on, and the run stops on
-    that withdrawal, perhaps before the stop is counted: it names the page's going away either
-    way, and never a Stop nobody pressed."""
+async def test_a_question_the_terminal_takes_back_by_going_away_never_names_a_stop() -> None:
+    """The connection ending takes back the question the run waits on, and the run stops on that
+    withdrawal, perhaps before the stop is counted: it names the terminal's going away either
+    way, and never a stop nobody pressed."""
     front, _out = _front()
     agent = _Agent()
     front.bind(agent, asyncio.get_running_loop())
-    front.questions.end()  # the page has gone, and its stop is not counted yet
-    with pytest.raises(QuestionWithdrawn, match="the page went away"):
+    front.questions.end()  # the terminal has gone, and its stop is not counted yet
+    with pytest.raises(QuestionWithdrawn, match=TERMINAL_GONE):
         front.confirm("kick", {"leg": "left"})
     assert agent.executor.abort.is_set()
-    assert agent.stop_reason == PAGE_GONE
+    assert agent.stop_reason == TERMINAL_GONE
 
 
-# ── the last line, and drive's ops ──
+# ── the last line ──
 
 
-def test_the_end_line_names_a_refusal_an_error_or_how_the_run_ended() -> None:
+def test_the_end_line_names_an_error_or_how_the_run_ended() -> None:
     front, out = _front()
-    front.refused("no robot answered", "check its address")
+    front.errored("TransportError: gone")
     front.end(1)
     assert _lines(out)[-1] == {
         "ev": "end",
-        "outcome": "refused",
-        "reason": "no robot answered",
-        "hint": "check its address",
+        "outcome": "error",
+        "reason": "TransportError: gone",
         "exit_code": 1,
     }
-
-    front, out = _front()
-    front.refused("a sentence")
-    front.errored("TransportError: gone")
-    front.end(1)
-    assert _lines(out)[-1]["outcome"] == "error"
 
     front, out = _front()
     front.finished("success", "done", run_dir="runs/x", summary={"steps": 3})
@@ -952,58 +828,22 @@ def test_the_end_line_names_a_refusal_an_error_or_how_the_run_ended() -> None:
     )
 
     front, out = _front()
-    front.end(1, fallback="quit at once")
-    assert _lines(out)[-1]["reason"] == "quit at once"
+    front.end(1)
+    assert _lines(out)[-1] == {
+        "ev": "end",
+        "outcome": "error",
+        "reason": "exit code 1",
+        "exit_code": 1,
+    }
 
 
-def test_drive_ops_sent_before_its_session_was_ready_wait_for_it() -> None:
-    front, _out = _front("drive")
-    front.on_op({"op": "line", "text": "quack"})
-    front.on_op({"op": "stop"})
-    taken: list[dict[str, Any]] = []
-    front.attach_drive(lambda op: taken.append(dict(op)))
-    assert taken == [{"op": "line", "text": "quack"}, {"op": "stop"}]
-    front.on_op({"op": "line", "text": "kick"})
-    front.on_end()
-    assert taken[-2:] == [{"op": "line", "text": "kick"}, {"op": "end"}]
-
-
-def test_a_run_takes_stop_and_answer_and_says_so_of_anything_else() -> None:
+def test_a_goal_takes_stop_and_answer_and_says_so_of_anything_else() -> None:
     front, out = _front()
     front.on_op({"op": "line", "text": "kick"})
     front.on_op({"op": "answer", "id": 9, "yes": True})
     _until(lambda: len([line for line in _lines(out) if line["ev"] == "notice"]) == 2)
     notices = [line["text"] for line in _lines(out) if line["ev"] == "notice"]
     assert notices == [
-        "roboglot run takes stop and answer, not 'line'",
+        "roboglot onboard goal takes stop and answer, not 'line'",
         "no question 9 is waiting for that answer",
     ]
-
-
-def test_a_run_stopped_before_it_began_says_by_which_stop() -> None:
-    """Read before the run is built: a run the page stopped that early never connects."""
-    front, _out = _front()
-    assert front.stopped_before_start() is None
-    front.stop()
-    front.stop()
-    assert front.stopped_before_start() == STOP_BUTTON
-    gone, _out = _front()
-    gone.on_end()
-    assert gone.stopped_before_start() == PAGE_GONE
-
-
-def test_drive_is_halted_by_a_stop_a_quit_or_the_page_going_away_and_never_by_a_line() -> None:
-    """Read just before drive's robot connects, which it then never does."""
-    for op in ("stop", "quit"):
-        front, _out = _front("drive")
-        front.on_op({"op": op})
-        front.on_op({"op": "quit" if op == "stop" else "stop"})
-        assert front.halted() == op, "the first to come is the one named"
-    front, _out = _front("drive")
-    front.on_op({"op": "line", "text": "walk forward"})
-    assert front.halted() is None, "a line is what the session is for"
-    front.on_end()
-    assert front.halted() == "end"
-    run, _out = _front("run")
-    run.on_op({"op": "stop"})
-    assert run.halted() is None, "a run's stop is its own (`stopped_before_start`)"

@@ -36,7 +36,6 @@ from roboglot.agent.providers.base import (
     Usage,
 )
 from roboglot.glotfile.schema import POLICY_VERB, instruction_line
-from roboglot.log import A_PERSON
 
 NAME = "vla"
 """The pilot's name in the record, the header and the price: `--controller vla`."""
@@ -195,17 +194,15 @@ class VlaProvider:
         )
 
     def _declare(self, judged: dict[str, Any], history: Sequence[Exchange]) -> ToolCall:
-        """Success on a yes from a person really asked, and failure on everything else. An
-        answer over the page's channel counts as a person's, and is named as the channel's
-        (`judged["by"]`): whatever started the run with `--front jsonl` may have given it."""
+        """Success on a yes from a person really asked, and failure on everything else."""
         ran = _quoted(self.ran(history) or self.instructions)
-        who = judged.get("by", A_PERSON)
-        watched = "a person watched the arm and said" if who == A_PERSON else f"{who} said"
+        watched = "a person watched the arm and said"
         if judged.get("asked") is True and judged.get("answer") is True:
-            did = "it did the task" if who == A_PERSON else "the arm did the task"
             return ToolCall(
                 name="declare_success",
-                arguments={"reason": f"{watched} {did}, after its learned policy was told {ran}"},
+                arguments={
+                    "reason": f"{watched} it did the task, after its learned policy was told {ran}"
+                },
             )
         if judged.get("raised"):
             # EOF or click's `Abort` at the prompt: nobody said no, and nobody said yes either
@@ -214,8 +211,7 @@ class VlaProvider:
                 f"{judged['raised']}"
             )
         elif judged.get("asked") is True:
-            did = "it did not do the task" if who == A_PERSON else "the arm did not do the task"
-            why = f"{watched} {did}"
+            why = f"{watched} it did not do the task"
         elif judged.get("answer") is None:
             why = "nobody was there to say whether the arm did the task"
         else:

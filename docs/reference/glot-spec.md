@@ -86,7 +86,7 @@ An adapter's mock is the file's to name. Any other backend connects only on a pe
 
 - `run`, `drive --glotfile` and `serve-mcp --glotfile` put one question at a console before
   anything connects. It names each such robot, its backend and the address it connects to.
-- They refuse where nobody can be asked (a pipe, a file, the page, an MCP server).
+- They refuse where nobody can be asked (a pipe, a file, an MCP server).
 - `--robot`, a registered name, `--robots`, `--team` or `--yes` names the robot on purpose, and
   is not asked.
 

@@ -41,9 +41,10 @@ from roboglot.agent.providers.base import (
 )
 from roboglot.agent.providers.vla import VlaProvider
 from roboglot.agent.transcript import Transcript
+from roboglot.front import ONBOARD_CHANNEL
 from roboglot.glotfile.parser import parse_glot_text
 from roboglot.glotfile.schema import INSTRUCTION_MAX_CHARS, POLICY_VERB, Budgets
-from roboglot.log import PAGE_CHANNEL, LineLog, LogEvent, a_person_was_asked, render_lines
+from roboglot.log import A_PERSON, LineLog, LogEvent, a_person_was_asked, render_lines
 from roboglot.registry import Registry, RobotEntry
 from roboglot.safety import Budget, BudgetExceeded, allow_all
 from roboglot_lerobot import LeRobotAdapter
@@ -79,12 +80,11 @@ def _person(answer: bool, heard: list[str] | None = None) -> Callable[[str], boo
     return ask
 
 
-def _page(answer: bool) -> Callable[[str], bool]:
-    """The page `roboglot ui` serves, or any program that starts a run with `--front jsonl`, as
-    its answerers mark themselves (`roboglot.front.Answerer`): a person's mark, and the page's
-    channel."""
+def _goals_terminal(answer: bool) -> Callable[[str], bool]:
+    """The terminal that gave a goal at `roboglot onboard goal`, as its answerers mark themselves
+    (`roboglot.front.Answerer`): a person's mark, and the onboard channel."""
     ask = _person(answer)
-    ask.channel = PAGE_CHANNEL  # type: ignore[attr-defined]
+    ask.channel = ONBOARD_CHANNEL  # type: ignore[attr-defined]
     return ask
 
 
@@ -197,9 +197,9 @@ async def test_it_counts_turns_because_no_llm_was_asked(tmp_path: Path) -> None:
 
 
 async def test_no_line_of_its_record_says_an_llm_was_asked(tmp_path: Path) -> None:
-    """Replayed whole, its prompt included, as `roboglot log --prompt` and the page's History tell
-    it, and the live line through every answer it gave, because a label that says `LLM` on a run
-    with no LLM in it is as false as a counter that does. The record's own keys stay."""
+    """Replayed whole, its prompt included, as `roboglot log --prompt` tells it, and the live line
+    through every answer it gave, because a label that says `LLM` on a run with no LLM in it is
+    as false as a counter that does. The record's own keys stay."""
     result = await _run(tmp_path, judge=_person(True))
     events = _events(result)
     made: list[str] = []
@@ -414,26 +414,31 @@ async def test_a_budget_after_the_question_does_not_ask_it_twice(tmp_path: Path)
 
 
 @pytest.mark.parametrize("answer", [True, False], ids=["yes", "no"])
-async def test_an_answer_over_the_page_judges_the_run_and_the_record_names_the_pages_channel(
+async def test_an_answer_from_a_goals_terminal_judges_the_run_as_a_persons(
     tmp_path: Path, answer: bool
 ) -> None:
-    """Roboglot cannot tell the page from any other program that starts a run with `--front
-    jsonl`, and the declare, the outcome and a budget's reason all said `a person watched` the
-    arm. They name the page's channel now, and every row but the system prompt is read for a
-    person. The answer counts as it did: a yes over the page is the run's success, and a no its
-    failure, and a budget that ends the list still asks over the page and quotes the answer."""
-    result = await _run(tmp_path / "all", judge=_page(answer), decide=_page(True))
+    """An answer at the terminal that gave a goal is a person's, though the run cannot see them.
+    The words 0.36.0 wrote for an answer over the page's channel went with the page in 0.37.0,
+    and an answer on the goal's own channel is a person's in every row: the declare, the outcome,
+    a budget's reason and the doubt's `answered_by`, with the channel on each `prompt` row. A yes
+    is the run's success and a no its failure, and a budget that ends the list still asks and
+    quotes the answer."""
+    result = await _run(
+        tmp_path / "all", judge=_goals_terminal(answer), decide=_goals_terminal(True)
+    )
     assert result.outcome == ("success" if answer else "failure"), result.reason
-    said = "said the arm did the task" if answer else "said the arm did not do the task"
-    assert f"the page's channel {said}" in result.reason, result.reason
+    did = "it did the task" if answer else "it did not do the task"
+    assert f"a person watched the arm and said {did}" in result.reason, result.reason
     (assessed,) = [e for e in _events(result) if e["kind"] == "assess"]
-    assert assessed["answered_by"] == "the page's channel", assessed
+    assert assessed["answered_by"] == A_PERSON, assessed
+    prompts = [e for e in _events(result) if e["kind"] == "prompt"]
+    assert prompts and all(e["channel"] == ONBOARD_CHANNEL for e in prompts), prompts
     rows = json.dumps([e for e in _events(result) if e["kind"] != "run_start"])
-    assert "a person watched" not in rows and "a person read" not in rows, rows
-    cut = await _run(tmp_path / "cut", judge=_page(answer), total_s=2 * SEGMENT_S)
+    assert "page" not in rows, rows
+    cut = await _run(tmp_path / "cut", judge=_goals_terminal(answer), total_s=2 * SEGMENT_S)
     assert cut.outcome == "budget", cut.reason
     ends = "said the arm did it" if answer else "said it did not"
-    assert cut.reason.endswith(f"the page's channel {ends}"), cut.reason
+    assert cut.reason.endswith(f"a person watched what ran and {ends}"), cut.reason
 
 
 async def test_a_run_sized_to_its_turns_runs_every_segment_it_confirmed(tmp_path: Path) -> None:

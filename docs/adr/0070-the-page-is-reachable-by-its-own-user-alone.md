@@ -1,6 +1,12 @@
 # ADR-0070: The page is reachable by its own user alone
 
-**Status:** accepted · **Date:** 2026-10-27 · Builds on [ADR-0069](0069-a-page-drives-roboglots-own-commands-over-json-lines.md) (a page's yes is a person's yes, which holds only while the page is reachable by its own user alone) · Implemented in `roboglot/webui/launch.py`, `roboglot/webui/app.py` (the token's check), `roboglot/webui/state.py` (`Setup.keys`), `roboglot/webui/catalog.py` (`key_for`, `session_environment`), `roboglot/webui/jobs.py` (`_child_environment`), `roboglot/dotenv_names.py` (`shell_environment`, `loaded`) and `roboglot/cli.py` (`ui_cmd`, `robot add` and `robot edit --token-env`) · Documented in [docs/guides/web-ui.md](../guides/web-ui.md)
+**Status:** superseded · **Date:** 2026-10-27 · Builds on [ADR-0069](0069-a-page-drives-roboglots-own-commands-over-json-lines.md) (a page's yes is a person's yes, which holds only while the page is reachable by its own user alone) · Implemented in `roboglot/webui/launch.py`, `roboglot/webui/app.py` (the token's check), `roboglot/webui/state.py` (`Setup.keys`), `roboglot/webui/catalog.py` (`key_for`, `session_environment`), `roboglot/webui/jobs.py` (`_child_environment`), `roboglot/dotenv_names.py` (`shell_environment`, `loaded`) and `roboglot/cli.py` (`ui_cmd`, `robot add` and `robot edit --token-env`) · Documented in [docs/guides/web-ui.md](https://github.com/rokbenko/roboglot/blob/v0.36.0/docs/guides/web-ui.md)
+
+**Superseded 2026-12-16:** the page `roboglot ui` started was removed from Roboglot, at its
+owner's word, with its token, Streamlit and the `ui` extra, so nothing Roboglot runs listens for a
+browser now. Everything below is left as the record of what 0.28 to 0.36 shipped. `--token-env`
+and `--host-token-env` on `robot add` and `robot edit` stay, a way for any program to hand a token
+over without putting it on a command line. See the CHANGELOG's Unreleased entry for the removal.
 
 ## Context
 

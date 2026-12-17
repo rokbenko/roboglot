@@ -1,6 +1,14 @@
 # ADR-0069: A page drives Roboglot's own commands, over JSON lines in a child process
 
-**Status:** accepted · **Date:** 2026-10-26 · Amends [ADR-0056](0056-moss-through-its-cockpit-and-a-bridge.md) (a person may be asked at a page as well as at a terminal) and [ADR-0065](0065-a-person-drives-one-robot-a-command-at-a-time.md) (drive reads a page as well as the keyboard and a pipe) · Implemented in `roboglot/front.py`, `roboglot/__main__.py`, `roboglot/cli.py` (`_fronted`, `_front_refusal`, `_someone_to_ask`, `_run_impl`, `_drive_command`), `roboglot/drive/terminal.py` (`drive_from_jsonl`, `PageAsker`), `roboglot/drive/run.py`, `roboglot/drive/session.py` (`goal_view`, `Answered.channel`), `roboglot/agent/loop.py` (`STOP_BUTTON`, `PERSON_STOPS`, `RunConfig.front`), `roboglot/log.py` (`asked_on`) and `roboglot/command.py` (`without_front`) · Documented in [docs/concepts/architecture.md](../concepts/architecture.md)
+**Status:** superseded · **Date:** 2026-10-26 · Amends [ADR-0056](0056-moss-through-its-cockpit-and-a-bridge.md) (a person may be asked at a page as well as at a terminal) and [ADR-0065](0065-a-person-drives-one-robot-a-command-at-a-time.md) (drive reads a page as well as the keyboard and a pipe) · Implemented in `roboglot/front.py`, `roboglot/__main__.py`, `roboglot/cli.py` (`_fronted`, `_front_refusal`, `_someone_to_ask`, `_run_impl`, `_drive_command`), `roboglot/drive/terminal.py` (`drive_from_jsonl`, `PageAsker`), `roboglot/drive/run.py`, `roboglot/drive/session.py` (`goal_view`, `Answered.channel`), `roboglot/agent/loop.py` (`STOP_BUTTON`, `PERSON_STOPS`, `RunConfig.front`), `roboglot/log.py` (`asked_on`) and `roboglot/command.py` (`without_front`) · Documented in [docs/concepts/architecture.md](../concepts/architecture.md)
+
+**Superseded 2026-12-16:** the page `roboglot ui` started was removed from Roboglot, at its
+owner's word, with the hidden `--front jsonl` on `run` and `drive`, the words a record used for an
+answer over the page's channel, and the drive session's page front. The terminal is the only way a
+person talks to a robot through Roboglot now. Everything below is left as the record of what 0.28
+to 0.36 shipped. What stays of it is the JSON lines a goal's run speaks to `roboglot onboard goal`
+over the onboard service's connection, with its questions by id and its stop (`roboglot/front.py`),
+whose reasons name the goal's terminal now. See the CHANGELOG's Unreleased entry for the removal.
 
 **Amended 2026-12-16:** the record no longer names a page's answer as a person's. The child
 cannot tell the page from another program that starts it with `--front jsonl`, so the record says
