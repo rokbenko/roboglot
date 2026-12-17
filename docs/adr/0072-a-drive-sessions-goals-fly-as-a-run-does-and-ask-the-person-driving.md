@@ -1,6 +1,12 @@
 # ADR-0072: A drive session's goals fly as a run does, and ask the person driving
 
-**Status:** accepted · **Date:** 2026-10-27 · Amends [ADR-0065](0065-a-person-drives-one-robot-a-command-at-a-time.md) (a goal's questions reach the person driving, and drive takes run's flags for its goals) and [ADR-0069](0069-a-page-drives-roboglots-own-commands-over-json-lines.md) (a chat in the page takes a VLA pilot) · Implemented in `roboglot/answers.py`, `roboglot/safety.py` (`ConfirmFn`), `roboglot/agent/loop.py` (`RunConfig.places`), `roboglot/drive/session.py` (`GoalSettings`, `GoalAsker`, `_goal_answerers`, `_vla_refusal`, `_charge`), `roboglot/drive/run.py` (`DriveArgs`, `SESSION_POLICY_S`, `_given_lens`), `roboglot/drive/terminal.py` (`Asker`, `PageAsker`), `roboglot/drive/attached.py` (`lens_given`), `roboglot/cli.py` (`_drive_refusal`, `_vla_refusal`), `roboglot/mcp_server.py` (`fleet_from_flags`) and `roboglot/agent/decision/laya.py` (`_predict`) · Documented in [docs/guides/drive.md](../guides/drive.md)
+**Status:** accepted, amended · **Date:** 2026-10-27 · Amends [ADR-0065](0065-a-person-drives-one-robot-a-command-at-a-time.md) (a goal's questions reach the person driving, and drive takes run's flags for its goals) and [ADR-0069](0069-a-page-drives-roboglots-own-commands-over-json-lines.md) (a chat in the page takes a VLA pilot) · Implemented in `roboglot/answers.py`, `roboglot/safety.py` (`ConfirmFn`), `roboglot/agent/loop.py` (`RunConfig.places`), `roboglot/drive/session.py` (`GoalSettings`, `GoalAsker`, `_goal_answerers`, `_vla_refusal`, `_charge`), `roboglot/drive/run.py` (`DriveArgs`, `SESSION_POLICY_S`, `_given_lens`), `roboglot/drive/terminal.py` (`Asker`, `PageAsker`), `roboglot/drive/attached.py` (`lens_given`), `roboglot/cli.py` (`_drive_refusal`, `_vla_refusal`), `roboglot/mcp_server.py` (`fleet_from_flags`) and `roboglot/agent/decision/laya.py` (`_predict`) · Documented in [docs/guides/drive.md](../guides/drive.md)
+
+**Amended 2026-12-16:** the page `roboglot ui` was removed, and with it its chat, the session it
+drove behind `--front jsonl` and `PageAsker`. A goal's questions reach the person at the keyboard
+alone, and a pipe's goal keeps the standing rule below. What this ADR says of the page, its chat
+and a question put in it is left as the record of what 0.28 to 0.36 shipped
+([ADR-0069](0069-a-page-drives-roboglots-own-commands-over-json-lines.md)).
 
 **Amended 2026-12-17:** the fast lane and a goal's stepper were removed with every decision LLM,
 so the section on `--decision-llm` staying the fast lane, `--decision-mode` and

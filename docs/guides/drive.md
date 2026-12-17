@@ -242,12 +242,7 @@ the process as a Ctrl-C does. A session reading a pipe or a file ends its proces
 closed, whether or not another line is on its way.
 
 While the session connects, and once its prompt has closed, a Ctrl-C ends the session in the
-same order. So does the page's Stop in a session the page drives:
-
-* **Before the connect,** a Stop from the page ends the session before anything connects,
-  refused, and says nothing of an arm.
-* **During the connect** it ends the session the same way, and during the close as the session
-  had ended.
+same order.
 
 ### A press during an arm's fold
 
@@ -255,9 +250,8 @@ On an arm with a rest pose, which the session folds as it opens and as it closes
 also brakes what it lands on.
 
 **Before the opening fold of an arm away from its pose,** the session counts 3 seconds for the
-hands that held it through the connect, as a run does, and names the one press it has then. Behind
-the page that is Stop in the page. At the keyboard, captured on `lerobot:mock` with its pose
-recorded away from where it stands:
+hands that held it through the connect, as a run does, and names the one press it has then. At
+the keyboard, captured on `lerobot:mock` with its pose recorded away from where it stands:
 
 ```
 note     folding the arm to its rest pose in 3 s: take your hands away from it
@@ -298,7 +292,7 @@ stalled or the rest move raised, says the refusal it was making,
 the arm after that, and the close is made again here`.
 
 **A press while the session is closing, before its fold has begun,** keeps the fold from
-starting, at the keyboard, on the page and from a pipe alike:
+starting, at the keyboard and from a pipe alike:
 
 ```
 brake    the arm was not folded and nothing was released: it is holding where it stopped
@@ -364,7 +358,7 @@ copy that lasts as long as the goal, as `roboglot run --no-memory` keeps its own
 
 ### A goal's questions come to you
 
-A goal asks you what a run asks at its terminal, at the keyboard or with the page's buttons:
+A goal asks you what a run asks at its terminal, at the keyboard:
 
 * whether to run a verb its contract gates,
 * whether to go ahead when the pilot is not sure the body can do the task,
@@ -448,11 +442,8 @@ says how the session ended, so `roboglot log` replays it. Between them it holds 
 - the executor's own records of every verb, gate and intent.
 
 An answer to a question is no `command`: it is in the row of the call it answered. A goal's
-questions and your answers are in that goal's own record, with `channel: web` where the page
-asked. An answer from the page is named as the page's channel's there, `the page's channel said
-yes` where the keyboard's reads `a human said yes`, since a session cannot tell the page from
-another program that starts it the same way. A session whose arm has a policy server names it in
-`run_start`, as a run does.
+questions and your answers are in that goal's own record. A session whose arm has a policy server
+names it in `run_start`, as a run does.
 
 **A goal's own run.** Each goal the pilot flew is under `goals/NN-what-you-typed/`, a whole run
 `roboglot log` replays, and that record is where a goal's cost is.

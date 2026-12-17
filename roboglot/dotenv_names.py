@@ -49,13 +49,6 @@ def loaded() -> dict[str, str]:
     return {name: value for name, value in _LOADED.items() if os.environ.get(name) == value}
 
 
-def shell_environment() -> dict[str, str]:
-    """The environment as the shell gave it: every variable but those still holding what a
-    `.env` file gave them. What a process started from here inherits, when it loads the `.env`
-    itself and must still tell a file's values from the shell's (`roboglot ui`'s runs)."""
-    return {name: value for name, value in os.environ.items() if not from_dotenv(name)}
-
-
 def from_dotenv(name: str) -> bool:
     """Whether the value `name` has in the environment now is the one a `.env` file gave it."""
     value = os.environ.get(name)
@@ -109,5 +102,4 @@ __all__ = [
     "hub_refusal",
     "loaded",
     "remember",
-    "shell_environment",
 ]

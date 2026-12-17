@@ -3,7 +3,7 @@
 <p align="center"><strong>Talk to your robots. Let them talk to each other.</strong><br>
 <sub>Roboglot is the communication layer between people and robots, and between robots themselves.</sub></p>
 
-<p align="center">Say what you want in your own words, from a terminal, a page or Claude, and an LLM flies the robot, one skill at a time, inside rules you set. Give a team one goal and its robots divide the work. Robots that have never met check each other's passports before they talk.</p>
+<p align="center">Say what you want in your own words, from a terminal or Claude, and an LLM flies the robot, one skill at a time, inside rules you set. Give a team one goal and its robots divide the work. Robots that have never met check each other's passports before they talk.</p>
 
 <p align="center">
   <a href="https://github.com/rokbenko/roboglot/actions/workflows/ci.yml"><img src="https://github.com/rokbenko/roboglot/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
@@ -65,7 +65,7 @@ The whole run at ten times speed, filmed on a phone. It opens on the command goi
 - **Talk to one robot.** Give it a goal like *"find the ball and kick it"*. An LLM picks one of the robot's own skills, its **verbs**, Roboglot runs it, looks at the camera and asks again, until the job is done or clearly impossible.
 - **Talk to a team.** Give the same goal to several robots. Each gets an LLM of its own, and they divide the work by telling each other what they are going to do ([Team mode](#team-mode)).
 - **Let robots meet.** A robot can carry a passport signed by its owner. Two that have never met check each other's, and then they may talk ([Robot Passport](#robot-passport)).
-- **Stay in charge.** A goal can come from a chat, the page, a command line or a `.glot` task file. Whichever way it comes, Roboglot holds the pilot, the LLM that flies the robot, to a contract it cannot talk its way out of: which skills are allowed, how many steps, when a human must say yes, when to abort.
+- **Stay in charge.** A goal can come from a chat, a command line or a `.glot` task file. Whichever way it comes, Roboglot holds the pilot, the LLM that flies the robot, to a contract it cannot talk its way out of: which skills are allowed, how many steps, when a human must say yes, when to abort.
 - **Bring any LLM.** Claude, OpenAI, Gemini, Grok, Mistral, DeepSeek, Cohere, Qwen, Kimi, GLM and Meta work over their APIs, and so do the LLMs OpenRouter routes to, behind one key of its own. Open source LLMs work on your own machine through Ollama, vLLM, llama.cpp or LM Studio, with no key ([Which models work](#which-models-work)).
 - **Know every robot by its name.** Each kind of robot joins through an adapter, which declares what the body is and what it can do, as a manifest. You register yours once, by name, with how to reach it, and every command after that takes the name.
 
@@ -101,7 +101,6 @@ The honest label for today is *LLM driven, goal directed control of one real arm
   * [The `.glot` file](#the-glot-file)
   * [Pilot it from Claude (MCP)](#pilot-it-from-claude-mcp)
   * [Drive it yourself](#drive-it-yourself)
-  * [From a browser or a phone](#from-a-browser-or-a-phone)
   * [What it remembers](#what-it-remembers)
 - [Safety](#safety)
 - [Connect any robot](#connect-any-robot)
@@ -819,7 +818,6 @@ Version 0.36, one real arm and mocks for the rest. No team and no learned policy
 | Manifests and core verbs (`roboglot list-adapters`, `roboglot list-verbs --robot`) | ✅ eight adapters, twelve core verbs that appear only where the manifest meets their requirements, speed limits from the manifest, `manifest.schema.json` generated and drift tested |
 | MCP server (`roboglot serve-mcp`) | ✅ for Claude Code and Claude Desktop, its nine `robot_*` tools tested in process against the mocks, no Claude Desktop session on record |
 | Driving by hand (`roboglot drive`) | ✅ tested offline against the mock Microduck and the scripted pilot. 🧪 one session has driven a real robot from a keyboard, the SO-101 in [E186](docs/examples/lerobot/e186/README.md) ([docs/guides/drive.md](docs/guides/drive.md)) |
-| The page (`roboglot ui`, `roboglot[ui]`) | ✅ its screens driven by Streamlit's own test harness in CI's `ui` job, which also starts `roboglot ui` and waits for its health check to answer, and the guide's screenshots are real runs with the scripted pilot. 🧪 never tried from a phone: at a phone's width it has been seen only in a headless browser ([docs/guides/web-ui.md](docs/guides/web-ui.md)) |
 | Memory between runs (`roboglot memory`, `remember`) | ✅ tested end to end offline. 🧪 the `remember` tool exercised by one cloud LLM on a real robot, `gpt-6-astra` on 2026-09-15 ([What happened in that run](#what-happened-in-that-run), [docs/guides/memory.md](docs/guides/memory.md)) |
 | Places (`mark_place`, `map`, `forget_place`, `go_to_place`, `roboglot map`, `roboglot places`) | ✅ against the Microduck mock's scripted pose, against a stand-in for a rosbridge base, and from the command line on `rosbridge:mock`. 🧪 Roboglot's `mapd` client has met only a stand-in, never `mapd`, the real duck's own mapper, which Roboglot read on a branch before robotd's releases had it (UNVERIFIED), and no real robot has walked back to a place ([docs/concepts/places.md](docs/concepts/places.md)) |
 | Providers: twelve cloud vendors, fake | ✅ tested offline against stubbed SDK clients, with one hand curated catalogue of 122 LLM ids (`roboglot list-models`). 🧪 two of those LLMs have driven a real robot, the SO-101 arm: OpenAI's `gpt-6-astra` and `gpt-6-sol`. No OpenRouter LLM has answered a real Roboglot request: its chat requests have only reached a stand-in on 127.0.0.1, through the real `openai` SDK |
@@ -889,7 +887,6 @@ uv pip install "roboglot[microduck]"                     # then a body: or lerob
 uv pip install "roboglot[robots]"                        # or all eight at once, each with the SDK its real backend needs
 uv pip install "roboglot[microduck-camera]"              # the duck plus its WebRTC camera
 uv pip install "roboglot[lerobot-vla]"                   # the arm's policy server: LeRobot, torch and transformers, Python 3.12 or 3.13
-uv pip install "roboglot[ui]"                            # the page in a browser or on a phone, roboglot ui: Streamlit
 uv tool install "roboglot[onboard]"                      # on a robot's own computer: roboglot onboard, Robot Passport, with --python 3.12 on JetPack 6
 uv pip install "roboglot[anthropic]"                     # the brain: or openai, gemini, grok, mistral, deepseek, cohere, qwen, kimi, glm, meta, openrouter, all
 git clone https://github.com/rokbenko/roboglot && cd roboglot && uv sync   # contributors: the core and all eight adapters, editable
@@ -974,7 +971,6 @@ Cloud or local, same command. [Pilot LLMs](#pilot-llms), in the section on model
 |---|---|
 | `roboglot run <task>` or `roboglot run --goal "..."` | Run a task. `--robot` picks the body (a spec or a registered name) and `--llm` the pilot as `VENDOR[:LLM]`. `--team` runs several at once, and `--dry-run` sends nothing. `--image` and `--by-hand` are told in the [Quickstart](#from-the-terminal), `--play`, `--no-play`, `--policy-url`, `--accept-other-frame`, `--no-async-chunks` and `--controller` in [Configuration](#configuration), and `--price`, `--map-address` and the exit codes below this table. `roboglot run --help` has the rest, grouped |
 | `roboglot drive` | Drive one robot (`--robot`), one command at a time: a verb, a preset walk, or a goal for the pilot (`--llm`). `--map-address` works as on `run`. See [Drive it yourself](#drive-it-yourself) |
-| `roboglot ui` | A page in the browser for what `run` and `drive` do. `--bind 0.0.0.0` reaches it from a phone on the same Wi-Fi, and `--new-token` makes the token it asks for anew. Needs `roboglot[ui]`. See [From a browser or a phone](#from-a-browser-or-a-phone) |
 | `roboglot validate tasks/*.glot` | Check task files against the spec and a robot's manifest (`--robot`, a registered name or a spec, repeatable, `--robots` for a team, or the file's own `robots:` if it has one). Exits 1 with field level errors. `--json` prints one object per file and keeps the same exit code. See [The `.glot` file](#the-glot-file) |
 | `roboglot serve-mcp` | Expose a robot (`--robot <adapter>:<backend>` or a registered name), or a team of them with `--robots name=<adapter>:<backend>,...` or `--team NAME` for a stored one, as MCP tools over stdio. `--yes` allows confirm gated verbs but never a `dangerous` one. `--policy-url`, `--accept-other-frame`, `--no-async-chunks` and `--map-address` work as on `run`, and it refuses `--controller`, since over MCP the client is the pilot |
 | `roboglot policy list\|serve\|check\|endpoint` | A learned policy for the arm, in a process of its own, so no Roboglot command loads a checkpoint beside the arm's serial bus. `run --policy-url` points the arm at a server, and `--policy-url hf:NAME` at an endpoint. `endpoint up NAME --policy OWNER/NAME@REVISION` starts one on a GPU Hugging Face bills by the hour, and asks before it bills. Roboglot has never created one. See [docs/guides/policies.md](docs/guides/policies.md) |
@@ -1232,28 +1228,6 @@ A prompt, `drive> `, takes one command at a time. An empty Enter, `stop`, `halt`
 - **Anything else is a goal** for the pilot (`--llm`, or the robot's own if it is registered with one), flown as a run of its own. It takes the flags `roboglot run` takes for one, given once for the session, `--controller vla`, `--policy-url` and `--memory` among them, and asks you what a run asks at its terminal.
 
 The session's record is a run directory `roboglot log` replays. Lines piped in run one at a time and are recorded as a pipe's, never a person's. The guide, with a captured session: [docs/guides/drive.md](docs/guides/drive.md).
-
-### From a browser or a phone
-
-```bash
-uv pip install "roboglot[ui]"
-roboglot ui
-```
-
-<p align="center">
-  <img src="https://raw.githubusercontent.com/rokbenko/roboglot/main/docs/assets/ui-goal.png" alt="The roboglot ui page in a browser. A sidebar shows the working folder and that nothing is running. The Goal screen holds the task file open-duck-scout, one of those that ship with Roboglot, above a Run button, then the last frame the run saved, an orange ball close up in the mock's camera, beside the run's steps as a terminal narrates them, then a green box reading success: walked up and reported, and the run's folder." width="640">
-  <br>
-  <sub>The Goal screen after the bundled <code>open-duck-scout</code> on the Open Duck Mini's mock, <code>open_duck:mock</code>, with the scripted pilot, which needs no key (<a href="docs/assets/README.md">how it was made</a>).</sub>
-</p>
-
-`roboglot ui` opens a page in your browser for what `roboglot run` and `roboglot drive` do.
-
-- **Setup** is where you choose a robot and its pilot, with every option of both commands under them. It shows the command to type at a terminal for the same run.
-- **Goal** gives the robot one goal, and **Chat** goal after goal. Each goal is `roboglot run` and each chat is `roboglot drive`, the CLI's own commands in processes of their own.
-- **Questions** come with a Yes and a No, and a Stop floats over every screen while anything runs.
-- **Runs, Robots, Memory and Policies** are the run folders, the registry, what each robot remembers and the policy servers.
-
-**From a phone on the same Wi-Fi**, start it with `roboglot ui --bind 0.0.0.0` and scan the QR code it prints. Without `--bind` it listens on this computer alone. Every address it prints carries the page's token, which the page asks every visitor for, this computer's own browser too, because a Yes clicked in it counts as a person's. The guide, with the phone's steps and what the page does not do yet: [docs/guides/web-ui.md](docs/guides/web-ui.md).
 
 ### What it remembers
 

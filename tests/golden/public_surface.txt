@@ -50,7 +50,6 @@ flag      roboglot drive --memory / --no-memory <switch>
 flag      roboglot drive --memory-dir <str>
 flag      roboglot drive --runs-dir <str> = "runs"
 flag      roboglot drive --run-name <str>
-flag      roboglot drive --front <str> = "terminal" (hidden)
 command   roboglot list-adapters
 flag      roboglot list-adapters --json <switch>
 command   roboglot list-models
@@ -341,7 +340,6 @@ flag      roboglot run --memory-dir <str>
 flag      roboglot run --registry-dir <str>
 flag      roboglot run --log / --no-log <switch>
 flag      roboglot run --log-prompt / --no-log-prompt <switch>
-flag      roboglot run --front <str> = "terminal" (hidden)
 command   roboglot serve-mcp
 flag      roboglot serve-mcp --robot, -r <str>
 flag      roboglot serve-mcp --robots <str>
@@ -390,11 +388,6 @@ command   roboglot team show
 argument  roboglot team show NAME <str> (required)
 flag      roboglot team show --registry-dir <str>
 flag      roboglot team show --json <switch>
-command   roboglot ui
-flag      roboglot ui --bind <str> = "127.0.0.1"
-flag      roboglot ui --port <int> = 8501
-flag      roboglot ui --browser / --no-browser <switch> = true
-flag      roboglot ui --new-token <switch>
 command   roboglot validate
 argument  roboglot validate GLOTFILES <list[str]> (required)
 flag      roboglot validate --quiet, -q <switch>
@@ -628,7 +621,6 @@ extra     roboglot[robots]
 extra     roboglot[rosarm]
 extra     roboglot[rosbridge]
 extra     roboglot[toddlerbot]
-extra     roboglot[ui]
 extra     roboglot[xlerobot]
 extra     roboglot[yolo]
 package   roboglot-alohamini

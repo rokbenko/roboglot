@@ -1,6 +1,6 @@
-"""What connecting each real backend takes, as the core catalogue says it for the page
-`roboglot ui`, held to the transport modules' own code: the page can never show a default address
-or a token variable the transport does not use (`roboglot.adapters.catalogue.Connect`)."""
+"""What connecting each real backend takes, as the core catalogue says it for the README's table
+of real robots, held to the transport modules' own code: the table can never show a default
+address or a token variable the transport does not use (`roboglot.adapters.catalogue.Connect`)."""
 
 from __future__ import annotations
 
@@ -9,8 +9,8 @@ from types import SimpleNamespace
 
 import pytest
 
+from roboglot.adapters import factory
 from roboglot.adapters.catalogue import ADAPTERS, BY_NAME, Connect
-from roboglot.adapters.factory import _connect_of
 from roboglot.perception import is_mock
 
 BLOCKS = {info.name: info.connect for info in ADAPTERS}
@@ -19,7 +19,7 @@ BLOCKS = {info.name: info.connect for info in ADAPTERS}
 def test_every_real_backend_of_the_ten_says_how_to_connect_it_and_no_mock_does() -> None:
     for info in ADAPTERS:
         # a backend described on an adapter is bound code its make() refuses until somebody names
-        # a date (ADR-0076): there is nothing to connect yet, so the page offers no fields for it
+        # a date (ADR-0076): there is nothing to connect yet, so it has no block
         refused = {b for b, tier in info.tiers.items() if tier.name == "described"}
         real = sorted(b for b in info.backends if not is_mock(b) and b not in refused)
         assert sorted(info.connect) == real, info.name
@@ -33,8 +33,7 @@ def test_every_real_backend_of_the_ten_says_how_to_connect_it_and_no_mock_does()
 
 def test_the_alohamini_setup_names_the_commit_roboglot_read() -> None:
     """What a stop has to say depends on upstream's commit, and upstream's newest release is a host
-    Roboglot cannot read. The setup page said to install upstream on the robot and named no
-    commit."""
+    Roboglot cannot read. The block said to install upstream on the robot and named no commit."""
     from roboglot_alohamini import upstream_api as up
 
     zmq = BY_NAME["alohamini"].connect["zmq"]
@@ -43,7 +42,7 @@ def test_the_alohamini_setup_names_the_commit_roboglot_read() -> None:
 
 def test_the_described_row_connects_nothing() -> None:
     """Its backends are bodies Roboglot drives no part of (ADR-0077): nothing to connect, and a
-    page offering an address field for one would be a claim the body cannot keep."""
+    row saying how to connect one would be a claim the body cannot keep."""
     described = BY_NAME["described"]
     assert described.kind == "described" and not described.connect
     assert not any(is_mock(b) for b in described.backends)
@@ -103,25 +102,28 @@ def test_a_body_that_takes_no_token_names_no_variable() -> None:
 
 
 def test_the_arm_says_before_any_check_that_a_connect_drops_its_torque_for_a_moment() -> None:
-    """`roboglot robot list --probe`, which the page's check is, takes torque off every motor of
-    the arm as it connects, and an arm holding itself up can drop: the page says so first."""
+    """`roboglot robot list --probe`, like every connect, takes torque off every motor of the arm
+    as it connects, and an arm holding itself up can drop: the README's table says so first."""
     assert "torque off every motor" in BLOCKS["lerobot"]["real"].caution
     assert "hold an arm" in BLOCKS["lerobot"]["real"].caution
 
 
-def test_a_third_partys_connect_is_read_from_its_own_module() -> None:
-    block = Connect(address="a serial port", default=None, example="COM3", on_robot="nothing")
-    module = SimpleNamespace(
-        CONNECT={
-            "real": block,
-            "net": {"address": "tcp://HOST:1", "default": "tcp://x:1", "example": "tcp://x:1"},
-            "broken": {"not": "a field"},
-        }
+def test_a_third_partys_connect_is_read_no_more_and_its_adapter_lists_as_before(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Only the page `roboglot ui` showed a third party's `CONNECT`, beside its address field, and
+    the page went in 0.37.0. Nothing reads one now: a module that still declares one builds its
+    row as before, with no connect block, and the `Connect` it builds at import, `docs` and all,
+    still builds, since the class stays for the blocks of the eight Roboglot publishes."""
+    block = Connect(
+        address="a serial port",
+        default=None,
+        example="COM3",
+        on_robot="nothing",
+        docs="https://example.com/mybot#Roboglot",
     )
-    found = _connect_of(module)
-    assert found["real"] is block
-    assert found["net"].default == "tcp://x:1"
-    assert "broken" not in found, "help that cannot be read is left out, the adapter kept"
-    assert _connect_of(SimpleNamespace()) == {}
-    assert _connect_of(SimpleNamespace(CONNECT=["not", "a", "mapping"])) == {}
-    assert _connect_of(SimpleNamespace(CONNECT="tcp://x:1")) == {}
+    module = SimpleNamespace(BACKENDS=("mock", "real"), CONNECT={"real": block})
+    monkeypatch.setattr(factory, "_module", lambda _name: module)
+    found = factory.info("mybot")
+    assert found.backends == ("mock", "real")
+    assert found.connect == {}, "a third party's block is read again, which nothing shows"

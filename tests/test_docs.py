@@ -2756,10 +2756,9 @@ def test_every_onboard_subcommand_a_page_names_is_one_roboglot_has() -> None:
 # ── Robot Passport on the robot's own computer (0.29.0) ─────────────────────────────────
 
 #: What 0.29.0 removed from Robot Passport, spelled the way the pages and the help offered it.
-#: Narrow on purpose: the page `roboglot ui` still prints a QR code for a phone, the team's MQTT bus
-#: stays, and a robot's sealed owner key lives at `keys/owner.json` under its own directory, so
-#: none of `qr`, `mqtt` or `owner.json` alone is a needle. The old key directory was
-#: `~/.roboglot/keys/`, which is what the last two catch.
+#: Narrow on purpose: the team's MQTT bus stays, and a robot's sealed owner key lives at
+#: `keys/owner.json` under its own directory, so neither `mqtt` nor `owner.json` alone is a
+#: needle. The old key directory was `~/.roboglot/keys/`, which is what the last two catch.
 _RETIRED_PASSPORT_SPELLINGS = (
     "roboglot passport serve",
     "roboglot passport qr",
@@ -4330,21 +4329,18 @@ def test_the_page_holds_what_the_script_writes(script, page: str) -> None:
         )
 
 
-def test_the_connect_tables_have_a_row_for_every_real_backend() -> None:
-    """The web page's guide and the README each show what connecting a robot takes, from the
-    blocks Setup shows beside its address field. The test above holds both to what
-    scripts/connect_docs.py writes, and a renderer that dropped a row would agree with itself, so
-    the rows are read off the pages here."""
+def test_the_connect_table_has_a_row_for_every_real_backend() -> None:
+    """The README shows what connecting a robot takes, from the catalogue's connect blocks. The
+    test above holds it to what scripts/connect_docs.py writes, and a renderer that dropped a row
+    would agree with itself, so the rows are read off the page here."""
     from roboglot.adapters.catalogue import ADAPTERS
 
-    guide = (DOCS / "guides" / "web-ui.md").read_text(encoding="utf-8")
     table = README.split("<!-- generated: real-robots", 1)[1].split("<!-- end generated", 1)[0]
     rows = [line for line in table.splitlines() if line.startswith("| [")]
     assert len(rows) == len(ADAPTERS)
     for info, row in zip(ADAPTERS, rows, strict=True):
         assert f"(docs/adapters/{info.name}/README.md)" in row and f"`{info.extra}`" in row, row
         for backend, block in info.connect.items():
-            assert f"| `{info.name}:{backend}` |" in guide, f"no row for {info.name}:{backend}"
             assert f"`{info.name}:{backend}`" in row and block.example in row, row
 
 

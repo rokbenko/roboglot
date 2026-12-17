@@ -29,7 +29,7 @@ vendor hosts but did not train, because what matters is that the vendor answers 
 OpenRouter is the one vendor whose list here is not the whole of what it takes (`OPEN_ENDED`). It
 is a router: its ids name other vendors' LLMs (`anthropic/claude-opus-5.5`), hundreds of them,
 and the list changes by the week. Its tuple below is a short selection that gives `--llm
-openrouter` a default, shell completion and the browser something to offer. An id it leaves out is
+openrouter` a default, and shell completion something to offer. An id it leaves out is
 checked against OpenRouter's own public list when a run starts rather than refused here, unless
 the factory refuses its spelling first (ADR-0050).
 

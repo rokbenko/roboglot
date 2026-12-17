@@ -29,9 +29,9 @@ from roboglot.adapters.base import AdapterError, RestResult
 from roboglot.agent.images import load_task_images
 from roboglot.agent.loop import (
     CUT_OFF,
+    GOAL_STOP,
     KILL_SWITCH,
     REPROMPT,
-    STOP_BUTTON,
     AgentLoop,
     RunConfig,
     run_glot,
@@ -53,7 +53,7 @@ from roboglot.agent.providers.gemini import parse_response as gemini_answer
 from roboglot.agent.providers.openai import parse_response as chat_answer
 from roboglot.agent.providers.openai import parse_responses, render_messages
 from roboglot.agent.transcript import Transcript
-from roboglot.front import PAGE_GONE
+from roboglot.front import TERMINAL_GONE
 from roboglot.glotfile.schema import Budgets, GlotFile
 from roboglot.passport_courtesy import PAUSE_S
 from roboglot.perception.base import Detection
@@ -761,7 +761,7 @@ async def test_a_stop_ends_a_turn_stuck_reading_the_body_and_the_teardown_still_
 ) -> None:
     """A turn's observation awaited the state, the frames and the detector with no race against
     the abort, unlike the LLM's calls. Every stop but a second Ctrl-C only sets the flag (the
-    first Ctrl-C, the page's Stop, a failed heartbeat, a drive session's newer command, the
+    first Ctrl-C, a goal's terminal's stop, a failed heartbeat, a drive session's newer command, the
     onboard service and a team), so a run waiting on a camera or a link that never answered
     stayed waiting, and a team or an onboard goal has no second press. Now the reads are raced
     against the abort, the run ends aborted on the abort's own reason, and the teardown's stop
@@ -2716,28 +2716,28 @@ async def test_a_press_during_the_count_after_a_failed_beat_still_moves_nothing(
 
 
 @pytest.mark.parametrize("when", ["before the count", "during the count"])
-async def test_the_pages_stop_after_a_failed_beat_still_moves_nothing(
+async def test_a_stop_from_a_goals_terminal_after_a_failed_beat_still_moves_nothing(
     tmp_path: Path, when: str
 ) -> None:
-    """Behind the page nobody is the run's `person`, and the count had only the abort's reason to
-    go by. The page's Stop names no reason once the abort is set, so after a failed beat a Stop
-    before the count or during it was lost, and the arm folded under the page's own word that the
-    Stop stops it. The page tells the run a person stopped it now, whatever set the abort first.
-    The real page front, bound to the run as `roboglot run --front jsonl` binds it."""
+    """Under `roboglot onboard goal` nobody is the run's `person`, and the count had only the
+    abort's reason to go by. A stop from the goal's terminal names no reason once the abort is
+    set, so after a failed beat one before the count or during it was lost, and the arm folded
+    under the hand that stopped it. The goal's front tells the run a person stopped it now,
+    whatever set the abort first. The real front, bound to the run as the onboard service binds
+    it, with no stop named in the count, as the service builds its runs."""
     import io
 
     from roboglot.front import Channel, Front
-    from roboglot.release import STOPS_ON_THE_PAGE
 
     mock = LeRobotMock(rest_pose=ARM_REST)
-    page = Front(Channel(io.StringIO()), "run")
+    goal = Front(Channel(io.StringIO()), "onboard goal", quit_now=lambda: None)
     loops: list[AgentLoop] = []
     fails = _a_beat_fails(mock, loops)
     stopped: list[str] = []
 
     async def stop() -> None:
         await fails()
-        page.stop()
+        goal.stop()
         stopped.append(when)
         await asyncio.sleep(HEARD_WITHIN_S)
 
@@ -2756,16 +2756,14 @@ async def test_the_pages_stop_after_a_failed_beat_still_moves_nothing(
     mock.sleep = counting  # type: ignore[method-assign]
     mock.reads_at_rest = reading  # type: ignore[method-assign]
     loop = AgentLoop(
-        _plain_arm_run(
-            mock, tmp_path, heartbeat_period_s=QUICK_BEAT_S, count_stops=STOPS_ON_THE_PAGE
-        )
+        _plain_arm_run(mock, tmp_path, heartbeat_period_s=QUICK_BEAT_S, count_stops=None)
     )
     loops.append(loop)
-    page.bind(loop, asyncio.get_running_loop())
+    goal.bind(loop, asyncio.get_running_loop())
     with contextlib.suppress(Exception):
         await asyncio.wait_for(loop.run(), HANG_S)
     assert stopped == [when], stopped
-    assert "rest" not in mock.sequence, f"folded after the page's Stop: {mock.sequence}"
+    assert "rest" not in mock.sequence, f"folded after the goal's stop: {mock.sequence}"
     assert mock.sequence[-1] == "close", mock.sequence
     notes = [e["text"] for e in _events(loop.run_dir, "note")]
     assert AgentLoop.STOPPED_BEFORE_THE_FIRST_FOLD in notes, notes
@@ -3454,10 +3452,10 @@ def test_the_loop_is_told_when_stderr_refuses_its_own_line(
     writer: bool, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """`_on_stderr` hands back a stderr that refused its line, for the run's own error and for
-    `RunResult.record_incomplete`, which the page and the exit code carry. Under a run's writer
-    the write was made later, on its thread, and its refusal only counted with the console's lines
-    that could not be shown, so the page was told the record was incomplete and not that stderr
-    refused to say so too. The writer's refusal is handed back now, as one made here always was,
+    `RunResult.record_incomplete`, which the exit code carries. Under a run's writer the write was
+    made later, on its thread, and its refusal only counted with the console's lines that could
+    not be shown, so the record was said to be incomplete and not that stderr refused to say so
+    too. The writer's refusal is handed back now, as one made here always was,
     where it comes within the wait for it (`ui.HELD_WRITE_S`, long enough here for any machine)."""
     from roboglot import ui
     from tests.support import UNTIL_WITHIN_S
@@ -7342,6 +7340,38 @@ def test_the_field_a_team_holds_its_members_with_is_the_last_of_the_run_s_config
     assert names[-1] == "wait_for_team", names[-3:]
 
 
+def test_every_callback_a_run_calls_is_one_something_in_the_package_hands_it() -> None:
+    """`RunConfig.on_frame`, a live view the loop handed the steering camera's picture at every
+    frame, outlived the page that set it: nothing in the package set it any more, and two
+    branches of the loop called it for no run. A field of `RunConfig` the loop calls is one some
+    code in `roboglot/` hands a run, by name in a `RunConfig(...)` or a `replace(...)`, or the
+    call is a branch no run takes."""
+    import ast
+
+    import roboglot
+    from roboglot.agent import loop as loop_module
+
+    called = {
+        node.func.attr
+        for node in ast.walk(ast.parse(Path(loop_module.__file__).read_text(encoding="utf-8")))
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and isinstance(node.func.value, ast.Attribute)
+        and node.func.value.attr == "cfg"
+    }
+    handed: set[str] = set()
+    for path in Path(roboglot.__file__).parent.rglob("*.py"):
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if not isinstance(node, ast.Call):
+                continue
+            func = node.func
+            name = func.id if isinstance(func, ast.Name) else getattr(func, "attr", None)
+            if name in ("RunConfig", "replace"):
+                handed |= {keyword.arg for keyword in node.keywords if keyword.arg}
+    assert called, "the loop calls no field of its config, so this reads the wrong module"
+    assert called <= handed, f"called by the loop and handed by nothing: {sorted(called - handed)}"
+
+
 def _later(answer: bool) -> Callable[[str], Awaitable[bool]]:
     """A person who answers `answer` from a coroutine, as a drive session's goal asks the person
     driving while the session goes on reading lines."""
@@ -9189,13 +9219,13 @@ async def test_a_run_shows_the_pilot_the_places_its_body_knows(
 async def test_a_fall_warning_nobody_answers_ends_the_run_as_a_no_and_records_no_answer(
     tmp_path: Path,
 ) -> None:
-    """A question taken back, the page gone or a stop while it waited, has not said anybody
-    is watching, and nobody said they were not: the run ends as a no ends it, and no `prompt`
-    row names an answer nobody gave."""
+    """A question taken back, the goal's terminal gone or a stop while it waited, has not said
+    anybody is watching, and nobody said they were not: the run ends as a no ends it, and no
+    `prompt` row names an answer nobody gave."""
     from roboglot.front import QuestionWithdrawn
 
     def withdrawn(_why: str) -> bool:
-        raise QuestionWithdrawn("the page went away")
+        raise QuestionWithdrawn(TERMINAL_GONE)
 
     withdrawn.asks_a_person = True  # type: ignore[attr-defined]
     run_dir = tmp_path / "gone"
@@ -9208,15 +9238,15 @@ async def test_a_fall_warning_nobody_answers_ends_the_run_as_a_no_and_records_no
 async def test_a_fall_warning_a_stop_takes_back_ends_the_run_for_the_stop(
     tmp_path: Path,
 ) -> None:
-    """The page's Stop pressed while the run asks whether anybody is watching: the question is
-    taken back, and the run ends for the Stop, which is what happened, rather than for a
-    question nobody answered."""
+    """A stop from the goal's terminal while the run asks whether anybody is watching: the
+    question is taken back, and the run ends for the stop, which is what happened, rather than
+    for a question nobody answered."""
     from roboglot.front import QuestionWithdrawn
 
     loops: list[AgentLoop] = []
 
     def stopped(_why: str) -> bool:
-        loops[0].stop_reason = STOP_BUTTON  # as `roboglot.front` names its stop, then sets the flag
+        loops[0].stop_reason = GOAL_STOP  # as `roboglot.front` names its stop, then sets the flag
         loops[0].executor.abort.set()
         raise QuestionWithdrawn("the run was stopped")
 
@@ -9224,22 +9254,22 @@ async def test_a_fall_warning_a_stop_takes_back_ends_the_run_for_the_stop(
     run_dir = tmp_path / "stopped"
     run_dir.mkdir()
     loops.append(AgentLoop(_fall_blind(tmp_path / "stopped", stopped, run_dir=run_dir)))
-    with pytest.raises(Aborted, match=rf"^{STOP_BUTTON}$"):
+    with pytest.raises(Aborted, match=rf"^{GOAL_STOP}$"):
         await loops[0].run()
     assert _prompts(Transcript.read(run_dir / "transcript.jsonl")) == [], "nobody said no"
 
 
 @pytest.mark.parametrize(
     ("reason", "stops_the_fold"),
-    [(STOP_BUTTON, True), (PAGE_GONE, False)],
-    ids=["the page's Stop", "the page went away"],
+    [(GOAL_STOP, True), (TERMINAL_GONE, False)],
+    ids=["a stop from the goal's terminal", "the goal's terminal went away"],
 )
-async def test_the_page_stop_ends_a_fold_nobody_asked_for_and_the_page_leaving_does_not(
+async def test_a_goals_stop_ends_a_fold_nobody_asked_for_and_its_terminal_leaving_does_not(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reason: str, stops_the_fold: bool
 ) -> None:
-    """The page's Stop is a person's press, as the kill switch's is, so it stops the fold a run
-    that ended by itself makes. A page that went away is nobody pressing anything, and like a
-    team stopping its members it leaves the fold to go on to the pose."""
+    """A stop from the goal's terminal is a person's press, as the kill switch's is, so it stops
+    the fold a run that ended by itself makes. A terminal that went away is nobody pressing
+    anything, and like a team stopping its members it leaves the fold to go on to the pose."""
     began, _folds = _slow_teardown_fold(monkeypatch, 30.0 if stops_the_fold else 0.2)
     mock = LeRobotMock(rest_pose=ARM_REST)
     loop = AgentLoop(
@@ -9283,18 +9313,18 @@ STOPPED_WITHIN_S = 10.0
 TEAMS_STOP = "stopped by the team: duck raised RuntimeError: no socket"
 
 
-async def _end_the_run(loop: AgentLoop, mock: LeRobotMock, ended_by: str, page: Any = None) -> None:
+async def _end_the_run(loop: AgentLoop, mock: LeRobotMock, ended_by: str, goal: Any = None) -> None:
     """Set the run's abort as `ended_by` does: a beat of the heartbeat that fails, a reason of
-    another's (`TEAMS_STOP`), the real page's Stop, or the kill switch's press as the CLI's switch
-    makes it, telling the run (`a_person_stopped`) and then setting the abort."""
+    another's (`TEAMS_STOP`), a real stop from a goal's terminal, or the kill switch's press as the
+    CLI's switch makes it, telling the run (`a_person_stopped`) and then setting the abort."""
     if ended_by == "a failed beat":
         await _a_beat_fails(mock, [loop])()
     elif ended_by == "another reason":
         loop.stop_reason = TEAMS_STOP
         loop.executor.abort.set()
-    elif ended_by == "the page's stop":
-        assert page is not None
-        page.stop()
+    elif ended_by == "the goal's stop":
+        assert goal is not None
+        goal.stop()
     else:  # the switch's press, as `KillSwitch._fire` tells the run and then sets the abort
         loop.a_person_stopped()
         loop.executor.abort.set()
@@ -9310,9 +9340,9 @@ async def _the_fold_after(
 ) -> tuple[AgentLoop, LeRobotMock, float]:
     """A plain run of the arm that waits on its LLM until `ended_by` sets the abort
     (`_end_the_run`), then, once the fold it ends with has begun, a press by `pressed_by` (None for
-    none). The presses: the switch's or a team's (`a_person_stopped`), the page's Stop, or `q` read
-    off a real `KillSwitch` by the person at the terminal. Returns the loop, the arm and the
-    seconds from the fold's start to the run's end."""
+    none). The presses: the switch's or a team's (`a_person_stopped`), a stop from a goal's
+    terminal, or `q` read off a real `KillSwitch` by the person at the terminal. Returns the loop,
+    the arm and the seconds from the fold's start to the run's end."""
     import io
 
     from roboglot.front import Channel, Front
@@ -9320,7 +9350,11 @@ async def _the_fold_after(
     began, _folds = _slow_teardown_fold(monkeypatch, fold_s)
     mock = LeRobotMock(rest_pose=ARM_REST)
     pilot = StallingProvider()
-    page = Front(Channel(io.StringIO()), "run") if "page" in f"{ended_by} {pressed_by}" else None
+    goal = (
+        Front(Channel(io.StringIO()), "onboard goal", quit_now=lambda: None)
+        if "goal" in f"{ended_by} {pressed_by}"
+        else None
+    )
     person = SwitchedPerson(mock) if pressed_by == "q" else None
     loop = AgentLoop(
         RunConfig(
@@ -9334,21 +9368,21 @@ async def _the_fold_after(
     )
     if person is not None:
         person.switch = KillSwitch(loop.executor.abort)
-    if page is not None:
-        page.bind(loop, asyncio.get_running_loop())
+    if goal is not None:
+        goal.bind(loop, asyncio.get_running_loop())
     clock = asyncio.get_running_loop()
     folding: list[float] = []
 
     async def end_then_press() -> None:
         await pilot.asked.wait()
-        await _end_the_run(loop, mock, ended_by, page)
+        await _end_the_run(loop, mock, ended_by, goal)
         await began.wait()
         folding.append(clock.time())
         if pressed_by == "the switch":
             loop.a_person_stopped()
-        elif pressed_by == "the page":
-            assert page is not None
-            page.stop()
+        elif pressed_by == "the goal's terminal":
+            assert goal is not None
+            goal.stop()
         elif pressed_by == "q":
             assert person is not None
             person.press()
@@ -9364,11 +9398,11 @@ async def _the_fold_after(
     ("ended_by", "pressed_by"),
     [
         ("a failed beat", "the switch"),
-        ("a failed beat", "the page"),
+        ("a failed beat", "the goal's terminal"),
         ("a failed beat", "q"),
         ("another reason", "the switch"),
         ("the switch", "the switch"),
-        ("the page's stop", "the page"),
+        ("the goal's stop", "the goal's terminal"),
     ],
 )
 async def test_a_fresh_press_stops_the_fold_a_run_ends_with_whatever_ended_the_run(
@@ -9378,7 +9412,7 @@ async def test_a_fresh_press_stops_the_fold_a_run_ends_with_whatever_ended_the_r
     came, that fold had nothing watching it, so a press during it went unheard and the arm went on
     folding under the hand that pressed. A fresh press stops it now, as it stops every other fold:
     the arm held where it is with its torque on, and the record says the fold was stopped. Heard
-    from the switch at a terminal, a team's switch, `q`, and the page's Stop alike."""
+    from the switch at a terminal, a team's switch, `q`, and a goal's terminal alike."""
     loop, mock, took = await _the_fold_after(
         tmp_path, monkeypatch, ended_by=ended_by, pressed_by=pressed_by
     )
@@ -9389,7 +9423,7 @@ async def test_a_fresh_press_stops_the_fold_a_run_ends_with_whatever_ended_the_r
     assert mock.torque is True and mock.close_note is not None, "nothing was let go of"
 
 
-@pytest.mark.parametrize("pressed_by", ["the switch", "the page"])
+@pytest.mark.parametrize("pressed_by", ["the switch", "the goal's terminal"])
 async def test_a_press_stops_the_last_fold_at_once_not_at_its_watchs_next_look(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pressed_by: str
 ) -> None:
@@ -9408,7 +9442,7 @@ async def test_a_press_stops_the_last_fold_at_once_not_at_its_watchs_next_look(
     assert mock.torque is True and mock.close_note is not None, "nothing was let go of"
 
 
-@pytest.mark.parametrize("ended_by", ["the switch", "the page's stop"])
+@pytest.mark.parametrize("ended_by", ["the switch", "the goal's stop"])
 async def test_the_press_that_ended_a_run_is_no_press_during_its_last_fold(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ended_by: str
 ) -> None:

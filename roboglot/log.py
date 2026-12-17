@@ -153,41 +153,24 @@ def a_person_was_asked(asker: object) -> bool:
 
 
 A_PERSON = "a person"
-A_PAGE = "the page's channel"
 A_PIPE = "a pipe"
 STANDING = "a standing answer"
 """What `who_answered` names beside `--yes` and a team's standing answer, which each carry
-their own name (`answers_as`): a person really asked, an answer that came over the page's
-channel, the CLI's own question answered with no terminal under it, and any other callable that
-answers without asking anybody."""
-
-PAGE_CHANNEL = "web"
-"""The channel the page `roboglot ui` serves answers on (`roboglot.front.CHANNEL`). Whatever
-starts a run with `--front jsonl` answers on it too, and Roboglot cannot tell the page from any
-other program that does, so a record names such an answer as the channel's (`A_PAGE`) and never
-as a person's. What an answer there allows is a person's all the same (`a_person_was_asked`)."""
-
-
-def answered_over(channel: object, person: str = A_PERSON) -> str:
-    """Who a record names for an answer `a_person_was_asked` let through, from the channel it
-    came on (`asked_on`): `A_PAGE` for the page's, and `person` for any other, the terminal and
-    `roboglot onboard goal` among them. `person` is the word the caller's sentence uses for one,
-    `a person` unless it says `a human`."""
-    return A_PAGE if channel == PAGE_CHANNEL else person
+their own name (`answers_as`): a person really asked, the CLI's own question answered with no
+terminal under it, and any other callable that answers without asking anybody."""
 
 
 def who_answered(asker: object) -> str:
     """What answered a question put to `asker`, in the words a record names it with.
 
-    `a person`, or `the page's channel` for an answer that came over it (`answered_over`), only
-    where `a_person_was_asked` says one was, so the name is held to the same rule as a `prompt`
-    row. Otherwise what said it without asking anybody: the name an asker carries as
-    `answers_as` (`--yes`, a team's standing answer), `a pipe` for the CLI's own question put
-    where no person is at the terminal, since its mark is a check made at the time of asking and
-    it said nobody was there, and `a standing answer` for anything else, which claims nobody.
-    `assess.answered_by` is this, beside the `human` the gate reads."""
+    `a person`, only where `a_person_was_asked` says one was, so the name is held to the same
+    rule as a `prompt` row. Otherwise what said it without asking anybody: the name an asker
+    carries as `answers_as` (`--yes`, a team's standing answer), `a pipe` for the CLI's own
+    question put where no person is at the terminal, since its mark is a check made at the time
+    of asking and it said nobody was there, and `a standing answer` for anything else, which
+    claims nobody. `assess.answered_by` is this, beside the `human` the gate reads."""
     if a_person_was_asked(asker):
-        return answered_over(getattr(asker, "channel", None))
+        return A_PERSON
     named = getattr(asker, "answers_as", None)
     if isinstance(named, str) and named:
         return named
@@ -197,9 +180,9 @@ def who_answered(asker: object) -> str:
 
 
 def asked_on(asker: object) -> dict[str, str]:
-    """Where the person was asked, for a `prompt` row, wherever the asker names a channel: `web`
-    for the page `roboglot ui` serves (`roboglot.front`). Empty for the terminal's own questions, so
-    every row a terminal wrote reads as it always has."""
+    """Where the person was asked, for a `prompt` row, wherever the asker names a channel:
+    `onboard` for a goal given at `roboglot onboard goal` (`roboglot.front`). Empty for the
+    terminal's own questions, so every row a terminal wrote reads as it always has."""
     channel = getattr(asker, "channel", None)
     return {"channel": channel} if isinstance(channel, str) and channel else {}
 
@@ -1394,12 +1377,10 @@ def render_call(events: list[LogEvent]) -> list[str]:
 
 
 __all__ = [
-    "A_PAGE",
     "A_PERSON",
     "A_PIPE",
     "MAX_BURST",
     "MCP_LOG_MAX_LINES",
-    "PAGE_CHANNEL",
     "PROGRESS_S",
     "STANDING",
     "ConsoleLog",
@@ -1410,7 +1391,6 @@ __all__ = [
     "LoggedTransport",
     "Sink",
     "Tally",
-    "answered_over",
     "call_lines",
     "cap_lines",
     "capture_sink",

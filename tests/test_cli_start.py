@@ -5,7 +5,7 @@ for. Typer 0.29 loads pydantic for a command's help by itself, which Roboglot ca
 help is held to loading none of them that Typer's own help does not. Every real command still gets
 them before it runs, for a reason that has nothing to do with speed: on Windows a DLL loading
 behind a read pending on a pipe waits for the next line, so nothing may first load them after a
-command has started reading stdin (`front._waiting_reader`)."""
+command has started reading stdin (`cli._load_what_a_command_needs`)."""
 
 from __future__ import annotations
 

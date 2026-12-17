@@ -8,11 +8,11 @@ verbs that move, no limits, no safety authority. The loader builds the `RobotMan
 `report_state` and `stop` as its only verbs, and a pilot handed one is told so in its prompt.
 
 The catalogue's last row lists the bodies as its backends, so every path that reads an
-adapter's name, `--robot`, the registry, a team's roster, `roboglot ui`, reaches one through this
-module as it reaches any other body. The few that must not treat one as a robot to drive ask
+adapter's name, `--robot`, the registry, a team's roster, reaches one through this module as it
+reaches any other body. The few that must not treat one as a robot to drive ask
 `roboglot.adapters.factory.drives`: the fallback when no robot is named, a probe, the registry's
-door, the page's connect fields. The list of bodies a task could go to, and `announce`, ask the
-manifest's `extras.described`.
+door. The list of bodies a task could go to, and `announce`, ask the manifest's
+`extras.described`.
 """
 
 from __future__ import annotations

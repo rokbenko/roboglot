@@ -414,7 +414,7 @@ class RobotSession:
     come before it, and nothing of such a body was moved or held."""
     say_count: Callable[[str], None] | None = None
     """Where the count before an arm's first fold is said (`release.count_hands_away`):
-    `roboglot drive` says it on its terminal or its page. None is this server's log, all an MCP
+    `roboglot drive` says it on its terminal. None is this server's log, all an MCP
     session has at its connect."""
     count_stops: str | None = None
     """What stops that count, in the words of whoever hears it, or None where they have none to

@@ -52,7 +52,7 @@ jobs:
             pytest pytest-asyncio pytest-timeout pytest-xdist hatchling pyzmq opencv-python-headless
       - name: Which versions this run is about
         shell: bash
-        run: uv pip freeze --python "$PY" | grep -iE '^(numpy|pillow|pydantic|mcp|rich|typer|cryptography|segno)=='
+        run: uv pip freeze --python "$PY" | grep -iE '^(numpy|pillow|pydantic|mcp|rich|typer|cryptography)=='
       - name: The whole suite on them
         shell: bash
         run: |

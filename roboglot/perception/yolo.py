@@ -43,8 +43,8 @@ def default_weights() -> Path:
 
     Roboglot's home is the folder `ROBOGLOT_REGISTRY_DIR` names, else `~/.roboglot`. One that a
     project's `.env` named is not used (`registry.named_by_dotenv`), since it would put the
-    weights in a folder the project chose, its own among them. The default home is used instead,
-    the way `roboglot ui` keeps its token in the home the shell names."""
+    weights in a folder the project chose, its own among them. The default home is used
+    instead."""
     from roboglot.registry import DEFAULT_DIR, named_by_dotenv, registry_dir
 
     home = Path(DEFAULT_DIR).expanduser() if named_by_dotenv() else registry_dir()

@@ -26,9 +26,6 @@ HEAVY = (
     # the machine. Blocked here in a process of its own rather than checked for in this one: the
     # suite imports it wherever it is installed.
     "openai",
-    # The page `roboglot ui` serves: the CLI, and every plain module the page is built on, import
-    # without it, and only `roboglot ui` itself asks for it, naming the extra.
-    "streamlit",
     # The Bluetooth half of `roboglot onboard`, Linux only, from the onboard extra: the radio's
     # seam, its sim and its pure parts import without them, and asking for the real radio
     # names the extra, or the platform, before anything that needs them is imported.
@@ -49,12 +46,7 @@ import roboglot.lan.discover
 import roboglot.team.mqtt_bus
 import roboglot.registry
 import roboglot.agent.loop
-import roboglot.webui
-import roboglot.webui.catalog
-import roboglot.webui.jobs
-import roboglot.webui.launch
-import roboglot.webui.options
-import roboglot.webui.probe
+import roboglot.front
 from roboglot.adapters.catalogue import DESCRIBED_BODIES
 from roboglot.adapters.factory import BACKENDS, RobotSpec, describe, list_adapters, make_adapter
 rows = list_adapters()

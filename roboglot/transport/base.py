@@ -171,11 +171,11 @@ class RobotState(BaseModel):
 TEXT_FROM_A_ROBOT_MAX = 4000
 """The most characters a run keeps of what a robot's software says in one answer, where that text
 enters: an intent's reason (`Ack.reason`), or the result of a verb an adapter's own code runs
-(`roboglot.verbs.registry.registry_from_manifest`). As many as the page keeps of any string it
-is sent (`roboglot.front.TEXT_CAP`). A daemon's error, a refusal or a line a maker's script
-printed is a sentence or two and is kept whole; past this it is a dump, and the record, the step
-line and the pilot's next prompt get its start and how much was cut. A summary Roboglot's own
-code writes is never held to it."""
+(`roboglot.verbs.registry.registry_from_manifest`). As many as a goal's connection keeps of any
+string it is sent (`roboglot.front.TEXT_CAP`). A daemon's error, a refusal or a line a maker's
+script printed is a sentence or two and is kept whole; past this it is a dump, and the record, the
+step line and the pilot's next prompt get its start and how much was cut. A summary Roboglot's
+own code writes is never held to it."""
 
 
 def within_the_bound(text: str) -> str:

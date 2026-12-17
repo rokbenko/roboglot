@@ -288,7 +288,7 @@ policy sends, so the policy could never move it.
   instruction in turn, and then asks you whether the arm did it ([the arm's
   page](../adapters/lerobot/README.md#a-scripted-pilot-that-a-person-judges---controller-vla)).
 * **A goal in `roboglot drive`** given `--policy-url` does as a `--goal` run does, asking you at
-  its keyboard or in the page. Under `--controller vla` each line you type is its one
+  its keyboard. Under `--controller vla` each line you type is its one
   instruction ([guides/drive.md](drive.md#a-vla-pilot-a-line-at-a-time)).
 
 #### Wait for every chunk, if you want to compare

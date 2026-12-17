@@ -68,9 +68,9 @@ def _policy_token() -> Path:
     return Path(os.path.expanduser(protocol.DEFAULT_TOKEN_FILE))
 
 
-def _ui_token_folder() -> Path:
-    """Where `roboglot ui` keeps its token when the registry folder came from a `.env`: the
-    registry's default, under the home, on purpose."""
+def _registry_default() -> Path:
+    """Where YOLO's weights go when the registry folder came from a `.env`: the registry's
+    default, under the home, on purpose (`perception.yolo`)."""
     from roboglot.registry import DEFAULT_DIR
 
     return Path(DEFAULT_DIR).expanduser()
@@ -78,7 +78,7 @@ def _ui_token_folder() -> Path:
 
 def _home() -> Path:
     """The home itself, as `Path.home()` gives it: what `roboglot`'s `_home_relative` measures a
-    printed path against, and what Streamlit's settings (the ui job) are kept under."""
+    printed path against."""
     return Path.home()
 
 
@@ -102,7 +102,7 @@ ROADS: dict[str, Callable[[], Path]] = {
     "lerobot-calibration": _lerobot_calibration,
     "sim-air": _sim_air,
     "policy-token": _policy_token,
-    "ui-token-folder": _ui_token_folder,
+    "registry-default": _registry_default,
     "duck-config": _duck_config,
     "home": _home,
     "expanded-home": _expanded_home,
