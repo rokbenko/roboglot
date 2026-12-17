@@ -2472,14 +2472,6 @@ def _front_refusal(
     return None
 
 
-def _warn(text: str) -> None:
-    """A warning said before a run starts: on the terminal as always, and to the page as a
-    notice where one is reading (`roboglot.front`)."""
-    ui.console.print(_warn_line(text), soft_wrap=True)
-    if _FRONT is not None:
-        _FRONT.notice(text)
-
-
 def _frame_hook(front: Front | None) -> Any:
     """The run's frame callback: the page's, or none."""
     return front.frame if front is not None else None

@@ -434,6 +434,22 @@ def _no_price_override(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
+def _no_decision_llm_line(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Whoever used a decision LLM may still have its lines in the `.env` the CLI loads in its root
+    callback, and the CLI names each variable that went with them that it finds set
+    (`roboglot.cli._GONE_WITH_THE_DECISION_LLMS`), on stderr and in the saved terminal's header.
+    Left alone, every command a test invoked on that machine would open with that sentence, so a
+    test reading the output, or parsing it as JSON, would fail there and nowhere else, and a name a
+    `.env` put in the environment would stay there for every later test. Empty reads as unset to
+    the warning, and unlike `delenv` it survives `load_dotenv`, which does not overwrite a name
+    already in the environment. The tests of the warning set the name they test themselves."""
+    from roboglot.cli import _GONE_WITH_THE_DECISION_LLMS
+
+    for name in _GONE_WITH_THE_DECISION_LLMS:
+        monkeypatch.setenv(name, "")
+
+
+@pytest.fixture(autouse=True)
 def _no_extra_body(monkeypatch: pytest.MonkeyPatch) -> None:
     """`ROBOGLOT_EXTRA_BODY` adds fields to every request an OpenAI-compatible provider sends, so
     one line in a developer's `.env` would reach every test in this suite that reads a request

@@ -21,6 +21,7 @@ are at the end. The three `ROBOGLOT_TRACE*` names have theirs in `tests/test_cli
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import pytest
@@ -309,3 +310,30 @@ def test_a_variable_that_went_with_the_decision_llms_is_named_once_when_it_is_se
         f"{name} no longer does anything and this run ignores it: it went with the decision LLMs, "
         "so delete it"
     ], said
+
+
+def test_a_dotenv_that_still_names_them_reaches_no_other_tests_output(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Whoever used a decision LLM may keep all ten in the `.env` the CLI loads in its root
+    callback. The suite once stopped blanking them (`tests/conftest.py`), and on that machine
+    every command a test invoked opened with the line above, so a test reading the output, or
+    parsing it as JSON, failed there and nowhere else. With a `.env` naming all ten where a
+    command runs, its output names none of them, and the `.env` adds none of them to the
+    environment the tests after it share."""
+    (tmp_path / ".env").write_text(
+        "".join(f"{name}=1\n" for name in GONE_WITH_THE_DECISION_LLMS), encoding="utf-8"
+    )
+    monkeypatch.chdir(tmp_path)
+    try:
+        result = runner.invoke(app, ["list-verbs", "--robot", "microduck:mock", "--json"])
+    finally:
+        # `load_dotenv` writes the environment behind monkeypatch's back, so what it added would
+        # outlive this test
+        added = [name for name in GONE_WITH_THE_DECISION_LLMS if os.environ.get(name)]
+        for name in added:
+            del os.environ[name]
+    assert result.exit_code == 0, result.output
+    assert added == [], "the .env put these in the environment every later test shares"
+    said = result.output + result.stderr
+    assert [name for name in GONE_WITH_THE_DECISION_LLMS if name in said] == [], said
