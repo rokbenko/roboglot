@@ -43,7 +43,9 @@ over a `Barrier` (`roboglot_caap.runner.barrier`) that turns them into chunks. W
 - **Done is a chunk with `done` set**, after the program returned `"done"`. Every other ending
   raises `ProgramError`, which ends the segment `error` with the reason as its text: a program
   that returned anything else, raised, ran out of either clock, held the arm too long, answered
-  too slowly, or that its host refused or ended.
+  too slowly, or that its host refused or ended. The sandbox's refusal, where its child cannot
+  cap itself (`SandboxRefused`, ADR-0084), is the reason in the host's own words. An episode
+  ended by `reset` or `close` is `stopped`, whatever its host says of the stop after it.
 
 `EpisodeRecord` is the runner's own account of each episode, for whatever judges it.
 """
@@ -61,7 +63,7 @@ from dataclasses import dataclass, field
 from typing import Any, Protocol
 
 from roboglot_caap.runner.barrier import PATIENCE_S, Barrier, Ending, Link, Request, Stopped
-from roboglot_caap.runner.policy_host import PolicyHost
+from roboglot_caap.runner.policy_host import PolicyHost, SandboxRefused
 from roboglot_caap.runner.sandbox import check_ast
 from roboglot_caap.so101.senses import Senses
 from roboglot_caap.so101.skills import Skills
@@ -99,8 +101,10 @@ LOG_LINES = 400
 
 class Host(Protocol):
     """What runs a program: `PolicyHost`, or a test's stand-in. `run_policy` runs `src` to its
-    end and calls `skills` for it, on the calling thread, and `stop` kills whatever it started,
-    from any thread."""
+    end and calls `skills` for it, on the calling thread, and `stop` kills whatever it started.
+    The runner calls `stop` from a thread of its own while `run_policy` runs, again and again
+    until the program's thread ends (`KILL_S`), since a program that thinks calls no skill that
+    could unwind it."""
 
     def run_policy(
         self, src: str, skills: Any, *, timeout_s: float | None = None
@@ -460,6 +464,10 @@ class _Episode:
             )
         except Stopped:
             pass  # whoever stopped it set the ending
+        except SandboxRefused as e:
+            # the host's own words, whole. A stop from `_kill` while the host waits for its child
+            # reads as one too, and the ending the stop set first is the one that holds.
+            ending = Ending("refused", f"the program's host would not run it: {e}")
         except Exception as e:
             ending = (
                 Ending("host", f"the program's host raised {_said(e)}")
