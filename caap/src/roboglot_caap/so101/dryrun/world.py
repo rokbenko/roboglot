@@ -48,15 +48,15 @@ What it leaves out:
   bowl, and onto the wall when it overlaps one, where it stays, outside the bowl, because no rule
   can say which way MuJoCo would have tipped it (a note says so). One let go of inside a wall is
   lifted onto it, since nothing stops a held item passing through a wall. Let go of on the move, it
-  falls straight down all the same, and where CaaP's throw would have taken it elsewhere a note
-  says so: thrown at the speed the carry gave it over its last step (20 ms here, where CaaP's carry
-  stepped every 2 ms), clipped as CaaP clipped it, under MuJoCo's gravity, and judged where its
-  footprint would be when its bottom came down past the walls' top, before which it touches
-  nothing. So a program that lets go on the move can pass here and fail in CaaP's simulator, or the
-  other way round. The seed program reaches none of this on its four placements: it lets go of the
-  cube with the arm at rest, at 0.15 mm/s, and the jaws' tip 7 cm above the table over the bowl's
-  centre, its footprint well inside the walls, and where a grasp failed the cube never left the
-  table.
+  falls straight down all the same, and where CaaP's throw would have brought it down on something
+  else, a note says so: thrown at the speed the carry gave it over its last step (20 ms here, where
+  CaaP's carry stepped every 2 ms), clipped as CaaP clipped it, under MuJoCo's gravity, and judged
+  where its footprint would be when its bottom came down past the walls' top, before which it
+  touches nothing. So a program that lets go on the move can pass here and fail in CaaP's
+  simulator, or the other way round. The seed program reaches none of this on its four placements:
+  it lets go of the cube moving at 0.15 mm/s, the arm at rest, with the jaws' tip 7 cm above the
+  table over the bowl's centre, its footprint well inside the walls, and where a grasp failed the
+  cube never left the table.
 - **Contact.** The arm touches nothing, itself included, and items never touch each other. CaaP's
   arm never touched the table, the bowl or the cube either (line 38), but near the base CaaP's
   simulator stopped poses where the wrist camera's mount meets the shoulder and the upper arm,
