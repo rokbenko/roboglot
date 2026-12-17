@@ -411,7 +411,9 @@ class Skills:
         one whose last goal went out whole is over, with the servos holding its target. An arm
         that went less than half the way the loop's goals sent it in a round has stopped against
         something: the measure is the cap's own step, so a small cap is told from a stop as well
-        as a large one. `again` False sends nothing more, for a move that sent nothing.
+        as a large one. `again` False sends nothing more, for a move that sent nothing. A gripper
+        move that `_in_rounds` ended before its last goal falls short of `target` too, and its
+        target goes out the same way: the squeeze a close ends on.
 
         `jaws` also waits, with nothing sent, until the jaws stand still, for `JAWS_SETTLE_S` at
         the most: a real gripper arrives well after its goal, and a lift that starts on time

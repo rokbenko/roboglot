@@ -23,8 +23,8 @@ waits" is paused, and none of the work it plans is built.
 | The package `roboglot-caap`, installed with `roboglot[caap]` | yes | yes: built and checked with the workspace's other packages | does not apply |
 | The arm's chain as a table of numbers, and the planner over it | yes: `so101/chain.py` and `so101/kinematics.py` | yes: the chain held to MuJoCo's answers and the planner to CaaP's own, both read from committed files | no |
 | The sandbox a program runs in | yes, from CaaP 0.1 | on Windows, with CaaP's red-team suite. On Linux and macOS the host refuses to start a program, and a test shows it | does not apply |
-| The skills a program calls, and the runner that plays a program as a policy | the skills, from CaaP 0.1, and not the runner yet | not yet: the sandbox's tests answer a program's calls with stand-ins, and no test drives the skills themselves | no |
-| The dry run of a program | not yet | not yet | does not apply |
+| The skills a program calls, and the runner that plays a program as a policy | yes: the skills from CaaP 0.1, reworked for Roboglot's loop, and `runner/program.py` | yes, over the dry run's simulated arm: through the sandbox on Windows, and with a stand-in for it on every system | no |
+| The dry run of a program | yes: `so101/dryrun/`, the arm's real backend over a simulated follower, with CaaP's placements, draws, attach rule and judge, and no physics engine | yes: CaaP's seed program ends as CaaP recorded on placements 100, 104, 126 and 139, on Windows, where the sandbox runs it, and the world's detections match those captured from CaaP's simulator | does not apply |
 | A program served by `roboglot policy serve --policy program:PATH` | not yet | not yet | no |
 | The cell: an arm's poses, spots, travel and speeds | not yet | not yet | no |
 | The loop in which an LLM writes, tests and revises a program | no | no | no |

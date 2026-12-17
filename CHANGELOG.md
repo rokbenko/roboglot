@@ -16,6 +16,8 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   arm through Roboglot's real backend. So far it holds CaaP's sandbox, which reads a program
   before anything runs it and runs it in a child process of its own, the 18 calls a program may
   make of the arm, and CaaP's planner on the arm's chain as a table of numbers, with no MuJoCo.
+  A runner plays a program as a policy on Roboglot's loop, and a dry run plays one through the
+  arm's real backend over a simulated arm, with CaaP's cube, bowl and judge.
   The sandbox runs programs on Windows only for now, in a child that caps its own memory and CPU
   time first, and refuses every program on Linux and macOS. It adds no command and no `--robot`,
   it is no adapter, and the core never imports it
@@ -29,7 +31,7 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   ([ADR-0081](docs/adr/0081-caap-joins-as-a-tenth-package-and-a-program-reaches-the-arm-as-a-policy.md)).
   A dry run tries a program on the arm's real backend over a simulated follower, inside that
   package alone, and holding it to CaaP's own simulator waits, with the loop in which an LLM writes
-  programs and every benchmark
+  programs and the rest of CaaP's roadmap
   ([ADR-0082](docs/adr/0082-the-test-bench-is-the-real-backend-over-a-simulated-follower.md)). The
   SO-101's chain is a table of numbers in the tree, and the description it is read from stays out
   ([ADR-0083](docs/adr/0083-the-arms-chain-is-a-table-of-numbers-and-its-description-stays-out.md)).
