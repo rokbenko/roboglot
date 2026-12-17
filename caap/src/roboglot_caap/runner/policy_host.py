@@ -72,7 +72,19 @@ CHILD_CPU_S = 600  # CPU seconds before the OS ends a child nobody is waiting fo
 
 # the only environment variables the child inherits: no API keys, no tokens, no user paths
 _ENV_KEEP = frozenset(
-    {"SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "PATH", "PATHEXT", "TEMP", "TMP", "TMPDIR", "LANG", "LC_ALL", "PYTHONHOME"}
+    {
+        "SYSTEMROOT",
+        "SYSTEMDRIVE",
+        "WINDIR",
+        "PATH",
+        "PATHEXT",
+        "TEMP",
+        "TMP",
+        "TMPDIR",
+        "LANG",
+        "LC_ALL",
+        "PYTHONHOME",
+    }
 )
 
 
@@ -174,7 +186,9 @@ def _check_durations(name: str, args: list[Any], kwargs: dict[str, Any]) -> None
     from roboglot_caap.so101.skills import Skills
 
     try:
-        bound = inspect.signature(getattr(Skills, name)).bind_partial(None, *args, **kwargs).arguments
+        bound = (
+            inspect.signature(getattr(Skills, name)).bind_partial(None, *args, **kwargs).arguments
+        )
     except (TypeError, AttributeError):
         return  # wrong arity or an unknown name: the Skills object reports that itself
     seconds = [bound.get(key) for key in ("duration", "duration_s")]
@@ -183,8 +197,14 @@ def _check_durations(name: str, args: list[Any], kwargs: dict[str, Any]) -> None
             if isinstance(waypoint, (list, tuple)) and len(waypoint) > 4:
                 seconds.append(waypoint[4])
     for value in seconds:
-        if isinstance(value, (int, float)) and not isinstance(value, bool) and value > MAX_DURATION_S:
-            raise _Rejected(f"a duration of {value:g} s is longer than the {MAX_DURATION_S:g} s limit")
+        if (
+            isinstance(value, (int, float))
+            and not isinstance(value, bool)
+            and value > MAX_DURATION_S
+        ):
+            raise _Rejected(
+                f"a duration of {value:g} s is longer than the {MAX_DURATION_S:g} s limit"
+            )
 
 
 def _check_value(value: Any, depth: int, budget: list[int]) -> None:
@@ -253,7 +273,9 @@ def _bound_log(lines: list[str]) -> list[str]:
     """At most MAX_LOG_LINES lines and MAX_LOG_CHARS characters; keep the head and the tail."""
     if len(lines) > MAX_LOG_LINES:
         half = MAX_LOG_LINES // 2
-        lines = lines[:half] + [f"... {len(lines) - MAX_LOG_LINES} lines omitted ..."] + lines[-half:]
+        lines = (
+            lines[:half] + [f"... {len(lines) - MAX_LOG_LINES} lines omitted ..."] + lines[-half:]
+        )
     total, kept = 0, []
     for line in lines:
         total += len(line)
@@ -307,7 +329,9 @@ class PolicyHost:
         """Check, run one policy to completion in a fresh child, tear it down."""
         errors = check_ast(src, mode="policy")
         if errors:
-            return HostResult(ok=False, error="static check failed", traceback_tail="\n".join(errors))
+            return HostResult(
+                ok=False, error="static check failed", traceback_tail="\n".join(errors)
+            )
         self.start(skills)
         try:
             return self._execute({"op": "run_policy", "src": src}, timeout_s)
@@ -349,7 +373,9 @@ class PolicyHost:
         """Run a few statements in the persistent namespace; `returned` is repr of a last expression."""
         errors = check_ast(code, mode="snippet")
         if errors:
-            return HostResult(ok=False, error="static check failed", traceback_tail="\n".join(errors))
+            return HostResult(
+                ok=False, error="static check failed", traceback_tail="\n".join(errors)
+            )
         if self._proc is None or self._proc.poll() is not None:
             return HostResult(ok=False, error="sandbox is not running; call start(skills)")
         return self._execute({"op": "exec", "src": code}, timeout_s)
@@ -466,12 +492,18 @@ class PolicyHost:
         while True:
             now = time.monotonic()
             if result.safety_stop and stop_deadline is None:
-                stop_deadline = now + STOP_GRACE_S  # the stop is final; do not let the policy dawdle
-            remaining = min(deadline, stop_deadline if stop_deadline is not None else deadline) - now
+                stop_deadline = (
+                    now + STOP_GRACE_S
+                )  # the stop is final; do not let the policy dawdle
+            remaining = (
+                min(deadline, stop_deadline if stop_deadline is not None else deadline) - now
+            )
             if remaining <= 0:
                 self._kill()
                 if stop_deadline is not None and stop_deadline <= deadline:
-                    result.error = "safety stop: the policy kept running after the stop and was killed"
+                    result.error = (
+                        "safety stop: the policy kept running after the stop and was killed"
+                    )
                 else:
                     result.timed_out = True
                     result.error = f"timed out after {now - t0:.1f} s"
@@ -498,11 +530,15 @@ class PolicyHost:
             total += len(line)
             if total > MAX_TOTAL_CHARS:
                 self._kill()
-                result.error = f"the policy sent more than {MAX_TOTAL_CHARS // (1024 * 1024)} MB in one run"
+                result.error = (
+                    f"the policy sent more than {MAX_TOTAL_CHARS // (1024 * 1024)} MB in one run"
+                )
                 break
             data = _parse_line(line)
             if data is None:
-                if line.startswith('{"op"'):  # our own framing, but unreadable: do not wait for a reply
+                if line.startswith(
+                    '{"op"'
+                ):  # our own framing, but unreadable: do not wait for a reply
                     self._kill()
                     result.error = "the sandbox sent a malformed protocol message"
                     break
@@ -531,7 +567,9 @@ class PolicyHost:
 
     def _finish(self, data: dict[str, Any], result: HostResult) -> None:
         returned, error = data.get("returned"), data.get("error")
-        result.returned = None if returned is None else _clean(returned, MAX_RETURNED_CHARS, one_line=True)
+        result.returned = (
+            None if returned is None else _clean(returned, MAX_RETURNED_CHARS, one_line=True)
+        )
         result.error = None if error is None else _clean(error, MAX_ERROR_CHARS, one_line=True)
         result.traceback_tail = _clean_traceback(data.get("traceback", ""))
         result.log.extend(_clean_lines(data.get("printed", "")))
@@ -540,7 +578,10 @@ class PolicyHost:
     def _handle_call(self, data: dict[str, Any], result: HostResult) -> None:
         name = data.get("name")
         call_id = data.get("id")
-        reply: dict[str, Any] = {"op": "result", "id": call_id if isinstance(call_id, int) else None}
+        reply: dict[str, Any] = {
+            "op": "result",
+            "id": call_id if isinstance(call_id, int) else None,
+        }
         if result.safety_stop:
             reply.update(ok=False, safety=True, error="SafetyStop: the arm is stopped")
         elif not isinstance(name, str) or name not in SKILL_NAMES:
@@ -552,7 +593,9 @@ class PolicyHost:
                 if isinstance(value, PlanResult):
                     try:
                         self._issued.add(value)
-                    except TypeError:  # unhashable field: that plan cannot be executed, the call itself is fine
+                    except (
+                        TypeError
+                    ):  # unhashable field: that plan cannot be executed, the call itself is fine
                         pass
                 reply.update(ok=True, value=_encode(value))
             except _Rejected as exc:
@@ -560,9 +603,13 @@ class PolicyHost:
             except SafetyStop as exc:
                 result.safety_stop = True
                 self._latched = True
-                reply.update(ok=False, safety=True, error=f"SafetyStop: {_clean(exc, 200, one_line=True)}")
+                reply.update(
+                    ok=False, safety=True, error=f"SafetyStop: {_clean(exc, 200, one_line=True)}"
+                )
             except Exception as exc:  # a skill bug must never hang the child
-                reply.update(ok=False, error=_clean(f"{type(exc).__name__}: {exc}", 500, one_line=True))
+                reply.update(
+                    ok=False, error=_clean(f"{type(exc).__name__}: {exc}", 500, one_line=True)
+                )
         self._send(reply)
 
     def _call_arguments(self, name: str, data: dict[str, Any]) -> tuple[list[Any], dict[str, Any]]:
@@ -581,7 +628,9 @@ class PolicyHost:
             plan = args[0] if args else kwargs.get("plan")
             # a plan the child made up (a tagged dict, or a refused plan with `ok` flipped) is not a plan
             if not isinstance(plan, PlanResult) or plan not in self._issued:
-                raise _Rejected("execute() takes the plan object returned by plan(); this was not one")
+                raise _Rejected(
+                    "execute() takes the plan object returned by plan(); this was not one"
+                )
         _check_durations(name, args, kwargs)
         return args, kwargs
 
@@ -600,7 +649,10 @@ class PolicyHost:
                     continue
                 if math.isfinite(seconds):
                     marks[_clean(key, 80, one_line=True)] = seconds
-            logged = [_clean(x, MAX_LOG_LINE_CHARS, one_line=True) for x in list(data.get("log", []))[-5_000:]]
+            logged = [
+                _clean(x, MAX_LOG_LINE_CHARS, one_line=True)
+                for x in list(data.get("log", []))[-5_000:]
+            ]
             refusals = [_clean(x, 80, one_line=True) for x in list(data.get("refusals", []))[:200]]
         except Exception:
             result.log = _bound_log(result.log)
@@ -706,7 +758,12 @@ def _limit_child_resources(memory_mb: int = CHILD_MEMORY_MB, cpu_s: float = CHIL
         k32 = ctypes.WinDLL("kernel32", use_last_error=True)
         k32.CreateJobObjectW.argtypes = [ctypes.c_void_p, wintypes.LPCWSTR]
         k32.CreateJobObjectW.restype = wintypes.HANDLE
-        k32.SetInformationJobObject.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD]
+        k32.SetInformationJobObject.argtypes = [
+            wintypes.HANDLE,
+            ctypes.c_int,
+            ctypes.c_void_p,
+            wintypes.DWORD,
+        ]
         k32.SetInformationJobObject.restype = wintypes.BOOL
         k32.AssignProcessToJobObject.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
         k32.AssignProcessToJobObject.restype = wintypes.BOOL
@@ -724,17 +781,23 @@ def _limit_child_resources(memory_mb: int = CHILD_MEMORY_MB, cpu_s: float = CHIL
         info.BasicLimitInformation.ActiveProcessLimit = 1
         info.BasicLimitInformation.PerProcessUserTimeLimit = int(cpu_s * 10_000_000)  # 100 ns units
         info.ProcessMemoryLimit = int(memory_mb) * 1024 * 1024
-        if not k32.SetInformationJobObject(job, 9, ctypes.byref(info), ctypes.sizeof(info)):  # 9 = extended limits
+        if not k32.SetInformationJobObject(
+            job, 9, ctypes.byref(info), ctypes.sizeof(info)
+        ):  # 9 = extended limits
             return False
         if not k32.AssignProcessToJobObject(job, k32.GetCurrentProcess()):
             return False
-        k32.SetErrorMode(0x0001 | 0x0002 | 0x8000)  # no critical-error, GP-fault or open-file dialogs
+        k32.SetErrorMode(
+            0x0001 | 0x0002 | 0x8000
+        )  # no critical-error, GP-fault or open-file dialogs
         return True
     except Exception:
         return False
     finally:
         # leave no ctypes behind for anything that might get hold of sys.modules later
-        for name in [n for n in sys.modules if n in ("ctypes", "_ctypes") or n.startswith("ctypes.")]:
+        for name in [
+            n for n in sys.modules if n in ("ctypes", "_ctypes") or n.startswith("ctypes.")
+        ]:
             sys.modules.pop(name, None)
 
 
@@ -744,7 +807,19 @@ _BLOCKED_EVENT_PREFIXES = (
     "marshal.", "multiprocessing.", "pty.", "resource.",
 )  # fmt: skip
 _BLOCKED_IMPORTS = frozenset(
-    {"socket", "_socket", "ctypes", "_ctypes", "winreg", "msvcrt", "_winapi", "ssl", "_ssl", "multiprocessing", "mmap"}
+    {
+        "socket",
+        "_socket",
+        "ctypes",
+        "_ctypes",
+        "winreg",
+        "msvcrt",
+        "_winapi",
+        "ssl",
+        "_ssl",
+        "multiprocessing",
+        "mmap",
+    }
 )
 _CODE_SUFFIXES = (".py", ".pyc", ".pyd", ".dll", ".so")
 
@@ -791,7 +866,9 @@ def _install_audit_guard() -> None:
                 isinstance(flags, int) and bool(flags & write_flags)
             )
             if writing or isinstance(path, int):
-                raise PermissionError("writing files and opening descriptors is blocked in the policy sandbox")
+                raise PermissionError(
+                    "writing files and opening descriptors is blocked in the policy sandbox"
+                )
             try:
                 full = os.path.normcase(os.path.realpath(os.fsdecode(path)))
             except Exception:
@@ -814,7 +891,9 @@ def _install_audit_guard() -> None:
 def _child_main() -> None:
     proto_in = sys.stdin
     proto_out = sys.stdout
-    sys.stdout = _BoundedStdout()  # whatever the code prints is captured, bounded, and never corrupts the protocol
+    sys.stdout = (
+        _BoundedStdout()
+    )  # whatever the code prints is captured, bounded, and never corrupts the protocol
     ids = itertools.count(1)
     import ast  # noqa: F401 - imported now so that no import is left for later (the audit guard forbids them)
 
@@ -843,7 +922,9 @@ def _child_main() -> None:
             }
         )
         if len(message) > MAX_MESSAGE_CHARS:
-            raise ValueError(f"argument rejected: the call is larger than {MAX_MESSAGE_CHARS // 1024} KB")
+            raise ValueError(
+                f"argument rejected: the call is larger than {MAX_MESSAGE_CHARS // 1024} KB"
+            )
         proto_out.write(message + "\n")
         proto_out.flush()
         while True:
@@ -872,7 +953,9 @@ def _child_main() -> None:
             call.__name__ = name
             return call
 
-    def restricted_import(name: str, globals: Any = None, locals: Any = None, fromlist: Any = (), level: int = 0) -> Any:
+    def restricted_import(
+        name: str, globals: Any = None, locals: Any = None, fromlist: Any = (), level: int = 0
+    ) -> Any:
         if name == "math" and level == 0:
             return math
         raise ImportError(f"import of {name!r} is not allowed")
@@ -885,7 +968,9 @@ def _child_main() -> None:
     def tail(exc: BaseException) -> str:
         """Only the policy's own frames, with source lines: that is what the LLM needs to repair it."""
         frames = [
-            f for f in traceback.extract_tb(exc.__traceback__) if f.filename in ("<policy>", "<snippet>")
+            f
+            for f in traceback.extract_tb(exc.__traceback__)
+            if f.filename in ("<policy>", "<snippet>")
         ]
         lines = [f"line {f.lineno}, in {f.name}: {_clip(f.line or '', 200)}" for f in frames]
         lines.append(_clip(f"{type(exc).__name__}: {exc}", 600))

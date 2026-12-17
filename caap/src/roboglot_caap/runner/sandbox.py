@@ -64,7 +64,21 @@ MATH_NAMES = frozenset(_public_names(math))
 # loaders and modules are not in the set, so `gen.gi_frame.f_back.f_globals` and `math.sys` are rejected.
 ALLOWED_ATTRIBUTES = frozenset(
     (
-        _public_names(str, bytes, list, tuple, dict, set, frozenset, int, float, complex, bool, range, slice(0))
+        _public_names(
+            str,
+            bytes,
+            list,
+            tuple,
+            dict,
+            set,
+            frozenset,
+            int,
+            float,
+            complex,
+            bool,
+            range,
+            slice(0),
+        )
         | {"args"}  # except ... as e: e.args; not with_traceback, add_note, obj, name, value ...
         | MATH_NAMES
         | set(SKILL_NAMES)
@@ -172,7 +186,9 @@ class _Checker(ast.NodeVisitor):
                 continue
             if name.startswith("_"):
                 # `from math import __loader__ as L` would hand the policy the import machinery
-                self.err(node, f"`from math import {_short(name)}` is not allowed (no underscore names)")
+                self.err(
+                    node, f"`from math import {_short(name)}` is not allowed (no underscore names)"
+                )
             elif name not in MATH_NAMES:
                 self.err(node, f"`math` has no function or constant `{_short(name)}`")
             self.check_binding(node, alias.asname)
@@ -228,7 +244,9 @@ class _Checker(ast.NodeVisitor):
                     num, ast.Constant
                 ):
                     if isinstance(num.value, int) and num.value > 10_000:
-                        if not (isinstance(seq, ast.Constant) and isinstance(seq.value, (int, float))):
+                        if not (
+                            isinstance(seq, ast.Constant) and isinstance(seq.value, (int, float))
+                        ):
                             self.err(node, "sequence repeat is too large")
         self.generic_visit(node)
 

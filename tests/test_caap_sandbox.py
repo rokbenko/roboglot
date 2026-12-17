@@ -137,7 +137,9 @@ def test_exception_reports_the_policy_source_line():
 
 @pytest.mark.serial
 def test_timeout_kills_the_child():
-    src = "PARAMS = {}\ndef run(s):\n    for i in range(10 ** 12):\n        pass\n    return 'done'\n"
+    src = (
+        "PARAMS = {}\ndef run(s):\n    for i in range(10 ** 12):\n        pass\n    return 'done'\n"
+    )
     t0 = time.monotonic()
     result = PolicyHost(timeout_s=1.5).run_policy(src, FakeSkills())
     assert result.timed_out and not result.ok
