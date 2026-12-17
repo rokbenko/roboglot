@@ -419,11 +419,12 @@ def _refused(what: str, detail: str = "") -> SandboxRefused:
 
 # ------------------------------------------------------------------------------------ parent side
 class PolicyHost:
-    """One thread drives a host: start(), exec_snippet(), run_policy() and stop() are never called
-    from two threads at once. To end a run from outside, stop the arm: its skills then raise
-    SafetyStop, which the host latches, and a program still running STOP_GRACE_S later is killed.
-    A stop() from another thread while start() waits for the child would end that wait as a
-    SandboxRefused, which it is not."""
+    """One thread drives a host: start(), exec_snippet() and run_policy() are never called from two
+    threads at once. stop() may come from any thread at any time, as the program runner's reset
+    and close send it: it kills the child that runs, and a start() it lands in ends with no child
+    left running, as a SandboxRefused, since the host ran no program. To end a run from outside
+    and leave the program its grace, stop the arm instead: its skills then raise SafetyStop, which
+    the host latches, and a program still running STOP_GRACE_S later is killed."""
 
     def __init__(
         self,
@@ -439,6 +440,11 @@ class PolicyHost:
         self.cwd = Path(cwd) if cwd else None
         self.python = python or sys.executable
         self._proc: subprocess.Popen[str] | None = None
+        # stop() may come from another thread while start() starts a child (the class docstring):
+        # every stop() counts itself under this lock, and start() hands its child over under it
+        # only if no stop() came since it began, so a stop() can never miss the child it ends
+        self._handover = threading.Lock()
+        self._stops = 0
         self._lines: queue.Queue[Any] = queue.Queue()
         self._stderr: deque[str] = deque(maxlen=200)
         self._outbox: queue.Queue[str | None] = queue.Queue()
@@ -464,9 +470,14 @@ class PolicyHost:
     def start(self, skills: Any) -> None:
         """Spawn the child (persistent mode for the agent baseline) and wait until it says it has
         capped itself. A new child clears a safety stop. Raises SandboxRefused, with no child left
-        running: before one starts where a child would hold no caps, and on Windows when the child
-        could not set them all, or did not say within CHILD_START_S that it had."""
-        self.stop()
+        running: before one starts where a child would hold no caps, on Windows when the child
+        could not set them all, or did not say within CHILD_START_S that it had, and when a stop()
+        from another thread came after this start() began."""
+        with self._handover:
+            stops = self._stops
+            old, self._proc = self._proc, None
+        if old is not None:
+            self._reap(old)
         refusal = sandbox_refusal()
         if refusal is not None:
             raise SandboxRefused(refusal)  # before any process starts
@@ -493,7 +504,14 @@ class PolicyHost:
             bufsize=1,
             creationflags=flags,
         )
-        self._proc = proc
+        with self._handover:
+            stopped = self._stops != stops
+            if not stopped:
+                self._proc = proc
+        if stopped:
+            # a stop() from another thread came while this child started and found none to end
+            self._reap(proc)
+            raise _refused("was stopped as it started")
         try:
             threading.Thread(target=self._pump_stdout, args=(proc, lines), daemon=True).start()
             errors = threading.Thread(target=self._pump_stderr, args=(proc, stderr), daemon=True)
@@ -512,14 +530,21 @@ class PolicyHost:
             return HostResult(
                 ok=False, error="static check failed", traceback_tail="\n".join(errors)
             )
-        if self._proc is None or self._proc.poll() is not None:
+        proc = self._proc  # read once: a stop() from another thread may clear it meanwhile
+        if proc is None or proc.poll() is not None:
             return HostResult(ok=False, error="sandbox is not running; call start(skills)")
         return self._execute({"op": "exec", "src": code}, timeout_s)
 
     def stop(self) -> None:
-        proc, self._proc = self._proc, None
-        if proc is None:
-            return
+        """Kill the child that runs, if one does, and close its pipes. Safe from any thread."""
+        with self._handover:
+            self._stops += 1
+            proc, self._proc = self._proc, None
+        if proc is not None:
+            self._reap(proc)
+
+    def _reap(self, proc: subprocess.Popen[str]) -> None:
+        """Kill `proc` and close its pipes, its stdin pump told to end first."""
         self._outbox.put(None)
         try:
             if proc.poll() is None:
@@ -706,7 +731,8 @@ class PolicyHost:
             try:
                 line = self._lines.get(timeout=min(remaining, 0.25))
             except queue.Empty:
-                if self._proc is not None and self._proc.poll() is not None:
+                proc = self._proc  # read once: a stop() from another thread may clear it
+                if proc is not None and proc.poll() is not None:
                     result.error = "sandbox process exited" + self._stderr_tail()
                     break
                 continue
