@@ -20,6 +20,7 @@ from typing import Any
 
 import numpy as np
 import pytest
+
 from roboglot_caap.so101 import chain
 
 REPO = Path(__file__).resolve().parents[1]
