@@ -17,9 +17,19 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   before anything runs it and runs it in a child process of its own, the 18 calls a program may
   make of the arm, and CaaP's planner on the arm's chain as a table of numbers, with no MuJoCo.
   The sandbox runs programs on Windows only for now, in a child that caps its own memory and CPU
-  time first, and refuses every program on Linux and macOS. It adds no command and no `--robot`,
-  it is no adapter, and the core never imports it
+  time first, and refuses every program on Linux and macOS. It adds no `--robot`, it is no
+  adapter, and the core imports it only inside the commands of `roboglot caap`
   ([docs/guides/caap/README.md](docs/guides/caap/README.md)).
+- **`roboglot caap cell new` and `roboglot caap cell show` keep an SO-101's cell.** A cell is the
+  one file of where everything on an arm and its table is, which the programs for the arm are to
+  take every pose, place and limit from, never CaaP's simulator: it lives in the registry as
+  `caap/cells/NAME.yaml`, and a person fills it in at the arm, in `roboglot drive`. `new --robot
+  NAME` writes its template, every value to measure left empty under a line on how to read it,
+  and never writes over a cell. `show --robot NAME` lists every value that is missing or wrong by
+  its field, says where the arm's chain puts the jaws' tip for each pose, spot and mark, fits the
+  joints' offsets from three marks or more measured with a ruler, which it suggests and never
+  writes, and prints the cell's sha256. Both refuse a robot that is not a registered SO-101 on
+  `lerobot:real`, and without `roboglot[caap]` they say to install it.
 
 ### Documentation
 

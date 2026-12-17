@@ -142,13 +142,25 @@ class Trajectory:
 # ------------------------------------------------------------------------------------ kinematics
 class Kinematics:
     """FK, IK and plan validation for one arm. Cheap to call, not thread-safe (it keeps the last
-    Jacobian)."""
+    Jacobian).
+
+    `gripper_vmax_pct_s` is the fastest the planner moves the gripper, in its 0 to 100 a second:
+    CaaP's `GRIPPER_VMAX_PCT_S` unless an arm's cell gives its own, as it gives the arm's speed,
+    which every plan is handed (`vmax_deg_s`)."""
 
     def __init__(
         self,
         joint_map: JointMap | None = None,
         tcp_offset_m: Sequence[float] = (0.0, 0.0, 0.0),
+        *,
+        gripper_vmax_pct_s: float = GRIPPER_VMAX_PCT_S,
     ) -> None:
+        grip = float(gripper_vmax_pct_s)
+        if not (math.isfinite(grip) and grip > 0):
+            raise ValueError(
+                f"gripper_vmax_pct_s must be a speed above 0, not {gripper_vmax_pct_s!r}"
+            )
+        self.gripper_vmax_pct_s = grip
         self.map = joint_map or JointMap()
         self.range_rad = chain.joint_ranges()  # (6, 2)
         offset = np.asarray(POCKET_OFFSET_SITE_M) + np.asarray(tcp_offset_m, dtype=float)
@@ -451,8 +463,8 @@ class Kinematics:
             worst: tuple[float, str, float, float] | None = None  # (ratio, joint, peak, limit)
             full_ratio = 0.0  # the same path at vmax (speed scale 1) gives the physical floor
             for jn, peak in seg_peak.items():
-                lim = GRIPPER_VMAX_PCT_S if jn == "gripper" else v_lim
-                full = GRIPPER_VMAX_PCT_S if jn == "gripper" else float(vmax_deg_s)
+                lim = self.gripper_vmax_pct_s if jn == "gripper" else v_lim
+                full = self.gripper_vmax_pct_s if jn == "gripper" else float(vmax_deg_s)
                 ratio = peak / lim if lim > 0 else float("inf")
                 full_ratio = max(full_ratio, peak / full if full > 0 else 0.0)
                 if ratio > 1.0005 and (worst is None or ratio > worst[0]):
@@ -555,18 +567,24 @@ class Kinematics:
             acc += float(samples) * dt
             stretched.append((w[0], w[1], w[2], w[3], acc, w[5]))
         start = as_array(start_joints)
-        res, traj = self.plan_waypoints(
-            stretched,
-            start,
-            limits,
-            1e6,
-            1.0,
-            dt,
-            workspace=workspace,
-            open_pct=open_pct,
-            closed_pct=closed_pct,
-            tilt_deg=tilt_deg,
-        )
+        # the gripper as free as the arm's 1e6 makes the arm: this plan is for the path's shape
+        # alone, and a gripper slower than CaaP's would find the stretched timing too fast
+        own, self.gripper_vmax_pct_s = self.gripper_vmax_pct_s, math.inf
+        try:
+            res, traj = self.plan_waypoints(
+                stretched,
+                start,
+                limits,
+                1e6,
+                1.0,
+                dt,
+                workspace=workspace,
+                open_pct=open_pct,
+                closed_pct=closed_pct,
+                tilt_deg=tilt_deg,
+            )
+        finally:
+            self.gripper_vmax_pct_s = own
         if traj is None:
             raise ValueError(f"path is not feasible: {res}")
         per: list[float] = []
@@ -579,7 +597,7 @@ class Kinematics:
             du = 1.0 / n
             need = 0.0
             for jdx in range(6):
-                lim = GRIPPER_VMAX_PCT_S if jdx == 5 else v_lim
+                lim = self.gripper_vmax_pct_s if jdx == 5 else v_lim
                 # velocity at timing T is |dq/du| / T; here |dq/du| = dq / du
                 need = max(need, float(np.max(dq[:, jdx] / du)) / lim)
             per.append(max(need * 1.01, dt))

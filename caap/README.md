@@ -5,8 +5,9 @@ planner and sandbox, and a dry run before the arm, as a package of
 [Roboglot](https://github.com/rokbenko/roboglot). It is coming over from
 [CaaP](https://github.com/rokbenko/caap) a part at a time.
 
-It is no robot adapter. It adds no robot to `--robot` and no command, and Roboglot's core never
-imports it. Install it through Roboglot:
+It is no robot adapter. It adds no robot to `--robot`, and Roboglot's core imports it only inside
+the commands of `roboglot caap`, so far `roboglot caap cell`, an arm's cell. Install it through
+Roboglot:
 
 ```bash
 uv pip install "roboglot[caap]"

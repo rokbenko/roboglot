@@ -28,7 +28,7 @@ CaaP's first files, from its commit `733c0ba`, in two parts:
   description, which Roboglot does not keep. Asked what CaaP's tests and its seed program ask, it
   gives CaaP's answers, its refusals to the letter.
 
-Nothing in Roboglot runs any of it yet, and it adds no command.
+Nothing in Roboglot runs a program yet. The one command so far is `roboglot caap cell`, below.
 
 CaaP 0.1's evidence came from the same commit, byte for byte.
 [`caap/results/`](../../../caap/results/) holds what CaaP measured on 2 December 2026, in its
@@ -36,13 +36,31 @@ simulator and on the arm, with the programs the LLMs wrote, and `caap/policies/s
 the baseline, written outside the loop in which the LLMs wrote theirs. Neither is in a wheel or an
 sdist, and nothing here edits them: a fix would change what was measured.
 
+## An arm's cell
+
+Every pose, place and limit a program will use on the arm is to come from the arm's cell, and
+never from CaaP's simulator: one YAML file per registered SO-101, kept under the registry as
+`caap/cells/NAME.yaml`, beside `robots.json`. It is filled in at the arm, in `roboglot drive`,
+from a template that says above each value how to read it there:
+
+```bash
+roboglot caap cell new --robot arm-01
+roboglot caap cell show --robot arm-01
+```
+
+`new` writes the template, and never over a cell. `show` names every value missing or wrong by
+its field, places each pose, spot and mark by the arm's chain, fits the joints' offsets from three
+marks or more measured with a ruler, and prints the cell's sha256. The fit suggests, and only a
+person writes the cell. Until a program runs, these two commands are all that read it.
+
 ## What it is not
 
 - **No robot adapter.** It declares no `roboglot.adapters` entry point, so
   `roboglot list-adapters` never shows it and no `--robot` names it, and `roboglot[robots]` leaves
   it out.
-- **Nothing the core needs.** The core never imports it, and an install without it is the
-  Roboglot it was.
+- **Nothing the core needs.** The core imports it only inside the commands of `roboglot caap`, and
+  an install without it is the Roboglot it was, but for those commands, which then say to install
+  it.
 - **No simulator.** No package of Roboglot's depends on MuJoCo, and the arm's own package has no
   simulator extra. Only the two checks run by hand want MuJoCo: `scripts/caap_chain_check.py`
   holds `chain` to MuJoCo's own answers, on a MuJoCo installed by hand, and

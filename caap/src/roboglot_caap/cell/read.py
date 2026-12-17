@@ -1,0 +1,1247 @@
+"""An arm's cell: the one file that says where everything on the arm and its table is, so that no
+pose, spot or limit on a program's way to the arm comes from CaaP's simulator.
+
+A cell is `<registry dir>/caap/cells/<NAME>.yaml`, one per registered SO-101, where the registry
+dir is the core's own (`roboglot.registry.registry_dir`: `--registry-dir`, else
+`$ROBOGLOT_REGISTRY_DIR`, else `~/.roboglot`). A person fills it in at the arm, driving it with
+`roboglot drive` and reading its joints with `report_state()`, from the template that
+`roboglot caap cell new` writes (`roboglot_caap.cell.template`). Nothing writes into it after
+that: Roboglot reads it.
+
+What it holds, at version 1 (the template says how each value is read on the arm):
+
+- `poses`: `home` and `look`, all six joints in degrees as `report_state()` prints them, the
+  gripper 0 (closed) to 100 (open).
+- `spots`: places on the table, each the five arm joints read with the jaws' tip on the table
+  there. The chain turns each into x, y and the table's height there (`Spot`), with the cell's
+  own signs, offsets and tool offset. The height is kept rather than taken for 0: where the
+  chain's table is not at z = 0 under the tip, every height a program asks for is off by that
+  much, and a person has to be able to see it. Every spot but the bowl's has `object_m`, the side
+  of the cube a dry run stands on it, and may have `yaw_deg`, how that cube is turned.
+- `detect`: the spot `look()` and `detect_cube()` answer with, since no camera finds anything yet.
+- `bowl`, a block left out for a table with none: the spot `bowl_pose()` answers with, and the
+  bowl's width inside its walls and their height, for a dry run.
+- `speeds`: the planner's top speeds, the arm's in degrees a second and the gripper's in its 0 to
+  100 a second, neither faster than Roboglot's step cap allows at the rate the program runner
+  sends at (`cap_speed`).
+- `chain`: each arm joint's `sign` and `offset_deg` between its reading and the chain, chain angle
+  = sign * reading + offset_deg (`JointMap`).
+- `tool_offset_m`: the jaws' tip from the gripper's site, in the site's frame.
+- `travel`: each joint's travel, as the arm's calibration allows it and `roboglot doctor` prints
+  it.
+- `workspace`: the box every plan has to stay inside, which keeps plans away from the base.
+- `budget_s`: a program's time on the arm, in one `manipulate` segment.
+- `marks`, which may be left out: points on the table measured with a ruler, each with the joints
+  read with the tip on it, from which three or more fit the offsets (`roboglot_caap.cell.fit`).
+
+Reading is strict, as the registry's is, because a value read wrong moves an arm. A key the format
+does not name, a key given twice, a value that is not a number and every gap are each a problem
+that names the file and the field, and a cell with any problem is no cell: `load_cell` raises
+`CellError`, and nothing is ever filled in for a gap. `inspect_cell` gives every problem at once,
+with whatever the chain can place already, for `roboglot caap cell show`.
+"""
+
+from __future__ import annotations
+
+import difflib
+import hashlib
+import math
+import re
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
+from pathlib import Path
+from types import MappingProxyType
+from typing import Any
+
+import yaml
+
+from roboglot_caap.cell.fit import LEAST_MARKS, Fit, fit_marks
+from roboglot_caap.so101 import chain
+from roboglot_caap.so101.kinematics import POCKET_OFFSET_SITE_M, JointMap, Kinematics
+from roboglot_caap.so101.types import JOINTS
+
+VERSION = 1
+"""The format this roboglot-caap reads, which every cell says as its `version`."""
+
+CELLS = ("caap", "cells")
+"""Where the cells are kept under the registry dir, a `<NAME>.yaml` for each arm."""
+
+ARM = JOINTS[:5]
+"""The five arm joints: the ones a spot, a mark and the chain's signs and offsets are given for."""
+
+POSES = ("home", "look")
+"""The poses a cell gives, all six joints each: where a program starts and ends, and where
+`look()` looks from."""
+
+RUNNER_RATE_HZ = 10.0
+"""The rate a program's goals go out at unless its runner is given another, the one rate with a
+speed measured on this arm (ADR-0081). A cell's speeds are checked against the cap at this rate."""
+
+PLAN_MARGIN_DEG = 5.0
+"""How far inside each arm joint's travel every plan keeps: CaaP's margin, the default of its
+skills' `control.plan_margin_deg`."""
+
+TOP_LEVEL = (
+    "version",
+    "robot",
+    "poses",
+    "spots",
+    "detect",
+    "bowl",
+    "speeds",
+    "chain",
+    "tool_offset_m",
+    "travel",
+    "workspace",
+    "budget_s",
+    "marks",
+)
+"""Every field a cell has, in the template's order."""
+
+OPTIONAL = ("bowl", "marks")
+"""The fields a cell may leave out: a table with no bowl, and an arm with no marks."""
+
+AXES = ("x", "y", "z")
+
+HALF_TURN_DEG = 180.0
+"""The most an arm joint's travel or offset can be either way: the arm's calibration centres each
+joint on the middle of a span of at most one turn."""
+
+SIZE_MOST_M = 1.0
+"""The most a size on the table can be, in metres: the arm reaches about 0.4 m, so a size above a
+metre is one given in millimetres or centimetres."""
+
+JAW_SEARCH_TOP_RAD = 1.0
+"""The widest the dry run opens the jaws on a cube, as CaaP's simulator did (backend_sim.py 248):
+85 mm by the chain. A cube wider than that less `JAW_CLEARANCE_M` is one the dry run refuses."""
+
+JAW_CLEARANCE_M = 0.0005
+"""How much wider than a cube the jaws stand where they stop on it (backend_sim.py 249)."""
+
+_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}\Z")
+"""A spot's or a mark's name: what a program and a field's path say it by, so no dot or space."""
+
+_DEVICE = re.compile(r"(con|prn|aux|nul|com[0-9]|lpt[0-9])\Z")
+"""Robot names that Windows keeps for a device whatever extension follows them, so that
+`com3.yaml` would open the serial port COM3 rather than a file. Robot names are lowercase."""
+
+_SHOWN_CHARS = 40
+"""How much of a value a problem quotes."""
+
+
+# ── problems ────────────────────────────────────────────────────────────────────────────
+
+
+@dataclass(frozen=True)
+class Problem:
+    """One thing wrong with a cell: its field as a dotted path (`poses.home.wrist_roll`), or ""
+    for the file as a whole, and what is wrong with it."""
+
+    field: str
+    message: str
+
+    def said(self, path: Path | None) -> str:
+        """The problem in one line, after the file it is in."""
+        where = f"{path}: " if path is not None else ""
+        return f"{where}{self.field}: {self.message}" if self.field else f"{where}{self.message}"
+
+
+class CellError(Exception):
+    """A cell that cannot be used, or none to read: every problem, each naming the file and the
+    field. Its text is the first problem, and how many more there are, which
+    `roboglot caap cell show` lists."""
+
+    def __init__(self, path: Path | None, problems: Sequence[Problem], *, robot: str = "") -> None:
+        self.path = path
+        self.problems = tuple(problems) or (Problem("", "the cell cannot be used"),)
+        self.robot = robot
+        said = self.problems[0].said(path)
+        if len(self.problems) > 1:
+            show = "roboglot caap cell show" + (f" --robot {robot}" if robot else "")
+            said += f"; and {len(self.problems) - 1} more, which {show} lists"
+        super().__init__(said)
+
+
+# ── what a cell is ──────────────────────────────────────────────────────────────────────
+
+
+@dataclass(frozen=True)
+class Placed:
+    """Where the chain puts the jaws' tip for a set of joints: x, y and z in metres in the base's
+    frame, and the jaws' yaw in degrees, 0 when they close along y (`Kinematics.fk`'s)."""
+
+    x: float
+    y: float
+    z: float
+    yaw_deg: float
+
+
+@dataclass(frozen=True)
+class Spot:
+    """A place on the table: the five arm joints read with the jaws' tip on it, and where the chain
+    puts that tip, `x` and `y`, and `z`, the table's height there by the chain. `object_m` is the
+    side of the cube a dry run stands on it, None on the bowl's spot, and `yaw_deg` how that cube
+    is turned, where the cell says, else None."""
+
+    name: str
+    joints: Mapping[str, float]
+    x: float
+    y: float
+    z: float
+    object_m: float | None
+    yaw_deg: float | None
+
+
+@dataclass(frozen=True)
+class Bowl:
+    """The bowl: the spot it stands on, its width inside its walls along x and along y, and how
+    high its walls stand, in metres."""
+
+    spot: str
+    inner_m: tuple[float, float]
+    wall_h_m: float
+
+
+@dataclass(frozen=True)
+class Mark:
+    """A point on the table at `x_m`, `y_m`, measured with a ruler from the base's origin, and the
+    arm joints read with the jaws' tip on it."""
+
+    name: str
+    x_m: float
+    y_m: float
+    joints: Mapping[str, float]
+
+
+@dataclass(frozen=True)
+class Cell:
+    """A cell that passed every check, as `load_cell` gives it (the module's docstring says what
+    each field is). `path` is the file, `registry` the registry dir it is under, and `sha256` the
+    sha256 of the file's bytes, which a pass is recorded by (`roboglot_caap.passes`). `sign` and
+    `offset_deg` are the chain's, for the five arm joints in `ARM`'s order. Nothing here changes
+    after it is read, so the cell a pass names is the cell that is used."""
+
+    robot: str
+    path: Path
+    registry: Path
+    sha256: str
+    poses: Mapping[str, Mapping[str, float]]
+    spots: Mapping[str, Spot]
+    detect: str
+    bowl: Bowl | None
+    arm_deg_s: float
+    gripper_per_s: float
+    sign: tuple[float, ...]
+    offset_deg: tuple[float, ...]
+    tool_offset_m: tuple[float, float, float]
+    travel: Mapping[str, tuple[float, float]]
+    workspace: Mapping[str, tuple[float, float]]
+    budget_s: float
+    marks: Mapping[str, Mark]
+
+    @property
+    def detection(self) -> Spot:
+        """The spot `look()` and `detect_cube()` answer with."""
+        return self.spots[self.detect]
+
+    @property
+    def bowl_spot(self) -> Spot | None:
+        """The spot the bowl stands on, or None for a table with no bowl."""
+        return None if self.bowl is None else self.spots[self.bowl.spot]
+
+    def joint_map(self) -> JointMap:
+        """The arm joints' signs and offsets between their readings and the chain."""
+        return JointMap(sign=self.sign, offset_deg=self.offset_deg)
+
+    def kinematics(self) -> Kinematics:
+        """The planner on this arm: its joint map, its tool offset and its gripper's speed. A new
+        one each call, since one is not to be shared between threads."""
+        return Kinematics(
+            self.joint_map(), self.tool_offset_m, gripper_vmax_pct_s=self.gripper_per_s
+        )
+
+
+@dataclass(frozen=True)
+class SkillsInputs:
+    """What a cell gives the skills and the planner, under the names the program runner takes
+    them by (`roboglot_caap.runner.program.ProgramRunner`): `kinematics`, the planner on the arm,
+    `config`, every key the skills, the planner and the runner read, and `poses`, the taught poses
+    by name. Built fresh by `skills_inputs`, so no two runs share one."""
+
+    kinematics: Kinematics
+    config: dict[str, Any]
+    poses: dict[str, dict[str, float]]
+
+    def kwargs(self) -> dict[str, Any]:
+        """The three as keyword arguments, for
+        `ProgramRunner(source, senses=..., **inputs.kwargs())`."""
+        return {"kinematics": self.kinematics, "config": self.config, "poses": self.poses}
+
+
+def skills_inputs(cell: Cell) -> SkillsInputs:
+    """Everything the skills and the planner take from an arm, built from its cell and nothing
+    else, with no key left for a default to fill. The skills read their config with CaaP's value
+    beside each key (`Skills.__init__`), and a key left out would take it: CaaP's speed scale of
+    0.5, its limits, its workspace, its bowl at (0.22, -0.08). So every key they read is here:
+
+    - `control`: `vmax_deg_s`, the cell's arm speed, at a `speed_scale` of 1, so that the
+      planner's limit is the cell's speed; `plan_margin_deg` (`PLAN_MARGIN_DEG`); and
+      `gripper_vmax_pct_s`, the cell's gripper speed, which the planner is built with too.
+    - `limits`: every joint's travel, which the skills narrow by the margin.
+    - `workspace`: the cell's box.
+    - `scene`: `bowl_xy`, the bowl's spot, or None for a table with no bowl.
+    - `budgets`: `episode_timeout_s`, the cell's `budget_s`.
+    - `tcp` and `sim_real_map`: the tool offset and the joint map as CaaP's config held them, for
+      whatever builds a planner from a config (`JointMap.from_config`).
+
+    The poses are `home` and `look`, all six joints each."""
+    bowl = cell.bowl_spot
+    config: dict[str, Any] = {
+        "control": {
+            "vmax_deg_s": cell.arm_deg_s,
+            "speed_scale": 1.0,
+            "plan_margin_deg": PLAN_MARGIN_DEG,
+            "gripper_vmax_pct_s": cell.gripper_per_s,
+        },
+        "limits": {joint: list(cell.travel[joint]) for joint in JOINTS},
+        "workspace": {axis: list(cell.workspace[axis]) for axis in AXES},
+        "scene": {"bowl_xy": None if bowl is None else [bowl.x, bowl.y]},
+        "budgets": {"episode_timeout_s": cell.budget_s},
+        "tcp": {"offset_m": list(cell.tool_offset_m)},
+        "sim_real_map": {
+            joint: {"sign": sign, "offset": offset}
+            for joint, sign, offset in zip(ARM, cell.sign, cell.offset_deg, strict=True)
+        },
+    }
+    poses = {name: dict(cell.poses[name]) for name in POSES}
+    return SkillsInputs(cell.kinematics(), config, poses)
+
+
+# ── where it is, and whose ──────────────────────────────────────────────────────────────
+
+
+def cap_speed(rate_hz: float = RUNNER_RATE_HZ) -> float:
+    """The fastest a joint may go at `rate_hz` sends a second under Roboglot's step cap, in its own
+    units a second: the cap a send at that rate is given (`speed_cap`, from the arm's default
+    `MAX_STEP_DEG`), that many times a second. LeRobot caps the gripper's 0 to 100 a send as it
+    caps the joints' degrees, so the gripper's speed is held to the same number."""
+    from roboglot_lerobot.policy.loop import speed_cap
+    from roboglot_lerobot.real import MAX_STEP_DEG
+
+    return speed_cap(MAX_STEP_DEG, rate_hz) * rate_hz
+
+
+def _refused(robot: str, why: str) -> CellError:
+    return CellError(None, [Problem("", why)], robot=robot)
+
+
+def arm_registry(robot: str, registry_dir: str | Path | None = None) -> Path:
+    """The registry dir `robot`'s cell is under, once the registry has said that `robot` is a
+    registered SO-101 driven as `lerobot:real`. Anything else is a `CellError`, in the registry's
+    own words where it has them: a name that is no robot's, a robot that is not there, a registry a
+    project's `.env` chose, which nothing reads, or a robot of another kind."""
+    from roboglot.registry import Registry, RegistryError, check_name
+    from roboglot_lerobot.arms import ROBOT_TYPE
+
+    try:
+        check_name(robot)
+        registry = Registry(registry_dir)
+        entry = registry.robot(robot)
+    except RegistryError as e:
+        raise _refused(robot, str(e)) from e
+    if entry.spec != "lerobot:real":
+        raise _refused(
+            robot,
+            f"{robot} is registered as {entry.spec}, and a cell is for an SO-101 arm registered "
+            "as lerobot:real",
+        )
+    if (entry.robot_type or ROBOT_TYPE) != ROBOT_TYPE:
+        raise _refused(
+            robot,
+            f"{robot} is registered as {entry.robot_type}, and a cell is for the SO-101 "
+            f"({ROBOT_TYPE}), whose chain the planner works on",
+        )
+    if _DEVICE.match(robot):
+        raise _refused(
+            robot,
+            f"{robot} is a name Windows keeps for a device, so {robot}.yaml would open the device "
+            "rather than a file: register the arm under another name for its cell",
+        )
+    return registry.base
+
+
+def cell_path(robot: str, registry: Path) -> Path:
+    """Where `robot`'s cell is under the registry dir `registry`."""
+    return registry.joinpath(*CELLS, f"{robot}.yaml")
+
+
+# ── reading ─────────────────────────────────────────────────────────────────────────────
+
+
+class _Loader(yaml.SafeLoader):
+    """`yaml.safe_load`'s loader, but a key given twice in one block is refused where PyYAML would
+    keep the last: a second `home:` pasted below the first would otherwise replace it unseen."""
+
+
+_MERGE = "tag:yaml.org,2002:merge"
+
+
+def _mapping_once(loader: _Loader, node: yaml.MappingNode) -> dict[Any, Any]:
+    seen: set[Any] = set()
+    for key_node, _ in node.value:
+        if key_node.tag == _MERGE:
+            continue  # a key beside `<<:` overrides the merged one, by YAML's own rule
+        key = loader.construct_object(key_node)
+        try:
+            twice = key in seen
+        except TypeError:
+            continue  # unhashable: SafeLoader refuses it below, in its own words
+        if twice:
+            raise yaml.constructor.ConstructorError(
+                "while reading a block",
+                node.start_mark,
+                f"{key!r} is given twice",
+                key_node.start_mark,
+            )
+        seen.add(key)
+    return loader.construct_mapping(node)
+
+
+_Loader.add_constructor(yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, _mapping_once)
+
+
+def _parse(raw: bytes, path: Path, robot: str) -> Any:
+    """The file's bytes as YAML: UTF-8 with or without a byte-order mark, or UTF-16 with one,
+    which PyYAML tells from the mark."""
+    try:
+        return yaml.load(raw, Loader=_Loader)
+    except yaml.MarkedYAMLError as e:
+        mark = e.problem_mark or e.context_mark
+        where = f"line {mark.line + 1}, column {mark.column + 1}: " if mark is not None else ""
+        said = e.problem or e.context or "not YAML"
+        raise CellError(path, [Problem("", f"{where}{said}")], robot=robot) from e
+    except yaml.YAMLError as e:
+        raise CellError(path, [Problem("", f"not YAML: {e}")], robot=robot) from e
+
+
+def _shown(value: Any) -> str:
+    said = repr(value)
+    return said if len(said) <= _SHOWN_CHARS else said[: _SHOWN_CHARS - 3] + "..."
+
+
+def _at(parent: str, key: str) -> str:
+    return f"{parent}.{key}" if parent else key
+
+
+@dataclass
+class _SpotRead:
+    joints: dict[str, float] | None
+    object_m: float | None
+    yaw_deg: float | None
+    whole: bool
+
+
+@dataclass
+class _Reading:
+    """One reading of a cell: the problems found, and every value that read well, for what
+    `inspect_cell` can place before the whole cell is right."""
+
+    robot: str
+    problems: list[Problem] = field(default_factory=list)
+    poses: dict[str, dict[str, float]] = field(default_factory=dict)
+    spots: dict[str, _SpotRead] = field(default_factory=dict)
+    detect: str | None = None
+    has_bowl: bool = False
+    bowl_named: str | None = None
+    bowl: Bowl | None = None
+    arm_deg_s: float | None = None
+    gripper_per_s: float | None = None
+    sign: tuple[float, ...] | None = None
+    offset_deg: tuple[float, ...] | None = None
+    tool_offset_m: tuple[float, float, float] | None = None
+    travel: dict[str, tuple[float, float]] | None = None
+    workspace: dict[str, tuple[float, float]] | None = None
+    budget_s: float | None = None
+    marks: dict[str, Mark] = field(default_factory=dict)
+    mark_count: int = 0
+
+    def problem(self, at: str, message: str) -> None:
+        self.problems.append(Problem(at, message))
+
+    def number(self, value: Any, at: str) -> float | None:
+        """A finite number, or None and a problem. YAML reads `3e-2`, with no point, as text, and
+        a problem says to write it with one."""
+        if value is None:
+            self.problem(at, "is empty")
+            return None
+        if isinstance(value, bool):
+            self.problem(at, f"is {str(value).lower()}, not a number")
+            return None
+        if isinstance(value, int | float):
+            try:
+                number = float(value)
+            except OverflowError:
+                number = math.inf
+            if not math.isfinite(number):
+                self.problem(at, f"is {_shown(value)}, not a finite number")
+                return None
+            return number
+        if isinstance(value, str):
+            try:
+                number = float(value)
+            except ValueError:
+                pass
+            else:
+                if math.isfinite(number):
+                    self.problem(
+                        at, f"is {_shown(value)}, which YAML reads as text: write {number!r}"
+                    )
+                    return None
+        self.problem(at, f"is {_shown(value)}, not a number")
+        return None
+
+    def block(
+        self, value: Any, at: str, keys: Sequence[str], *, required: Sequence[str] = ()
+    ) -> dict[str, Any] | None:
+        """A block of fields named by `keys`, or None and a problem. A key it does not name is a
+        problem of its own, with the nearest name it does; a required key left out is one too."""
+        if value is None:
+            self.problem(at, "is empty")
+            return None
+        if not isinstance(value, dict):
+            self.problem(at, f"is {_shown(value)}, where a block of fields belongs")
+            return None
+        known: dict[str, Any] = {}
+        for key, inner in value.items():
+            if isinstance(key, str) and key in keys:
+                known[key] = inner
+                continue
+            near = difflib.get_close_matches(str(key), keys, n=1)
+            hint = f": did you mean {near[0]}?" if near else f", which are {', '.join(keys)}"
+            self.problem(_at(at, str(key)), f"is not one of this block's fields{hint}")
+        for key in required:
+            if key not in value:
+                self.problem(_at(at, key), "is missing")
+        return known
+
+    def named(self, value: Any, at: str, kind: str) -> dict[str, Any]:
+        """A block of entries under names a person chose, each a plain name."""
+        if not isinstance(value, dict):
+            self.problem(at, f"is {_shown(value)}, where {kind} by name belong")
+            return {}
+        out: dict[str, Any] = {}
+        for key, inner in value.items():
+            if not (isinstance(key, str) and _NAME.match(key)):
+                self.problem(
+                    at,
+                    f"{_shown(key)} is no name for one of its {kind}: letters, digits, - and _, "
+                    "starting with a letter or a digit",
+                )
+                continue
+            out[key] = inner
+        return out
+
+    def pair(self, value: Any, at: str) -> tuple[float, float] | None:
+        """`[low, high]`, the low end below the high one."""
+        if value is None:
+            self.problem(at, "is empty")
+            return None
+        if not (isinstance(value, list) and len(value) == 2):
+            self.problem(at, f"is {_shown(value)}, where [low, high] belongs")
+            return None
+        lo = self.number(value[0], f"{at}[0]")
+        hi = self.number(value[1], f"{at}[1]")
+        if lo is None or hi is None:
+            return None
+        if not lo < hi:
+            self.problem(at, f"is [{lo:g}, {hi:g}], and its low end has to be below its high end")
+            return None
+        return lo, hi
+
+    def joints(
+        self, value: Any, at: str, required: Sequence[str], allowed: Sequence[str]
+    ) -> dict[str, float] | None:
+        """Joints by name, the `required` ones all there, each a number; None if any is not."""
+        block = self.block(value, at, allowed, required=required)
+        if block is None:
+            return None
+        out: dict[str, float] = {}
+        whole = all(joint in block for joint in required)
+        for joint in allowed:
+            if joint in block:
+                number = self.number(block[joint], _at(at, joint))
+                if number is None:
+                    whole = False
+                else:
+                    out[joint] = number
+        return out if whole else None
+
+    def size(self, value: Any, at: str, *, most: float, why: str) -> float | None:
+        """A number above 0 and at most `most`, which `why` gives the reason for."""
+        number = self.number(value, at)
+        if number is None:
+            return None
+        if not 0 < number <= most:
+            self.problem(at, f"is {number:g}, and {why}")
+            return None
+        return number
+
+
+def _read(raw: Any, robot: str) -> _Reading:
+    """Every field of a cell, each checked on its own, then each against the others."""
+    reading = _Reading(robot)
+    required = [key for key in TOP_LEVEL if key not in OPTIONAL]
+    top = reading.block(raw, "", TOP_LEVEL, required=required)
+    if top is None:
+        return reading
+    _read_head(reading, top)
+    _read_travel(reading, top)
+    _read_chain(reading, top)
+    _read_tool(reading, top)
+    _read_speeds(reading, top)
+    _read_workspace(reading, top)
+    _read_budget(reading, top)
+    _read_bowl(reading, top)
+    _read_spots(reading, top)
+    _read_detect(reading, top)
+    _read_poses(reading, top)
+    _read_marks(reading, top)
+    _check_against_travel(reading)
+    return reading
+
+
+def _read_head(reading: _Reading, top: dict[str, Any]) -> None:
+    if "version" in top:
+        version = top["version"]
+        if version is None:
+            reading.problem("version", "is empty")
+        elif isinstance(version, bool) or version != VERSION:
+            reading.problem(
+                "version", f"is {_shown(version)}, and this roboglot-caap reads version {VERSION}"
+            )
+    if "robot" in top:
+        named = top["robot"]
+        if named is None:
+            reading.problem("robot", "is empty")
+        elif named != reading.robot:
+            reading.problem(
+                "robot",
+                f"is {_shown(named)}, and this is the cell of {reading.robot}: a cell is one "
+                "arm's, and one copied from another arm still says whose it was",
+            )
+
+
+def _read_travel(reading: _Reading, top: dict[str, Any]) -> None:
+    if "travel" not in top:
+        return
+    block = reading.block(top["travel"], "travel", JOINTS, required=JOINTS)
+    if block is None:
+        return
+    travel: dict[str, tuple[float, float]] = {}
+    for joint in JOINTS:
+        if joint not in block:
+            continue
+        at = f"travel.{joint}"
+        span = reading.pair(block[joint], at)
+        if span is None:
+            continue
+        lo, hi = span
+        if joint == "gripper" and not (lo >= 0.0 and hi <= 100.0):
+            reading.problem(at, f"is [{lo:g}, {hi:g}], beyond the gripper's 0 to 100")
+            continue
+        if joint != "gripper" and not (lo >= -HALF_TURN_DEG and hi <= HALF_TURN_DEG):
+            reading.problem(
+                at,
+                f"is [{lo:g}, {hi:g}], beyond half a turn either way, which no calibration of "
+                "the arm gives",
+            )
+            continue
+        travel[joint] = span
+    if len(travel) == len(JOINTS):
+        reading.travel = travel
+
+
+def _read_chain(reading: _Reading, top: dict[str, Any]) -> None:
+    if "chain" not in top:
+        return
+    block = reading.block(top["chain"], "chain", ARM, required=ARM)
+    if block is None:
+        return
+    signs: list[float] = []
+    offsets: list[float] = []
+    fields = ("sign", "offset_deg")
+    for joint in ARM:
+        if joint not in block:
+            continue
+        at = f"chain.{joint}"
+        row = reading.block(block[joint], at, fields, required=fields)
+        if row is None:
+            continue
+        if "sign" in row:
+            sign = reading.number(row["sign"], f"{at}.sign")
+            if sign is not None and sign not in (1.0, -1.0):
+                reading.problem(f"{at}.sign", f"is {sign:g}, and a sign is 1 or -1")
+            elif sign is not None:
+                signs.append(sign)
+        if "offset_deg" in row:
+            offset = reading.number(row["offset_deg"], f"{at}.offset_deg")
+            if offset is not None and abs(offset) > HALF_TURN_DEG:
+                reading.problem(f"{at}.offset_deg", f"is {offset:g}, more than half a turn")
+            elif offset is not None:
+                offsets.append(offset)
+    if len(signs) == len(ARM):
+        reading.sign = tuple(signs)
+    if len(offsets) == len(ARM):
+        reading.offset_deg = tuple(offsets)
+
+
+TOOL_REACH_M = float(math.hypot(*chain.SITE.pos))
+"""How far the gripper's site sits from the wrist roll's joint, about 10 cm: the jaws' tip lies
+within that of the site, so a tool offset beyond it is a slip of units, millimetres for metres."""
+
+
+def _read_tool(reading: _Reading, top: dict[str, Any]) -> None:
+    if "tool_offset_m" not in top:
+        return
+    value = top["tool_offset_m"]
+    if value is None:
+        reading.problem("tool_offset_m", "is empty")
+        return
+    if not (isinstance(value, list) and len(value) == 3):
+        reading.problem("tool_offset_m", f"is {_shown(value)}, where [x, y, z] belongs")
+        return
+    numbers = [reading.number(v, f"tool_offset_m[{i}]") for i, v in enumerate(value)]
+    if numbers[0] is None or numbers[1] is None or numbers[2] is None:
+        return
+    x, y, z = numbers[0], numbers[1], numbers[2]
+    if math.hypot(x, y, z) > TOOL_REACH_M:
+        reading.problem(
+            "tool_offset_m",
+            f"is [{x:g}, {y:g}, {z:g}], {math.hypot(x, y, z):.3g} m from the gripper's site, "
+            f"and the site is {TOOL_REACH_M:.3f} m from the wrist: give it in metres",
+        )
+        return
+    reading.tool_offset_m = (x, y, z)
+
+
+def _read_speeds(reading: _Reading, top: dict[str, Any]) -> None:
+    if "speeds" not in top:
+        return
+    keys = ("arm_deg_s", "gripper_per_s")
+    block = reading.block(top["speeds"], "speeds", keys, required=keys)
+    if block is None:
+        return
+    cap = cap_speed()
+    units = {"arm_deg_s": "degrees", "gripper_per_s": "of the gripper's 0 to 100"}
+    for key in keys:
+        if key not in block:
+            continue
+        at = f"speeds.{key}"
+        speed = reading.number(block[key], at)
+        if speed is None:
+            continue
+        if speed <= 0:
+            reading.problem(at, f"is {speed:g}, and a speed is above 0")
+        elif speed > cap:
+            reading.problem(
+                at,
+                f"is {speed:g} {units[key]} a second, faster than the {cap:g} that Roboglot's "
+                f"step cap allows at the program runner's {RUNNER_RATE_HZ:g} sends a second",
+            )
+        elif key == "arm_deg_s":
+            reading.arm_deg_s = speed
+        else:
+            reading.gripper_per_s = speed
+
+
+def _read_workspace(reading: _Reading, top: dict[str, Any]) -> None:
+    if "workspace" not in top:
+        return
+    block = reading.block(top["workspace"], "workspace", AXES, required=AXES)
+    if block is None:
+        return
+    box: dict[str, tuple[float, float]] = {}
+    for axis in AXES:
+        if axis in block:
+            span = reading.pair(block[axis], f"workspace.{axis}")
+            if span is not None:
+                box[axis] = span
+    if len(box) == len(AXES):
+        reading.workspace = box
+
+
+def _read_budget(reading: _Reading, top: dict[str, Any]) -> None:
+    from roboglot.glotfile.schema import SEGMENT_MAX_S
+
+    if "budget_s" not in top:
+        return
+    budget = reading.number(top["budget_s"], "budget_s")
+    if budget is None:
+        return
+    if not 0 < budget <= SEGMENT_MAX_S:
+        reading.problem(
+            "budget_s",
+            f"is {budget:g}, and a program runs as one manipulate segment, which lasts more "
+            f"than 0 s and {SEGMENT_MAX_S:g} s at the most",
+        )
+        return
+    reading.budget_s = budget
+
+
+def _read_bowl(reading: _Reading, top: dict[str, Any]) -> None:
+    if "bowl" not in top:
+        return
+    reading.has_bowl = True
+    if top["bowl"] is None:
+        reading.problem(
+            "bowl", "is empty: give its spot and its size, or leave the block out for no bowl"
+        )
+        return
+    keys = ("spot", "inner_m", "wall_h_m")
+    block = reading.block(top["bowl"], "bowl", keys, required=keys)
+    if block is None:
+        return
+    if "spot" in block:
+        spot = block["spot"]
+        if spot is None:
+            reading.problem("bowl.spot", "is empty")
+        elif not isinstance(spot, str):
+            reading.problem("bowl.spot", f"is {_shown(spot)}, where a spot's name belongs")
+        else:
+            reading.bowl_named = spot
+    in_metres = f"a size is above 0 and {SIZE_MOST_M:g} m at the most: give it in metres"
+    inner: tuple[float, float] | None = None
+    if "inner_m" in block:
+        width = block["inner_m"]
+        if width is None:
+            reading.problem("bowl.inner_m", "is empty")
+        elif not (isinstance(width, list) and len(width) == 2):
+            reading.problem("bowl.inner_m", f"is {_shown(width)}, where [x, y] belongs")
+        else:
+            along_x = reading.size(width[0], "bowl.inner_m[0]", most=SIZE_MOST_M, why=in_metres)
+            along_y = reading.size(width[1], "bowl.inner_m[1]", most=SIZE_MOST_M, why=in_metres)
+            if along_x is not None and along_y is not None:
+                inner = (along_x, along_y)
+    wall = None
+    if "wall_h_m" in block:
+        wall = reading.size(block["wall_h_m"], "bowl.wall_h_m", most=SIZE_MOST_M, why=in_metres)
+    if reading.bowl_named is not None and inner is not None and wall is not None:
+        reading.bowl = Bowl(reading.bowl_named, inner, wall)
+
+
+def jaws_widest_m() -> float:
+    """The widest cube the jaws take in a dry run: as wide as they open there, less the clearance
+    they stop at, by the chain."""
+    return chain.jaw_gap(JAW_SEARCH_TOP_RAD) - JAW_CLEARANCE_M
+
+
+def _read_spots(reading: _Reading, top: dict[str, Any]) -> None:
+    if "spots" not in top:
+        return
+    if top["spots"] is None:
+        reading.problem("spots", "is empty")
+        return
+    spots = reading.named(top["spots"], "spots", "spots")
+    widest = jaws_widest_m()
+    for name, value in spots.items():
+        at = f"spots.{name}"
+        on_bowl = name == reading.bowl_named
+        required = ("joints",) if on_bowl else ("joints", "object_m")
+        block = reading.block(value, at, ("joints", "object_m", "yaw_deg"), required=required)
+        if block is None:
+            reading.spots[name] = _SpotRead(None, None, None, whole=False)
+            continue
+        joints = None
+        if "joints" in block:
+            joints = reading.joints(block["joints"], f"{at}.joints", ARM, JOINTS)
+        whole = joints is not None
+        size = None
+        if on_bowl and "object_m" in block:
+            reading.problem(
+                f"{at}.object_m", "is given, and the bowl stands here, where a dry run puts no cube"
+            )
+            whole = False
+        elif "object_m" in block:
+            size = reading.size(
+                block["object_m"],
+                f"{at}.object_m",
+                most=widest,
+                why=f"the jaws take a cube up to {widest * 1000:.1f} mm across: give it in metres",
+            )
+            whole = whole and size is not None
+        elif not on_bowl:
+            whole = False
+        yaw = None
+        if on_bowl and "yaw_deg" in block:
+            reading.problem(f"{at}.yaw_deg", "is given, and no cube stands on the bowl's spot")
+            whole = False
+        elif "yaw_deg" in block:
+            yaw = reading.number(block["yaw_deg"], f"{at}.yaw_deg")
+            whole = whole and yaw is not None
+        reading.spots[name] = _SpotRead(joints, size, yaw, whole)
+    named = reading.bowl_named
+    if named is not None and isinstance(top["spots"], dict) and named not in top["spots"]:
+        known = f" ({', '.join(spots)})" if spots else ""
+        reading.problem("bowl.spot", f"is {named!r}, which is no spot of this cell{known}")
+        reading.bowl = None
+
+
+def _read_detect(reading: _Reading, top: dict[str, Any]) -> None:
+    if "detect" not in top:
+        return
+    named = top["detect"]
+    if named is None:
+        reading.problem("detect", "is empty")
+        return
+    if not isinstance(named, str):
+        reading.problem("detect", f"is {_shown(named)}, where a spot's name belongs")
+        return
+    spots = top.get("spots")
+    if isinstance(spots, dict) and named not in spots:
+        known = f" ({', '.join(str(k) for k in spots)})" if spots else ""
+        reading.problem("detect", f"is {named!r}, which is no spot of this cell{known}")
+        return
+    if named == reading.bowl_named:
+        reading.problem("detect", f"is {named!r}, the bowl's spot, where no cube stands")
+        return
+    reading.detect = named
+
+
+def _read_poses(reading: _Reading, top: dict[str, Any]) -> None:
+    if "poses" not in top:
+        return
+    block = reading.block(top["poses"], "poses", POSES, required=POSES)
+    if block is None:
+        return
+    for name in POSES:
+        if name in block:
+            joints = reading.joints(block[name], f"poses.{name}", JOINTS, JOINTS)
+            if joints is not None:
+                reading.poses[name] = joints
+
+
+def _read_marks(reading: _Reading, top: dict[str, Any]) -> None:
+    if top.get("marks") is None:
+        return  # left out, or left empty: an arm with no marks yet
+    marks = reading.named(top["marks"], "marks", "marks")
+    reading.mark_count = len(marks)
+    keys = ("x_m", "y_m", "joints")
+    for name, value in marks.items():
+        at = f"marks.{name}"
+        block = reading.block(value, at, keys, required=keys)
+        if block is None:
+            continue
+        x = reading.number(block["x_m"], f"{at}.x_m") if "x_m" in block else None
+        y = reading.number(block["y_m"], f"{at}.y_m") if "y_m" in block else None
+        joints = None
+        if "joints" in block:
+            joints = reading.joints(block["joints"], f"{at}.joints", ARM, JOINTS)
+        if x is not None and y is not None and joints is not None:
+            reading.marks[name] = Mark(name, x, y, MappingProxyType(dict(joints)))
+
+
+def _check_against_travel(reading: _Reading) -> None:
+    """Every joint a pose, a spot or a mark gives, inside that joint's travel: a reading outside
+    it is a reading mistyped, or one the arm cannot be driven to."""
+    travel = reading.travel
+    if travel is None:
+        return
+    given: list[tuple[str, Mapping[str, float]]] = [
+        (f"poses.{name}", joints) for name, joints in reading.poses.items()
+    ]
+    given += [
+        (f"spots.{name}.joints", spot.joints)
+        for name, spot in reading.spots.items()
+        if spot.joints is not None
+    ]
+    given += [(f"marks.{name}.joints", mark.joints) for name, mark in reading.marks.items()]
+    for at, joints in given:
+        for joint, value in joints.items():
+            lo, hi = travel[joint]
+            if not lo <= value <= hi:
+                reading.problem(
+                    f"{at}.{joint}", f"is {value:g}, outside its travel [{lo:g}, {hi:g}]"
+                )
+
+
+# ── the chain's view of a cell ──────────────────────────────────────────────────────────
+
+
+def tip_kinematics(
+    sign: Sequence[float], offset_deg: Sequence[float], tool_offset_m: Sequence[float]
+) -> Kinematics:
+    """The planner's kinematics with its point at the jaws' tip rather than in the jaws' pocket.
+
+    The planner's point is the centre of the jaws' pocket for a 3 cm cube, a few millimetres up
+    and across from the tip (`POCKET_OFFSET_SITE_M`), so that a plan that puts it on a cube's
+    centre grasps the cube. A spot and a mark are where the tip touched the table, so the tip is
+    what the chain is asked about there, through the planner's own `fk`."""
+    tip = [t - p for t, p in zip(tool_offset_m, POCKET_OFFSET_SITE_M, strict=True)]
+    return Kinematics(JointMap(sign=tuple(sign), offset_deg=tuple(offset_deg)), tip)
+
+
+def place(kinematics: Kinematics, joints: Mapping[str, float]) -> Placed:
+    """Where `kinematics` puts its point for the arm joints in `joints`."""
+    x, y, z, yaw = kinematics.fk({joint: joints[joint] for joint in ARM})
+    return Placed(x, y, z, yaw)
+
+
+def _placer(reading: _Reading) -> Kinematics | None:
+    if reading.sign is None or reading.tool_offset_m is None:
+        return None
+    offsets = reading.offset_deg if reading.offset_deg is not None else (0.0,) * len(ARM)
+    return tip_kinematics(reading.sign, offsets, reading.tool_offset_m)
+
+
+def _check_spots_in_workspace(reading: _Reading, placed: Mapping[str, Placed | None]) -> None:
+    """Every spot's tip inside the workspace's x and y, once the chain can place it with the
+    cell's own offsets: a spot outside it is a place every plan is refused at."""
+    box = reading.workspace
+    if box is None or reading.offset_deg is None:
+        return
+    for name, tip in placed.items():
+        if tip is None:
+            continue
+        outside = [
+            f"{axis} {value:.3f} m, outside the workspace's {axis} [{lo:g}, {hi:g}]"
+            for axis, value in (("x", tip.x), ("y", tip.y))
+            for lo, hi in (box[axis],)
+            if not lo <= value <= hi
+        ]
+        if outside:
+            reading.problem(
+                f"spots.{name}",
+                f"the chain puts its tip at {' and '.join(outside)}, where every plan is refused: "
+                "check its joints, the chain and the workspace",
+            )
+
+
+def _in_file_order(problems: Sequence[Problem]) -> tuple[Problem, ...]:
+    """The problems in the order of the fields they are about, as the template has them, so that a
+    person reading down the list reads down the file. A field the format does not name, and the
+    file as a whole, come first."""
+
+    def top(problem: Problem) -> int:
+        head = re.split(r"[.\[]", problem.field, maxsplit=1)[0]
+        return TOP_LEVEL.index(head) if head in TOP_LEVEL else -1
+
+    return tuple(sorted(problems, key=top))
+
+
+def _fit(reading: _Reading) -> tuple[Fit | None, str]:
+    """The marks' fit, or None and why there is none yet."""
+    count = reading.mark_count
+    if count == 0:
+        return None, (
+            f"no marks: {LEAST_MARKS} or more, each measured with a ruler and read with the tip "
+            "on it, fit the chain's offsets"
+        )
+    if len(reading.marks) < count:
+        return None, "the fit waits until every mark reads right"
+    if count < LEAST_MARKS:
+        return None, f"{count} {'mark' if count == 1 else 'marks'}: the fit needs {LEAST_MARKS}"
+    if reading.sign is None or reading.tool_offset_m is None:
+        return None, "the fit waits for the chain's signs and the tool offset"
+    fit = fit_marks(
+        reading.marks.values(),
+        sign=reading.sign,
+        offset_deg=reading.offset_deg,
+        tool_offset_m=reading.tool_offset_m,
+    )
+    return fit, fit.note()
+
+
+@dataclass(frozen=True)
+class CellReport:
+    """What `inspect_cell` found: the file and its sha256, every problem, and where the chain puts
+    the jaws' tip for each pose, spot and mark it can place (None for one it cannot yet, while its
+    joints, the chain's signs or the tool offset are not right). The tips are placed with the
+    cell's offsets, or with every offset at 0 while the cell gives none (`offsets_given`).
+    `objects` is each spot's cube, its side and its turn, and `rulers` where each mark was
+    measured. `fit` is the marks' fit, or None and `fit_note` saying why there is none. `cell` is
+    the cell when there is no problem, else None."""
+
+    robot: str
+    path: Path
+    sha256: str
+    problems: tuple[Problem, ...]
+    poses: Mapping[str, Placed | None]
+    spots: Mapping[str, Placed | None]
+    marks: Mapping[str, Placed | None]
+    offsets_given: bool
+    detect: str | None
+    bowl: Bowl | None
+    objects: Mapping[str, tuple[float | None, float | None]]
+    rulers: Mapping[str, tuple[float, float]]
+    fit: Fit | None
+    fit_note: str
+    cell: Cell | None
+
+    @property
+    def ok(self) -> bool:
+        return not self.problems
+
+    def to_json(self) -> dict[str, Any]:
+        """The report as `roboglot caap cell show --json` prints it."""
+
+        def tip(placed: Placed | None) -> dict[str, float] | None:
+            if placed is None:
+                return None
+            return {"x": placed.x, "y": placed.y, "z": placed.z, "yaw_deg": placed.yaw_deg}
+
+        bowl = self.bowl
+        return {
+            "robot": self.robot,
+            "file": str(self.path),
+            "sha256": self.sha256,
+            "ok": self.ok,
+            "problems": [{"field": p.field, "problem": p.message} for p in self.problems],
+            "offsets_given": self.offsets_given,
+            "poses": {name: tip(placed) for name, placed in self.poses.items()},
+            "spots": {
+                name: {
+                    "tip": tip(placed),
+                    "object_m": self.objects.get(name, (None, None))[0],
+                    "yaw_deg": self.objects.get(name, (None, None))[1],
+                    "detect": name == self.detect,
+                    "bowl": bowl is not None and name == bowl.spot,
+                }
+                for name, placed in self.spots.items()
+            },
+            "bowl": None
+            if bowl is None
+            else {"spot": bowl.spot, "inner_m": list(bowl.inner_m), "wall_h_m": bowl.wall_h_m},
+            "marks": {
+                name: {
+                    "tip": tip(placed),
+                    "x_m": self.rulers[name][0],
+                    "y_m": self.rulers[name][1],
+                }
+                for name, placed in self.marks.items()
+            },
+            "fit": None if self.fit is None else self.fit.to_json(),
+            "fit_note": self.fit_note,
+        }
+
+
+def inspect_cell(robot: str, *, registry_dir: str | Path | None = None) -> CellReport:
+    """Read `robot`'s cell and say everything about it: every problem at once, the chain's tip for
+    whatever it can place, and the marks' fit. A robot that is not a registered SO-101, a cell
+    that is not there and a file that is not YAML are a `CellError`; a problem in a field is in
+    the report, and the report's cell is then None."""
+    registry = arm_registry(robot, registry_dir)
+    path = cell_path(robot, registry)
+    try:
+        raw = path.read_bytes()
+    except FileNotFoundError as e:
+        raise CellError(
+            path,
+            [Problem("", f"no cell is here: roboglot caap cell new --robot {robot} writes one")],
+            robot=robot,
+        ) from e
+    except OSError as e:
+        raise CellError(path, [Problem("", f"cannot be read: {e}")], robot=robot) from e
+    sha256 = hashlib.sha256(raw).hexdigest()
+    reading = _read(_parse(raw, path, robot), robot)
+
+    placer = _placer(reading)
+    poses: dict[str, Placed | None] = {name: None for name in POSES}
+    spots: dict[str, Placed | None] = {name: None for name in reading.spots}
+    marks: dict[str, Placed | None] = {name: None for name in reading.marks}
+    if placer is not None:
+        for name, joints in reading.poses.items():
+            poses[name] = place(placer, joints)
+        for name, spot in reading.spots.items():
+            if spot.joints is not None:
+                spots[name] = place(placer, spot.joints)
+        for name, mark in reading.marks.items():
+            marks[name] = place(placer, mark.joints)
+    _check_spots_in_workspace(reading, spots)
+    fit, fit_note = _fit(reading)
+    return CellReport(
+        robot=robot,
+        path=path,
+        sha256=sha256,
+        problems=_in_file_order(reading.problems),
+        poses=poses,
+        spots=spots,
+        marks=marks,
+        offsets_given=reading.offset_deg is not None,
+        detect=reading.detect,
+        bowl=reading.bowl,
+        objects={name: (spot.object_m, spot.yaw_deg) for name, spot in reading.spots.items()},
+        rulers={name: (mark.x_m, mark.y_m) for name, mark in reading.marks.items()},
+        fit=fit,
+        fit_note=fit_note,
+        cell=None if reading.problems else _cell(reading, path, registry, sha256, spots),
+    )
+
+
+def _cell(
+    reading: _Reading,
+    path: Path,
+    registry: Path,
+    sha256: str,
+    placed: Mapping[str, Placed | None],
+) -> Cell | None:
+    """The cell, from a reading with no problem. None should a value be missing all the same,
+    which a reading with no problem never has: every gap is a problem."""
+    if (
+        reading.detect is None
+        or reading.arm_deg_s is None
+        or reading.gripper_per_s is None
+        or reading.sign is None
+        or reading.offset_deg is None
+        or reading.tool_offset_m is None
+        or reading.travel is None
+        or reading.workspace is None
+        or reading.budget_s is None
+        or set(reading.poses) != set(POSES)
+        or (reading.has_bowl and reading.bowl is None)
+    ):
+        return None
+    spots: dict[str, Spot] = {}
+    for name, spot in reading.spots.items():
+        tip = placed.get(name)
+        if spot.joints is None or tip is None or not spot.whole:
+            return None
+        spots[name] = Spot(
+            name=name,
+            joints=MappingProxyType({joint: spot.joints[joint] for joint in ARM}),
+            x=tip.x,
+            y=tip.y,
+            z=tip.z,
+            object_m=spot.object_m,
+            yaw_deg=spot.yaw_deg,
+        )
+    return Cell(
+        robot=reading.robot,
+        path=path,
+        registry=registry,
+        sha256=sha256,
+        poses=MappingProxyType(
+            {name: MappingProxyType(dict(reading.poses[name])) for name in POSES}
+        ),
+        spots=MappingProxyType(spots),
+        detect=reading.detect,
+        bowl=reading.bowl,
+        arm_deg_s=reading.arm_deg_s,
+        gripper_per_s=reading.gripper_per_s,
+        sign=reading.sign,
+        offset_deg=reading.offset_deg,
+        tool_offset_m=reading.tool_offset_m,
+        travel=MappingProxyType(dict(reading.travel)),
+        workspace=MappingProxyType(dict(reading.workspace)),
+        budget_s=reading.budget_s,
+        marks=MappingProxyType(dict(reading.marks)),
+    )
+
+
+def load_cell(robot: str, *, registry_dir: str | Path | None = None) -> Cell:
+    """`robot`'s cell, every field checked, or a `CellError` that names the file and the field of
+    the first problem and says how many more there are. No cell, no program: whatever runs a
+    program on an arm, or plays it in a dry run, loads that arm's cell here first."""
+    report = inspect_cell(robot, registry_dir=registry_dir)
+    if report.cell is None:
+        raise CellError(report.path, report.problems, robot=robot)
+    return report.cell

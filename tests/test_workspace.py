@@ -10,11 +10,14 @@ thing somebody can half-update.
 
 from __future__ import annotations
 
+import ast
 import importlib
 import importlib.metadata
 import importlib.util
 import re
 import shutil
+import subprocess
+import sys
 import tomllib
 from pathlib import Path
 
@@ -34,7 +37,8 @@ ADAPTER_MEMBERS = sorted(p for p in (REPO / "adapters").glob("*/pyproject.toml")
 """Each adapter's `pyproject.toml`: a package that is a robot, found by its entry point."""
 NAMES = [p.parent.name for p in ADAPTER_MEMBERS]
 CAAP = REPO / "caap" / "pyproject.toml"
-"""roboglot-caap's: a package of its own and no robot, which the core never imports."""
+"""roboglot-caap's: a package of its own and no robot, which the core imports only inside the
+commands of `roboglot caap`."""
 MEMBERS = [*ADAPTER_MEMBERS, CAAP]
 """Every package but the core: the adapters and roboglot-caap, each a workspace member."""
 MEMBER_IDS = [*NAMES, "caap"]
@@ -194,12 +198,13 @@ def test_an_adapter_declares_the_entry_point_that_makes_it_findable(member: Path
     assert declared == {name: f"roboglot_{name}"}, declared
 
 
-def test_roboglot_caap_is_no_adapter_and_nothing_of_the_core_imports_it() -> None:
+def test_roboglot_caap_is_no_adapter_and_the_core_names_it_only_inside_its_commands() -> None:
     """roboglot-caap is a package of the workspace and no robot (the owner's word, 2026-12-17):
     it declares no entry point in the group a robot is found by, so `list-adapters` never shows
     it and no `--robot` names it, the catalogue has no row for it and `roboglot[robots]` leaves it
-    out. The core never imports it, so an install without it is the Roboglot it was. It asks for
-    the arm's package in the window it asks for the core in, since both ship in one release."""
+    out. The core imports it only inside the commands of `roboglot caap`, in the function that
+    runs, so an install without it is the Roboglot it was but for those commands. It asks for the
+    arm's package in the window it asks for the core in, since both ship in one release."""
     project = _toml(CAAP)["project"]
     assert ENTRY_POINT_GROUP not in project.get("entry-points", {}), project.get("entry-points")
     assert "roboglot-caap" not in {f"roboglot-{row.name.replace('_', '-')}" for row in ADAPTERS}
@@ -209,12 +214,43 @@ def test_roboglot_caap_is_no_adapter_and_nothing_of_the_core_imports_it() -> Non
     core = next(d for d in deps if d.startswith("roboglot>="))
     arm = next(d for d in deps if d.startswith("roboglot-lerobot>="))
     assert arm.removeprefix("roboglot-lerobot") == core.removeprefix("roboglot"), deps
-    importing = [
+    naming = [
         path.relative_to(REPO).as_posix()
         for path in sorted((REPO / "roboglot").rglob("*.py"))
         if re.search(r"\broboglot_caap\b", path.read_text(encoding="utf-8"))
     ]
-    assert not importing, f"the core names roboglot_caap: {importing}"
+    assert naming == ["roboglot/cli.py"], f"the core names roboglot_caap: {naming}"
+    # every line of cli.py that names it is inside a function, so no import of the module does
+    text = (REPO / "roboglot" / "cli.py").read_text(encoding="utf-8")
+    functions = [
+        range(node.lineno, (node.end_lineno or node.lineno) + 1)
+        for node in ast.walk(ast.parse(text))
+        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef)
+    ]
+    outside = [
+        number
+        for number, line in enumerate(text.splitlines(), start=1)
+        if re.search(r"\broboglot_caap\b", line) and not any(number in f for f in functions)
+    ]
+    assert not outside, f"cli.py names roboglot_caap outside a function at lines {outside}"
+
+
+def test_the_command_line_loads_roboglot_caap_only_when_a_caap_command_runs() -> None:
+    """The whole command line built, and its help and the caap group's printed, in a process of its
+    own: none of it loads roboglot_caap, which only a caap command that runs imports."""
+    code = (
+        "import sys\n"
+        "from typer.testing import CliRunner\n"
+        "from roboglot.cli import app\n"
+        "for args in (['--help'], ['caap', '--help'], ['caap', 'cell', 'show', '--help']):\n"
+        "    assert CliRunner().invoke(app, args).exit_code == 0, args\n"
+        "print(sorted(m for m in sys.modules if m.split('.')[0] == 'roboglot_caap'))\n"
+    )
+    done = subprocess.run(
+        [sys.executable, "-c", code], capture_output=True, text=True, timeout=300, check=False
+    )
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.strip() == "[]", done.stdout
 
 
 def test_the_arm_family_installs_the_binding_it_drives_through_in_the_same_window() -> None:
