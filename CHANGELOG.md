@@ -9,6 +9,15 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
 
 ## [Unreleased]
 
+### Added
+
+- **`roboglot[caap]` installs `roboglot-caap`, the tenth package of the workspace.** It is where
+  CaaP comes into Roboglot, a part at a time: Python programs an LLM writes for the SO-101 arm,
+  which then run with no LLM calls. So far it holds CaaP's sandbox, which reads a program before
+  anything runs it and runs it in a child process of its own, and the 18 calls a program may make
+  of the arm. It adds no command and no `--robot`, it is no adapter, and the core never imports it
+  ([docs/guides/caap/README.md](docs/guides/caap/README.md)).
+
 ## [0.37.0] — 2026-12-17
 
 0.37.0 makes Roboglot smaller, at the project owner's word and with no release of warning: Python

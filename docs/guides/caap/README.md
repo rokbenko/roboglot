@@ -18,13 +18,19 @@ CaaP's first files, from its commit `733c0ba`, in two parts:
   from the installed package, not from a checkout, and from any folder.
 - **`roboglot_caap.so101`, the arm as a program sees it.** `skills` holds the 18 calls a program
   may make, `types` what they take and give back, `backend_base` the one interface to a robot, and
-  `config/` the arm's settings, CaaP's defaults. `kinematics` works the arm's motion out as CaaP's
-  did, on `chain` where CaaP called MuJoCo: the arm's kinematic chain as numbers read off MuJoCo
-  Menagerie's description of the arm. It needs neither MuJoCo nor that description, which Roboglot
-  does not keep. Asked what CaaP's tests and its seed program ask, it gives CaaP's answers, its
-  refusals to the letter.
+  `config/` the arm's settings and the task's, CaaP's defaults. `kinematics` works the arm's motion
+  out as CaaP's did, on `chain` where CaaP called MuJoCo: the arm's kinematic chain as numbers
+  read off MuJoCo Menagerie's description of the arm. It needs neither MuJoCo nor that
+  description, which Roboglot does not keep. Asked what CaaP's tests and its seed program ask, it
+  gives CaaP's answers, its refusals to the letter.
 
 Nothing in Roboglot runs any of it yet, and it adds no command.
+
+CaaP 0.1's evidence came from the same commit, byte for byte.
+[`caap/results/`](../../../caap/results/) holds what CaaP measured on 2 December 2026, in its test
+bench and on the arm, with the programs the LLMs wrote, and `caap/policies/seed_policy.py` is the
+baseline, written outside the loop in which the LLMs wrote theirs. Neither is in a wheel or an
+sdist, and nothing here edits them: a fix would change what was measured.
 
 ## What it is not
 

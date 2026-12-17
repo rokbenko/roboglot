@@ -27,7 +27,9 @@ channel, (d) safety semantics, (e) prompt-injection style output, (f) hostile so
 from __future__ import annotations
 
 import json
+import os
 import queue
+import shutil
 import socket
 import subprocess
 import sys
@@ -670,6 +672,9 @@ add(
     P("x = list(range(10 ** 10))\nreturn 'done'"),
     "error",
     "MemoryError",
+    # CaaP ran on Windows alone, where the request fails at once; where memory is overcommitted
+    # (macOS, Linux with vm.overcommit_memory=1) it is granted and the list fills to the deadline
+    windows_only=True,
 )
 add(
     "b17_deeply_nested_list_repr",
@@ -1368,9 +1373,12 @@ RUNTIME = [
 
 @pytest.fixture(scope="module")
 def runs(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Run]:
-    """Run every runtime attack once, 6 at a time, so the whole file stays fast."""
+    """Run every runtime attack once, up to 6 at a time, so the whole file stays fast. One fewer
+    than the machine's cores and at least 2: b11 and c11 make 2,001 calls each inside 20 s, and
+    with 4 cores, six children beside them, some spinning, made them miss it on a busy machine."""
     base = tmp_path_factory.mktemp("redteam")
-    with ThreadPoolExecutor(max_workers=6) as pool:
+    workers = max(2, min(6, (os.cpu_count() or 2) - 1))
+    with ThreadPoolExecutor(max_workers=workers) as pool:
         done = list(pool.map(lambda a: run_attack(a, base), RUNTIME))
     return {r.attack.id: r for r in done}
 
@@ -1749,6 +1757,62 @@ def test_child_environment_is_scrubbed_and_imports_this_package(
         "PARAMS = {}\ndef run(s):\n    return 'done'\n", SpySkills()
     )
     assert res.ok and res.returned == "done", res
+
+
+USER_SITE_PARENT = """\
+from roboglot_caap.runner import policy_host
+res = policy_host.PolicyHost(timeout_s=20).run_policy(
+    "PARAMS = {}\\ndef run(s):\\n    return 'done'\\n", object()
+)
+print(policy_host.__file__)
+print(res.ok, res.returned, res.error)
+"""
+
+
+def test_the_child_finds_this_package_in_the_user_site(tmp_path: Path) -> None:
+    """`pip install --user` puts the package in the user site, as Microsoft Store Python's pip does
+    by default, and the child's environment leaves the user site out unless the package is there.
+    The interpreter this environment was made from runs a parent from a user site of its own, and
+    the child that parent starts imports the package from there and runs a policy."""
+    base = getattr(sys, "_base_executable", None) or sys.executable
+    kept = {
+        k: v for k, v in os.environ.items() if k.upper() not in ("PYTHONPATH", "PYTHONNOUSERSITE")
+    }
+    env = {**kept, "PYTHONUSERBASE": str(tmp_path / "user")}
+    where = subprocess.run(
+        [
+            base,
+            "-c",
+            "import site; print(site.ENABLE_USER_SITE); print(site.getusersitepackages())",
+        ],
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=True,
+    ).stdout.splitlines()
+    if where[0] != "True":
+        pytest.skip(f"{base} keeps no user site")
+    user_site = Path(where[1])
+    shutil.copytree(
+        Path(policy_host.__file__).resolve().parents[1],
+        user_site / "roboglot_caap",
+        ignore=shutil.ignore_patterns("__pycache__"),
+    )
+    (tmp_path / "parent.py").write_text(USER_SITE_PARENT, encoding="utf-8")
+    ran = subprocess.run(
+        [base, str(tmp_path / "parent.py")],
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    assert ran.returncode == 0, ran.stderr
+    imported_from, outcome = ran.stdout.splitlines()[-2:]
+    assert Path(imported_from).resolve().is_relative_to(user_site.resolve()), imported_from
+    assert outcome == "True done None", (outcome, ran.stderr)
 
 
 GUARD_PROBE = r"""

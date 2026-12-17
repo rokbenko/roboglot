@@ -167,7 +167,8 @@ def test_the_files_are_linted_once_and_by_the_hooks_a_commit_runs() -> None:
 
     It also runs `.pre-commit-config.yaml` over every file, which nothing did: 71 committed files
     were ones a hook would have rewritten, the recorded logs of real runs among them. A recording is
-    kept byte for byte, so neither of the two hooks that rewrite text may reach one."""
+    kept byte for byte, so neither of the two hooks that rewrite text may reach one. Nor may they or
+    `check-yaml` reach CaaP 0.1's evidence, which is kept byte for byte as CaaP measured it."""
     for job_id in JOBS["ci.yml"] - {"lint"}:
         for run in _runs(job_id):
             assert "ruff" not in run and "uv lock" not in run, f"{job_id}: {run}"
@@ -186,6 +187,16 @@ def test_the_files_are_linted_once_and_by_the_hooks_a_commit_runs() -> None:
     for hook_id in ("end-of-file-fixer", "trailing-whitespace"):
         reached = [path for path in recorded if not re.search(by_id[hook_id]["exclude"], path)]
         assert not reached, f"{hook_id} would rewrite {reached[:3]}"
+    evidence = [
+        path.relative_to(REPO).as_posix()
+        for folder in ("results", "policies")
+        for path in (REPO / "caap" / folder).rglob("*")
+        if path.is_file()
+    ]
+    assert evidence
+    for hook_id in ("end-of-file-fixer", "trailing-whitespace", "check-yaml"):
+        reached = [path for path in evidence if not re.search(by_id[hook_id]["exclude"], path)]
+        assert not reached, f"{hook_id} would read CaaP 0.1's evidence: {reached[:3]}"
     assert "--enforce-all" in by_id["check-added-large-files"]["args"], (
         "the size cap weighs only a file being added, and CI's run over the tree adds none"
     )
