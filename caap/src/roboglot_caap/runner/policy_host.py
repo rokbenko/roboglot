@@ -36,6 +36,7 @@ import linecache
 import math
 import os
 import queue
+import site
 import subprocess
 import sys
 import threading
@@ -313,6 +314,14 @@ def _parse_line(line: str) -> dict[str, Any] | None:
     return data if isinstance(data, dict) else None
 
 
+def _installed_in_user_site() -> bool:
+    """Whether this package lies in the user site, which the child then has to search as well."""
+    if not site.ENABLE_USER_SITE:
+        return False
+    here = Path(__file__).resolve().parents[2]  # the directory that holds `roboglot_caap`
+    return os.path.normcase(here) == os.path.normcase(Path(site.getusersitepackages()).resolve())
+
+
 # ------------------------------------------------------------------------------------ parent side
 class PolicyHost:
     def __init__(
@@ -420,18 +429,24 @@ class PolicyHost:
 
     # -- internals -------------------------------------------------------------------------
     def _child_env(self) -> dict[str, str]:
-        """Scrubbed environment: no API keys or tokens, no PYTHONPATH, no user site. The child
-        imports this package as the interpreter has it installed, so no checkout is put on its
-        path."""
+        """Scrubbed environment: no API keys or tokens, no PYTHONPATH, and no user site unless
+        this package is installed there. The child imports this package as the interpreter has it
+        installed, so no checkout is put on its path."""
         env = {k: v for k, v in os.environ.items() if k.upper() in _ENV_KEEP}
         env.update(
             # the working directory is not put on sys.path (no shadowing of json.py ...)
             PYTHONSAFEPATH="1",
-            PYTHONNOUSERSITE="1",
             PYTHONUTF8="1",
             PYTHONIOENCODING="utf-8",
             PYTHONUNBUFFERED="1",
         )
+        if _installed_in_user_site():
+            # where `pip install --user` puts it, and Microsoft Store Python's pip by default: the
+            # child looks there too, told where, since it gets neither APPDATA nor HOME to find
+            # the folder from
+            env["PYTHONUSERBASE"] = site.getuserbase()
+        else:
+            env["PYTHONNOUSERSITE"] = "1"
         return env
 
     @staticmethod
