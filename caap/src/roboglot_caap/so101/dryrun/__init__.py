@@ -11,8 +11,9 @@ rules, with no MuJoCo:
 - `clock`: the mock's kind of clock, time that passes only when the policy loop sleeps on it,
   with the world stepped in steps of 20 ms inside each sleep.
 - `world`: the table, built from a `Scene`: its items, a bowl or none, the wrist camera, CaaP's
-  attach rule and judge of the bowl, and a fall straight down by a rule. Its docstring says what
-  each part keeps of CaaP's simulator and what it leaves out.
+  attach rule and judge of the bowl, and a rule for where an item let go of comes to rest, where
+  MuJoCo's contacts decided it. Its docstring says what each part keeps of CaaP's simulator and
+  what it leaves out.
 - `cube`: CaaP's cube task as one scene, placed by CaaP's draws in CaaP's order, and its judge.
 - `episode`: the backend connected over all of that, one `manipulate` segment, and the record
   of how it ended, with every answer of the runner timed on the wall.

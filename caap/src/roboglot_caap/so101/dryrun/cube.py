@@ -1,5 +1,6 @@
 """CaaP's cube task as a dry run's scene: its cube placed by CaaP's draws, its bowl, its wrist
-camera and its judge, every number read from the package's copy of CaaP's config.
+camera and its judge. A number CaaP read from its config is read from the package's copy of it,
+and one CaaP's code fixed is copied, citing the lines it came from.
 
 `cube_scene(seed)` draws what CaaP's simulator drew in `reset(seed)` (caap/backend_sim.py 259-266
 at 733c0ba), in CaaP's order, from numpy's `default_rng(seed)`: the cube's x, then its y, each
@@ -10,8 +11,8 @@ So seeds 100 to 149 put the cube where CaaP's held-out placements put it, and gi
 the same noise.
 
 `judge_cube` is CaaP's `environment_success` (caap/sim_runner.py 156-185): the cube in the bowl,
-the gripper open to 60 or more, and the arm within 6 degrees of home, each as the task's config
-asks for it.
+the gripper open to 60 or more, and the arm within 6 degrees of home, numbers fixed in CaaP's
+code, each check made unless the task's config turns it off.
 """
 
 from __future__ import annotations

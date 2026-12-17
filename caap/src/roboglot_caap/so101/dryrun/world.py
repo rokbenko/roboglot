@@ -24,7 +24,7 @@ What it keeps of CaaP's simulator, each with its numbers in `Grasp` and `Sight`:
 - **The carry** (397-419). A held item is centred and squared in the jaws, keeps its offset along
   the approach axis, and goes where the gripper goes.
 - **What is held** (427-428). An item is held while the jaws have it and the gripper reads more
-  than 0.05 rad above the low end of its range. An item thinner than about 7 mm stops the jaws
+  than 0.05 rad above the low end of its range. An item thinner than about 6 mm stops the jaws
   below that, and the rule never calls it held.
 - **Detection** (441-487). Within 3 degrees of the look pose, an item resting in sight is
   projected through the camera at the reading plus the look jitter, given pixel noise, and found
@@ -40,15 +40,23 @@ What it keeps of CaaP's simulator, each with its numbers in `Grasp` and `Sight`:
 What it leaves out:
 
 - **The fall.** In CaaP's simulator an item let go of was a free body again, thrown at the speed
-  the carry gave it (clipped to 1 m/s, 421-425), and MuJoCo's contacts decided where it came to
-  rest: on the table, on the bowl's floor, or, coming down on a wall, whichever way it tipped,
-  bouncing as it went, and sunk 0.1 mm into what it lay on. Here an item let go of falls straight
-  down at once, flat and keeping its heading: onto the bowl's floor when its footprint lies inside
-  the inner walls, onto the table when its footprint is clear of the bowl, and onto the wall when
-  it overlaps one, where it stays, outside the bowl, because no rule can say which way MuJoCo would
-  have tipped it (a note says so). The seed program never reaches that on its four placements: it
-  lets go of the cube with the jaws' tip 7 cm above the table over the bowl's centre, its footprint
-  well inside the walls, and where a grasp failed the cube never left the table.
+  the carry gave it, clipped to 1 m/s along each axis and with no spin (416-425), and MuJoCo's
+  contacts decided where it came to rest: on the table, on the bowl's floor, or, coming down on a
+  wall, whichever way it tipped, bouncing as it went, and sunk 0.1 mm into what it lay on. Here it
+  is thrown as CaaP threw it, at the speed the carry gave it over its last step (20 ms here, where
+  CaaP's carry stepped every 2 ms), and flies flat and keeping its heading under MuJoCo's gravity.
+  While its bottom is above the walls' top it touches nothing: nothing on the table stands higher,
+  the arm touches nothing, and items never touch each other. Where its footprint is when its bottom
+  comes down past that height decides where it rests: inside the inner walls, on the bowl's floor
+  there; clear of the walls, on the table where its flight lands, or, if the bowl's outside is in
+  the way, where it came down past the walls' top; over a wall, on the wall's top, outside the
+  bowl, because no rule can say which way MuJoCo would have tipped it (a note says so). An item let
+  go of below the walls' top that never rises past it is judged where it is, and one inside a wall
+  is lifted onto the wall's top, since nothing stops a held item passing through a wall. Whatever
+  it did once it touched something, sliding or bouncing, is not followed. The seed program never
+  comes down on a wall on its four placements: it lets go of the cube with the arm at rest and the
+  jaws' tip 7 cm above the table over the bowl's centre, its footprint well inside the walls, and
+  where a grasp failed the cube never left the table.
 - **Contact.** The arm touches nothing, itself included, and items never touch each other. CaaP's
   arm never touched the table, the bowl or the cube either (line 38), but near the base CaaP's
   simulator stopped poses where the wrist camera's mount meets the shoulder and the upper arm,
@@ -96,6 +104,12 @@ BOWL_WALL_M = 0.008
 BOWL_FLOOR_M = 0.006
 """CaaP's bowl's floor thickness (backend_sim.py 179): an item in the bowl rests this high."""
 
+GRAVITY_MS2 = 9.81
+"""MuJoCo's gravity, metres a second squared: CaaP's arm description (assets/so101/so101.xml 2)
+and simulator set no other."""
+THROW_MS = 1.0
+"""The most an item let go of is thrown at along each axis, metres a second (backend_sim.py 425)."""
+
 
 @dataclass(frozen=True)
 class Item:
@@ -118,6 +132,20 @@ class Bowl:
     wall_h_m: float
     wall_m: float = BOWL_WALL_M
     floor_m: float = BOWL_FLOOR_M
+
+    def holds(self, xy: tuple[float, float], reach_m: float) -> bool:
+        """A footprint reaching `reach_m` either way from `xy` lies wholly inside the walls."""
+        dx, dy = abs(xy[0] - self.xy[0]), abs(xy[1] - self.xy[1])
+        return dx + reach_m <= self.inner_m[0] / 2.0 and dy + reach_m <= self.inner_m[1] / 2.0
+
+    def meets(self, xy: tuple[float, float], reach_m: float) -> bool:
+        """A footprint reaching `reach_m` either way from `xy` overlaps the bowl, walls included
+        (backend_sim.py 179-185, where the walls at either end in x close the corners)."""
+        dx, dy = abs(xy[0] - self.xy[0]), abs(xy[1] - self.xy[1])
+        return (
+            dx - reach_m < self.inner_m[0] / 2.0 + self.wall_m
+            and dy - reach_m < self.inner_m[1] / 2.0 + self.wall_m
+        )
 
 
 @dataclass(frozen=True)
@@ -227,14 +255,27 @@ def hold_angle(size_m: float, grip_lo_rad: float) -> float:
     return 0.5 * (lo + hi)
 
 
+def comes_down(bottom_m: float, rising_ms: float, level_m: float) -> float:
+    """How long a body, its bottom at `bottom_m` and rising at `rising_ms` (falling below 0),
+    takes under `GRAVITY_MS2` for its bottom to come down past `level_m`: 0 for one below that
+    height that never rises past it."""
+    clear = rising_ms * rising_ms + 2.0 * GRAVITY_MS2 * (bottom_m - level_m)
+    if clear < 0.0:
+        return 0.0
+    return max(0.0, (rising_ms + math.sqrt(clear)) / GRAVITY_MS2)
+
+
 class Body:
-    """An item as it is now: where its centre is (`pos`), how it is turned (`rot`), where the
-    jaws stop on it, how it sits in them while they hold it, and what it rests on."""
+    """An item as it is now: where its centre is (`pos`), how it is turned (`rot`), how fast the
+    jaws moved it over their last step (`vel`), where the jaws stop on it, how it sits in them
+    while they hold it, and what it rests on."""
 
     def __init__(self, item: Item, hold_rad: float, hold_pct: float) -> None:
         self.item = item
         self.pos = np.array([float(item.xy[0]), float(item.xy[1]), item.size_m / 2.0])
         self.rot = yaw_rotation(math.radians(item.yaw_deg))
+        self.vel = np.zeros(3)
+        """Metres a second, what it is thrown at when the jaws let go: 0 while it rests."""
         self.hold_rad = hold_rad
         self.hold_pct = hold_pct
         self.rel_pos = np.zeros(3)
@@ -383,11 +424,15 @@ class World:
         self.follower.jaw_stop = body.hold_pct
         self.follower.held = True
         self._carry(body)
+        body.vel = np.zeros(3)  # the jaws centring it is no throw
 
     def _carry(self, body: Body) -> None:
-        """CaaP's `_carry_cube` (backend_sim.py 409-419): the item goes where the gripper goes."""
+        """CaaP's `_carry_cube` (backend_sim.py 409-419): the item goes where the gripper goes,
+        and its speed is how far that took it this step."""
         pos, rot = self._gripper()
-        body.pos = pos + rot @ body.rel_pos
+        moved = pos + rot @ body.rel_pos
+        body.vel = (moved - body.pos) / self.step_s
+        body.pos = moved
         body.rot = rot @ body.rel_rot
 
     def _let_go(self) -> None:
@@ -401,29 +446,34 @@ class World:
         self._fall(body)
 
     def _fall(self, body: Body) -> None:
-        """Straight down, at once, flat and keeping its heading, onto whatever is under its
-        footprint: the bowl's floor, the table, or a bowl's wall, where it stays (the module's
-        docstring says why)."""
+        """Thrown at its speed, clipped as CaaP clipped it, and flat and keeping its heading, onto
+        what its footprint is over when its bottom comes down past the walls' top: the bowl's
+        floor, the table, or a bowl's wall, where it stays (the module's docstring says why)."""
         yaw = math.atan2(body.rot[1, 0], body.rot[0, 0])
         body.rot = yaw_rotation(yaw)
         half = body.item.size_m / 2.0
         reach = half * (abs(math.cos(yaw)) + abs(math.sin(yaw)))
-        x, y = float(body.pos[0]), float(body.pos[1])
-        rests_on, z = "table", half
+        vx, vy, vz = (float(v) for v in np.clip(body.vel, -THROW_MS, THROW_MS))
+        x, y, bottom = float(body.pos[0]), float(body.pos[1]), float(body.pos[2]) - half
+        flight = comes_down(bottom, vz, 0.0)
+        rests_on, at, z = "table", (x + vx * flight, y + vy * flight), half
         bowl = self.scene.bowl
         if bowl is not None:
-            dx, dy = abs(x - bowl.xy[0]), abs(y - bowl.xy[1])
-            hx, hy = bowl.inner_m[0] / 2.0, bowl.inner_m[1] / 2.0
-            if dx + reach <= hx and dy + reach <= hy:
-                rests_on, z = "bowl", bowl.floor_m + half
-            elif dx - reach < hx + bowl.wall_m and dy - reach < hy + bowl.wall_m:
-                rests_on, z = "wall", bowl.wall_h_m + half
+            flight = comes_down(bottom, vz, bowl.wall_h_m)
+            rim = (x + vx * flight, y + vy * flight)
+            if bowl.holds(rim, reach):
+                rests_on, at, z = "bowl", rim, bowl.floor_m + half
+            elif bowl.meets(rim, reach):
+                rests_on, at, z = "wall", rim, bowl.wall_h_m + half
                 self.notes.append(
-                    f"at {self.t_s:.2f} s the jaws let go of {body.item.name} over the bowl's "
-                    f"wall, at ({x:.3f}, {y:.3f}): MuJoCo would have tipped it in or out, and the "
-                    "dry run leaves it on the wall, outside the bowl"
+                    f"at {self.t_s:.2f} s the jaws let go of {body.item.name}, which came down on "
+                    f"the bowl's wall at ({rim[0]:.3f}, {rim[1]:.3f}): MuJoCo would have tipped it "
+                    "in or out, and the dry run leaves it on the wall, outside the bowl"
                 )
-        body.pos = np.array([x, y, z])
+            elif bowl.meets(at, reach):
+                at = rim
+        body.pos = np.array([at[0], at[1], z])
+        body.vel = np.zeros(3)
         body.rests_on = rests_on
 
     # ── the camera ──────────────────────────────────────────────────────────────────────

@@ -43,6 +43,7 @@ from roboglot_caap.so101.dryrun import (
     program_hash,
     run_episode,
 )
+from roboglot_caap.so101.dryrun import episode as episode_module
 from roboglot_caap.so101.dryrun.episode import ANSWER_LIMIT_S, episode_outcome
 from roboglot_caap.so101.dryrun.follower import (
     Servo,
@@ -51,13 +52,13 @@ from roboglot_caap.so101.dryrun.follower import (
     follower_config,
     travel_for,
 )
-from roboglot_caap.so101.dryrun.world import Body, wrap90
+from roboglot_caap.so101.dryrun.world import Body, comes_down, wrap90
 from roboglot_caap.so101.senses import Reading, Senses
 from roboglot_caap.so101.skills import DEFAULT_POSES, load_config
 from roboglot_caap.so101.types import JOINTS, Detection
 from roboglot_lerobot.arms import ARMS, ROBOT_TYPE
 from roboglot_lerobot.policy.runner import Chunk, Features, Observation
-from roboglot_lerobot.real import joint_ranges
+from roboglot_lerobot.real import LeRobotReal, joint_ranges
 
 REPO = Path(__file__).resolve().parents[1]
 HELD_OUT = REPO / "caap" / "results" / "simulation" / "held-out"
@@ -72,8 +73,8 @@ BOWL_POSE = DEFAULT_POSES["bowl"]
 
 SUNK_M = 1.078e-4
 """How far MuJoCo's contact had sunk CaaP's cube into the table at every call the capture saw. The
-world rests its cube on the table, that much higher, and its camera, 22 to 23 cm from the cube,
-sees it at most 0.05 px from where CaaP's saw its own and finds it at most 0.021 mm from where
+world rests its cube on the table, that much higher, and its camera, 22 to 24 cm from the cube,
+sees it at most 0.053 px from where CaaP's saw its own and finds it at most 0.028 mm from where
 CaaP's found it. MuJoCo had turned the cube by at most 0.00003 degrees as well."""
 
 
@@ -385,22 +386,56 @@ def test_a_cube_turned_off_the_jaws_or_out_of_the_pocket_is_not_taken(
     assert world.follower.positions["gripper"] == pytest.approx(0.0, abs=1e-3)
 
 
-def test_a_held_cube_goes_with_the_jaws_and_falls_into_the_bowl() -> None:
+def _holding() -> tuple[World, Body]:
+    """A world whose jaws have shut on its cube where it lay."""
     world = _world()
     _hold_still(world, _over(world, 0.016), gripper=100.0, steps=1)
     _hold_still(world, _over(world, 0.016), gripper=0.0, steps=50)
     body = world.bodies[0]
+    assert world.held is body
+    return world, body
+
+
+def test_a_held_cube_goes_with_the_jaws_and_falls_into_the_bowl() -> None:
+    """At the speed the jaws took it, and let go of with the arm at rest, straight down."""
+    world, body = _holding()
+    before = body.pos.copy()
     _hold_still(world, _over(world, 0.08), gripper=0.0, steps=1)
     assert body.pos[2] == pytest.approx(0.08, abs=0.003), "the cube stayed down"
+    np.testing.assert_allclose(body.vel, (body.pos - before) / 0.02, rtol=0, atol=1e-12)
     _hold_still(world, BOWL_POSE, gripper=0.0, steps=1)
     assert world.held is body, "the jaws let go before they opened"
     assert not world.cube_in_bowl()
+    over = body.pos.copy()
     _hold_still(world, BOWL_POSE, gripper=100.0, steps=10)
     assert world.held is None and world.follower.jaw_stop is None
     assert body.rests_on == "bowl"
-    assert body.pos[2] == pytest.approx(0.006 + 0.015, abs=1e-15)
+    assert body.pos.tolist() == pytest.approx([over[0], over[1], 0.006 + 0.015], abs=1e-15)
+    assert not body.vel.any()
     assert world.cube_in_bowl()
     assert not world.notes
+
+
+def test_the_jaws_let_go_only_once_the_ask_and_the_reading_are_both_past_the_hold() -> None:
+    """CaaP's release (backend_sim.py 394): asked to open past 0.03 rad above where they stop on
+    the cube, the jaws keep hold until their reading is past it too; and a reading past it while
+    the ask is not keeps hold as well."""
+    world, body = _holding()
+    past = world._grip_pct(body.hold_rad + world.scene.grasp.near_rad)
+    world.follower.positions["gripper"] = past + 1.0
+    world._grasp({"gripper": past - 1.0})
+    assert world.held is body, "the reading alone let go"
+    world, body = _holding()
+    world.follower.goals["gripper"] = past + 5.0
+    kept = 0
+    while world.held is body:
+        assert kept < 10, "the jaws never let go"
+        world.step()
+        if world.held is body:
+            assert world.follower.positions["gripper"] <= past
+            kept += 1
+    assert kept >= 1, "the ask alone let go"
+    assert world.follower.positions["gripper"] > past
 
 
 def _falling(world: World, xy: tuple[float, float], yaw_deg: float = 30.0) -> Body:
@@ -424,7 +459,7 @@ def _falling(world: World, xy: tuple[float, float], yaw_deg: float = 30.0) -> Bo
     ("dx", "rests_on", "z", "in_bowl"),
     [(0.01, "bowl", 0.021, True), (0.2, "table", 0.015, False), (0.062, "wall", 0.055, False)],
 )
-def test_a_cube_let_go_of_falls_straight_down_onto_what_is_under_it(
+def test_a_cube_let_go_of_at_rest_falls_straight_down_onto_what_is_under_it(
     dx: float, rests_on: str, z: float, in_bowl: bool
 ) -> None:
     """Flat, keeping its heading, onto the bowl's floor inside its walls, the table clear of it,
@@ -444,6 +479,74 @@ def test_a_cube_let_go_of_falls_straight_down_onto_what_is_under_it(
     assert bool(world.notes) is (rests_on == "wall")
     if world.notes:
         assert "tipped it in or out" in world.notes[0]
+
+
+def _flight_s(drop_m: float) -> float:
+    """How long a body let go of at rest takes to fall `drop_m` under MuJoCo's gravity."""
+    return math.sqrt(2.0 * drop_m / 9.81)
+
+
+@pytest.mark.parametrize(
+    ("dx", "speed", "rests_on", "until"),
+    [
+        (0.04, 0.2, "wall", "rim"),
+        (0.04, -0.2, "bowl", "rim"),
+        (0.04, 3.0, "table", "table"),
+        (0.12, -0.5, "table", "rim"),
+    ],
+    ids=["toward-the-wall", "away-from-it", "over-it-at-the-clip", "against-its-outside"],
+)
+def test_a_cube_let_go_of_on_the_move_is_judged_where_it_comes_down_past_the_walls_top(
+    dx: float, speed: float, rests_on: str, until: str
+) -> None:
+    """Thrown as CaaP threw it, at the carry's speed clipped to 1 m/s: from 5 mm inside the walls
+    (dx 0.04), a cube let go of at 0.2 m/s toward one comes down on it, and thrown the other way
+    lands in the bowl, as far along as it flew while its bottom fell to the walls' top; thrown
+    harder than the clip, it flies at the clip, over the wall and onto the table, where its flight
+    lands. Thrown at the bowl from outside, it rests where it came down past the walls' top,
+    against the bowl's outside."""
+    world = _world()
+    bowl = world.scene.bowl
+    assert bowl is not None
+    bx, by = bowl.xy
+    body = _falling(world, (bx + dx, by), yaw_deg=0.0)
+    body.vel = np.array([speed, 0.0, 0.0])
+    world._fall(body)
+    bottom = 0.07 - 0.015
+    flew = max(-1.0, min(1.0, speed)) * _flight_s(
+        bottom - bowl.wall_h_m if until == "rim" else bottom
+    )
+    z = {"bowl": 0.021, "table": 0.015, "wall": 0.055}[rests_on]
+    assert body.rests_on == rests_on
+    assert body.pos.tolist() == pytest.approx([bx + dx + flew, by, z], abs=1e-12)
+    assert world.in_bowl(body) is (rests_on == "bowl")
+    assert bool(world.notes) is (rests_on == "wall")
+    assert not body.vel.any()
+
+
+@pytest.mark.parametrize(
+    ("bottom", "rising", "crosses"),
+    [
+        (0.055, 0.0, True),
+        (0.055, -0.5, True),
+        (0.055, 0.5, True),
+        (0.03, 1.0, True),
+        (0.03, 0.2, False),
+        (0.03, -1.0, False),
+    ],
+)
+def test_a_thrown_bottom_comes_down_past_a_height_when_its_flight_says(
+    bottom: float, rising: float, crosses: bool
+) -> None:
+    """Above the walls' top 4 cm up, thrown level, down or up, it comes down past it; below it,
+    thrown up hard enough, it rises past it and comes back down; thrown up short of it or down,
+    it never passes it, and is judged where it is."""
+    t = comes_down(bottom, rising, 0.04)
+    if not crosses:
+        assert t == 0.0
+        return
+    assert bottom + rising * t - 9.81 * t * t / 2.0 == pytest.approx(0.04, abs=1e-12)
+    assert rising - 9.81 * t < 0.0, "it is going up there"
 
 
 def test_a_cube_let_go_of_in_a_scene_with_no_bowl_lands_on_the_table() -> None:
@@ -803,6 +906,58 @@ async def test_an_answer_longer_than_the_limit_on_the_wall_fails_and_is_not_wait
         r"allows, and the segment was stopped",
         record.error,
     ), record.error
+
+
+class Pausing(Scripted):
+    """Thinks over its second answer for `PAUSE_S` on the wall, then answers."""
+
+    PAUSE_S = 0.3
+
+    def next_chunk(self, observation: Observation, sent: Mapping[str, float]) -> Chunk:
+        if self.asked == 1:
+            time.sleep(self.PAUSE_S)
+        return super().next_chunk(observation, sent)
+
+
+async def test_an_answer_over_the_limit_that_came_between_two_looks_fails_all_the_same(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The watch looks only so often, and an answer that took longer than the limit but came
+    before it looked fails the episode by the answers' own timing."""
+    monkeypatch.setattr(episode_module, "WATCH_S", 10.0)
+    runner = Pausing([_glide(DEFAULT_POSES["home"], DEFAULT_POSES["look"])] * 2)
+    record = await run_episode(lambda world, settings: runner, Settings(answer_limit_s=0.1))
+    assert record.notes["segment"]["ended"] == "chunks", "the watch stopped it"
+    assert not record.passed and record.answers["longest_s"] >= Pausing.PAUSE_S
+    assert re.fullmatch(
+        r"an answer of the runner took \d+\.\d\d s on the wall, over the 0\.1 s a dry run allows",
+        record.error or "",
+    ), record.error
+
+
+@pytest.mark.parametrize("fails", ["connect", "close"])
+async def test_the_runner_is_closed_however_the_arm_fails(
+    monkeypatch: pytest.MonkeyPatch, fails: str
+) -> None:
+    """A connect that raises, with no arm to close, and a close that raises before it lets go of
+    anything, each still close the runner, and the episode raises what they raised."""
+    original = LeRobotReal.close
+    failed: list[LeRobotReal] = []
+
+    async def failing(self: LeRobotReal) -> None:
+        failed.append(self)
+        raise RuntimeError(f"the arm's {fails} failed")
+
+    monkeypatch.setattr(LeRobotReal, fails, failing)
+    runner = Recording([_glide(DEFAULT_POSES["home"], DEFAULT_POSES["look"])])
+    try:
+        with pytest.raises(RuntimeError, match=f"the arm's {fails} failed"):
+            await run_episode(lambda world, settings: runner)
+        assert runner.calls == ["close"]
+    finally:
+        if fails == "close":
+            for arm in failed:
+                await original(arm)
 
 
 def test_settings_refuse_what_the_loop_or_the_task_file_would() -> None:

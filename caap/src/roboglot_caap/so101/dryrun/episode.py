@@ -349,14 +349,14 @@ async def run_episode(
     )
     instruction = settings.instruction or str(config.get("text") or "run the program")
     began = time.perf_counter()
-    await arm.connect()
-    try:
+    async with contextlib.AsyncExitStack() as closing:
+        # the runner is closed however the episode ends, after the arm where it was connected
+        closing.callback(runner.close)
+        await arm.connect()
+        closing.push_async_callback(arm.close)
         verb, stopped = await _segment(arm, timed, settings, instruction)
         judged = scene.judge is not None
         env_ok, env = scene.judge(world) if scene.judge is not None else (True, _where(world))
-    finally:
-        await arm.close()
-        runner.close()
     threads_ended = await _join(runner)
     took_s = time.perf_counter() - began
     outcome = outcome_of(runner)
