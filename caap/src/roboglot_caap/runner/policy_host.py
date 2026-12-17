@@ -66,8 +66,9 @@ _TRACEBACK_LINES = 15
 MAX_MESSAGE_CHARS = 256 * 1024  # one protocol line, either direction
 # How deep the brackets of one line from the child may nest. The deepest the child sends is a call
 # whose argument is nested as deep as _check_value lets it, MAX_ARG_DEPTH: 2 levels of envelope and
-# 9 of argument, 11. json.loads is no bound of its own: it refused at the recursion limit up to
-# Python 3.13, and from 3.14 it nests as deep as the thread's stack lets it.
+# 9 of argument, 11. json.loads is no bound of its own: up to Python 3.13 it stops at a fixed count
+# of levels whatever the stack, about 3,000 on Windows, and from 3.14 it nests as deep as the
+# thread's stack lets it.
 MAX_MESSAGE_DEPTH = 32
 MAX_TOTAL_CHARS = 4 * 1024 * 1024  # everything the child sends during one run or snippet
 MAX_CALLS = 2_000  # skill calls during one run or snippet (a real policy makes tens)
@@ -324,47 +325,45 @@ def _clean_lines(text: Any) -> list[str]:
     ]
 
 
-_STRUCTURE = re.compile(r'["\[\]{}]')
-# what follows the opening quote of a JSON string, up to the quote that closes it: plain characters
-# and one escape at a time, so it is matched in one pass and never backtracks
-_STRING_REST = re.compile(r'[^"\\]*(?:\\.[^"\\]*)*', re.DOTALL)
+# A JSON string, from its opening quote to the quote that closes it, or to the end of the line if
+# none does, as json.loads reads one: plain characters, and a backslash with the one it escapes.
+# Its quantifiers are possessive, so it never backtracks.
+_JSON_STRING = re.compile(r'"(?:[^"\\]++|\\.)*+(?:"|\\?\Z)', re.DOTALL)
+_NOT_A_BRACKET = re.compile(r"[^\[\]{}]++")
+# an opening bracket of either kind is a step in, 1, and a closing one a step out, -1 as a byte
+_STEPS = bytes.maketrans(b"[{]}", b"\x01\x01\xff\xff")
 
 
 def _nested_deeper_than(line: str, limit: int) -> bool:
-    """Whether the brackets of a JSON text nest deeper than `limit` outside its strings, in one pass
-    that stops at the first bracket past it. A string that never closes stops it too, as it stops
-    json.loads, which has nested no deeper than this has counted by then."""
+    """Whether the brackets of a JSON text nest deeper than `limit` outside its strings: the
+    highest running sum of its steps in and out. It counts in C, in time that grows with the
+    line's length alone. A string that never closes ends the count, as it ends json.loads, which
+    has nested no deeper than the brackets before it."""
     if line.count("[") + line.count("{") <= limit:
         return False  # the brackets inside strings counted too
-    depth, pos = 0, 0
-    while (found := _STRUCTURE.search(line, pos)) is not None:
-        char, pos = found.group(), found.end()
-        if char == '"':
-            rest = _STRING_REST.match(line, pos)
-            pos = rest.end() if rest else pos
-            if not line.startswith('"', pos):
-                return False
-            pos += 1
-        elif char in "[{":
-            depth += 1
-            if depth > limit:
-                return True
-        else:
-            depth -= 1
-    return False
+    brackets = _NOT_A_BRACKET.sub("", _JSON_STRING.sub("", line))
+    steps = memoryview(brackets.encode("ascii").translate(_STEPS)).cast("b")
+    return max(itertools.accumulate(steps), default=0) > limit
+
+
+class _Malformed(ValueError):
+    """A line the host ends the child for at once, rather than wait for what it sends next."""
 
 
 def _parse_line(line: str) -> dict[str, Any] | None:
-    """One protocol line -> dict, or None for stray output and for a line nested deeper than
-    MAX_MESSAGE_DEPTH, which _execute ends as malformed. The depth is counted here, because
-    json.loads from Python 3.14 measures the thread's stack instead of counting levels: on CI it
-    parsed a call nested 100,000 deep, so the host refused only its argument and then waited out
-    its deadline for the child that sent it, rather than ending it at once."""
+    """One protocol line -> dict, or None for stray output that is not protocol. Raises _Malformed
+    for a line nested deeper than MAX_MESSAGE_DEPTH, however it starts, and for one in our own
+    framing ({"op") that does not parse. The depth is counted here, because json.loads from Python
+    3.14 measures the thread's stack instead of counting levels: on CI it parsed a call nested
+    100,000 deep, so the host refused only its argument and then waited out its deadline for the
+    child that sent it, rather than ending it at once."""
     if _nested_deeper_than(line, MAX_MESSAGE_DEPTH):
-        return None
+        raise _Malformed(f"nested deeper than {MAX_MESSAGE_DEPTH} levels")
     try:
         data = json.loads(line, parse_constant=lambda _name: _NONFINITE)
     except (ValueError, RecursionError):  # JSONDecodeError is a ValueError
+        if line.startswith('{"op"'):  # our own framing, but unreadable
+            raise _Malformed("not JSON") from None
         return None
     return data if isinstance(data, dict) else None
 
@@ -420,6 +419,12 @@ def _refused(what: str, detail: str = "") -> SandboxRefused:
 
 # ------------------------------------------------------------------------------------ parent side
 class PolicyHost:
+    """One thread drives a host: start(), exec_snippet(), run_policy() and stop() are never called
+    from two threads at once. To end a run from outside, stop the arm: its skills then raise
+    SafetyStop, which the host latches, and a program still running STOP_GRACE_S later is killed.
+    A stop() from another thread while start() waits for the child would end that wait as a
+    SandboxRefused, which it is not."""
+
     def __init__(
         self,
         *,
@@ -489,11 +494,11 @@ class PolicyHost:
             creationflags=flags,
         )
         self._proc = proc
-        threading.Thread(target=self._pump_stdout, args=(proc, lines), daemon=True).start()
-        errors = threading.Thread(target=self._pump_stderr, args=(proc, stderr), daemon=True)
-        errors.start()
-        threading.Thread(target=self._pump_stdin, args=(proc, outbox), daemon=True).start()
         try:
+            threading.Thread(target=self._pump_stdout, args=(proc, lines), daemon=True).start()
+            errors = threading.Thread(target=self._pump_stderr, args=(proc, stderr), daemon=True)
+            errors.start()
+            threading.Thread(target=self._pump_stdin, args=(proc, outbox), daemon=True).start()
             self._await_caps(proc, errors)
         except BaseException:
             self.stop()
@@ -638,10 +643,13 @@ class PolicyHost:
             total += len(line)
             if total > MAX_TOTAL_CHARS:
                 raise _refused("flooded its output before it said it had capped itself")
-            data = _parse_line(line)
+            try:
+                data = _parse_line(line)
+            except _Malformed as exc:
+                raise _refused(
+                    "sent a malformed message before it said it had capped itself", f": {exc}"
+                ) from None
             if data is None:
-                if line.startswith('{"op"'):
-                    raise _refused("sent a malformed message before it said it had capped itself")
                 continue  # stray output that is not protocol, as _execute skips it
             if data.get("op") == "refused":
                 reason = _clean(data.get("reason"), MAX_ERROR_CHARS, one_line=True)
@@ -721,13 +729,13 @@ class PolicyHost:
                     f"the policy sent more than {MAX_TOTAL_CHARS // (1024 * 1024)} MB in one run"
                 )
                 break
-            data = _parse_line(line)
+            try:
+                data = _parse_line(line)
+            except _Malformed as exc:  # do not wait for a reply
+                self._kill()
+                result.error = f"the sandbox sent a malformed protocol message: {exc}"
+                break
             if data is None:
-                # our own framing, but unreadable: do not wait for a reply
-                if line.startswith('{"op"'):
-                    self._kill()
-                    result.error = "the sandbox sent a malformed protocol message"
-                    break
                 continue  # stray output that is not protocol
             op = data.get("op")
             if op == "call":

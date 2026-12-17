@@ -5,8 +5,9 @@ and the host raises that as a refusal, never as a failure of the program.
 
 The tests that start no process run on every system, with sys.platform set to Linux's and macOS's
 where they stand for those systems. The ones that start the child, or a stand-in for it, run on
-Windows and skip elsewhere with the host's refusal, all but one: the child itself, sent nothing,
-refuses on Linux and macOS too."""
+Windows and skip elsewhere with the host's refusal, all but two, which run on every system: the
+host as it is, which starts the child on Windows and refuses elsewhere with nothing started, and
+the child itself, sent nothing, which refuses on Linux and macOS too."""
 
 from __future__ import annotations
 
@@ -292,9 +293,21 @@ STAND_INS: dict[str, tuple[str, str]] = {
     ),
     "malformed": (
         'sys.stdout.write(\'{"op": "ready", "caps": \\n\'); sys.stdout.flush()',
-        "sent a malformed message",
+        "sent a malformed message before it said it had capped itself, so it ran no program: "
+        "not JSON",
+    ),
+    # nested deeper than any message of the child's, with "op" second
+    "deep": (
+        "caps = []\nfor _ in range(199):\n    caps = [caps]\nsay({'caps': caps, 'op': 'ready'})",
+        "sent a malformed message before it said it had capped itself, so it ran no program: "
+        f"nested deeper than {policy_host.MAX_MESSAGE_DEPTH} levels",
     ),
     "oversize": ("sys.stdout.write('x' * 300_000 + '\\n'); sys.stdout.flush()", "flooded"),
+    # more than MAX_TOTAL_CHARS of stray output, in lines that are each short enough
+    "chatty": (
+        "for _ in range(20):\n    print('x' * 250_000, flush=True)",
+        "flooded its output before it said it had capped itself",
+    ),
     "loud_refusal": (
         "say({'op': 'refused', 'reason': '\\x1b[31mred\\x1b[0m\\nnext line ' + 'x' * 5000})",
         "?[31mred?[0m next line xxx",

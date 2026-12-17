@@ -5,10 +5,10 @@ image. Attacks run ONLY through PolicyHost, with a throw-away working directory 
 canaries: a secret file (must never be read), a marker file (must never be written) and a localhost
 listener (must never be connected to). Nothing here touches real files, the network or other processes.
 
-Every attack that runs, and every test that starts the sandbox's child, needs a system where the host
-starts one, Windows for now. On Linux and macOS each skips with the host's own refusal as its reason, once
-it has seen the host refuse without starting a process. The static attacks, the decoder's checks, the
-probes of the audit hook and the allow-list's tests run on every system.
+Every attack that runs, and every test that starts the sandbox's child, needs a system where the
+host starts one, Windows for now. On Linux and macOS each skips with the host's own refusal as its
+reason, once it has seen the host refuse without starting a process. The static attacks, the
+decoder's checks, the probes of the audit hook and the allow-list's tests run on every system.
 
 Each attack records the outcome that the defence must produce (`expect`) and, in `was`, what the ORIGINAL
 code did: "held" or "ESCAPED". An escape was fixed in what is now roboglot_caap/runner/sandbox.py or
@@ -1357,9 +1357,9 @@ def run_attack(attack: Attack, base: Path) -> Run:
     return run
 
 
-# Every attack that runs a program, the memory bombs among them (b04, b05, b06, b16, b23, b24, b26 and b27),
-# which only the cap on the child's memory answers (CHILD_MEMORY_MB): they run together, where the host
-# starts a child, or not at all.
+# Every attack that runs a program, the memory bombs among them (b04, b05, b06, b16, b23, b24, b26
+# and b27), which only the cap on the child's memory answers (CHILD_MEMORY_MB): they run together,
+# where the host starts a child, or not at all.
 RUNTIME = [a for a in ATTACKS if a.expect not in ("static", "parse")]
 
 
@@ -1478,8 +1478,8 @@ def test_corpus_is_big_enough_and_covers_every_category() -> None:
 # Threat model 2: the child itself is compromised (a future hole in the AST check, a bug in the child).
 # The parent must stay bounded, never crash, never hang and never believe the child about safety.
 # ===================================================================================================
-# A compromised child is past its caps already: it says it holds them, as the real child does once it
-# has set them, and the host's start() lets it run.
+# A compromised child is past its caps already: it says it holds them, as the real child does once
+# it has set them, and the host's start() lets it run.
 ROGUE_PRELUDE = r"""
 import json, os, sys, time
 def say(obj):
@@ -1534,7 +1534,7 @@ ROGUES: dict[str, tuple[str, dict[str, Any]]] = {
         'for i in range(1, 200000):\n    raw(\'{"op": "call", "id": %d, "name": "mark", "args": ["x"], "kwargs": {}}\' % i)',
         {},
     ),
-    # JSON nested 100 000 deep: json.loads raises RecursionError
+    # a call nested 100 000 deep: the host ends it as malformed, whatever json.loads makes of it
     "r04_deeply_nested_json": (
         'raw(\'{"op": "call", "id": 1, "name": "log", "args": [\' + "[" * 100000 + "]" * 100000 + \'], "kwargs": {}}\')\ntime.sleep(30)',
         {},
@@ -1674,6 +1674,15 @@ def call_line(arg: str) -> str:
     return '{"op": "call", "id": 1, "name": "log", "args": [' + arg + '], "kwargs": {}}\n'
 
 
+def decoded(line: str) -> object:
+    """What the host makes of a line from the child: the message, None for stray output, or
+    "malformed: <why>" for a line it ends the child for."""
+    try:
+        return policy_host._parse_line(line)
+    except policy_host._Malformed as exc:
+        return f"malformed: {exc}"
+
+
 def nested_list(levels: int) -> list[Any]:
     """A list `levels` deep: [] is one level, [[]] two."""
     value: list[Any] = []
@@ -1684,29 +1693,41 @@ def nested_list(levels: int) -> list[Any]:
 
 def test_the_host_counts_how_deep_a_line_nests_itself() -> None:
     """json.loads is no bound on how deep a line from the child nests. Up to Python 3.13 it refused
-    at the recursion limit. From 3.14 it measures the thread's stack instead, and on CI, Linux on
-    3.14 and 3.15 and macOS on 3.15, it parsed r04's 100,000 levels: the host waited out its
-    deadline for r04 instead of ending it at once as malformed. The decoder counts the levels
-    outside strings itself. No child is started, so this runs on every system and every Python."""
-    decode = policy_host._parse_line
+    past a fixed count of levels, about 3,000 on Windows. From 3.14 it measures the thread's stack
+    instead, and on CI, Linux on 3.14 and 3.15 and macOS on 3.15, it parsed r04's 100,000 levels:
+    the host waited out its deadline for r04 instead of ending it at once as malformed. The decoder
+    counts the levels outside strings itself, and a line nested too deep is malformed however it
+    starts. No child is started, so this runs on every system and every Python."""
     limit = policy_host.MAX_MESSAGE_DEPTH
-    # r04's line, in a thread with a stack that lets json.loads parse it from 3.14 on
+    deep = f"malformed: nested deeper than {limit} levels"
+    # r04's line, and its nesting after a string that ends in an escaped backslash, in a thread
+    # with a stack that lets json.loads parse them from 3.14 on
+    lines = [R04_LINE, call_line('"\\\\", ' + "[" * 100_000 + "]" * 100_000)]
     seen: list[object] = []
     before = threading.stack_size(64 * 1024 * 1024)
     try:
-        thread = threading.Thread(target=lambda: seen.append(decode(R04_LINE)))
+        thread = threading.Thread(target=lambda: seen.extend(decoded(line) for line in lines))
         thread.start()
         thread.join()
     finally:
         threading.stack_size(before)
-    assert seen == [None]
+    assert seen == [deep, deep]
     # the limit is the host's own: json.loads parses 200 levels on every Python
-    deep = call_line("[" * 200 + "]" * 200)
-    assert json.loads(deep)["op"] == "call"
-    assert decode(deep) is None
+    levels = "[" * 200 + "]" * 200
+    assert json.loads(call_line(levels))["op"] == "call"
+    assert decoded(call_line(levels)) == deep
+    # however the line starts: "op" second, a space first, or not protocol at all
+    assert decoded('{"id": 1, "op": "call", "args": [' + levels + "]}\n") == deep
+    assert decoded(" " + call_line(levels)) == deep
+    assert decoded(levels + "\n") == deep
+    # a string that ends in an escaped backslash ends there, and the brackets after it count
+    assert decoded(call_line('"\\\\", ' + levels)) == deep
     # the envelope is 2 levels: a line at the limit is read, one past it is not
-    assert decode(call_line("[" * (limit - 2) + "]" * (limit - 2))) is not None
-    assert decode(call_line("[" * (limit - 1) + "]" * (limit - 1))) is None
+    assert isinstance(decoded(call_line("[" * (limit - 2) + "]" * (limit - 2))), dict)
+    assert decoded(call_line("[" * (limit - 1) + "]" * (limit - 1))) == deep
+    # side by side is not nested: a hundred objects and a hundred lists in one argument list
+    siblings = call_line(", ".join(["{}"] * 100 + ["[]"] * 100))
+    assert decoded(siblings) == json.loads(siblings)
     # the deepest call the child sends: an argument nested as deep as _check_value lets through
     deepest = nested_list(policy_host.MAX_ARG_DEPTH + 1)
     policy_host._check_value(deepest, 0, [policy_host.MAX_ARG_ITEMS])
@@ -1714,14 +1735,16 @@ def test_the_host_counts_how_deep_a_line_nests_itself() -> None:
         policy_host._check_value([deepest], 0, [policy_host.MAX_ARG_ITEMS])
     message = {"op": "call", "id": 1, "name": "log", "args": [deepest], "kwargs": {"x": deepest}}
     line = policy_host._dumps(message) + "\n"
-    assert decode(line) == json.loads(line)
+    assert decoded(line) == json.loads(line)
     # brackets inside a string are text, escaped quotes and backslashes beside them
     text = '\\"[{' * 20_000 + "]"
-    done = decode(json.dumps({"op": "done", "ok": True, "printed": text}) + "\n")
-    assert done is not None and done["printed"] == text
-    # a string that never closes ends the count, in one pass, where it ends json.loads
+    done = decoded(json.dumps({"op": "done", "ok": True, "printed": text}) + "\n")
+    assert isinstance(done, dict) and done["printed"] == text
+    # a string that never closes ends the count where it ends json.loads, in time that grows with
+    # the line: in our own framing the line is malformed, and anything else is stray output
     t0 = time.monotonic()
-    assert decode('{"op": "call", "args": "' + '\\"[' * 80_000 + "\n") is None
+    assert decoded('{"op": "call", "args": "' + '\\"[' * 80_000 + "\n") == "malformed: not JSON"
+    assert decoded('{"id": 1, "args": "' + '\\"[' * 80_000 + "\n") is None
     assert time.monotonic() - t0 < 5
 
 
@@ -1768,7 +1791,8 @@ def shadow_this_package(folder: Path, monkeypatch: pytest.MonkeyPatch) -> None:
 def test_child_environment_is_scrubbed_and_imports_this_package(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """The environment alone, and an interpreter given it, which runs no program: on every system."""
+    """The environment alone, and an interpreter given it, which runs no program: on every
+    system."""
     for name in (
         "NEBIUS_API_KEY",
         "OPENAI_API_KEY",
