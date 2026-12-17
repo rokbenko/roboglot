@@ -14,6 +14,12 @@ Run as `python -m roboglot_caap.runner.policy_host` this module is the child. It
 installed package: nothing puts a checkout on its path, and its working directory is not on its path
 either. Keep its imports light: it starts once per episode.
 
+The host fails closed: it runs a program only in a child that has capped its own memory and CPU
+time, which is Windows for now (caps_in_force). On Linux and macOS start() raises SandboxRefused
+before any process starts. On Windows a child that cannot set every cap says why and ends before it
+reads a line of the program, and start() raises that as SandboxRefused too, never as a failure of
+the program. The program runner ends a run with the refusal's text.
+
 Defence in depth (the AST check is the first wall, these are the others; see
 tests/test_caap_sandbox_redteam.py):
   parent  one protocol line is capped (MAX_MESSAGE_CHARS), so are the bytes and the number of skill
@@ -22,9 +28,10 @@ tests/test_caap_sandbox_redteam.py):
           start() and a policy that keeps running after it is killed; everything that came from
           the child is bounded and stripped of control characters before it becomes a HostResult;
           the child gets a scrubbed environment
-  child   print output is bounded; a Job Object caps memory, forbids new processes and silences
-          crash dialogs (Windows); an audit hook blocks files, sockets, processes and string exec
-          even if a future hole in the AST check hands the policy a real module"""
+  child   print output is bounded; a Job Object caps memory and CPU time, forbids new processes
+          and silences crash dialogs (Windows), and the child reads no program without it; an
+          audit hook blocks files, sockets, processes and string exec even if a future hole in the
+          AST check hands the policy a real module"""
 
 from __future__ import annotations
 
@@ -59,8 +66,9 @@ _TRACEBACK_LINES = 15
 MAX_MESSAGE_CHARS = 256 * 1024  # one protocol line, either direction
 # How deep the brackets of one line from the child may nest. The deepest the child sends is a call
 # whose argument is nested as deep as _check_value lets it, MAX_ARG_DEPTH: 2 levels of envelope and
-# 9 of argument, 11. json.loads is no bound of its own: it refused at the recursion limit up to
-# Python 3.13, and from 3.14 it nests as deep as the thread's stack lets it.
+# 9 of argument, 11. json.loads is no bound of its own: up to Python 3.13 it stops at a fixed count
+# of levels whatever the stack, about 3,000 on Windows, and from 3.14 it nests as deep as the
+# thread's stack lets it.
 MAX_MESSAGE_DEPTH = 32
 MAX_TOTAL_CHARS = 4 * 1024 * 1024  # everything the child sends during one run or snippet
 MAX_CALLS = 2_000  # skill calls during one run or snippet (a real policy makes tens)
@@ -81,6 +89,12 @@ STOP_GRACE_S = 2.0  # how long a policy may keep running after a safety stop
 CHILD_MEMORY_MB = 512  # commit limit of the child (Windows job object)
 # CPU seconds before the OS ends a child nobody is waiting for any more (orphan of a crashed parent)
 CHILD_CPU_S = 600
+# Every cap a child holds before it reads a line of a program: its committed memory in MB, its CPU
+# time in seconds, and how many processes it may be, itself included
+CHILD_CAPS: dict[str, int] = {"memory_mb": CHILD_MEMORY_MB, "cpu_s": CHILD_CPU_S, "processes": 1}
+# How long start() waits for a new child to say it has capped itself. It says so within a second;
+# a cold start on a busy machine takes a few.
+CHILD_START_S = 30.0
 
 # the only environment variables the child inherits: no API keys, no tokens, no user paths
 _ENV_KEEP = frozenset(
@@ -311,47 +325,45 @@ def _clean_lines(text: Any) -> list[str]:
     ]
 
 
-_STRUCTURE = re.compile(r'["\[\]{}]')
-# what follows the opening quote of a JSON string, up to the quote that closes it: plain characters
-# and one escape at a time, so it is matched in one pass and never backtracks
-_STRING_REST = re.compile(r'[^"\\]*(?:\\.[^"\\]*)*', re.DOTALL)
+# A JSON string, from its opening quote to the quote that closes it, or to the end of the line if
+# none does, as json.loads reads one: plain characters, and a backslash with the one it escapes.
+# Its quantifiers are possessive, so it never backtracks.
+_JSON_STRING = re.compile(r'"(?:[^"\\]++|\\.)*+(?:"|\\?\Z)', re.DOTALL)
+_NOT_A_BRACKET = re.compile(r"[^\[\]{}]++")
+# an opening bracket of either kind is a step in, 1, and a closing one a step out, -1 as a byte
+_STEPS = bytes.maketrans(b"[{]}", b"\x01\x01\xff\xff")
 
 
 def _nested_deeper_than(line: str, limit: int) -> bool:
-    """Whether the brackets of a JSON text nest deeper than `limit` outside its strings, in one pass
-    that stops at the first bracket past it. A string that never closes stops it too, as it stops
-    json.loads, which has nested no deeper than this has counted by then."""
+    """Whether the brackets of a JSON text nest deeper than `limit` outside its strings: the
+    highest running sum of its steps in and out. It counts in C, in time that grows with the
+    line's length alone. A string that never closes ends the count, as it ends json.loads, which
+    has nested no deeper than the brackets before it."""
     if line.count("[") + line.count("{") <= limit:
         return False  # the brackets inside strings counted too
-    depth, pos = 0, 0
-    while (found := _STRUCTURE.search(line, pos)) is not None:
-        char, pos = found.group(), found.end()
-        if char == '"':
-            rest = _STRING_REST.match(line, pos)
-            pos = rest.end() if rest else pos
-            if not line.startswith('"', pos):
-                return False
-            pos += 1
-        elif char in "[{":
-            depth += 1
-            if depth > limit:
-                return True
-        else:
-            depth -= 1
-    return False
+    brackets = _NOT_A_BRACKET.sub("", _JSON_STRING.sub("", line))
+    steps = memoryview(brackets.encode("ascii").translate(_STEPS)).cast("b")
+    return max(itertools.accumulate(steps), default=0) > limit
+
+
+class _Malformed(ValueError):
+    """A line the host ends the child for at once, rather than wait for what it sends next."""
 
 
 def _parse_line(line: str) -> dict[str, Any] | None:
-    """One protocol line -> dict, or None for stray output and for a line nested deeper than
-    MAX_MESSAGE_DEPTH, which _execute ends as malformed. The depth is counted here, because
-    json.loads from Python 3.14 measures the thread's stack instead of counting levels: on CI it
-    parsed a call nested 100,000 deep, so the host refused only its argument and then waited out
-    its deadline for the child that sent it, rather than ending it at once."""
+    """One protocol line -> dict, or None for stray output that is not protocol. Raises _Malformed
+    for a line nested deeper than MAX_MESSAGE_DEPTH, however it starts, and for one in our own
+    framing ({"op") that does not parse. The depth is counted here, because json.loads from Python
+    3.14 measures the thread's stack instead of counting levels: on CI it parsed a call nested
+    100,000 deep, so the host refused only its argument and then waited out its deadline for the
+    child that sent it, rather than ending it at once."""
     if _nested_deeper_than(line, MAX_MESSAGE_DEPTH):
-        return None
+        raise _Malformed(f"nested deeper than {MAX_MESSAGE_DEPTH} levels")
     try:
         data = json.loads(line, parse_constant=lambda _name: _NONFINITE)
     except (ValueError, RecursionError):  # JSONDecodeError is a ValueError
+        if line.startswith('{"op"'):  # our own framing, but unreadable
+            raise _Malformed("not JSON") from None
         return None
     return data if isinstance(data, dict) else None
 
@@ -364,8 +376,56 @@ def _installed_in_user_site() -> bool:
     return os.path.normcase(here) == os.path.normcase(Path(site.getusersitepackages()).resolve())
 
 
+# ------------------------------------------------------------------------------ the caps, by system
+def caps_in_force(platform: str | None = None) -> dict[str, int]:
+    """The caps a child of the host holds on a system: this one, or the one `platform` names as
+    sys.platform spells it. On Windows a job object holds all of CHILD_CAPS, and the child reads
+    them back from it before it reads a line of a program. On Linux and macOS a child holds none:
+    the caps there are not written yet, so the host refuses to start a program."""
+    if (sys.platform if platform is None else platform) == "win32":
+        return dict(CHILD_CAPS)
+    return {}
+
+
+def sandbox_refusal(platform: str | None = None) -> str | None:
+    """Why the host starts no program on a system, this one or the one `platform` names, or None
+    where its child holds every cap of CHILD_CAPS. The text is whole and on one line, for a person:
+    the program runner ends a run with it, and a test that needs a child skips with it."""
+    platform = sys.platform if platform is None else platform
+    if caps_in_force(platform) == CHILD_CAPS:
+        return None
+    return _refusal_text(platform)
+
+
+def _refusal_text(platform: str) -> str:
+    system = {"linux": "Linux", "darwin": "macOS"}.get(platform, platform)
+    return (
+        f"the sandbox starts no program on {system}: programs run on Windows only for now, where "
+        "its child caps its own memory and CPU time"
+    )
+
+
+class SandboxRefused(RuntimeError):
+    """The host ran no program, because its child would not hold every cap of CHILD_CAPS. start()
+    and run_policy() raise it before a child starts on a system without caps, and on Windows once a
+    child has said it could not set them, or has not said that it did. Its text is the reason,
+    whole and on one line, for whoever ends a run with it."""
+
+
+def _refused(what: str, detail: str = "") -> SandboxRefused:
+    """The refusal for a child that did not say it holds its caps."""
+    return SandboxRefused(f"the sandbox's child {what}, so it ran no program{detail}")
+
+
 # ------------------------------------------------------------------------------------ parent side
 class PolicyHost:
+    """One thread drives a host: start(), exec_snippet() and run_policy() are never called from two
+    threads at once. stop() may come from any thread at any time, as the program runner's reset
+    and close send it: it kills the child that runs, and a start() it lands in ends with no child
+    left running, as a SandboxRefused, since the host ran no program. To end a run from outside
+    and leave the program its grace, stop the arm instead: its skills then raise SafetyStop, which
+    the host latches, and a program still running STOP_GRACE_S later is killed."""
+
     def __init__(
         self,
         *,
@@ -380,6 +440,11 @@ class PolicyHost:
         self.cwd = Path(cwd) if cwd else None
         self.python = python or sys.executable
         self._proc: subprocess.Popen[str] | None = None
+        # stop() may come from another thread while start() starts a child (the class docstring):
+        # every stop() counts itself under this lock, and start() hands its child over under it
+        # only if no stop() came since it began, so a stop() can never miss the child it ends
+        self._handover = threading.Lock()
+        self._stops = 0
         self._lines: queue.Queue[Any] = queue.Queue()
         self._stderr: deque[str] = deque(maxlen=200)
         self._outbox: queue.Queue[str | None] = queue.Queue()
@@ -389,7 +454,8 @@ class PolicyHost:
 
     # -- public API ------------------------------------------------------------------------
     def run_policy(self, src: str, skills: Any, *, timeout_s: float | None = None) -> HostResult:
-        """Check, run one policy to completion in a fresh child, tear it down."""
+        """Check, run one policy to completion in a fresh child, tear it down. Raises
+        SandboxRefused, having run nothing, where its child would not hold its caps (start())."""
         errors = check_ast(src, mode="policy")
         if errors:
             return HostResult(
@@ -402,9 +468,19 @@ class PolicyHost:
             self.stop()
 
     def start(self, skills: Any) -> None:
-        """Spawn the child (persistent mode for the agent baseline). A new child clears a safety
-        stop."""
-        self.stop()
+        """Spawn the child (persistent mode for the agent baseline) and wait until it says it has
+        capped itself. A new child clears a safety stop. Raises SandboxRefused, with no child left
+        running: before one starts where a child would hold no caps, on Windows when the child
+        could not set them all, or did not say within CHILD_START_S that it had, and when a stop()
+        from another thread came after this start() began."""
+        with self._handover:
+            stops = self._stops
+            old, self._proc = self._proc, None
+        if old is not None:
+            self._reap(old)
+        refusal = sandbox_refusal()
+        if refusal is not None:
+            raise SandboxRefused(refusal)  # before any process starts
         self._skills = skills
         self._latched = False
         self._issued = set()
@@ -416,7 +492,7 @@ class PolicyHost:
         outbox: queue.Queue[str | None] = queue.Queue()
         self._lines, self._stderr, self._outbox = lines, stderr, outbox
         proc = subprocess.Popen(
-            [self.python, "-m", "roboglot_caap.runner.policy_host"],
+            self._child_command(),
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
@@ -428,10 +504,23 @@ class PolicyHost:
             bufsize=1,
             creationflags=flags,
         )
-        self._proc = proc
-        threading.Thread(target=self._pump_stdout, args=(proc, lines), daemon=True).start()
-        threading.Thread(target=self._pump_stderr, args=(proc, stderr), daemon=True).start()
-        threading.Thread(target=self._pump_stdin, args=(proc, outbox), daemon=True).start()
+        with self._handover:
+            stopped = self._stops != stops
+            if not stopped:
+                self._proc = proc
+        if stopped:
+            # a stop() from another thread came while this child started and found none to end
+            self._reap(proc)
+            raise _refused("was stopped as it started")
+        try:
+            threading.Thread(target=self._pump_stdout, args=(proc, lines), daemon=True).start()
+            errors = threading.Thread(target=self._pump_stderr, args=(proc, stderr), daemon=True)
+            errors.start()
+            threading.Thread(target=self._pump_stdin, args=(proc, outbox), daemon=True).start()
+            self._await_caps(proc, errors)
+        except BaseException:
+            self.stop()
+            raise
 
     def exec_snippet(self, code: str, *, timeout_s: float | None = None) -> HostResult:
         """Run a few statements in the persistent namespace; `returned` is repr of a last
@@ -441,14 +530,21 @@ class PolicyHost:
             return HostResult(
                 ok=False, error="static check failed", traceback_tail="\n".join(errors)
             )
-        if self._proc is None or self._proc.poll() is not None:
+        proc = self._proc  # read once: a stop() from another thread may clear it meanwhile
+        if proc is None or proc.poll() is not None:
             return HostResult(ok=False, error="sandbox is not running; call start(skills)")
         return self._execute({"op": "exec", "src": code}, timeout_s)
 
     def stop(self) -> None:
-        proc, self._proc = self._proc, None
-        if proc is None:
-            return
+        """Kill the child that runs, if one does, and close its pipes. Safe from any thread."""
+        with self._handover:
+            self._stops += 1
+            proc, self._proc = self._proc, None
+        if proc is not None:
+            self._reap(proc)
+
+    def _reap(self, proc: subprocess.Popen[str]) -> None:
+        """Kill `proc` and close its pipes, its stdin pump told to end first."""
         self._outbox.put(None)
         try:
             if proc.poll() is None:
@@ -470,6 +566,10 @@ class PolicyHost:
         self.stop()
 
     # -- internals -------------------------------------------------------------------------
+    def _child_command(self) -> list[str]:
+        """The child: this module, from the package the interpreter has installed."""
+        return [self.python, "-m", "roboglot_caap.runner.policy_host"]
+
     def _child_env(self) -> dict[str, str]:
         """Scrubbed environment: no API keys or tokens, no PYTHONPATH, and no user site unless
         this package is installed there. The child imports this package as the interpreter has it
@@ -543,6 +643,53 @@ class PolicyHost:
         except Exception:
             pass
 
+    def _await_caps(self, proc: subprocess.Popen[str], errors: threading.Thread) -> None:
+        """Return once the child's first protocol line says it holds the caps in force here. Raise
+        SandboxRefused if it said it could not set them, if it ended or said anything else first,
+        or if it kept silent for CHILD_START_S. No program has been sent to it by then."""
+        deadline = time.monotonic() + CHILD_START_S
+        total = 0
+        while (remaining := deadline - time.monotonic()) > 0:
+            try:
+                line = self._lines.get(timeout=min(remaining, 0.25))
+            except queue.Empty:
+                continue
+            if line is None:  # its output closed: it ended, or is ending
+                with contextlib.suppress(subprocess.TimeoutExpired):
+                    proc.wait(timeout=5)
+                errors.join(timeout=1)  # for what it wrote to stderr as it ended
+                code = "" if proc.returncode is None else f" with exit code {proc.returncode}"
+                raise _refused(
+                    f"ended{code} before it said it had capped its memory and CPU time",
+                    self._stderr_tail(),
+                )
+            if line is _OVERSIZE or line is _FLOOD:
+                raise _refused("flooded its output before it said it had capped itself")
+            total += len(line)
+            if total > MAX_TOTAL_CHARS:
+                raise _refused("flooded its output before it said it had capped itself")
+            try:
+                data = _parse_line(line)
+            except _Malformed as exc:
+                raise _refused(
+                    "sent a malformed message before it said it had capped itself", f": {exc}"
+                ) from None
+            if data is None:
+                continue  # stray output that is not protocol, as _execute skips it
+            if data.get("op") == "refused":
+                reason = _clean(data.get("reason"), MAX_ERROR_CHARS, one_line=True)
+                raise SandboxRefused(reason or "the sandbox's child refused to run a program")
+            if data.get("op") != "ready":
+                raise _refused(
+                    "said something else before it said it had capped itself",
+                    ": " + _clean(line, 200, one_line=True),
+                )
+            if data.get("caps") != caps_in_force():
+                held = _clean(data.get("caps"), 200, one_line=True)
+                raise _refused(f"holds the caps {held}, not {caps_in_force()}")
+            return
+        raise _refused(f"did not say within {CHILD_START_S:g} s that it had capped itself")
+
     def _send(self, msg: dict[str, Any]) -> bool:
         proc = self._proc
         if proc is None or proc.stdin is None or proc.poll() is not None:
@@ -584,7 +731,8 @@ class PolicyHost:
             try:
                 line = self._lines.get(timeout=min(remaining, 0.25))
             except queue.Empty:
-                if self._proc is not None and self._proc.poll() is not None:
+                proc = self._proc  # read once: a stop() from another thread may clear it
+                if proc is not None and proc.poll() is not None:
                     result.error = "sandbox process exited" + self._stderr_tail()
                     break
                 continue
@@ -607,13 +755,13 @@ class PolicyHost:
                     f"the policy sent more than {MAX_TOTAL_CHARS // (1024 * 1024)} MB in one run"
                 )
                 break
-            data = _parse_line(line)
+            try:
+                data = _parse_line(line)
+            except _Malformed as exc:  # do not wait for a reply
+                self._kill()
+                result.error = f"the sandbox sent a malformed protocol message: {exc}"
+                break
             if data is None:
-                # our own framing, but unreadable: do not wait for a reply
-                if line.startswith('{"op"'):
-                    self._kill()
-                    result.error = "the sandbox sent a malformed protocol message"
-                    break
                 continue  # stray output that is not protocol
             op = data.get("op")
             if op == "call":
@@ -783,13 +931,29 @@ def _clip(text: str, limit: int) -> str:
     return text if len(text) <= limit else text[: limit - 3] + "..."
 
 
-def _limit_child_resources(memory_mb: int = CHILD_MEMORY_MB, cpu_s: float = CHILD_CPU_S) -> bool:
+class _Uncapped(Exception):
+    """The child could not put every cap of CHILD_CAPS on itself, and so runs no program."""
+
+
+def _whole(number: float) -> int | float:
+    return int(number) if float(number).is_integer() else number
+
+
+def _limit_child_resources(
+    memory_mb: int = CHILD_MEMORY_MB, cpu_s: float = CHILD_CPU_S
+) -> dict[str, int | float]:
     """Windows: a job object that caps the commit size and the CPU time of this process, allows no
     other process and turns crash dialogs off. Without it a `[0] * n` hidden behind a variable can
     take the machine down, and the child of a crashed parent could spin for ever. Nothing holds on
-    to the handles afterwards. Returns whether the limits are in force."""
-    if sys.platform != "win32":
-        return False
+    to the handles afterwards.
+
+    Returns the caps in force, as the job object gives them back once this process is in it.
+    Raises _Uncapped, naming the step that failed, unless every step held: CaaP 0.1 returned False
+    here and its child ran the program uncapped. Off Windows it raises at once, with the host's
+    own refusal."""
+    if sys.platform != "win32":  # mypy, too, reads what follows as Windows code
+        raise _Uncapped(_refusal_text(sys.platform))
+    uncapped = "the sandbox's child could not cap its own memory and CPU time, so it ran no program"
     try:
         import ctypes
         from ctypes import wintypes
@@ -842,27 +1006,68 @@ def _limit_child_resources(memory_mb: int = CHILD_MEMORY_MB, cpu_s: float = CHIL
         k32.GetCurrentProcess.restype = wintypes.HANDLE
         k32.SetErrorMode.argtypes = [wintypes.UINT]
         k32.SetErrorMode.restype = wintypes.UINT
+        k32.GetErrorMode.argtypes = []
+        k32.GetErrorMode.restype = wintypes.UINT
+        k32.IsProcessInJob.argtypes = [
+            wintypes.HANDLE,
+            wintypes.HANDLE,
+            ctypes.POINTER(wintypes.BOOL),
+        ]
+        k32.IsProcessInJob.restype = wintypes.BOOL
+        k32.QueryInformationJobObject.argtypes = [
+            wintypes.HANDLE,
+            ctypes.c_int,
+            ctypes.c_void_p,
+            wintypes.DWORD,
+            ctypes.c_void_p,
+        ]
+        k32.QueryInformationJobObject.restype = wintypes.BOOL
+
+        def failed(call: str) -> _Uncapped:
+            return _Uncapped(f"{uncapped}: {call} failed (Windows error {ctypes.get_last_error()})")
 
         job = k32.CreateJobObjectW(None, None)
         if not job:
-            return False
+            raise failed("CreateJobObjectW")
         info = Extended()
         # PROCESS_MEMORY (0x100) | ACTIVE_PROCESS (0x8) | DIE_ON_UNHANDLED_EXCEPTION (0x400) |
         # PROCESS_TIME (0x2)
-        info.BasicLimitInformation.LimitFlags = 0x100 | 0x8 | 0x400 | 0x2
+        flags = 0x100 | 0x8 | 0x400 | 0x2
+        info.BasicLimitInformation.LimitFlags = flags
         info.BasicLimitInformation.ActiveProcessLimit = 1
         info.BasicLimitInformation.PerProcessUserTimeLimit = int(cpu_s * 10_000_000)  # 100 ns units
         info.ProcessMemoryLimit = int(memory_mb) * 1024 * 1024
         # 9 = extended limits
         if not k32.SetInformationJobObject(job, 9, ctypes.byref(info), ctypes.sizeof(info)):
-            return False
+            raise failed("SetInformationJobObject")
         if not k32.AssignProcessToJobObject(job, k32.GetCurrentProcess()):
-            return False
+            raise failed("AssignProcessToJobObject")
         # no critical-error, GP-fault or open-file dialogs
-        k32.SetErrorMode(0x0001 | 0x0002 | 0x8000)
-        return True
-    except Exception:
-        return False
+        quiet = 0x0001 | 0x0002 | 0x8000
+        k32.SetErrorMode(quiet)
+        if k32.GetErrorMode() & quiet != quiet:
+            raise _Uncapped(f"{uncapped}: SetErrorMode left crash dialogs on")
+        # what is in force, read back from the job this process is now in
+        inside = wintypes.BOOL()
+        if not k32.IsProcessInJob(k32.GetCurrentProcess(), job, ctypes.byref(inside)):
+            raise failed("IsProcessInJob")
+        if not inside:
+            raise _Uncapped(f"{uncapped}: this process is not in its job object")
+        held = Extended()
+        if not k32.QueryInformationJobObject(job, 9, ctypes.byref(held), ctypes.sizeof(held), None):
+            raise failed("QueryInformationJobObject")
+        basic = held.BasicLimitInformation
+        if basic.LimitFlags & flags != flags:
+            raise _Uncapped(f"{uncapped}: its job object holds the limits {basic.LimitFlags:#x}")
+        return {
+            "memory_mb": _whole(held.ProcessMemoryLimit / (1024 * 1024)),
+            "cpu_s": _whole(basic.PerProcessUserTimeLimit / 10_000_000),
+            "processes": basic.ActiveProcessLimit,
+        }
+    except _Uncapped:
+        raise
+    except Exception as exc:  # whatever it was, the child is not capped
+        raise _Uncapped(f"{uncapped}: {type(exc).__name__}: {exc}") from None
     finally:
         # leave no ctypes behind for anything that might get hold of sys.modules later
         for name in [
@@ -976,12 +1181,19 @@ def _child_main() -> None:
     # imported now so that no import is left for later (the audit guard forbids them)
     import ast
 
-    _limit_child_resources()
-    _install_audit_guard()
-
     def write(msg: dict[str, Any]) -> None:
         proto_out.write(_dumps(msg) + "\n")
         proto_out.flush()
+
+    # The caps come first, and the parent sends no program before it reads that they hold. A child
+    # that cannot set every one says why and ends, and reads no line of a program.
+    try:
+        caps = _limit_child_resources()
+    except _Uncapped as exc:
+        write({"op": "refused", "reason": str(exc)})
+        raise SystemExit(4) from None
+    _install_audit_guard()
+    write({"op": "ready", "caps": caps})
 
     def rpc(name: str, args: tuple[Any, ...], kwargs: dict[str, Any]) -> Any:
         budget = [MAX_ARG_ITEMS]

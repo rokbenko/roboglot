@@ -705,7 +705,7 @@ def test_the_skills_read_every_value_from_the_cell(base: Path) -> None:
     its bowl, none of CaaP's values beside each key."""
     _write(base, _cell())
     loaded = load_cell(ROBOT, registry_dir=base)
-    skills = Skills(SimpleNamespace(dt=0.1), **skills_inputs(loaded).kwargs())
+    skills = Skills(SimpleNamespace(rate_hz=10.0), **skills_inputs(loaded).kwargs())
     assert skills.vmax == loaded.arm_deg_s and skills.speed_scale == 1.0
     margin = cell_read.PLAN_MARGIN_DEG
     for joint, (lo, hi) in loaded.travel.items():

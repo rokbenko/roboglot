@@ -16,8 +16,10 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   arm through Roboglot's real backend. So far it holds CaaP's sandbox, which reads a program
   before anything runs it and runs it in a child process of its own, the 18 calls a program may
   make of the arm, and CaaP's planner on the arm's chain as a table of numbers, with no MuJoCo.
-  It adds no `--robot`, it is no adapter, and the core imports it only inside the commands of
-  `roboglot caap` ([docs/guides/caap/README.md](docs/guides/caap/README.md)).
+  The sandbox runs programs on Windows only for now, in a child that caps its own memory and CPU
+  time first, and refuses every program on Linux and macOS. It adds no `--robot`, it is no
+  adapter, and the core imports it only inside the commands of `roboglot caap`
+  ([docs/guides/caap/README.md](docs/guides/caap/README.md)).
 - **`roboglot caap cell new` and `roboglot caap cell show` keep an SO-101's cell.** A cell is the
   one file of where everything on an arm and its table is, which the programs for the arm are to
   take every pose, place and limit from, never CaaP's simulator: it lives in the registry as
@@ -47,9 +49,9 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
 - **`SECURITY.md` says what will hold for programs that drive the arm, before any ships.** No
   released Roboglot runs one. The new part says where such a program may run and where never,
   whoever wrote it, what its sandbox is and is not, and what would be a security issue. Its caps
-  are a Windows job object in CaaP 0.1, which fails open, and none on Linux or macOS. Roboglot's
-  host will fail closed, refusing to start any program where a cap cannot be set, so programs will
-  run on Windows only until caps on Linux and macOS are written and proven on Roboglot's CI.
+  were a Windows job object in CaaP 0.1, which failed open, and none on Linux or macOS. Roboglot's
+  host fails closed, refusing to start any program where a cap cannot be set, so programs run on
+  Windows only until caps on Linux and macOS are written and proven on Roboglot's CI.
 
 ## [0.37.0] — 2026-12-17
 
