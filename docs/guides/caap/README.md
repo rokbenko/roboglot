@@ -36,6 +36,9 @@ simulator and on the arm, with the programs the LLMs wrote, and `caap/policies/s
 the baseline, written outside the loop in which the LLMs wrote theirs. Neither is in a wheel or an
 sdist, and nothing here edits them: a fix would change what was measured.
 
+[What CaaP 0.1 measured](results.md) reads those records figure by figure, and
+[the roadmap](roadmap.md) says how far each part has got here and what is paused.
+
 ## What it is not
 
 - **No robot adapter.** It declares no `roboglot.adapters` entry point, so

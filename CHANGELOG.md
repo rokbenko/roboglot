@@ -42,6 +42,14 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   were a Windows job object in CaaP 0.1, which failed open, and none on Linux or macOS. Roboglot's
   host fails closed, refusing to start any program where a cap cannot be set, so programs run on
   Windows only until caps on Linux and macOS are written and proven on Roboglot's CI.
+- **Two pages say what CaaP 0.1 measured and how far CaaP in Roboglot has got.**
+  [What CaaP 0.1 measured](docs/guides/caap/results.md) reads its records figure by figure, each
+  with the file it comes from, and labels every figure as CaaP 0.1's, in its own harness, on 2
+  December 2026, and none through Roboglot. CaaP's film of its program on the arm comes with it,
+  CaaP's own file byte for byte, as the second asset allowed over the 2048 KB cap, held to its own
+  size and sha256 by a test. [The roadmap](docs/guides/caap/roadmap.md) keeps the status of each
+  part and the paused work from CaaP 0.2 to CaaP 1, so that CaaP's own repository can be
+  archived. The README has a short section on CaaP and a row in its status table.
 
 ## [0.37.0] — 2026-12-17
 
