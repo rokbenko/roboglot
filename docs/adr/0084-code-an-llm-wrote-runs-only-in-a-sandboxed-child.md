@@ -97,6 +97,6 @@ and never a branch. A hash cannot come to mean other code between two runs.
   is what keeps any policy from that.
 - [SECURITY.md](../../SECURITY.md#programs-for-the-arm) has a section on programs for the arm
   before any ships, and each stage keeps it true.
-- The decisions here are Rok's, made on 2026-12-17 or in the plan he approved that day, and are
-  his to change. That the host fails closed, for every program, was added later that day, before
+- The decisions here are Rok's, made on 2026-12-17 or in the plan approved that day, and are
+  Rok's to change. That the host fails closed, for every program, was added later that day, before
   any of it was built.

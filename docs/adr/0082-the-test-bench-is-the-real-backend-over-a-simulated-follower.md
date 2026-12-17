@@ -177,6 +177,6 @@ handful of placements whose endings are known.
 - A pass in the bench says nothing about finding the cube, and it is not a run on the arm.
 - The comparison's settings and CaaP's records are what the bench answers to. When the bench, the
   runner or the skills change, the command runs again.
-- The decisions here are Rok's, made on 2026-12-17 or in the plan he approved that day, and are
-  his to change. The cap of 60 a send, the random draws and the check of the detections went into
+- The decisions here are Rok's, made on 2026-12-17 or in the plan approved that day, and are
+  Rok's to change. The cap of 60 a send, the random draws and the check of the detections went into
   the comparison's settings later that day, before any run.

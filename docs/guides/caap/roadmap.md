@@ -2,7 +2,7 @@
 
 The state of CaaP in Roboglot, and the work that is paused, in one place so that it can be picked
 up again. This page takes the place of the roadmap in CaaP's own repository. That repository is
-not archived yet: its owner archives it after his first run of a program on the arm through
+not archived yet: its owner archives it after the first run of a program on the arm through
 Roboglot.
 
 > [!WARNING]
@@ -217,8 +217,8 @@ policy. Reinforcement learning waits for contact tasks that code cannot do.
    to [ADR-0084](../../adr/0084-code-an-llm-wrote-runs-only-in-a-sandboxed-child.md), then
    [the guide](README.md).
 2. CaaP's repository holds the code that did not cross, at its commit `733c0ba`, its last, and it
-   still runs from there. Its owner archives it after his first run of a program on the arm
-   through Roboglot, and the plan is to tag that commit `caap-0.1` when he does.
+   still runs from there. Its owner archives it after the first run of a program on the arm
+   through Roboglot, and the plan is to tag that commit `caap-0.1` then.
 3. Build the comparison with CaaP's simulator first. The write loop needs it, and so does every
    later step.
 4. Then the write loop, the verb for a program, and gate 1 on the arm.

@@ -13,7 +13,9 @@ Paused with the benchmarks, and kept below as the design they return to: stage 3
 LLM writes programs and its commands, CaaP's camera detector (`perception.py`), a verb of a
 program's own, wire version 2, task files at `glot: 5` and the README's full section. Until a
 detector returns, `look()` and `detect_cube()` answer from a named spot in the arm's cell. A
-roadmap file beside the guide will say what each paused part needs.
+roadmap file beside the guide will say what each paused part needs, and a results page beside it
+carries CaaP 0.1's figures and the GIF of the arm now, not from stage 3, under the GIF's own
+exemption below. The README's short section shows no figure and links to both pages.
 
 ## Context
 
@@ -35,7 +37,7 @@ else. The arm's process plays what it serves for one segment of `pick` or `manip
 under the arm's step cap ([ADR-0048](0048-policies-are-the-arms-executor.md)).
 
 CaaP's own plan proposed joining Roboglot, a research report checked that plan against this tree,
-and on 2026-12-17 Rok approved that report as the plan and decided how. This record holds his
+and on 2026-12-17 Rok approved that report as the plan and decided how. This record holds those
 decisions on the package, on how a program reaches the arm, on the history, the speed, CaaP's
 results and the README.
 [ADR-0082](0082-the-test-bench-is-the-real-backend-over-a-simulated-follower.md) holds the test
@@ -120,7 +122,7 @@ is 5 degrees a send at 10 sends a second and 1 at 50, a ceiling of 50 degrees a 
 layer [ADR-0080](0080-roboglot-is-the-communication-layer-between-people-and-robots.md) names. It
 is never pitched as a benchmark: the page on why the Robot Passport exists lists a benchmark among
 what the passport is not ([why.md](../passport/why.md#what-it-is-not)), and Rok's rule, as the plan
-he approved on 17 December records it, keeps benchmarks to supporting evidence at most. From
+approved on 17 December records it, keeps benchmarks to supporting evidence at most. From
 stage 3, CaaP's results appear in Roboglot's README as supporting evidence, in a section of their
 own. The GIF of the arm in CaaP's README, 7.6 MB (7,571,211 bytes), keeps its size: stage 3 adds
 it under a second exemption from the 2,048 KB cap, written down with its own reason and its own
@@ -178,5 +180,5 @@ policy: a policy is served.
   ([ADR-0082](0082-the-test-bench-is-the-real-backend-over-a-simulated-follower.md)).
 - `manipulate` says ok for a program that stalled or ran out of time. Until a program has a verb of
   its own, the runner's record is where to read how its episode ended.
-- The decisions here are Rok's, made on 2026-12-17 or in the plan he approved that day, and are
-  his to change.
+- The decisions here are Rok's, made on 2026-12-17 or in the plan approved that day, and are
+  Rok's to change.
