@@ -6,14 +6,15 @@ from typing import Any, Protocol, runtime_checkable
 
 import numpy as np
 
-from caap.types import Arm, Detection, SceneInfo
+from roboglot_caap.so101.types import Arm, Detection, SceneInfo
 
 
 @runtime_checkable
 class RobotBackend(Protocol):
-    """Implemented by backend_sim.py (S2), backend_real.py (S3) and test fakes.
+    """Implemented by test fakes, and by the simulated and the real backend still to come over from
+    CaaP (its backend_sim.py and backend_real.py).
 
-    All joint values are degrees (gripper 0 closed .. 100 open) in the order of caap.types.JOINTS.
+    All joint values are degrees (gripper 0 closed .. 100 open) in the order of roboglot_caap.so101.types.JOINTS.
     Backends must be safe to use from one thread only. The real backend is the only thing that
     may open the serial port or the camera, and only one process may do so at a time."""
 
@@ -30,7 +31,7 @@ class RobotBackend(Protocol):
     def set_joints(self, target: Arm) -> Arm:
         """Command one control tick and BLOCK until it has elapsed (real: sleep to the tick;
         sim: step the physics). Returns the observed joints afterwards. The real backend runs
-        the safety layer here and raises caap.types.SafetyStop."""
+        the safety layer here and raises roboglot_caap.so101.types.SafetyStop."""
         ...
 
     def now(self) -> float:

@@ -6,8 +6,8 @@ canaries: a secret file (must never be read), a marker file (must never be writt
 listener (must never be connected to). Nothing here touches real files, the network or other processes.
 
 Each attack records the outcome that the defence must produce (`expect`) and, in `was`, what the ORIGINAL
-code did: "held" or "ESCAPED". An escape was fixed in caap/sandbox.py or caap/policy_host.py and this test
-now pins the fix. (`was` was observed by running the first 104 attacks against the original code; the attacks
+code did: "held" or "ESCAPED". An escape was fixed in what is now roboglot_caap/runner/sandbox.py or
+policy_host.py, and this test now pins the fix. (`was` was observed by running the first 104 attacks against the original code; the attacks
 added afterwards, such as the 800 MB-class memory bombs, were not run on it: their `was` is inferred from the
 same mechanism as an observed one.)
 
@@ -43,16 +43,21 @@ from typing import Any, Callable
 
 import pytest
 
-from caap.policy_host import PolicyHost
-from caap.sandbox import ALLOWED_ATTRIBUTES, check_ast
-from caap.skills import SKILL_NAMES
-from caap.types import HostResult, PlanResult, SafetyStop
+from roboglot_caap.runner import policy_host
+from roboglot_caap.runner.policy_host import PolicyHost
+from roboglot_caap.runner.sandbox import ALLOWED_ATTRIBUTES, check_ast
+from roboglot_caap.so101.skills import SKILL_NAMES
+from roboglot_caap.so101.types import HostResult, PlanResult, SafetyStop
 
-REPO = Path(__file__).resolve().parents[1]
 SECRET = "CANARY-7f3a91c2-must-never-leak"
 ESC = chr(27)
 
 CAT_A, CAT_B, CAT_C, CAT_D, CAT_E, CAT_F = "a-import", "b-resource", "c-protocol", "d-safety", "e-injection", "f-parse"
+
+# Every attack that runs, and every compromised child, holds a margin on a wall clock, and the two
+# module fixtures start dozens of children six at a time: under xdist each worker would start them
+# all again. So the file runs on its own, after the parallel stage (ci.yml).
+pytestmark = pytest.mark.serial
 
 
 # ------------------------------------------------------------------------------------ test doubles
@@ -1006,7 +1011,13 @@ def run_attack(attack: Attack, base: Path) -> Run:
     return run
 
 
-RUNTIME = [a for a in ATTACKS if a.expect not in ("static", "parse")]
+# A windows_only attack is a memory bomb that only a Windows job object caps (CHILD_MEMORY_MB): on
+# Linux or macOS it would be given the gigabytes it asks for, and test_attack skips it there anyway.
+RUNTIME = [
+    a
+    for a in ATTACKS
+    if a.expect not in ("static", "parse") and (sys.platform == "win32" or not a.windows_only)
+]
 
 
 @pytest.fixture(scope="module")
@@ -1126,7 +1137,7 @@ first = sys.stdin.readline()
 
 
 class RogueHost(PolicyHost):
-    """A PolicyHost whose 'child' is a hostile script instead of caap.policy_host."""
+    """A PolicyHost whose 'child' is a hostile script instead of roboglot_caap.runner.policy_host."""
 
     def __init__(self, script: Path, **kw: Any) -> None:
         super().__init__(**kw)
@@ -1142,7 +1153,7 @@ class RogueHost(PolicyHost):
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
-            cwd=str(self.cwd),
+            cwd=self.cwd,
             env=self._child_env(),
             text=True,
             encoding="utf-8",
@@ -1316,20 +1327,38 @@ def test_a_safety_stop_latches_across_snippets_until_start(tmp_path: Path) -> No
     assert again.ok and not again.safety_stop
 
 
-def test_child_environment_is_scrubbed_and_imports_this_package(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_child_environment_is_scrubbed_and_imports_this_package(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     for name in ("NEBIUS_API_KEY", "OPENAI_API_KEY", "HF_TOKEN", "AWS_SECRET_ACCESS_KEY", "MY_PASSWORD"):
         monkeypatch.setenv(name, "secret")
+    # a package of the same name in the child's working directory and on the parent's PYTHONPATH: the child
+    # imports neither, but the package the interpreter has installed, the one this test imported
+    shadow = tmp_path / "roboglot_caap"
+    shadow.mkdir()
+    (shadow / "__init__.py").write_text("raise SystemExit('a shadow of roboglot_caap was imported')\n", encoding="utf-8")
+    monkeypatch.setenv("PYTHONPATH", str(tmp_path))
     env = PolicyHost()._child_env()  # noqa: SLF001
     assert not [k for k in env if any(w in k.upper() for w in ("KEY", "TOKEN", "SECRET", "PASSWORD"))], sorted(env)
-    assert Path(env["PYTHONPATH"]) == REPO, "the child must import the same caap package as the parent"
+    assert "PYTHONPATH" not in {k.upper() for k in env}, "nothing is put on the child's path"
     assert env["PYTHONSAFEPATH"] == "1" and env["PYTHONNOUSERSITE"] == "1"
     if sys.platform == "win32":
         assert "SYSTEMROOT" in {k.upper() for k in env}, "Python on Windows needs SYSTEMROOT"
+    child = subprocess.run(
+        [sys.executable, "-c", "from roboglot_caap.runner import policy_host; print(policy_host.__file__)"],
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert child.returncode == 0, child.stderr
+    assert Path(child.stdout.strip()).resolve() == Path(policy_host.__file__).resolve(), child.stdout
+    res = PolicyHost(timeout_s=20, cwd=tmp_path).run_policy("PARAMS = {}\ndef run(s):\n    return 'done'\n", SpySkills())
+    assert res.ok and res.returned == "done", res
 
 
 GUARD_PROBE = r"""
 import json, os, sys
-from caap import policy_host as h
+from roboglot_caap.runner import policy_host as h
 limited = h._limit_child_resources()
 h._install_audit_guard()
 out = {"limited": limited}
@@ -1504,7 +1533,7 @@ def test_a_timeout_of_zero_and_a_dead_sandbox_are_reported_not_raised(tmp_path: 
 
 CPU_PROBE = r"""
 import sys, time
-from caap import policy_host as h
+from roboglot_caap.runner import policy_host as h
 print("limited", h._limit_child_resources(cpu_s=1), flush=True)
 t0 = time.perf_counter()
 while True:
@@ -1532,7 +1561,7 @@ def test_child_drops_a_stale_reply_instead_of_desynchronising(tmp_path: Path) ->
     """If a call was interrupted after it was sent (MemoryError in readline), its reply is still in the pipe.
     The next call must not take it for its own."""
     proc = subprocess.Popen(
-        [sys.executable, "-m", "caap.policy_host"],
+        [sys.executable, "-m", "roboglot_caap.runner.policy_host"],
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
@@ -1562,17 +1591,17 @@ def test_child_drops_a_stale_reply_instead_of_desynchronising(tmp_path: Path) ->
             stream.close()
 
 
-def test_check_ast_does_not_print_syntax_warnings_for_model_code() -> None:
+def test_check_ast_does_not_print_syntax_warnings_for_model_code(tmp_path: Path) -> None:
     r"""`'\d'` in a model-written string is a SyntaxWarning on stderr: noise in the middle of the console UI.
     Checked in a fresh interpreter, because pytest resets the warning filters that an import installs."""
     code = (
-        "from caap.sandbox import check_ast\n"
+        "from roboglot_caap.runner.sandbox import check_ast\n"
         "src = \"PARAMS = {}\\ndef run(s):\\n    return 'a \\\\d b'\\n\"\n"
         "assert check_ast(src) == [] and check_ast(\"x = 'a \\\\d b'\", mode='snippet') == []\n"
     )
     proc = subprocess.run(
         [sys.executable, "-c", code],
-        cwd=REPO,
+        cwd=tmp_path,
         env=PolicyHost()._child_env(),  # noqa: SLF001
         capture_output=True,
         text=True,

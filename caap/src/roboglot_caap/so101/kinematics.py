@@ -2,7 +2,9 @@
 kinematics with a fixed top-down pitch, quintic minimum-jerk timing and plan validation.
 
 Units: metres, degrees, seconds (gripper 0 closed .. 100 open). MuJoCo radians appear only inside
-this module and backend_sim.py. The arm model is the vendored Menagerie `so101.xml`.
+this module and backend_sim.py. MuJoCo's description of the arm is Menagerie's `so101.xml`, which
+CaaP vendored and Roboglot does not keep: SO101_XML names a copy, or a Kinematics is given an
+`MjModel`.
 
 Conventions
     base frame   x forward, y left, z up; the origin is the model's `base` body, table top is z = 0.
@@ -28,12 +30,12 @@ from typing import Any, Mapping, Sequence
 import mujoco
 import numpy as np
 
-from caap.paths import assets_dir
-from caap.skills import WaypointT, load_config
-from caap.types import JOINTS, PlanResult
+from roboglot_caap.so101.skills import WaypointT, load_config
+from roboglot_caap.so101.types import JOINTS, PlanResult
 
 ARM_JOINTS: tuple[str, ...] = JOINTS[:5]
-SO101_XML: Path = assets_dir() / "so101" / "so101.xml"
+# None until a caller names a copy: nothing is read at import, and _arm_model() says what is missing
+SO101_XML: Path | None = None
 
 # The Menagerie `gripperframe` site sits on the moving-jaw side of the pocket, 12 mm off the roll
 # axis. The centre of the pocket for a 3 cm cube is 5 mm back along the closing axis and 4.5 mm up
@@ -140,6 +142,11 @@ _MODEL: mujoco.MjModel | None = None
 def _arm_model() -> mujoco.MjModel:
     global _MODEL
     if _MODEL is None:
+        if SO101_XML is None:
+            raise FileNotFoundError(
+                "no description of the SO-101 is set: name a copy of so101.xml in "
+                "roboglot_caap.so101.kinematics.SO101_XML, or give Kinematics an MjModel"
+            )
         _MODEL = mujoco.MjModel.from_xml_path(str(SO101_XML))
     return _MODEL
 

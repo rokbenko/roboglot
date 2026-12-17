@@ -7,9 +7,22 @@ core and the adapters, a part at a time.
 
 ## What has come over
 
-The package itself, and the install that brings it: `roboglot[caap]` installs `roboglot-caap` with
-its test bench, MuJoCo, and `uv sync` in a checkout installs both for the suite. Nothing in it runs
-yet, and it adds no command.
+The package, and the install that brings it: `roboglot[caap]` installs `roboglot-caap` with its
+test bench, MuJoCo, and `uv sync` in a checkout installs both for the suite.
+
+CaaP's first files, from its commit `733c0ba`, in two parts:
+
+- **`roboglot_caap.runner`, the sandbox.** `sandbox` reads a program before anything runs it and
+  turns away whatever its allow-list does not name. `policy_host` runs the program in a child
+  process of its own, answers the calls it makes and kills it at its deadline. The child starts
+  from the installed package, not from a checkout, and from any folder.
+- **`roboglot_caap.so101`, the arm as a program sees it.** `skills` holds the 18 calls a program
+  may make, `types` what they take and give back, `backend_base` the one interface to a robot, and
+  `config/` the arm's settings, CaaP's defaults. `kinematics` works the arm's motion out with
+  MuJoCo from a description of the arm, which Roboglot does not keep, so it runs only when it is
+  given one.
+
+Nothing in Roboglot runs any of it yet, and it adds no command.
 
 ## What it is not
 

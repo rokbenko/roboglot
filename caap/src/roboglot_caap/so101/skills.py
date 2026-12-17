@@ -10,7 +10,7 @@ Units: metres, degrees, seconds. Base frame: x forward, y left, z up. The grippe
 
 This module is imported by every sandbox child process, so it stays light: no numpy, mujoco or yaml
 at import time. The class is backend-agnostic: it only uses the RobotBackend methods, the config,
-the poses and a kinematics object (caap.kinematics or anything with the same functions)."""
+the poses and a kinematics object (roboglot_caap.so101.kinematics or anything with the same functions)."""
 
 from __future__ import annotations
 
@@ -18,9 +18,12 @@ import inspect
 import math
 from dataclasses import replace
 from pathlib import Path
-from typing import Any, Mapping, Sequence
+from typing import TYPE_CHECKING, Any, Mapping, Sequence
 
-from caap.types import JOINTS, Detection, PlanResult, SafetyStop
+from roboglot_caap.so101.types import JOINTS, Detection, PlanResult, SafetyStop
+
+if TYPE_CHECKING:
+    from importlib.resources.abc import Traversable
 
 WaypointT = tuple[float, float, float, float, float, int]
 """(x, y, z, yaw_deg, t_arrive_s, grip): t_arrive_s is cumulative from now; grip 0=open 1=closed."""
@@ -64,7 +67,7 @@ DEFAULT_POSES: dict[str, list[float]] = {
 LOOK_SETTLE_S = 0.4  # image settle time after arriving at the LOOK pose
 JAWS_SETTLE_S = 1.5  # the longest extra wait for real jaws to stand still after a gripper command
 HOVER_SETTLE_S = 0.25
-_GRIPPER_VMAX_PCT_S = 450.0  # same as caap.kinematics.GRIPPER_VMAX_PCT_S
+_GRIPPER_VMAX_PCT_S = 450.0  # same as roboglot_caap.so101.kinematics.GRIPPER_VMAX_PCT_S
 _DEFAULT_LIMITS = {
     "shoulder_pan": [-110.0, 110.0],
     "shoulder_lift": [-100.0, 100.0],
@@ -80,30 +83,37 @@ class EpisodeTimeout(RuntimeError):
 
 
 # ----------------------------------------------------------------------------------- config
+def config_folder(config_dir: str | Path | None = None) -> Traversable:
+    """The folder the YAML is read from: the one a caller names, or else this package's own config/,
+    read through importlib.resources so it is found wherever the package is installed."""
+    if config_dir:
+        return Path(config_dir)
+    from importlib.resources import files
+
+    return files("roboglot_caap.so101") / "config"
+
+
 def load_config(config_dir: str | Path | None = None) -> dict[str, Any]:
     """config/so101.yaml and config/task_pick_place.yaml merged into one dict (their keys are
-    disjoint). CAAP_CONFIG_DIR is honoured. A fresh dict each call."""
+    disjoint), from config_folder(config_dir). A fresh dict each call."""
     import yaml
 
-    from caap.paths import config_dir as default_dir
-
-    base = Path(config_dir) if config_dir else default_dir()
+    base = config_folder(config_dir)
     merged: dict[str, Any] = {}
     for name in ("so101.yaml", "task_pick_place.yaml"):
         path = base / name
-        if path.exists():
+        if path.is_file():
             merged.update(yaml.safe_load(path.read_text(encoding="utf-8")) or {})
     return merged
 
 
 def load_poses(config_dir: str | Path | None = None) -> dict[str, Any]:
-    """config/poses.yaml as {name: [6 numbers] | None}."""
+    """config/poses.yaml as {name: [6 numbers] | None}, from config_folder(config_dir). The package's
+    own folder holds none, so nothing is taught there and every pose is a code default."""
     import yaml
 
-    from caap.paths import config_dir as default_dir
-
-    path = (Path(config_dir) if config_dir else default_dir()) / "poses.yaml"
-    if not path.exists():
+    path = config_folder(config_dir) / "poses.yaml"
+    if not path.is_file():
         return {}
     return dict(yaml.safe_load(path.read_text(encoding="utf-8")) or {})
 
@@ -130,14 +140,14 @@ class Skills:
         speed_scale: float | None = None,
         episode_timeout_s: float | None = None,
     ) -> None:
-        """backend: a RobotBackend. kinematics: caap.kinematics or an object with the same
+        """backend: a RobotBackend. kinematics: roboglot_caap.so101.kinematics or an object with the same
         plan_waypoints/fk functions (default: the module). config: so101.yaml + task yaml merged
         (load_config()). poses: poses.yaml content; null entries fall back to DEFAULT_POSES.
         safety: optional object with check(target_joints_dict); it may raise SafetyStop.
         One instance per episode: telemetry() accumulates."""
         self.backend = backend
         if kinematics is None:
-            import caap.kinematics as kin_module
+            from roboglot_caap.so101 import kinematics as kin_module
 
             kinematics = kin_module.default()
         self.kin = kinematics
@@ -207,7 +217,7 @@ class Skills:
             vals.append(self._open_pct)
         if len(vals) != 6:
             raise ValueError(
-                f"pose {name!r} in poses.yaml must hold 6 numbers (see caap.types.JOINTS)"
+                f"pose {name!r} in poses.yaml must hold 6 numbers (see roboglot_caap.so101.types.JOINTS)"
             )
         return vals
 

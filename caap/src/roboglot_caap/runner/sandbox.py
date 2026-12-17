@@ -1,7 +1,7 @@
 """Static allow-list for LLM-written code. LLM output is untrusted whatever the provider.
 
 On Windows there is no resource limit and no signal.alarm, so this check is the real defence; the
-subprocess host (caap/policy_host.py) adds process isolation, a hard kill on timeout and a second wall
+subprocess host (roboglot_caap/runner/policy_host.py) adds process isolation, a hard kill on timeout and a second wall
 inside the child (memory cap, no files, no network, no processes).
 
 Two modes:
@@ -21,8 +21,8 @@ import math
 import warnings
 from typing import Any, Literal
 
-from caap.skills import SKILL_NAMES
-from caap.types import PlanResult
+from roboglot_caap.so101.skills import SKILL_NAMES
+from roboglot_caap.so101.types import PlanResult
 
 # `\d` in a string literal makes the compiler print a SyntaxWarning to stderr; for model-written code that is noise
 warnings.filterwarnings("ignore", category=SyntaxWarning, module=r"<(policy|snippet)>")

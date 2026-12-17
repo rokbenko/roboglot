@@ -1,18 +1,19 @@
 """Sandbox host: runs LLM-written code in a separate process and forwards Skills calls to this one.
 
 Parent and child talk newline-delimited JSON over the child's stdin/stdout. The code sees a proxy
-`s` whose methods are exactly caap.skills.SKILL_NAMES; anything else is rejected, and the AST
-allow-list (caap/sandbox.py) runs before the child is even started. The parent enforces a wall-clock
+`s` whose methods are exactly roboglot_caap.so101.skills.SKILL_NAMES; anything else is rejected, and the AST
+allow-list (roboglot_caap/runner/sandbox.py) runs before the child is even started. The parent enforces a wall-clock
 deadline by killing the child (Windows has no signal.alarm or resource limits).
 
     host = PolicyHost(timeout_s=40)
     result = host.run_policy(policy_src, skills)           # one-shot, for sim and real trials
     host.start(skills); host.exec_snippet("s.look()"); host.stop()   # persistent, for the agent
 
-Run as `python -m caap.policy_host` this module is the child. Keep its imports light: it starts
-once per episode.
+Run as `python -m roboglot_caap.runner.policy_host` this module is the child. It starts from the
+installed package: nothing puts a checkout on its path, and its working directory is not on its path
+either. Keep its imports light: it starts once per episode.
 
-Defence in depth (the AST check is the first wall, these are the others; see tests/test_sandbox_redteam.py):
+Defence in depth (the AST check is the first wall, these are the others; see tests/test_caap_sandbox_redteam.py):
   parent  one protocol line is capped (MAX_MESSAGE_CHARS), so are the bytes and the number of skill calls
           of one run; NaN, Infinity, huge numbers and long strings never reach a Skills object; execute()
           only takes a plan that plan() returned; a safety stop latches until start() and a policy that
@@ -41,14 +42,14 @@ from collections import deque
 from pathlib import Path
 from typing import Any
 
-from caap.sandbox import check_ast, safe_builtins
-from caap.skills import SKILL_NAMES
-from caap.types import HostResult, PlanResult, SafetyStop
+from roboglot_caap.runner.sandbox import check_ast, safe_builtins
+from roboglot_caap.so101.skills import SKILL_NAMES
+from roboglot_caap.so101.types import HostResult, PlanResult, SafetyStop
 
 _PLAN_KEY = "__plan__"
 _TRACEBACK_LINES = 15
 
-# ---- limits (all documented in tests/test_sandbox_redteam.py) --------------------------------------
+# ---- limits (all documented in tests/test_caap_sandbox_redteam.py) ---------------------------------
 MAX_MESSAGE_CHARS = 256 * 1024  # one protocol line, either direction
 MAX_TOTAL_CHARS = 4 * 1024 * 1024  # everything the child sends during one run or snippet
 MAX_CALLS = 2_000  # skill calls during one run or snippet (a real policy makes tens)
@@ -170,7 +171,7 @@ def _check_durations(name: str, args: list[Any], kwargs: dict[str, Any]) -> None
     be able to ask for an hour-long `look(duration=...)` or a plan that arrives in a day."""
     import inspect
 
-    from caap.skills import Skills
+    from roboglot_caap.so101.skills import Skills
 
     try:
         bound = inspect.signature(getattr(Skills, name)).bind_partial(None, *args, **kwargs).arguments
@@ -288,11 +289,10 @@ class PolicyHost:
         cwd: str | Path | None = None,
         python: str | None = None,
     ) -> None:
-        from caap.paths import repo_root  # parent only; the child never needs it
-
         self.timeout_s = timeout_s
-        # cwd = this package's root by default; the child imports this very package whatever cwd is (PYTHONPATH)
-        self.cwd = Path(cwd) if cwd else repo_root()
+        # the child's working directory, the parent's own by default: the child reads nothing from it, and
+        # PYTHONSAFEPATH keeps it off the import path, so the child imports this package wherever it runs
+        self.cwd = Path(cwd) if cwd else None
         self.python = python or sys.executable
         self._proc: subprocess.Popen[str] | None = None
         self._lines: queue.Queue[Any] = queue.Queue()
@@ -328,11 +328,11 @@ class PolicyHost:
         outbox: queue.Queue[str | None] = queue.Queue()
         self._lines, self._stderr, self._outbox = lines, stderr, outbox
         proc = subprocess.Popen(
-            [self.python, "-m", "caap.policy_host"],
+            [self.python, "-m", "roboglot_caap.runner.policy_host"],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
-            cwd=str(self.cwd),
+            cwd=None if self.cwd is None else str(self.cwd),
             env=self._child_env(),
             text=True,
             encoding="utf-8",
@@ -380,12 +380,10 @@ class PolicyHost:
 
     # -- internals -------------------------------------------------------------------------
     def _child_env(self) -> dict[str, str]:
-        """Scrubbed environment: no API keys or tokens, this package first on the path, no user site."""
-        from caap.paths import repo_root
-
+        """Scrubbed environment: no API keys or tokens, no PYTHONPATH, no user site. The child imports this
+        package as the interpreter has it installed, so no checkout is put on its path."""
         env = {k: v for k, v in os.environ.items() if k.upper() in _ENV_KEEP}
         env.update(
-            PYTHONPATH=str(repo_root()),
             PYTHONSAFEPATH="1",  # the working directory is not put on sys.path (no shadowing of json.py ...)
             PYTHONNOUSERSITE="1",
             PYTHONUTF8="1",
@@ -756,7 +754,7 @@ def _install_audit_guard() -> None:
     write files, open sockets, start processes or run generated code. Allowed: reading Python code from the
     interpreter and this package (the import system needs it). Must run after every import the child needs:
     a late import of a module that builds code with eval/exec (collections.namedtuple, dataclasses) fails."""
-    package_root = Path(__file__).resolve().parent.parent  # the directory that holds `caap`
+    package_root = Path(__file__).resolve().parents[2]  # the directory that holds `roboglot_caap`
     roots = tuple(
         os.path.normcase(os.path.realpath(p)) + os.sep
         for p in {sys.prefix, sys.base_prefix, sys.exec_prefix, str(package_root)}

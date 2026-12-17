@@ -4,9 +4,9 @@ import time
 
 import pytest
 
-from caap.policy_host import PolicyHost
-from caap.sandbox import check_ast
-from caap.types import PlanResult, SafetyStop
+from roboglot_caap.runner.policy_host import PolicyHost
+from roboglot_caap.runner.sandbox import check_ast
+from roboglot_caap.so101.types import PlanResult, SafetyStop
 
 GOOD = """
 import math
@@ -135,6 +135,7 @@ def test_exception_reports_the_policy_source_line():
     assert "x = 1 / 0" in result.traceback_tail
 
 
+@pytest.mark.serial
 def test_timeout_kills_the_child():
     src = "PARAMS = {}\ndef run(s):\n    for i in range(10 ** 12):\n        pass\n    return 'done'\n"
     t0 = time.monotonic()
