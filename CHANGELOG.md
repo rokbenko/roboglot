@@ -14,7 +14,7 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
 - **`roboglot[caap]` installs `roboglot-caap`, the tenth package of the workspace.** It is where
   CaaP comes into Roboglot, a part at a time: Python programs for a task that drive the SO-101
   arm through Roboglot's real backend. So far it holds CaaP's sandbox, which reads a program
-  before anything runs it and runs it in a child process of its own, the 18 calls a program may
+  before anything runs it and runs it in a child process of its own, the 19 calls a program may
   make of the arm, and CaaP's planner on the arm's chain as a table of numbers, with no MuJoCo.
   The sandbox runs programs on Windows only for now, in a child that caps its own memory and CPU
   time first, and refuses every program on Linux and macOS. It adds no `--robot`, it is no
@@ -29,7 +29,30 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   its field, says where the arm's chain puts the jaws' tip for each pose, spot and mark, fits the
   joints' offsets from three marks or more measured with a ruler, which it suggests and never
   writes, and prints the cell's sha256. Both refuse a robot that is not a registered SO-101 on
-  `lerobot:real`, and without `roboglot[caap]` they say to install it.
+  `lerobot:real`, and without `roboglot[caap]` they say to install it. A cell may give
+  `yaw_period_deg`, 90 or 180, for an object that looks the same turned by that much, and the jaws
+  may then end that much away from the yaw a program asks for, where the wrist turns less; left
+  out, they end at the yaw asked for. The template says that x is safe from 0.19 m, since the
+  arm touched itself in CaaP's arm model for tool points up to x = 0.18 m, and leaves a box that
+  starts lower to a person's judgement at the arm.
+- **`roboglot caap check FILE --robot NAME` plays a program on an arm's cell before the arm.**
+  The program runs as it is to run on the arm: in the sandbox, through the program runner and
+  Roboglot's real backend at its default step cap, for one `manipulate` segment, over a simulated
+  arm and table built from the cell, with a cube on each spot but the bowl's and the bowl on its
+  own. No camera and no judge: the program's own "done" passes it. It prints the program's sha256
+  and the cell's, every move the skills made and every plan refused, the program's log, and the
+  verdict with the arm's time against the segment, which is the `policy.segment_s` of the task
+  file `--task` names, or Roboglot's default. FILE may be a folder, each `.py` file in it a
+  program of its own, `--json` prints a line for each, and the check exits 1 unless every one
+  passes. A pass is recorded in the registry's `caap/passes.jsonl` with the program's sha256, the
+  cell's, the segment and the roboglot-caap that played it, its version and a digest of its own
+  source, and holds for that program, cell and roboglot-caap alone, so a program is checked again
+  after an update; nothing but a pass is recorded. On a cell the skills read every pose, place
+  and limit from it and fill in none: `look()` finds the cell's detection spot, `bowl_pose()` is
+  its bowl, `spot(name)`, a call of Roboglot's own, is any spot, and `cube_in_bowl()` answers
+  from the grip history, held and then let go over the bowl, since no camera checks the bowl.
+  Programs run on Windows only for now, so on Linux and macOS a check refuses every one with the
+  sandbox's reason.
 
 ### Documentation
 
@@ -52,6 +75,12 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   were a Windows job object in CaaP 0.1, which failed open, and none on Linux or macOS. Roboglot's
   host fails closed, refusing to start any program where a cap cannot be set, so programs run on
   Windows only until caps on Linux and macOS are written and proven on Roboglot's CI.
+
+### Known limitations
+
+- **A check stands every cube on the table at z = 0.** A cell's spots give the table's own height
+  by the arm's chain, and a check names in its notes each spot whose table stands more than 10 mm
+  from 0, since there a grasp at the height `spot(name)` gives can miss the check's cube.
 
 ## [0.37.0] — 2026-12-17
 

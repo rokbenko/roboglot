@@ -222,6 +222,7 @@ SENTENCES: dict[str, tuple[str, ...]] = {
     "docs/design/memory.md": ("means an embedding model in the",),
     "docs/design/robot-passport-phase-7.md": ("own Agent Card model parsing a",),
     "docs/faq.md": ("switch on the model training toggle",),
+    "docs/guides/caap/README.md": ("In CaaP's arm model the arm",),
     "docs/guides/jetson.md": ("spent in the model",),
     "docs/guides/openrouter.md": (
         "the model training toggle",

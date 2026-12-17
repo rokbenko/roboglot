@@ -1,0 +1,707 @@
+"""A program checked on an arm's cell before the arm (`roboglot_caap.check`), and the skills on a
+cell, which take every value from it and none from CaaP's simulator: the poses, the limits, the
+box, the bowl, `spot()`, the detection spot, the yaw a program gives, and `cube_in_bowl()` from the
+grip history.
+
+A check plays over the dry run's world through Roboglot's real backend. A `ListedHost` calls the
+skills in this process, where a test needs no program text run; the sandbox's own host runs one
+where it does, and only where it starts a child. Every registry is the test's own folder, and
+nothing touches an arm."""
+
+from __future__ import annotations
+
+import copy
+import json
+import math
+import re
+import sys
+from collections.abc import Mapping, Sequence
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+from typer.testing import CliRunner
+
+from roboglot.cli import app
+from roboglot.glotfile.schema import DEFAULT_SEGMENT_S, SEGMENT_MAX_S
+from roboglot_caap import check as C
+from roboglot_caap.cell import CellSenses, load_cell, skills_inputs
+from roboglot_caap.cell.read import Cell
+from roboglot_caap.hashing import program_sha256
+from roboglot_caap.passes import latest_pass, passes_path
+from roboglot_caap.runner.policy_host import SandboxRefused, sandbox_refusal
+from roboglot_caap.runner.program import RATE_HZ
+from roboglot_caap.runner.sandbox import check_ast
+from roboglot_caap.so101 import kinematics as K
+from roboglot_caap.so101 import skills as S
+from roboglot_caap.so101.dryrun import episode
+from roboglot_caap.so101.dryrun.world import Bowl
+from roboglot_caap.so101.holding import holding
+from roboglot_caap.so101.senses import Reading
+from roboglot_caap.so101.skills import SKILL_NAMES, Skills, skills_docs
+from roboglot_caap.so101.types import JOINTS, Detection
+from roboglot_lerobot.real import MAX_STEP_DEG, SETTLE_GAP_S
+from tests.test_caap_cell import ARM, ROBOT, _cell, _drop, _on_table, _registry, _tip, _write
+from tests.test_caap_runner import MID, UNREAD, ListedHost, Standing, _gripper
+from tests.test_glot_policy import _v3
+
+runner = CliRunner()
+
+PLAYS = (
+    "PARAMS = {}\n\n"
+    "def run(s):\n"
+    "    s.look()\n"
+    "    x, y, yaw = s.detect_cube()\n"
+    "    s.log('cube at ' + str(x) + ' ' + str(y))\n"
+    "    s.log('bowl at ' + str(s.bowl_pose()) + ', spot ' + str(s.spot('cube')))\n"
+    "    s.go_home()\n"
+    "    return 'done'\n"
+)
+"""A program that looks, finds the cell's cube, names the bowl and a spot, and goes home: what a
+check of a program with no grasp in it plays."""
+TURNED = "PARAMS = {}\nimport os\n\ndef run(s):\n    return 'done'\n"
+"""A program the sandbox's check turns away before anything runs."""
+
+
+@pytest.fixture
+def base(tmp_path: Path) -> Path:
+    return _registry(tmp_path / "registry")
+
+
+def _loaded(base: Path, cell: dict[str, Any] | None = None, **changes: Any) -> Cell:
+    _write(base, _cell(**changes) if cell is None else cell)
+    return load_cell(ROBOT, registry_dir=base)
+
+
+def _program(folder: Path, text: str = UNREAD, name: str = "program.py") -> Path:
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / name
+    with open(path, "w", encoding="utf-8", newline="") as out:
+        out.write(text)
+    return path
+
+
+def _check(
+    path: Path,
+    cell: Cell,
+    host: Any = None,
+    *,
+    segment_s: float = DEFAULT_SEGMENT_S,
+    record: bool = True,
+) -> C.CheckResult:
+    (result,) = C.check_programs([path], cell, segment_s=segment_s, host=host, record=record)
+    return result
+
+
+def _skills(cell: Cell, backend: Any = None, **inputs: Any) -> Skills:
+    given = skills_inputs(cell).kwargs() | inputs
+    return Skills(backend or SimpleNamespace(rate_hz=RATE_HZ), **given)
+
+
+def _made(host: ListedHost, name: str) -> list[Any]:
+    return [value for called, value in host.made if called == name]
+
+
+# ── the skills on a cell fill in nothing ──────────────────────────────────────────────
+
+
+SKILLS_READ = [
+    "control",
+    "control.vmax_deg_s",
+    "control.speed_scale",
+    "control.plan_margin_deg",
+    "limits",
+    *(f"limits.{joint}" for joint in JOINTS),
+    "workspace",
+    "workspace.x",
+    "workspace.y",
+    "workspace.z",
+    "scene",
+    "scene.bowl_xy",
+    "objects",
+    "objects.cube",
+    "objects.cube.size_m",
+    "objects.bowl",
+    "objects.bowl.inner_xy_m",
+]
+"""Every key of an arm's configuration the skills read and a cell gives, which the skills once
+filled in with CaaP's value where it was left out: its speed scale of 0.5, its limits, its box,
+its bowl at (0.22, -0.08)."""
+
+
+@pytest.mark.parametrize("key", SKILLS_READ)
+def test_a_key_the_skills_read_left_out_is_refused_by_its_name(base: Path, key: str) -> None:
+    inputs = skills_inputs(_loaded(base))
+    _drop(key)(inputs.config)
+    with pytest.raises(ValueError, match=rf"configuration has no {re.escape(key)}(,|\Z)"):
+        Skills(SimpleNamespace(rate_hz=RATE_HZ), **inputs.kwargs())
+
+
+def test_a_key_the_skills_may_go_without_takes_no_value_of_caaps_in_its_place(base: Path) -> None:
+    """The three keys a configuration may leave out mean what an arm with nothing to say means:
+    no yaw period, so the jaws end at the yaw a program gives, where CaaP's cube task says 90; no
+    spots, so `spot()` names none; and a bowl check by the senses, which asks for the CHECK pose,
+    which no cell gives."""
+    loaded = _loaded(base)
+    inputs = skills_inputs(loaded)
+    assert S.load_config()["control"]["yaw_period_deg"] == 90.0
+    for key in ("control.yaw_period_deg", "scene.spots", "scene.bowl_check"):
+        _drop(key)(inputs.config)
+    skills = Skills(SimpleNamespace(rate_hz=RATE_HZ), **inputs.kwargs())
+    assert skills.yaw_period_deg is None
+    with pytest.raises(ValueError, match="has no spot 'cube'; its spots: none"):
+        skills.spot("cube")
+    with pytest.raises(ValueError, match="the arm has no check pose; its poses are: home, look"):
+        skills.cube_in_bowl()
+
+
+@pytest.mark.parametrize(("given", "used"), [(None, None), (90, 90.0), (180.0, 180.0)])
+def test_a_yaw_period_is_none_a_quarter_turn_or_a_half(
+    base: Path, given: float | None, used: float | None
+) -> None:
+    inputs = skills_inputs(_loaded(base))
+    inputs.config["control"]["yaw_period_deg"] = given
+    assert Skills(SimpleNamespace(rate_hz=RATE_HZ), **inputs.kwargs()).yaw_period_deg == used
+
+
+@pytest.mark.parametrize("given", [45.0, 360.0, -90.0, True, "90", math.nan])
+def test_any_other_yaw_period_is_refused(base: Path, given: Any) -> None:
+    inputs = skills_inputs(_loaded(base))
+    inputs.config["control"]["yaw_period_deg"] = given
+    with pytest.raises(ValueError, match=r"control\.yaw_period_deg"):
+        Skills(SimpleNamespace(rate_hz=RATE_HZ), **inputs.kwargs())
+
+
+def test_the_jaws_keep_to_the_arms_planner_and_a_planner_without_a_speed_is_refused(
+    base: Path,
+) -> None:
+    """A close of the whole gripper takes as long as the cell's gripper speed says, where every
+    move of the jaws once kept to CaaP's 450 a second, and a planner that gives no top speed for
+    the jaws is no planner for an arm."""
+    loaded = _loaded(base)
+    skills = _skills(loaded, Standing(RATE_HZ))
+    assert skills.jaws_pct_s == loaded.gripper_per_s == 40.0
+    skills.close_gripper()
+    assert skills.telemetry()["floor_s"] == pytest.approx(1.875 * 100.0 / 40.0, abs=1e-3)
+    for planner in (
+        SimpleNamespace(),
+        SimpleNamespace(gripper_vmax_pct_s=True),
+        SimpleNamespace(gripper_vmax_pct_s=0.0),
+        SimpleNamespace(gripper_vmax_pct_s=math.inf),
+    ):
+        with pytest.raises(ValueError, match="gripper_vmax_pct_s"):
+            _skills(loaded, kinematics=planner)
+
+
+def test_a_pose_the_cell_does_not_give_is_refused_where_a_skill_needs_it(base: Path) -> None:
+    """The skills move to the poses a cell gives and to no other, where they once moved to CaaP's
+    own for a pose left out: one left out, or a joint a pose leaves out, is refused at the skill
+    that needs it, before anything moves."""
+    loaded = _loaded(base)
+    poses = skills_inputs(loaded).poses
+    for pose, skill in (("look", "look"), ("home", "go_home"), ("home", "recover")):
+        some = {name: joints for name, joints in poses.items() if name != pose}
+        arm = Standing(RATE_HZ)
+        with pytest.raises(ValueError, match=f"the arm has no {pose} pose"):
+            getattr(_skills(loaded, arm, poses=some), skill)()
+        assert arm.sent == []
+    short = copy.deepcopy(poses)
+    del short["look"]["wrist_roll"]
+    arm = Standing(RATE_HZ)
+    with pytest.raises(ValueError, match="the arm's look pose gives no wrist_roll"):
+        _skills(loaded, arm, poses=short).look()
+    assert arm.sent == []
+
+
+def test_nothing_of_caaps_cube_task_is_read_on_the_way_to_a_check(
+    base: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A check reads its cell and nothing of CaaP's: with every way to CaaP's poses, its
+    configuration, its planner and its cube scene a failure, a program that looks, finds the
+    cube, closes and opens the jaws, asks about the bowl and goes home still passes."""
+
+    def read(what: str) -> Any:
+        def failed(*args: Any, **kwargs: Any) -> Any:
+            raise AssertionError(f"the check read {what}")
+
+        return failed
+
+    monkeypatch.setattr(S, "DEFAULT_POSES", {})
+    for module, names in (
+        (S, ("cube_task", "load_config", "load_poses")),
+        (K, ("default",)),
+        (episode, ("cube_task", "load_config", "cube_scene")),
+    ):
+        for name in names:
+            monkeypatch.setattr(module, name, read(f"{module.__name__}.{name}"))
+    host = ListedHost(
+        [
+            ("look",),
+            ("detect_cube",),
+            ("spot", "cube"),
+            ("bowl_pose",),
+            ("close_gripper",),
+            ("open_gripper",),
+            ("cube_in_bowl",),
+            ("go_home",),
+        ]
+    )
+    result = _check(_program(tmp_path), _loaded(base), host, segment_s=30.0)
+    assert result.passed, result
+    assert [called for called, _ in host.made] == [name for name, *_ in host.calls]
+
+
+# ── what a program learns on a cell ───────────────────────────────────────────────────
+
+
+def test_spot_gives_each_spot_of_the_cell_and_refuses_another(base: Path) -> None:
+    loaded = _loaded(base)
+    skills = _skills(loaded)
+    for name, spot in loaded.spots.items():
+        assert skills.spot(name) == (spot.x, spot.y, spot.z)
+    with pytest.raises(ValueError, match="has no spot 'plate'; its spots: bowl, cube"):
+        skills.spot("plate")
+    assert "spot" in SKILL_NAMES and "s.spot(name: " in skills_docs()
+    assert check_ast("PARAMS = {}\ndef run(s):\n    s.spot('cube')\n    return 'done'\n") == []
+
+
+def test_a_table_with_no_bowl_has_no_bowl_pose_and_nothing_in_a_bowl(base: Path) -> None:
+    cell = _cell()
+    del cell["bowl"], cell["spots"]["bowl"]
+    skills = _skills(_loaded(base, cell))
+    with pytest.raises(ValueError, match="bowl_pose: this arm's table has no bowl"):
+        skills.bowl_pose()
+    assert skills.cube_in_bowl() is False
+    assert "cube_in_bowl: False, this arm's table has no bowl" in skills.telemetry()["log"][-1]
+
+
+def test_a_detection_is_the_cells_detection_spot_and_only_at_the_look_pose(base: Path) -> None:
+    """As CaaP's real backend answered with its taught spot: at the LOOK pose within 6 degrees on
+    every arm joint, the spot's x and y at its yaw, 0 where the cell gives none, and nothing
+    elsewhere; and a refinement is the last detection at the LOOK pose."""
+    loaded = _loaded(base)
+    senses = CellSenses(loaded)
+    look = dict(loaded.poses["look"])
+    spot = loaded.detection
+    assert senses.refine_cube(0.05, Reading(0, 0.0, look)) is None
+    found = senses.detect_cube(Reading(0, 0.0, look))
+    assert found == Detection(spot.x, spot.y, 0.0, conf=0.5)
+    for joint in ARM:
+        assert senses.detect_cube(Reading(0, 0.0, look | {joint: look[joint] - 5.9})) == found
+        assert senses.detect_cube(Reading(0, 0.0, look | {joint: look[joint] + 6.1})) is None
+    home = Reading(0, 0.0, dict(loaded.poses["home"]))
+    assert senses.detect_cube(home) is None and senses.refine_cube(0.05, home) == found
+    turned = _cell()
+    turned["spots"]["cube"]["yaw_deg"] = 30.0
+    seen = CellSenses(_loaded(base, turned)).detect_cube(Reading(0, 0.0, look))
+    assert seen is not None and seen.yaw_deg == 30.0
+
+
+def test_the_senses_hold_by_the_arms_rule_and_are_never_asked_about_the_bowl(base: Path) -> None:
+    senses = CellSenses(_loaded(base))
+    for reading in (_gripper(MID, MID, sent=0.0), _gripper(MID, MID, sent=MID), Reading(0, 0, {})):
+        assert senses.is_holding(reading) is holding(reading)
+    assert senses.is_holding(_gripper(MID, MID, sent=0.0))
+    with pytest.raises(RuntimeError, match="no camera checks the bowl on this arm"):
+        senses.cube_in_bowl(Reading(0, 0.0, {}))
+
+
+def test_a_cell_spot_answers_detect_cube_in_a_check(base: Path, tmp_path: Path) -> None:
+    """Nothing is found before a look, and the detection spot after it, at the hover above it too:
+    on an arm as fast as the step cap lets it go, since `refine_cube()` gives its hover from the
+    LOOK pose 4 s at the most, too little at the test cell's 30 degrees a second."""
+    loaded = _loaded(base, speeds={"arm_deg_s": 50.0, "gripper_per_s": 50.0})
+    host = ListedHost([("detect_cube",), ("look",), ("detect_cube",), ("refine_cube", 0.05)])
+    assert _check(_program(tmp_path), loaded, host, record=False).passed
+    spot = loaded.detection
+    assert _made(host, "look") == [True]
+    assert _made(host, "detect_cube") == [None, (spot.x, spot.y, 0.0)]
+    assert _made(host, "refine_cube") == [(spot.x, spot.y, 0.0)]
+
+
+# ── the bowl from the grip history ────────────────────────────────────────────────────
+
+
+class Jaws:
+    """A backend for the skills alone: an arm that goes at once wherever it is sent, whose jaws
+    close on a cube while `cube` says one is between them, stopping at `ON_CUBE` short of any
+    tighter goal, and read so, as a real gripper on a cube reads. It answers no bowl's check."""
+
+    name = "jaws"
+    ON_CUBE = 20.0
+
+    def __init__(self, pose: Mapping[str, float]) -> None:
+        self.rate_hz = RATE_HZ
+        self.joints = {joint: float(pose[joint]) for joint in JOINTS}
+        self.sent: dict[str, float] = {}
+        self.cube = False
+
+    def reading(self) -> Reading:
+        opening = self.joints["gripper"]
+        trace = ((0.0, opening), (SETTLE_GAP_S, opening))
+        return Reading(0, SETTLE_GAP_S, dict(self.joints), dict(self.sent), gripper=trace)
+
+    def get_joints(self) -> dict[str, float]:
+        return dict(self.joints)
+
+    def set_joints(self, target: Mapping[str, float]) -> None:
+        self.sent = {joint: float(value) for joint, value in target.items()}
+        self.joints.update(self.sent)
+        if self.cube:
+            self.joints["gripper"] = max(self.joints["gripper"], self.ON_CUBE)
+
+    def hold(self, seconds: float) -> None:
+        pass
+
+    def now(self) -> float:
+        return 0.0
+
+    def is_holding(self) -> bool:
+        return holding(self.reading())
+
+    def cube_in_bowl(self) -> bool:
+        raise AssertionError("the skills asked the backend whether the cube is in the bowl")
+
+
+def _carry(skills: Skills, jaws: Jaws, to: Sequence[float], *, grasp: bool = True) -> None:
+    """Close the jaws on the cube's spot, with a cube there where `grasp` says, and carry what
+    they hold to `to`, 12 cm up."""
+    x, y, _ = skills.spot("cube")
+    assert skills.move_to(x, y, 0.10, 0.0, 8.0)
+    jaws.cube = grasp
+    skills.close_gripper()
+    assert skills.is_holding() is grasp
+    assert skills.move_to(to[0], to[1], 0.12, 0.0, 8.0)
+
+
+@pytest.mark.parametrize(
+    ("grasp", "where", "opened", "inside"),
+    [
+        (True, "bowl", True, True),
+        (True, "cube", True, False),
+        (False, "bowl", True, False),
+        (True, "bowl", False, False),
+    ],
+    ids=["let go over the bowl", "let go elsewhere", "held nothing", "never let go"],
+)
+def test_cube_in_bowl_on_a_cell_is_held_then_let_go_over_the_bowl(
+    base: Path, grasp: bool, where: str, opened: bool, inside: bool
+) -> None:
+    """With no camera on the bowl, `cube_in_bowl()` answers as CaaP's real backend did from the
+    grip history: True only once the jaws held something and let go of it over the bowl. Nothing
+    moves, the backend is not asked, and the log says once that the answer is inferred."""
+    loaded = _loaded(base)
+    jaws = Jaws(loaded.poses["home"])
+    skills = _skills(loaded, jaws)
+    over = skills.bowl_pose() if where == "bowl" else skills.spot("cube")[:2]
+    _carry(skills, jaws, over, grasp=grasp)
+    if opened:
+        skills.open_gripper()
+    before = dict(jaws.joints)
+    assert skills.cube_in_bowl() is inside
+    assert skills.cube_in_bowl() is inside and jaws.joints == before
+    said = [line for line in skills.telemetry()["log"] if "inferred from the grip history" in line]
+    assert len(said) == 1, skills.telemetry()["log"]
+
+
+def test_only_the_last_release_counts(base: Path) -> None:
+    """Held again after a release over the bowl, and let go elsewhere: not in the bowl, as in
+    CaaP's history, where holding clears the release before it."""
+    loaded = _loaded(base)
+    jaws = Jaws(loaded.poses["home"])
+    skills = _skills(loaded, jaws)
+    _carry(skills, jaws, skills.bowl_pose())
+    skills.open_gripper()
+    assert skills.cube_in_bowl()
+    _carry(skills, jaws, skills.spot("cube")[:2])
+    assert not skills.cube_in_bowl()
+    skills.open_gripper()
+    assert not skills.cube_in_bowl()
+
+
+# ── the yaw a program gives ───────────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize(("period", "ends"), [(None, 70.0), (90.0, -20.0), (180.0, 70.0)])
+def test_move_to_ends_the_jaws_at_the_yaw_given_unless_the_cell_gives_a_period(
+    base: Path, tmp_path: Path, period: float | None, ends: float
+) -> None:
+    """On the cell's table, a move to a yaw of 70 ends with the jaws at 70. A cell that gives a
+    quarter turn for a cube lets the planner end them at -20 there, a quarter turn back, where the
+    wrist turns least; one that gives a half turn ends them at 70, which turns it less than -110
+    does."""
+    cell = _cell() if period is None else _cell(yaw_period_deg=period)
+    host = ListedHost([("move_to", 0.26, 0.08, 0.10, 70.0, 8.0), ("tcp",)])
+    result = _check(_program(tmp_path), _loaded(base, cell), host, record=False)
+    assert result.passed and _made(host, "move_to") == [True], result.log
+    ((x, y, _, yaw),) = _made(host, "tcp")
+    assert yaw == pytest.approx(ends, abs=0.5) and math.dist((x, y), (0.26, 0.08)) < 0.005
+    (move,) = result.moves
+    assert move["skill"] == "execute" and move["to"][3] == pytest.approx(ends, abs=0.5)
+
+
+# ── a check's verdict, and its record ─────────────────────────────────────────────────
+
+
+def test_a_program_that_returns_done_passes_and_its_pass_names_the_segment(
+    base: Path, tmp_path: Path
+) -> None:
+    loaded = _loaded(base)
+    path = _program(tmp_path)
+    host = ListedHost([("look",), ("detect_cube",), ("go_home",)])
+    result = _check(path, loaded, host, segment_s=12.5)
+    assert result.passed and result.ending == "done" and result.error is None, result
+    assert result.returned == "done" and result.refusals == []
+    assert result.program_sha256 == program_sha256(path.read_bytes())
+    assert (result.robot, result.cell_sha256, result.segment_s) == (ROBOT, loaded.sha256, 12.5)
+    assert [move["skill"] for move in result.moves] == ["look", "go_home"]
+    assert 0 < result.arm_s < 12.5
+    found = latest_pass(result.program_sha256, loaded)
+    assert found is not None and found == result.recorded
+    assert (found.program, found.segment_s) == (path.name, 12.5)
+    assert found.summary == {"arm_s": result.arm_s, "moves": 2, "refusals": 0, "ending": "done"}
+    said = result.to_json()
+    assert said["recorded"] == found.at and said["passed"] is True
+    assert json.loads(json.dumps(said)) == said
+
+
+@pytest.mark.parametrize(
+    ("host", "segment_s", "ending", "said"),
+    [
+        (ListedHost([("go_home",)], returned="failed: no cube"), 10.0, "failed", "'failed: no"),
+        (ListedHost([("go_home",)], raises="ValueError: no cube"), 10.0, "raised", "ValueError"),
+        (ListedHost([("spot", "plate")]), 10.0, "raised", "has no spot 'plate'"),
+        (ListedHost([("look",), ("go_home",), ("look",)]), 2.0, "time", "ran out of its 2 s"),
+    ],
+    ids=["failed", "raised", "a skill's error", "out of time"],
+)
+def test_a_program_that_fails_raises_or_runs_out_of_its_segment_is_not_recorded(
+    base: Path, tmp_path: Path, host: ListedHost, segment_s: float, ending: str, said: str
+) -> None:
+    loaded = _loaded(base)
+    result = _check(_program(tmp_path), loaded, host, segment_s=segment_s)
+    assert not result.passed and result.recorded is None, result
+    assert result.ending == ending and said in result.reason, result.reason
+    assert result.error, result
+    assert 0 <= result.arm_s <= segment_s
+    if ending == "time":
+        assert result.arm_s == pytest.approx(segment_s), "the program had all of its segment"
+    assert latest_pass(result.program_sha256, loaded) is None
+    assert not passes_path(base).exists()
+
+
+def test_a_program_the_sandbox_turns_away_never_plays(base: Path, tmp_path: Path) -> None:
+    host = ListedHost([("go_home",)])
+    result = _check(_program(tmp_path, TURNED), _loaded(base), host)
+    assert not result.passed and result.ending == "refused" and host.skills is None
+    assert result.reason.startswith("the program fails the sandbox's check: line 2: ")
+    assert result.error == result.reason and result.moves == [] and result.recorded is None
+    assert not passes_path(base).exists()
+
+
+class Refusing:
+    """A host that will not run the program, as the sandbox's own refuses on a system where its
+    child holds no caps."""
+
+    def __call__(self) -> Refusing:
+        return self
+
+    def run_policy(self, src: str, skills: Any, *, timeout_s: float | None = None) -> Any:
+        raise SandboxRefused("the child could hold no caps here")
+
+    def stop(self) -> None:
+        pass
+
+
+def test_a_host_that_will_not_run_the_program_refuses_it_in_its_own_words(
+    base: Path, tmp_path: Path
+) -> None:
+    result = _check(_program(tmp_path), _loaded(base), Refusing())
+    assert not result.passed and result.recorded is None
+    assert result.ending == "refused"
+    assert result.reason == "the program's host would not run it: the child could hold no caps here"
+    assert not passes_path(base).exists()
+
+
+def test_the_sandbox_runs_the_program_where_it_starts_a_child_and_refuses_elsewhere(
+    base: Path, tmp_path: Path
+) -> None:
+    loaded = _loaded(base)
+    result = _check(_program(tmp_path, PLAYS), loaded)
+    refusal = sandbox_refusal()
+    if refusal is not None:
+        assert result.ending == "refused" and not result.passed and result.recorded is None
+        assert result.reason == f"the program's host would not run it: {refusal}"
+        return
+    assert result.passed and result.recorded is not None, result
+    spot = loaded.detection
+    assert any(line.endswith(f"] cube at {spot.x} {spot.y}") for line in result.log), result.log
+    assert [move["skill"] for move in result.moves] == ["look", "go_home"]
+
+
+def test_the_checks_world_is_the_cells(base: Path) -> None:
+    """The world a check plays over: the arm at the cell's home pose, a cube of each spot's side on
+    every spot but the bowl's, the detection spot's first and turned as the spot says, the bowl
+    with the cell's sizes, no camera and no judge; and the program runner's rate, Roboglot's step
+    cap, the segment as the budget, and a servo no faster than the cell's speeds."""
+    cell = _cell()
+    cell["spots"] = {
+        "second": {"joints": _on_table(_tip(), 0.18, 0.10), "object_m": 0.025, "yaw_deg": 30.0},
+        **cell["spots"],
+    }
+    loaded = _loaded(base, cell)
+    scene = C.cell_scene(loaded)
+    cube, second = loaded.spots["cube"], loaded.spots["second"]
+    assert [(i.name, i.size_m, i.xy, i.yaw_deg) for i in scene.items] == [
+        ("cube", 0.03, (cube.x, cube.y), 0.0),
+        ("second", 0.025, (second.x, second.y), 30.0),
+    ]
+    assert scene.start == tuple(loaded.poses["home"][joint] for joint in JOINTS)
+    bowl = loaded.bowl_spot
+    assert bowl is not None and scene.bowl == Bowl((bowl.x, bowl.y), (0.12, 0.12), 0.04)
+    assert scene.sight is None and scene.judge is None
+    settings = C.settings_for(loaded, 12.5, "run it")
+    assert (settings.rate_hz, settings.max_step_deg, settings.budget_s) == (
+        RATE_HZ,
+        MAX_STEP_DEG,
+        12.5,
+    )
+    assert (settings.servo.arm_deg_s, settings.servo.jaws_pct_s) == (30.0, 40.0)
+    assert settings.scene == scene and settings.instruction == "run it"
+
+
+def test_a_spot_whose_table_stands_off_zero_is_named_in_the_notes(base: Path) -> None:
+    cell = _cell()
+    cell["spots"]["cube"]["joints"] = _on_table(_tip(), 0.25, 0.05, table=0.02)
+    cell["workspace"]["z"] = [0.03, 0.30]
+    loaded = _loaded(base, cell)
+    assert loaded.spots["cube"].z == pytest.approx(0.02)
+    (note,) = C._notes(loaded)
+    assert note.startswith("the chain puts the table at spot cube at z = 0.020 m")
+
+
+def test_the_programs_are_the_file_or_the_folders_py_files_by_name(tmp_path: Path) -> None:
+    folder = tmp_path / "programs"
+    for name in ("b.py", "a.py", "notes.txt"):
+        _program(folder, name=name)
+    (folder / "inner.py").mkdir()
+    assert C.programs_in(folder) == [folder / "a.py", folder / "b.py"]
+    assert C.programs_in(str(folder / "b.py")) == [folder / "b.py"]
+    with pytest.raises(C.CheckError, match="no program is here"):
+        C.programs_in(tmp_path / "none.py")
+    (tmp_path / "empty").mkdir()
+    with pytest.raises(C.CheckError, match=r"no \.py file is in this folder"):
+        C.programs_in(tmp_path / "empty")
+
+
+def test_a_programs_time_is_its_task_files_segment_or_roboglots_default(tmp_path: Path) -> None:
+    assert C.task_segment(None) == (DEFAULT_SEGMENT_S, "Roboglot's default segment")
+    task = tmp_path / "pick.task"
+    with open(task, "w", encoding="utf-8", newline="") as out:
+        out.write(_v3(segment_s=12.5, total_s=25.0))
+    assert C.task_segment(str(task)) == (12.5, f"policy.segment_s of {task}")
+    with open(task, "w", encoding="utf-8", newline="") as out:
+        out.write(_v3(segment_s=12.5).replace("glot: 3", "glot: 99"))
+    with pytest.raises(C.CheckError):
+        C.task_segment(str(task))
+
+
+def test_a_file_that_is_not_utf8_text_cannot_be_checked(base: Path, tmp_path: Path) -> None:
+    path = tmp_path / "program.py"
+    path.write_bytes(b"PARAMS = {}\n\xff\n")
+    with pytest.raises(C.CheckError, match=r"not UTF-8 \(byte 12 is not\)"):
+        _check(path, _loaded(base), ListedHost())
+    for segment_s in (0.0, SEGMENT_MAX_S + 1, math.inf, math.nan):
+        with pytest.raises(C.CheckError, match=f"lasts more than 0 s and {SEGMENT_MAX_S:g} s"):
+            C.check_programs([path], _loaded(base), segment_s=segment_s)
+
+
+# ── roboglot caap check ───────────────────────────────────────────────────────────────
+
+
+def _reg(base: Path) -> list[str]:
+    return ["--registry-dir", str(base)]
+
+
+def _flat(text: str) -> str:
+    return " ".join(text.split())
+
+
+def test_check_prints_the_hashes_the_moves_and_the_verdict(base: Path, tmp_path: Path) -> None:
+    loaded = _loaded(base)
+    path = _program(tmp_path, PLAYS)
+    said = runner.invoke(app, ["caap", "check", str(path), "--robot", ROBOT, *_reg(base)])
+    out = _flat(said.output)
+    assert program_sha256(path.read_bytes()) in out and loaded.sha256 in out
+    assert f"{DEFAULT_SEGMENT_S:g} s, Roboglot's default segment" in out
+    assert "Traceback" not in said.output
+    refusal = sandbox_refusal()
+    if refusal is not None:
+        assert said.exit_code == 1, said.output
+        assert f"the program's host would not run it: {refusal}" in out
+        assert "1 of 1 program did not pass" in out
+        return
+    assert said.exit_code == 0, said.output
+    assert "look" in out and "go_home" in out
+    assert f"{path.name} passed:" in out and "the pass is recorded" in out
+    assert "1 program passed on arm-01's cell" in out
+
+
+def test_check_json_is_one_line_a_program_and_fails_unless_every_one_passes(
+    base: Path, tmp_path: Path
+) -> None:
+    loaded = _loaded(base)
+    folder = tmp_path / "programs"
+    _program(folder, PLAYS, "a.py")
+    _program(folder, TURNED, "b.py")
+    task = tmp_path / "pick.task"
+    with open(task, "w", encoding="utf-8", newline="") as out:
+        out.write(_v3(segment_s=12.5, total_s=25.0))
+    said = runner.invoke(
+        app,
+        [
+            "caap",
+            "check",
+            str(folder),
+            "--robot",
+            ROBOT,
+            "--task",
+            str(task),
+            "--json",
+            *_reg(base),
+        ],
+    )
+    assert said.exit_code == 1, said.output
+    first, second = (json.loads(line) for line in said.output.splitlines())
+    assert [first["program"], second["program"]] == [str(folder / "a.py"), str(folder / "b.py")]
+    assert {first["segment_s"], second["segment_s"]} == {12.5}
+    assert second["ending"] == "refused" and second["passed"] is False
+    assert second["recorded"] is None and second["cell_sha256"] == loaded.sha256
+    assert first["passed"] is (sandbox_refusal() is None)
+    assert (first["recorded"] is not None) is first["passed"]
+
+
+def test_check_without_a_cell_or_a_program_is_refused_in_one_line(
+    base: Path, tmp_path: Path
+) -> None:
+    path = _program(tmp_path)
+    no_cell = runner.invoke(app, ["caap", "check", str(path), "--robot", ROBOT, *_reg(base)])
+    assert no_cell.exit_code == 1 and "roboglot caap cell new" in _flat(no_cell.output)
+    _loaded(base)
+    missing = tmp_path / "none.py"
+    nothing = runner.invoke(app, ["caap", "check", str(missing), "--robot", ROBOT, *_reg(base)])
+    assert nothing.exit_code == 1 and "no program is here" in _flat(nothing.output)
+    for refused in (no_cell, nothing):
+        assert "Traceback" not in refused.output
+    assert not passes_path(base).exists()
+
+
+def test_without_roboglot_caap_check_names_the_extra(
+    base: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setitem(sys.modules, "roboglot_caap", None)
+    path = _program(tmp_path)
+    refused = runner.invoke(app, ["caap", "check", str(path), "--robot", ROBOT, *_reg(base)])
+    assert refused.exit_code == 1, refused.output
+    assert "uv pip install 'roboglot[caap]'" in _flat(refused.output)

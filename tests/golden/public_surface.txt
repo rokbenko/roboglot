@@ -14,6 +14,12 @@ command   roboglot caap cell show
 flag      roboglot caap cell show --robot, -r <str> (required)
 flag      roboglot caap cell show --registry-dir <str>
 flag      roboglot caap cell show --json <switch>
+command   roboglot caap check
+argument  roboglot caap check PROGRAM <str> (required)
+flag      roboglot caap check --robot, -r <str> (required)
+flag      roboglot caap check --registry-dir <str>
+flag      roboglot caap check --task <str>
+flag      roboglot caap check --json <switch>
 command   roboglot discover
 flag      roboglot discover --timeout <float> = 3.0
 flag      roboglot discover --json <switch>
