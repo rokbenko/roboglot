@@ -603,6 +603,15 @@ fourth, `ROBOT_TYPES`, is for an adapter that builds several kinds of robot.
 | `ROBOT_TYPES` | the kinds of robot your one adapter builds through one SDK, the default first, which `roboglot robot add --robot-type` chooses among, as LeRobot's robot types are on the arm. Your `describe` and `make` then take a `robot_type` keyword, passed only when a registered robot names one, and a robot that names one for an adapter without it is refused |
 | `ROUTE` | `sdk`, `wire` or `bridge`: how an intent reaches the robot, the three routes under [Backends](#backends-mock-first-then-whichever-route-the-robot-leaves-you) |
 
+### One more, for the question before a robot connects
+
+**`CONNECT`** maps each of your real backends to a `roboglot.adapters.catalogue.Connect`, or a
+dict of its fields: `address`, `default` and `example` at least. Before a task file connects one
+of your robots, Roboglot asks a person, and the question names the backend and its `default`, as
+in `Connect mybot:real at tcp://192.168.1.50:5555?`. A `CONNECT` that is not a mapping, or an
+entry that is neither a `Connect` nor a dict of its fields, is left out, and the question names
+the backend alone.
+
 ## Status is a promise
 
 The README's status table and [adapters/status.md](status.md) get 🤖 only for what was exercised
