@@ -18,9 +18,10 @@ CaaP's first files, from its commit `733c0ba`, in two parts:
   from the installed package, not from a checkout, and from any folder.
 - **`roboglot_caap.so101`, the arm as a program sees it.** `skills` holds the 18 calls a program
   may make, `types` what they take and give back, `backend_base` the one interface to a robot, and
-  `config/` the arm's settings, CaaP's defaults. `kinematics` works the arm's motion out with
-  MuJoCo from a description of the arm, which Roboglot does not keep, so it runs only when it is
-  given one.
+  `config/` the arm's settings, CaaP's defaults. `kinematics` works the arm's motion out as CaaP's
+  did, on `chain` where CaaP called MuJoCo: the arm's kinematic chain as numbers read off MuJoCo
+  Menagerie's description of the arm. It needs neither MuJoCo nor that description, which Roboglot
+  does not keep, and gives CaaP's answers, its refusals to the letter.
 
 Nothing in Roboglot runs any of it yet, and it adds no command.
 
