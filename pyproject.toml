@@ -333,7 +333,9 @@ line-ending = "lf"
 # `bridge/` is the code that runs on the robot, and it was the only Python here that nothing
 # type-checked. mypy takes packages OR files, not both, so both are listed as paths. roboglot-caap
 # is its source alone: `caap/results` and `caap/policies` are evidence kept as it ran, and its
-# `hatch_build.py` is a copy of the root's, as each adapter's is.
+# `hatch_build.py` is a copy of the root's, as each adapter's is. The two CaaP checks are run by
+# hand, one against MuJoCo and one against a CaaP checkout, so CI never runs them and only reads
+# them, here and in ruff. A MuJoCo that is not installed reads as `Any` (ignore_missing_imports).
 files = [
     "roboglot",
     "adapters",
@@ -352,6 +354,8 @@ files = [
     "scripts/changelog_lock.py",
     "scripts/check_dist.py",
     "scripts/public_surface.py",
+    "scripts/caap_chain_check.py",
+    "scripts/caap_kinematics_check.py",
 ]
 # Each adapter's `hatch_build.py` is a copy of the root's, and mypy refuses to check one module
 # name found in more than one file. tests/test_pypi_readme.py holds every copy to the root's byte
