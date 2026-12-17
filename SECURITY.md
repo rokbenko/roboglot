@@ -690,7 +690,10 @@ process, the one that owns its serial bus.
   process that started it. Its environment holds no API key and no token. What it prints goes back
   to that process in a bounded buffer.
 * **An audit hook in the child.** It refuses writing a file, reading one that is not Python's own
-  code or the package's, a socket, a new process, and running code built from a string.
+  code or the package's, a socket, a new process, and running code built from a string. If
+  `roboglot-caap` is installed in the user site, as `pip install --user` puts it, that site is the
+  package's folder, so the child may read the code of every other package installed there too. A
+  virtual environment avoids it.
 * **A wall-clock deadline,** after which the parent kills the child.
 * **Caps on the child's memory and CPU time,** which differ by system (below).
 
