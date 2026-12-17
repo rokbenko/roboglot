@@ -138,6 +138,8 @@ SENTENCES: dict[str, tuple[str, ...]] = {
     ),
     "adapters/rosbridge/src/roboglot_rosbridge/upstream_api.py": ("had one) or model a tool",),
     "adapters/toddlerbot/src/roboglot_toddlerbot/verbs.py": ("returns a model of the same shape",),
+    # the arm's body as CaaP's simulator held it, in the words the template was asked to keep
+    "caap/src/roboglot_caap/cell/template.py": ("In CaaP's arm model the arm",),
     "docs/adapters/alohamini/README.md": ("and motors per model |",),
     "docs/adapters/lerobot/README.md": (
         "model a checkpoint",
@@ -305,6 +307,7 @@ SENTENCES: dict[str, tuple[str, ...]] = {
     "roboglot/registry.py": ("a key this model no longer",),
     "roboglot/verbs/core.py": ("second, a model of the",),
     "tests/jetson_fixtures.py": ('"proc/device-tree/model"',),
+    "tests/test_caap_cell.py": ("In CaaP's arm model the arm",),
     "tests/test_cli_places.py": ("and the verb's model is what",),
     "tests/test_described.py": ("model: walker",),
     "tests/test_executor.py": ("# honest model of the",),

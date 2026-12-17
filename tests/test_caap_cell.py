@@ -281,6 +281,21 @@ def test_the_templates_numbers_are_the_chains_and_roboglots() -> None:
     assert "budget" not in text
 
 
+def test_the_template_says_where_x_safely_starts_and_leaves_lower_to_the_arm() -> None:
+    """CaaP's simulated arm touched itself near the base: the template says where, in the words
+    asked for, and that a box starting lower is a judgement at the arm, which no check makes."""
+    prose = " ".join(
+        line.lstrip("# ").strip() for line in template(ROBOT).splitlines() if line.startswith("#")
+    )
+    assert cell_read.SAFE_X_M == 0.19
+    assert (
+        "In CaaP's arm model the arm touched itself at some wrist angles for tool points up to "
+        "x = 0.18 m, and nowhere from 0.19 to 0.30. So 0.19 is x's safe low end, as in "
+        "x: [0.19, 0.30], and a lower one is your own judgement at the arm."
+    ) in prose
+    assert "# yaw_period_deg: 90" in template(ROBOT).splitlines()
+
+
 def test_the_templates_turn_for_a_sign_of_one_is_the_chains() -> None:
     """Which way the template says each joint turns for a positive step is which way the chain
     turns it: about the vertical seen from above, about the arm's left-pointing axis seen from its
@@ -415,6 +430,9 @@ WRONG: list[tuple[str, Callable[[dict[str, Any]], None], str, str]] = [
     ("spots", _set("spots", None), "spots", "is empty"),
     ("mark", _set("marks", {"m1": {"x_m": 0.2, "joints": {}}}), "marks.m1.y_m", "is missing"),
     ("mark far", _set("marks", {"m1": {"x_m": 250, "y_m": 0.0}}), "marks.m1.x_m", "in metres"),
+    ("yaw period", _set("yaw_period_deg", 45), "yaw_period_deg", "a yaw period is 90 or 180"),
+    ("yaw period text", _set("yaw_period_deg", "90"), "yaw_period_deg", "reads as text"),
+    ("yaw period empty", _set("yaw_period_deg", None), "yaw_period_deg", "leave the line out"),
 ]
 
 
@@ -433,6 +451,49 @@ def test_every_wrong_value_is_a_problem_that_names_its_field(
     with pytest.raises(CellError) as refused:
         load_cell(ROBOT, registry_dir=base)
     assert str(refused.value).startswith(f"{path}: ")
+
+
+def _fields(value: Any, at: str = "") -> list[str]:
+    """Every field of a cell, each block and each value in it, by its dotted path."""
+    if not isinstance(value, dict):
+        return []
+    return [
+        path
+        for key, inner in value.items()
+        for path in (f"{at}{key}", *_fields(inner, f"{at}{key}."))
+    ]
+
+
+def test_a_cell_with_any_one_field_left_out_is_refused(base: Path) -> None:
+    """No pose, spot, speed, limit or box of an arm comes from CaaP's simulator: a cell that leaves
+    out any one field, a block or a value in it, is refused, where a reader with a default for it
+    would have filled it in. Of the fields a cell may leave out, this one gives no yaw period and
+    no marks, and its bowl block is the one its bowl spot needs."""
+    cell = _cell()
+    assert set(cell_read.OPTIONAL) - set(cell) == {"yaw_period_deg", "marks"}
+    fields = _fields(cell)
+    assert len(fields) == 69 and "bowl" in fields
+    loaded = []
+    for field in fields:
+        changed = copy.deepcopy(cell)
+        _drop(field)(changed)
+        _write(base, changed)
+        try:
+            load_cell(ROBOT, registry_dir=base)
+        except CellError:
+            continue
+        loaded.append(field)
+    assert loaded == []
+
+
+def test_a_cell_may_give_a_yaw_period_and_the_skills_take_it(base: Path) -> None:
+    for period in (None, 90.0, 180.0):
+        cell = _cell() if period is None else _cell(yaw_period_deg=period)
+        _write(base, cell)
+        loaded = load_cell(ROBOT, registry_dir=base)
+        assert loaded.yaw_period_deg == period
+        assert skills_inputs(loaded).config["control"]["yaw_period_deg"] == period
+        assert inspect_cell(ROBOT, registry_dir=base).to_json()["yaw_period_deg"] == period
 
 
 def test_a_joint_outside_its_travel_is_a_problem_wherever_it_is_given(base: Path) -> None:
@@ -681,11 +742,20 @@ def test_skills_inputs_leave_no_key_for_a_default_to_fill(base: Path) -> None:
         "speed_scale": 1.0,
         "plan_margin_deg": cell_read.PLAN_MARGIN_DEG,
         "gripper_vmax_pct_s": 40.0,
+        "yaw_period_deg": None,
     }
     assert config["limits"] == _travel()
     assert config["workspace"] == _cell()["workspace"]
-    bowl = loaded.bowl_spot
-    assert bowl is not None and config["scene"] == {"bowl_xy": [bowl.x, bowl.y]}
+    bowl, cube = loaded.bowl_spot, loaded.detection
+    assert bowl is not None and config["scene"] == {
+        "bowl_xy": [bowl.x, bowl.y],
+        "spots": {name: [spot.x, spot.y, spot.z] for name, spot in loaded.spots.items()},
+        "bowl_check": "grip",
+    }
+    assert config["objects"] == {
+        "cube": {"size_m": cube.object_m},
+        "bowl": {"inner_xy_m": [0.12, 0.12], "wall_h_m": 0.04},
+    }
     assert config["budgets"] == {"episode_timeout_s": DEFAULT_SEGMENT_S}
     assert K.JointMap.from_config(config) == loaded.joint_map()
     assert config["tcp"]["offset_m"] == list(TOOL)
