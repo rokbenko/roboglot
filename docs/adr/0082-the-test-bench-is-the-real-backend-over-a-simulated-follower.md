@@ -1,0 +1,121 @@
+# ADR-0082: The test bench is the arm's real backend over a simulated follower, in roboglot-caap alone, and is held to CaaP's simulator first
+
+**Status:** accepted · **Date:** 2026-12-17 · Follows [ADR-0047](0047-the-arms-simulator-runs-the-real-backend.md), superseded, whose simulator ran the real backend too, and the removal of every robot simulator in 0.35.0, whose guards stay · Not yet implemented: the bench lands in stage 1 of the merge ([ADR-0081](0081-caap-joins-as-a-tenth-package-and-a-program-reaches-the-arm-as-a-policy.md))
+
+## Context
+
+CaaP tests a program in a MuJoCo simulator of its own, `SimBackend` in `caap/backend_sim.py` at
+CaaP's commit `733c0ba`. It is one of CaaP's two robot backends, beside its real one, so its skills
+drive it as they drive the arm. Its docstring says how near the arm it is:
+
+- **servos:** the description's position servos are far stiffer than the arm's, so a goal reaches
+  them through a first-order lag and a speed limit, 0.08 s and 240 degrees a second in CaaP's
+  `config/so101.yaml`
+- **grasp:** closing the jaws with the cube inside their pocket attaches it, opening releases it,
+  and a released cube is a free body that lands through ordinary contacts
+- **the arm** never collides with the table, the bowl or the cube
+- **camera:** `detect_cube` projects the cube's true place through the wrist camera at the look
+  pose, with pixel noise, a jitter of that pose and a bias held for the episode. The wrist camera
+  is rendered, and the detection never looks at the picture.
+
+Its scene is the arm's description, with a table, a bowl and a cube built of boxes at run time.
+
+Roboglot had simulators until 0.35.0. ADR-0047's, `lerobot:mujoco`, was the arm's real backend
+with a MuJoCo follower and camera under it, reached with `--robot`. The CHANGELOG says of 0.35.0
+that every robot simulator is gone and each adapter's first backend is its mock, and that the
+removal had no release of warning, at the project owner's word. ADR-0047's note of 2026-11-15 says
+`lerobot:mujoco` went with every other simulator. No record says why, and this one does not guess.
+
+What the removal left is what a bench needs:
+
+- **The real backend takes from outside what ADR-0047's subclass replaced.** `LeRobotReal` is
+  built with `robot=` for the follower, `camera_objects=` for the cameras, `clock=`, and
+  `policy=` for a runner in the same process.
+- **`lerobot:mock` is that class over a `FakeFollower`,** on a `MockClock` that moves only when
+  something sleeps on it, with a scripted policy of its own. It refuses a policy server.
+- **The removal's guards.** `tests/test_removed.py` refuses `lerobot:mujoco` and every other
+  removed simulator at `--robot`, and `tests/test_docs.py` refuses the removed spellings, the arm's
+  `sim` extra among them, on every living page and in the code.
+
+A program reaches the arm through the real backend, its cap and the rules of its policy loop, and
+CaaP's simulator ran none of them.
+
+## Decision
+
+**A library, not a backend.** The bench builds the arm's real backend, `LeRobotReal`, with three
+things handed in:
+
+- **a simulated follower** as `robot`: a `FakeFollower` subclass with a servo lag and a rate
+  limit. It changes only how a goal lands, so the arm's cap is still counted from the follower's
+  reading.
+- **a clock that steps the world,** of the kind `MockClock` is.
+- **the program runner** as `policy`.
+
+The world keeps CaaP's placements, its attach rule and its judge. An episode's result is read from
+the runner's own record and the world's truth, never from the segment's ending alone, since
+`manipulate` is ok on `time` and on `stall`.
+
+**In roboglot-caap alone.** The bench is never a `--robot` backend, the arm's package gains no
+simulator extra, and every guard the 0.35.0 removal left stays as it is.
+
+**MuJoCo for the cube's fall.** MuJoCo is in the bench from the start, as an extra of
+`roboglot-caap` and of no other package. Its scene is a table, a cube and a bowl built of plain
+boxes, as CaaP builds them. The arm is not in it: its pose comes from the chain
+([ADR-0083](0083-the-arms-chain-is-a-table-of-numbers-and-its-description-stays-out.md)), and it
+never collides with anything, as it never did in CaaP's simulator. What MuJoCo decides is where a
+cube the jaws let go of comes to rest.
+
+**It does not test the camera path.** Detection in the bench is the cube's true place with noise,
+as in CaaP's simulator. So the bench tests motion, the loop's rules and the cap, and says nothing
+about finding the cube on the arm.
+
+**Held to CaaP's simulator before anything is built on it.** The bench first runs the four frozen
+programs: CaaP's hand-written seed program, and the programs the loops ended with for Nemotron 3.5
+Super VL at its default reasoning, for the same LLM with its reasoning off, and for Claude Sonnet
+5.5. It runs them on the 50 placements CaaP held out, seeds 100 to 149, at settings written down
+before the first run and never changed after a result:
+
+- 10 sends a second
+- the planner's limit at CaaP's 60 degrees a second, its `vmax_deg_s` of 120 at a speed scale of 0.5
+- CaaP's servo, a first-order lag of 0.08 s and 240 degrees a second
+- the bench's `max_step_deg` at 10.
+
+CaaP's records hold 49, 45, 41 and 45 of 50. At most 2 of each file's 50 verdicts may differ from
+CaaP's, each difference explained from both records, and nothing is tuned to meet that. At 10
+sends a second a cap of 10 degrees a send allows 100 degrees a second, above the planner's 60, so
+this run measures the bench and not the cap.
+
+**A second run is measured, not gated.** The same four run again at Roboglot's own default cap,
+`max_step_deg` 5, with the lag that fits the one move measured on Rok's arm: 0.1 s, for
+[E114](../examples/lerobot/e114/README.md)'s 30 degrees a second at 9.2 sends a second, 3.3 of the
+5 degrees a send allowed. At 5 degrees a send the ceiling is 50 degrees a second, under the
+planner's 60. What it finds is reported, and gates nothing.
+
+**A command, and a handful in the suite.** The whole comparison is a command, run when the bench,
+the runner or the skills change, and not part of the suite CI runs on every job. The suite runs a
+handful of placements whose endings are known.
+
+## What was not chosen
+
+- **A rule in place of MuJoCo,** that a cube let go over the bowl lands in it. There would be no
+  MuJoCo at all, but the rule would have to be checked against CaaP's simulator placement by
+  placement.
+- **A backend under `--robot`,** as `lerobot:mujoco` was. The removal's guards refuse one, and the
+  bench needs none: it hands the real backend what it needs in one process.
+- **Either simulator as it was.** 0.34.0's arm simulator was 5,265 lines in 11 files, and it
+  fetched the arm's description at run time, where the bench needs no file of the arm's. CaaP's
+  `SimBackend` is a backend of CaaP's own, beside its real one, and not a follower Roboglot's
+  backend can drive.
+- **A rendered camera.** It needs the arm's meshes, which stay out of the tree, and a GL context.
+
+## Consequences
+
+- A program runs in a sandboxed child in the bench too
+  ([ADR-0084](0084-code-an-llm-wrote-runs-only-in-a-sandboxed-child.md)). Three of the four frozen
+  programs were written by an LLM, so on each system the comparison waits until that system's caps
+  are proven on CI, and until then the suite's placements there run the hand-written seed program
+  alone.
+- A pass in the bench says nothing about finding the cube, and it is not a run on the arm.
+- The comparison's settings and CaaP's records are what the bench answers to. When the bench, the
+  runner or the skills change, the command runs again.
+- Every decision here is Rok's, made on 2026-12-17, and is his to change.
