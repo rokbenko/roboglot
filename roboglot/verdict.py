@@ -42,7 +42,6 @@ BEFORE_VERDICT = frozenset(
         "gaze",
         "look",
         "introspect",
-        "watch",
         "map",
         "mark_place",
         "forget_place",
@@ -57,11 +56,6 @@ say "this one only looks" about its own sensing verbs. A learned verb never carr
 flag (`learned.py` registers it as `confirm`, unproven), and the gate excludes a learned verb
 from this set by name as well, so an unproven policy called `observe` waits like everything
 else until somebody classifies it on purpose.
-
-`watch` is here for the reason `gaze` is: it moves the head and nothing else, on the Microduck
-as far as `gaze`'s own `left`, `right` and `up` turn it, and down as far as robotd's own idle
-glances tilt it. Whether its frames may go to a decision LLM is not the pilot's verdict to give
-but the run's, and only `--decision-frames` gives it (ADR-0054).
 
 `map`, `mark_place` and `forget_place` are here because they move nothing: they read where the
 robot already is, and name it or forget a name (`roboglot.verbs.places`).

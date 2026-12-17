@@ -2,6 +2,13 @@
 
 **Status:** accepted, amended · **Date:** 2026-09-28 · Amends [ADR-0003](0003-three-loops.md) (the arm's policy loop runs in the steering tier, in Roboglot's process, at the policy's own rate), [ADR-0004](0004-verb-registry.md) and [learned-verbs.md](../concepts/learned-verbs.md) (a learned policy on the arm is one of the arm's own verbs, not a learned verb), [ADR-0017](0017-robot-adapters-and-manifest.md) and [ADR-0018](0018-core-verbs-extensions-aliases.md) (a v3 task file narrows one verb's parameter schema to its own instructions, and the core knows two verb names on any body), [ADR-0036](0036-what-the-arm-does-not-say.md) (a policy's step cap is the verbs' speed at the policy's rate, and a joint past its travel is outside what it covers) and [ADR-0040](0040-a-discrete-stepper-in-front-of-the-pilot-llm.md) (the stepper is shown `manipulate` and never takes it) · Implemented in `adapters/lerobot/src/roboglot_lerobot/policy/`, the arm's `verbs.py` and `real.py`, `roboglot/glotfile/narrow.py`, `roboglot/agent/providers/vla.py` and `roboglot policy` in `roboglot/cli.py` ([page](../guides/policies.md), [the arm's page](../adapters/lerobot/README.md#manipulate-and-the-loop-a-policy-runs-in))
 
+**Amended 2026-12-17:** the stepper was removed from Roboglot with every decision LLM, so what the
+decision below says of the stepper and `manipulate` (`SHADOW_ONLY`, `gate: shadow_only`), and the
+`--decision-mode shadow` runs beside a policy under Consequences, describe nothing in the current
+tree. `--controller vla` is no longer refused beside a decision LLM, since there is none to name.
+The policy loop, the two controllers and `manipulate`'s confirm gate stand. See the CHANGELOG's
+Unreleased entry.
+
 **Amended 2026-11-15:** the arm's simulator is gone, and `roboglot preflight` with it, so
 `lerobot:real` is the one backend a policy server drives, and what the decision below says of
 the simulator, its clock and its truth describes nothing Roboglot has. Nothing here has driven

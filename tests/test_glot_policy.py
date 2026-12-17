@@ -1,5 +1,5 @@
-"""A task file's `policy:` section (`glot: 3`), the `manipulate` it narrows, the seconds it
-budgets, and the stepper that is shown the verb and never let take it.
+"""A task file's `policy:` section (`glot: 3`), the `manipulate` it narrows and the seconds it
+budgets.
 
 Everything here runs on the LeRobot mock, whose `manipulate` is a scripted segment on a clock of
 its own, so a segment's seconds are exactly the ones it was told.
@@ -18,14 +18,8 @@ from typing import Any
 import pytest
 from pydantic import BaseModel, ConfigDict
 
-from roboglot.agent.decision.factory import resolve_decision_price
-from roboglot.agent.decision.stepper import (
-    MAX_CALLS_PER_VERB,
-    SHADOW_GATE,
-    Stepper,
-    discrete_calls,
-)
 from roboglot.agent.providers.base import ToolCall
+from roboglot.drive.lanes import MAX_CALLS_PER_VERB, discrete_calls
 from roboglot.glotfile.narrow import (
     LISTED,
     narrow_policy_verb,
@@ -65,9 +59,7 @@ from roboglot_lerobot.verbs import (
     TICK_S,
     lerobot_verbs,
 )
-from tests import fake_systemone
 from tests.support import until_async
-from tests.test_decision import BUDGET, JEV, _fake, _observation, _records
 from tests.test_lerobot_adapter import FakeArm, SteppedClock
 
 INSTRUCTIONS = ("pick up the red block", "put it in the cup", "open the gripper")
@@ -203,10 +195,10 @@ def test_an_untrusted_section_is_refused_with_a_reason(text: str, needle: str) -
     assert needle.lower() in str(refused.value).lower(), str(refused.value)
 
 
-def test_the_bounds_are_held_together_with_the_stepper_and_the_arms_own_timeout() -> None:
-    """Every instruction a task may list is one choice the stepper can offer, the longest
-    segment a task may ask for ends inside the timeout the arm registers `manipulate` with, and
-    the arm's own default segment is the task file's default."""
+def test_the_bounds_are_held_together_with_the_exact_lane_and_the_arms_own_timeout() -> None:
+    """Every instruction a task may list is one call `roboglot drive`'s exact lane can take, the
+    longest segment a task may ask for ends inside the timeout the arm registers `manipulate`
+    with, and the arm's own default segment is the task file's default."""
     assert MAX_INSTRUCTIONS == MAX_CALLS_PER_VERB
     assert SEGMENT_MAX_S + SEGMENT_HEADROOM_S <= MANIPULATE_TIMEOUT_S
     assert lerobot_verbs(policy=True)[POLICY_VERB].timeout_s == MANIPULATE_TIMEOUT_S
@@ -301,8 +293,8 @@ def test_a_plain_validate_knows_what_a_body_offers_a_policy_server(
 # ── the narrowing ───────────────────────────────────────────────────────────────────────
 
 
-async def test_the_narrowed_verb_offers_the_stepper_exactly_the_listed_instructions() -> None:
-    """An inline enum, so the stepper can read it where a `$ref` would hide it, one call per
+async def test_the_narrowed_verb_offers_exactly_the_listed_instructions() -> None:
+    """An inline enum, so `discrete_calls` can read it where a `$ref` would hide it, one call per
     instruction and no other, and the segment and its timeout from the same number."""
     adapter, mock, registry = await _mock_arm()
     assert _labels(registry) is None, "the arm's own verb takes any words"
@@ -349,7 +341,7 @@ async def test_every_narrowing_starts_again_from_the_verb_the_robot_registered()
 async def test_a_list_of_one_is_an_enum_of_one_which_gemini_takes() -> None:
     """pydantic writes a `Literal` of one value as `const`, which Gemini's schema refuses, and
     with it every tool the run offers. The narrowed verb says `enum` whatever the count, and
-    the stepper still reads it as the one call it is."""
+    `discrete_calls` still reads it as the one call it is."""
     from roboglot.agent.providers.gemini import render_tools
 
     adapter, _mock, registry = await _mock_arm()
@@ -735,45 +727,14 @@ async def test_a_file_the_bodys_verb_cannot_be_held_to_leaves_the_session_as_it_
         await session.close()
 
 
-# ── the stepper ─────────────────────────────────────────────────────────────────────────
+# ── a run ───────────────────────────────────────────────────────────────────────────────
 
 
-async def _stepper(llm: Any) -> tuple[Stepper, LeRobotAdapter]:
-    adapter, _mock, registry = await _mock_arm()
-    narrow_policy_verb(registry, _fm(*INSTRUCTIONS), adapter)
-    stepper = Stepper.build(
-        mode="on",
-        llm=llm,
-        price=resolve_decision_price(JEV),
-        registry=registry,
-        allow=["report_state", "stop", POLICY_VERB],
-        goal="Stack the blocks",
-        gated=[POLICY_VERB],
-    )
-    return stepper, adapter
+def _records(result: Any, kind: str) -> list[dict[str, Any]]:
+    """Every row of `kind` in the run's own record."""
+    from roboglot.agent.transcript import Transcript
 
-
-async def test_the_stepper_is_offered_each_segment_and_takes_none_however_sure_it_is() -> None:
-    """`manipulate` answers to the confirm floor, and under `--yes` nobody is asked there, so
-    an answer that cleared it would start a segment with nobody involved. It clears every gate
-    a taken answer clears, is recorded as having done so, and the turn goes to the pilot LLM."""
-    choice = _said(INSTRUCTIONS[1])[0]
-    stepper, adapter = await _stepper(_fake(answers=fake_systemone.turn(choice, 0.99)))
-    advice = await stepper.advise(await _observation(adapter), cleared=True, budget=BUDGET)
-    assert set(_said(*INSTRUCTIONS)) <= set(advice.record["labels"])
-    assert advice.call is None and advice.gate == SHADOW_GATE, advice.record
-    assert advice.record["class"] == "confirm" and stepper.taken == 0
-    assert stepper.compares(advice)
-    event = stepper.shadow_event(
-        advice, ToolCall(name=POLICY_VERB, arguments={"instruction": INSTRUCTIONS[1]})
-    )
-    assert event["agree"] is True and event["would_have_acted"] is False
-
-    unsure = await _stepper(_fake(answers=fake_systemone.turn(choice, 0.5)))
-    below = await unsure[0].advise(await _observation(unsure[1]), cleared=True, budget=BUDGET)
-    assert below.gate == "below_floor", "a floor it missed is still said as the floor"
-    await adapter.disconnect()
-    await unsure[1].disconnect()
+    return [e for e in Transcript.read(result.run_dir / "transcript.jsonl") if e["kind"] == kind]
 
 
 class _Seen:
@@ -796,10 +757,10 @@ class _Seen:
         return await self.inner.step(system, history, tools)
 
 
-async def _run(tmp_path: Path, mode: str) -> tuple[Any, _Seen]:
+async def _run(tmp_path: Path) -> tuple[Any, _Seen]:
     from roboglot.agent.loop import RunConfig, run_glot
 
-    glot = parse_glot_text(_v3(name=f"stack-{mode}"))
+    glot = parse_glot_text(_v3(name="stack"))
     pilot = _Seen(
         [
             ToolCall(name=POLICY_VERB, arguments={"instruction": INSTRUCTIONS[0]}),
@@ -807,7 +768,6 @@ async def _run(tmp_path: Path, mode: str) -> tuple[Any, _Seen]:
             ToolCall(name="declare_success", arguments={"reason": "stacked"}),
         ]
     )
-    stub = _fake(answers=fake_systemone.turn(_said(INSTRUCTIONS[0])[0], 0.99))
     result = await run_glot(
         RunConfig(
             glot=glot,
@@ -815,46 +775,24 @@ async def _run(tmp_path: Path, mode: str) -> tuple[Any, _Seen]:
             transport=LeRobotAdapter(LeRobotMock()),
             runs_dir=tmp_path,
             confirm=allow_all,
-            decision=mode,  # type: ignore[arg-type]
-            decision_llm=stub,
-            decision_price=resolve_decision_price(JEV),
         )
     )
     return result, pilot
 
 
-@pytest.mark.parametrize("mode", ["shadow", "on"])
-async def test_a_run_compares_every_segment_the_stepper_would_start_and_starts_none(
-    tmp_path: Path, mode: str
+async def test_a_run_shows_the_pilot_the_one_narrowed_verb_and_counts_its_segments(
+    tmp_path: Path,
 ) -> None:
-    """With the stub sure of a segment every turn and every confirm answered yes: in shadow
-    and in on alike, the segments are the pilot LLM's, the stepper's answer on each of those turns
-    is recorded beside the pilot's, and the pilot and the stepper were shown the same verb."""
-    result, pilot = await _run(tmp_path, mode)
+    """With every confirm answered yes, both segments are the pilot LLM's own calls, it is shown
+    the one narrowed verb on every turn, and the budget it reads counts the seconds they ran. The
+    run test of the stepper held this beside its own claims and went with it, so a narrowing that
+    drifted between turns, or segments the budget never counted, would now go unseen without it."""
+    result, pilot = await _run(tmp_path)
     assert result.outcome == "success", result.outcome
     segments = [r for r in _records(result, "verb_start") if r["name"] == POLICY_VERB]
     assert len(segments) == 2 and all(r["source"] == "agent" for r in segments), segments
-    asked = _records(result, "decision")
-    assert SHADOW_GATE in [r["gate"] for r in asked], [r["gate"] for r in asked]
-    assert not any((r.get("call") or {}).get("name") == POLICY_VERB for r in asked)
-    compared = _records(result, "decision_shadow")
-    choice = _said(INSTRUCTIONS[0])[0]
-    on_segments = [r for r in compared if r["llm_verb"] == POLICY_VERB]
-    assert [r["agree"] for r in on_segments] == [True, False], compared
-    assert all(r["decision_choice"] == choice and not r["would_have_acted"] for r in compared)
-    summary = json.loads((result.run_dir / "summary.json").read_text(encoding="utf-8"))
-    assert summary["decision"]["taken"] == 0
-
-    # the schema the pilot LLM was handed is the one the stepper enumerated
     shown = [t for tools in pilot.tools for t in tools if t["name"] == POLICY_VERB]
     assert shown and all(t == shown[0] for t in shown)
-    offered = {label for r in asked for label in r["labels"] if label.startswith(POLICY_VERB)}
     calls = discrete_calls(shown[0])
-    assert calls is not None and {c.label for c in calls} == offered == set(_said(*INSTRUCTIONS))
+    assert calls is not None and {c.label for c in calls} == set(_said(*INSTRUCTIONS))
     assert any(f"policy {SEGMENT_S:.1f}/" in text for text in pilot.texts), pilot.texts
-
-
-def test_the_shadow_only_verbs_are_the_one_the_policy_section_governs() -> None:
-    from roboglot.agent.decision.stepper import SHADOW_ONLY
-
-    assert frozenset({POLICY_VERB}) == SHADOW_ONLY

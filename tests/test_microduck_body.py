@@ -44,7 +44,7 @@ def test_a_body_is_offered_only_the_verbs_it_declares_in_the_familys_order() -> 
     assert list(verbs_for(STAND_IN)) == [verb for verb in family if verb in STAND_IN.verbs]
     assert set(verbs_for(MICRODUCK)) == MICRODUCK.verbs
     assert set(verbs_for(STAND_IN)) == STAND_IN.verbs
-    assert not {"grab", "gaze", "watch"} & STAND_IN.verbs
+    assert not {"grab", "gaze"} & STAND_IN.verbs
 
 
 def test_a_microduck_is_described_alike_whatever_its_robot_lists_as_skills() -> None:
@@ -138,7 +138,6 @@ async def test_a_mock_is_not_kinder_than_its_robot() -> None:
         "mark_place",
         "go_to_place",
         "gaze",
-        "watch",
         "grab",
     } & set(manifest.verb_names())
     duck = await roboglot_microduck.make("mock").connect()
@@ -149,18 +148,16 @@ async def test_a_mock_is_not_kinder_than_its_robot() -> None:
 def test_a_frame_url_on_a_body_with_no_mediad_is_somebodys_snapshot_server(url: str) -> None:
     """On the Microduck `/frame` is mediad's own route, whose picture is upright and taken after
     the request. On a robot with no mediad a URL of that shape promises neither, so a frame from
-    it is not one `watch` or a slow camera's steering may trust, and no lens is assumed from it,
-    whatever shape its first frame is: a 16:9 picture wider than tall, which on a Microduck is
-    taken for a beta's, is a working camera's with no lens here."""
+    it is not one a slow camera's steering may trust, and no lens is assumed from it, whatever
+    shape its first frame is: a 16:9 picture wider than tall, which on a Microduck is taken for a
+    beta's, is a working camera's with no lens here."""
     other = JsonRpcUnixTransport("tcp://127.0.0.1:1", body=STAND_IN, camera_url=url)
-    assert other.frames_upright is False
     assert other.frame_period_s is None
     assert other.frame_taken_at() is None
     assert other.camera_fps == CAMERA_FPS
     other._first_frame_size, other.camera_working = (1280, 720), True
     assert other.camera_fov_assumed is None and other.camera_fov_deg is None
     duck = JsonRpcUnixTransport("tcp://127.0.0.1:1", camera_url=url)
-    assert duck.frames_upright is True
     duck._first_frame_size, duck.camera_working = (1280, 720), True
     assert duck.camera_fov_assumed == up.BETA_UPRIGHT_FOV.name
 

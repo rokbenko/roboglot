@@ -38,8 +38,6 @@ class MockPose(SpatialSourceBase):
 
 class MockTransport:
     name = "mock"
-    frames_upright = True
-    """Its frames are whatever the test hands it, which are the right way up by saying so."""
 
     def __init__(
         self,

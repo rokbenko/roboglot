@@ -132,11 +132,6 @@ body:
         - "slipped out"
         - "not tested"
   - type: input
-    id: decision_llm
-    attributes:
-      label: A decision LLM, if you ran one with --decision-mode shadow
-      description: Which one, how long it took to answer, and how often it agreed with the pilot LLM.
-  - type: input
     id: camera
     attributes:
       label: The camera, if you brought one
@@ -159,9 +154,9 @@ body:
       description: >-
         The whole session as you saw it, opening with
         the command that started the run and the version that ran it. Check it before you
-        paste: Roboglot replaces the values of `--api-key`, `--token`, `--host-token`,
-        `--policy-token` and `--decision-key`, the credentials in a `--base-url`, `--address`,
-        `--map-address`, `--camera-url`, `--decision-url` or `--policy-url`, and the
+        paste: Roboglot replaces the values of `--api-key`, `--token`, `--host-token` and
+        `--policy-token`, the credentials in a `--base-url`, `--address`,
+        `--map-address`, `--camera-url` or `--policy-url`, and the
         credential-named keys of an `--extra-body`, and nothing else on that screen (see
         SECURITY.md).
         A run driven from an MCP client writes no run directory, so there is none for those

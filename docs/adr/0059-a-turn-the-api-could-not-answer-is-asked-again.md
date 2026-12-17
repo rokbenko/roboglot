@@ -2,6 +2,12 @@
 
 **Status:** accepted · **Date:** 2026-10-23 · Extends [ADR-0012](0012-safety-executor.md) (the kill switch, the heartbeat and the teardown every run ends with) · Implemented in `roboglot/agent/providers/base.py` (`transient_failure`), `roboglot/agent/loop.py` (`_ask_the_llm`), and in `roboglot/log.py`, `roboglot/ui.py` and `roboglot/cli.py` (`run_counters`) for what a person sees ([safety](../concepts/safety.md#when-the-llms-api-fails))
 
+**Amended 2026-12-17:** the decision LLMs were removed from Roboglot, so the 2026-10-23 note's
+race of "a decision LLM's" call against the abort, and the consequence that leaves the decision
+LLM and its stepper as they were, describe nothing in the current tree. The pilot LLM's call is
+still raced against the abort and asked again as decided below. See the CHANGELOG's Unreleased
+entry.
+
 **Amended 2026-10-23:** the two separate changes the consequences below name were made the same
 day, at Rok's word.
 

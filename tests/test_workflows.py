@@ -218,10 +218,9 @@ def test_the_types_are_checked_for_each_platform_on_the_pythons_that_differ() ->
     job = _workflow("ci.yml")["jobs"]["types"]
     pythons = list(dict.fromkeys([declared[0], pinned, declared[-1]]))
     assert job["strategy"]["matrix"] == {"python": pythons}
-    assert any(
-        run.startswith("uv sync") and "--extra all --extra decision" in run
-        for run in _runs("types")
-    ), "mypy would read every vendor's library as Any"
+    assert any(run.startswith("uv sync") and "--extra all" in run for run in _runs("types")), (
+        "mypy would read every vendor's library as Any"
+    )
     checked = [run for run in _runs("types") if "mypy" in run]
     platforms = ("linux", "darwin", "win32")
     assert checked == [f"uv run mypy --platform {platform}" for platform in platforms]
@@ -233,7 +232,7 @@ def test_every_test_of_a_vendors_library_runs_in_the_vendors_job() -> None:
     is one the `vendors` job names, the job installs every one of those libraries and requires them,
     and it has no key to spend."""
     extras = _project()["optional-dependencies"]
-    installed = {re.split(r"[<>=~!;\[ ]", r)[0] for r in (*extras["all"], *extras["decision"])}
+    installed = {re.split(r"[<>=~!;\[ ]", r)[0] for r in extras["all"]}
     assert {re.sub(r"[._]", "-", name) for name in VENDOR_LIBRARIES} == installed
     skips = re.compile(r"pytest\.importorskip\(\"([\w.]+)\"")
     needy = {
@@ -246,7 +245,7 @@ def test_every_test_of_a_vendors_library_runs_in_the_vendors_job() -> None:
     runs = _runs("vendors")
     (tests,) = [run for run in runs if "uv run pytest" in run]
     assert set(re.findall(r"tests/test_\w+\.py", tests)) == needy - LIVE_ONLY
-    assert any("--extra all --extra decision" in run for run in runs), runs
+    assert any("--extra all" in run for run in runs), runs
     assert job["env"]["ROBOGLOT_REQUIRE_SDKS"] == "1"
     declared = _declared_pythons()
     assert job["strategy"]["matrix"] == {"python": [declared[0], declared[-1]]}
@@ -389,9 +388,7 @@ def test_every_floor_is_installed_and_the_suite_runs_on_it() -> None:
     runs = _runs("lowest")
     (install,) = [run for run in runs if "--resolution lowest-direct" in run]
     assert f"uv venv --python {_declared_pythons()[0]} " in install
-    assert (
-        '-e ".[all,decision]"' in install and "adapters/*/" in install and "--group dev" in install
-    )
+    assert '-e ".[all]"' in install and "adapters/*/" in install and "--group dev" in install
     assert not any("uv sync" in run for run in runs)
     assert job["env"]["ROBOGLOT_REQUIRE_SDKS"] == "1"
     suite = [run for run in runs if "-m pytest" in run]

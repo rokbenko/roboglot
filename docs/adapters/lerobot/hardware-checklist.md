@@ -841,7 +841,7 @@ Last come a grip, and a learned policy that drives the arm itself.
     own that no checkpoint ever leaves. Run `roboglot policy serve` in a second terminal, with
     `roboglot[lerobot-vla]` in a Python 3.12 or 3.13 environment, and give the run
     `--policy-url http://127.0.0.1:9875` ([guides/policies.md](../../guides/policies.md), and
-    [section 16 of the first run](first-run.md#16-optional-hand-the-arm-to-a-learned-policy)).
+    [section 15 of the first run](first-run.md#15-optional-hand-the-arm-to-a-learned-policy)).
 
     **Know what holds the arm while a policy drives it.** It is Roboglot's, not LeRobot's:
 
@@ -904,10 +904,10 @@ shaped, and [M14 of the first run](first-run.md#m14-what-to-report) lists the fo
 stand in for it there.
 
 **Read the run's text file before you paste it** ([SECURITY.md](../../../SECURITY.md)). The
-command line at its top has the values of `--api-key`, `--token`, `--host-token`,
-`--policy-token` and `--decision-key` replaced, and a password or a credential-named query
+command line at its top has the values of `--api-key`, `--token`, `--host-token`
+and `--policy-token` replaced, and a password or a credential-named query
 parameter taken out of
-`--base-url`, `--address`, `--camera-url`, `--decision-url` and `--policy-url`. Nothing else on
+`--base-url`, `--address`, `--camera-url` and `--policy-url`. Nothing else on
 the screen is.
 
 ### Four things the first afternoon did not answer
@@ -933,28 +933,9 @@ They still need a real arm:
   its servo's own limit, and in [E173](../../examples/lerobot/e173/README.md), on a fold a soft
   roll held back. So the question is answered for one and still open for the other.
 
-### One the discrete stepper brought
-
-Nobody has any answer to this either. `--decision-llm` is off unless you name one and postdates
-that afternoon, so **leave it off for every step of this checklist**. A first run is about
-proving the arm, and one more moving part between you and it is the opposite of what that wants.
-
-Afterwards, `--decision-llm jev --decision-mode shadow` changes nothing about a run and records
-what the decision LLM would have chosen on each turn beside what the pilot LLM actually chose.
-Two numbers come out of it that exist nowhere yet, for
-[`jev`](../../guides/decision-llms/jev.md) and for every other decision LLM Roboglot names
-alike:
-
-* how long one takes to answer a real arm's state
-* how often it agrees with the pilot LLM on one
-
-Each one's page asks for exactly those two under *How to help*. The task built for it is
-`arm-grip-check`, which also happens to be the one that asks the holding-band question above
-([guides/decision-llms/README.md](../../guides/decision-llms/README.md)).
-
 ### Two the hand placed start brought
 
-`--by-hand` postdates that afternoon too, and first ran on an arm on record in
+`--by-hand` postdates that afternoon, and first ran on an arm on record in
 [E119](../../examples/lerobot/e119/README.md).
 
 - **Whether the arm stays where you put it when torque comes back on.** What Roboglot writes and

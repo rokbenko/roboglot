@@ -35,11 +35,6 @@ from roboglot.adapters.base import (
     take_hold_if_any,
 )
 from roboglot.adapters.manifest import RobotManifest, apply_datasheet_override
-from roboglot.agent.decision.base import DecisionLLM
-from roboglot.agent.decision.catalogue import DecisionMode
-from roboglot.agent.decision.eyes import DecisionEyes, eyes_for
-from roboglot.agent.decision.frames import Snapshot
-from roboglot.agent.decision.stepper import Advice, Stepper
 from roboglot.agent.prompts import (
     ASSESS_TASK_NAME,
     DECLARE_NAMES,
@@ -72,7 +67,7 @@ from roboglot.agent.providers.catalogue import Price
 from roboglot.agent.providers.pricing import VLA_PILOT, resolve_price, turn_cost
 from roboglot.agent.transcript import Transcript, new_run_dir, run_label
 from roboglot.answers import answered
-from roboglot.command import command_line, redacted_body, redacted_url
+from roboglot.command import command_line, redacted_body
 from roboglot.glotfile.narrow import narrow_policy_verb
 from roboglot.glotfile.schema import GlotFile
 from roboglot.latency import spread
@@ -83,7 +78,6 @@ from roboglot.log import (
     Sink,
     a_person_was_asked,
     asked_on,
-    fmt_params,
     who_answered,
 )
 from roboglot.memory import RobotMemory
@@ -137,7 +131,6 @@ from roboglot.verbs.registry import (
     default_registry,
     registry_from_manifest,
 )
-from roboglot.verbs.watch import WATCH, watch_lens, watch_record, withdraw_watch
 from roboglot.verdict import (
     STANDING_VERDICT_WITHDRAWN,
     Verdict,
@@ -274,19 +267,11 @@ async def _guarded(call: Awaitable[T]) -> tuple[T | None, BaseException | None]:
     For a call run in a task of its own. asyncio hands such a task's interrupt to the event loop
     rather than to whoever awaits the task, which would skip the teardown that stops and folds
     the robot, so it is caught in the task and handed back, to be raised again in the run's own
-    (`AgentLoop._unless_stopped`, `AgentLoop._settle_beside`)."""
+    (`AgentLoop._unless_stopped`)."""
     try:
         return await call, None
     except (KeyboardInterrupt, SystemExit) as e:
         return None, e
-
-
-async def _guarded_ask(ask: Callable[[], Awaitable[T]]) -> tuple[T | None, BaseException | None]:
-    """`_guarded`, with the call made inside the task rather than before it. A task cancelled
-    before its first step runs not a line of it, so a call made outside would be a coroutine
-    nobody ever awaited: the shadow stepper's, on a turn that ended before the pilot LLM's request
-    went out."""
-    return await _guarded(ask())
 
 
 _FORESEEN = Decision(tool_call=ToolCall(id="foreseen", name="foreseen", arguments={}))
@@ -510,35 +495,6 @@ class RunConfig:
     """The robots this pilot met over Robot Passport, and the end of talk it speaks through
     (`roboglot run --talk`). None is every run without it: no `Robots nearby` block in any
     observation, and `tell` reaches the team alone, or is not offered at all."""
-    decision: DecisionMode = "off"
-    """How much a decision LLM may do with the turns that are a choice (`--decision-mode`).
-
-    `off` is every run made before there was a flag for it and every run that does not ask for
-    one, and on that path no `Stepper` is built and no vendor SDK is imported. `shadow` asks it
-    every turn, records the answer beside the pilot LLM's, and changes nothing. `on` lets it take
-    the turns it is confident about; every pose and every sentence is still the pilot LLM's
-    (`docs/guides/decision-llms/README.md`).
-
-    *Which* decision LLM answers is a separate field, `decision_llm` below, chosen with
-    `--decision-llm`: this one is only how much authority whichever one it is gets. The two are
-    apart because they change for different reasons -- you swap Jev for a Kev server you run
-    yourself without touching how far you trust it, and you promote a run from `shadow` to `on`
-    without changing who answers."""
-    decision_llm: DecisionLLM | None = None
-    """Which decision LLM answers, already built and ready to be asked.
-
-    The CLI builds it before the robot connects (`roboglot.agent.decision.factory`), because a
-    missing extra or a missing API key is a typo to be told about while nothing is powered up,
-    not a `DecisionError` raised with an arm halfway through a reach. Required whenever
-    `decision` is not `off`; None on every other run, and then nothing here imports a backend."""
-    decision_price: Price | None = None
-    """What one question to that decision LLM is costed at, resolved by the same factory.
-
-    Written into `run_start` and into the `decision` block of `summary.json`, so a replay
-    prices the run at what it cost on the day rather than at whatever the catalogue says months
-    later. Never None when a decision LLM runs: the factory always resolves a rate, falling
-    back to a self-hosted zero for a server you run yourself, because a missing number in the
-    record reads as free when it means unknown."""
     summary_file: bool = True
     """Whether to write `summary.json` beside the transcript. False for a team member, whose
     rollup belongs in the team's own summary and whose directory must not read as a solo run
@@ -565,13 +521,6 @@ class RunConfig:
     (`roboglot run --play`, `--no-play`). None is the task file's word, which is every run
     before there was a flag. After every field older than it, because a caller may fill them by
     position."""
-    decision_frames: bool = False
-    """Whether the decision LLM is shown the robot's primary camera with each request
-    (`roboglot run --decision-frames`). False is every run before there was a flag, and the
-    stepper then sends text alone. True asks `Stepper.build` for a stepper that shows frames,
-    which it builds only for a decision LLM `frames.may_send_frames` allows, Roboglot's own client
-    for OpenAI's Decisions API built to be shown them at OpenAI's own address, and refuses for
-    any other. After every field older than it, for the reason `play` gives."""
     places: PlaceStore | None = None
     """Where the run marks and reads the robot's places, where its caller holds the store: a
     drive session's own, which each goal shares with the commands typed between goals, so a
@@ -598,8 +547,6 @@ class RunResult:
     final_state: dict[str, Any] = field(default_factory=dict)
     log_dropped: int = 0
     """Events a view raised on and never showed. The transcript has them all."""
-    decision_calls: int = 0
-    """Turns the discrete stepper answered. 0 on every run that did not ask for one."""
     summary: dict[str, Any] = field(default_factory=dict)
     """The dict written to `summary.json`, verbatim, and the payload of `run_end`.
 
@@ -776,21 +723,6 @@ class AgentLoop:
         )
         # the pilot is handed an `assess_task` tool, so the executor holds it to the answer
         self.executor.require_verdict = True
-        self.eyes: DecisionEyes | None = eyes_for(
-            cfg.decision_llm,
-            cfg.decision_price,
-            frames=cfg.decision_frames,
-            emit=self._emit,
-            run_dir=self.run_dir,
-        )
-        """What `watch` looks through: the decision LLM, on a run that asked for frames and named
-        one the gate allows (`frames.may_send_frames`), whatever `decision` says, since the mode
-        is how much the stepper may do and `watch` is not the stepper. None on every other run,
-        which then has no `watch`."""
-        self.executor.eyes = self.eyes
-        self.watching = False
-        """Whether this run's pilot may call `watch`: eyes, a body that declares it, frames that
-        are upright, and a contract that allows it. Settled at connect."""
         self.history: list[Exchange] = []
         self._rest_note_said = False
         """Whether the rest move's note about the pose itself has been said this run. The
@@ -859,15 +791,6 @@ class AgentLoop:
         they are holding: one nothing switched torque on under, which is still exactly as the
         release left it, or one whose torque write went out and was not confirmed, which may
         move or drop."""
-        self.stepped: list[str] = []
-        """Verbs the discrete stepper chose since the pilot LLM was last asked, in the words the
-        pilot will be given.
-
-        Cleared the moment the pilot LLM chooses again, because from then on its own history says
-        what happened. This is the whole of what a stepper turn leaves in the conversation:
-        no `Exchange`, no `Decision`, nothing a provider replays to the pilot LLM as something it
-        said. Writing one would put an unsigned tool call in an assistant turn, which Gemini
-        refuses outright, and would teach every other LLM that answering nothing is fine."""
         self.highlights: list[str] = []
         """Verb results worth carrying into the episode memory (the last few that went ok)."""
         self.summary: dict[str, Any] = {}
@@ -1173,14 +1096,9 @@ class AgentLoop:
             self.llm_retries += 1
             attempt += 1
 
-    def _note_answer(self, turn: ProviderTurn, latency_s: float, attempt: int) -> dict[str, Any]:
+    def _note_answer(self, turn: ProviderTurn, latency_s: float, attempt: int) -> None:
         """A call the LLM answered, added to the run's totals and written down as its `llm`
-        record, and returned as the turn's `last_llm`: what it took and cost, for the shadow
-        record beside it.
-
-        A method of its own so the turn can call it inside the `try` that settles a shadow
-        stepper asked beside the call (`_settle_beside`): a disk that refused the `llm` line
-        used to end the run with that request still running behind the teardown, unrecorded."""
+        record."""
         cfg = self.cfg
         self.llm_latency_s += latency_s
         self.llm_answered_s.append(latency_s)
@@ -1218,7 +1136,6 @@ class AgentLoop:
             # and the try that answered, only where it was not the first
             **({"attempt": attempt} if attempt > 1 else {}),
         )
-        return {"latency_s": latency_s, "usage": turn_usage, "cost_usd": costed.usd}
 
     async def _unless_stopped(self, call: Awaitable[T], *, minutes: bool = False) -> T:
         """`call`, unless the run's abort is set first: then `Aborted`, the call cancelled.
@@ -1236,8 +1153,7 @@ class AgentLoop:
         (`_minutes_spent`): `max_minutes` was read only once an answer came back, so a call that
         hung held the robot past the task's whole budget for as long as the vendor's own clock
         allowed, ten minutes on both SDKs. Cut off there instead, it ends the run as a late answer
-        always did, on `BudgetExceeded` in the budget's own words, and is not asked again. The
-        decision LLM's call has its own one second and is not raced against the minutes.
+        always did, on `BudgetExceeded` in the budget's own words, and is not asked again.
 
         The call runs in a task of its own, and asyncio hands a task's `KeyboardInterrupt` to
         the event loop rather than to whoever awaits the task, which would skip the teardown
@@ -1285,46 +1201,6 @@ class AgentLoop:
             except BudgetExceeded as e:
                 return str(e)
             await asyncio.sleep(period)
-
-    async def _settle_beside(
-        self,
-        beside: asyncio.Task[tuple[Advice | None, BaseException | None]],
-        stepper: Stepper,
-        *,
-        cancel: bool = False,
-    ) -> Advice | None:
-        """A shadow stepper's answer, asked beside the pilot LLM's call, settled and on the record.
-
-        Once the pilot's answer is on the record the stepper's is awaited, raced against the stop
-        as it was when it was asked first, and it has nearly always come by then, being bounded
-        by its own second. Not before: a stop that ended that wait would end the run with a call
-        the LLM answered, and its vendor billed, missing from the transcript and the cost.
-        Where the turn ended some other way, a stop, the task's minutes or a failed call, it is
-        cancelled instead, and an answer that had already come is kept all the same. Either way
-        the `decision` line is the one the stepper's own `finally` writes when it is asked first:
-        the answer, or the record of the request a cancel cut off (`Stepper.cut_off`). It follows
-        the turn's `llm_request` and `llm` lines, which the step number ties together.
-
-        A Ctrl-C that landed in the stepper's own task is raised here, in the run's, once that
-        line is written (`_guarded`). Until then the run was waiting on the pilot LLM's call, which
-        under `roboglot run` the first Ctrl-C has cut short already: the kill switch hears that
-        one and sets the abort (`_unless_stopped`)."""
-        advice: Advice | None = None
-        interrupted: BaseException | None = None
-        try:
-            if cancel:
-                await cancel_and_wait(beside)
-                if beside.done() and not beside.cancelled() and beside.exception() is None:
-                    advice, interrupted = beside.result()
-            else:
-                advice, interrupted = await self._unless_stopped(beside)
-        finally:
-            decided = advice if advice is not None else stepper.cut_off
-            if decided is not None:
-                self._emit("decision", step=self.budget.steps, **decided.event())
-        if interrupted is not None:
-            raise interrupted
-        return advice
 
     def _ask_again_after(self, transient: Transient, attempt: int) -> float | str | None:
         """What follows try `attempt` of the full schedule failing for a reason worth asking
@@ -1375,27 +1251,19 @@ class AgentLoop:
             list(frames), caption, several=len(camera_names_of(self.cfg.transport)) > 1
         )
 
-    async def _on_frames_off_loop(
-        self, frames: Sequence[CameraFrame], caption: str
-    ) -> tuple[int | None, list[bytes]]:
+    async def _on_frames_off_loop(self, frames: Sequence[CameraFrame], caption: str) -> list[bytes]:
         """`_on_frames` for the turn's own observation, with the PNGs written in a worker thread
         (`Transcript.save_frames_off_loop`). A verb's frames still go through `_on_frames`,
         which the executor calls from inside the verb.
 
-        Returns the number this step's pictures are filed under in `frames/`, or None where there
-        were none. It is the transcript's count as the save is called, which the save takes as
-        its own before it waits on anything (`Transcript.save_frames_off_loop`), so the JPEG a
-        decision LLM is shown of this step is filed under the same number as the step's PNG.
-
-        And the PNG bytes each file was written with, in `frames` order, which are the bytes the
-        LLM is sent of them (`SavedFrame`): empty where there were no frames."""
+        Returns the PNG bytes each file was written with, in `frames` order, which are the bytes
+        the LLM is sent of them (`SavedFrame`): empty where there were no frames."""
         if not frames:
-            return None, []
-        number = self.transcript.frame_count
+            return []
         saved = await self.transcript.save_frames_off_loop(
             list(frames), caption, several=len(camera_names_of(self.cfg.transport)) > 1
         )
-        return number, [one.png for one in saved]
+        return [one.png for one in saved]
 
     async def _park_before_the_run_began(self) -> None:
         """Put the body down and let go, for a failure between the connect and the first step.
@@ -2529,26 +2397,10 @@ class AgentLoop:
             stopping.remove_done_callback(stop)
             stopping.cancel()
 
-    async def _observe(
-        self,
-        last_verb: str | None,
-        last_result: VerbResult | None,
-        stepped: Sequence[str] = (),
-        mine: tuple[str | None, VerbResult | None] | None = None,
-    ) -> tuple[Observation, Snapshot | None]:
-        """One turn as its two readers need it.
-
-        `last_verb`/`last_result` are the most recent of anybody's and go into the features,
-        which is what the discrete stepper reads: it is deciding what to do next and wants the
-        world as it actually is. `mine` is the last verb the *pilot* chose, and goes into the
-        text, because the text becomes the tool_result answering the pilot LLM's own tool call and
-        has to carry that call's outcome. Without a stepper the two are always the same and
-        every observation is byte-identical to what it was.
-
-        Beside the observation, on a run that shows the decision LLM the camera
-        (`decision_frames`), the primary camera's picture this turn and where the copy of what is
-        sent of it goes: `frames/NNNN-decision.jpg`, under the number of this step's own PNGs.
-        None on every other run, and on a turn whose primary camera gave nothing.
+    async def _observe(self, last_verb: str | None, last_result: VerbResult | None) -> Observation:
+        """One turn as the pilot LLM is shown it: its text, its pictures and its features, with
+        the last verb's outcome in the text, which becomes the tool_result answering the pilot's
+        own tool call.
 
         Each read of the body is raced against the abort, as the LLM's calls are
         (`_unless_stopped`): the state, the frames and the detector. They were awaited with
@@ -2572,7 +2424,6 @@ class AgentLoop:
             detections = await self._unless_stopped(detect_off_loop(self.cfg.detector, img))
             error = getattr(self.cfg.detector, "error", None)
             self._detector_said(error if isinstance(error, str) and error else None)
-        number: int | None = None
         pngs: list[bytes] = []
         if frames:
             # saved even when the primary gave nothing, because the other views are still what
@@ -2581,18 +2432,8 @@ class AgentLoop:
             # the first because only a board's detector waits on anything, the second because
             # it is somebody else's code. Each picture is encoded once, in that save, and the
             # bytes it wrote are the ones the LLM is sent below.
-            number, pngs = await self._on_frames_off_loop(
+            pngs = await self._on_frames_off_loop(
                 frames, f"step {self.budget.steps}: {last_verb or 'start'}"
-            )
-        snapshot: Snapshot | None = None
-        primary = next((f for f in frames if f.primary), None)
-        if self.cfg.decision_frames and primary is not None and number is not None:
-            named = f"{number:04d}-decision.jpg"
-            snapshot = Snapshot(
-                image=primary.image,
-                camera=primary.name,
-                path=self.transcript.frames_dir / named,
-                where=f"{self.transcript.frames_dir.name}/{named}",
             )
         # drained here and nowhere else, so each message is shown exactly once: a re-prompt
         # reuses these features rather than observing again
@@ -2607,13 +2448,12 @@ class AgentLoop:
             max_steps=self.fm.budgets.max_steps,
             state=state,
             detections=detections,
-            last_verb=mine[0] if mine is not None else last_verb,
-            last_result=mine[1] if mine is not None else last_result,
+            last_verb=last_verb,
+            last_result=last_result,
             budget_status=self.budget.status(),
             inbox=inbox,
             inbox_for=link.name if link is not None else None,
             cameras=cameras if len(cameras) > 1 else None,
-            stepped=stepped,
             nearby=near,
             places=places_line(views) if views else None,
         )
@@ -2643,15 +2483,12 @@ class AgentLoop:
             if self.cfg.provider.supports_vision and frames
             else []
         )
-        return (
-            Observation(
-                text=text,
-                images=images,
-                cameras=cameras,
-                features=features,
-                attachments=self._attachments(),
-            ),
-            snapshot,
+        return Observation(
+            text=text,
+            images=images,
+            cameras=cameras,
+            features=features,
+            attachments=self._attachments(),
         )
 
     def _detector_said(self, error: str | None) -> None:
@@ -2709,65 +2546,6 @@ class AgentLoop:
         if record is None or not isinstance(placed, dict):
             return record
         return {**record, "camera_role": "primary" if placed.get("primary") else "extra view"}
-
-    def _decision_llm_record(self, stepper: Stepper | None) -> dict[str, Any]:
-        """`run_start`'s `decision_llm` and `decision_price`: the stepper's, on a run with one,
-        else the one `watch` looks through, on a run whose pilot may call it, else nothing."""
-        if stepper is not None:
-            return {
-                "decision_price": stepper.price.record(),
-                "decision_llm": {
-                    "name": stepper.name,
-                    "llm_id": stepper.llm_id,
-                    "url": redacted_url(stepper.url) if stepper.url is not None else None,
-                    # whether this run shows it the camera (`--decision-frames`), said before the
-                    # first frame goes, and on a run that shows none too
-                    "frames": stepper.frames,
-                },
-            }
-        if self.watching and self.eyes is not None:
-            return {
-                "decision_price": self.eyes.price.record(),
-                "decision_llm": {
-                    "name": self.eyes.name,
-                    "llm_id": self.eyes.llm_id,
-                    "url": self.eyes.url,
-                    "frames": True,
-                },
-            }
-        return {}
-
-    def _decision_summary(self, stepper: Stepper | None) -> dict[str, Any] | None:
-        """The summary's `decision` block: the stepper's own, with `watch`'s block in it and
-        `watch`'s bill folded into its `usage` and `cost_usd`, which are then every question this
-        run asked a decision LLM. On a run with `watch` and no stepper, the block says which
-        decision LLM it looked through and the mode the run had, `off`. None on a run with
-        neither, whose summary is what it always was."""
-        block = stepper.summary() if stepper is not None else None
-        if not self.watching or self.eyes is None:
-            return block
-        watched = self.eyes.summary()
-        if block is None:
-            block = {
-                "mode": "off",
-                "llm": self.eyes.name,
-                "llm_id": self.eyes.llm_id,
-                "url": self.eyes.url,
-                "frames": True,
-                "usage": {"input_tokens": 0, "output_tokens": 0},
-                "cost_usd": 0.0,
-                "cost_estimated": False,
-                "price": self.eyes.price.record(),
-            }
-        usage = block.get("usage") or {}
-        block["usage"] = {
-            key: int(usage.get(key) or 0) + int(watched["usage"][key])
-            for key in ("input_tokens", "output_tokens")
-        }
-        block["cost_usd"] = round(float(block.get("cost_usd") or 0.0) + watched["cost_usd"], 6)
-        block["cost_estimated"] = bool(block.get("cost_estimated")) or watched["cost_estimated"]
-        block["watch"] = watched
-        return block
 
     def _policy(self, name: str) -> dict[str, Any] | None:
         """What the body says about the policy it hands segments to, `policy_served` for
@@ -3312,7 +3090,6 @@ class AgentLoop:
         connect_s: float,
         final_state: Mapping[str, Any],
         manifest: RobotManifest | None,
-        stepper: Stepper | None,
     ) -> dict[str, Any]:
         """What `run_end` carries and `summary.json` holds, however the run ended."""
         cfg = self.cfg
@@ -3371,8 +3148,7 @@ class AgentLoop:
                 else {}
             ),
             "usage": self.usage.model_dump(),
-            # What it cost and what it was costed at. `cost_usd` is the pilot LLM only: the
-            # stepper bills separately and keeps its figure in its own block below.
+            # What it cost and what it was costed at: the pilot LLM's calls.
             "price": self.price.record() if self.price is not None else None,
             "cost_usd": self.cost_usd,
             # how many of the calls in `cost_usd` were the vendor's own bill rather than
@@ -3387,11 +3163,7 @@ class AgentLoop:
             # what a view could not show. The record has every one of them; a console
             # that swallowed a hundred events used to leave no sign anywhere.
             "log_dropped": self.event_log.dropped,
-            # only when there was one, so every summary written before the stepper
-            # existed, and every run that does not ask for one, stays byte for byte
-            # what it was. `watch`'s own block rides in it, its bill folded into the totals.
-            **({"decision": block} if (block := self._decision_summary(stepper)) else {}),
-            # and the arm's policy by the same rule: what it is, what its segments
+            # the arm's policy, only when there was one: what it is, what its segments
             # counted and the round trips to its server, never an action it sent
             **({"policy": block} if (block := self._policy("policy_record")) else {}),
         }
@@ -3423,7 +3195,6 @@ class AgentLoop:
                 connect_s=connect_s,
                 final_state={},
                 manifest=manifest,
-                stepper=None,
             )
             self.summary = summary
             self._emit("run_end", **summary)
@@ -3519,18 +3290,6 @@ class AgentLoop:
                 self.executor.detector = cfg.detector
             registry = self.registry
             allow = self.fm.verbs.allow
-            # `watch` looks through a decision LLM, so a run with none to look through, or with
-            # frames nobody can say are upright, has no `watch` whatever its body declares. Taken
-            # out before the check below, so a task that requires it is refused in words that
-            # name the flags rather than as a verb this robot was not built with, and said once
-            # where the task or the flags asked for it, and nowhere else.
-            withdrawn = withdraw_watch(registry, eyes=self.eyes, transport=cfg.transport)
-            if withdrawn is not None:
-                if WATCH in self.fm.effective_requires:
-                    raise AdapterError(f"{self.glot.name} requires watch, and {withdrawn}")
-                if WATCH in allow or self.eyes is not None:
-                    self._note(f"watch is not offered on this run: {withdrawn}")
-                allow = [name for name in allow if name != WATCH]
             # `validate` and the CLI check the STATIC manifest, which describes a fully built
             # robot. One that reports fewer capabilities at connect (no camera, no speaker, no
             # head) narrows its own vocabulary, and building the tool schemas would then raise a
@@ -3601,8 +3360,8 @@ class AgentLoop:
             # The task file's word on the body's learned policy, made into the verb itself: its
             # listed instructions the only ones `manipulate` takes, its segment the one the
             # verb runs and its timeout covers. Here, between the allowlist becoming final and
-            # the tools being built, because the pilot LLM's tools, the stepper's choices and the
-            # executor's check are all read off this one registry from now on.
+            # the tools being built, because the pilot LLM's tools and the executor's check are
+            # both read off this one registry from now on.
             narrow_policy_verb(registry, self.fm, cfg.transport)
             tools = registry.tool_schemas(allow) + META_TOOLS
             if cfg.link is not None or cfg.nearby is not None:
@@ -3617,48 +3376,6 @@ class AgentLoop:
                 # places and from here, read now that the robot is connected
                 book = self.executor.place_book()
                 memory_text = cfg.memory.recall(where_said=book.where_words if book else None)
-            # The stepper, or None, which is every run that does not ask for one and the only
-            # path below that existed before there was a flag. Built here because its whole
-            # vocabulary is the allowlist's discrete calls, and `allow` is not final until the
-            # verbs this robot turned out not to have have been dropped from it, just above.
-            stepper: Stepper | None = None
-            if cfg.decision != "off":
-                # A mode with nobody to answer it is a caller that asked for a decision LLM and
-                # never built one, which is a bug in the CLI rather than a run to start quietly
-                # with every choice going to the pilot LLM anyway.
-                if cfg.decision_llm is None or cfg.decision_price is None:
-                    raise ValueError(
-                        f"decision={cfg.decision!r} needs both decision_llm and decision_price: "
-                        "build them with `roboglot.agent.decision.factory` before the run starts"
-                    )
-                stepper = Stepper.build(
-                    mode=cfg.decision,
-                    llm=cfg.decision_llm,
-                    price=cfg.decision_price,
-                    registry=registry,
-                    allow=allow,
-                    goal=self.glot.body,
-                    success=self.fm.success,
-                    gated=self.fm.verbs.confirm,
-                    max_steps=self.budget.limits.max_steps,
-                    body=manifest.summary()
-                    if manifest is not None
-                    else backend_name(cfg.transport),
-                    # refused there for any decision LLM that may not be shown the camera
-                    frames=cfg.decision_frames,
-                )
-            # What `watch` is held to on this run, said before it runs: the lens it turns the head
-            # through, named as assumed where nobody measured it, the head's numbers and the
-            # bounds on a call. Only where the pilot can call it.
-            self.watching = (
-                self.eyes is not None and WATCH in registry and self.executor.is_allowed(WATCH)
-            )
-            watched: dict[str, Any] | None = None
-            if self.watching and self.eyes is not None:
-                lens = watch_lens(manifest, cfg.detector)
-                watched = {**self.eyes.record(), **watch_record(registry.get(WATCH), lens)}
-                if lens.warning is not None:
-                    self._note(lens.warning)
             system = build_system_prompt(
                 self.glot,
                 [registry.view(n) for n in allow],
@@ -3724,8 +3441,8 @@ class AgentLoop:
                 # What was asked for, and by what. Every flag is half the story of a run
                 # (which robot, which LLM, which budget, whether it was a dry run), and
                 # reading a transcript a month later used to mean guessing at them. The
-                # values of `--api-key`, `--token`, `--host-token`, `--policy-token` and
-                # `--decision-key` never appear (`roboglot.command`).
+                # values of `--api-key`, `--token`, `--host-token` and `--policy-token` never
+                # appear (`roboglot.command`).
                 command=command_line(),
                 version=__version__,
                 started_at=self.transcript.started_at_iso,
@@ -3734,15 +3451,6 @@ class AgentLoop:
                 # catalogue says months from now (`providers.pricing`). `null` is an LLM
                 # Roboglot has no rate for, and says so rather than implying a free one.
                 price=self.price.record() if self.price is not None else None,
-                # Which decision LLM answered the choices, and at what rate, for the same
-                # reason: a transcript that recorded only `jev-1.13.0` could not tell a
-                # reader whether that was TypeSafe's API or a server on the bench. The url is
-                # redacted here rather than left to argv redaction, because it can arrive from
-                # `ROBOGLOT_DECISION_URL`, which never appears in argv for redaction to reach.
-                # On a run with `watch` and no stepper too, since `watch` asks the same one.
-                **self._decision_llm_record(stepper),
-                # what `watch` looks through and is held to, on a run whose pilot may call it
-                **({"watch": watched} if watched is not None else {}),
                 # The policy the arm hands its segments to, when it has one: the server's
                 # address, redacted, and the checkpoint it serves, as the connect heard it.
                 # Only when there is one, so every other run's record stays what it was.
@@ -3752,18 +3460,6 @@ class AgentLoop:
             reason = "loop exited unexpectedly"
             last_verb: str | None = None
             last_result: VerbResult | None = None
-            last_llm: dict[str, Any] = {}
-            """What the LLM's last answer cost, for the shadow record beside it."""
-            mine_verb: str | None = None
-            mine_result: VerbResult | None = None
-            """The last verb the *LLM* chose, and what it returned.
-
-            Not the same as `last_verb`/`last_result`, which are the most recent of anybody's.
-            The pilot LLM's next observation is the tool_result answering the pilot LLM's own tool
-            call, so it has to carry that call's outcome: with a stepper running, the most
-            recent verb is usually one the pilot LLM never asked for, and putting its summary
-            under the pilot LLM's own tool_use id answers a question with somebody else's answer.
-            What the stepper did goes in `self.stepped` instead, which says who chose it."""
             retry_prompted = False
 
             self.budget.start()
@@ -3804,9 +3500,7 @@ class AgentLoop:
                     # say which one rather than blaming a kill switch nobody pressed
                     raise Aborted(self._abort_reason())
                 observe_started = time.perf_counter()
-                obs, snapshot = await self._observe(
-                    last_verb, last_result, self.stepped, mine=(mine_verb, mine_result)
-                )
+                obs = await self._observe(last_verb, last_result)
                 observed_s = round(time.perf_counter() - observe_started, 3)
                 # before the observation is recorded, so the record of the turn carries the
                 # person's answer the pilot is about to read, and after its clock stops, so
@@ -3822,156 +3516,65 @@ class AgentLoop:
                     **detect_times(self.cfg.detector),
                 )
 
-                # The stepper answers first where it can. It reads the same turn the pilot LLM
-                # would have been given and nothing else: no system prompt, no history, and no
-                # picture unless this run shows it the camera (`--decision-frames`), when the
-                # primary camera's picture goes beside its state. It is only ever offered verbs
-                # the executor would run *this* turn, so a stepper-authored call never meets the
-                # verdict gate or the allowlist.
-                advice: Advice | None = None
-                stepper_call: ToolCall | None = None
-                ask: Callable[[], Awaitable[Advice]] | None = None
-                if stepper is not None:
-                    # Bound now, on this reading, and asked below: at once, or in shadow beside
-                    # the pilot LLM's own call.
-                    ask = functools.partial(
-                        stepper.advise,
-                        obs,
-                        cleared=self.executor.cleared,
-                        budget=self.budget.status(),
-                        stepped=self.stepped,
-                        notes=memory_text,
-                        snapshot=snapshot,
-                        # Written and flushed before the request that carries the frame is
-                        # handed over, because the `decision` event below is written only
-                        # once the turn ends, which a process killed mid-request never does.
-                        on_frame=lambda block: self._emit(
-                            "decision_frame", step=self.budget.steps, frame=dict(block)
-                        ),
+                if self.history and self.history[-1].decision is not None:
+                    obs = obs.model_copy(
+                        update={"tool_call_id": self.history[-1].decision.tool_call.id}
                     )
-                if ask is not None and stepper is not None and cfg.decision != "shadow":
-                    try:
-                        # raced against the stop as the pilot LLM's own call is, so a first Ctrl-C
-                        # does not wait on a decision LLM's answer either (`_unless_stopped`)
-                        advice = await self._unless_stopped(ask())
-                    finally:
-                        # From a `finally`, so the turn is on the record however `advise` ends.
-                        # The second Ctrl-C and a team's cancel land here too while the
-                        # stepper's request is out, and the stepper has counted, timed and billed
-                        # that request, and kept and counted the frame it carried, before letting
-                        # the interrupt go on, so without this record the summary written on the
-                        # way out would count a turn, and a frame that left the machine, that the
-                        # transcript never mentions. One record, on the gate `interrupted`, and
-                        # then the run ends as it would have (`Stepper.cut_off`).
-                        decided = advice if advice is not None else stepper.cut_off
-                        if decided is not None:
-                            self._emit("decision", step=self.budget.steps, **decided.event())
-                    if cfg.decision == "on":
-                        stepper_call = advice.call
+                self.history.append(Exchange(observation=obs))
+                # may raise BudgetExceeded: then no request is made
+                self.budget.note_llm_call()
+                history = self._with_cache_point(self._history_for_provider())
+                self._drop_unsent_pictures()
+                # once per turn, however many tries it takes: the same history every time
+                turn, latency_s, attempt = await self._ask_the_llm(
+                    system, history, tools, reprompt=retry_prompted
+                )
+                self._note_answer(turn, latency_s, attempt)
+                self.budget.check_time()
 
-                call: ToolCall
-                if stepper_call is not None:
-                    # No `Exchange` and no `Decision`: this turn never enters the pilot LLM's
-                    # history, so nothing the stepper chose can come back to the pilot LLM as
-                    # something it said. What the pilot LLM is told is `self.stepped`, on the next
-                    # observation it is actually shown.
-                    call = stepper_call
-                    self.budget.note_stepper_call()
-                else:
-                    if self.history and self.history[-1].decision is not None:
-                        obs = obs.model_copy(
-                            update={"tool_call_id": self.history[-1].decision.tool_call.id}
+                # An answer the output limit cut off is an answer with no call to run, whatever
+                # its call looks like: recorded as it came, in the `llm` line above, and asked
+                # again with why in front of the usual words, and on the record beside them.
+                # So is text a provider read and found was no call, in that provider's words.
+                why = CUT_OFF if turn.cut_off else turn.not_a_call
+                if not turn.tool_calls or why is not None:
+                    if not retry_prompted:
+                        retry_prompted = True
+                        told = REPROMPT if why is None else f"{why} {REPROMPT}"
+                        self.history[-1].decision = None
+                        self.history.append(
+                            Exchange(observation=Observation(text=told, features=obs.features))
                         )
-                    self.history.append(Exchange(observation=obs))
-                    beside: asyncio.Task[tuple[Advice | None, BaseException | None]] | None = None
-                    try:
-                        # may raise BudgetExceeded: then no request is made, and in shadow the
-                        # stepper is not asked either, with no answer of the pilot LLM's to be
-                        # compared with
-                        self.budget.note_llm_call()
-                        if ask is not None and cfg.decision == "shadow":
-                            # In shadow the stepper's answer changes nothing about the turn: the
-                            # pilot is asked whatever it says, and the two are compared
-                            # afterwards. So it is asked beside the pilot LLM's own call rather than
-                            # before it, and a run being measured does not wait up to the
-                            # stepper's second on every turn for the measuring. Settled once the
-                            # pilot's answer is on the record (`_settle_beside`).
-                            beside = asyncio.ensure_future(_guarded_ask(ask))
-                        history = self._with_cache_point(self._history_for_provider())
-                        self._drop_unsent_pictures()
-                        # once per turn, however many tries it takes: the same history every time
-                        turn, latency_s, attempt = await self._ask_the_llm(
-                            system, history, tools, reprompt=retry_prompted
-                        )
-                        # inside the try, so the stepper beside the call is settled whatever
-                        # writing it down raises, a disk that refuses the line among them
-                        last_llm = self._note_answer(turn, latency_s, attempt)
-                    except BaseException:
-                        if beside is not None and stepper is not None:
-                            await self._settle_beside(beside, stepper, cancel=True)
-                        raise
-                    if beside is not None and stepper is not None:
-                        advice = await self._settle_beside(beside, stepper)
-                    self.budget.check_time()
-
-                    # An answer the output limit cut off is an answer with no call to run, whatever
-                    # its call looks like: recorded as it came, in the `llm` line above, and asked
-                    # again with why in front of the usual words, and on the record beside them.
-                    # So is text a provider read and found was no call, in that provider's words.
-                    why = CUT_OFF if turn.cut_off else turn.not_a_call
-                    if not turn.tool_calls or why is not None:
-                        if not retry_prompted:
-                            retry_prompted = True
-                            told = REPROMPT if why is None else f"{why} {REPROMPT}"
-                            self.history[-1].decision = None
-                            self.history.append(
-                                Exchange(observation=Observation(text=told, features=obs.features))
-                            )
-                            self._emit(
-                                "enforce",
-                                step=self.budget.steps,
-                                issue="no_tool_call",
-                                action="re-prompt",
-                                text=told,
-                                # only where there is one, so every other re-prompt reads as it did
-                                **({"reason": why} if why is not None else {}),
-                            )
-                            continue
-                        outcome, reason = (
-                            "failure",
-                            "the LLM produced no tool call twice in a row",
-                        )
-                        break
-                    retry_prompted = False
-                    if len(turn.tool_calls) > 1:
                         self._emit(
                             "enforce",
                             step=self.budget.steps,
-                            issue="multiple_tool_calls",
-                            action="first_only",
+                            issue="no_tool_call",
+                            action="re-prompt",
+                            text=told,
+                            # only where there is one, so every other re-prompt reads as it did
+                            **({"reason": why} if why is not None else {}),
                         )
-                    call = turn.tool_calls[0]
-                    self.history[-1].decision = Decision(
-                        tool_call=call, text=turn.text, raw=turn.raw
+                        continue
+                    outcome, reason = (
+                        "failure",
+                        "the LLM produced no tool call twice in a row",
                     )
-                    if advice is not None and (
-                        cfg.decision == "shadow" or stepper.compares(advice)  # type: ignore[union-attr]
-                    ):
-                        # Shadow mode's whole point: what the stepper would have done, beside
-                        # what the pilot LLM did, on the same reading, in one record. And in `on`
-                        # for a turn that offered a call the stepper may never take, which is
-                        # how its answers on those turns are ever measured.
-                        self._emit(
-                            "decision_shadow",
-                            step=self.budget.steps,
-                            **stepper.shadow_event(advice, call, last_llm),  # type: ignore[union-attr]
-                        )
-                    self.stepped.clear()
+                    break
+                retry_prompted = False
+                if len(turn.tool_calls) > 1:
+                    self._emit(
+                        "enforce",
+                        step=self.budget.steps,
+                        issue="multiple_tool_calls",
+                        action="first_only",
+                    )
+                call = turn.tool_calls[0]
+                self.history[-1].decision = Decision(tool_call=call, text=turn.text, raw=turn.raw)
 
                 if call.name == REMEMBER_NAME:
                     # a note for next time: no robot motion, no step against the budget
-                    last_verb = mine_verb = REMEMBER_NAME
-                    last_result = mine_result = self._remember(call.arguments)
+                    last_verb = REMEMBER_NAME
+                    last_result = self._remember(call.arguments)
                     self._emit(
                         "memory",
                         step=self.budget.steps,
@@ -3983,8 +3586,8 @@ class AgentLoop:
 
                 if call.name == TELL_NAME:
                     # a word to another pilot: no motion, no step, one LLM call, like `remember`
-                    last_verb = mine_verb = TELL_NAME
-                    last_result = mine_result = await self._tell(call.arguments)
+                    last_verb = TELL_NAME
+                    last_result = await self._tell(call.arguments)
                     self._emit(
                         "talk",
                         step=self.budget.steps,
@@ -3999,10 +3602,9 @@ class AgentLoop:
                 if call.name == ASSESS_TASK_NAME:
                     # the pilot's judgement of the task against the body: no motion, no step,
                     # one LLM call, exactly like `remember`
-                    last_verb = mine_verb = ASSESS_TASK_NAME
+                    last_verb = ASSESS_TASK_NAME
                     standing = self.executor.verdict
                     last_result, ends_with = await self._assess(call.arguments)
-                    mine_result = last_result
                     recorded = self.executor.verdict
                     if recorded is standing:
                         # this call recorded nothing, so the row describes the call that was
@@ -4044,8 +3646,8 @@ class AgentLoop:
                 if call.name in DECLARE_NAMES and "_unparsed" in call.arguments:
                     # a declaration whose words could not be read declares nothing: a list for
                     # arguments used to end the run a success, for no reason at all
-                    last_verb = mine_verb = call.name
-                    last_result = mine_result = VerbResult.fail(
+                    last_verb = call.name
+                    last_result = VerbResult.fail(
                         f"invalid params for {call.name}: its arguments were not an object, so "
                         "nothing was declared"
                     )
@@ -4074,11 +3676,7 @@ class AgentLoop:
                 last_verb = call.name
                 try:
                     last_result = await self.executor.run_verb(
-                        call.name,
-                        call.arguments,
-                        # who chose it, so the log says `from decision` and the transcript
-                        # records a verb the pilot LLM never saw as the stepper's own
-                        source="decision" if stepper_call is not None else "agent",
+                        call.name, call.arguments, source="agent"
                     )
                 except VerdictRequired as e:
                     last_result = VerbResult.fail(f"{e}: call `{ASSESS_TASK_NAME}`")
@@ -4103,18 +3701,6 @@ class AgentLoop:
                 if last_result.ok and last_result.summary:
                     self.highlights.append(f"{call.name}: {last_result.summary}")
                     self.highlights = self.highlights[-4:]
-                if stepper_call is not None:
-                    # the pilot LLM did not choose this and will not see it in its own history,
-                    # so it is told once, in the observation it is next shown
-                    self.stepped.append(
-                        f"{call.name}({fmt_params(call.arguments)}): "
-                        f"{'ok' if last_result.ok else 'FAILED'} - {last_result.summary}"
-                    )
-                else:
-                    # and this one the pilot LLM did choose, so its next observation is the
-                    # tool_result answering it and must carry this outcome rather than
-                    # whatever the stepper did in between
-                    mine_verb, mine_result = call.name, last_result
         except BudgetExceeded as e:
             outcome, reason = "budget", str(e)
             # a question to a person, and a pilot's code, inside a handler: neither may lose
@@ -4237,7 +3823,6 @@ class AgentLoop:
                 connect_s=connect_s,
                 final_state=final_state,
                 manifest=manifest,
-                stepper=stepper,
             )
             # Kept on the loop as well as returned, because a member that raises never
             # reaches its `return RunResult(...)` and the team would otherwise throw away the
@@ -4273,7 +3858,6 @@ class AgentLoop:
             run_dir=self.run_dir,
             final_state=final_state,
             log_dropped=self.event_log.dropped,
-            decision_calls=self.budget.stepper_calls,
             summary=summary,
             record_incomplete=self.record_incomplete,
         )

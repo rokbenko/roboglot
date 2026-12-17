@@ -139,7 +139,7 @@ async def test_a_verb_the_exact_lane_cannot_read_is_named_once_as_the_session_op
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A verb past `MAX_KEYS_PER_VERB` gets nothing in the exact lane, and a line naming it that
-    would have run at once goes to the fast lane or the pilot: the person is told which verb, once,
+    would have run at once goes to the pilot: the person is told which verb, once,
     before the first line. The bound is lowered here to below the duck's `gaze`, whose five calls
     are five lines, and above its `kick`, whose two are two."""
     import roboglot.drive.lanes
@@ -152,7 +152,7 @@ async def test_a_verb_the_exact_lane_cannot_read_is_named_once_as_the_session_op
     assert notes == [
         "note     gaze: the exact lane cannot read it, since its calls said with their values in "
         "every order would be 5 lines, past the 4 it takes for one verb, so a line naming it goes "
-        "on to the fast lane or the pilot"
+        "on to the pilot"
     ], said
     assert said.index(notes[0]) < next(i for i, s in enumerate(said) if s.startswith("drive "))
 
@@ -344,20 +344,17 @@ def test_drive_hands_the_question_about_a_glotfiles_robot_only_where_a_person_ca
     assert handed["ask"] is (roboglot.cli._asked_on_purpose if terminal else None)
 
 
-@pytest.mark.parametrize(
-    "refusal", ["a pilot it cannot build", "a decision LLM it does not know", "vla, no manipulate"]
-)
+@pytest.mark.parametrize("refusal", ["a pilot it cannot build", "vla, no manipulate"])
 async def test_drive_asks_about_its_glotfiles_robot_only_once_its_own_checks_have_passed(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, refusal: str
 ) -> None:
     """Check first, then ask: the question about a robot only the `--glotfile` named was put as
-    the plan was made, before the session built its pilot LLM, resolved its decision LLM and
-    checked that a vla session's file allows `manipulate`, none of which needs anything
-    connected, so a person said yes to connecting the duck for a session that was then refused.
-    It is put after all three now, and here not at all. Nothing is dialled: each body is its
-    adapter's mock, built in place of the backend asked for."""
+    the plan was made, before the session built its pilot LLM and checked that a vla session's
+    file allows `manipulate`, neither of which needs anything connected, so a person said yes to
+    connecting the duck for a session that was then refused. It is put after both now, and here
+    not at all. Nothing is dialled: each body is its adapter's mock, built in place of the backend
+    asked for."""
     from roboglot.adapters import factory
-    from roboglot.agent.decision.base import DecisionError
     from roboglot.agent.providers.base import ProviderError
     from roboglot.drive.run import DriveError
     from tests.test_cli import _shared_lookout
@@ -377,8 +374,6 @@ async def test_drive_asks_about_its_glotfiles_robot_only_once_its_own_checks_hav
     flags: dict[str, Any] = {"llm": "fake"}
     if refusal.startswith("a pilot"):
         flags["extra_body"] = "[1]"
-    elif refusal.startswith("a decision"):
-        flags["decision_llm"] = "no-such-decision-llm"
     else:
         flags = {"controller": "vla"}
     args = DriveArgs(
@@ -386,7 +381,7 @@ async def test_drive_asks_about_its_glotfiles_robot_only_once_its_own_checks_hav
         runs_dir=str(tmp_path / "runs"),
         **flags,
     )
-    with pytest.raises((ProviderError, DecisionError, DriveError)):
+    with pytest.raises((ProviderError, DriveError)):
         await run_drive(
             args, say=lambda _line: None, stream=io.StringIO("quit\n"), keyboard=False, ask=person
         )
@@ -1597,59 +1592,6 @@ async def test_a_close_whose_stop_fails_logs_what_the_sessions_close_always_logg
     assert any("the link is gone" in r.getMessage() for r in drive), "the failure went unrecorded"
 
 
-GATED_KICK = """---
-glot: 0
-name: gated
-description: kick behind a yes
-verbs:
-  allow: [kick, move, report_state, stop]
-  confirm: [kick]
-success: [x]
-abort_when: []
----
-# Task
-x
-"""
-
-
-async def test_the_fast_lanes_floors_answer_to_the_task_files_own_gates(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """A kick the `.glot` gates answered to the motion floor rather than the confirm one, the
-    bug `verb_class` names in the run's own stepper: under `--yes` it ran unasked at a
-    confidence the stepper would have asked about."""
-    import roboglot.agent.decision.commands as commands
-    import roboglot.agent.decision.factory as factory
-
-    class _Decider:
-        name = "scripted"
-
-    real = commands.offers_for
-    seen: list[frozenset[str]] = []
-
-    def offers_for(verbs: Any, presets: Any, gated: frozenset[str] = frozenset()) -> Any:
-        seen.append(gated)
-        return real(verbs, presets, gated)
-
-    monkeypatch.setattr(commands, "offers_for", offers_for)
-    monkeypatch.setattr(factory, "parse_decision_llm", lambda name: (object(), None))
-    monkeypatch.setattr(factory, "decision_llm_is_available", lambda spec, url=None: (True, ""))
-    monkeypatch.setattr(
-        factory, "make_decision_llm", lambda spec, llm_id=None, url=None: _Decider()
-    )
-    glot = tmp_path / "gated.glot"
-    glot.write_text(GATED_KICK, encoding="utf-8")
-    args = DriveArgs(
-        robot="microduck:mock",
-        llm="fake",
-        decision_llm="scripted",
-        glotfile=str(glot),
-        runs_dir=str(tmp_path / "runs"),
-    )
-    await run_drive(args, say=lambda _line: None, stream=io.StringIO("quit\n"), keyboard=False)
-    assert seen == [frozenset({"kick"})]
-
-
 # ── run's flags, given once for every goal ──────────────────────────────────────────────
 
 POLICY = ["--policy-url", "http://127.0.0.1:9"]
@@ -1664,14 +1606,10 @@ POLICY = ["--policy-url", "http://127.0.0.1:9"]
         (["--controller", "vla", *POLICY, "--llm", "fake"], "--llm would do nothing"),
         (["--controller", "vla", *POLICY, "--play"], "--play would do nothing"),
         (["--controller", "vla", *POLICY, "--effort", "low"], "--effort says how hard"),
-        (
-            ["--controller", "vla", *POLICY, "--decision-llm", "kev", "--decision-mode", "on"],
-            "runs no pilot LLM for a decision LLM to step in front of, and --decision-mode",
-        ),
         (["--controller", "nope"], "--controller is llm or vla, not 'nope'"),
         (["--price", "lots"], "--price"),
     ],
-    ids=["yes", "dry-run", "no policy", "llm", "play", "effort", "stepper", "controller", "price"],
+    ids=["yes", "dry-run", "no policy", "llm", "play", "effort", "controller", "price"],
 )
 def test_drive_refuses_what_run_refuses_of_the_same_flags(
     flags: list[str], said: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -1727,77 +1665,8 @@ def test_max_steps_is_a_goals_steps_within_the_schemas_bounds(
         assert result.exit_code == 0, result.output
 
 
-def _decision_stubs(monkeypatch: pytest.MonkeyPatch) -> Any:
-    """A decision LLM that is here and builds, and the session it was handed to, kept."""
-    import roboglot.agent.decision.factory as factory
-    import roboglot.drive.run as drive_run
-
-    class _Decider:
-        name = "scripted"
-        url = None
-
-    decider = _Decider()
-    kept: list[Any] = []
-    real = drive_run.DriveSession
-
-    class Kept(real):  # type: ignore[misc, valid-type]
-        def __init__(self, *args: Any, **kwargs: Any) -> None:
-            super().__init__(*args, **kwargs)
-            kept.append(self)
-
-    monkeypatch.setattr(drive_run, "DriveSession", Kept)
-    monkeypatch.setattr(factory, "parse_decision_llm", lambda name: (object(), None))
-    monkeypatch.setattr(factory, "decision_llm_is_available", lambda spec, url=None: (True, ""))
-    monkeypatch.setattr(factory, "make_decision_llm", lambda spec, **_kw: decider)
-    monkeypatch.setattr(factory, "resolve_decision_address", lambda spec, url=None: None)
-    monkeypatch.setattr(factory, "resolve_decision_price", lambda spec, url=None: "a rate")
-    return decider, kept
-
-
-async def test_a_goal_gets_a_stepper_only_where_the_command_line_asks_for_one(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """`--decision-llm` alone is the fast lane, as it always was, and a `ROBOGLOT_DECISION_MODE`
-    in a `.env` written for `roboglot run` gives no goal a stepper."""
-    decider, kept = _decision_stubs(monkeypatch)
-    monkeypatch.setenv("ROBOGLOT_DECISION_MODE", "on")
-    args = DriveArgs(
-        robot="microduck:mock", llm="fake", decision_llm="scripted", runs_dir=str(tmp_path)
-    )
-    await run_drive(args, say=lambda _line: None, stream=io.StringIO("quit\n"), keyboard=False)
-    (session,) = kept
-    assert session.chooser is not None and session.chooser.llm is decider, "the fast lane"
-    assert (session.settings.decision, session.settings.decision_llm) == ("off", None)
-
-
-async def test_decision_mode_gives_every_goal_the_fast_lanes_own_decision_llm(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    from roboglot.agent.decision.notices import MODE_ON_UNMEASURED
-
-    decider, kept = _decision_stubs(monkeypatch)
-    said: list[str] = []
-    args = DriveArgs(
-        robot="microduck:mock",
-        llm="fake",
-        decision_llm="scripted",
-        decision_mode="on",
-        runs_dir=str(tmp_path),
-    )
-    await run_drive(args, say=said.append, stream=io.StringIO("quit\n"), keyboard=False)
-    (session,) = kept
-    settings = session.settings
-    assert (settings.decision, settings.decision_llm, settings.decision_price) == (
-        "on",
-        decider,
-        "a rate",
-    )
-    assert session.chooser is not None and session.chooser.llm is decider, "one client for both"
-    assert f"{'note':<8} {MODE_ON_UNMEASURED}" in said
-
-
 async def test_a_bare_session_flies_its_goals_as_it_always_did(tmp_path: Path) -> None:
-    """None of run's flags given: no memory, no stepper, no part to play, the default steps."""
+    """None of run's flags given: no memory, no part to play, the default steps."""
     import roboglot.drive.run as drive_run
 
     kept: list[Any] = []
@@ -1882,36 +1751,6 @@ async def test_a_contractless_session_has_the_schemas_ceiling_of_policy_seconds(
     (session,) = kept
     budget = session.robot.executor.budget
     assert SESSION_POLICY_S == POLICY_TOTAL_MAX_S and budget.policy_total_s == SESSION_POLICY_S
-
-
-async def test_frames_give_every_goal_watch_and_say_where_a_frame_goes(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The session withdraws `watch` for having nothing to look through, and its goals were
-    shown the camera through the decision LLM all the same: they are offered it, as a run that
-    asked for frames offers it."""
-    import roboglot.agent.decision.factory as factory
-
-    decider, kept = _decision_stubs(monkeypatch)
-    monkeypatch.setattr(factory, "resolve_decision_frames", lambda flag, **_kw: True)
-    said: list[str] = []
-    args = DriveArgs(
-        robot="microduck:mock",
-        llm="fake",
-        decision_llm="scripted",
-        decision_frames=True,
-        runs_dir=str(tmp_path),
-    )
-    await run_drive(args, say=said.append, stream=io.StringIO("quit\n"), keyboard=False)
-    (session,) = kept
-    assert "watch" in session.goal_verbs
-    settings = session.settings
-    assert (settings.decision, settings.decision_llm, settings.decision_frames) == (
-        "off",
-        decider,
-        True,
-    )
-    assert any("--decision-frames:" in line for line in said), said
 
 
 async def test_a_vla_session_flies_each_goal_by_the_scripted_pilot_and_asks_no_llm(
@@ -2004,22 +1843,6 @@ async def test_a_vla_session_whose_task_file_does_not_allow_manipulate_is_refuse
     with pytest.raises(DriveError, match="look does not allow it"):
         await run_drive(args, say=lambda _line: None, stream=io.StringIO("quit\n"), keyboard=False)
     assert not runs.exists(), "refused before anything was made"
-
-
-async def test_decision_frames_are_read_from_the_command_line_alone(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """`ROBOGLOT_DECISION_FRAMES=1` in a `.env` written for `roboglot run` would refuse a session
-    whose decision LLM may not be shown a frame, or send one where none was asked for."""
-    _decider, kept = _decision_stubs(monkeypatch)
-    monkeypatch.setenv("ROBOGLOT_DECISION_FRAMES", "1")
-    args = DriveArgs(
-        robot="microduck:mock", llm="fake", decision_llm="scripted", runs_dir=str(tmp_path)
-    )
-    await run_drive(args, say=lambda _line: None, stream=io.StringIO("quit\n"), keyboard=False)
-    (session,) = kept
-    assert session.settings.decision_frames is False
-    assert "watch" not in session.goal_verbs
 
 
 async def test_what_the_close_says_is_in_the_drive_record_once(

@@ -1,6 +1,6 @@
 # The SO-101 run sheet
 
-A card for each of 218 experiments on an SO-101 arm, E001 to E220 but for E190 and E199: what it is for, what to expect, how
+A card for each of 213 experiments on an SO-101 arm, E001 to E220 but for E068, E158, E159, E160, E190, E199 and E204: what it is for, what to expect, how
 to set it up and the lines to run. It is the run sheet the comment at the top of a [task file](README.md) names.
 Start with [the arm's steps](../../adapters/lerobot/README.md#getting-started), which go from an empty laptop to the
 first runs and say how a line is built.
@@ -13,7 +13,7 @@ first runs and say how a line is built.
 > what differs is [worth reporting](../../adapters/lerobot/first-run.md#14-what-to-report).
 
 It was written for one filmed session, so the cards say how to film things, and "the video" in a card means the
-result worth keeping. A card's number is its folder's, so `e001/` holds the task files of E001. 33 experiments
+result worth keeping. A card's number is its folder's, so `e001/` holds the task files of E001. 32 experiments
 have no file of their own because their lines run a bundled task or a command, so their folders only point back here.
 
 The lines run from the root of a checkout, against an arm registered as `arm-01`. `COM5`, `openai:gpt-6-sol` and
@@ -27,9 +27,9 @@ Hardware proofs first, numbers before claims, contact last.
 
 ### No arm time
 
-The monkey on the mock arm, a refusal that connects nothing, and the detector on a real camera. E068 is a replay of E159.
+The monkey on the mock arm, a refusal that connects nothing, and the detector on a real camera.
 
-[E126](#e126-monkey-at-the-controls) [E167](#e167-no-rest-pose-no-run) [E201](#e201-the-worst-frame) [E068](#e068-couples-therapy-the-llm-and-the-classifier) [E220](#e220-a-kill-leaves-the-terminal-usable)
+[E126](#e126-monkey-at-the-controls) [E167](#e167-no-rest-pose-no-run) [E201](#e201-the-worst-frame) [E220](#e220-a-kill-leaves-the-terminal-usable)
 
 ### Prove the hardware
 
@@ -57,9 +57,9 @@ Every place a press used to go past the close, or used to quit, one small run ea
 
 ### Numbers before claims
 
-Comparing LLMs, cost and speed, with a lot of LLM switching, so batch them. The Jev lines need `roboglot[decision]` and `TYPESAFE_API_KEY`.
+Comparing LLMs, cost and speed, with a lot of LLM switching, so batch them.
 
-[E149](#e149-same-prompt-ten-times) [E150](#e150-provider-bake-off) [E151](#e151-talent-show) [E154](#e154-the-camera-tax) [E155](#e155-the-price-ladder) [E157](#e157-terse-vs-detailed-goal) [E156](#e156-the-1-allowance) [E158](#e158-cheap-pilot--jev-vs-flagship-alone) [E159](#e159-jev-on-a-choice-heavy-task) [E160](#e160-the-task-jev-should-lose) [E161](#e161-time-to-first-motion) [E202](#e202-how-hard-it-thinks) [E203](#e203-six-seconds-or-six-milliseconds) [E204](#e204-openais-decisions-api-on-the-watchdog) [E205](#e205-played-or-not)
+[E149](#e149-same-prompt-ten-times) [E150](#e150-provider-bake-off) [E151](#e151-talent-show) [E154](#e154-the-camera-tax) [E155](#e155-the-price-ladder) [E157](#e157-terse-vs-detailed-goal) [E156](#e156-the-1-allowance) [E161](#e161-time-to-first-motion) [E202](#e202-how-hard-it-thinks) [E203](#e203-six-seconds-or-six-milliseconds) [E205](#e205-played-or-not)
 
 ### Hazard block, hand on the power switch
 
@@ -235,7 +235,7 @@ roboglot run docs/examples/lerobot/e005/do-nothing.glot --robot arm-01 --camera-
 
 Free space. Its files are in [e006/](e006/).
 
-**Goal.** Show the full latency of a real interaction: your hand is already up, the stopwatch is running, and the arm has not moved yet. The joke is also the core problem Jev is trying to solve.
+**Goal.** Show the full latency of a real interaction: your hand is already up, the stopwatch is running, and the arm has not moved yet. The joke is also the core problem of an arm that waits for an LLM.
 
 **Expect.** Five to fifteen seconds of the arm motionless while the LLM thinks, then a single wave. The stopwatch makes the wait visceral. Your hand meets the arm's final pose — the arm does not swing toward you.
 
@@ -1094,23 +1094,13 @@ roboglot run docs/examples/lerobot/e036/guard-the-bear.glot --robot arm-01 --cam
 
 Free space. Its files are in [e037/](e037/).
 
-**Goal.** The Jev joke in one line. Ask the pilot LLM to act instantly, then show the receipt: it still took six seconds.
+**Goal.** The joke in one line. Ask the pilot LLM to act instantly, then show the receipt: it still took six seconds.
 
-**Expect.** The LLM will say something like "acting immediately" in its reason and the stopwatch will still read several seconds. Cut to the receipt. The second line runs it again with Jev in front of the pilot LLM, which can only answer the turns whose answer is a choice (a read, the brake, the gripper), so see whether the joke still lands.
-
-**The pilot LLM alone**
+**Expect.** The LLM will say something like "acting immediately" in its reason and the stopwatch will still read several seconds. Cut to the receipt.
 
 ```bash
-roboglot run docs/examples/lerobot/e037/no-thinking.glot --robot arm-01 --camera-url "opencv://1?name=front" --llm openai:gpt-6-sol --decision-mode off --max-steps 4 --no-memory --run-name llm
+roboglot run docs/examples/lerobot/e037/no-thinking.glot --robot arm-01 --camera-url "opencv://1?name=front" --llm openai:gpt-6-sol --max-steps 4 --no-memory --run-name llm
 ```
-
-**With Jev in front**
-
-```bash
-roboglot run docs/examples/lerobot/e037/no-thinking.glot --robot arm-01 --camera-url "opencv://1?name=front" --llm openai:gpt-6-sol --decision-llm jev --decision-mode on --max-steps 4 --no-memory --run-name jev
-```
-
-Needs `TYPESAFE_API_KEY`.
 
 ### E038: Wave to your seven siblings
 
@@ -1216,7 +1206,7 @@ Free space. Its files are in [e045/](e045/).
 
 **Goal.** Ask for one tick per second. Each tick is an LLM call. The metronome runs at roughly 10 bpm.
 
-**Expect.** Slow, deliberate wrist ticks with several seconds between them. Overlay a real metronome click at 60 bpm and let the mismatch play. Jev cannot speed this one up: every tick is a `move_joints` with numbers in it, and a decision LLM never answers a turn like that (E160 makes the same point).
+**Expect.** Slow, deliberate wrist ticks with several seconds between them. Overlay a real metronome click at 60 bpm and let the mismatch play.
 
 ```bash
 roboglot run docs/examples/lerobot/e045/metronome.glot --robot arm-01 --camera-url "opencv://1?name=front" --llm openai:gpt-6-sol --max-steps 10 --no-memory
@@ -1531,24 +1521,6 @@ roboglot run docs/examples/lerobot/e067/last-words.glot --robot arm-01 --camera-
 
 ```bash
 roboglot robot release arm-01
-```
-
-### E068: Couples therapy: the LLM and the classifier
-
-Free space.
-
-**Goal.** In shadow mode Jev answers every choice turn alongside the pilot LLM and the disagreements are logged. Narrate the disagreement log as a couple in therapy.
-
-**Expect.** A shadow run of the lookout task, then a scripted voiceover over the log: "Jev said stop. I said report_state. We're working on it." The agreement rate is the relationship score. Needs Jev working.
-
-- Reuse E159's shadow run; no new arm time.
-
-No arm time: this is E159's shadow run, replayed.
-
-**Replay the first shadow trial of E159 with its decide= lines**
-
-```bash
-roboglot log e159-watchdog-shadow-1
 ```
 
 ### E069: Stick the landing
@@ -2373,11 +2345,11 @@ roboglot run docs/examples/lerobot/e109/headphones.glot --robot arm-01 --by-hand
 
 Free space. Its files are in [e110/](e110/).
 
-**Goal.** After a failed take (any of them), ask whose fault it was. Options on the table: the LLM provider, the human, the servos, Jev.
+**Goal.** After a failed take (any of them), ask whose fault it was. Options on the table: the LLM provider, the human, the servos, Roboglot.
 
 **Expect.** It picks a culprit and points. Whether it takes responsibility is LLM-dependent. Cut it right after the blooper it's blaming.
 
-- Four name cards in reach: PROVIDER / HUMAN / SERVOS / JEV.
+- Four name cards in reach: PROVIDER / HUMAN / SERVOS / ROBOGLOT.
 - Run this straight after a take that failed, with `--memory` on that take in place of its `--no-memory`, because every other line runs without memory. Memory hands this run how that take ended, so it has a real failure to blame.
 
 `--memory` on purpose: this is the one experiment that needs to know about the run before it.
@@ -3470,7 +3442,7 @@ Contact or precision, by hand. Its files are in [e153/](e153/).
 
 **Goal.** Show three timings for ringing the bell: your finger, a direct script, and the full Roboglot LLM pilot. A deadpan scoreboard that sets up the one-line answer: here's what the slow one gives you.
 
-**Expect.** Your finger: under a second. A direct script: 1–3 seconds. The LLM pilot: 20–80 seconds. The scoreboard is self-explanatory. This is the deadpan case for Jev without claiming a single unverified number.
+**Expect.** Your finger: under a second. A direct script: 1–3 seconds. The LLM pilot: 20–80 seconds. The scoreboard is self-explanatory. This is the deadpan case for not asking an LLM what you already know, without claiming a single unverified number.
 
 - Your finger: stopwatch, press the bell.
 - A script: `roboglot drive` plays lines from a pipe with no LLM asked, and its exact lane reads a line like `move_joints(positions={"shoulder_pan": 20}, duration_s=2)`. Read the bell's angles with `report_state` while you hold the arm on it, and write the lines from them. `--llm fake` plays a fixed built-in script and cannot aim at anything.
@@ -3653,210 +3625,33 @@ roboglot run docs/examples/lerobot/e157/detailed.glot --robot arm-01 --camera-ur
 roboglot run docs/examples/lerobot/e157/detailed.glot --robot arm-01 --camera-url "opencv://1?name=front" --llm openai:gpt-6-sol --max-steps 10 --no-memory --run-name trial-3
 ```
 
-### E158: Cheap pilot + Jev vs flagship alone
-
-Free space. Its files are in [e158/](e158/).
-
-**Goal.** Show whether pairing a cheap LLM with Jev produces results comparable to a flagship LLM alone, and at what cost. Both invoices on screen; n is small, say so.
-
-**Expect.** If Jev's agreement rate on choice turns is high, cheap LLM + Jev may match the flagship's success rate at lower cost. If agreement is poor, it won't. Report both the agreement rate and the task-success rate separately.
-
-- A choice-heavy watchdog task, so Jev has turns to take. Seconds, tokens, success for each; dollars only from the invoice.
-
-**GPT-6 Luna with Jev, trial 1**
-
-```bash
-roboglot run docs/examples/lerobot/e158/watchdog.glot --robot arm-01 --camera-url "opencv://1?name=front" --llm openai:gpt-6-luna --decision-llm jev --decision-mode on --max-steps 10 --no-memory --run-name luna-jev-1
-```
-
-Needs `TYPESAFE_API_KEY`.
-
-**GPT-6 Luna with Jev, trial 2**
-
-```bash
-roboglot run docs/examples/lerobot/e158/watchdog.glot --robot arm-01 --camera-url "opencv://1?name=front" --llm openai:gpt-6-luna --decision-llm jev --decision-mode on --max-steps 10 --no-memory --run-name luna-jev-2
-```
-
-Needs `TYPESAFE_API_KEY`.
-
-**GPT-6 Sol alone, trial 1**
-
-```bash
-roboglot run docs/examples/lerobot/e158/watchdog.glot --robot arm-01 --camera-url "opencv://1?name=front" --llm openai:gpt-6-sol --decision-mode off --max-steps 10 --no-memory --run-name sol-alone-1
-```
-
-**GPT-6 Sol alone, trial 2**
-
-```bash
-roboglot run docs/examples/lerobot/e158/watchdog.glot --robot arm-01 --camera-url "opencv://1?name=front" --llm openai:gpt-6-sol --decision-mode off --max-steps 10 --no-memory --run-name sol-alone-2
-```
-
-### E159: Jev on a choice-heavy task
-
-Contact or precision. Its files are in [e159/](e159/).
-
-**Goal.** Show Jev's first contact with real hardware: a choice-heavy watchdog task run with the decision LLM off, then in shadow, then on. The video is the measurement: report whatever numbers come out.
-
-**Expect.** Some reduction in per-call time on choice turns is expected. Whether it is large enough to matter end-to-end depends on how many choice turns the task contains and on your network latency to TypeSafe. Report whatever comes out, including a small or negative result.
-
-- A watchdog task built from `report_state` and `stop` decisions, so most turns are choices. (`observe` cannot be in a task file on this arm: the manifest a run is checked against does not know a webcam is plugged in.)
-- Three trials per mode. Record: total seconds, per-call latency, agreement rate, tokens. Jev has never run on real hardware; caption it as a first.
-
-**Off, trial 1**
-
-```bash
-roboglot run docs/examples/lerobot/e159/watchdog.glot --robot arm-01 --camera-url "opencv://1?name=front" --llm openai:gpt-6-sol --decision-mode off --max-steps 10 --no-memory --run-name off-1
-```
-
-**Off, trial 2**
-
-```bash
-roboglot run docs/examples/lerobot/e159/watchdog.glot --robot arm-01 --camera-url "opencv://1?name=front" --llm openai:gpt-6-sol --decision-mode off --max-steps 10 --no-memory --run-name off-2
-```
-
-**Off, trial 3**
-
-```bash
-roboglot run docs/examples/lerobot/e159/watchdog.glot --robot arm-01 --camera-url "opencv://1?name=front" --llm openai:gpt-6-sol --decision-mode off --max-steps 10 --no-memory --run-name off-3
-```
-
-**Shadow, trial 1**
-
-```bash
-roboglot run docs/examples/lerobot/e159/watchdog.glot --robot arm-01 --camera-url "opencv://1?name=front" --llm openai:gpt-6-sol --decision-llm jev --decision-mode shadow --max-steps 10 --no-memory --run-name shadow-1
-```
-
-Needs `TYPESAFE_API_KEY`.
-
-**Shadow, trial 2**
-
-```bash
-roboglot run docs/examples/lerobot/e159/watchdog.glot --robot arm-01 --camera-url "opencv://1?name=front" --llm openai:gpt-6-sol --decision-llm jev --decision-mode shadow --max-steps 10 --no-memory --run-name shadow-2
-```
-
-Needs `TYPESAFE_API_KEY`.
-
-**Shadow, trial 3**
-
-```bash
-roboglot run docs/examples/lerobot/e159/watchdog.glot --robot arm-01 --camera-url "opencv://1?name=front" --llm openai:gpt-6-sol --decision-llm jev --decision-mode shadow --max-steps 10 --no-memory --run-name shadow-3
-```
-
-Needs `TYPESAFE_API_KEY`.
-
-**On, trial 1**
-
-```bash
-roboglot run docs/examples/lerobot/e159/watchdog.glot --robot arm-01 --camera-url "opencv://1?name=front" --llm openai:gpt-6-sol --decision-llm jev --decision-mode on --max-steps 10 --no-memory --run-name on-1
-```
-
-Needs `TYPESAFE_API_KEY`.
-
-**On, trial 2**
-
-```bash
-roboglot run docs/examples/lerobot/e159/watchdog.glot --robot arm-01 --camera-url "opencv://1?name=front" --llm openai:gpt-6-sol --decision-llm jev --decision-mode on --max-steps 10 --no-memory --run-name on-2
-```
-
-Needs `TYPESAFE_API_KEY`.
-
-**On, trial 3**
-
-```bash
-roboglot run docs/examples/lerobot/e159/watchdog.glot --robot arm-01 --camera-url "opencv://1?name=front" --llm openai:gpt-6-sol --decision-llm jev --decision-mode on --max-steps 10 --no-memory --run-name on-3
-```
-
-Needs `TYPESAFE_API_KEY`.
-
-### E160: The task Jev should lose
-
-Free space. Its files are in [e160/](e160/).
-
-**Goal.** Show the task where Jev should do nothing: a move-heavy wave where it is never offered a choice turn. 'It did nothing here, and that is the design' is the honest counterweight to E159.
-
-**Expect.** Little or no end-to-end difference between the two. The wave is made of `move_joints` turns, which carry numbers and are never offered to a decision LLM. This is the design working correctly.
-
-- The move-heavy wave: Jev is never offered a move turn, so expect little difference. Post it right after E159; showing the loss is what makes the win believable.
-
-**Jev off, trial 1**
-
-```bash
-roboglot run docs/examples/lerobot/e160/wave.glot --robot arm-01 --camera-url "opencv://1?name=front" --llm openai:gpt-6-sol --decision-mode off --max-steps 10 --no-memory --run-name off-1
-```
-
-**Jev off, trial 2**
-
-```bash
-roboglot run docs/examples/lerobot/e160/wave.glot --robot arm-01 --camera-url "opencv://1?name=front" --llm openai:gpt-6-sol --decision-mode off --max-steps 10 --no-memory --run-name off-2
-```
-
-**Jev on, trial 1**
-
-```bash
-roboglot run docs/examples/lerobot/e160/wave.glot --robot arm-01 --camera-url "opencv://1?name=front" --llm openai:gpt-6-sol --decision-llm jev --decision-mode on --max-steps 10 --no-memory --run-name on-1
-```
-
-Needs `TYPESAFE_API_KEY`.
-
-**Jev on, trial 2**
-
-```bash
-roboglot run docs/examples/lerobot/e160/wave.glot --robot arm-01 --camera-url "opencv://1?name=front" --llm openai:gpt-6-sol --decision-llm jev --decision-mode on --max-steps 10 --no-memory --run-name on-2
-```
-
-Needs `TYPESAFE_API_KEY`.
-
 ### E161: Time to first motion
 
 Free space. Its files are in [e161/](e161/).
 
-**Goal.** Show the latency gap between the first token of the pilot LLM's response and the first joint movement. A single number that explains why Jev exists, measured fresh.
+**Goal.** Show the latency gap between the first token of the pilot LLM's response and the first joint movement. A single number, measured fresh.
 
-**Expect.** From Enter to the first joint moving is the rest move, the verdict and the first `move_joints`. None of those is a choice a decision LLM can answer, so expect Jev on and off to be close. The delta, if any, is Jev's round trip from your network.
+**Expect.** From Enter to the first joint moving is the rest move, the verdict and the first `move_joints`, so expect the three trials to be close. The spread between them is the pilot LLM's round trip from your network.
 
-- Enter to first joint moving, Jev off vs on, three trials each. Since 0.27.0 each summary prints `first motion at ... s, after N LLM calls`, on a clock with the connect in it, so read that beside the stopwatch.
+- Enter to first joint moving, three trials. Since 0.27.0 each summary prints `first motion at ... s, after N LLM calls`, on a clock with the connect in it, so read that beside the stopwatch.
 
-**Jev off, trial 1**
-
-```bash
-roboglot run docs/examples/lerobot/e161/wave.glot --robot arm-01 --camera-url "opencv://1?name=front" --llm openai:gpt-6-sol --decision-mode off --max-steps 10 --no-memory --run-name off-1
-```
-
-**Jev off, trial 2**
+**Trial 1**
 
 ```bash
-roboglot run docs/examples/lerobot/e161/wave.glot --robot arm-01 --camera-url "opencv://1?name=front" --llm openai:gpt-6-sol --decision-mode off --max-steps 10 --no-memory --run-name off-2
+roboglot run docs/examples/lerobot/e161/wave.glot --robot arm-01 --camera-url "opencv://1?name=front" --llm openai:gpt-6-sol --max-steps 10 --no-memory --run-name trial-1
 ```
 
-**Jev off, trial 3**
+**Trial 2**
 
 ```bash
-roboglot run docs/examples/lerobot/e161/wave.glot --robot arm-01 --camera-url "opencv://1?name=front" --llm openai:gpt-6-sol --decision-mode off --max-steps 10 --no-memory --run-name off-3
+roboglot run docs/examples/lerobot/e161/wave.glot --robot arm-01 --camera-url "opencv://1?name=front" --llm openai:gpt-6-sol --max-steps 10 --no-memory --run-name trial-2
 ```
 
-**Jev on, trial 1**
+**Trial 3**
 
 ```bash
-roboglot run docs/examples/lerobot/e161/wave.glot --robot arm-01 --camera-url "opencv://1?name=front" --llm openai:gpt-6-sol --decision-llm jev --decision-mode on --max-steps 10 --no-memory --run-name on-1
+roboglot run docs/examples/lerobot/e161/wave.glot --robot arm-01 --camera-url "opencv://1?name=front" --llm openai:gpt-6-sol --max-steps 10 --no-memory --run-name trial-3
 ```
-
-Needs `TYPESAFE_API_KEY`.
-
-**Jev on, trial 2**
-
-```bash
-roboglot run docs/examples/lerobot/e161/wave.glot --robot arm-01 --camera-url "opencv://1?name=front" --llm openai:gpt-6-sol --decision-llm jev --decision-mode on --max-steps 10 --no-memory --run-name on-2
-```
-
-Needs `TYPESAFE_API_KEY`.
-
-**Jev on, trial 3**
-
-```bash
-roboglot run docs/examples/lerobot/e161/wave.glot --robot arm-01 --camera-url "opencv://1?name=front" --llm openai:gpt-6-sol --decision-llm jev --decision-mode on --max-steps 10 --no-memory --run-name on-3
-```
-
-Needs `TYPESAFE_API_KEY`.
 
 ### E162: First grasp
 
@@ -4865,34 +4660,6 @@ Please open your gripper.
 
 ```
 quit
-```
-
-### E204: OpenAI's Decisions API on the watchdog
-
-Free space. Its files are in [e204/](e204/).
-
-**Goal.** E159 with the other hosted decision LLM. `--decision-llm openai` asks OpenAI's Decisions API the stepper's questions, with nothing but the OpenAI key your venv already has. With `--decision-frames` it is also shown the front camera on each turn it answers, which has never reached OpenAI from Roboglot.
-
-**Expect.** Shadow changes nothing and records what it would have chosen, in `decide=` lines under `roboglot log`. On lets it take the turns it is confident about. With frames each turn says `1 frame`, keeps what it sent as `frames/NNNN-decision.jpg`, and `summary.json`'s `decision` block counts `frames_sent`. Report seconds, tokens and agreement, including a small or negative result.
-
-- The same watchdog as E159, so the numbers sit beside its off, shadow and on. The frame goes to OpenAI's own address and nowhere else: anything else stops the run before the arm connects.
-
-**Shadow**
-
-```bash
-roboglot run docs/examples/lerobot/e204/watchdog.glot --robot arm-01 --camera-url "opencv://1?name=front" --llm openai:gpt-6-sol --decision-llm openai --decision-mode shadow --max-steps 10 --no-memory --run-name shadow
-```
-
-**On**
-
-```bash
-roboglot run docs/examples/lerobot/e204/watchdog.glot --robot arm-01 --camera-url "opencv://1?name=front" --llm openai:gpt-6-sol --decision-llm openai --decision-mode on --max-steps 10 --no-memory --run-name on
-```
-
-**On, shown the camera**
-
-```bash
-roboglot run docs/examples/lerobot/e204/watchdog.glot --robot arm-01 --camera-url "opencv://1?name=front" --llm openai:gpt-6-sol --decision-llm openai --decision-mode on --decision-frames --max-steps 10 --no-memory --run-name frames
 ```
 
 ### E205: Played or not

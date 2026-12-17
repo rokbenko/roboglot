@@ -21,15 +21,10 @@ HEAVY = (
     "zmq",
     "zeroconf",
     "paho",
-    # The three clients a decision LLM can be reached through: the System One SDK for a server,
-    # hosted or your own, the in-process encoder, and OpenAI's SDK for its Decisions API. All
-    # three are off by default, so a default install must import the modules that know about
-    # them, build a run config and refuse `--decision-mode on` politely, with none of these
-    # anywhere on the machine. `openai` is the pilot's SDK too, which is why it is blocked here
-    # in a process of its own rather than checked for in this one: the suite imports it
-    # wherever it is installed.
-    "typesafe_sdk",
-    "laya",
+    # OpenAI's SDK, the pilot's for `--llm openai` and every vendor reached through it: off by
+    # default, so a default install must import the modules that know about it with none of it on
+    # the machine. Blocked here in a process of its own rather than checked for in this one: the
+    # suite imports it wherever it is installed.
     "openai",
     # The Bluetooth half of `roboglot onboard`, Linux only, from the onboard extra: the radio's
     # seam, its sim and its pure parts import without them, and asking for the real radio
@@ -50,22 +45,8 @@ import roboglot.lan.announce
 import roboglot.lan.discover
 import roboglot.team.mqtt_bus
 import roboglot.registry
-import roboglot.agent.decision
-import roboglot.agent.decision.stepper
-import roboglot.agent.decision.factory
 import roboglot.agent.loop
 import roboglot.front
-from roboglot.agent.decision.catalogue import PRESETS
-from roboglot.agent.decision.factory import decision_llm_is_available, resolve_decision_mode
-assert resolve_decision_mode(None, named=False) == "off"
-ok, why = decision_llm_is_available(PRESETS["jev"])
-assert not ok and "roboglot[decision]" in why, why
-ok, why = decision_llm_is_available(PRESETS["laya"])
-assert not ok and "roboglot[laya]" in why, why
-ok, why = decision_llm_is_available(PRESETS["openai"])
-assert not ok and "roboglot[openai]" in why, why
-ok, why = decision_llm_is_available(PRESETS["openai"], url="http://127.0.0.1:8765")
-assert not ok and "roboglot[openai]" in why, why
 from roboglot.adapters.catalogue import DESCRIBED_BODIES
 from roboglot.adapters.factory import BACKENDS, RobotSpec, describe, list_adapters, make_adapter
 rows = list_adapters()
@@ -193,21 +174,8 @@ def test_everything_imports_without_any_extra() -> None:
 def test_the_default_path_did_not_import_a_heavy_module() -> None:
     import roboglot.team.mqtt_bus  # noqa: F401
 
-    for name in ("torch", "lerobot", "roslibpy", "typesafe_sdk", "laya"):
+    for name in ("torch", "lerobot", "roslibpy"):
         assert name not in sys.modules, f"{name} was imported on the default path"
-
-
-def test_naming_the_decision_llms_costs_nothing_to_import() -> None:
-    """`roboglot.cli` reads the preset table for `--help` and for `doctor`, and the table is
-    data: names, one-line summaries, urls and rates, with not an import of a client in it.
-
-    Both clients weigh what `torch` weighs -- `laya` pulls it directly -- so importing either
-    one to print a help line would put several seconds on the front of every single command,
-    including the ones that never go near a decision LLM."""
-    import roboglot.cli  # noqa: F401
-
-    for name in ("typesafe_sdk", "laya"):
-        assert name not in sys.modules, f"{name} was imported just by loading the CLI"
 
 
 def test_a_machine_with_no_adapter_installed_still_works_and_says_what_to_install() -> None:

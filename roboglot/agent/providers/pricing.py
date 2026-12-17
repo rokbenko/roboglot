@@ -205,21 +205,19 @@ def cost_usd(usage: Mapping[str, Any], price: Price) -> float:
         full * price.input + read * read_rate + write * write_rate + out * price.output
     ) / 1_000_000
     # Nine places, not six. Six is a tenth of a cent, which is the right precision to SHOW and
-    # the wrong one to accumulate: a stepper question costs about $0.000022, so rounding each
-    # one before anything sums them put a fixed bias of a couple of percent on the run total,
-    # and it grew with the number of turns rather than averaging out. The one ratio the
-    # stepper exists to demonstrate is the one it corrupted. Rounding for a reader happens
-    # once, at the end, in `fmt_usd` and in the summary.
+    # the wrong one to accumulate: a short call to a cheap LLM costs millionths of a dollar, so
+    # rounding each one before anything sums them put a fixed bias on the run total, and it grew
+    # with the number of turns rather than averaging out. Rounding for a reader happens once, at
+    # the end, in `fmt_usd` and in the summary.
     return round(dollars, 9)
 
 
 def fmt_usd(amount: float | None) -> str:
     """A dollar figure at the precision that figure deserves.
 
-    A run of a frontier LLM is `$0.1502` and one decision-LLM question at Jev's published rate
-    is `$0.000022`, and rounding the second to four places would print `$0.0000`, which reads as
-    free. Nothing here is padded to a fixed width: these go in a counter line beside `steps 7`,
-    not in a column.
+    A run of a frontier LLM is `$0.1502` and a short call to a cheap LLM can be `$0.000022`, and
+    rounding the second to four places would print `$0.0000`, which reads as free. Nothing here is
+    padded to a fixed width: these go in a counter line beside `steps 7`, not in a column.
     """
     if amount is None:
         return "unpriced"

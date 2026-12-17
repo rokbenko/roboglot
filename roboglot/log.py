@@ -32,7 +32,6 @@ from rich.text import Text
 
 from roboglot.agent.providers.pricing import VLA_PILOT, fmt_usd
 from roboglot.transport.base import Ack, Intent, stop_fate_in, stop_flag
-from roboglot.verbs.watch import EDGE_AFTER, ERRORS_AFTER, LOST_AFTER, STALE_AFTER
 
 
 def asks_no_llm(record: Mapping[str, Any]) -> bool:
@@ -490,29 +489,18 @@ def _rate(value: Any) -> str:
     return f"${float(value):g}"
 
 
-def _price_line(
-    price: Mapping[str, Any] | None,
-    decision_price: Mapping[str, Any] | None = None,
-    *,
-    watch: bool = False,
-) -> str:
+def _price_line(price: Mapping[str, Any] | None) -> str:
     """What the run was costed at, for the head of a replay.
 
     A sentence rather than a missing row when there is no rate, because "Roboglot has no price
     for this LLM" is exactly what a reader of a run with no cost figure needs to be told, and
-    an absent line tells them nothing at all. `watch` is whether the run offered `watch`, which
-    asks the decision LLM too, so its rate is then the decision LLM's and not the stepper's."""
+    an absent line tells them nothing at all."""
     if not price:
-        text = "unpriced: Roboglot has no rate for this LLM, so no cost was computed"
-    else:
-        source = str(price.get("source") or "")
-        when = f", checked {price['checked']}" if price.get("checked") else ""
-        where = f" ({source}{when})" if source else ""
-        text = f"{_rate(price.get('input'))}/M in, {_rate(price.get('output'))}/M out{where}"
-    if decision_price:
-        payer = "decision LLM" if watch else "stepper"
-        text += f", {payer} {_rate(decision_price.get('input'))}/M in"
-    return text
+        return "unpriced: Roboglot has no rate for this LLM, so no cost was computed"
+    source = str(price.get("source") or "")
+    when = f", checked {price['checked']}" if price.get("checked") else ""
+    where = f" ({source}{when})" if source else ""
+    return f"{_rate(price.get('input'))}/M in, {_rate(price.get('output'))}/M out{where}"
 
 
 def policy_row(policy: Mapping[str, Any]) -> str:
@@ -530,15 +518,6 @@ def play_row(on: bool, source: str, *, file_play: bool) -> str | None:
     if on:
         return "on, from the task file" if source == "task file" else f"on, from {source}"
     return f"off, from {source}" if file_play else None
-
-
-def _listed(names: Any) -> str:
-    """Names as a sentence lists them, "a", "a and b", "a, b and c", the way the loop lists the
-    joints it names to the person holding the arm, or nothing where there is no list to read. The
-    stepper's line and its shadow line both name the questions a decision LLM declined this way,
-    so a reader meets one list the same way twice."""
-    items = [str(name) for name in names] if isinstance(names, list) else []
-    return ", ".join(items[:-1]) + " and " + items[-1] if len(items) > 1 else "".join(items)
 
 
 def _ok(outcome: str) -> bool:
@@ -717,134 +696,6 @@ def render_events(
             tokens += f" served_by={d['served_by']}"
         out.append(LogLine("tokens", tokens, "dim"))
         return out
-    if k == "decision":
-        # The stepper's own turn: what it chose and whether that was enough to act on. Drawn
-        # whether or not it acted, because the turns it declined are the ones a reader most
-        # wants to understand, and in shadow mode they are all of them.
-        took = f"{float(d.get('latency_s') or 0):.2f} s"
-        # A stepper question is a few hundred tokens and a fraction of a cent, and the whole
-        # argument for one is the ratio between that and the pilot LLM call it stands in for. Both
-        # ride in the same parenthesis as the seconds, and a `~` marks a turn the decision LLM
-        # did not count for itself, which Roboglot then estimated from the text it sent. Absent
-        # on the turns that never reached the network at all.
-        if (asked := d.get("usage")) is not None:
-            mark = "~" if d.get("usage_estimated") else ""
-            took += f", {mark}{asked.get('input_tokens', 0)} tok"
-            if d.get("cost_usd") is not None:
-                took += f" {mark}{fmt_usd(d['cost_usd'])}"
-        # A camera frame went with this turn's request (`--decision-frames`). Said on a turn that
-        # failed or was cut off as on one that was answered, because the frame left all the same,
-        # and on no turn that sent none.
-        if isinstance(d.get("frame"), Mapping):
-            took += ", 1 frame"
-        if d.get("gate") == "interrupted":
-            # The run ended in the middle of this turn's request, by a second Ctrl-C, a team's
-            # cancel or, in shadow, the end of the LLM's call beside it, which the record names
-            # where an error would be named. Read before the error line, because nobody takes
-            # this turn and nothing failed: it is the request that was out when the run stopped,
-            # with what it had cost by then. Yellow with a warning's mark rather than an error's
-            # red, as a declined question is.
-            return [
-                LogLine(
-                    "decide",
-                    f"interrupted by {d.get('error') or 'an interrupt'} after {took}",
-                    "yellow",
-                    mark="warn",
-                )
-            ]
-        if d.get("error"):
-            return [
-                LogLine(
-                    "decide",
-                    f"ERROR {d['error']} after {took}, so the pilot LLM takes this turn",
-                    "red",
-                    mark="fail",
-                )
-            ]
-        gate = str(d.get("gate", ""))
-        confidence = float(d.get("confidence") or 0.0)
-        floor = float(d.get("floor") or 0.0)
-        if gate == "taken":
-            chosen = LogLine(
-                "decide", f"{d.get('choice')} {confidence:.2f} >= {floor:.2f} ({took})", "bold"
-            )
-        elif gate == "below_floor":
-            chosen = LogLine(
-                "decide",
-                f"{d.get('choice')} {confidence:.2f} < {floor:.2f}, to the pilot LLM ({took})",
-                "yellow",
-                mark="warn",
-            )
-        elif gate == "refused":
-            # A question the decision LLM declined rather than answered, by name. Yellow like a
-            # missed floor and not dim like the gates below: nothing failed, but it is the
-            # vendor's policy speaking about this state rather than its LLM answering, and
-            # that is worth a reader's attention. A record without the names, which Roboglot never
-            # writes, still says which gate it was.
-            said = _listed(d.get("refused"))
-            chosen = LogLine(
-                "decide",
-                f"refused to answer {said}, to the pilot LLM ({took})"
-                if said
-                else f"refused, to the pilot LLM ({took})",
-                "yellow",
-                mark="warn",
-            )
-        else:
-            # `escalate`, `repeat`, `handover`, `shadow_only`, `unreadable`, `done`,
-            # `need_human`, `not_offered`, `state_too_large`: nothing happened and the pilot LLM
-            # takes the turn, so this is dim like the request line it comes just before
-            chosen = LogLine("decide", f"{gate}, to the pilot LLM ({took})", "dim")
-        stepper = [chosen]
-        # The runners-up, because a 0.93 beside a 0.91 is a different decision from a 0.93
-        # beside a 0.02, and the floor on its own cannot say which one you are reading.
-        rest = sorted(
-            (
-                (float(value), str(label))
-                for label, value in (d.get("probabilities") or {}).items()
-                if label != d.get("choice")
-            ),
-            reverse=True,
-        )[:3]
-        if rest:
-            stepper.append(
-                LogLine("decide?", ", ".join(f"{label} {v:.2f}" for v, label in rest), "dim")
-            )
-        return stepper
-    if k == "watch_tick":
-        return [_watch_line(d)]
-    if k == "decision_shadow":
-        # Shadow mode's whole point in one line: what the stepper would have done beside what
-        # the pilot LLM did, on the same reading. The run is unchanged, so this is its only record.
-        agrees = bool(d.get("agree"))
-        picked = d.get("decision_choice")
-        sure = d.get("decision_confidence")
-        if picked is None:
-            # The stepper chose nothing: a question declined, an answer with no label in it, a
-            # call that failed, a turn with nothing on offer. Named by its gate, and by the
-            # questions declined where there were any, because the line used to print the
-            # missing choice and its missing confidence as `None 0.00`, which read as an answer
-            # of its own.
-            gate = str(d.get("decision_gate") or "no choice")
-            said = _listed(d.get("refused"))
-            stepper_said = f"refused to answer {said}" if gate == "refused" and said else gate
-        elif isinstance(sure, int | float) and not isinstance(sure, bool):
-            stepper_said = f"{picked} {float(sure):.2f}"
-        else:
-            # A label beside a confidence nobody could read, which is not a confidence of 0.00.
-            stepper_said = str(picked)
-        return [
-            LogLine(
-                "decide=",
-                f"{stepper_said} "
-                f"vs pilot LLM {d.get('llm_verb') or d.get('model_verb')}: "
-                f"{'agrees' if agrees else 'differs'} "
-                f"({float(d.get('decision_latency_s') or 0):.2f} s against "
-                f"{float(d.get('llm_latency_s') or 0):.1f} s)",
-                "cyan" if agrees else "yellow",
-                mark="note",
-            )
-        ]
     if k == "enforce":
         text = f"{d.get('issue')}: {d.get('action')}"
         if d.get("text"):  # the re-prompt's own words, which the record already carried
@@ -1042,80 +893,9 @@ def _nearby_text(d: Mapping[str, Any]) -> str:
     return text
 
 
-def _watch_line(d: Mapping[str, Any]) -> LogLine:
-    """One look of `watch`'s, from its `watch_tick` row: what it was answered, the move that made,
-    and what the look cost, the way the stepper's `decide` line says a turn.
-
-    Bold for a look that saw the thing, dim for one that held still, yellow for a camera that gave
-    no fresh frame, red for a look with no answer to use or one declined, and the way the call
-    ended on the look that ended it. A look sends at most one frame, which the time and the bill
-    stand for, as `1 frame` does on the stepper's line."""
-    n = d.get("n")
-    gate = str(d.get("gate") or "")
-    where, move, streak = (_as_mapping(d.get(key)) for key in ("where", "move", "streak"))
-    took = ""
-    if "latency_s" in d:
-        took = f"{float(d.get('latency_s') or 0):.2f} s"
-        if isinstance(asked := d.get("usage"), Mapping):
-            mark = "~" if d.get("usage_estimated") else ""
-            took += f", {mark}{asked.get('input_tokens', 0)} tok"
-            if d.get("cost_usd") is not None:
-                took += f" {mark}{fmt_usd(d['cost_usd'])}"
-    cost = f" ({took})" if took else ""
-    style, mark_as = "dim", None
-    if gate == "seen":
-        at = where.get("at")
-        said = f"#{n} {where.get('choice')}" + (
-            f" at {float(at):+.2f}" if isinstance(at, int | float) else ""
-        )
-        if move.get("moved"):
-            said += (
-                f" -> yaw {float(move.get('yaw_deg') or 0):+.0f}"
-                f" pitch {float(move.get('pitch_deg') or 0):+.0f}"
-            )
-        else:
-            said += ", holding"
-        if move.get("edge") or move.get("clamped"):
-            said += f", at the head's reach ({streak.get('edge')} of {EDGE_AFTER})"
-        text, style = said + cost, "bold"
-    elif gate in ("out_of_view", "unsure"):
-        text = (
-            f"#{n} {gate} {_spread_words(where)}, holding "
-            f"({streak.get('lost')} of {LOST_AFTER}){cost}"
-        )
-    elif gate == "refused":
-        text, style, mark_as = f"#{n} declined to say where{cost}", "red", "fail"
-    elif gate in ("error", "unreadable"):
-        why = d.get("error") or "an answer watch could not read"
-        text = f"#{n} ERROR {why}{cost} ({streak.get('errors')} of {ERRORS_AFTER})"
-        style, mark_as = "red", "fail"
-    elif gate == "stale":
-        text = f"#{n} no fresh frame: {d.get('error')} ({streak.get('stale')} of {STALE_AFTER})"
-        style, mark_as = "yellow", "warn"
-    else:
-        text = f"#{n} {gate or 'no answer'}{cost}"
-    if d.get("ended"):
-        text += f"; ended: {d['ended']}"
-        if mark_as is None:
-            mark_as = "note"
-    return LogLine("watch", text, style, mark=mark_as)
-
-
 def _as_mapping(value: Any) -> Mapping[str, Any]:
     """`value` where it is a block, or an empty one, so a hand-edited row draws a line short."""
     return value if isinstance(value, Mapping) else {}
-
-
-def _spread_words(where: Mapping[str, Any]) -> str:
-    """The two likeliest answers of an unsure or out-of-view look, `left 0.41, middle 0.38`."""
-    spread = where.get("probabilities")
-    if not isinstance(spread, Mapping) or not spread:
-        return ""
-    top = sorted(
-        ((float(p), str(label)) for label, p in spread.items() if isinstance(p, int | float)),
-        reverse=True,
-    )[:2]
-    return "(" + ", ".join(f"{label} {p:.2f}" for p, label in top) + ")"
 
 
 def render_lines(
@@ -1507,7 +1287,7 @@ class ConsoleLog(LineLog):
             rows.append(
                 (
                     "price",
-                    _price_line(d.get("price"), d.get("decision_price"), watch="watch" in d),
+                    _price_line(d.get("price")),
                 )
             )
         hint = _connected_in(d) if "connect_s" in d else ""

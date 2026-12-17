@@ -2,6 +2,13 @@
 
 **Status:** accepted · **Date:** 2026-10-26 · Amends [ADR-0032](0032-datasheets-and-the-verdict.md) (a call a person named clears the gate before motion by itself) · Implemented in `roboglot/safety.py` (`Source`, `PERSONS`, the verdict gate), `roboglot/log.py` (`A_PERSON`, `A_PIPE`), `roboglot/drive/session.py` (`Answered`) and `tests/test_verdict.py` (the guard on who may say a call is a person's) · Documented in [docs/guides/drive.md](../guides/drive.md#your-command-is-the-verdict-for-its-own-call)
 
+**Amended 2026-12-17:** the fast lane was removed with every decision LLM, so decision 2 and
+`picked_by` are gone: no call in drive is picked for a person, and the gate's "jev read what a
+person typed as this call" is never written. The consequence's "or a decision LLM's reading of
+it" no longer applies, and `Source` has no `decision`, so the loop passes `agent` alone. A
+person's own call, or a pipe's, is still the verdict for itself, as the other decisions say. See
+the CHANGELOG's Unreleased entry.
+
 ## Context
 
 [ADR-0032](0032-datasheets-and-the-verdict.md) holds every pilot to a verdict before the first

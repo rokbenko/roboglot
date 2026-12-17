@@ -92,37 +92,7 @@ Each of these is a security issue:
 ### API keys
 
 A key that leaks into a transcript, a log, a run directory or a robot's memory file is a security
-issue. The optional discrete stepper's keys are among them: `TYPESAFE_API_KEY` for the `jev` preset
-([docs/guides/decision-llms/jev.md](docs/guides/decision-llms/jev.md)), and `OPENAI_API_KEY` when
-the `openai` preset reads it
-([docs/guides/decision-llms/openai.md](docs/guides/decision-llms/openai.md)).
-
-* **No other decision LLM Roboglot names wants a key at all.** The rest are servers you run
-  yourself or a checkpoint in this process. Roboglot hands those a placeholder in the key field,
-  rather than whatever hosted key happens to be sitting in the same `.env`.
-* **The `openai` preset sends `OPENAI_API_KEY` to OpenAI's own API alone.** That is
-  `https://api.openai.com` or one of the regional hosts OpenAI list for the endpoint:
-  `us.api.openai.com`, `eu.api.openai.com`, `au.api.openai.com`, `ca.api.openai.com`,
-  `jp.api.openai.com`, `in.api.openai.com`, `sg.api.openai.com`, `kr.api.openai.com`,
-  `gb.api.openai.com` and `ae.api.openai.com`. The address's whole authority decides, so a user, a
-  port other than 443 or a host that only resembles one of those is never sent it.
-* **Any other `--decision-url`** is given the same placeholder, or the key of the next point. The
-  preset's client follows no redirect, which would carry the request itself somewhere else. It is
-  built through the same module as the pilot's clients, so the three variables of the next part
-  go to OpenAI's own API exactly as the SDK sends them, and to any other `--decision-url` not at
-  all.
-* **The key of a decision server of your own,** `--decision-key` or `ROBOGLOT_DECISION_KEY`, goes
-  in the placeholder's place, as the server's bearer token in a header and never in a URL, to the
-  address the run names and nowhere else.
-* **That key never goes to TypeSafe's hosted API,** which `jev` reaches with no `--decision-url`,
-  or to any of OpenAI's hosts, by any scheme or port. Nor does it go to a host not written in
-  ASCII, which an HTTP client may rewrite into one of them, to a host name with a percent sign
-  in it, which a proxy may decode into one, or to an address with no host Roboglot can read.
-* **Typed for any of those,** or for a decision LLM in this process, a plugin or none at all, it
-  stops the run before anything is sent, and the variable is not read there.
-* **Over plain HTTP that key can be read on its way.** Like `--api-key` beside `--base-url`, it
-  goes to an `http://` address as it was typed, so on its way to another machine anyone on the
-  network between can read it.
+issue.
 
 ### What a pilot built on OpenAI's SDK sends besides the request
 
@@ -249,8 +219,8 @@ joint further in one action and, sent ten times a second, faster, so a project m
 and never speed it up. Export a larger step in your shell.
 
 **The Hub's address (`HF_ENDPOINT`) that came from a project's `.env`** is refused by everything
-that would fetch from it, before anything is fetched: `roboglot policy serve`, `roboglot policy
-check` and the in-process decision LLM `laya`. huggingface_hub sends the account's Hugging Face
+that would fetch from it, before anything is fetched: `roboglot policy serve` and `roboglot policy
+check`. huggingface_hub sends the account's Hugging Face
 token to that address, and what it answers becomes the policy that drives the arm. The refusal
 names the file. Exported in your shell, the address is yours and is used. An empty one is refused
 too, since huggingface_hub takes the empty text as the address.
@@ -276,7 +246,7 @@ A run writes down the command line it was started with, and hides the secrets in
 
 **What would be a security issue:**
 
-* the value of any of the five secret flags reaching any of the places below
+* the value of any of the four secret flags reaching any of the places below
 * a password or a named credential surviving a URL flag
 * a credential-named key surviving `extra_body` or `--extra-body` in the command line
 * a new flag that takes a secret and is in none of `SECRET_FLAGS`, `URL_FLAGS` and `BODY_FLAGS`
@@ -288,8 +258,8 @@ full, and so is a credential a vendor asked for under a name these lists do not 
 
 | On the command line | What the record shows |
 |---|---|
-| `--api-key`, `--token`, `--host-token`, `--policy-token` and `--decision-key` | `***` everywhere that line is written, so a reader sees that a key was passed and never what it was |
-| The six flags that take a URL: `--base-url`, `--address`, `--map-address`, `--camera-url`, `--decision-url` and `--policy-url` | the half a reader needs: the scheme, the host, the port and the path. The half that has to be rotated goes: the userinfo becomes `***` whole, user name and password, since a token is often typed as the user name, and so does any query parameter named like a credential (`api_key`, `token`, `sig` and the rest of `SECRET_QUERY_KEYS`) |
+| `--api-key`, `--token`, `--host-token` and `--policy-token` | `***` everywhere that line is written, so a reader sees that a key was passed and never what it was |
+| The five flags that take a URL: `--base-url`, `--address`, `--map-address`, `--camera-url` and `--policy-url` | the half a reader needs: the scheme, the host, the port and the path. The half that has to be rotated goes: the userinfo becomes `***` whole, user name and password, since a token is often typed as the user name, and so does any query parameter named like a credential (`api_key`, `token`, `sig` and the rest of `SECRET_QUERY_KEYS`) |
 | `--extra-body`, in both spellings | the object with every credential-named key replaced, or `***` whole for a value that is not one JSON object. The refusal of a value that is not JSON says what is wrong without quoting it |
 
 **Where it is written.** A solo run writes it in three places: `command` in the transcript's
@@ -328,101 +298,12 @@ Nothing about where an address goes is decided from what the record shows of it.
 
 </details>
 
-### What the discrete stepper is sent
-
-`roboglot run --decision-llm` is off unless you name a decision LLM
-([docs/guides/decision-llms/README.md](docs/guides/decision-llms/README.md)). Whichever one answers
-is sent the same thing, once a turn: the task's goal, the robot's own description of itself and its
-last few results.
-
-**What would be a security issue:**
-
-* a picture reaching a decision LLM on a run that did not ask for frames, or reaching any row but
-  `openai` or any address but OpenAI's own hosts
-* a frame handed over with no line on the record naming it, one `watch` sends included, or image
-  bytes in the state or in the record
-* a credential reaching any of them but its own vendor at its own address, or surviving the
-  recorded url
-* a hosted key being sent to a server you run
-* the key of a server of your own (`--decision-key`, `ROBOGLOT_DECISION_KEY`) being sent to
-  TypeSafe's hosted API or any of OpenAI's hosts, or reaching the record
-* a stepper-authored call bypassing the executor.
-
-**Where it goes differs, so know which you chose:**
-
-* **`jev`** is a third party's hosted API, so that state goes over the network to TypeSafe
-  ([docs/guides/decision-llms/jev.md](docs/guides/decision-llms/jev.md)).
-* **`openai`** is another, so it goes to OpenAI
-  ([docs/guides/decision-llms/openai.md](docs/guides/decision-llms/openai.md)), whose data controls
-  say it is not used for training and is kept in abuse-monitoring logs for 30 days.
-* **Every other server row, `local` included,** is a server you run, so it goes wherever
-  `--decision-url` points, which is a port on your own machine unless you moved it. Its page says
-  what it binds and whether anything authenticates it. [kev](docs/guides/decision-llms/kev.md) and
-  [opendecision](docs/guides/decision-llms/opendecision.md) both bind `127.0.0.1` until somebody
-  passes `--host 0.0.0.0`. Then nothing stands between a network and opendecision, and kev checks
-  no key unless `KEV_API_KEY` is set, when it wants that key, which `--decision-key` sends.
-* **`laya`** runs inside this process, so nothing leaves it at all
-  ([docs/guides/decision-llms/laya.md](docs/guides/decision-llms/laya.md)).
-
-**None of them is ever sent a system prompt,** and none is sent an API key but its own vendor's, at
-that vendor's address, or the one you gave a server of your own with `--decision-key`, at the
-address the run names. The one way round that is the SDK's own. With no `--decision-url`,
-TypeSafe's client sends `jev`'s key wherever its own `TYPESAFE_BASE_URL` points, a variable
-Roboglot neither reads nor sets, so setting it is choosing where that key goes.
-
-**A camera frame reaches a decision LLM only with `--decision-frames`** (or
-`ROBOGLOT_DECISION_FRAMES`), only for a row that can see, which is `openai` alone, and only at
-OpenAI's own hosts, the ones its key goes to.
-
-* **On each turn it is asked about,** that row is shown the robot's primary camera beside the
-  state, as one JPEG at most 512 pixels on its longest side.
-* **These stop before the robot connects:** a run that asks for frames with no decision LLM named,
-  with any other row or a plugin, or with a `--decision-url` that is not one of those hosts, a
-  server of your own included. `--no-vision`, which is about the pilot, changes nothing here.
-* **On a Microduck** the same flag gives the pilot `watch`, which hands that row one such frame a
-  look, no more than two a second and sixty a call, beside the words the pilot described the thing
-  in ([microduck](docs/adapters/microduck/README.md#watch-a-head-that-keeps-something-in-view)).
-* **OpenAI's data controls** say image inputs to that endpoint are scanned for child sexual abuse
-  material when they are sent, and a flagged one kept for manual review even under zero data
-  retention.
-
-**The record keeps what was sent.**
-
-* **Each frame's copy** is written into the run directory as `frames/NNNN-decision.jpg`, or
-  `kept: false` says the disk refused it. `watch` keeps each of its own as `sent/watch-NNNN.jpg`.
-* **A line names each frame** with its size and its sha256 and never its bytes: `decision_frame`,
-  or `watch_frame` for `watch`. It is written through to the transcript before the request that
-  carries the frame is handed over, so the record names it even when the process dies while the
-  request is out.
-* **That turn's `decision` event** names it again, whatever became of the request, and counts it as
-  sent once handed over, though a connection refused or timed out first never carried it.
-  `run_start.decision_llm.frames` says whether the run was set to show frames.
-* **How much was sent** is there as `state_chars` and `state_tokens_est` on each `decision` event,
-  and which fields were dropped to fit as `trimmed`. The text itself is not, so a reader auditing
-  what left the machine is reading a size and a shape rather than the words.
-* **When a turn fails,** its `error` is the exception's type, with its HTTP status where it carries
-  one, and never the message, which can quote the request back, or the key it was sent. The only
-  words kept are Roboglot's own: that the stepper's own second ran out, and what Roboglot says
-  about a reply it could not read, which names the type of what came back and nothing it said.
-* **The address** is in `run_start.decision_llm`, with a password in it or a credential-named query
-  parameter already replaced by `***`, because that url can arrive through `ROBOGLOT_DECISION_URL`
-  where argv redaction would never see it.
-* **The key of a server of your own** is not there at all: `run_start.decision_llm` has no field
-  for it, and `--decision-key` on the command line is `***` like every secret flag.
-  `roboglot doctor` says only that `ROBOGLOT_DECISION_KEY` is set, and shows none of it.
-
 ### What `roboglot drive` sends with a line you type
 
-With `--decision-llm` or `ROBOGLOT_DECISION_LLM`, off unless you name one, a line the exact lane
-cannot read is sent as you typed it to the decision LLM the session names
-([docs/guides/drive.md](docs/guides/drive.md)).
+A line the exact lane cannot read is a goal, and goes to the pilot the session flies goals with, as
+`roboglot run --goal`'s goal does ([docs/guides/drive.md](docs/guides/drive.md)).
 
-* **It goes as one question,** which a System One client may send twice within its second, and
-  never with a camera frame. It goes where that row's state goes on a run, above.
-* **Beside it** go what the robot is doing, which quotes the line of a command still running,
-  whatever lane took that line, and the body's one-line description.
 * **Sent nowhere of their own:** a brake, the session's own words and a line the exact lane reads.
-* **A goal** goes to the pilot the session flies goals with, as `roboglot run --goal`'s goal does.
 * **The session's `transcript.jsonl`** keeps every line typed as a command as it was typed, and
   each answer to a question in the row of the call it answered.
 

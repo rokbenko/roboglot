@@ -10,7 +10,6 @@ import pytest
 from rich.console import Console
 
 from roboglot.agent.providers.catalogue import PRICES_CHECKED, Price
-from roboglot.agent.providers.pricing import fmt_usd
 from roboglot.log import (
     ConsoleLog,
     EventLog,
@@ -36,7 +35,6 @@ from roboglot.log import (
 )
 from roboglot.transport.base import STOP_FATES, Ack, Intent
 from roboglot.transport.mock import MockTransport
-from roboglot.verbs.watch import CAMERA_SAID
 
 
 def events(event_log: EventLog) -> list[LogEvent]:
@@ -540,11 +538,6 @@ def test_the_price_line_says_where_the_rate_came_from_or_that_there_is_no_rate()
     # carries its source and no date at all.
     typed = Price(3.0, 15.0, 0.3, 3.75, source="--price").record()
     assert _price_line(typed) == "$3/M in, $15/M out (--price)"
-    stepper = Price(input=0.042, output=0.0, source="published").record()
-    assert _price_line(typed, stepper) == "$3/M in, $15/M out (--price), stepper $0.042/M in"
-    assert _price_line(None, stepper) == (
-        "unpriced: Roboglot has no rate for this LLM, so no cost was computed, stepper $0.042/M in"
-    )
 
 
 def test_a_burst_with_many_distinct_labels_shows_three_and_an_ellipsis() -> None:
@@ -687,140 +680,24 @@ def test_a_turn_a_fallback_answered_says_which_llm_did_at_the_end_of_its_tokens_
     )
 
 
-def test_the_stepper_line_carries_its_tokens_and_its_fraction_of_a_cent() -> None:
-    """The whole argument for a stepper is the ratio between what one of its questions costs
-    and what the pilot LLM call it stands in for costs, so both numbers ride in the parenthesis
-    that already holds the seconds. A `~` marks a turn the decision LLM did not count for
-    itself and Roboglot had to estimate from the characters it sent, and it goes on both numbers
-    because the cost is derived from the count."""
-
-    def line(**extra: Any) -> str:
-        data = {
-            "gate": "taken",
-            "choice": "kick",
-            "confidence": 0.93,
-            "floor": 0.7,
-            "latency_s": 0.11,
-            **extra,
-        }
-        ((text, _),) = render_lines(LogEvent("decision", 0.0, data))
-        return text
-
-    counted = {"usage": {"input_tokens": 527, "output_tokens": 3}, "cost_usd": 0.000022}
-    assert "(0.11 s, 527 tok $0.000022)" in line(**counted, usage_estimated=False)
-    assert "(0.11 s, ~527 tok ~$0.000022)" in line(**counted, usage_estimated=True)
-    # The gates that never reach the network owe nothing, and a `0 tok` on them would read as
-    # a question that was asked and came back empty. The gutter is eight columns wide
-    # (`_LABEL`), so the six letters of `decide` are followed by exactly two spaces.
-    assert line() == "decide  kick 0.93 >= 0.70 (0.11 s)"
-    assert line(gate="not_offered") == "decide  not_offered, to the pilot LLM (0.11 s)"
-
-
-def test_a_declined_question_is_named_on_the_stepper_line_and_wants_attention() -> None:
-    """A question the decision LLM declined is neither a failure nor one of the quiet handovers:
-    its vendor's policy would not judge this state, and a reader watching a shadow run wants to
-    see how often that happens and on which question. So the line names what was declined, in
-    yellow, with the mark a missed floor has, and keeps the bill a request that went out has."""
-
-    def lines(**extra: Any) -> list[Any]:
-        data = {
-            "gate": "refused",
-            "choice": "stop",
-            "confidence": 0.97,
-            "probabilities": {"stop": 0.97, "escalate": 0.02},
-            "latency_s": 0.4,
-            **extra,
-        }
-        return render_events(LogEvent("decision", 0.0, data))
-
-    billed = {"usage": {"input_tokens": 42, "output_tokens": 0}, "cost_usd": 0.0000042}
-    first, runners_up = lines(refused=["done"], **billed)
-    assert first.label == "decide" and first.style == "yellow" and first.mark == "warn"
-    assert first.body == "refused to answer done, to the pilot LLM (0.40 s, 42 tok $0.000004)"
-    # what it did answer is still worth reading beside it
-    assert runners_up.label == "decide?" and runners_up.body == "escalate 0.02"
-    (two, _rest) = lines(refused=["next_verb", "need_human"])
-    assert two.body == "refused to answer next_verb and need_human, to the pilot LLM (0.40 s)"
-    # and more than two as a sentence lists them, not "a and b and c"
-    (three, _rest) = lines(refused=["next_verb", "done", "need_human"])
-    assert (
-        three.body == "refused to answer next_verb, done and need_human, to the pilot LLM (0.40 s)"
-    )
-    # a record without the names, which Roboglot never writes, still says which gate it was
-    (bare, _rest) = lines()
-    assert bare.body == "refused, to the pilot LLM (0.40 s)" and bare.mark == "warn"
-
-
-def test_a_turn_an_interrupt_cut_off_is_drawn_as_neither_a_failure_nor_a_handover() -> None:
-    """The run ended in the middle of this turn's request, by a second Ctrl-C or a team's
-    cancel, which the record names where an error's type would be. Nothing failed and nobody
-    takes the turn, so the line says neither: not the red `ERROR` of a failed call and not its
-    `so the pilot LLM takes this turn`, but what cut it off, after how long, and the bill of a
-    request that had gone out."""
-    data = {
-        "gate": "interrupted",
-        "error": "KeyboardInterrupt",
-        "latency_s": 0.4,
-        "usage": {"input_tokens": 42, "output_tokens": 0},
-        "usage_estimated": True,
-        "cost_usd": 0.0000042,
-    }
-    (line,) = render_events(LogEvent("decision", 0.0, data))
-    assert line.label == "decide" and line.style == "yellow" and line.mark == "warn"
-    assert line.body == "interrupted by KeyboardInterrupt after 0.40 s, ~42 tok ~$0.000004"
-    # a record without the name, which Roboglot never writes, still says what happened
-    (bare,) = render_events(LogEvent("decision", 0.0, {"gate": "interrupted", "latency_s": 0.1}))
-    assert bare.body == "interrupted by an interrupt after 0.10 s"
-
-
-def test_a_stepper_turn_that_sent_a_frame_says_so_whatever_became_of_it() -> None:
-    """`--decision-frames` shows the decision LLM the camera, and each turn whose request carried
-    a frame says `1 frame` in its parenthesis: on a turn that was answered, and on one that failed
-    or was cut off after its frame left, because it left all the same. A turn that sent none,
-    `frame: null` on a run that shows frames, says nothing of it, and nor does a turn of a run
-    that shows none."""
-    frame = {"camera": "camera", "bytes": 21345, "sha256": "ab" * 32, "kept": True}
-    billed = {"usage": {"input_tokens": 642, "output_tokens": 0}, "cost_usd": 0.0000642}
-
-    def body(**data: Any) -> str:
-        return str(render_events(LogEvent("decision", 0.0, {"latency_s": 0.62, **data}))[0].body)
-
-    taken = body(gate="taken", choice="stop", confidence=0.93, floor=0.5, frame=frame, **billed)
-    assert taken == "stop 0.93 >= 0.50 (0.62 s, 642 tok $0.000064, 1 frame)"
-    failed = body(gate="error", error="RateLimitError: HTTP 429", frame=frame, **billed)
-    assert failed == (
-        "ERROR RateLimitError: HTTP 429 after 0.62 s, 642 tok $0.000064, 1 frame, so the pilot LLM "
-        "takes this turn"
-    )
-    cut = body(gate="interrupted", error="CancelledError", frame=frame, **billed)
-    assert cut == "interrupted by CancelledError after 0.62 s, 642 tok $0.000064, 1 frame"
-    none_went = body(gate="taken", choice="stop", confidence=0.93, floor=0.5, frame=None, **billed)
-    assert none_went == "stop 0.93 >= 0.50 (0.62 s, 642 tok $0.000064)"
-
-
-def test_a_shadow_row_with_no_choice_names_its_gate_rather_than_none() -> None:
-    """A shadow row whose stepper chose nothing, a question declined, a call that failed, an
-    answer with no label in it, printed the missing choice and its missing confidence as
-    `None 0.00`, which read as an answer of its own. It names the gate now, and the questions
-    declined where there were any, as the stepper's own line does. A label beside a confidence
-    nobody could read is printed without one, because a missing confidence is not 0.00."""
-
-    def body(**row: Any) -> str:
-        data = {"llm_verb": "stop", "decision_latency_s": 0.31, "llm_latency_s": 2.1, **row}
-        (line,) = render_events(LogEvent("decision_shadow", 0.0, data))
-        return str(line.body)
-
-    against = "vs pilot LLM stop: differs (0.31 s against 2.1 s)"
-    declined = body(decision_gate="refused", refused=["next_verb", "done"])
-    assert declined == f"refused to answer next_verb and done {against}"
-    assert body(decision_gate="error") == f"error {against}"
-    assert body(decision_gate="unreadable", decision_confidence=0.99) == f"unreadable {against}"
-    # a label nobody gave a readable confidence for, which agreed with the LLM all the same
-    agreed = body(decision_choice="stop", decision_gate="unreadable", agree=True)
-    assert agreed == "stop vs pilot LLM stop: agrees (0.31 s against 2.1 s)"
-    # and a row with both reads as it always did
-    both = body(decision_choice="stop", decision_confidence=0.71, decision_gate="below_floor")
-    assert both == f"stop 0.71 {against}"
+@pytest.mark.parametrize(
+    ("kind", "data"),
+    [
+        ("decision", {"gate": "taken", "choice": "stop", "confidence": 0.93, "latency_s": 0.1}),
+        ("decision_shadow", {"llm_verb": "stop", "decision_choice": "stop", "agree": True}),
+        ("decision_frame", {"frame": {"camera": "camera", "bytes": 21345}}),
+        ("watch_tick", {"n": 3, "gate": "seen", "where": {"choice": "left"}}),
+        ("watch_frame", {"n": 3, "path": "sent/watch-0003.jpg"}),
+    ],
+)
+def test_a_row_a_decision_llm_wrote_in_an_older_record_draws_nothing(
+    kind: str, data: dict[str, Any]
+) -> None:
+    """Roboglot 0.37.0 removed the decision LLMs, and `roboglot log` with them stopped drawing the
+    rows they wrote, so a record from an earlier release replays without them. A row of a kind the
+    renderer does not know draws nothing, which is what keeps such a record readable: one that
+    drew a line, or raised, would put a removed feature back on the screen or end the replay."""
+    assert render_events(LogEvent(kind, 0.0, data)) == []
 
 
 def test_long_thinking_is_cut_with_a_pointer_to_the_transcript() -> None:
@@ -1721,49 +1598,3 @@ def test_the_reprompt_line_quotes_what_the_llm_was_told() -> None:
     ((text, _),) = render_lines(event)
     assert "no tool call: re-prompting once" in text
     assert "(You must call exactly one tool.)" in text
-
-
-def test_a_watch_look_is_one_line_saying_what_it_was_told_and_what_it_did() -> None:
-    """`watch`'s rows, as `roboglot log` draws them: what the decision LLM said, the move it made
-    or that it held still, what the look cost, and the way the call ended on the look that ended
-    it, each with the count toward the exit it is on."""
-    billed = {"latency_s": 0.61, "usage": {"input_tokens": 1203, "output_tokens": 0}}
-    billed["cost_usd"] = 0.00012
-
-    def line(**data: Any) -> Any:
-        (drawn,) = render_events(LogEvent("watch_tick", 0.0, {"n": 3, **data}))
-        return drawn
-
-    seen = line(
-        gate="seen",
-        where={"choice": "left", "at": -0.21, "probabilities": {"left": 0.8}},
-        move={"moved": True, "yaw_deg": 12.4, "pitch_deg": -4.0, "edge": False},
-        streak={"lost": 0, "edge": 0, "errors": 0, "stale": 0},
-        **billed,
-    )
-    assert seen.label == "watch" and seen.style == "bold"
-    bill = f"0.61 s, 1203 tok {fmt_usd(0.00012)}"
-    assert seen.body == f"#3 left at -0.21 -> yaw +12 pitch -4 ({bill})"
-    held = line(
-        gate="out_of_view",
-        where={"probabilities": {"out_of_view": 0.91, "left": 0.05}},
-        streak={"lost": 2},
-        **billed,
-    )
-    assert held.body == f"#3 out_of_view (out_of_view 0.91, left 0.05), holding (2 of 4) ({bill})"
-    failed = line(gate="error", error="TimeoutError: no answer within 1.5 s", streak={"errors": 3})
-    assert failed.style == "red" and failed.mark == "fail"
-    assert failed.body == "#3 ERROR TimeoutError: no answer within 1.5 s (3 of 3)"
-    stale = line(gate="stale", error=CAMERA_SAID, streak={"stale": 2}, ended="camera")
-    assert stale.body == f"#3 no fresh frame: {CAMERA_SAID} (2 of 2); ended: camera"
-    declined = line(gate="refused", ended="refused", **billed)
-    assert declined.body.startswith("#3 declined to say where") and declined.style == "red"
-    assert declined.body.endswith("; ended: refused")
-
-
-def test_the_price_line_names_the_decision_llm_on_a_run_that_offered_watch() -> None:
-    """On such a run the decision LLM's rate is what `watch` is costed at too, so the replay's
-    head does not call it the stepper's."""
-    rate = Price(input=0.10, output=0.0, source="published").record()
-    assert _price_line(None, rate, watch=True).endswith(", decision LLM $0.1/M in")
-    assert _price_line(None, rate).endswith(", stepper $0.1/M in")

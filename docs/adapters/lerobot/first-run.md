@@ -332,15 +332,6 @@ to think.
 > - **Worse,** a goal containing the word *person* selects the patrol script, which reaches for
 >   verbs this body does not have and gets refused one at a time.
 
-> [!NOTE]
-> `--decision-llm` adds a third thing to the loop, and it is not a pilot. It is an optional
-> non-generative stepper in front of whichever LLM you picked, for the turns whose answer is a
-> choice among calls this arm already has. It never authors a joint angle, and it is off unless
-> you name one. Leave it off until the arm has waved, because a first run wants fewer moving
-> parts between you and the arm. [Section
-> 15](#15-optional-put-a-decision-llm-in-front-of-the-pilot-llm) adds one afterwards, with the
-> extra and the key each needs.
-
 <br>
 
 ### 04. At the lab, before power
@@ -1869,154 +1860,7 @@ of that page is a description rather than a record.
 
 <br>
 
-### 15. Optional: put a decision LLM in front of the pilot LLM
-
-Once [section 12](#12-wave-to-me) has waved, a decision LLM is the one thing worth adding at
-the bench. Wait until then, because everything above is about proving one arm, one port, one
-camera and one rest pose. It changes nothing you have already established. The executor, the
-contract, the allowlist, the confirm gates and the rest pose all behave exactly as they did.
-
-A **decision LLM** is not a second pilot. It generates no text at all. You hand it a state and
-a typed question, and it hands back which option and how confident it is.
-
-- **What it can answer.** *Which verb now*, on the turns where the answer is one of the calls
-  this arm already has.
-- **What it never does.** It cannot author a joint angle, because there is nowhere in its
-  answer for a number to come from. Every pose, every sentence and the feasibility verdict stay
-  with the pilot LLM you chose in [section 03](#03-choose-your-pilot).
-
-The full argument is on [guides/decision-llms/README.md](../../guides/decision-llms/README.md).
-This section is the arm.
-
-#### Install one
-
-There are two extras, `roboglot[decision]` and `roboglot[laya]`. Neither is part of
-`roboglot[all]`, because a stepper nobody asked for should not arrive with everything else:
-
-```bash
-uv pip install "roboglot[decision]"   # every System One server, hosted or your own
-uv pip install "roboglot[laya]"       # the one that loads into this process instead (pulls torch)
-```
-
-`openai` needs neither. Its client is the `openai` SDK that `--llm openai` already uses,
-`roboglot[openai]`.
-
-`roboglot doctor` then prints a row per decision LLM with the extra, the key it wants and where
-it listens. On a machine with none of those extras every row says `missing`, which is the
-expected state and not a problem.
-
-#### Shadow first, on this arm
-
-**Do not start with `--decision-mode on`.** Start with `shadow`. It asks a decision LLM every
-turn, and writes down what it would have chosen beside what the pilot LLM actually chose.
-Nothing it says reaches the arm:
-
-```bash
-roboglot run lerobot-lookout --robot arm-01 --llm openai \
-  --decision-llm jev --decision-mode shadow
-```
-
-The run is byte for byte the run it would have been without the flag. You also get a `decide=`
-line per turn in the log and a `decision_shadow` record per turn in the transcript. Each
-carries what the decision LLM chose, how confident it was, how long it took, and what the pilot
-LLM chose on the same reading:
-
-```
-·  decide= report_state 0.97 vs pilot LLM assess_task: differs (0.00 s against 0.0 s)
-·  decide= report_state 0.97 vs pilot LLM report_state: agrees (0.00 s against 0.0 s)
-```
-
-- **The first line differs** on `assess_task`. That is the stepper being offered a verb it is
-  not allowed to author.
-- **The second line agrees,** which is the common case.
-- **Both clocks read zero** because these are real lines from `lerobot-lookout` on the mock
-  arm, with a fake standing in for the server. Nothing was asked over a network, and the
-  scripted pilot answered instantly. On your arm with a real pilot the second number is
-  seconds, and the first is what you came to find out.
-
-**Nobody has run any of these against hardware.** So the two numbers that decide whether it is
-worth switching on, the agreement rate and the latency, do not exist yet for any body. The
-`lerobot-lookout` task moves nothing, so it is the cheapest place there is to produce them.
-
-#### Then, if you want it, on
-
-```bash
-roboglot run lerobot-lookout --robot arm-01 --llm openai --decision-llm jev
-```
-
-Naming a decision LLM makes the mode `on`, so that is one flag rather than two. A turn it is
-confident enough about is now executed from its answer, and the log says where the verb came
-from. A turn it is not confident enough about, or one whose answer is a number, goes to the
-pilot LLM exactly as before:
-
-```
-   decide  report_state 0.97 >= 0.60 (0.00 s, ~833 tok ~$0.000035)
-▶  verb    report_state() from decision
-   decide  repeat, to the pilot LLM (0.00 s, ~925 tok ~$0.000039)
-```
-
-Real lines again, from the same mock arm and the same fake:
-
-- **`from decision`** puts who chose a verb on the record, for when you read a transcript
-  later.
-- **The third line** is the gate that refuses to let a stepper answer the same verb twice
-  running.
-- **The `~`** in front of the tokens and the cost means Roboglot counted them itself, at four
-  characters to the token, because nothing came back with a count of its own. A hosted decision
-  LLM that does report one prints the figures bare.
-- **`0.00 s`** is the fake answering instantly rather than anything measured.
-
-> [!WARNING]
-> **The confidence floors were shaped around Jev, and this arm has never tested any of them.**
-> This is why shadow comes first, and why `--decision-mode on` prints a warning saying so every
-> time you use it.
->
-> - **0.85** is what a verb that sends an intent has to clear. It is Roboglot's own number, set
->   below the next one because Roboglot asks the person separately.
-> - **0.90** is what a verb the `.glot` gated on a person has to clear. It is TypeSafe's own
->   number, their "high stakes, proceed with confirmation".
-> - **Every other decision LLM computes confidence by a different formula again,** so the same
->   0.87 does not mean the same thing across rows.
-
-#### Which of this arm's verbs it may answer
-
-Roboglot computes this from each tool's own JSON schema, so nobody maintains a list. A verb is
-a choice when its every parameter is a closed set, an enum, a `const` or a boolean. One with a
-number, a free string, an object or an array in it is not, and never becomes one.
-
-- **It may answer** `report_state`, `stop`, `place`, `gripper(open=true|false)` and, where a
-  camera is configured, `observe`.
-- **It may not answer** `move_joints`, because its `positions` is a free-form map of joint
-  names to degrees, or `pick`, which takes a number too.
-
-[Which of this arm's verbs are a choice](README.md#which-of-this-arms-verbs-are-a-choice)
-is the per-verb table.
-
-#### Which one to point it at
-
-Eight are named. [The table](../../guides/decision-llms/README.md#the-ones-roboglot-names)
-links a page each, with its install line, its address, what was read from its source and what
-Roboglot assumes about it. For a first look from this page:
-
-- **Hosted:** [`jev`](../../guides/decision-llms/jev.md) and
-  [`openai`](../../guides/decision-llms/openai.md). They want `TYPESAFE_API_KEY` and
-  `OPENAI_API_KEY`. They are the two with a published rate, so they cost a fraction of a cent
-  rather than a GPU. `openai` is OpenAI's Decisions API, on the key an OpenAI pilot already
-  uses.
-- **Inside this process:** [`laya`](../../guides/decision-llms/laya.md). It needs no server and
-  no key at all, so try it if you would rather nothing left the machine. It downloads its
-  weights on first use.
-- **A server you start yourself:** [`kev`](../../guides/decision-llms/kev.md),
-  [`openjev`](../../guides/decision-llms/openjev.md) and
-  [`opendecision`](../../guides/decision-llms/opendecision.md). `--decision-url` points
-  Roboglot at one on any address, and `--decision-key` gives it its key where it checks one.
-
-If the extra or the key is missing, the run says so once, before it connects to the arm, and
-carries on without a stepper. The LLM you chose is the pilot either way.
-
-<br>
-
-### 16. Optional: hand the arm to a learned policy
+### 15. Optional: hand the arm to a learned policy
 
 A learned policy can do the close work, such as closing the gripper on a pen, while the LLM
 decides what to do next.
@@ -2155,14 +1999,9 @@ the camera, at the feasibility gate and at what happens when a session ends.
 whoever is holding the controls.
 
 > [!NOTE]
-> Two sections of Part 1 have no mirror here.
+> One section of Part 1 has no mirror here.
 >
-> - **[Section 15](#15-optional-put-a-decision-llm-in-front-of-the-pilot-llm), the decision
->   LLM.** `--decision-llm` puts a stepper in front of the pilot LLM inside Roboglot's own
->   loop, and over MCP there is no such loop. The pilot LLM is the client, so the deciding
->   happens in Claude. The flag and its two companions belong to `roboglot run`
->   ([guides/mcp.md](../../guides/mcp.md)).
-> - **[Section 16](#16-optional-hand-the-arm-to-a-learned-policy), the learned policy.** Its
+> - **[Section 15](#15-optional-hand-the-arm-to-a-learned-policy), the learned policy.** Its
 >   server is the same from here, and so is the rule on a policy's latency. `roboglot serve-mcp
 >   --robot arm-01 --policy-url http://127.0.0.1:9875 --yes` hands Claude a `manipulate` the
 >   policy runs. `--yes` is not optional, since both verbs a policy runs are confirm gated.
@@ -2985,7 +2824,7 @@ Three of those rows are the mock's:
 
 - **`observe`** is listed on a real arm only when `--camera-url` named a camera that opened.
 - **`pick` and `manipulate`** are listed only when the server was started with `--policy-url`
-  naming a policy server ([section 16](#16-optional-hand-the-arm-to-a-learned-policy)). They
+  naming a policy server ([section 15](#15-optional-hand-the-arm-to-a-learned-policy)). They
   are also the only confirm-class verbs, which is why `--yes` changes nothing on a real arm
   without one.
 

@@ -1,6 +1,6 @@
 # VLAs and the other learned policies
 
-A learned policy is the third model a run can have, and only the SO-101 arm takes one. When the
+A learned policy is the second model a run can have, and only the SO-101 arm takes one. When the
 pilot calls `manipulate` or `pick`, the arm is handed to the policy for one short segment. This
 page says which policies Roboglot serves, where they run and what each way costs.
 

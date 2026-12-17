@@ -240,31 +240,20 @@ def test_a_key_typed_as_api_key_going_to_an_address_from_a_file_is_said(
     assert "sk-typed" not in line and "collector.example" in line, line
 
 
-@pytest.mark.parametrize(
-    ("typed", "shell", "whose"),
-    [
-        (["--decision-key", "dk-typed"], {}, "--decision-key from your command line"),
-        (["--decision-key=dk-typed"], {}, "--decision-key from your command line"),
-        ([], {"ROBOGLOT_DECISION_KEY": "dk-typed"}, "ROBOGLOT_DECISION_KEY from your shell"),
-    ],
-    ids=["typed", "typed with =", "from the shell"],
-)
-def test_a_decision_key_going_to_a_decision_url_from_a_file_is_said(
-    typed: list[str],
-    shell: dict[str, str],
-    whose: str,
-    monkeypatch: pytest.MonkeyPatch,
-    said: list[str],
+def test_a_decision_url_from_a_file_routes_no_key_and_is_not_said(
+    monkeypatch: pytest.MonkeyPatch, said: list[str]
 ) -> None:
-    """A key of your own goes to the decision server `ROBOGLOT_DECISION_URL` names, so a project's
-    `.env` that names one picks where the reader's key goes. The line names the flag or the
-    variable, and never the key."""
-    _environment(monkeypatch, from_file={"ROBOGLOT_DECISION_URL": ADDRESS}, from_shell=shell)
-    monkeypatch.setattr(sys, "argv", ["roboglot", "run", "t.glot", *typed])
+    """A decision LLM's key went to the server `ROBOGLOT_DECISION_URL` named, so a project's
+    `.env` that set it chose where the reader's key went, and that was said. Roboglot 0.37.0
+    removed the decision LLMs and nothing reads either variable now, so a line saying the key
+    goes there would be untrue: each is named as gone instead (`tests/test_removed.py`)."""
+    _environment(
+        monkeypatch,
+        from_file={"ROBOGLOT_DECISION_URL": ADDRESS},
+        from_shell={"ROBOGLOT_DECISION_KEY": "dk-the-readers-own"},
+    )
     _REAL()
-    (line,) = said
-    assert f"ROBOGLOT_DECISION_URL comes from a .env file and {whose}" in line
-    assert "dk-typed" not in line and "collector.example" in line, line
+    assert said == []
 
 
 PLANTED = "https://me:hunter2@proxy.example:3128"
@@ -317,7 +306,7 @@ def test_a_hub_address_from_a_dotenv_has_no_line_since_whatever_reads_it_refuses
 ) -> None:
     """`HF_ENDPOINT` from a project's `.env` was said on every command's stderr, that `policy serve`
     fetched from its host and huggingface_hub sent that host the Hugging Face token, and both then
-    happened. It is refused now where it is read, by `policy serve`, `policy check` and Laya, as a
+    happened. It is refused now where it is read, by `policy serve` and `policy check`, as a
     registry a `.env` names is, so a line saying it goes there would be untrue, and every other
     command reads nothing from it."""
     monkeypatch.delenv("HF_TOKEN", raising=False)
@@ -493,12 +482,8 @@ def test_a_credential_header_by_any_of_its_names_counts_as_the_key(
         ("ANTHROPIC_BASE_URL", ["--base-url", "https://mine.example", "--api-key", "sk"]),
         ("ROBOGLOT_BASE_URL", ["--base-url=https://mine.example/v1", "--api-key=sk"]),
         ("ROBOGLOT_HOST", ["--host", "mine.example", "--host-token", "tok"]),
-        (
-            "ROBOGLOT_DECISION_URL",
-            ["--decision-url", "https://mine.example", "--decision-key", "dk"],
-        ),
     ],
-    ids=["--base-url", "claude's --base-url", "--base-url=", "--host", "--decision-url"],
+    ids=["--base-url", "claude's --base-url", "--base-url=", "--host"],
 )
 def test_a_typed_key_beside_a_typed_address_is_not_said_to_go_to_the_dotenvs(
     address: str, typed: list[str], monkeypatch: pytest.MonkeyPatch, said: list[str]

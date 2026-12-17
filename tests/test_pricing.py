@@ -353,12 +353,12 @@ def test_a_cost_keeps_more_places_than_it_prints_so_a_sum_of_them_is_not_biased(
     """The precision a figure is SHOWN at and the precision it is ACCUMULATED at are different
     questions, and answering them with one number put a systematic error on every run.
 
-    A stepper question costs about $0.000022. Rounded to the six places `fmt_usd` prints, each
-    one gains a fraction of a percent in the same direction, and a run of them carries that
-    bias multiplied by its number of turns rather than averaging it out. It was measured at
-    just over two percent on a real shadow run, against the one ratio the stepper exists to
-    demonstrate. So the arithmetic keeps nine places and the reader is given six."""
-    price = Price(0.042, 0.0, source="published")
+    A few hundred tokens to a cheap LLM cost about $0.000022. Rounded to the six places
+    `fmt_usd` prints, each such call gains a fraction of a percent in the same direction, and a
+    run of them carries that bias multiplied by its number of turns rather than averaging it
+    out. It was measured at just over two percent on a real run. So the arithmetic keeps nine
+    places and the reader is given six."""
+    price = Price(0.042, 0.0, source="--price")
     one = cost_usd({"input_tokens": 527}, price)
     assert one == 0.000022134, "the real figure, not the printed one"
     assert fmt_usd(one) == "$0.000022", "and six places is still what a person is shown"
@@ -374,7 +374,7 @@ def test_a_real_cost_below_the_printing_floor_is_not_recorded_as_zero() -> None:
     """`fmt_usd` has a `<$0.000001` branch for a bill too small to print, and while the
     arithmetic rounded to six places that branch was unreachable: anything smaller had already
     become exactly 0.0 and read as free. One token of a cheap LLM is a real charge."""
-    dust = cost_usd({"input_tokens": 1}, Price(0.042, 0.0, source="published"))
+    dust = cost_usd({"input_tokens": 1}, Price(0.042, 0.0, source="--price"))
     assert dust > 0
     assert fmt_usd(dust) == "<$0.000001"
 
@@ -396,9 +396,9 @@ def test_a_run_that_genuinely_cost_nothing_is_a_plain_dollar_zero() -> None:
     assert fmt_usd(-1.0) == "$0"
 
 
-def test_a_stepper_sized_amount_keeps_the_digits_that_make_it_visible() -> None:
-    """One Jev question is $0.000022, and four decimal places would print `$0.0000`, which
-    reads as free."""
+def test_an_amount_in_millionths_keeps_the_digits_that_make_it_visible() -> None:
+    """A few hundred tokens to a cheap LLM are $0.000022, and four decimal places would print
+    `$0.0000`, which reads as free."""
     assert fmt_usd(0.000022) == "$0.000022"
     assert fmt_usd(0.000001) == "$0.000001"
 

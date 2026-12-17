@@ -1,6 +1,18 @@
 # ADR-0054: A reflex may look through a decision LLM
 
-**Status:** accepted · **Date:** 2026-10-19 · Amends [ADR-0003](0003-three-loops.md) (a composite verb never calls the *pilot*, and the steering tier gains a loop that asks a decision LLM), [ADR-0008](0008-perception-features-not-frames.md) (a decision LLM may be shown the primary frame inside `watch`, on a run that says so) and [ADR-0012](0012-safety-executor.md) (a `stop` from any caller ends a verb that asks) · Implemented in `roboglot/verbs/watch.py` and `roboglot/agent/decision/eyes.py`, with changes in the executor, the registry, the loop, the CLI, `roboglot log` and the Microduck adapter · Documented in [docs/adapters/microduck/README.md](../adapters/microduck/README.md#watch-a-head-that-keeps-something-in-view)
+**Status:** superseded · **Date:** 2026-10-19 · Amends [ADR-0003](0003-three-loops.md) (a composite verb never calls the *pilot*, and the steering tier gains a loop that asks a decision LLM), [ADR-0008](0008-perception-features-not-frames.md) (a decision LLM may be shown the primary frame inside `watch`, on a run that says so) and [ADR-0012](0012-safety-executor.md) (a `stop` from any caller ends a verb that asks) · Implemented in `roboglot/verbs/watch.py` and `roboglot/agent/decision/eyes.py`, with changes in the executor, the registry, the loop, the CLI, `roboglot log` and the Microduck adapter · Documented in [docs/adapters/microduck/README.md](https://github.com/rokbenko/roboglot/blob/v0.35.0/docs/adapters/microduck/README.md#watch-a-head-that-keeps-something-in-view)
+
+**Superseded 2026-12-17:** the Microduck's `watch` verb was removed from Roboglot, at its owner's
+word, with every decision LLM: `roboglot/verbs/watch.py`, `roboglot/agent/decision/eyes.py`,
+`VerbRegistry.remove`, the bundled task `microduck-watch`, and the records `watch_tick`,
+`watch_frame` and `sent/watch-NNNN.jpg`. Everything below is left as the record of what 0.20 to
+0.36 shipped, and none of the verb, its control law or its records applies to the current tree.
+What it added to [ADR-0012](0012-safety-executor.md) stays in `roboglot/verbs/registry.py`: a
+verb may read a stop asked for from beside it (`VerbContext.interrupted`), as `move`, `go_to`,
+`search_scan` and `approach_and` do since
+[ADR-0067](0067-a-stop-ends-the-verb-beside-it-and-a-newer-command-ends-the-one-it-finds-moving.md).
+The Microduck's verbs are now `sit stand stand_up kick grab gaze quack` and `say`. See the
+CHANGELOG's Unreleased entry for the removal.
 
 **Amended 2026-10-26 by [ADR-0067](0067-a-stop-ends-the-verb-beside-it-and-a-newer-command-ends-the-one-it-finds-moving.md):**
 `move`, `go_to`, `search_scan` and `approach_and` ask too, so the line below that only `watch`

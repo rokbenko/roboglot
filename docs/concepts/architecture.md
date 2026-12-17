@@ -81,9 +81,8 @@ A person driving with `roboglot drive` is a loop above deliberation, at a person
 ([ADR-0065](../adr/0065-a-person-drives-one-robot-a-command-at-a-time.md)):
 
 * A line that names a call goes to the executor with no LLM call at all.
-* A line a decision LLM can place costs one closed question.
-* Only a goal reaches the pilot, which flies it as a whole deliberation loop of its own on the
-  body the session holds.
+* Any other line reaches the pilot as a goal, which it flies as a whole deliberation loop of its
+  own on the body the session holds.
 
 ### A learned policy on the arm
 
@@ -242,7 +241,7 @@ For people who read the code. The larger parts are opened up
 | `adapters/microduck/` | The duck's own package, `roboglot_microduck`, holding what only a Microduck has. `transports/` holds `jsonrpc` over `robotd`'s unix socket (experimental), the client for `mapd`, the duck's onboard map (UNVERIFIED), and the factory that picks a backend, the core's `mock` or `jsonrpc`. `upstream_api.py` is the only file allowed to spell a Microduck upstream method, `mapd_upstream_api.py` the only one allowed to spell a `mapd` name, and `rl_upstream_api.py` the only one allowed to spell a `microduck_rl` name. `webrtc.py` is the camera peer behind `roboglot[microduck-camera]`. |
 | `adapters/lerobot/` | The arm's own package, `roboglot_lerobot`: its driver, mock, verbs and learned policy ([files](#adapterslerobot)). |
 | `roboglot/upstream.py` | `UpstreamRef`: one upstream name and whether it is VERIFIED or UNVERIFIED, with its source. Every adapter's `upstream_api.py` is a list of these, so the type belongs to no robot. It lived in the Microduck's own file until the packages split, which made an arm import a duck to cite LeRobot ([adapters/status.md](../adapters/status.md), [ADR-0022](../adr/0022-per-adapter-upstream-refs.md)). |
-| `roboglot/verbs/` | The verbs. `core.py`: those any robot can carry and what each requires. `aliases.py`: the one alias table. `registry.py`: built from a manifest at connect time. `learned.py`: the v2 interface. [`watch.py`](#watchpy): the engine of a head reflex. |
+| `roboglot/verbs/` | The verbs. `core.py`: those any robot can carry and what each requires. `aliases.py`: the one alias table. `registry.py`: built from a manifest at connect time. `learned.py`: the v2 interface. |
 | `roboglot/safety.py` | The layer that does not trust the LLM: `Executor`, `Budget`, `Heartbeat`, `KillSwitch`. Preconditions arrive from the adapter; the executor spells none. |
 | `roboglot/verdict.py` | Whether this body can do this task at all: the words a pilot says it in, which verbs wait for the answer, and the matcher that says which other body could. Read by the prompt, the executor, the loop and the MCP server, so a refusal is worded the same in each ([ADR-0032](../adr/0032-datasheets-and-the-verdict.md)). |
 | `roboglot/transport/` | The backend layer every body is built on: the `RobotTransport` protocol (frames in, state in, intents out, plus a heartbeat, a stop and time) and the `mock`, a scripted transport with grey frames. The mock stayed in the core when the duck's transports left, because it was never the duck's: the Microduck runs on it as it is, and the Open Duck's mock builds on it. What the other mocks with a camera draw, a floor, a sky and an orange ball in the colours the colour detector is tuned to, comes from `roboglot/perception/palette.py`. |
@@ -250,7 +249,6 @@ For people who read the code. The larger parts are opened up
 | `roboglot/perception/host.py` | `HostDetector`, named `yolo@host`: the primary frame sent to the board's daemon as one JPEG, and the boxes that come back ([rules](#roboglotperceptionhostpy)). |
 | `roboglot/agent/` | The loop, the prompts, the transcript, and one provider per vendor behind `LLMProvider` ([files](#roboglotagent)). |
 | `roboglot/agent/providers/pricing.py` | Tokens into dollars: the rate a run is costed at and the arithmetic that turns a `Usage` into a figure, by [these rules](#which-rate-a-run-is-costed-at). Standard library and the catalogue only, because it sits beside the module every `--help` and every press of TAB already imports. |
-| `roboglot/agent/decision/` | The optional discrete stepper, `roboglot run --decision-llm` ([files](#roboglotagentdecision), [guides/decision-llms/README.md](../guides/decision-llms/README.md), [ADR-0040](../adr/0040-a-discrete-stepper-in-front-of-the-pilot-llm.md)). |
 | `roboglot/log.py` | The run narrating itself: `LogEvent`, the `EventLog` that fans out to the transcript and to any number of views, the transport wrapper that turns every intent into an event, and the renderer both surfaces share ([ADR-0029](../adr/0029-tracing.md)). |
 | `roboglot/memory.py` | What a robot keeps between runs: one JSONL file per `adapter:backend`, or per registered robot name, with the notes the pilot saved (`remember`) and an episode per run; rendered into the prompt next time ([guides/memory.md](../guides/memory.md), ADR-0025, ADR-0034). |
 | `roboglot/registry.py` | The robots you have named and the teams you made of them: `robots.json` and `teams.json` under `~/.roboglot`, strict reads, atomic writes, and `--robot NAME` resolution ([guides/registry.md](../guides/registry.md), ADR-0034). |
@@ -366,13 +364,6 @@ In `policy/`, the arm's [learned policy](#a-learned-policy-on-the-arm), nothing 
 * **`policy/upstream_api.py`:** every LeRobot policy name either end relies on, read at the
   v0.7.0 tag.
 
-#### `watch.py`
-
-`watch` keeps a described thing in view. It asks a decision LLM where it is in each frame, and
-turns the head by a law of its own. It is not a core verb: a body gives it to itself with its
-own head's numbers, the Microduck alone so far
-([ADR-0054](../adr/0054-a-reflex-may-look-through-a-decision-llm.md)).
-
 #### `roboglot/perception/host.py`
 
 * **The boxes** become detections in `detections_from_boxes`, the function the in-process YOLO
@@ -415,39 +406,6 @@ own head's numbers, the Microduck alone so far
   It answers `uncertain`, tells the arm's policy each instruction with one `manipulate` apiece,
   and declares from what a person said about the arm (`RunConfig.judge`, which the loop asks
   and records as a `judge` prompt). So its run succeeds only on a person's yes.
-
-#### `roboglot/agent/decision/`
-
-Ten modules beside `__init__.py`. None imports `typesafe_sdk`, `openai` or `laya` at module
-scope: the loop imports this package on every run and must not pay for a backend that is not in
-the run.
-
-* **`catalogue.py`:** every decision LLM Roboglot can name, as data, importing none of them.
-  Every row has a page under `docs/guides/decision-llms/`, linked from [the hub's
-  table](../guides/decision-llms/README.md#the-ones-roboglot-names).
-* **`base.py`:** the one-method `DecisionLLM` protocol every backend answers, the
-  `SeeingDecisionLLM` that may also be handed a camera frame, and the three ways one can be
-  absent.
-* **`factory.py`** resolves the five flags and their six variables and builds one. Its
-  `sends_your_key` is the rule for the key of a server of your own, which goes in the word
-  `local`'s place and never to TypeSafe's hosted API or one of OpenAI's hosts.
-* **`frames.py`:** what a decision LLM that may see is shown, one JPEG of the primary camera a
-  turn, and the copy kept of it. Its `may_send_frames` is the one gate every frame passes, true
-  of `decisions_api.py`'s client alone, built to see, at OpenAI's own hosts.
-* **`systemone.py`:** the HTTP client every System One server speaks to, hosted or your own.
-* **`decisions_api.py`:** the client for OpenAI's `POST /v1/decisions`. It translates the
-  questions out and the answers back, decides where `OPENAI_API_KEY` may go, and is the one
-  client that may be handed a camera frame.
-* **`laya.py`:** the one that runs in this process instead.
-* **`commands.py`:** `roboglot drive`'s fast lane: one closed question about which of a body's
-  calls or presets a person's line means, held to the stepper's floors and its second.
-* **`eyes.py`:** what the Microduck's `watch` looks through, built only through that same gate.
-  It keeps each frame it hands over and names it in the record.
-* **`stepper.py`:** the half that belongs to none of them. It decides which of a body's tools
-  are a *choice* rather than a number, from each tool's own JSON schema alone. So `move_joints`
-  is refused on every arm, and a body Roboglot has never shipped is classified as the eight are.
-  It builds the named text state and the questions, shows the camera beside that state on a run
-  with `--decision-frames`, and reads the answer against a confidence floor per verb class.
 
 #### `roboglot/answers.py`
 
@@ -607,8 +565,6 @@ the primary first → `detector.detect()` on the primary → `[Detection]`.
   so it goes to `runs/<ts>/images/`, numbered in the order the flags were given:
   `00-sketch.png`. It is the re-encoded PNG the pilot LLM was actually sent rather than the
   file on disk, so an argument about a run afterwards is held over the picture the pilot saw.
-* **On a run with `--decision-frames`,** the JPEG the decision LLM is shown is saved beside the
-  step's own picture under the same number, `0000-decision.jpg`.
 
 ### 2. Think
 
@@ -628,24 +584,6 @@ on every one.
 
 **A task picture** rides on the first observation and only that one, and the trim never takes
 it. So the thing the task is about is still in front of the LLM at the last step.
-
-#### With a decision LLM in front
-
-With `--decision-llm` the optional discrete stepper is asked first. In
-`--decision-mode shadow`, where its answer changes nothing, it is asked beside the provider's
-call instead ([guides/decision-llms/README.md](../guides/decision-llms/README.md)).
-
-* **It is offered** only the calls the executor would run *this* turn: the ones the allowlist
-  permits, whose parameters are a closed set, and which are not waiting on a feasibility
-  verdict.
-* **Where it is confident enough,** the turn ends there and the provider is not called at all.
-  Where it is not, or where the right answer is a number or a sentence, the provider is called
-  exactly as above.
-* **A turn it answered** appends nothing to the history the provider is handed, because the
-  provider said none of it. The pilot LLM is told what happened in one line, on the next
-  observation it is actually shown.
-* **With `--decision-frames`,** the one decision LLM that may see, `openai` at OpenAI's own
-  hosts, is also shown the primary camera's picture beside its state, and nothing else is.
 
 ### 3. Enforce
 
@@ -716,12 +654,7 @@ One JSON object per line, `{"t": seconds, "kind": ..., ...}`. The larger kinds a
 | `llm_request` | what was sent to the pilot LLM ([fields](#llm_request-and-llm)) |
 | `llm` | what the pilot LLM answered, how long it took and what it cost ([fields](#llm_request-and-llm)) |
 | `enforce` | zero tool calls (re-prompt) or several (first only), and `reason` where the re-prompt says why: an answer the output limit cut off, or a local LLM's text that was no call |
-| `decision` | what the optional discrete stepper was asked and answered, one per turn it was asked, in both of its modes ([fields](#decision)) |
-| `decision_frame` | a frame about to be shown to the decision LLM, one per frame a turn is about to hand over, on a run that shows it the camera: the turn's `step` and the frame's `frame` block, the same one that turn's `decision` row carries. Written and flushed before the request that carries the frame is handed over, so the record names the frame even when the process dies while the request is out |
-| `decision_shadow` | what the stepper would have chosen beside what the pilot LLM actually chose on the same reading ([fields](#decision_shadow)) |
-| `watch_frame` | a frame the Microduck's `watch` hands to the client, one per frame ([fields](#watch_frame-and-watch_tick)) |
-| `watch_tick` | one look `watch` took, written whatever ended the look ([fields](#watch_frame-and-watch_tick)) |
-| `verb_start` | a verb beginning: name as called, canonical name, params, whether it is nested inside a composite, and `picked_by`, the decision LLM that read a person's words as this call, where drive's fast lane took it unasked. Its source is `agent` · `mcp` · `person` · `cli` · `decision` · `peer`. `person` is a line `roboglot drive` read at the keyboard and `cli` one it read from a pipe or a file, `decision` is a verb the discrete stepper chose and the pilot LLM never saw, and `peer` one the courtesy handler ran for a robot met over Robot Passport |
+| `verb_start` | a verb beginning: name as called, canonical name, params, and whether it is nested inside a composite. Its source is `agent` · `mcp` · `person` · `cli` · `peer`. `person` is a line `roboglot drive` read at the keyboard and `cli` one it read from a pipe or a file, and `peer` one the courtesy handler ran for a robot met over Robot Passport |
 | `gate` | one per executor rule that fired, with the reason and, where it matters, the robot state that caused it: `abort` · `allowlist` · `unknown` · `peer` · `paused` · `verdict` · `params` · `confirm` · `budget` · `abort_when` · `precondition` · `dry_run` · `cancelled` · `preempted` · `stopped` · `segment` ([more](#gate)) |
 | `prompt` | a question a **person** was put at the terminal, and what they answered: `what` (`confirm` · `decide` · `acknowledge` · `hand_off` · `release` · `judge`), the `question` in the words it was asked in, and the `answer`, with `channel: onboard` where it was `roboglot onboard goal`, and nothing where the terminal was. Written only where somebody was really there ([more](#prompt)) |
 | `intent` | every command sent to the robot: kind, params, whether it was accepted, and the robot's own clock when it has one. `accepted: false` is a stop refused or never sent. A stop that went out and is not known to have arrived is `accepted` with `stop_unconfirmed: true` and the transport's reason, which `roboglot log` draws as a warning of its own, `stop went out but is not known to have reached the body: ...`. One the robot took and goes on driving itself past is `accepted` with `stop_driven_on: true`, drawn `stop went out, and the robot may still be driving itself: ...` |
@@ -730,7 +663,7 @@ One JSON object per line, `{"t": seconds, "kind": ..., ...}`. The larger kinds a
 | `assess` | the pilot's feasibility verdict on this task against this body: the word, the reason, the datasheet fields it read, what it estimated about the world and how, and what the task would need. Then the answer to a doubt it raised (`human`) and what gave it (`answered_by`: a person, `--yes`, a team's standing answer, a pipe, or another standing answer), or what the prompt raised where nothing answered (`raised`), and whether the run ends there |
 | `talk` | one pilot to another in a team, or to a robot it met over Robot Passport: who said it, to whom (a member name, `all`, or the name a robot nearby is shown under), the words, and whether the message was accepted. Sent through the `tell` tool, so it moves nothing and counts as no step ([guides/team.md](../guides/team.md), [passport/roboglot.md](../passport/roboglot.md)) |
 | `nearby` | a robot met during a run on a robot that runs `roboglot onboard`, a meeting or a goal: what happened (`met`, `said`, `left`, `quiet`), the name the pilot knows it by (`robot`), the name it gave itself (`calls_itself`), its tier, and what it said. A stranger's words are included, and go to this record for a person and never to the pilot ([passport/security.md](../passport/security.md#prompt-injection)) |
-| `command`, `fast`, `routed`, `started`, `ended`, `brake`, `goal_start`, `goal_end` | what became of each line, only in a `roboglot drive` session's record ([each](#the-records-of-a-drive-session)) |
+| `command`, `routed`, `started`, `ended`, `brake`, `goal_start`, `goal_end` | what became of each line, only in a `roboglot drive` session's record ([each](#the-records-of-a-drive-session)) |
 | `hand_off` | the moments where the arm belongs to a person rather than to the pilot, only on a `--by-hand` run ([stages](#hand_off)) |
 | `release` | the two questions put at the end of a run whose last rest move missed while the arm still answered, with a person at the terminal ([stages](#release)) |
 | `declare`, `memory`, `note`, `frame`, `run_end` | the pilot LLM's verdict, a saved note, a free-text line, a captured frame (one record per camera, each naming its own, on a body with several), and the summary, which is `summary.json` verbatim ([fields](#run_end-and-summaryjson)) |
@@ -749,7 +682,7 @@ writes:
 * **`run_name`:** what the run was called, the text as it was typed rather than the slug the
   directory got.
 * **`command`:** the command that started it, as a list. The value of `--api-key`, `--token`,
-  `--host-token`, `--policy-token` and `--decision-key` is replaced by `***`, and a URL flag's
+  `--host-token` and `--policy-token` is replaced by `***`, and a URL flag's
   password and credential-named query parameters with it (see [SECURITY.md](../../SECURITY.md)).
 * **`version`:** the version that ran it.
 * **`started_at`:** when `t = 0` was, the [one absolute time](#what-time-a-record-was-written)
@@ -768,21 +701,9 @@ writes:
 
 Some runs add more:
 
-* **A stepper that ran, or a pilot that could call `watch`,** adds `decision_price`, its rate,
-  and `decision_llm`, which one answered, as `{name, llm_id, url, frames}`. The url is redacted
-  as in `command`, and is there because `jev-1.13.0` alone could not tell a reader whether that
-  was TypeSafe's API or a server on the bench. `frames` says whether the run was set to show it
-  the camera.
 * **`--host`** adds `host`: the board's `address`, the daemon's `daemon_version`, its
   `capabilities`, its detector's model and device under `detect`, and `camera_role`, `primary`
   or `extra view`, when its camera joined the body.
-* **A pilot that could call the Microduck's `watch`** adds `watch`:
-  * the decision LLM it looks through (`llm`, `llm_id` and `url`),
-  * the frame it sends (`max_side_px`, `quality`, `detail`) and where each is kept (`kept_as`),
-  * the `lens` it turns the head through, as `{deg, assumed, warning}`, with `assumed` naming
-    the assumption where nobody measured it,
-  * the `head` it holds the head to,
-  * the bounds on a call (`min_period_s`, `max_looks`, `max_duration_s`, `answer_timeout_s`).
 * **A pilot that warms its client while the robot connects** adds `pilot_warm`, what had become
   of that by the time the run started. It is `{ok: true, s}`, `{failed, s}` with the
   exception's type, or `{finished: false}` for one still going, which nothing waits for.
@@ -816,129 +737,11 @@ Some runs add more:
   the same turn again.
 * **`attempt`,** on every try of a turn after its first, the one that answered included.
 
-#### `decision`
-
-The fields are the same in both modes, so a `--decision-mode on` row and a
-`--decision-mode shadow` row can be read against each other
-([guides/decision-llms/README.md](../guides/decision-llms/README.md)). In `on` the stepper is
-asked first, so the row comes before the turn's `llm_request`, where the turn has one. In
-shadow it is asked beside the pilot LLM's call, so the row comes after the turn's `llm`.
-
-* **The question:** the labels it was offered, how large the state was and which fields were
-  trimmed to fit.
-* **The answer:** the label it chose, the whole probability distribution, its confidence, the
-  floor that applied, the two Noul values and how long it took. The label is null where it
-  chose none, because `next_verb` was declined, never answered or answered with no label.
-* **The gate that fired:** `taken` · `below_floor` · `shadow_only` · `escalate` · `repeat` ·
-  `handover` · `refused` · `unreadable` · `done` · `need_human` · `not_offered` ·
-  `state_too_large` · `error` · `interrupted`.
-
-Of those:
-
-* **`shadow_only`:** a `manipulate` that cleared every other gate and is never taken.
-* **`refused`:** a question the decision LLM declined rather than answered, named in `refused`.
-* **`error`:** a call that failed, [named in `error`](#what-error-says).
-* **`interrupted`:** a call cut off by a second Ctrl-C, a team's cancel or, in shadow, the end
-  of the pilot LLM's call beside it, with which the run ended. It is named in `error` the same
-  way.
-
-**What the question cost** is four fields:
-
-* **`usage`:** the tokens it spent.
-* **`usage_estimated`:** true where the server reported no count of its own and Roboglot fell
-  back to the state plus the questions at four characters to the token. An estimate a reader
-  cannot tell from a measurement is worse than no number at all.
-* **`cost_usd`:** at whatever rate that decision LLM was resolved to, which for every server
-  you run yourself is the self-hosted `$0`.
-* **`idle_s`:** the seconds between the end of the stepper's previous request and the start of
-  this one. It tells a turn that had to open a new connection from one that reused an open one.
-  It is null on the first request, and on the one after a request that failed, which may have
-  taken its connection with it.
-
-Those four are absent on a turn that never handed its questions over, because a machine with no
-client installed owes nobody anything: every `not_offered` and `state_too_large` gate, and a
-call that failed before it did. A call that failed after carries all four, one to a server that
-refused the connection included, because from here that cannot be told from one a server took
-and then failed.
-
-**On a run with `--decision-frames`** every row also carries two more:
-
-* **`frame`:** null where no frame went with the turn, and otherwise the one that did, as
-  `{camera, media_type, width, height, bytes, detail, sha256, path, kept}`. Its bytes are never
-  in it. Its copy is written as `frames/NNNN-decision.jpg` before the request that carried it,
-  and `kept` is false where the disk refused that copy.
-* **`frame_skipped`:** why, on a turn asked without one.
-
-##### What `error` says
-
-The exception's type, and its HTTP status where it carries one, and never its message, where an
-SDK puts the server's reply. Only Roboglot's own words are given:
-
-* `no answer within 1.0 s`, where the stepper's own second ran out and on no other turn.
-* What Roboglot says about a reply it could not read (`UnreadableReply`), which names the type
-  of what came back and nothing it said.
-* For the decision LLM in this process, where work an earlier turn started went on past its
-  second, `Busy: the load of the decision LLM's weights was still running` or
-  `Busy: a forward pass an earlier turn started was still running`.
-
-#### `decision_shadow`
-
-Written after that step's `llm` record, on `--decision-mode shadow`, and on `on` for a turn
-that offered a `manipulate` the stepper may never take. A shadow run changes nothing, so this
-is the only mark it leaves.
-
-* **The choice:** `decision_choice`, `decision_confidence` and `decision_gate`.
-  `decision_choice` is null where the stepper chose nothing, and the gate says why. A row whose
-  gate is `refused` has `refused`, the questions declined.
-* **Whether they agree,** on the whole call, since `gripper(open=true)` and
-  `gripper(open=false)` are opposite instructions that share a name. `same_verb` records the
-  coarser comparison beside it.
-* **Whether the stepper cleared its floor:** `would_have_acted`.
-* **What each cost** in seconds and in dollars: `llm_latency_s` with `llm_usage` and
-  `llm_cost_usd` for the pilot LLM, `decision_latency_s` and `decision_cost_usd` for the
-  stepper. That is the ratio the whole mode exists to measure, and the one
-  [guides/decision-llms/README.md](../guides/decision-llms/README.md) could previously only
-  reach by arithmetic. Either of the two dollar figures can be null, the pilot LLM's where
-  nobody publishes a rate for it and the stepper's where the turn never handed its questions
-  over.
-
-#### `watch_frame` and `watch_tick`
-
-`watch_frame` is written through to the file before the request that carries the frame is
-handed over. So a process killed with that request out has recorded the frame.
-
-* **`call` and `n`:** which of the run's calls it belongs to, and which look of that call.
-* **`frame`:** the [block](#decision) a stepper turn's frame has. `path` is the copy kept
-  beside the transcript as `sent/watch-NNNN.jpg`. `kept` is false where the disk refused it,
-  which then leaves no partial copy behind.
-
-`watch_tick` is what came of the look
-([adapters/microduck/README.md](../adapters/microduck/README.md#watch-a-head-that-keeps-something-in-view)):
-
-* **Which look:** `call`, `look` (the run's count) and `n` (the call's), and the `frame` it
-  sent where it sent one.
-* **Its `gate`:** `seen` · `unsure` · `out_of_view` · `unreadable` · `refused` · `error` ·
-  `stale`.
-* **`where` and `height`,** as `{gate, choice, confidence, probabilities, at, spread, mass,
-  out_of_view}`. The `confidence` is the vendor's own and never gated on.
-* **The turn it asked for:** `move` (`d_yaw_deg`, `d_pitch_deg`), where the head was sent
-  (`yaw_deg`, `pitch_deg`), whether it `moved`, whether it wanted past the head's reach
-  (`edge`) and whether the body answered `clamped`. `head` is the four joints robotd answered
-  the look with, where it says.
-* **What it took:** `latency_s`, `usage`, `usage_estimated` and `cost_usd`, billed as a stepper
-  turn is.
-* **`error`:** for a request that failed, its exception's type and its HTTP status and never
-  its message. For a stale look, Roboglot's own words for why no frame came and never the
-  camera's. For a look in which something raised, its type.
-* **`streak`:** the looks in a row counted toward each exit (`lost`, `edge`, `errors`,
-  `stale`).
-* **`ended`,** on the look that ended the call.
-
 #### `gate`
 
 * **`params` `ignored`** is a `stop` sent with arguments it takes none of, which ran anyway.
-* **`verdict` `allowed`** is a call a person or a pipe named in `roboglot drive`, or a decision
-  LLM read their words as. It stands for the verdict for it alone
+* **`verdict` `allowed`** is a call a person or a pipe named in `roboglot drive`. It stands for
+  the verdict for it alone
   ([ADR-0066](../adr/0066-a-persons-command-is-the-verdict-for-its-own-call.md)).
 * **`preempted`:** a verb a newer command ended
   ([ADR-0067](../adr/0067-a-stop-ends-the-verb-beside-it-and-a-newer-command-ends-the-one-it-finds-moving.md)).
@@ -975,12 +778,9 @@ Each line of a `roboglot drive` session leaves a trail of these
 ([guides/drive.md](../guides/drive.md#the-record)):
 
 * **`command`:** the line as it arrived (`n`, `text`, `by`, `channel`).
-* **`fast`:** the fast lane's question where it put one, with the line it was asked about
-  (`said`), the `choice`, `confidence`, `probabilities`, `floor`, `class` and `gate` its answer
-  came to, and the `latency_ms` it took.
-* **`routed`:** the lane that took it (`brake` · `session` · `exact` · `fast` · `pilot` ·
+* **`routed`:** the lane that took it (`brake` · `session` · `exact` · `pilot` ·
   `refused` · `dropped` · `error`) with its `latency_ms`, and the call it came to with its
-  `verb`, `arguments`, `label`, `preset` and the fast lane's `gate`.
+  `verb`, `arguments`, `label` and `preset`.
 * **`started`:** the call's start, with `to_start_ms`.
 * **`ended`:** how the line ended (`outcome`, `summary`).
 * **`brake`:** every brake (`why`, `channel`, `by`, `brake_ms`).
@@ -1069,14 +869,6 @@ failed because it stopped answering or on a call that never came back, or over a
   answers on its own. A team root writes them here first hand, having no `run_start` of its
   own.
 * **`log_dropped`:** events a view raised on and never showed.
-
-**A `decision` block** is the stepper's own bill, with which decision LLM answered, in which
-mode, at which url and for what. `errors` and `refusals` are how many of its turns failed and
-how many had a question declined. `frames` and `frames_sent` say whether it was shown the
-camera and how many frames went.
-
-**A `watch` block** is that verb's own, on a run whose pilot could call `watch`. Its bill is
-folded into the decision block's `usage` and `cost_usd`.
 
 **A `policy` block** is there only when the run's arm had a policy. It holds what `run_start`
 said about the server, and then counts and names alone, never an action:
@@ -1254,9 +1046,7 @@ Beside the clocks the summary has three more sets of figures:
   `llm_latency_max_s`, only on a run whose LLM answered at least once. They go by nearest rank,
   so every figure is a call that happened. Nine quick answers and one that hung add up like ten
   average ones, and these tell the two apart. A call that raised stays in `llm_latency_s` and
-  in no percentile, since its seconds are how long a failure took. The `decision` block carries
-  the same three for the stepper's answered requests, as `latency_p50_s`, `latency_p90_s` and
-  `latency_max_s`.
+  in no percentile, since its seconds are how long a failure took.
 - **When the robot first moved,** the wait a person standing by the robot feels first
   ([ADR-0064](../adr/0064-a-run-says-where-its-seconds-went-and-waits-for-less.md)).
   `first_motion_s` is when the first verb that moved the body went to the transport, on the
@@ -1316,18 +1106,6 @@ rather than by any table. An override beats `fake` as well on purpose: pricing a
 is how the whole cost path gets exercised end to end with no key and no bill. `--price` is
 there for a paid OpenAI-compatible endpoint behind `--llm local --base-url`.
 
-**The discrete stepper** bills separately at its own rate
-([guides/decision-llms/README.md](../guides/decision-llms/README.md)):
-
-* TypeSafe's published one for `jev` with no `--decision-url`,
-* OpenAI's for `openai` at OpenAI's own address,
-* the self-hosted `$0` for every server you run yourself, either of those two at an address of
-  yours included. A machine of your own bills you in electricity rather than in tokens.
-
-`ROBOGLOT_DECISION_PRICE` overrides it in the same syntax. A paid endpoint behind
-`--decision-llm local` needs it, and so does one of OpenAI's regional hosts, whose premium
-OpenAI publish for no Decisions row.
-
 > [!NOTE]
 > A rate Roboglot does not have records `null` and prints `cost unpriced`, never `0`. Three of
 > the catalogue's 122 LLMs are unpriced today, all of them Cohere's Command A family, for which
@@ -1382,7 +1160,7 @@ What you can add of your own.
 3. Add its rows in `factory.py`.
 
 The tables in [docs/models/](../models/README.md) are generated rather than written, by
-`scripts/models_docs.py` from the pilots', the decision LLMs' and the policies' catalogues, and
+`scripts/models_docs.py` from the pilots' and the policies' catalogues, and
 `tests/test_docs.py` fails if a page is not what the script writes. What the entries are and
 what counts them: [CONTRIBUTING.md](../../CONTRIBUTING.md).
 

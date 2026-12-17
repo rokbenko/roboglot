@@ -9,11 +9,23 @@ import pytest
 from pydantic import BaseModel
 
 import roboglot_microduck
-from roboglot.adapters.factory import RobotSpec, describe
-from roboglot.agent.decision.stepper import discrete_calls
-from roboglot.drive.lanes import ExactLane, is_brake, session_word
+from roboglot.adapters.factory import ADAPTER_NAMES, RobotSpec, _module, describe
+from roboglot.drive.lanes import (
+    MAX_CALLS_PER_VERB,
+    ExactLane,
+    _label,
+    discrete_calls,
+    is_brake,
+    session_word,
+)
 from roboglot.drive.presets import presets_for
-from roboglot.verbs.registry import NoParams, Verb, VerbResult, registry_from_manifest
+from roboglot.verbs.registry import (
+    NoParams,
+    Verb,
+    VerbResult,
+    default_registry,
+    registry_from_manifest,
+)
 
 
 def _lane(extra: list[Verb] | None = None) -> ExactLane:
@@ -73,9 +85,9 @@ def test_the_sessions_own_words_are_one_word_lines() -> None:
     assert session_word("help me sit") is None and session_word("sit") is None
 
 
-def test_every_call_the_stepper_would_offer_reads_as_itself() -> None:
-    """The labels a decision LLM chooses between are lines a person can type, and each means the
-    same call here as there."""
+def test_every_closed_call_a_verb_has_reads_as_itself() -> None:
+    """Each label `discrete_calls` spells is a line a person can type, and the lane reads it back as
+    the very call it names, so the label the session prints is one that can be typed again."""
     lane = _lane()
     for name, verb in lane.verbs.items():
         for call in discrete_calls(verb.tool_schema()) or []:
@@ -83,6 +95,100 @@ def test_every_call_the_stepper_would_offer_reads_as_itself() -> None:
             assert matched is not None, call.label
             assert (matched.verb, matched.arguments) == (name, call.arguments), call.label
             assert matched.label == call.label
+
+
+# ── which verbs are a closed set of calls ───────────────────────────────────────────────────
+
+
+def _verbs(body: str) -> dict[str, Verb]:
+    """The verb templates one body registers, named as that body spells them. `core` is the
+    default vocabulary and every core template beside it, since a core verb a body offers only on
+    some connections, the place verbs, is in no static default."""
+    if body == "core":
+        from roboglot.verbs.core import CORE
+
+        return {**CORE, **{v.name: v for v in default_registry().verbs()}}
+    return dict(_module(body).implementations())
+
+
+def test_a_map_of_joints_is_never_a_closed_set_of_calls() -> None:
+    """`move_joints` takes a free-form object of joint names the schema never lists, so there is
+    nothing to enumerate even in principle, on any arm Roboglot ships."""
+    bodies = [b for b in ADAPTER_NAMES if "move_joints" in _verbs(b)]
+    assert len(bodies) == 4, f"expected four arms, found {bodies}"
+    for body in bodies:
+        assert discrete_calls(_verbs(body)["move_joints"].tool_schema()) is None, body
+
+
+def test_a_free_string_with_a_default_is_not_a_closed_set() -> None:
+    """`go_to()` is a legal call, and the string it defaults to is not the vocabulary: the
+    detector's label set is what `target` can usefully be, and that set is nowhere in the schema.
+    Read as a closed set, the lane would have taken the word "ball" for the only place to go."""
+    core = _verbs("core")
+    for name in ("go_to", "search_scan"):
+        assert discrete_calls(core[name].tool_schema()) is None, name
+    assert discrete_calls(_verbs("lerobot")["pick"].tool_schema()) is None
+
+
+def test_a_number_with_a_number_for_a_default_is_a_speed_chosen_by_not_choosing() -> None:
+    """`move()` walks at 0.15 m/s because that is the default, so leaving `vx` out picks it, and
+    a lane that read `move` as one call would have chosen that speed for the person."""
+    assert discrete_calls(_verbs("core")["move"].tool_schema()) is None
+    assert discrete_calls(_verbs("toddlerbot")["look"].tool_schema()) is None
+
+
+def test_a_nullable_number_with_a_null_default_leaves_the_verb_a_closed_set() -> None:
+    """The exemption, in both directions, because it is the one clause anybody will widen. `gaze`
+    has an optional exact `bearing_deg` that defaults to null: left out, it has no value at all and
+    the verb does what its enum says, so the five directions are still five calls. `quack` is the
+    same with its text. An inert parameter is left out of the call, never sent as null."""
+    for body in ("microduck", "open_duck"):
+        gaze = discrete_calls(_verbs(body)["gaze"].tool_schema())
+        assert gaze is not None and len(gaze) == 5, body
+        assert all("bearing_deg" not in call.arguments for call in gaze)
+        quack = discrete_calls(_verbs(body)["quack"].tool_schema())
+        assert quack is not None and len(quack) == 1 and quack[0].arguments == {}
+
+
+def test_a_verbs_labels_are_the_product_of_its_closed_sets_and_nothing_else() -> None:
+    """And they read like something a person would say out loud, because the session prints them
+    and the lane takes each back as a line."""
+    gripper = discrete_calls(_verbs("lerobot")["gripper"].tool_schema())
+    assert gripper is not None
+    assert [c.label for c in gripper] == ["gripper(open=true)", "gripper(open=false)"]
+    assert [c.arguments for c in gripper] == [{"open": True}, {"open": False}]
+
+    two_handed = discrete_calls(_verbs("xlerobot")["gripper"].tool_schema())
+    assert two_handed is not None and len(two_handed) == 6
+    assert "gripper(open=false, side=both)" in [c.label for c in two_handed]
+
+    no_params = discrete_calls(_verbs("lerobot")["place"].tool_schema())
+    assert no_params is not None
+    assert [c.label for c in no_params] == ["place"] and no_params[0].arguments == {}
+
+
+def test_a_verb_with_more_calls_than_the_bound_is_no_closed_set() -> None:
+    """Past `MAX_CALLS_PER_VERB` calls a verb is read only written out, which keeps the lane's
+    table to what `MAX_KEYS_PER_VERB` bounds."""
+    wide = {
+        "name": "wide",
+        "input_schema": {
+            "type": "object",
+            "properties": {"a": {"enum": list("abcde")}, "b": {"enum": list("fghij")}},
+        },
+    }
+    assert discrete_calls(wide) is None
+    narrow = {"name": "narrow", "input_schema": {"properties": {"a": {"enum": list("abcde")}}}}
+    calls = discrete_calls(narrow)
+    assert calls is not None and len(calls) == 5 <= MAX_CALLS_PER_VERB
+
+
+def test_a_label_reads_the_same_whatever_order_the_arguments_arrive_in() -> None:
+    """The lane reads a label back as a call written out, so the same call has to be spelled one
+    way whatever order its arguments arrived in, or a printed label would name another key."""
+    assert _label("gripper", {"side": "left", "open": True}) == _label(
+        "gripper", {"open": True, "side": "left"}
+    )
 
 
 @pytest.mark.parametrize(
@@ -98,7 +204,6 @@ def test_every_call_the_stepper_would_offer_reads_as_itself() -> None:
         ("go to", "go_to", {}),
         ("walk to", "go_to", {}),
         ("say good morning", "say", {"text": "good morning"}),
-        ("watch the red ball", "watch", {"target": "the red ball"}),
         ("mark_place front door", "mark_place", {"name": "front door"}),
         ("mark place front door", "mark_place", {"name": "front door"}),
         ("MARK_PLACE Sofa", "mark_place", {"name": "Sofa"}),

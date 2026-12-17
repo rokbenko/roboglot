@@ -122,7 +122,7 @@ async def test_a_note_that_is_not_one_printable_line_is_refused(tmp_path: Path, 
     """A note was bounded by its length alone and kept every control character that is not
     whitespace, so a pilot, or whatever in its view steered it, could leave an escape sequence in
     the robot's places file for `roboglot places list` to write to a person's terminal in a later
-    session. It is refused as `watch`'s one-line target is, and nothing is kept."""
+    session. It is refused now, and nothing is kept."""
     ex = executor(Source(at(0.0, 0.0)), tmp_path)
     result = await ex.run_verb("mark_place", {"name": "sofa", "note": note})
     assert not result.ok and "invalid params" in result.summary, result.summary

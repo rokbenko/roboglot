@@ -487,39 +487,6 @@ is read as the board.
 If all you want from the board is its LLM, none of this is needed:
 `--base-url http://jetson.local:11434/v1` asks nothing of the daemon.
 
-## A decision LLM on the board
-
-0.12.0 put an optional discrete stepper in front of the pilot, and several of the decision LLMs
-it can name run on a machine of your own
-([guides/decision-llms/README.md](decision-llms/README.md)). On a board where one pool of
-memory serves everything, that is another tenant, so it belongs in the same budget as
-[the table above](#which-llm-fits-which-board).
-
-`--host` does not move a decision LLM. `--decision-url` does, and it already reaches a server
-anywhere. A server there that checks a key is given it with `--decision-key` or
-`ROBOGLOT_DECISION_KEY`, as its bearer token, and over plain `http://` that key crosses the
-network as readable as the state beside it.
-
-**`opendecision`** is the one that wants neither a GPU nor a key. It is an encoder of about
-400M parameters rather than a generator, small beside the LLM doing the piloting. It does want
-Python 3.13 or newer and torch, which a board's own image may not carry. On the board:
-
-```bash
-pip install OpenDecision     # not run here: wants Python 3.13 or newer
-opendecision serve           # not run here: listens on 127.0.0.1:8000 unless --host says otherwise
-```
-
-Add `-L 8000:127.0.0.1:8000` to the tunnel and `--decision-llm opendecision` finds it where it
-already looks, `http://127.0.0.1:8000`. Bound wide on a network you trust, it is
-`--decision-llm opendecision --decision-url http://jetson.local:8000`.
-
-**`laya`** runs inside Roboglot's own process, and that process is on the laptop, so it has
-nothing to do with the board.
-
-Neither has been run on a Jetson. The gap is wider than this page: nobody has run the stepper
-against a real decision LLM on any machine, which [PLAN.md](../../PLAN.md) records as an open
-item of its own.
-
 ## Prepare the board
 
 None of this is required by the host daemon. All of it matters once an LLM is resident.

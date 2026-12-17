@@ -2,6 +2,14 @@
 
 **Status:** accepted, amended · **Date:** 2026-09-21 · Extends [ADR-0029](0029-tracing.md) (one event stream, and what it records) and [ADR-0031](0031-llm-catalogue.md) (the catalogue is where LLM data lives) · Amends [ADR-0040](0040-a-discrete-stepper-in-front-of-the-pilot-llm.md) (the stepper's summary block, and its consequence that the speed and cost figures in `docs/jev.md` are an estimate) · Implemented in `roboglot/agent/providers/pricing.py`, with changes in the loop, the stepper and both console views
 
+**Amended 2026-12-17:** the decision LLMs were removed from Roboglot, and with them the stepper's
+cost, the `decision` block of `summary.json`, `run_start.decision_llm` and `decision_price`, and
+`ROBOGLOT_DECISION_PRICE`, so what this ADR and the notes below say of the stepper's tokens, its
+bill and its `~` no longer applies. `roboglot log` replays a record from 0.36.0 or before without
+the rows a decision LLM wrote, and its replayed total cost is the pilot LLM's alone. The pilot
+LLM's cost, `--price`, `ROBOGLOT_PRICE`, the `price` record and the run's clocks stand as decided.
+See the CHANGELOG's Unreleased entry.
+
 **Amended 2026-09-22 by [ADR-0042](0042-the-log-is-the-whole-screen.md):** `roboglot trace` below
 is `roboglot log`. The old spelling still runs, hidden from `--help`, prints one yellow line
 naming the new one, and goes in 0.12. The record this ADR adds to is the log from that release

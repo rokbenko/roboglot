@@ -443,82 +443,6 @@ Four things, none of them optional:
    field that is a string, a tool call with no name: all of it is `ProviderError`, and the
    test for it belongs in `tests/test_providers.py`.
 
-### A stepper is not a provider
-
-It must not be added as one. `roboglot/agent/decision/` holds the optional LLMs that answer
-typed questions about a state and generate no text at all
-([docs/guides/decision-llms/README.md](docs/guides/decision-llms/README.md)). If you are
-adding something that answers a question rather than writing an answer, none of the six
-entries above apply to it.
-
-None of these LLMs can pilot a robot, so:
-
-- They are deliberately absent from `CATALOGUE`, from `PROVIDER_NAMES` and from `--llm`.
-- They have their own section in `roboglot doctor` rather than rows in the providers table.
-- The extras that exist only for them, `roboglot[decision]` and `roboglot[laya]`, are not part
-  of `roboglot[all]`.
-
-Two words are in both lists, `local` and `openai`, and the flag says which is meant.
-`--llm openai` is OpenAI's chat LLMs and `--decision-llm openai` their Decisions API, whose
-row reuses the pilot's own `roboglot[openai]` rather than adding an extra.
-
-### A decision LLM is usually a row
-
-Most of them share a wire format, `POST /v1/systemone`, rather than a vendor. One that speaks
-it needs no new file under `roboglot/`, no new client and no new flag: `systemone.py` already
-talks to it, `--decision-url` already moves it off the port its row expects, and
-`--decision-key` already carries the key a server of your own may check. It needs four things,
-and a test reads the first three:
-
-1. **The row itself,** one `DecisionSpec` in `PRESETS` in
-   `roboglot/agent/decision/catalogue.py`, in the position `roboglot doctor` should print it.
-   It holds the name, summary, install line, default url, default LLM id, key variable if it
-   wants one, and price if anybody publishes one. The key variable is a vendor's, for a hosted
-   API: a server people run themselves leaves it out, and `--decision-key` gives it its key.
-2. **`docs/guides/decision-llms/<name>.md`**, copied in shape from an existing page under
-   `docs/guides/decision-llms/` ([`local.md`](docs/guides/decision-llms/local.md) is the
-   smallest):
-   - a `## The row` table quoting every field verbatim
-   - a `## VERIFIED` section naming what you read and on what date
-   - a `## UNVERIFIED, and what Roboglot does about each` table
-   - the line **Nothing here has ever answered a real robot.** until somebody has.
-
-   `tests/test_docs.py` reads the address, the LLM id, the key variable, the install line and
-   the extra back off that page and compares them with the row, because a page nobody checks
-   is a page that describes an older release.
-3. **Its row in the hub's table,** in
-   [docs/guides/decision-llms/README.md](docs/guides/decision-llms/README.md), in
-   `PRESET_NAMES` order, with the **Page** column linking the page and the install line quoted
-   verbatim.
-4. **A line in `CHANGELOG.md`** under `Added` in `## [Unreleased]`. No test reads this one:
-   the changelog is excluded from the living-document checks on purpose, because it records
-   what was true at a release rather than what is true now.
-
-Then run `scripts/models_docs.py` once, to render the row onto
-[docs/models/decision-llms.md](docs/models/decision-llms.md).
-
-**It does not need a benchmark.** Nobody has run any of these against a robot, so a page that
-says what it read and what it is assuming is worth more than one that quotes a number nobody
-here can reproduce.
-
-**A new row is sent text and nothing else.** Whether a row may be shown the robot's camera is
-its `sees` field, true on `openai` alone, which a test pins. A plugin's row is built with it
-false whatever the plugin says about itself. Every frame passes one gate,
-`frames.may_send_frames`, which allows Roboglot's own client for OpenAI's Decisions API, at
-OpenAI's own hosts, and nothing else (ADR-0053). Letting another row see is a decision of its
-own, not a field to flip in passing.
-
-**Three shapes are not just a row:**
-
-- **One with a Python API of its own** rather than a server is a plugin. It announces itself
-  under the `roboglot.decision_llms` entry point group and carries its own
-  `make(spec, *, url, llm_id)`, the way a third party's robot adapter announces itself.
-- **A server that speaks another wire format** is a backend of its own beside `systemone.py`,
-  as `decisions_api.py` is for OpenAI's `POST /v1/decisions`. It takes a constant in
-  `catalogue.py`, a client that translates both ways, a branch in `make_decision_llm`, and the
-  catalogue tests that pin which backends exist.
-- **A change to what the stepper *asks*** is `stepper.py` and belongs to none of them.
-
 ## Add a described body
 
 A robot nobody here can run still has a place: as a described body, one YAML under
@@ -659,7 +583,7 @@ This section is written to its own rules, as the worked example.
 
 **No dashes.** No em dash, no en dash, no hyphen standing in for a comma or a colon or an
 aside, and no hyphen bullets. A hyphen belongs only inside something that genuinely has one:
-`google-genai`, `gemini-3.8-flash`, `--decision-llm`, a branch name, an identifier. Everything
+`google-genai`, `gemini-3.8-flash`, `--policy-url`, a branch name, an identifier. Everything
 else is a real sentence, or a colon, or a full stop.
 
 Prose here, in the changelog, the ADRs and the example pages, leans on em dashes heavily and a
@@ -701,9 +625,9 @@ Use the issue templates, and attach:
 > Read the first line of `terminal.txt` before you paste it. Three things are replaced with
 > `***` there:
 >
-> - the values of `--api-key`, `--token`, `--host-token`, `--policy-token` and `--decision-key`
+> - the values of `--api-key`, `--token`, `--host-token` and `--policy-token`
 > - a password or a credential-named query parameter in `--base-url`, `--address`,
->   `--map-address`, `--camera-url`, `--decision-url` and `--policy-url`
+>   `--map-address`, `--camera-url` and `--policy-url`
 > - a credential-named key in `--extra-body`.
 >
 > Nothing else on that screen is redacted. A secret you gave any other name, or passed as the

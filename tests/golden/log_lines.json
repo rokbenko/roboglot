@@ -149,104 +149,6 @@
    "dim"
   ]
  ],
- "decision_taken": [
-  [
-   "decide  gripper(open=false) 0.93 >= 0.85 (0.21 s)",
-   "bold"
-  ],
-  [
-   "decide? place 0.04, stop 0.02",
-   "dim"
-  ]
- ],
- "decision_below_floor": [
-  [
-   "decide  place 0.62 < 0.85, to the pilot LLM (0.44 s)",
-   "yellow"
-  ],
-  [
-   "decide? gripper(open=true) 0.30",
-   "dim"
-  ]
- ],
- "decision_refused": [
-  [
-   "decide  refused to answer need_human, to the pilot LLM (0.31 s, 612 tok $0.000061)",
-   "yellow"
-  ],
-  [
-   "decide? stop 0.03",
-   "dim"
-  ]
- ],
- "decision_escalate": [
-  [
-   "decide  escalate, to the pilot LLM (0.19 s)",
-   "dim"
-  ]
- ],
- "decision_done": [
-  [
-   "decide  done, to the pilot LLM (0.20 s)",
-   "dim"
-  ]
- ],
- "decision_error": [
-  [
-   "decide  ERROR TypeSafeAPITimeoutError after 1.00 s, so the pilot LLM takes this turn",
-   "red"
-  ]
- ],
- "decision_interrupted": [
-  [
-   "decide  interrupted by KeyboardInterrupt after 0.37 s, ~640 tok ~$0.000027",
-   "yellow"
-  ]
- ],
- "decision_billed": [
-  [
-   "decide  gripper(open=false) 0.93 >= 0.85 (0.11 s, 527 tok $0.000022)",
-   "bold"
-  ],
-  [
-   "decide? stop 0.04",
-   "dim"
-  ]
- ],
- "decision_billed_estimated": [
-  [
-   "decide  place 0.62 < 0.85, to the pilot LLM (0.44 s, ~612 tok ~$0.000026)",
-   "yellow"
-  ],
-  [
-   "decide? gripper(open=true) 0.30",
-   "dim"
-  ]
- ],
- "decision_error_billed": [
-  [
-   "decide  ERROR TypeSafeAPITimeoutError after 1.00 s, ~640 tok ~$0.000027, so the pilot LLM takes this turn",
-   "red"
-  ]
- ],
- "decision_shadow_agree": [
-  [
-   "decide= report_state 0.88 vs pilot LLM report_state: agrees (0.20 s against 8.2 s)",
-   "cyan"
-  ]
- ],
- "decision_shadow_differ": [
-  [
-   "decide= stop 0.71 vs pilot LLM move_joints: differs (0.30 s against 6.9 s)",
-   "yellow"
-  ]
- ],
- "decision_shadow_refused": [
-  [
-   "decide= refused to answer next_verb vs pilot LLM report_state: differs (0.31 s against 7.4 s)",
-   "yellow"
-  ]
- ],
  "enforce": [
   [
    "enforce no tool call: re-prompting once",
@@ -704,24 +606,6 @@
   "tokens  in=1631 out=16 cached=1024 cache_write=512 (run total in=9812 out=96 $0.0309) latency=0.0 s cost=$0.0028 stop=tool_use",
   "tool    kick(leg='right')",
   "tokens  in=1631 out=16 cached=1024 (run total in=9812 out=96) latency=0.0 s stop=tool_use",
-  "decide  gripper(open=false) 0.93 >= 0.85 (0.21 s)",
-  "decide? place 0.04, stop 0.02",
-  "decide  place 0.62 < 0.85, to the pilot LLM (0.44 s)",
-  "decide? gripper(open=true) 0.30",
-  "decide  refused to answer need_human, to the pilot LLM (0.31 s, 612 tok $0.000061)",
-  "decide? stop 0.03",
-  "decide  escalate, to the pilot LLM (0.19 s)",
-  "decide  done, to the pilot LLM (0.20 s)",
-  "decide  ERROR TypeSafeAPITimeoutError after 1.00 s, so the pilot LLM takes this turn",
-  "decide  interrupted by KeyboardInterrupt after 0.37 s, ~640 tok ~$0.000027",
-  "decide  gripper(open=false) 0.93 >= 0.85 (0.11 s, 527 tok $0.000022)",
-  "decide? stop 0.04",
-  "decide  place 0.62 < 0.85, to the pilot LLM (0.44 s, ~612 tok ~$0.000026)",
-  "decide? gripper(open=true) 0.30",
-  "decide  ERROR TypeSafeAPITimeoutError after 1.00 s, ~640 tok ~$0.000027, so the pilot LLM takes this turn",
-  "decide= report_state 0.88 vs pilot LLM report_state: agrees (0.20 s against 8.2 s)",
-  "decide= stop 0.71 vs pilot LLM move_joints: differs (0.30 s against 6.9 s)",
-  "decide= refused to answer next_verb vs pilot LLM report_state: differs (0.31 s against 7.4 s)",
   "enforce no tool call: re-prompting once",
   "enforce no tool call: re-prompting once (You must call exactly one tool.)",
   "verb    go_to(target='ball')",

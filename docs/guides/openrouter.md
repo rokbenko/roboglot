@@ -253,16 +253,6 @@ $0.80 minimum by card and 5% in crypto.
 - **The LLM in the record is the one asked for.** Which provider served each turn is not
   recorded.
 
-## Not the decision LLMs OpenRouter also serves
-
-OpenRouter also serves decision LLMs such as Jev, which answer typed questions about a state
-rather than pilot anything. `--llm openrouter` is its chat LLMs as the pilot, and nothing on this
-page touches the stepper. That is `--decision-llm`
-([decision-llms/README.md](decision-llms/README.md)), and reaching a decision LLM through
-OpenRouter from there has never been tried here. [What is not
-covered](decision-llms/README.md#what-is-not-covered-and-why) says why neither of OpenRouter's two
-decision endpoints is a row.
-
 ## VERIFIED (read from OpenRouter's documentation on 2026-10-06, and measured the same day; the LLM list and the Claude guide read again on 2026-11-14)
 
 | Thing | Value | What Roboglot does with it |

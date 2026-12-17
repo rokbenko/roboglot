@@ -1,6 +1,14 @@
 # ADR-0053: A decision LLM may be shown the camera, on one row, when the run says so
 
-**Status:** accepted · **Date:** 2026-10-19 · Amends [ADR-0040](0040-a-discrete-stepper-in-front-of-the-pilot-llm.md) (what the stepper is sent, and what its record and its summary keep) and [ADR-0052](0052-openais-decisions-api-is-a-second-wire-format.md) (`openai` may be shown a picture, where it was sent text alone) · Implemented in `roboglot/agent/decision/frames.py`, with changes in `base.py`, the catalogue, the factory, `decisions_api.py`, the stepper, the loop, the CLI and `roboglot log` · Documented in [docs/guides/decision-llms/openai.md](../guides/decision-llms/openai.md#showing-it-the-camera---decision-frames)
+**Status:** superseded · **Date:** 2026-10-19 · Amends [ADR-0040](0040-a-discrete-stepper-in-front-of-the-pilot-llm.md) (what the stepper is sent, and what its record and its summary keep) and [ADR-0052](0052-openais-decisions-api-is-a-second-wire-format.md) (`openai` may be shown a picture, where it was sent text alone) · Implemented in `roboglot/agent/decision/frames.py`, with changes in `base.py`, the catalogue, the factory, `decisions_api.py`, the stepper, the loop, the CLI and `roboglot log` · Documented in [docs/guides/decision-llms/openai.md](https://github.com/rokbenko/roboglot/blob/v0.35.0/docs/guides/decision-llms/openai.md#showing-it-the-camera---decision-frames)
+
+**Superseded 2026-12-17:** showing a decision LLM the camera was removed from Roboglot, at its
+owner's word, with every decision LLM: `--decision-frames`, `--no-decision-frames`,
+`ROBOGLOT_DECISION_FRAMES`, `roboglot/agent/decision/frames.py`, the `decision_frame` events and
+`frames/NNNN-decision.jpg`. Everything below is left as the record of what 0.20 to 0.36 shipped,
+and none of the flag, the gate or the record it kept applies to the current tree. The pilot's own
+pictures, under `--vision`, were never this ADR's and are unchanged. See the CHANGELOG's
+Unreleased entry for the removal.
 
 **Amended 2026-11-16:** `roboglot record`, which the Decision says pins the flag off, no longer
 exists: it went with every simulator on 2026-11-15. The decision otherwise stands.

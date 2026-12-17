@@ -38,9 +38,6 @@ from typer.core import TyperGroup
 
 from roboglot import __version__, dotenv_names, ui
 from roboglot.adapters.catalogue import BY_NAME
-from roboglot.agent.decision.frames import MAX_SIDE_PX as DECISION_FRAME_PX
-from roboglot.agent.decision.notices import MODE_ON_UNMEASURED as _DECISION_MODE_ON_UNMEASURED
-from roboglot.agent.decision.notices import frames_notice as _frames_notice
 from roboglot.agent.providers.catalogue import (
     CLOUD_NAMES,
     DEFAULT_LLM,
@@ -175,19 +172,16 @@ _ROUTES_A_KEY = (
     ),
     ("OPENAI_BASE_URL", ("OPENAI_API_KEY", "LOCAL_API_KEY", "OPENAI_CUSTOM_HEADERS")),
     ("GOOGLE_GEMINI_BASE_URL", ("GEMINI_API_KEY", "GOOGLE_API_KEY")),
-    ("TYPESAFE_BASE_URL", ("TYPESAFE_API_KEY",)),
     ("ROBOGLOT_BASE_URL", ("LOCAL_API_KEY",)),
     ("ROBOGLOT_HOST", ("ROBOGLOT_HOST_TOKEN", "LOCAL_API_KEY")),
-    ("ROBOGLOT_DECISION_URL", ("ROBOGLOT_DECISION_KEY",)),
 )
 """Where a credential goes, and the credential: each pair a project's `.env` could split, sending a
 key its reader exported in their shell to an address the project chose. The anthropic SDK sends
 `ANTHROPIC_AUTH_TOKEN` and `ANTHROPIC_CUSTOM_HEADERS` wherever `ANTHROPIC_BASE_URL` points
 (ADR-0010), and `OPENAI_CUSTOM_HEADERS` goes to `OPENAI_BASE_URL` for `--llm openai`, which is a
-key when a line of it carries a credential (`_holds_a_key`). `ROBOGLOT_DECISION_KEY` goes to the
-decision server `ROBOGLOT_DECISION_URL` names, for the rows that read it. `HF_ENDPOINT`, where
-`HF_TOKEN` goes, is not here, nor `HUGGINGFACE_CO_STAGING`: a `.env` that sets either is refused
-where it is read (`dotenv_names.hub_refusal`)."""
+key when a line of it carries a credential (`_holds_a_key`). `HF_ENDPOINT`, where `HF_TOKEN` goes,
+is not here, nor `HUGGINGFACE_CO_STAGING`: a `.env` that sets either is refused where it is read
+(`dotenv_names.hub_refusal`)."""
 
 _CREDENTIAL_HEADER_WORDS = ("auth", "token", "key", "cookie", "secret")
 """What a header's name holds when the header carries a credential: `Authorization` and
@@ -200,12 +194,10 @@ _TYPED_KEYS = {
     "GOOGLE_GEMINI_BASE_URL": ("--api-key",),
     "ROBOGLOT_BASE_URL": ("--api-key",),
     "ROBOGLOT_HOST": ("--host-token", "--api-key"),
-    "ROBOGLOT_DECISION_URL": ("--decision-key",),
 }
 """The flags whose key goes to the address a variable names when no `--base-url` is given: the
 key `--api-key` replaces for Claude, `--llm openai`, Gemini and the local presets, whose ladder is
-`ROBOGLOT_HOST`, `ROBOGLOT_BASE_URL` and `OPENAI_BASE_URL`, `--host-token`, the board's, and
-`--decision-key`, a decision server's of your own, when no `--decision-url` is given."""
+`ROBOGLOT_HOST`, `ROBOGLOT_BASE_URL` and `OPENAI_BASE_URL`, and `--host-token`, the board's."""
 
 _TYPED_ADDRESSES = {
     "ANTHROPIC_BASE_URL": "--base-url",
@@ -213,7 +205,6 @@ _TYPED_ADDRESSES = {
     "GOOGLE_GEMINI_BASE_URL": "--base-url",
     "ROBOGLOT_BASE_URL": "--base-url",
     "ROBOGLOT_HOST": "--host",
-    "ROBOGLOT_DECISION_URL": "--decision-url",
 }
 """The flag that names each of those addresses on the command line instead: typed beside it, a
 key, typed or from the shell, goes to the typed address, and the `.env`'s takes nothing."""
@@ -544,8 +535,8 @@ def _warn_redirected_keys() -> None:
     command to fail. Through the file object and not Rich, which on a closed pipe takes the
     command's exit code with it, and the host made printable, since a stranger wrote it.
 
-    A key typed as `--api-key`, `--host-token` or `--decision-key` goes to the same address, and
-    is said the same way, naming the flag. Neither line is said where the address was typed too,
+    A key typed as `--api-key` or `--host-token` goes to the same address, and is said the same
+    way, naming the flag. Neither line is said where the address was typed too,
     where the key goes instead. And a few settings move every key at once, or the robot itself, so a
     `.env` that set one is said whatever key is about: a proxy for a scheme Roboglot's clients use,
     where it is the one in effect, a trust store, the Hub's cache, which `roboglot policy serve`
@@ -627,12 +618,29 @@ _GONE_WITH_THE_PAGE = ("ROBOGLOT_PAGE_ADDRESSES",)
 """The variable that went with `roboglot ui` in 0.37.0: the page set it for the runs it started,
 to keep an address with a password in it off their command lines, and nothing else read it."""
 
+_GONE_WITH_THE_DECISION_LLMS = (
+    "ROBOGLOT_DECISION_LLM",
+    "ROBOGLOT_DECISION_URL",
+    "ROBOGLOT_DECISION_KEY",
+    "ROBOGLOT_DECISION_MODE",
+    "ROBOGLOT_DECISION_FRAMES",
+    "ROBOGLOT_DECISION_PRICE",
+    "ROBOGLOT_LIVE_DECISION",
+    "ROBOGLOT_JEV",
+    "ROBOGLOT_JEV_PRICE",
+    "ROBOGLOT_LIVE_JEV",
+)
+"""The variables that went with the decision LLMs in 0.37.0, with nothing in their place: the six
+that chose and configured one, the one that let the test suite pay for a real answer, and the
+three older names the removal of `--jev` renamed to them, whose new names went too
+(CHANGELOG.md)."""
+
 
 def _warn_old_spellings() -> None:
     """Say it once per process, for each name this release stopped reading and finds set: a
     renamed one with its new name, and one that went with nothing in its place
-    (`_GONE_WITH_THE_SIMULATORS`, `_GONE_WITH_THE_MOSS_ADAPTER`, `_GONE_WITH_THE_PAGE`) with the
-    word to delete it.
+    (`_GONE_WITH_THE_SIMULATORS`, `_GONE_WITH_THE_MOSS_ADAPTER`, `_GONE_WITH_THE_PAGE`,
+    `_GONE_WITH_THE_DECISION_LLMS`) with the word to delete it.
 
     Only variables are left here. A flag or a subcommand that is gone fails loudly: Click
     refuses it, names it, and nothing runs. A variable that is gone goes quiet, and the quiet
@@ -653,9 +661,6 @@ def _warn_old_spellings() -> None:
     _DEPRECATIONS.clear()
     for gone, now in (
         ("ROBOGLOT_MODEL", "ROBOGLOT_LLM=vendor:llm"),
-        ("ROBOGLOT_JEV", "ROBOGLOT_DECISION_LLM"),
-        ("ROBOGLOT_JEV_PRICE", "ROBOGLOT_DECISION_PRICE"),
-        ("ROBOGLOT_LIVE_JEV", "ROBOGLOT_LIVE_DECISION"),
         ("ROBOGLOT_TRACE", "ROBOGLOT_LOG"),
         ("ROBOGLOT_TRACE_THINKING", "ROBOGLOT_LOG_THINKING"),
         ("ROBOGLOT_TRACE_PROMPT", "ROBOGLOT_LOG_PROMPT"),
@@ -666,6 +671,7 @@ def _warn_old_spellings() -> None:
         ("the simulators", _GONE_WITH_THE_SIMULATORS),
         ("the MOSS adapter", _GONE_WITH_THE_MOSS_ADAPTER),
         ("roboglot ui", _GONE_WITH_THE_PAGE),
+        ("the decision LLMs", _GONE_WITH_THE_DECISION_LLMS),
     ):
         for gone in names:
             if os.environ.get(gone):
@@ -938,18 +944,10 @@ def run_counters(end: Mapping[str, Any]) -> list[str]:
     if wall is not None:
         # The split, not just the total: on the one hardware run this project has, 62.1 of
         # 78.8 seconds were spent waiting on the pilot LLM, and that ratio is the single most
-        # useful number a run produces. The stepper's seconds join it when one ran.
+        # useful number a run produces.
         spent = []
         if not vla and (llm := _number(end.get("llm_latency_s"))) is not None:
             spent.append(f"LLM {fmt_duration(llm)}")
-        if (stepper := _number(_block(end, "decision").get("latency_s"))) is not None:
-            spent.append(f"stepper {fmt_duration(stepper)}")
-        # and the seconds `watch` waited on its answers, a share of its verbs' own time rather
-        # than of the turns between them, only where a run had it
-        if (
-            watched := _number(_block(_block(end, "decision"), "watch").get("latency_s"))
-        ) is not None:
-            spent.append(f"watch {fmt_duration(watched)}")
         # and the seconds the arm's policy drove it, when it had one and it ran, on the wall's
         # clock as the rest of the split is: on a mock the policy's own `seconds` are the
         # mock's, and a split can never be larger than the whole
@@ -966,42 +964,18 @@ def run_counters(end: Mapping[str, Any]) -> list[str]:
     # replays with exactly the counters it always had (`roboglot.latency`).
     if not vla and (calls := _spread_counter("LLM calls", end, "llm_latency")) is not None:
         counters.append(calls)
-    if (asked := _spread_counter("stepper", _block(end, "decision"), "latency")) is not None:
-        counters.append(asked)
     if (first := _number(end.get("first_motion_s"))) is not None:
         made = _number(end.get("first_motion_llm_calls"))
         after = "" if made is None else f", after {int(made)} {call}{'' if made == 1 else 's'}"
         counters.append(f"first motion at {fmt_duration(first)}{after}")
     if (policy := _policy_counter(end.get("policy"))) is not None:
         counters.append(policy)
-    decision_block = _block(end, "decision")
-    decision_cost = _number(decision_block.get("cost_usd"))
-    # On a cost KEY, not on the presence of a stepper block. A stepper block recorded before
-    # the costing existed carries no `cost_usd`, and gating on the block gave those records a
-    # counter reading `cost unpriced` that they never had and that says nothing true about
-    # them: nobody tried to price them.
-    if "cost_usd" in end or decision_cost is not None:
+    # On the cost KEY, so a record written before runs were costed gains no counter reading
+    # `cost unpriced`, which would say nothing true about it: nobody tried to price it. A pilot
+    # LLM Roboglot has no rate for must never read as a free one.
+    if "cost_usd" in end:
         llm_cost = _number(end.get("cost_usd")) if end.get("cost_usd") is not None else None
-        estimated = bool(decision_block.get("cost_estimated")) and bool(decision_cost)
-        if llm_cost is None:
-            # A pilot LLM Roboglot has no rate for must never read as a free one, and the two
-            # halves are reported separately rather than summed away: "unpriced" plus a
-            # stepper figure is the truth, and a bare "unpriced" would throw away the half
-            # that IS known.
-            unpriced = "cost unpriced"
-            if decision_cost:
-                # the stepper's bill, and `watch`'s with it where a run had it, which is then the
-                # decision LLM's whole bill rather than the stepper's
-                payer = (
-                    "decision LLM"
-                    if isinstance(decision_block.get("watch"), Mapping)
-                    else "stepper"
-                )
-                unpriced += f" ({payer} {'~' if estimated else ''}{fmt_usd(decision_cost)})"
-            counters.append(unpriced)
-        else:
-            total = llm_cost + (decision_cost or 0.0)
-            counters.append(f"cost {'~' if estimated else ''}{fmt_usd(total)}")
+        counters.append("cost unpriced" if llm_cost is None else f"cost {fmt_usd(llm_cost)}")
     return counters
 
 
@@ -1712,11 +1686,16 @@ def _complete_llm(ctx: typer.Context, incomplete: str) -> list[tuple[str, str]]:
 # ── list-models ─────────────────────────────────────────────────────────────────────────
 
 
-MODEL_KINDS = ("pilot", "decision", "policy", "all")
-"""What `roboglot list-models --kind` lists: the pilot ids `--llm` takes, the decision LLMs
-`--decision-llm` names, the policy types `roboglot policy serve` serves and the ones it refuses,
-or all three. The first is the default, so the command prints what it always has. `roboglot policy
-list` prints the policy rows as well, beside the other policy commands."""
+MODEL_KINDS = ("pilot", "policy", "all")
+"""What `roboglot list-models --kind` lists: the pilot ids `--llm` takes, the policy types
+`roboglot policy serve` serves and the ones it refuses, or both. The first is the default, so the
+command prints what it always has. `roboglot policy list` prints the policy rows as well, beside the
+other policy commands."""
+
+REMOVED_KINDS = {"decision": "0.37.0"}
+"""A kind `--kind` took that a release took out, to that release: `decision`, the decision LLMs.
+Refused in words that name the release, as a removed adapter is (`adapters.catalogue.REMOVED`), so
+somebody who listed them on an earlier release is told why the kind is gone."""
 
 
 @app.command("list-models", rich_help_panel="Inspect")
@@ -1732,18 +1711,18 @@ def list_models_cmd(
     kind: str = typer.Option(
         MODEL_KINDS[0],
         "--kind",
-        metavar="pilot|decision|policy|all",
-        help="Which models to list. pilot, the default, is the ids --llm takes, decision the "
-        "decision LLMs --decision-llm names, policy the policy types roboglot policy serve serves "
-        "and the ones it refuses, and all is the three.",
+        metavar="pilot|policy|all",
+        help="Which models to list. pilot, the default, is the ids --llm takes, policy the policy "
+        "types roboglot policy serve serves and the ones it refuses, and all is both.",
     ),
     as_json: bool = _JSON,
 ) -> None:
     """List the models Roboglot can use: the LLM ids each cloud vendor offers for --llm VENDOR:LLM,
-    and with --kind the decision LLMs and the learned policies as well."""
+    and with --kind the learned policies as well."""
     wanted = kind.strip().lower()
     if wanted not in MODEL_KINDS:
-        _fail(f"--kind is {', '.join(MODEL_KINDS[:-1])} or {MODEL_KINDS[-1]}, not {kind!r}")
+        gone = f": Roboglot {REMOVED_KINDS[wanted]} removed it" if wanted in REMOVED_KINDS else ""
+        _fail(f"--kind is {', '.join(MODEL_KINDS[:-1])} or {MODEL_KINDS[-1]}, not {kind!r}{gone}")
         return
     if llm is not None and wanted != MODEL_KINDS[0]:
         _fail(
@@ -1753,8 +1732,6 @@ def list_models_cmd(
         return
     if wanted in ("pilot", "all"):
         _list_pilots(llm, as_json)
-    if wanted in ("decision", "all"):
-        _list_decision_llms(as_json)
     if wanted in ("policy", "all"):
         _list_policies(as_json)
 
@@ -1867,54 +1844,6 @@ def _list_pilots(llm: str | None, as_json: bool) -> None:
             notes.append(f"{LLM_ENV}={pinned} is refused: {e}")
     for note in notes:
         ui.console.print(Text(note, style=ui.STYLES["muted"]), soft_wrap=True)
-
-
-def _list_decision_llms(as_json: bool) -> None:
-    """Every decision LLM Roboglot names, in the order `roboglot doctor` prints them."""
-    from roboglot.agent.decision.catalogue import PRESET_NAMES, PRESETS
-
-    rows = [PRESETS[name] for name in PRESET_NAMES]
-    if as_json:
-        for spec in rows:
-            print(
-                json.dumps(
-                    {
-                        "kind": "decision",
-                        "name": spec.name,
-                        "backend": spec.backend,
-                        "llm_id": spec.llm_id,
-                        "key_env": spec.key_env,
-                        "extra": spec.extra,
-                        "url": spec.url,
-                        "price": spec.price.record() if spec.price else None,
-                        "sees": spec.sees,
-                    }
-                )
-            )
-        return
-    table = ui.table("decision LLMs (--decision-llm NAME[:LLM], ROBOGLOT_DECISION_LLM)")
-    table.add_column("name", style=ui.STYLES["key"], no_wrap=True)
-    table.add_column("LLM", style=ui.STYLES["key"], overflow="fold")
-    table.add_column("key")
-    table.add_column("extra")
-    table.add_column("what it is", overflow="fold")
-    for spec in rows:
-        table.add_row(
-            Text(spec.name),
-            Text(spec.llm_id or "the server's own"),
-            Text(spec.key_env or "none"),
-            Text(f"roboglot[{spec.extra}]" if spec.extra else "none"),
-            Text(spec.summary, style=ui.STYLES["muted"]),
-        )
-    ui.console.print(table)
-    ui.console.print(
-        Text(
-            "Off unless a run names one. --decision-mode shadow asks it every turn and changes "
-            "nothing, which is where to start (docs/models/decision-llms.md).",
-            style=ui.STYLES["muted"],
-        ),
-        soft_wrap=True,
-    )
 
 
 def _list_policies(as_json: bool) -> None:
@@ -2471,11 +2400,6 @@ def _count_stops() -> str:
     return STOPS_AT_THE_KEYS if _q_stops() else STOPS_ON_CTRL_C
 
 
-def _warn(text: str) -> None:
-    """A warning said before a run starts, on the terminal."""
-    ui.console.print(_warn_line(text), soft_wrap=True)
-
-
 def _a_person_is_there() -> bool:
     """`_can_prompt` looked up now rather than bound now, because it is the seam the tests
     replace and a reference taken at import would not see the replacement."""
@@ -2605,11 +2529,6 @@ def _run_impl(
     extra_body: str | None = None,
     team: str | None = None,
     *,
-    decision_llm: str | None = None,
-    decision_url: str | None = None,
-    decision_key: str | None = None,
-    decision_mode: str | None = None,
-    decision_frames: bool | None = None,
     images: Sequence[str] = (),
     by_hand: bool = False,
     robot: str | None = None,
@@ -2640,19 +2559,6 @@ def _run_impl(
     from roboglot.adapters.factory import describe, make_adapter, registry_for
     from roboglot.adapters.host_camera import EXTRAS_KEY as HOST_CAMERA_EXTRAS
     from roboglot.adapters.host_camera import with_host_camera
-    from roboglot.agent.decision.base import DecisionError
-    from roboglot.agent.decision.factory import ENV_LLM as DECISION_LLM_ENV
-    from roboglot.agent.decision.factory import PRICE_ENV as DECISION_PRICE_ENV
-    from roboglot.agent.decision.factory import (
-        decision_llm_is_available,
-        make_decision_llm,
-        parse_decision_llm,
-        resolve_decision_address,
-        resolve_decision_frames,
-        resolve_decision_key,
-        resolve_decision_mode,
-        resolve_decision_price,
-    )
     from roboglot.agent.images import TaskImageError, load_task_images
     from roboglot.agent.loop import RunConfig, resolve_play, run_glot
     from roboglot.agent.providers.base import LLMProvider, ProviderError
@@ -2691,18 +2597,9 @@ def _run_impl(
     # Both before anything is built, connected to or written down: a name that cannot be a
     # directory and a price nobody can parse are typing mistakes, and a typing mistake should
     # cost you one sentence rather than a robot moving and a run directory to clean up after.
-    # `ROBOGLOT_DECISION_PRICE` is here rather than beside the stepper for the same reason as
-    # the other two: it has no flag of its own, so an unparseable line in a `.env` would
-    # otherwise surface as a traceback out of the first turn that needed a rate.
     checks = (
         (run_name, run_label),
         (price, lambda t: _parse_price(t, source="--price")),
-        (
-            # `or None` because a blank variable is a shell saying unset, which is how the
-            # suite clears it and how a `.env` line with nothing after the `=` reads.
-            os.environ.get(DECISION_PRICE_ENV) or None,
-            lambda t: _parse_price(t, source=DECISION_PRICE_ENV),
-        ),
     )
     for text, check in checks:
         if text is None:
@@ -2916,8 +2813,6 @@ def _run_impl(
                     for vocabulary in vocabularies
                     for v in vocabulary.verbs()
                     if v.safety_class == "safe"
-                    # `watch` only on a run that asked for frames, the one kind that can offer it
-                    and (v.name != "watch" or _frames_asked(decision_frames, decision_llm))
                 }
             )
             # and `manipulate` with a policy server, which is no safe verb: allowed, and asked
@@ -3026,71 +2921,7 @@ def _run_impl(
         if refused is not None:
             _fail(refused[0], hint=refused[1])
             return
-    # Resolved here rather than beside the solo run below, because both team branches return
-    # before that point: `--decision-mode maybe` on a team used to run the robots anyway, and
-    # a mode that was spelled right used to be accepted and silently do nothing.
-    try:
-        named_decision = parse_decision_llm(decision_llm)
-        # Said on the line rather than merely absent. `--decision-llm off` is how one command
-        # opts out of a `ROBOGLOT_DECISION_LLM` in a `.env`, and refusing it because the same
-        # `.env` also set a mode, or asked for frames, would answer "I do not want this" with a
-        # demand to name one.
-        said_off = (decision_llm or "").strip().lower() == "off"
-        decision = resolve_decision_mode(
-            decision_mode, named=named_decision is not None, refused=said_off
-        )
-        # Whether a camera frame may go, which the mode does not decide, so a run that asks for
-        # frames builds its decision LLM whatever the mode. Refused here, before anything
-        # connects and on every machine, for a run with no decision LLM named, one that cannot
-        # see, or an address that is not OpenAI's own.
-        frames = resolve_decision_frames(
-            decision_frames,
-            spec=named_decision[0] if named_decision is not None else None,
-            url=decision_url,
-            refused=said_off,
-        )
-        # A key of your own, refused here on every machine where it was typed and could go
-        # nowhere a key of your own goes: a vendor's hosted API, which is sent its own key, a row
-        # with no server, or no decision LLM at all. The client reads it again as it is built.
-        resolve_decision_key(
-            decision_key,
-            spec=named_decision[0] if named_decision is not None else None,
-            url=decision_url,
-            refused=said_off,
-        )
-        if named_decision is not None and (decision != "off" or frames):
-            # Here rather than when the client is built below, because the client is built only
-            # on a machine that has the SDK and the key, and everywhere else the run would go
-            # ahead without its stepper. An address the named row can never be handed is a typo,
-            # and a typo stops the run on every machine.
-            resolve_decision_address(named_decision[0], decision_url)
-    except DecisionError as e:
-        _fail(str(e))
-        return
-    if vla and named_decision is not None and (decision != "off" or frames):
-        # a stepper answers the turns a pilot LLM would have been asked, and this pilot is no LLM:
-        # it would take the scripted pilot's turns with nobody having asked it to
-        _fail(
-            "--controller vla runs no pilot LLM for a decision LLM to step in front of, and "
-            f"{'--decision-llm' if decision_llm is not None else DECISION_LLM_ENV} names one",
-            hint="drop it, or pass --decision-llm off for this run",
-        )
-        return
     if roster is not None or glot.frontmatter.team is not None:
-        if (decision != "off" or frames) and named_decision is not None:
-            # One loop per member, each with its own executor and budget, and the stepper is
-            # built per loop. Wiring it through a team is a thing to do deliberately with a
-            # measurement in hand, not a thing to leave half done and unsaid. No member builds a
-            # decision LLM, so no member shows one a frame either, and the line says so where a
-            # run asked for frames.
-            ui.console.print(
-                _warn_line(
-                    f"--decision-llm {named_decision[0].name} does not apply to a team: "
-                    "every member is piloted by its LLM, as before"
-                    + (", and no camera frame is sent" if frames else "")
-                ),
-                soft_wrap=True,
-            )
         # the members only the task file gave a robot that is not a mock, asked about once the
         # team's own checks have passed (`_run_pilots_impl`); none for a stored team
         files_robots: list[Any] = []
@@ -3324,66 +3155,6 @@ def _run_impl(
                 ),
             )
             return
-    # A name or a mode nobody defined is a typo and stopped the run above. One that is
-    # spelled right and cannot run here is a different thing: the stepper is an optimisation,
-    # the pilot flies either way, and a script that always names a decision LLM should
-    # still drive the robot on a machine that has not installed it. So it says so once,
-    # loudly, and carries on without it. Said before the robot is connected, so nothing is
-    # energised while it is read.
-    decision_pilot = None
-    decision_price = None
-    # Built when the mode is not off, and when frames are on whatever the mode, because whether
-    # a frame may go is a question of its own (`resolve_decision_frames`).
-    if (decision != "off" or frames) and named_decision is not None:
-        # `chosen` rather than `spec`, which in this function is the robot's.
-        chosen, decision_llm_id = named_decision
-        # With the address, because whether a key is wanted can depend on where it would go:
-        # `openai` sends one only to OpenAI's own API, so a run at a server you run needs none.
-        available, why = decision_llm_is_available(chosen, url=decision_url)
-        if not available:
-            # and with no decision LLM, no frame goes anywhere either
-            _warn(f"--decision-llm {chosen.name} asked for, running without it: {why}")
-            decision = "off"
-            frames = False
-        else:
-            try:
-                decision_pilot = make_decision_llm(
-                    chosen,
-                    llm_id=decision_llm_id,
-                    url=decision_url,
-                    frames=frames,
-                    key=decision_key,
-                )
-            except DecisionError as e:
-                _fail(str(e))
-                return
-            decision_price = resolve_decision_price(chosen, url=decision_url)
-            if frames:
-                # One line, where the person who asked for frames is looking, naming where they
-                # go, and on a run whose mode asks the stepper nothing, that it sends none, with
-                # what `watch` sends where the task lets the pilot call it on this body.
-                watch = (
-                    "watch" in described.verb_names() and "watch" in glot.frontmatter.verbs.allow
-                )
-                _warn(_frames_notice(decision, decision_pilot.url, watch=watch))
-    if "watch" in glot.frontmatter.effective_requires and not frames:
-        # A task that needs `watch` on a run with nothing for it to look through is refused here,
-        # before the robot connects, rather than by the loop once it has (`withdraw_watch`).
-        from roboglot.verbs.watch import NO_EYES
-
-        _fail(f"{glot.name} requires watch, and {NO_EYES}")
-        return
-    if decision == "on":
-        # Nobody has run a stepper against a robot, so every speed and cost figure in
-        # `docs/guides/decision-llms/README.md` is arithmetic from published numbers rather than a
-        # result, and only for the rows something is published about: speed and cost for jev at
-        # TypeSafe, cost alone for openai at OpenAI. Two of the four confidence floors are the 0.5
-        # and 0.9 TypeSafe publish and two are Roboglot's own, and all four were shaped around Jev
-        # and are inherited unmeasured by every other row.
-        # Refusing the flag over that would be the wrong shape of gate, because the executor
-        # binds a stepper-authored call exactly as it binds the pilot LLM's. Saying it once, where
-        # the person switching it on is looking, is the right size of one.
-        _warn(_DECISION_MODE_ON_UNMEASURED)
     if task_images and not pilot.supports_vision:
         # Refused rather than dropped. A pilot that cannot see would be handed "draw what is
         # in the picture" with no picture, improvise something, and the only sign of why would
@@ -3468,12 +3239,8 @@ def _run_impl(
         hand_off=hand_off,
         person=person,
         count_stops=_count_stops(),
-        decision=decision,
-        decision_llm=decision_pilot,
-        decision_price=decision_price,
         host=hello.record(board.address) if board is not None and hello is not None else None,
         play=play,
-        decision_frames=frames,
     )
     if robot is None and not robots and roster is None and glot.frontmatter.robots is not None:
         # the task file's own robot, which no flag named: one that is not a mock connects only
@@ -4089,146 +3856,6 @@ _VISION = typer.Option(
 )
 
 
-def _complete_decision_llm(ctx: typer.Context, incomplete: str) -> list[tuple[str, str]]:
-    """`--decision-llm` in the shell. The same shape as `--llm`: a name, then its own LLM.
-
-    The names come from the table plus whatever is installed here, so a plugin a reader
-    installed this morning completes without Roboglot having been rebuilt for it."""
-    from roboglot.agent.decision.catalogue import PRESETS
-    from roboglot.agent.decision.factory import preset_names
-
-    head, colon, _prefix = incomplete.partition(":")
-    name = head.strip().lower()
-    if colon:
-        spec = PRESETS.get(name)
-        return [(f"{name}:{spec.llm_id}", spec.summary)] if spec and spec.llm_id else []
-    return [
-        (n, PRESETS[n].summary if n in PRESETS else "installed here")
-        for n in preset_names()
-        if n.startswith(name)
-    ]
-
-
-_DECISION_LLM = typer.Option(
-    None,
-    "--decision-llm",
-    help="EXPERIMENTAL: put a discrete stepper in front of the pilot LLM, as NAME[:LLM]. A "
-    "decision LLM generates no text at all: it answers the turns whose answer is a choice "
-    "among calls this body can make, a read, the brake, a gripper, a gaze, and hands "
-    "everything else to the pilot LLM, including every pose and every sentence. `jev` is "
-    "TypeSafe's and `openai` is OpenAI's Decisions API, both hosted; `kev`, `openjev` and "
-    "`opendecision` are open ones you run yourself; `laya` runs inside this process; "
-    "`local` is any other System One server, with --decision-url. Needs "
-    r"roboglot\[decision], or roboglot\[laya] for laya and roboglot\[openai] for openai,"
-    " and whatever key the one you name asks for: TYPESAFE_API_KEY for jev, OPENAI_API_KEY "
-    "for openai, and none for one you run yourself, or --decision-key where it wants one. Off "
-    "unless you name one. ROBOGLOT_DECISION_LLM does the same.",
-    autocompletion=_complete_decision_llm,
-    rich_help_panel="Pilot",
-)
-_DRIVE_DECISION_LLM = typer.Option(
-    None,
-    "--decision-llm",
-    help="The fast lane: a line no verb names is put to this decision LLM, as NAME[:LLM], as "
-    "one closed question, which of the body's calls or presets it means, or whether it is a "
-    "goal for the pilot. A call it is sure of runs, and one it is less sure of is asked about "
-    "first. The same names, extras and keys as `roboglot run --decision-llm`. Off unless you name "
-    "one. ROBOGLOT_DECISION_LLM does the same.",
-    autocompletion=_complete_decision_llm,
-    rich_help_panel="Pilot",
-)
-_DRIVE_DECISION_MODE = typer.Option(
-    None,
-    "--decision-mode",
-    help="What the decision LLM may do with each goal's turns, as roboglot run --decision-mode "
-    "says: on lets it take the ones it is confident about, shadow asks it every turn and "
-    "records what it would have chosen without changing anything, and off leaves the goals to "
-    "the pilot. Without it every goal is flown by the pilot alone, and --decision-llm is the "
-    "fast lane only. ROBOGLOT_DECISION_MODE is not read here.",
-    rich_help_panel="Pilot",
-)
-_DECISION_URL = typer.Option(
-    None,
-    "--decision-url",
-    help="Where the decision LLM listens, e.g. http://localhost:8009. On a System One row a "
-    "path is kept and the client adds /v1/systemone after it; `openai`'s client adds "
-    "/v1/decisions to the host alone, and a path there stops the run. Required by "
-    "--decision-llm local, and the way to move any other one off the address its row expects. "
-    "`openai` sends OPENAI_API_KEY to OpenAI's own API alone, https://api.openai.com or a "
-    "regional host OpenAI name for it (us., eu., au., ca., jp., in., sg., kr., gb. or ae. in "
-    "front of api.openai.com), and the word local, or --decision-key, anywhere else. "
-    "ROBOGLOT_DECISION_URL does the same for the rows that want no key.",
-    rich_help_panel="Pilot",
-)
-# No `envvar=`, as `--host-token` has none: Roboglot reads ROBOGLOT_DECISION_KEY itself, where the
-# address as written lets the key go and nowhere else (`factory.resolve_decision_key`), and a
-# refusal names which of the two it came from. The value is hidden wherever the command line is
-# written (`SECRET_FLAGS`).
-_DECISION_KEY = typer.Option(
-    None,
-    "--decision-key",
-    help="The key a decision server of your own wants, sent as its bearer token in place of "
-    "the word local. It travels in a header, never in a URL, and never reaches the run record. "
-    "Only a server you run is sent it: typed for `jev` with no --decision-url, for one of "
-    "OpenAI's or TypeSafe's hosts, for a host not written in ASCII or a host name with a "
-    "percent sign in it, for an address with no host Roboglot can read, for `laya`, a plugin or "
-    "no decision LLM at all, it stops the run before anything is sent. ROBOGLOT_DECISION_KEY "
-    "does the same when the flag is absent, and is not read in any of those places.",
-    rich_help_panel="Pilot",
-)
-_DECISION_MODE = typer.Option(
-    None,
-    "--decision-mode",
-    help="What the decision LLM's answer is allowed to do. `on`, the default once you have "
-    "named one, lets it take the turns it is confident enough about. `shadow` asks it every "
-    "turn, records what it would have chosen beside what the pilot LLM did, and changes nothing "
-    "about the run: it is how you find out whether to trust one before you do. `off` is Roboglot "
-    "as it has always been. ROBOGLOT_DECISION_MODE does the same.",
-    rich_help_panel="Pilot",
-)
-_DECISION_FRAMES = typer.Option(
-    None,
-    "--decision-frames/--no-decision-frames",
-    help="EXPERIMENTAL: show the decision LLM the robot's primary camera with each turn the "
-    f"stepper asks about, as one JPEG at most {DECISION_FRAME_PX} pixels on its longest side, "
-    "beside the state and never inside it, and keep each one sent as frames/NNNN-decision.jpg "
-    "in the run directory. It also gives a Microduck the watch verb, which shows it one such "
-    "frame a look, whatever --decision-mode says, kept as sent/watch-NNNN.jpg. "
-    "Only `openai` may be shown one, and only at OpenAI's own address: "
-    "with no decision LLM named, any other one, or a --decision-url that is not OpenAI's, the "
-    "run stops before the robot connects. --vision is about the pilot and changes nothing here. "
-    "Off unless you say so. ROBOGLOT_DECISION_FRAMES=1 does the same.",
-    rich_help_panel="Pilot",
-)
-
-
-_DRIVE_DECISION_FRAMES = typer.Option(
-    None,
-    "--decision-frames/--no-decision-frames",
-    help="EXPERIMENTAL: show the decision LLM the robot's primary camera with each turn a "
-    "goal's stepper asks about, and offer a Microduck's goals the watch verb, as roboglot run "
-    "--decision-frames does, each frame kept in that goal's own directory. Only `openai` may be "
-    "shown one, and only at OpenAI's own address, or the session stops before the robot "
-    "connects. The fast lane is never shown one. ROBOGLOT_DECISION_FRAMES is not read here.",
-    rich_help_panel="Pilot",
-)
-
-
-def _frames_asked(flag: bool | None, decision_llm: str | None) -> bool:
-    """Whether a run asks for frames, read as `factory.resolve_decision_frames` reads it and
-    never refusing: for a `--goal` run's allowlist, which is built before the flags are judged,
-    and offers `watch` only to a run that asked. A run that asked and is then refused stops
-    before anything connects, and one whose decision LLM turns out not to be here runs without
-    `watch`, which the loop says when it withdraws it."""
-    from roboglot.agent.decision.factory import ENV_FRAMES, FRAMES_ON
-
-    if (decision_llm or "").strip().lower() == "off":
-        return False
-    if flag is not None:
-        return flag
-    return (os.environ.get(ENV_FRAMES) or "").strip().lower() in FRAMES_ON
-
-
 CONTROLLERS = ("llm", "vla")
 """What `--controller` takes: the LLM `--llm` names, or the scripted pilot of
 `roboglot.agent.providers.vla`."""
@@ -4241,7 +3868,7 @@ _CONTROLLER = typer.Option(
     "a LeRobot arm with --policy-url: it tells the policy each instruction the task file lists, "
     "or the --goal as the only one, one segment each, then asks you whether the arm did it, and "
     "only your yes makes the run a success. It needs a terminal to ask on, and takes no --yes, "
-    "--dry-run, --decision-llm or LLM flag.",
+    "--dry-run or LLM flag.",
     rich_help_panel="Pilot",
 )
 _DRIVE_CONTROLLER = typer.Option(
@@ -4253,8 +3880,7 @@ _DRIVE_CONTROLLER = typer.Option(
     "a LeRobot arm with --policy-url: it tells the policy each goal word for word, as its one "
     "instruction, for one segment, then asks you whether the arm did it, and only your yes makes "
     "the goal a success. It needs the keyboard to ask on, and takes no --yes, "
-    "--dry-run, --decision-mode, --decision-frames or LLM flag. --decision-llm stays the "
-    "fast lane.",
+    "--dry-run or LLM flag.",
     rich_help_panel="Pilot",
 )
 _ROBOT = typer.Option(
@@ -4526,11 +4152,6 @@ def run(
     vision: bool | None = _VISION,
     extra_body: str | None = _EXTRA_BODY,
     effort: str | None = _EFFORT,
-    decision_llm: str | None = _DECISION_LLM,
-    decision_url: str | None = _DECISION_URL,
-    decision_key: str | None = _DECISION_KEY,
-    decision_mode: str | None = _DECISION_MODE,
-    decision_frames: bool | None = _DECISION_FRAMES,
     controller: str | None = _CONTROLLER,
     team: str | None = _TEAM,
     run_name: str | None = _RUN_NAME,
@@ -4573,11 +4194,6 @@ def run(
         vision=vision,
         extra_body=extra_body,
         effort=effort,
-        decision_llm=decision_llm,
-        decision_url=decision_url,
-        decision_key=decision_key,
-        decision_mode=decision_mode,
-        decision_frames=decision_frames,
         controller=controller,
         team=team,
         run_name=run_name,
@@ -4622,11 +4238,6 @@ def _run_command(
     vision: bool | None,
     extra_body: str | None,
     effort: str | None,
-    decision_llm: str | None,
-    decision_url: str | None,
-    decision_key: str | None,
-    decision_mode: str | None,
-    decision_frames: bool | None,
     controller: str | None,
     team: str | None,
     run_name: str | None,
@@ -4656,11 +4267,6 @@ def _run_command(
             api_key=api_key,
             vision=vision,
             extra_body=extra_body,
-            decision_llm=decision_llm,
-            decision_url=decision_url,
-            decision_key=decision_key,
-            decision_mode=decision_mode,
-            decision_frames=decision_frames,
             team=team,
             robot=robot,
             robots=robots,
@@ -4859,11 +4465,6 @@ def drive_cmd(
     extra_body: str | None = _EXTRA_BODY,
     effort: str | None = _EFFORT,
     price: str | None = _PRICE,
-    decision_llm: str | None = _DRIVE_DECISION_LLM,
-    decision_url: str | None = _DECISION_URL,
-    decision_key: str | None = _DECISION_KEY,
-    decision_mode: str | None = _DRIVE_DECISION_MODE,
-    decision_frames: bool | None = _DRIVE_DECISION_FRAMES,
     glotfile: str | None = typer.Option(
         None,
         "--glotfile",
@@ -4904,11 +4505,6 @@ def drive_cmd(
         extra_body=extra_body,
         effort=effort,
         price=price,
-        decision_llm=decision_llm,
-        decision_url=decision_url,
-        decision_key=decision_key,
-        decision_mode=decision_mode,
-        decision_frames=decision_frames,
         glotfile=glotfile,
         map_address=map_address,
         yes=yes,
@@ -4940,21 +4536,14 @@ def _drive_refusal(
     vision: bool | None,
     play: bool | None,
     effort: str | None,
-    decision_llm: str | None,
-    decision_mode: str | None,
-    decision_frames: bool | None,
     someone: bool,
 ) -> tuple[str, str | None] | None:
     """Why `roboglot drive` cannot start with these flags, as a sentence and a hint, or None:
     what `roboglot run` refuses of the same flags, in its words, before anything is built.
 
     A VLA pilot is refused as a run refuses it (`_vla_refusal`), with a goal's own line held to
-    the rule for an instruction as each one reaches the pilot instead (`DriveSession`). The
-    decision LLM is refused with it only where a goal's stepper was asked for: `--decision-llm`
-    alone is the fast lane, which takes typed lines and never a goal's turns."""
+    the rule for an instruction as each one reaches the pilot instead (`DriveSession`)."""
     from roboglot.adapters.base import policy_choice
-    from roboglot.agent.decision.base import DecisionError
-    from roboglot.agent.decision.factory import ENV_LLM, parse_decision_llm
     from roboglot.agent.providers.pricing import parse_price
 
     if price is not None:
@@ -5005,19 +4594,6 @@ def _drive_refusal(
             "policy server drives the arm and the scripted pilot only reads it the steps",
             None,
         )
-    try:
-        named = parse_decision_llm(decision_llm)
-    except DecisionError as e:
-        return str(e), None
-    mode = (decision_mode or "").strip().lower()
-    if named is not None and ((mode and mode != "off") or decision_frames):
-        return (
-            "--controller vla runs no pilot LLM for a decision LLM to step in front of, and "
-            f"{'--decision-mode' if mode and mode != 'off' else '--decision-frames'} asks for "
-            f"{'--decision-llm' if decision_llm is not None else ENV_LLM} to",
-            "drop it: --decision-llm alone is the fast lane, which takes typed lines and never "
-            "a goal's turns",
-        )
     return None
 
 
@@ -5044,11 +4620,6 @@ def _drive_command(
     extra_body: str | None,
     effort: str | None,
     price: str | None,
-    decision_llm: str | None,
-    decision_url: str | None,
-    decision_key: str | None,
-    decision_mode: str | None,
-    decision_frames: bool | None,
     glotfile: str | None,
     map_address: str | None,
     yes: bool,
@@ -5064,7 +4635,6 @@ def _drive_command(
     import asyncio
 
     from roboglot.adapters.base import AdapterError
-    from roboglot.agent.decision.base import DecisionError
     from roboglot.agent.providers.base import ProviderError
     from roboglot.drive.run import DriveArgs, DriveError, run_drive
     from roboglot.glotfile.parser import GlotParseError
@@ -5098,9 +4668,6 @@ def _drive_command(
         vision=vision,
         play=play,
         effort=effort,
-        decision_llm=decision_llm,
-        decision_mode=decision_mode,
-        decision_frames=decision_frames,
         # a person to put a goal's questions to: at the keyboard, where lines are not read one
         # at a time as from a pipe
         someone=keyboard,
@@ -5118,9 +4685,6 @@ def _drive_command(
         host_token=host_token,
         detector=detector,
         llm=llm,
-        decision_llm=decision_llm,
-        decision_url=decision_url,
-        decision_key=decision_key,
         glotfile=glotfile,
         map_address=map_address,
         yes=yes,
@@ -5140,8 +4704,6 @@ def _drive_command(
         extra_body=extra_body,
         effort=effort,
         price=price,
-        decision_mode=decision_mode,
-        decision_frames=decision_frames,
         memory=memory,
         memory_dir=memory_dir,
         fov_deg=fov_deg,
@@ -5165,7 +4727,6 @@ def _drive_command(
     except (
         DriveError,
         ProviderError,
-        DecisionError,
         RegistryError,
         AdapterError,
         TransportError,

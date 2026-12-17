@@ -196,7 +196,7 @@ with `adapter 'lerobot' needs an extra: uv pip install 'roboglot[lerobot]'`.
 
 | Robot | embodiment / mobility | intents | verbs |
 |---|---|---|---|
-| `microduck:mock` | biped / legged | twist, skill, gaze, sound, pose | report_state, stop, say, move, observe, go_to, search_scan, approach_and, map, mark_place, forget_place, go_to_place, sit, stand, kick, grab, stand_up, quack, gaze, watch |
+| `microduck:mock` | biped / legged | twist, skill, gaze, sound, pose | report_state, stop, say, move, observe, go_to, search_scan, approach_and, map, mark_place, forget_place, go_to_place, sit, stand, kick, grab, stand_up, quack, gaze |
 | `lerobot:mock` | arm / none | joint, gripper, skill | observe, report_state, stop, move_joints, gripper, place, pick, manipulate |
 | `rosbridge:mock` | wheeled / wheeled | twist | observe, report_state, stop, move, introspect, go_to, search_scan, approach_and, map, mark_place, forget_place, go_to_place |
 | `open_duck:mock` | biped / legged | twist, gaze, sound, skill | report_state, stop, move, observe, go_to, search_scan, approach_and, say, quack, gaze, express |

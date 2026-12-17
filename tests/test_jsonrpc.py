@@ -3645,7 +3645,6 @@ async def test_what_looks_first_or_goes_by_what_it_saw_is_refused_past_a_dot_or_
             "approach_and": {"target": "ball", "then": "kick"},
             "go_to_place": {"name": "the mat"},
             "gaze": {"direction": "left"},
-            "watch": {"target": "the ball"},
             "kick": {"leg": "left"},
             "grab": {},
         }
@@ -5968,10 +5967,10 @@ async def test_a_dry_run_holds_no_gaze(registry: VerbRegistry, robotd: FakeRobot
 async def test_the_state_says_where_the_camera_points(
     robotd: FakeRobotd, yaw_deg: float, pitch_deg: float
 ) -> None:
-    """`head_yaw_deg` says where the head points: a head sweep (`search_scan`) starts from it, and
-    so does `watch` before it has sent a look of its own. The real duck never said, so on a robot
-    the camera read as straight ahead wherever the head had turned. `frames.camera` is
-    where robotd's own FK puts the camera, and its optical axis is the answer."""
+    """`head_yaw_deg` says where the head points, and a head sweep (`search_scan`) starts from it.
+    The real duck never said, so on a robot the camera read as straight ahead wherever the head
+    had turned. `frames.camera` is where robotd's own FK puts the camera, and its optical axis is
+    the answer."""
     t = JsonRpcUnixTransport(f"tcp://127.0.0.1:{robotd.port}")
     await t.connect()
     yaw, pitch = math.radians(yaw_deg), math.radians(pitch_deg)
@@ -6558,8 +6557,8 @@ async def test_mediads_frame_says_how_long_one_frame_takes_to_follow_the_last(
             # the rate's own while the first fetch took less than a period, which a small frame
             # does, and asked of the fetch it measured: a loaded machine took 0.7 s over a
             # full-size first frame, and the bare rate was then the wrong answer
-            assert t.frame_fetch_s is not None
-            assert t.frame_period_s == max(1 / MEDIAD_FRAME_FPS, t.frame_fetch_s)
+            assert t._frame is not None, "connect() waits for the first frame, and so its fetch"
+            assert t.frame_period_s == max(1 / MEDIAD_FRAME_FPS, t._fetch_s)
             first = t._frame
             await until_async(
                 lambda: t._frame is not first,

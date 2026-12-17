@@ -115,8 +115,8 @@ class Asker:
     routed, so neither is taken for a no while something is still moving.
 
     One question is shown at a time, and a `y` answers the one on the screen, the last `ask` line
-    printed. A question about a line the person has just typed, a gated call's or the fast lane's,
-    goes in front and is shown at once, since that is the question they are about to answer. A
+    printed. A question about a line the person has just typed, a gated call's, goes in front and
+    is shown at once, since that is the question they are about to answer. A
     goal's question waits behind whatever is showing (`behind`), since a goal asks when it gets
     there, and one that took the screen just before a keystroke would take the answer meant for
     another. When the question on the screen is answered or taken back, the next is shown again.

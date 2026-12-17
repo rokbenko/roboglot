@@ -84,6 +84,9 @@ sudo systemctl restart bluetooth
 9. **An adapter, decision LLM or board of your own** registers under `roboglot.adapters`,
    `roboglot.decision_llms` or `roboglot.boards`.
 
+> [!NOTE]
+> Roboglot 0.37.0 removed the decision LLMs, so that group is read by 0.35.0 and 0.36.0 alone.
+
 A log filter, a `journalctl -u` line or an editor's link to one of Roboglot's JSON Schemas needs
 the new name too: the loggers, the units and four schemas' `$id`s carry it.
 

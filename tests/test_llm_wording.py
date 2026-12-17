@@ -10,10 +10,10 @@ The word still appears where it means something else: a policy's, a detector's, 
 pydantic class, a proper name. Each of those is listed below with its reason, so a new
 use fails here until somebody says why it may stay. Adding a sentence to `SENTENCES` is that saying.
 
-It also appears where it means every kind of model at once: the pilot LLM, the decision LLM and
-the learned policy, or the pages, the command and the rows that list all three. A word for one
-kind there would leave the other two out, so those say models, and `MODELS_IN_GENERAL` lists
-each (the owner's word, 2026-11-14).
+It also appears where it means every kind of model at once: the pilot LLM and the learned policy,
+or the pages, the command and the rows that list both. A word for one kind there would leave the
+other out, so those say models, and `MODELS_IN_GENERAL` lists each (the owner's word,
+2026-11-14).
 """
 
 from __future__ import annotations
@@ -69,9 +69,9 @@ WHOLE_FILES: dict[str, str] = {
     r"tests/test_(lerobot_adapter|alohamini_.*|open_duck_.*|datasheets|adapters)\.py": "a servo",
     r"tests/fake_alohamini_host\.py": "a robot's model",
     r"tests/test_(openai_headers.*|openrouter_wire|providers|local_provider)\.py": "a vendor's",
-    r"tests/test_(decisions_api.*|doctor|decision_llms|catalogue)\.py": "a vendor's",
-    r"tests/test_(cli|command|docs|live_decision|pypi_readme)\.py": "a vendor's, or pinned words",
-    r"tests/fake_(openai_.*|openrouter|decisions_api|systemone|laya)\.py": "stands in for one",
+    r"tests/test_(doctor|catalogue)\.py": "a vendor's",
+    r"tests/test_(cli|command|docs|pypi_readme)\.py": "a vendor's, or pinned words",
+    r"tests/fake_(openai_.*|openrouter)\.py": "stands in for one",
     r"tests/fake_(anthropic|gemini)_api\.py": "stands in for one",
 }
 
@@ -219,25 +219,6 @@ SENTENCES: dict[str, tuple[str, ...]] = {
     "docs/design/memory.md": ("means an embedding model in the",),
     "docs/design/robot-passport-phase-7.md": ("own Agent Card model parsing a",),
     "docs/faq.md": ("switch on the model training toggle",),
-    "docs/guides/decision-llms/README.md": (
-        "charged | [their models page] ([jev])",
-        "([models], re-read",
-        "([models]), except that",
-    ),
-    "docs/guides/decision-llms/jev.md": ("1.13 ([their models page], read",),
-    "docs/guides/decision-llms/kev.md": (
-        "- **The model field is",
-        "| Model field and",
-        "at 's request model, echoed",
-    ),
-    "docs/guides/decision-llms/openai.md": (
-        'and  *"the only model currently available"*',
-        "*\"using the selected model's image",
-    ),
-    "docs/guides/decision-llms/opendecision.md": (
-        'README: "Treat the model scores as',
-        "uncalibrated. Evaluate the model and thresholds",
-    ),
     "docs/guides/jetson.md": ("spent in the model",),
     "docs/guides/openrouter.md": (
         "the model training toggle",
@@ -259,9 +240,6 @@ SENTENCES: dict[str, tuple[str, ...]] = {
     ),
     "roboglot/adapters/export.py": ("regenerates  from the model.",),
     "roboglot/adapters/passport.py": ("than to its model, comes",),
-    "roboglot/agent/decision/catalogue.py": (
-        "([their models page](https://docs.typesafe.ai/models), read",
-    ),
     "roboglot/agent/loop.py": (
         "and its detector's model and device.",
         "bytes`, a model's out-of-memory",
@@ -344,7 +322,7 @@ MODELS_IN_GENERAL: dict[str, tuple[str, ...]] = {
     "README.md": (
         "Which models work",
         'href="#which-models-work"',
-        "A run has up to three models in it",
+        "A run has up to two models in it",
         "in the section on models above",
     ),
     "docs/README.md": (
@@ -365,20 +343,19 @@ MODELS_IN_GENERAL: dict[str, tuple[str, ...]] = {
     ),
     "docs/models/README.md": (
         "# Models",
-        "up to three models in it",
+        "up to two models in it",
         "the other half: the models",
         "Every table of models",
         "So a model is added",
     ),
-    "docs/models/decision-llms.md": ("the optional second model of a run",),
     "docs/models/pilot-llms.md": ("the only model a run needs", "[the models page]"),
     "docs/models/vendors.md": ("whose models Roboglot",),
-    "docs/models/vlas.md": ("the third model a run can have",),
+    "docs/models/vlas.md": ("the second model a run can have",),
     "roboglot/cli.py": ("Which models to list.", "List the models Roboglot can use"),
     "scripts/models_docs.py": ("names a model, a vendor",),
 }
 """Where the word means every kind of model at once, file by file as the sentence says it: the
-pilot LLM, the decision LLM and the learned policy together, or what lists all three."""
+pilot LLM and the learned policy together, or what lists both."""
 
 EVERY_KIND = re.compile(
     r"\bLLMs (?:and|or) (?:learned )?polic(?:y|ies)\b|\ban LLM or a (?:learned )?policy\b"
@@ -525,7 +502,6 @@ RETIRED_NAMES = {
     "model_id": "llm_id",
     "find_model": "find_llm",
     "resolve_model": "resolve_llm_id",
-    "resolve_decision_model": "resolve_decision_llm",
 }
 """A Python name that meant an LLM, and what it is now."""
 
@@ -676,22 +652,6 @@ def test_a_run_recorded_before_the_rename_replays_as_it_did(
     new = render_lines(LogEvent(kind, 0.0, {**data, "llm_id": "gpt-6-sol"}))
     assert old == new
     assert says in old[0][0], old
-
-
-def test_a_shadow_row_recorded_before_the_rename_names_the_pilots_verb() -> None:
-    from roboglot.log import LogEvent, render_lines
-
-    row = {
-        "choice": "stop",
-        "probability": 0.9,
-        "agrees": True,
-        "decision_latency_s": 0.3,
-        "llm_latency_s": 2.1,
-    }
-    old = render_lines(LogEvent("decision_shadow", 0.0, {**row, "model_verb": "stop"}))
-    new = render_lines(LogEvent("decision_shadow", 0.0, {**row, "llm_verb": "stop"}))
-    assert old == new
-    assert "vs pilot LLM stop" in old[0][0], old
 
 
 def test_the_example_logs_read_either_key() -> None:

@@ -894,6 +894,9 @@ def test_doctor_json_carries_the_board_under_host(hostd: FakeHostd) -> None:
     assert result.exit_code == 0, result.output
     payload = json.loads(result.output)
     assert "jetson" not in payload, "the top-level key of 0.13 moved under host"
+    # what Roboglot 0.37.0 took out with the decision LLMs: their table, and the address of a
+    # decision server, the one thing a provider row's `url` ever held
+    assert "steppers" not in payload and all("url" not in p for p in payload["providers"])
     for key in (
         "ok",
         "version",
@@ -904,7 +907,6 @@ def test_doctor_json_carries_the_board_under_host(hostd: FakeHostd) -> None:
         "bundled_tasks",
         "providers",
         "llm_env_error",
-        "steppers",
         "servers",
         "adapters",
         "transports",
@@ -2257,33 +2259,3 @@ def test_the_assumptions_table_folds_a_long_what_rather_than_cutting_it() -> Non
     out = io.StringIO()
     Console(file=out, width=60).print(doctor._assumptions_table(report))
     assert "…" not in out.getvalue() and "AND_NAMES_EACH_" in out.getvalue(), out.getvalue()
-
-
-def test_the_decision_table_never_cuts_an_install_hint_short() -> None:
-    """At a hundred columns Rich gave the extra column two characters fewer than
-    `(roboglot[decision])` and cut it to `(roboglot[decisio...`, a hint nobody can paste."""
-    report = doctor.DoctorReport(version="0", python="3.12", platform="test")
-    report.steppers = [
-        doctor.ProviderRow(
-            "jev", "roboglot[decision]", None, "", "TYPESAFE_API_KEY", False, "jev-1"
-        ),
-        doctor.ProviderRow(
-            "openai", "roboglot[openai]", None, "", "OPENAI_API_KEY", False, "gpt", "https://x.test"
-        ),
-        *(
-            doctor.ProviderRow(
-                name, "roboglot[decision]", None, "", "", True, f"{name}-latest", url
-            )
-            for name, url in (
-                ("kev", "http://127.0.0.1:8009"),
-                ("opendecision", "http://127.0.0.1:8000"),
-                ("local", "unset: --decision-url or ROBOGLOT_DECISION_URL"),
-            )
-        ),
-        doctor.ProviderRow(
-            "laya", "roboglot[laya]", None, "", "", True, "typed", "in this process"
-        ),
-    ]
-    out = io.StringIO()
-    Console(file=out, width=100).print(doctor._steppers_table(report))
-    assert "…" not in out.getvalue() and "(roboglot[decision])" in out.getvalue(), out.getvalue()

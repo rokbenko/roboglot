@@ -479,19 +479,18 @@ async def test_the_llm_call_budget_is_read_only_where_a_call_is_charged(
 ) -> None:
     """A verb's step ran the whole budget check, `max_llm_calls` included, so the verb the last
     allowed LLM call chose was refused with `max_llm_calls (2) reached`, billed and for nothing,
-    and so was a stepper's turn after it, which charges no call at all. Steps and minutes are
-    what a verb is held to; the calls are read where one is about to be charged."""
+    and so was a verb after it that no LLM chose, which charges no call at all. Steps and minutes
+    are what a verb is held to; the calls are read where one is about to be charged."""
     budget = Budget(Budgets(max_llm_calls=2), now=mock_transport.now)
     budget.start()
     ex = Executor(registry, mock_transport, contract=glot("quack").frontmatter, budget=budget)
     budget.note_llm_call()
     budget.note_llm_call()  # the last call allowed, which chose the quack below
     assert (await ex.run_verb("quack", {"text": "hi"})).ok
-    budget.note_stepper_call()  # a turn the stepper answered
-    assert (await ex.run_verb("quack", {"text": "again"})).ok
+    assert (await ex.run_verb("quack", {"text": "again"})).ok  # a verb no LLM chose
     with pytest.raises(BudgetExceeded, match=r"^max_llm_calls \(2\) reached$"):
         budget.note_llm_call()
-    assert (budget.steps, budget.llm_calls, budget.stepper_calls) == (2, 2, 1)
+    assert (budget.steps, budget.llm_calls) == (2, 2)
     assert len(mock_transport.intents_of("sound")) == 2
 
 

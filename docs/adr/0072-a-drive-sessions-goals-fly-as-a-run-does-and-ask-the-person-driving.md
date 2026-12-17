@@ -8,6 +8,13 @@ alone, and a pipe's goal keeps the standing rule below. What this ADR says of th
 and a question put in it is left as the record of what 0.28 to 0.36 shipped
 ([ADR-0069](0069-a-page-drives-roboglots-own-commands-over-json-lines.md)).
 
+**Amended 2026-12-17:** the fast lane and a goal's stepper were removed with every decision LLM,
+so the section on `--decision-llm` staying the fast lane, `--decision-mode` and
+`--decision-frames` among drive's flags, `--decision-llm` let through beside a VLA pilot, and
+laya's `_predict` describe nothing in the current tree: Click refuses each of those flags. A goal
+still flies as a run does on every other flag named below, and still asks the person driving. See
+the CHANGELOG's Unreleased entry.
+
 ## Context
 
 `roboglot drive` flies a goal as a whole run of its own on the body the session holds (ADR-0065),

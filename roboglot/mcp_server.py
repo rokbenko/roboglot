@@ -95,7 +95,6 @@ from roboglot.verbs.registry import (
     default_registry,
     registry_from_manifest,
 )
-from roboglot.verbs.watch import withdraw_watch
 from roboglot.verdict import (
     BEFORE_VERDICT,
     MANIPULATOR_WORDS,
@@ -670,11 +669,6 @@ class RobotSession:
             if not self.explicit_registry:
                 self.registry = registry_from_manifest(connected, self.transport)
                 self.executor.registry = self.registry
-        if not self.explicit_registry:
-            # A session has nothing to look through, since serve-mcp names no decision LLM, so
-            # the body's `watch` is not offered: a verb that could only refuse
-            # (`withdraw_watch`).
-            withdraw_watch(self.registry, eyes=None, transport=self.transport)
         self._narrow()
 
     def _narrow(self) -> None:
@@ -1646,9 +1640,6 @@ def build_team_server(
         if log:
             event_log = EventLog(observers=[_stderr_view(name), capture_sink])
         reg = registry or default_registry()
-        if registry is None:
-            # the vocabulary a session shows before its robot connects has no `watch` either
-            withdraw_watch(reg, eyes=None, transport=transport)
         det = detector
         # A session with no `.glot` has no contract, and used to have no Budget either — so
         # `roboglot serve-mcp --robot open_duck:bridge`, which is the setup this module's own

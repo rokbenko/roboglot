@@ -52,6 +52,36 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   party's adapter that declares `CONNECT`, which only the page showed, lists as before, and
   nothing reads the block. 0.36.0 stays on PyPI with the page. This removal had no release of
   warning, at the project owner's word.
+- **Breaking. The decision LLMs are gone.** TypeSafe's Jev, OpenAI's Decisions API, Kev, OpenJev,
+  OpenDecision, Laya and a decision server of your own no longer step in front of the pilot LLM,
+  and nothing takes their place: the pilot LLM answers every turn, as it always did on a run that
+  named no decision LLM. With them went the stepper, the flags `--decision-llm`, `--decision-url`,
+  `--decision-key`, `--decision-mode` and `--decision-frames` on `roboglot run` and
+  `roboglot drive`, the extras `roboglot[decision]` and `roboglot[laya]`, the
+  `roboglot.decision_llms` entry point group, `roboglot list-models --kind decision`, drive's fast
+  lane, the Microduck's `watch` with its starter `microduck-watch`, and ten variables:
+  `ROBOGLOT_DECISION_LLM`, `ROBOGLOT_DECISION_URL`, `ROBOGLOT_DECISION_KEY`,
+  `ROBOGLOT_DECISION_MODE`, `ROBOGLOT_DECISION_FRAMES`, `ROBOGLOT_DECISION_PRICE`,
+  `ROBOGLOT_LIVE_DECISION` and the three older names `ROBOGLOT_JEV`, `ROBOGLOT_JEV_PRICE` and
+  `ROBOGLOT_LIVE_JEV`. A command that names one of the flags, `--decision-llm off` and
+  `--decision-mode off` among them, fails with Click's `No such option: --decision-llm`, naming
+  the flag it was given. `--kind decision` fails with `--kind is pilot, policy or all, not
+  'decision': Roboglot 0.37.0 removed it`. A task file that lists `watch` is refused before the
+  robot connects, with `watch is not provided by microduck` where it allows it and
+  `requires watch, but microduck (microduck) does not provide it` where it requires it. Each of
+  the ten variables still set is named on stderr, as in `ROBOGLOT_DECISION_LLM no longer does
+  anything and this run ignores it: it went with the decision LLMs, so delete it`, and the
+  command goes on as before. Installing `roboglot[decision]` or `roboglot[laya]` installs the
+  core alone, with a warning that there is no such extra, and a `typesafe-sdk` or `laya` left
+  installed is never imported: `uv pip uninstall typesafe-sdk laya` takes them away. At
+  `roboglot drive` a call or a preset typed out still runs at once, and a goal in your own words
+  goes straight to the pilot LLM. `roboglot doctor` lists no decision LLMs, `doctor --json` has
+  no `steppers` and no `url` in its `providers` rows, and a drive session's `run_start` has no
+  `decision_llm`. `roboglot log` of a run recorded before 0.37.0 draws none of its decision
+  LLM's rows, a verb its stepper chose still reads `from decision`, and the counters and the cost
+  are the pilot LLM's alone. Drop the flags from your commands, the variables from your `.env`
+  and `watch` from your task files. This removal had no release of warning, at the project
+  owner's word.
 
 ### Fixed
 
