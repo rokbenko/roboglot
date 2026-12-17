@@ -1,13 +1,13 @@
 """The SO-101 arm's kinematic chain as a table of numbers, and its kinematics without MuJoCo.
 
-CaaP's planner and its bench need little of the arm: where each joint sits and which way it
+CaaP's planner and its simulator need little of the arm: where each joint sits and which way it
 turns, how far each may go, the gripper's site, the wrist camera and the two jaw pads. CaaP read
 all of it off the arm's description in MuJoCo, which wants the description's file and its meshes
 wherever a plan is made. Roboglot commits no upstream asset (CONTRIBUTING.md), and on 2026-12-17
 the owner decided that the numbers may sit in the tree with their source named while the file
 and its meshes may not. So the numbers are here, and the functions below answer what the planner
-and the bench asked MuJoCo: forward kinematics, a point's Jacobian, where the site sits on the
-gripper body, the camera's pose, the joints' ranges, and the jaws' gap that the bench's grasp
+and the simulator asked MuJoCo: forward kinematics, a point's Jacobian, where the site sits on the
+gripper body, the camera's pose, the joints' ranges, and the jaws' gap that the simulator's grasp
 stops at. `site_pose` gives the site's own frame besides, the frame CaaP's tool offset is given
 in, though CaaP never asked MuJoCo for it.
 
@@ -143,10 +143,10 @@ CAMERA = Frame(
     (-0.00296, 0.05436, -0.0531),
     (0.9582796540567949, -0.28579189682785777, -0.001555999438277302, 0.004546998358513426),
 )
-"""`wrist_cam`, the camera CaaP's bench detects the cube through."""
+"""`wrist_cam`, the camera CaaP's simulator detects the cube through."""
 
 CAMERA_FOVY_DEG = 61.0
-"""The wrist camera's vertical field of view in degrees, which the bench's detection projects
+"""The wrist camera's vertical field of view in degrees, which CaaP's simulated detection projects
 with."""
 
 PADS: dict[str, Pad] = {

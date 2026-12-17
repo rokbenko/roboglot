@@ -1,14 +1,15 @@
 # CaaP in Roboglot
 
 [CaaP](https://github.com/rokbenko/caap) had an LLM write one Python program for a task on an
-SO-101 arm. A test bench tried the program, and the file that passed then ran on the arm with no
-LLM in the loop. It is coming into Roboglot as `roboglot-caap`, a package of its own beside the
-core and the adapters, a part at a time.
+SO-101 arm, and the program then ran on the arm with no LLM in the loop. In Roboglot it becomes
+`roboglot-caap`, a package of its own beside the core and the adapters: Python programs that drive
+the arm through Roboglot's real backend, with CaaP's skills, planner and sandbox, and a dry run
+before the arm. It is coming over from CaaP a part at a time.
 
 ## What has come over
 
-The package, and the install that brings it: `roboglot[caap]` installs `roboglot-caap` with its
-test bench, MuJoCo, and `uv sync` in a checkout installs both for the suite.
+The package, and the install that brings it: `roboglot[caap]` installs `roboglot-caap`, and
+`uv sync` in a checkout installs it for the suite.
 
 CaaP's first files, from its commit `733c0ba`, in two parts:
 
@@ -27,9 +28,9 @@ CaaP's first files, from its commit `733c0ba`, in two parts:
 Nothing in Roboglot runs any of it yet, and it adds no command.
 
 CaaP 0.1's evidence came from the same commit, byte for byte.
-[`caap/results/`](../../../caap/results/) holds what CaaP measured on 2 December 2026, in its test
-bench and on the arm, with the programs the LLMs wrote, and `caap/policies/seed_policy.py` is the
-baseline, written outside the loop in which the LLMs wrote theirs. Neither is in a wheel or an
+[`caap/results/`](../../../caap/results/) holds what CaaP measured on 2 December 2026, in its
+simulator and on the arm, with the programs the LLMs wrote, and `caap/policies/seed_policy.py` is
+the baseline, written outside the loop in which the LLMs wrote theirs. Neither is in a wheel or an
 sdist, and nothing here edits them: a fix would change what was measured.
 
 ## What it is not
@@ -39,6 +40,7 @@ sdist, and nothing here edits them: a fix would change what was measured.
   it out.
 - **Nothing the core needs.** The core never imports it, and an install without it is the
   Roboglot it was.
-- **The bench is no backend.** MuJoCo is an extra of `roboglot-caap` alone, for trying a program
-  before an arm runs it. It never becomes a `--robot` backend, and the arm's own package has no
-  simulator extra.
+- **No simulator.** No package of Roboglot's depends on MuJoCo, and the arm's own package has no
+  simulator extra. Only the two checks run by hand want MuJoCo: `scripts/caap_chain_check.py`
+  holds `chain` to MuJoCo's own answers, on a MuJoCo installed by hand, and
+  `scripts/caap_kinematics_check.py` holds `kinematics` to CaaP's own, on CaaP's interpreter.

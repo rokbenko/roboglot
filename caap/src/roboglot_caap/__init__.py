@@ -1,11 +1,11 @@
-"""roboglot-caap: programs an LLM writes for a robot arm, tried in a test bench and then run with
-no LLM calls.
+"""roboglot-caap: Python programs that drive an SO-101 arm through Roboglot's real backend, with
+CaaP's skills, planner and sandbox, and a dry run before the arm.
 
-CaaP (https://github.com/rokbenko/caap) did this for an SO-101: an LLM wrote one Python program
-for a task, a test bench tried it, and the file that passed ran on the arm with no LLM in the loop.
-It comes into Roboglot here, as a package of its own beside the core and the adapters. It is no
-adapter: it declares no `roboglot.adapters` entry point, `roboglot[robots]` leaves it out, and the
-core never imports it. `roboglot[caap]` installs it with its bench.
+CaaP (https://github.com/rokbenko/caap) had an LLM write one Python program for a task on an
+SO-101, and the program then ran on the arm with no LLM in the loop. It comes into Roboglot here,
+as a package of its own beside the core and the adapters. It is no adapter: it declares no
+`roboglot.adapters` entry point, `roboglot[robots]` leaves it out, and the core never imports it.
+`roboglot[caap]` installs it.
 """
 
 from __future__ import annotations

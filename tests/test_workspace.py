@@ -278,10 +278,10 @@ def test_the_dev_group_installs_every_package_from_the_workspace_and_is_never_pu
     `roboglot[dev]` was offered to every user with ten adapters and no window on any of them. It
     is the `dev` dependency group now, which no wheel carries and a bare `uv sync` installs, and
     it names each adapter bare: no window, so the workspace answers it at the checkout's own
-    version, and no `[sdk]`, so no robot SDK comes with it. roboglot-caap comes with its bench,
-    MuJoCo, and no window, so the bench's tests run wherever the suite does and never skip. An
-    extra named `dev` again would be published again, and a group uv no longer installs by default
-    would leave a bare `uv sync` without the suite's tools."""
+    version, and no `[sdk]`, so no robot SDK comes with it. roboglot-caap is named bare too: it
+    has no extra, and the workspace answers it as it answers the adapters. An extra named `dev`
+    again would be published again, and a group uv no longer installs by default would leave a
+    bare `uv sync` without the suite's tools."""
     root = _toml(REPO / "pyproject.toml")
     assert "dev" not in root["project"]["optional-dependencies"]
     dev = root["dependency-groups"]["dev"]
@@ -291,7 +291,7 @@ def test_the_dev_group_installs_every_package_from_the_workspace_and_is_never_pu
         if _dist(requirement) in adapters:
             assert requirement == _dist(requirement), f"the dev group pins {requirement}"
             assert root["tool"]["uv"]["sources"][requirement] == {"workspace": True}
-    assert "roboglot-caap[bench]" in dev, "the dev group leaves roboglot-caap's bench out"
+    assert "roboglot-caap" in dev, "the dev group leaves roboglot-caap out, or pins it"
     assert root["tool"]["uv"]["sources"]["roboglot-caap"] == {"workspace": True}
     defaults = root["tool"]["uv"].get("default-groups", ["dev"])  # uv's own default is ["dev"]
     assert defaults == "all" or "dev" in defaults, "a bare uv sync no longer installs dev"

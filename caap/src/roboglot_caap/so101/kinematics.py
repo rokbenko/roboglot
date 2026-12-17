@@ -165,7 +165,7 @@ class Kinematics:
 
     @property
     def tcp_local_m(self) -> np.ndarray:
-        """The TCP in the gripper body frame (metres): where backend_sim anchors the grasp."""
+        """The TCP in the gripper body frame (metres): where CaaP's simulator anchors the grasp."""
         return self._p_local.copy()
 
     # -- forward kinematics --------------------------------------------------------------------

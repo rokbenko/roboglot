@@ -395,15 +395,15 @@ def test_every_floor_is_installed_and_the_suite_runs_on_it() -> None:
     """The floors in pyproject.toml were never installed: `typer>=0.12` stood while the console sat
     on a private method of a Rich that came later. `lowest` installs every direct dependency at the
     lowest release it allows, the vendors' libraries among them and outside the lock on purpose, on
-    the oldest Python, requires the vendors' libraries, and runs the whole suite. roboglot-caap is
-    installed from the checkout with its bench, which the dev group asks for, so MuJoCo is at its
-    floor too and nothing resolves roboglot-caap from PyPI."""
+    the oldest Python, requires the vendors' libraries, and runs the whole suite. roboglot-caap,
+    which the dev group asks for, is installed from the checkout, so nothing resolves it from
+    PyPI."""
     job = _workflow("ci.yml")["jobs"]["lowest"]
     runs = _runs("lowest")
     (install,) = [run for run in runs if "--resolution lowest-direct" in run]
     assert f"uv venv --python {_declared_pythons()[0]} " in install
     assert '-e ".[all]"' in install and "adapters/*/" in install and "--group dev" in install
-    assert '-e "./caap[bench]"' in install
+    assert '-e "./caap"' in install
     assert not any("uv sync" in run for run in runs)
     assert job["env"]["ROBOGLOT_REQUIRE_SDKS"] == "1"
     suite = [run for run in runs if "-m pytest" in run]

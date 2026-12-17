@@ -1,8 +1,8 @@
 """The SO-101 chain in roboglot_caap against MuJoCo's answers, read from a file, not from MuJoCo.
 
 `roboglot_caap.so101.chain` holds the arm's kinematic chain as numbers read off MuJoCo
-Menagerie's description of the arm, so that CaaP's planner runs without MuJoCo, and neither it
-nor the bench needs the description, which Roboglot may not commit.
+Menagerie's description of the arm, so that CaaP's planner runs without MuJoCo or the
+description, which Roboglot may not commit.
 `scripts/caap_chain_check.py` compares it with MuJoCo over thousands of configurations where
 MuJoCo and the description are both at hand, and wrote `tests/golden/caap_chain_reference.json`:
 fifty configurations with MuJoCo's answers. No CI job has the description, so this holds the
@@ -149,7 +149,7 @@ def test_the_jacobian_is_the_derivative_of_the_forward_kinematics() -> None:
 
 
 def test_the_jaws_open_as_the_gripper_joint_does() -> None:
-    """CaaP's bench halves the gripper's range from its closed end to 1 rad for the angle at
+    """CaaP's simulator halves the gripper's range from its closed end to 1 rad for the angle at
     which the pads are a cube apart, which finds the one angle only where the gap grows. It grows
     on to within 0.03 rad of the top of the range, and the moving pad's swing brings it back a
     little over that last stretch, as `jaw_gap` says."""

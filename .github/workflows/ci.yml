@@ -211,7 +211,7 @@ jobs:
         with:
           version: "0.13.15"
           enable-cache: true # zizmor: ignore[cache-poisoning] no run here publishes what it builds
-      - name: Sync (default deps + the dev group — every adapter, no SDKs, roboglot-caap and its bench, no keys)
+      - name: Sync (default deps + the dev group — every adapter and roboglot-caap, no SDKs, no keys)
         run: uv sync --python ${{ matrix.python }}
       - name: Tests (no network, no API keys)
         # Each pytest step writes a JUnit file outside the checkout, and the last step of the job
@@ -331,8 +331,8 @@ jobs:
           uv venv --python 3.12 "$RUNNER_TEMP/lowest"
           editable=(-e ".[all]")
           for adapter in adapters/*/; do editable+=(-e "$adapter"); done
-          # with its bench, which the dev group asks for, so MuJoCo is at its floor too
-          editable+=(-e "./caap[bench]")
+          # roboglot-caap, which the dev group asks for, from the checkout and not from PyPI
+          editable+=(-e "./caap")
           uv pip install --python "$RUNNER_TEMP/lowest" --resolution lowest-direct "${editable[@]}" --group dev
       - name: Which releases this run is about
         run: uv pip freeze --python "$RUNNER_TEMP/lowest" | grep -iE '^(typer|rich|pydantic|pyyaml|numpy|pillow|python-dotenv|mcp|anyio|cryptography|prompt-toolkit|anthropic|openai|google-genai)=='
