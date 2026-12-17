@@ -1,0 +1,802 @@
+"""The program runner: a CaaP program as a policy on Roboglot's loop, over the real backend.
+
+Every segment here is `manipulate` on `LeRobotReal` over the suite's `FakeArm`, whose travel is
+CaaP's own limits (`config/so101.yaml`) and which stands at CaaP's home pose, on a lockstep clock,
+as the mock's is, with `--no-async-chunks` unless a test says otherwise. Its step cap is `UNCUT`,
+which no goal of these programs reaches in a tick, unless a test is about the cap.
+
+Two hosts run the programs. Where the sandbox starts a program, `PolicyHost` runs each program's
+text in its child, as the arm would; elsewhere those tests skip with the host's own refusal
+(ADR-0084). `ListedHost` stands in for it everywhere: it runs no program text, and calls the
+skills in the order it is given, as a program's calls would come. Nothing outside this file can
+reach it.
+"""
+
+from __future__ import annotations
+
+import math
+import subprocess
+import threading
+import time
+from collections.abc import Mapping, Sequence
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+
+from roboglot_caap.runner.barrier import PATIENCE_S
+from roboglot_caap.runner.policy_host import PolicyHost
+from roboglot_caap.runner.program import PROBE_ROWS, ProgramRunner
+from roboglot_caap.so101 import kinematics
+from roboglot_caap.so101.holding import HOLD_GAP, holding
+from roboglot_caap.so101.senses import STILL_DEG, STILL_S, Reading
+from roboglot_caap.so101.skills import DEFAULT_POSES, PLAN_DT, load_config
+from roboglot_caap.so101.types import JOINTS, Detection, HostResult
+from roboglot_lerobot import LeRobotAdapter
+from roboglot_lerobot.mock import GRIP_ON_OBJECT
+from roboglot_lerobot.policy.loop import FIRST_CHUNK_S, STARVE_S, speed_cap
+from roboglot_lerobot.policy.protocol import MAX_CHUNK
+from roboglot_lerobot.policy.runner import Chunk, Observation
+from roboglot_lerobot.real import GRIPPER_SETTLE, HOLD_MAX, HOLD_MIN, SETTLE_GAP_S, LeRobotReal
+from roboglot_lerobot.verbs import STALL_DEG, TICK_S, SegmentEnd
+from tests.test_lerobot_adapter import REWIRED, FakeArm, FakeBus, FakeCalibration
+from tests.test_policy_loop import LockstepClock, _segment_end
+
+RATE = 1 / TICK_S
+"""The program's rate in these tests: the runner's default, the verbs' own tick."""
+UNCUT = 60.0
+"""A step cap, in degrees a send at `RATE`, that no goal of these programs reaches: the dry
+run's, under which nothing is ever cut."""
+HOME = DEFAULT_POSES["home"]
+CHECK = DEFAULT_POSES["check"]
+OUT = (0.22, -0.08, 0.10)
+"""A tip position the planner reaches from home in a second and a half."""
+NEAR = (0.2, 0.05, 0.06)
+"""A tip position the planner refuses to reach from home in a second, and reaches in 1.5."""
+UNREAD = "PARAMS = {}\n\ndef run(s):\n    return 'done'\n"
+"""The text a `ListedHost`'s runner is given, which nothing reads."""
+LAST = object()
+"""In a `ListedHost`'s list, what the call before returned."""
+
+
+# ── the arm, the world and the hosts ────────────────────────────────────────────────────
+
+
+def _caap_arm(pose: Sequence[float] = HOME, **kwargs: Any) -> FakeArm:
+    """A `FakeArm` whose travel is CaaP's limits, centred on zero as LeRobot centres every
+    calibrated travel, so each joint gets the wider of its two ends, on the `REWIRED` motor table,
+    standing at `pose`."""
+    arm = FakeArm(camera=False, **kwargs)
+    for joint, (lo, hi) in load_config()["limits"].items():
+        if joint != "gripper":
+            arm.calibration[joint] = FakeCalibration(2 * max(abs(lo), abs(hi)))
+    arm.bus = FakeBus(arm, {joint: SimpleNamespace(id=n) for joint, n in REWIRED.items()})
+    arm.positions.update(dict(zip(JOINTS, pose, strict=True)))
+    return arm
+
+
+class Table:
+    """A `Senses` for these tests: the cube where `cube` says, in the bowl when `in_bowl` says,
+    and held by the arm's own rule (`holding`). It keeps every reading it is handed, by call."""
+
+    def __init__(self, cube: tuple[float, float, float] = (0.2, 0.05, 10.0)) -> None:
+        self.cube = cube
+        self.in_bowl = False
+        self.calls: list[tuple[str, Reading]] = []
+
+    def detect_cube(self, reading: Reading) -> Detection | None:
+        self.calls.append(("detect_cube", reading))
+        return Detection(*self.cube)
+
+    def refine_cube(self, hover_z: float, reading: Reading) -> Detection | None:
+        self.calls.append(("refine_cube", reading))
+        return Detection(*self.cube)
+
+    def cube_in_bowl(self, reading: Reading) -> bool:
+        self.calls.append(("cube_in_bowl", reading))
+        return self.in_bowl
+
+    def is_holding(self, reading: Reading) -> bool:
+        self.calls.append(("is_holding", reading))
+        return holding(reading)
+
+
+class ListedHost:
+    """Stands in for `PolicyHost`. It runs no program text: it calls the skills in the order
+    `calls` lists them, `(name, *args)`, with `LAST` for what the call before returned and
+    `("sleep", seconds)` for a program thinking that long, then reports what the program
+    `returned`, or that it raised `raises`. A skill's error ends it as an uncaught one ends a
+    program, and anything else a skill raises, the runner's stop among them, goes through it,
+    as it goes through the host's own handler."""
+
+    def __init__(
+        self,
+        calls: Sequence[tuple[Any, ...]] = (),
+        *,
+        returned: str = "done",
+        raises: str | None = None,
+    ) -> None:
+        self.calls = list(calls)
+        self.returned = returned
+        self.raises = raises
+        self.made: list[tuple[str, Any]] = []
+        self.skills: Any = None
+        self.stops = 0
+        self.left = threading.Event()
+
+    def __call__(self) -> ListedHost:
+        return self
+
+    def run_policy(self, src: str, skills: Any, *, timeout_s: float | None = None) -> HostResult:
+        self.skills = skills
+        try:
+            return self._run(skills)
+        finally:
+            self.left.set()
+
+    def _run(self, skills: Any) -> HostResult:
+        last: Any = None
+        for name, *args in self.calls:
+            if name == "sleep":
+                time.sleep(args[0])
+                continue
+            try:
+                last = getattr(skills, name)(*[last if a is LAST else a for a in args])
+            except Exception as e:
+                error = f"RuntimeError: {type(e).__name__}: {e}"
+                return self._result(skills, ok=False, error=error, traceback_tail=error)
+            self.made.append((name, last))
+        if self.raises is not None:
+            tail = f"line 2, in run: raise\n{self.raises}"
+            return self._result(skills, ok=False, error=self.raises, traceback_tail=tail)
+        return self._result(skills, ok=True, returned=self.returned)
+
+    @staticmethod
+    def _result(skills: Any, **kw: Any) -> HostResult:
+        tele = skills.telemetry()
+        return HostResult(marks=tele["marks"], log=tele["log"], refusals=tele["refusals"], **kw)
+
+    def stop(self) -> None:
+        self.stops += 1
+
+
+def _refusal() -> str | None:
+    """Why `PolicyHost` runs no program here, in its own words, or None where it runs one."""
+    try:
+        result = PolicyHost(timeout_s=60).run_policy(UNREAD, object())
+    except Exception as e:
+        return f"the sandbox runs no program here: {type(e).__name__}: {e}"
+    if result.ok and result.returned == "done":
+        return None
+    return f"the sandbox runs no program here: {result.error}"
+
+
+@pytest.fixture(scope="module")
+def sandbox() -> None:
+    """Skip a test that runs a program's text where the sandbox's host starts no program, with
+    the host's refusal as the reason."""
+    if (why := _refusal()) is not None:
+        pytest.skip(why)
+
+
+def _listed(calls: Sequence[tuple[Any, ...]] = (), **kw: Any) -> tuple[ProgramRunner, ListedHost]:
+    host = ListedHost(calls, returned=kw.pop("returned", "done"), raises=kw.pop("raises", None))
+    senses = kw.pop("senses", None) or Table()
+    return ProgramRunner(UNREAD, senses=senses, host=host, **kw), host
+
+
+def _program(source: str, **kw: Any) -> ProgramRunner:
+    """A runner of `source` in the sandbox, with time for a busy machine to start its child."""
+    kw.setdefault("answer_s", 60.0)
+    return ProgramRunner(source, senses=kw.pop("senses", None) or Table(), **kw)
+
+
+async def _manipulate(
+    runner: ProgramRunner,
+    *,
+    arm: FakeArm | None = None,
+    step: float = UNCUT,
+    async_chunks: bool = False,
+    max_s: float = 60.0,
+) -> tuple[SegmentEnd, FakeArm]:
+    """One `manipulate` segment of `runner` over `arm`, and how it ended, with the runner closed
+    and its episode's threads ended after it."""
+    arm = arm if arm is not None else _caap_arm()
+    transport = LeRobotReal(
+        "COM5",
+        robot=arm,
+        policy=runner,
+        clock=LockstepClock(),
+        max_step_deg=step,
+        async_chunks=async_chunks,
+    )
+    adapter = LeRobotAdapter(transport)
+    await adapter.connect()
+    try:
+        ended = await _segment_end(transport, max_s=max_s)
+    finally:
+        await adapter.close()
+        runner.close()
+    assert runner.join(30.0), "the episode's threads outlived its segment"
+    return ended, arm
+
+
+def _ended(children: Sequence[subprocess.Popen[str]], *, within: float) -> bool:
+    """Whether every one of `children` has ended, or ends within `within` seconds in all."""
+    deadline = time.monotonic() + within
+    for child in children:
+        try:
+            child.wait(timeout=max(0.0, deadline - time.monotonic()))
+        except subprocess.TimeoutExpired:
+            return False
+    return True
+
+
+def _goals(arm: FakeArm) -> list[dict[str, float]]:
+    """Every goal the arm was sent, by joint, in order, as asked."""
+    return [{k.removesuffix(".pos"): v for k, v in action.items()} for action in arm.actions]
+
+
+def _at(arm: FakeArm, pose: Sequence[float]) -> bool:
+    return all(
+        math.isclose(arm.positions[j], v, abs_tol=1e-6) for j, v in zip(JOINTS, pose, strict=True)
+    )
+
+
+def _nearest(arm: FakeArm, tip: Sequence[float]) -> float:
+    """How near, in metres, the tip came to `tip` at any send."""
+    kin = kinematics.default()
+    return min(math.dist(kin.fk([p[j] for j in JOINTS])[:3], tip) for p in arm.trail)
+
+
+def _cut(arm: FakeArm, cap: float) -> list[bool]:
+    """Whether the step cap cut each send: a joint asked further than `cap` from where it read."""
+    before = [dict(arm.trail[i - 1]) for i in range(1, len(arm.trail))]
+    return [
+        any(abs(v - was[k.removesuffix(".pos")]) > cap + 1e-9 for k, v in action.items())
+        for action, was in zip(arm.actions[1:], before, strict=True)
+    ]
+
+
+# ── programs ────────────────────────────────────────────────────────────────────────────
+
+MOVE_AND_BACK = """
+PARAMS = {"t": 1.5}
+
+def run(s):
+    s.mark("out")
+    if not s.move_to(0.22, -0.08, 0.10, 0.0, PARAMS["t"]):
+        return "failed: the move out was refused"
+    s.mark("back")
+    s.go_home(PARAMS["t"])
+    return "done"
+"""
+
+CLOSE_AND_OPEN = """
+PARAMS = {}
+
+def run(s):
+    opening = s.close_gripper()
+    held = s.is_holding()
+    s.open_gripper()
+    if held and not s.is_holding():
+        return "done"
+    return f"failed: opening {opening:.1f}, held {held}"
+"""
+
+RETRY = """
+PARAMS = {"times": [1.0, 1.5]}
+
+def run(s):
+    for t in PARAMS["times"]:
+        plan = s.plan([(0.2, 0.05, 0.06, 0.0, t, 0)])
+        if plan.ok:
+            s.execute(plan)
+            return "done"
+        s.log(f"refused {plan.reason} at {t}")
+    return "failed: every plan was refused"
+"""
+
+RAISES = """
+PARAMS = {}
+
+def run(s):
+    s.move_to(0.22, -0.08, 0.10, 0.0, 1.5)
+    raise ValueError("the cube is not where it was")
+"""
+
+BACK_AND_FORTH = """
+PARAMS = {"n": 40}
+
+def run(s):
+    for _ in range(PARAMS["n"]):
+        s.move_to(0.22, -0.08, 0.10, 0.0, 1.5)
+        s.go_home(1.5)
+    return "done"
+"""
+
+CHECKS_ON = """
+PARAMS = {"n": 100}
+
+def run(s):
+    for _ in range(PARAMS["n"]):
+        s.cube_in_bowl()
+    return "done"
+"""
+
+
+# ── programs run on the arm, in the sandbox ─────────────────────────────────────────────
+
+
+async def test_a_program_moves_out_and_back_and_its_done_ends_the_segment(sandbox: None) -> None:
+    runner = _program(MOVE_AND_BACK)
+    ended, arm = await _manipulate(runner)
+    assert ended.how == "chunks", ended.reason
+    record = runner.episode
+    assert record is not None and record.ending == "done" and record.returned == "done", record
+    assert _nearest(arm, OUT) < 1e-3 and _at(arm, HOME), arm.positions
+    assert set(record.marks) == {"out", "back"} and record.chunks == 2, record
+
+
+async def test_a_program_closes_on_the_cube_holds_it_and_lets_go(sandbox: None) -> None:
+    runner = _program(CLOSE_AND_OPEN)
+    ended, arm = await _manipulate(runner, arm=_caap_arm(object_in_jaws=True))
+    assert ended.how == "chunks", ended.reason
+    record = runner.episode
+    assert record is not None and record.ending == "done", record
+    assert record.grasp_opening == pytest.approx(GRIP_ON_OBJECT), record
+    assert arm.positions["gripper"] == pytest.approx(100.0)
+
+
+async def test_a_program_whose_plan_is_refused_retries_it_with_more_time(sandbox: None) -> None:
+    runner = _program(RETRY)
+    ended, arm = await _manipulate(runner)
+    assert ended.how == "chunks", ended.reason
+    record = runner.episode
+    assert record is not None and record.ending == "done", record
+    assert record.refusals == ["too_fast@0"] and record.plans == 2, record
+    assert any("refused too_fast at 1.0" in line for line in record.log), record.log
+    assert _nearest(arm, NEAR) < 1e-3
+
+
+async def test_a_program_that_raises_ends_the_segment_error_with_its_error(sandbox: None) -> None:
+    runner = _program(RAISES)
+    ended, arm = await _manipulate(runner)
+    assert ended.how == "error", ended.reason
+    assert "ProgramError: the program raised ValueError: the cube is not where it was" in (
+        ended.reason
+    )
+    record = runner.episode
+    assert record is not None and record.ending == "raised", record
+    assert "raise ValueError" in record.traceback, record.traceback
+    assert _nearest(arm, OUT) < 1e-3, "the move before the raise did not play"
+
+
+async def test_a_program_that_runs_out_of_the_arm_s_time_is_ended_there(sandbox: None) -> None:
+    budget = 4.0
+    runner = _program(BACK_AND_FORTH, budget_s=budget)
+    ended, arm = await _manipulate(runner)
+    assert ended.how == "error", ended.reason
+    assert f"the program ran out of its {budget:g} s of the arm's time" in ended.reason
+    record = runner.episode
+    assert record is not None and record.ending == "time", record
+    assert budget < record.arm_s <= budget + 1 / RATE, record
+    assert len(arm.actions) <= PROBE_ROWS + budget * RATE, "goals went out past the budget"
+
+
+async def test_a_program_that_holds_the_arm_still_too_long_is_ended_before_it_starves(
+    sandbox: None,
+) -> None:
+    runner = _program(CHECKS_ON)
+    ended, arm = await _manipulate(runner, arm=_caap_arm(CHECK))
+    assert ended.how == "error", ended.reason
+    assert f"nothing to send for {PATIENCE_S:g} s" in ended.reason
+    assert len(arm.actions) == PROBE_ROWS, "a hold sent a goal"
+
+
+async def test_a_client_that_asks_while_a_chunk_plays_is_refused_before_the_program_moves(
+    sandbox: None,
+) -> None:
+    runner = _program(MOVE_AND_BACK)
+    ended, arm = await _manipulate(runner, async_chunks=True)
+    assert ended.how == "error", ended.reason
+    assert "--no-async-chunks" in ended.reason
+    assert _at(arm, HOME) and _nearest(arm, OUT) > 0.01, "the program moved the arm"
+    record = runner.episode
+    assert record is not None and record.ending == "async" and record.chunks == 0, record
+
+
+async def test_a_reset_mid_program_kills_its_child_without_waiting(sandbox: None) -> None:
+    children: list[subprocess.Popen[str]] = []
+
+    class Watched(PolicyHost):
+        def start(self, skills: Any) -> None:
+            super().start(skills)
+            assert self._proc is not None
+            children.append(self._proc)
+
+    runner = _program(BACK_AND_FORTH, host=Watched)
+    arm = _caap_arm()
+    transport = LeRobotReal(
+        "COM5",
+        robot=arm,
+        policy=runner,
+        clock=LockstepClock(),
+        max_step_deg=UNCUT,
+        async_chunks=False,
+    )
+    adapter = LeRobotAdapter(transport)
+    await adapter.connect()
+    resets: list[float] = []
+    reset = runner.reset
+
+    def timed(instruction: str) -> None:
+        began = time.perf_counter()
+        reset(instruction)
+        resets.append(time.perf_counter() - began)
+
+    runner.reset = timed  # type: ignore[method-assign]
+    try:
+        first = await _segment_end(transport, max_s=3.0)
+        assert first.how == "time", first.reason
+        assert children and children[0].poll() is None, "the first child was not running"
+        await _segment_end(transport, max_s=0.5)
+    finally:
+        await adapter.close()
+        runner.close()
+    assert runner.join(30.0)
+    assert _ended(children, within=30.0), "a child outlived its episode"
+    assert len(children) == 2 and max(resets) < 1.0, resets
+    first_record = runner.episodes[0]
+    assert first_record.ending == "stopped" and first_record.finished, first_record
+
+
+async def test_a_program_that_returns_done_at_once_is_one_done_chunk(sandbox: None) -> None:
+    runner = _program(UNREAD)
+    ended, arm = await _manipulate(runner)
+    assert ended.how == "chunks", ended.reason
+    assert len(arm.actions) == PROBE_ROWS
+    record = runner.episode
+    assert record is not None and record.ending == "done" and record.chunks == 0, record
+
+
+# ── the runner's rules, over the listed host ────────────────────────────────────────────
+
+
+async def test_the_first_answer_holds_the_body_two_ticks_and_leaves_the_gripper_alone() -> None:
+    runner, _ = _listed([("move_to", *OUT, 0.0, 1.5)])
+    _, arm = await _manipulate(runner)
+    probe = _goals(arm)[:PROBE_ROWS]
+    body = {j: v for j, v in zip(JOINTS, HOME, strict=True) if j != "gripper"}
+    assert probe == [body] * PROBE_ROWS, probe
+    assert PROBE_ROWS >= 2, "a first chunk of one is asked every tick from then on"
+
+
+async def test_a_listed_move_and_back_is_done() -> None:
+    runner, host = _listed([("move_to", *OUT, 0.0, 1.5), ("go_home", 1.5)])
+    ended, arm = await _manipulate(runner)
+    assert ended.how == "chunks", ended.reason
+    assert [name for name, _ in host.made] == ["move_to", "go_home"]
+    assert host.made[0][1] is True
+    assert _nearest(arm, OUT) < 1e-3 and _at(arm, HOME), arm.positions
+
+
+async def test_a_hold_is_an_empty_answer_and_sends_nothing() -> None:
+    runner, _ = _listed([("cube_in_bowl",)])
+    ended, arm = await _manipulate(runner, arm=_caap_arm(CHECK))
+    assert ended.how == "chunks", ended.reason
+    assert len(arm.actions) == PROBE_ROWS, "a hold sent a goal"
+    record = runner.episode
+    assert record is not None and record.holds >= math.ceil(STILL_S * RATE), record
+
+
+async def test_a_detection_reads_a_frame_of_an_arm_that_stood_still() -> None:
+    table = Table()
+    runner, _ = _listed(
+        [("look", 1.0), ("refine_cube", 0.05), ("cube_in_bowl",), ("is_holding",)], senses=table
+    )
+    ended, _ = await _manipulate(runner)
+    assert ended.how == "chunks", ended.reason
+    assert [name for name, _ in table.calls] == [
+        "detect_cube",
+        "refine_cube",
+        "cube_in_bowl",
+        "is_holding",
+    ]
+    for name, reading in table.calls[:3]:
+        assert reading.still_s > STILL_S, (name, reading.still_s)
+
+
+async def test_a_move_of_less_than_the_stall_s_bound_sends_nothing() -> None:
+    near_home = [v + STILL_DEG / 2 for v in HOME[:5]] + [HOME[5]]
+    runner, _ = _listed([("go_home", 1.0), ("open_gripper",)])
+    _, arm = await _manipulate(runner, arm=_caap_arm(near_home))
+    assert len(arm.actions) == PROBE_ROWS, _goals(arm)[PROBE_ROWS:]
+
+
+async def test_a_close_on_the_cube_is_held_by_the_arm_s_rule_and_an_empty_one_is_not() -> None:
+    calls = [("close_gripper",), ("is_holding",), ("open_gripper",), ("is_holding",)]
+    for in_jaws, held in ((True, [True, False]), (False, [False, False])):
+        runner, host = _listed(calls)
+        ended, arm = await _manipulate(runner, arm=_caap_arm(object_in_jaws=in_jaws))
+        assert ended.how == "chunks", ended.reason
+        assert [value for name, value in host.made if name == "is_holding"] == held, in_jaws
+        assert arm.positions["gripper"] == pytest.approx(100.0)
+
+
+async def test_a_listed_refused_plan_and_its_retry() -> None:
+    calls = [
+        ("plan", [(*NEAR, 0.0, 1.0, 0)]),
+        ("plan", [(*NEAR, 0.0, 1.5, 0)]),
+        ("execute", LAST),
+    ]
+    runner, host = _listed(calls)
+    ended, arm = await _manipulate(runner)
+    assert ended.how == "chunks", ended.reason
+    refused, planned, ran = (value for _, value in host.made)
+    assert not refused.ok and refused.reason == "too_fast" and planned.ok and ran is True
+    assert _nearest(arm, NEAR) < 1e-3
+    record = runner.episode
+    assert record is not None and record.refusals == ["too_fast@0"], record
+
+
+async def test_a_program_that_returns_anything_but_done_ends_the_segment_error() -> None:
+    runner, _ = _listed([("go_home", 1.0)], returned="failed: no cube")
+    ended, _ = await _manipulate(runner)
+    assert ended.how == "error", ended.reason
+    assert "the program returned 'failed: no cube', not 'done'" in ended.reason
+
+
+async def test_a_listed_program_that_raises_ends_the_segment_error() -> None:
+    runner, _ = _listed([("go_home", 1.0)], raises="ValueError: no cube")
+    ended, _ = await _manipulate(runner)
+    assert ended.how == "error" and "the program raised ValueError: no cube" in ended.reason
+
+
+async def test_a_listed_program_runs_out_of_the_arm_s_time() -> None:
+    budget = 3.0
+    runner, _ = _listed([("move_to", *OUT, 0.0, 1.5), ("go_home", 1.5)] * 10, budget_s=budget)
+    ended, arm = await _manipulate(runner)
+    assert ended.how == "error", ended.reason
+    assert f"ran out of its {budget:g} s of the arm's time" in ended.reason
+    assert len(arm.actions) <= PROBE_ROWS + budget * RATE
+
+
+async def test_a_listed_program_that_holds_still_too_long_is_ended_before_it_starves() -> None:
+    runner, _ = _listed([("cube_in_bowl",)] * 100)
+    ended, _ = await _manipulate(runner, arm=_caap_arm(CHECK))
+    assert ended.how == "error", ended.reason
+    assert "nothing to send" in ended.reason
+    assert PATIENCE_S == FIRST_CHUNK_S - STARVE_S < FIRST_CHUNK_S
+
+
+async def test_an_answer_slower_than_its_deadline_ends_the_program() -> None:
+    runner, _ = _listed([("go_home", 1.0), ("sleep", 1.0), ("go_home", 1.0)], answer_s=0.2)
+    ended, _ = await _manipulate(runner)
+    assert ended.how == "error", ended.reason
+    assert "gave the arm no answer in 0.2 s" in ended.reason
+
+
+async def test_a_listed_client_with_async_chunks_is_refused_with_the_flag() -> None:
+    runner, _ = _listed([("move_to", *OUT, 0.0, 1.5)])
+    ended, arm = await _manipulate(runner, async_chunks=True)
+    assert ended.how == "error" and "run it with --no-async-chunks" in ended.reason
+    assert _at(arm, HOME)
+
+
+async def test_a_reset_stops_a_listed_program_waiting_on_the_loop_and_does_not_wait() -> None:
+    runner, host = _listed([("move_to", *OUT, 0.0, 1.5), ("go_home", 1.5)] * 10)
+    arm = _caap_arm()
+    transport = LeRobotReal(
+        "COM5",
+        robot=arm,
+        policy=runner,
+        clock=LockstepClock(),
+        max_step_deg=UNCUT,
+        async_chunks=False,
+    )
+    adapter = LeRobotAdapter(transport)
+    await adapter.connect()
+    try:
+        first = await _segment_end(transport, max_s=2.0)
+        assert first.how == "time", first.reason
+        assert not host.left.is_set(), "the program had ended before the reset"
+        began = time.perf_counter()
+        runner.reset("again")
+        assert time.perf_counter() - began < 1.0
+        assert host.left.wait(10.0), "the stopped program never left its host"
+    finally:
+        await adapter.close()
+        runner.close()
+    assert runner.join(30.0) and host.stops >= 1
+    assert runner.episodes[0].ending == "stopped"
+
+
+async def test_a_planned_move_the_cap_cuts_on_most_sends_still_reaches_its_target() -> None:
+    step = 5.0
+    cap = speed_cap(step, RATE)
+    config = load_config()
+    config["control"] = {**config["control"], "speed_scale": 1.0}
+    runner, host = _listed(
+        [("plan", [(0.15, 0.05, 0.05, 0.0, 0.7, 0)]), ("execute", LAST)], config=config
+    )
+    ended, arm = await _manipulate(runner, step=step)
+    assert ended.how == "chunks", ended.reason
+    plan, ran = (value for _, value in host.made)
+    assert plan.ok and ran is True
+    target = host.skills._plans[plan.id].q_deg[-1]
+    assert _at(arm, [float(v) for v in target]), (arm.positions, target)
+    cut = _cut(arm, cap)
+    assert sum(cut) > len(cut) / 2, cut
+    record = runner.episode
+    assert record is not None and record.catch_ups > 0, record
+
+
+async def test_status_never_says_the_cap_cut_a_goal() -> None:
+    config = load_config()
+    config["control"] = {**config["control"], "speed_scale": 1.0}
+    runner, host = _listed(
+        [("plan", [(0.15, 0.05, 0.05, 0.0, 0.7, 0)]), ("execute", LAST), ("status",)],
+        config=config,
+    )
+    await _manipulate(runner, step=5.0)
+    status = host.made[-1][1]
+    assert status == {"ok": True, "errors": []}, status
+
+
+async def test_a_chunk_longer_than_the_wire_takes_goes_out_in_parts() -> None:
+    rate = 60.0
+    tips = [OUT if k % 2 == 0 else (0.2, 0.0, 0.10) for k in range(10)]
+    waypoints = [(*tip, 0.0, 2.0 * (k + 1), 0) for k, tip in enumerate(tips)]
+    runner, host = _listed([("plan", waypoints), ("execute", LAST)], rate_hz=rate)
+    chunks: list[Chunk] = []
+    answer = runner.next_chunk
+
+    def kept(observation: Observation, sent: Mapping[str, float]) -> Chunk:
+        chunk = answer(observation, sent)
+        chunks.append(chunk)
+        return chunk
+
+    runner.next_chunk = kept  # type: ignore[method-assign]
+    ended, _ = await _manipulate(runner)
+    assert ended.how == "chunks", ended.reason
+    plan, ran = (value for _, value in host.made)
+    assert plan.ok and ran is True, plan
+    lengths = [len(chunk.actions) for chunk in chunks if chunk.actions]
+    assert lengths[0] == PROBE_ROWS and lengths[1] == MAX_CHUNK, lengths
+    assert sum(lengths[1:3]) == math.ceil(plan.duration_s * rate - 1e-9), lengths
+
+
+# ── the skills' timing ──────────────────────────────────────────────────────────────────
+
+
+class Standing:
+    """A backend for the skills alone: an arm standing at `pose`, at `rate_hz`, which keeps what
+    it is sent and moves for none of it."""
+
+    name = "standing"
+
+    def __init__(self, rate_hz: float, pose: Sequence[float] = HOME) -> None:
+        self.rate_hz = rate_hz
+        self.joints = dict(zip(JOINTS, pose, strict=True))
+        self.sent: list[dict[str, float]] = []
+
+    def reading(self) -> Reading:
+        return Reading(tick=0, t=0.0, joints=dict(self.joints))
+
+    def get_joints(self) -> dict[str, float]:
+        return dict(self.joints)
+
+    def set_joints(self, target: Mapping[str, float]) -> None:
+        self.sent.append(dict(target))
+
+    def hold(self, seconds: float) -> None:
+        pass
+
+    def now(self) -> float:
+        return 0.0
+
+
+def _skills(rate_hz: float, **kw: Any) -> Any:
+    from roboglot_caap.so101.skills import Skills
+
+    return Skills(Standing(rate_hz), config=kw.pop("config", None) or load_config(), poses={})
+
+
+@pytest.mark.parametrize("rate", [RATE, 3 * RATE, 1.0])
+def test_a_plan_is_made_and_refused_on_caap_s_grid_at_any_rate(rate: float) -> None:
+    """The planner is asked with CaaP's 20 ms tick whatever the program's rate, so a plan is the
+    one CaaP's skills made, its refusal included, to the waypoint and the joint."""
+    kin = kinematics.default()
+    for t in (0.5, 1.0, 1.5):
+        skills = _skills(rate)
+        got = skills.plan([(*NEAR, 0.0, t, 0)])
+        want, traj = kin.plan_waypoints(
+            [(*NEAR, 0.0, t, 0)],
+            list(HOME),
+            skills.limits,
+            skills.vmax,
+            skills.speed_scale,
+            PLAN_DT,
+            workspace=skills.workspace,
+            open_pct=100.0,
+            closed_pct=0.0,
+            yaw_period_deg=90.0,
+        )
+        assert (got.ok, got.reason, got.step, got.joint) == (
+            want.ok,
+            want.reason,
+            want.step,
+            want.joint,
+        )
+        if got.ok:
+            assert traj is not None
+            assert (skills._plans[got.id].q_deg == traj.q_deg).all()
+
+
+@pytest.mark.parametrize("rate", [RATE, 3 * RATE, 7.0])
+def test_what_goes_out_is_the_plan_at_the_program_s_rate_ending_on_its_last_row(
+    rate: float,
+) -> None:
+    skills = _skills(rate)
+    plan = skills.plan([(*OUT, 0.0, 1.5, 0)])
+    assert plan.ok, plan
+    traj = skills._plans[plan.id]
+    rows = skills._sampled(traj)
+    assert len(rows) == math.ceil(len(traj.q_deg) * PLAN_DT * rate - 1e-9)
+    assert rows[-1] == [float(v) for v in traj.q_deg[-1]]
+    per = round(1 / (rate * PLAN_DT))
+    if math.isclose(per * rate * PLAN_DT, 1.0):
+        for k, row in enumerate(rows[:-1], start=1):
+            assert row == pytest.approx([float(v) for v in traj.q_deg[k * per - 1]])
+
+
+def test_the_skills_never_send_a_move_smaller_than_the_loop_s_stall() -> None:
+    assert STILL_DEG == STALL_DEG
+    near = [v + STILL_DEG / 2 for v in HOME[:5]] + [HOME[5]]
+    skills = _skills(RATE)
+    skills.backend.joints = dict(zip(JOINTS, near, strict=True))
+    skills.go_home(1.0)
+    assert skills.backend.sent == []
+
+
+# ── the arm's holding rule ──────────────────────────────────────────────────────────────
+
+MID = (HOLD_MIN + HOLD_MAX) / 2
+"""An opening inside the band a held thing leaves the jaws in."""
+
+
+def _gripper(*openings: float, sent: float | None, apart: float = SETTLE_GAP_S) -> Reading:
+    """A reading whose gripper read `openings`, `apart` seconds apart, the last now, with `sent`
+    the gripper's goal the loop sent last (None for none)."""
+    trace = tuple((k * apart, opening) for k, opening in enumerate(openings))
+    return Reading(
+        tick=len(openings),
+        t=trace[-1][0],
+        joints={"gripper": openings[-1]},
+        sent={} if sent is None else {"gripper": sent},
+        gripper=trace,
+    )
+
+
+def test_jaws_stopped_on_something_short_of_the_goal_they_were_sent_hold_it() -> None:
+    cap = speed_cap(5.0, RATE)
+    assert holding(_gripper(MID, MID, sent=MID - cap)), "a close the cap cut, against the cube"
+    assert holding(_gripper(MID, MID, sent=0.0)), "a close sent whole, against the cube"
+
+
+def test_a_free_gripper_the_cap_holds_back_is_no_grasp_where_the_asked_goal_said_it_was() -> None:
+    """A gripper closing under a cap small enough that it moves less than `GRIPPER_SETTLE` a
+    tick reads settled, inside the band, with the goal asked for shut: the backend's rule takes
+    it for a grasp. It reads where its last goal sent put it, and this rule sees that."""
+    step = GRIPPER_SETTLE / 2
+    assert not holding(_gripper(MID + step, MID, sent=MID))
+
+
+def test_holding_needs_a_settled_gripper_inside_the_band_and_a_goal_sent() -> None:
+    assert not holding(_gripper(MID + 2 * GRIPPER_SETTLE, MID, sent=0.0)), "still closing"
+    assert not holding(_gripper(HOLD_MIN, HOLD_MIN, sent=0.0)), "shut on nothing"
+    assert not holding(_gripper(HOLD_MAX, HOLD_MAX, sent=0.0)), "open"
+    assert not holding(_gripper(MID, MID, sent=None)), "never told to close"
+    assert not holding(_gripper(MID, MID, sent=MID - HOLD_GAP)), "at its goal, wobbling"
+    assert not holding(_gripper(MID, MID, sent=0.0, apart=SETTLE_GAP_S / 2)), "too soon to say"

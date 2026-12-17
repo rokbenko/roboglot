@@ -11,7 +11,23 @@ Units: metres, degrees, seconds. Base frame: x forward, y left, z up. The grippe
 This module is imported by every sandbox child process, so it stays light: no numpy, mujoco or yaml
 at import time. The class is backend-agnostic: it only uses the RobotBackend methods, the config,
 the poses and a kinematics object (roboglot_caap.so101.kinematics or anything with the same
-functions)."""
+functions).
+
+Under Roboglot the skills run on its policy loop, which asks for a chunk of goals at a time at the
+program's rate, and the timing CaaP's skills kept at a 50 Hz tick changes where the loop needs it
+to, and nowhere else:
+
+- every plan is still made and refused on CaaP's 20 ms grid (`PLAN_DT`), and what goes out is the
+  plan sampled at the program's rate, ending on its last row;
+- a timed move's goals are made at the program's rate, on the same minimum-jerk profile;
+- a hold sends nothing, where CaaP sent the last goal again each tick, and a move that would move
+  no joint `STILL_DEG` sends nothing either, since the loop counts a second of goals that do not
+  move the arm as a stall;
+- a move ends by sending its target again while the loop's step cap cut its last goal short and
+  the arm still moves, and a gripper move waits for the jaws to stop (`Skills._finish`), where
+  CaaP stopped a plan on the first goal its safety layer clamped;
+- detection, the bowl's check and holding come from the backend, which reads them off a reading
+  taken with the arm at rest (`roboglot_caap.so101.senses`)."""
 
 from __future__ import annotations
 
@@ -22,6 +38,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from roboglot_caap.so101.senses import STILL_DEG
 from roboglot_caap.so101.types import JOINTS, Detection, PlanResult, SafetyStop
 
 if TYPE_CHECKING:
@@ -69,6 +86,17 @@ DEFAULT_POSES: dict[str, list[float]] = {
 LOOK_SETTLE_S = 0.4  # image settle time after arriving at the LOOK pose
 JAWS_SETTLE_S = 1.5  # the longest extra wait for real jaws to stand still after a gripper command
 HOVER_SETTLE_S = 0.25
+PLAN_DT = 0.02
+"""CaaP's control tick, the grid every plan is made and checked on, whatever rate its goals go out
+at: so a plan is refused, too_fast included, exactly where CaaP's was."""
+ROUND_S = 0.2
+"""How long one round of a move's target sent again lasts (`Skills._finish`), two goals at the
+least: long enough for a servo still on its way to move more than `STILL_DEG` in it, and short
+enough that a round sent to an arm stopped against something stays well inside the second of
+still goals the policy loop calls a stall."""
+SENT_EPS = 1e-6
+"""How far a goal the loop sent may be from the one asked for and still be it: the float
+arithmetic of the step cap's sum, and never a cut."""
 _GRIPPER_VMAX_PCT_S = 450.0  # same as roboglot_caap.so101.kinematics.GRIPPER_VMAX_PCT_S
 _DEFAULT_LIMITS = {
     "shoulder_pan": [-110.0, 110.0],
@@ -144,11 +172,12 @@ class Skills:
         speed_scale: float | None = None,
         episode_timeout_s: float | None = None,
     ) -> None:
-        """backend: a RobotBackend. kinematics: roboglot_caap.so101.kinematics or an object with the
-        same plan_waypoints/fk functions (default: the module). config: so101.yaml + task yaml
-        merged (load_config()). poses: poses.yaml content; null entries fall back to DEFAULT_POSES.
-        safety: optional object with check(target_joints_dict); it may raise SafetyStop.
-        One instance per episode: telemetry() accumulates."""
+        """backend: a RobotBackend, whose rate_hz is the rate the goals go out at. kinematics:
+        roboglot_caap.so101.kinematics or an object with the same plan_waypoints/fk functions
+        (default: the module). config: so101.yaml + task yaml merged (load_config()). poses:
+        poses.yaml content; null entries fall back to DEFAULT_POSES. safety: optional object with
+        check(target_joints_dict); it may raise SafetyStop. One instance per episode: telemetry()
+        accumulates."""
         self.backend = backend
         if kinematics is None:
             from roboglot_caap.so101 import kinematics as kin_module
@@ -173,7 +202,11 @@ class Skills:
         self.workspace = dict(self.cfg.get("workspace") or {})
         scene = self.cfg.get("scene") or {}
         self._bowl_xy = tuple(float(v) for v in scene.get("bowl_xy", (0.22, -0.08)))
-        self.dt = float(getattr(backend, "dt", 0.02))
+        self.rate_hz = float(backend.rate_hz)
+        self.period = 1.0 / self.rate_hz
+        self.plan_dt = PLAN_DT
+        self._round = max(2, math.ceil(ROUND_S * self.rate_hz - 1e-9))
+        self._jaws_ticks = math.ceil(JAWS_SETTLE_S * self.rate_hz - 1e-9)
         self.episode_timeout_s = episode_timeout_s
 
         self._plans: dict[int, Any] = {}
@@ -193,7 +226,7 @@ class Skills:
         self._grasp_opening: float | None = None
         self._n_plans = 0
         self._n_exec = 0
-        self._clamp_poll: bool | None = None
+        self._catch_ups = 0
 
     # ---- internals -------------------------------------------------------------------------
     def _now(self) -> float:
@@ -227,7 +260,8 @@ class Skills:
         return vals
 
     def _send(self, target: Sequence[float]) -> None:
-        """One control tick: safety hook, backend.set_joints (blocks one tick), bookkeeping."""
+        """One tick's goal: safety hook, backend.set_joints (gathers it, sends nothing),
+        bookkeeping."""
         if self._stopped:
             raise SafetyStop("the arm was stopped earlier in this episode; no more motion")
         if self._timed_out:
@@ -249,22 +283,81 @@ class Skills:
             self._timed_out = True
             raise EpisodeTimeout(f"episode time budget of {self.episode_timeout_s:.0f} s used up")
 
-    def _clamp_reported(self) -> bool:
-        """True if the backend reports status()["clamped"] (the real safety layer does; the sim
-        does not). Checked once, so the sim pays nothing per tick."""
-        if self._clamp_poll is None:
-            try:
-                self._clamp_poll = "clamped" in (self.backend.status() or {})
-            except Exception:
-                self._clamp_poll = False
-        return bool(self._clamp_poll)
-
     def _hold(self, seconds: float) -> None:
+        """Hold the arm for `seconds`, a tick at the least, with nothing sent: the policy loop
+        counts a wait as no goals, where a goal sent again each tick would be a second of goals
+        that do not move the arm, a stall."""
         if seconds <= 0:
             return
-        cmd = self._last_cmd if self._last_cmd is not None else self._observed()
-        for _ in range(max(1, math.ceil(seconds / self.dt - 1e-9))):
-            self._send(cmd)
+        if self._stopped:
+            raise SafetyStop("the arm was stopped earlier in this episode; no more motion")
+        if self._t0 is None:
+            self._t0 = self._now()
+        before = self._now()
+        self.backend.hold(float(seconds))
+        self._motion_s += self._now() - before
+        if self.episode_timeout_s is not None and self._elapsed() > self.episode_timeout_s:
+            self._timed_out = True
+            raise EpisodeTimeout(f"episode time budget of {self.episode_timeout_s:.0f} s used up")
+
+    def _ramp(self, cur: Sequence[float], tgt: Sequence[float], total: float) -> list[list[float]]:
+        """A minimum-jerk move from `cur` to `tgt` over `total` seconds, a goal a tick at the
+        program's rate, the last one `tgt`."""
+        n = max(1, math.ceil(total * self.rate_hz - 1e-9))
+        return [
+            [c + _sigma(k / n) * (t - c) for c, t in zip(cur, tgt, strict=False)]
+            for k in range(1, n + 1)
+        ]
+
+    def _moves(self, rows: Sequence[Sequence[float]]) -> bool:
+        """Whether `rows` would move the arm: some row puts some joint `STILL_DEG` or more from
+        where it reads and from the goal its servo holds. The policy loop counts a second of goals
+        that move the arm less than that as a stall, so a move that moves it less is not sent."""
+        reading = self.backend.reading()
+        here = [float(reading.joints[j]) for j in JOINTS]
+        held = [float(reading.sent.get(j, here[i])) for i, j in enumerate(JOINTS)]
+        return any(
+            min(abs(float(row[i]) - here[i]), abs(float(row[i]) - held[i])) >= STILL_DEG
+            for row in rows
+            for i in range(len(JOINTS))
+        )
+
+    def _finish(self, target: Sequence[float], *, jaws: bool = False, again: bool = True) -> None:
+        """End a move whose goals have been gathered: they go out, and while the last goal the
+        loop sent fell short of `target`, the step cap having cut it, and the arm still moves,
+        `target` goes out again, a round (`ROUND_S`) at a time. So a move ends at its target, or
+        where something stopped the arm, and never because the cap cut a goal; one whose last
+        goal went out whole is over, with the servos holding its target. `again` False sends
+        nothing more, for a move that sent nothing.
+
+        `jaws` also waits, with nothing sent, until the jaws stand still, for `JAWS_SETTLE_S` at
+        the most: a real gripper arrives well after its goal, and a lift that starts on time
+        would start before the cube is squeezed, and is_holding() would say yes while empty jaws
+        are still closing."""
+        goal = [float(v) for v in target]
+        previous: list[float] | None = None
+        waited = 0
+        while True:
+            reading = self.backend.reading()
+            here = [float(reading.joints[j]) for j in JOINTS]
+            if previous is not None and all(
+                abs(a - b) < STILL_DEG for a, b in zip(here, previous, strict=True)
+            ):
+                return  # at rest: at the target, or against whatever stopped it
+            previous = here
+            cut = again and any(
+                j not in reading.sent or abs(float(reading.sent[j]) - goal[i]) > SENT_EPS
+                for i, j in enumerate(JOINTS)
+            )
+            if cut:
+                self._catch_ups += 1
+                for _ in range(self._round):
+                    self._send(goal)
+            elif jaws and waited < self._jaws_ticks:
+                waited += 1
+                self._hold(self.period)
+            else:
+                return
 
     def _move_joints(self, target: Sequence[float], duration: float, settle_s: float = 0.0) -> None:
         """Joint-space minimum-jerk move from the observed joints. The duration is stretched when
@@ -276,16 +369,17 @@ class Skills:
         grip_delta = abs(tgt[5] - cur[5])
         # minimum-jerk peak speed is 1.875 * delta / T
         need = max(1.875 * arm_delta / v_lim, 1.875 * grip_delta / _GRIPPER_VMAX_PCT_S)
-        total = max(float(duration), need * 1.02, self.dt)
+        total = max(float(duration), need * 1.02, self.period)
         self._floor_s += max(
             1.875 * arm_delta / max(self.vmax, 1e-6), 1.875 * grip_delta / _GRIPPER_VMAX_PCT_S
         )
         if total > float(duration) + 0.05:
             self._note(f"move stretched from {duration:.2f} s to {total:.2f} s (speed limit)")
-        n = max(1, math.ceil(total / self.dt - 1e-9))
-        for k in range(1, n + 1):
-            s = _sigma(k / n)
-            self._send([c + s * (t - c) for c, t in zip(cur, tgt, strict=False)])
+        rows = self._ramp(cur, tgt, total)
+        if self._moves(rows):
+            for row in rows:
+                self._send(row)
+            self._finish(tgt)
         self._hold(settle_s)
 
     def _move_gripper(self, pct: float, duration: float) -> None:
@@ -294,27 +388,14 @@ class Skills:
         tgt[5] = max(0.0, min(100.0, float(pct)))
         # arm joints stay exactly where they are commanded
         delta = abs(tgt[5] - cur[5])
-        total = max(float(duration), 1.875 * delta / _GRIPPER_VMAX_PCT_S * 1.02, self.dt)
+        total = max(float(duration), 1.875 * delta / _GRIPPER_VMAX_PCT_S * 1.02, self.period)
         self._floor_s += 1.875 * delta / _GRIPPER_VMAX_PCT_S
-        n = max(1, math.ceil(total / self.dt - 1e-9))
-        for k in range(1, n + 1):
-            s = _sigma(k / n)
-            row = list(cur)
-            row[5] = cur[5] + s * (tgt[5] - cur[5])
-            self._send(row)
-
-    def _settle_jaws(self) -> None:
-        """A real gripper arrives well after its command. A lift that starts on time would start
-        before the cube is squeezed, and is_holding() would say yes while empty jaws are still
-        closing. So wait until the backend says that they stand still. The simulator has no
-        `jaws_moving` and keeps its timing."""
-        moving = getattr(self.backend, "jaws_moving", None)
-        if not callable(moving):
-            return
-        for _ in range(int(JAWS_SETTLE_S / self.dt)):
-            if moving() is not True:
-                return
-            self._hold(self.dt)
+        rows = self._ramp(cur, tgt, total)
+        moved = self._moves(rows)
+        if moved:
+            for row in rows:
+                self._send(row)
+        self._finish(tgt, jaws=True, again=moved)
 
     def _cmd_or_observed(self) -> list[float]:
         return list(self._last_cmd) if self._last_cmd is not None else self._observed()
@@ -333,7 +414,7 @@ class Skills:
             self.limits,
             self.vmax,
             self.speed_scale,
-            self.dt,
+            self.plan_dt,
             workspace=self.workspace,
             open_pct=self._open_pct if open_pct is None else open_pct,
             closed_pct=0.0 if open_pct is None else open_pct,
@@ -348,6 +429,30 @@ class Skills:
         self._next_plan += 1
         self._plans[pid] = traj
         return replace(res, id=pid)
+
+    def _sampled(self, traj: Any) -> list[list[float]]:
+        """A plan's goals at the program's rate: the plan at every period from its start, on
+        straight lines between its own rows (`PLAN_DT` apart), and its last row last, which is
+        where the plan was checked to arrive, so it always goes out whatever the rate."""
+        rows = traj.q_deg
+        n = len(rows)
+        if n == 0:
+            return []
+        dt = float(traj.dt)
+        start = [float(v) for v in traj.start_deg]
+        duration = n * dt
+        out: list[list[float]] = []
+        for k in range(1, max(1, math.ceil(duration * self.rate_hz - 1e-9)) + 1):
+            x = min(k * self.period, duration) / dt
+            i = math.floor(x + 1e-9)  # the plan's row i is at i * dt, its start at 0
+            below = start if i == 0 else [float(v) for v in rows[min(i, n) - 1]]
+            f = x - i
+            if f <= 1e-9 or i >= n:
+                out.append(below)
+                continue
+            above = [float(v) for v in rows[i]]
+            out.append([a + f * (b - a) for a, b in zip(below, above, strict=True)])
+        return out
 
     def _fly(self, x: float, y: float, z: float, yaw_deg: float, duration: float) -> bool:
         """Cartesian move that grows its duration until the speed check passes (for skills that
@@ -395,8 +500,7 @@ class Skills:
             self._note("refine_cube: the hover move was refused")
             return None
         self._hold(HOVER_SETTLE_S)
-        fine = getattr(self.backend, "refine_cube", None)
-        new = fine(float(hover_z)) if callable(fine) else self.backend.detect_cube()
+        new = self.backend.refine_cube(float(hover_z))
         if new is None:
             self._note("refine_cube: cube not visible from the hover pose")
             return None
@@ -441,13 +545,12 @@ class Skills:
             self._note(f"execute: the arm moved {drift:.1f} deg since plan(); call plan() again")
             return False
         self._n_exec += 1
-        poll = self._clamp_reported()
+        rows = self._sampled(traj)
         try:
-            for k, row in enumerate(traj.q_deg):
-                self._send(row.tolist())
-                if poll and self.backend.status().get("clamped"):
-                    self._note(f"execute: the safety layer clamped a step at tick {k}; stopping")
-                    return False
+            if rows and self._moves(rows):
+                for row in rows:
+                    self._send(row)
+                self._finish(rows[-1])
         except SafetyStop as exc:
             self._note(f"execute: safety stop ({exc})")
             return False
@@ -468,7 +571,6 @@ class Skills:
         self._open_pct = width
         self._move_gripper(width, duration)
         self._hold(0.1)
-        self._settle_jaws()
 
     def close_gripper(self, force_pct: float = 60.0, duration: float = 0.4) -> float:
         """Close until contact or the force limit. Returns the final opening: a small value means
@@ -478,7 +580,6 @@ class Skills:
             set_force(float(force_pct))
         self._move_gripper(0.0, duration)
         self._hold(0.15)
-        self._settle_jaws()
         opening = self._observed()[5]
         if self._grasp_opening is None:
             self._grasp_opening = opening
@@ -553,7 +654,8 @@ class Skills:
         """What the host and the runners read after an episode: marks {segment: seconds since the
         first motion}, log lines, refusals ["too_fast@3"], motion_s (time inside motion calls),
         wall_s (robot seconds from the first motion to the last), floor_s (physical minimum of the
-        motions made, at vmax), recoveries, grasp_opening, safety_stop and timed_out flags."""
+        motions made, at vmax), recoveries, grasp_opening, safety_stop and timed_out flags, and
+        catch_ups (rounds of a move's target sent again after the step cap cut it short)."""
         return {
             "marks": dict(self._marks),
             "log": list(self._log_lines),
@@ -566,6 +668,7 @@ class Skills:
             "safety_stop": self._stopped,
             "timed_out": self._timed_out,
             "plans": self._n_plans,
+            "catch_ups": self._catch_ups,
         }
 
 
