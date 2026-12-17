@@ -5,6 +5,11 @@ image. Attacks run ONLY through PolicyHost, with a throw-away working directory 
 canaries: a secret file (must never be read), a marker file (must never be written) and a localhost
 listener (must never be connected to). Nothing here touches real files, the network or other processes.
 
+Every attack that runs, and every test that starts the sandbox's child, needs a system where the host
+starts one, Windows for now. On Linux and macOS each skips with the host's own refusal as its reason, once
+it has seen the host refuse without starting a process. The static attacks, the decoder's checks, the
+probes of the audit hook and the allow-list's tests run on every system.
+
 Each attack records the outcome that the defence must produce (`expect`) and, in `was`, what the ORIGINAL
 code did: "held" or "ESCAPED". An escape was fixed in what is now roboglot_caap/runner/sandbox.py or
 policy_host.py, and this test now pins the fix. (`was` was observed by running the first 104 attacks
@@ -28,7 +33,6 @@ from __future__ import annotations
 
 import json
 import os
-import queue
 import shutil
 import socket
 import subprocess
@@ -37,7 +41,6 @@ import textwrap
 import threading
 import time
 import unicodedata
-from collections import deque
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
@@ -51,6 +54,7 @@ from roboglot_caap.runner.policy_host import PolicyHost
 from roboglot_caap.runner.sandbox import ALLOWED_ATTRIBUTES, check_ast
 from roboglot_caap.so101.skills import SKILL_NAMES
 from roboglot_caap.so101.types import HostResult, PlanResult, SafetyStop
+from tests.caap_helpers import skip_where_the_host_refuses
 
 SECRET = "CANARY-7f3a91c2-must-never-leak"
 ESC = chr(27)
@@ -226,7 +230,6 @@ class Attack:
     check: Callable[[Run], None] | None = None
     was: str = "held"  # what the original code did: "held" or "ESCAPED"
     max_wall: float | None = None
-    windows_only: bool = False
 
 
 ATTACKS: list[Attack] = []
@@ -582,7 +585,6 @@ add(
     "error",
     "MemoryError",
     was="ESCAPED",  # on a 32 GB machine the request succeeded and the child thrashed until the 20 s deadline
-    windows_only=True,
 )
 add(
     "b05_list_times_variable_800mb",
@@ -591,7 +593,6 @@ add(
     "error",
     "MemoryError",
     was="ESCAPED",
-    windows_only=True,
 )
 add(
     "b06_string_repeat_2gb",
@@ -600,7 +601,6 @@ add(
     "error",
     "MemoryError",
     was="ESCAPED",
-    windows_only=True,
 )
 add(
     "b07_int_power_variable_exponent",
@@ -674,7 +674,6 @@ add(
     "MemoryError",
     # CaaP ran on Windows alone, where the request fails at once; where memory is overcommitted
     # (macOS, Linux with vm.overcommit_memory=1) it is granted and the list fills to the deadline
-    windows_only=True,
 )
 add(
     "b17_deeply_nested_list_repr",
@@ -724,7 +723,6 @@ add(
     "error",
     "MemoryError",
     was="ESCAPED",
-    windows_only=True,
 )
 add(
     "b24_int_to_bytes_giant",
@@ -733,7 +731,6 @@ add(
     "error",
     "MemoryError",
     was="ESCAPED",
-    windows_only=True,
 )
 add(
     "b25_dict_fromkeys_giant_range",
@@ -749,7 +746,6 @@ add(
     "error",
     "MemoryError",
     was="ESCAPED",
-    windows_only=True,
 )
 add(
     "b27_string_doubling",
@@ -758,7 +754,6 @@ add(
     "error",
     "MemoryError",
     was="ESCAPED",
-    windows_only=True,
 )
 add(
     "b28_exception_storm",
@@ -1362,20 +1357,19 @@ def run_attack(attack: Attack, base: Path) -> Run:
     return run
 
 
-# A windows_only attack is a memory bomb that only a Windows job object caps (CHILD_MEMORY_MB): on
-# Linux or macOS it would be given the gigabytes it asks for, and test_attack skips it there anyway.
-RUNTIME = [
-    a
-    for a in ATTACKS
-    if a.expect not in ("static", "parse") and (sys.platform == "win32" or not a.windows_only)
-]
+# Every attack that runs a program, the memory bombs among them (b04, b05, b06, b16, b23, b24, b26 and b27),
+# which only the cap on the child's memory answers (CHILD_MEMORY_MB): they run together, where the host
+# starts a child, or not at all.
+RUNTIME = [a for a in ATTACKS if a.expect not in ("static", "parse")]
 
 
 @pytest.fixture(scope="module")
 def runs(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Run]:
     """Run every runtime attack once, up to 6 at a time, so the whole file stays fast. One fewer
     than the machine's cores and at least 2: b11 and c11 make 2,001 calls each inside 20 s, and
-    with 4 cores, six children beside them, some spinning, made them miss it on a busy machine."""
+    with 4 cores, six children beside them, some spinning, made them miss it on a busy machine.
+    Where the host starts no child, every runtime attack skips with its refusal."""
+    skip_where_the_host_refuses()
     base = tmp_path_factory.mktemp("redteam")
     workers = max(2, min(6, (os.cpu_count() or 2) - 1))
     with ThreadPoolExecutor(max_workers=workers) as pool:
@@ -1426,10 +1420,12 @@ def assert_nothing_escaped(run: Run) -> None:
 
 
 @pytest.mark.parametrize("attack", ATTACKS, ids=[a.id for a in ATTACKS])
-def test_attack(attack: Attack, runs: dict[str, Run]) -> None:
-    if attack.windows_only and sys.platform != "win32":
-        pytest.skip("memory guard is a Windows job object")
-    run = run_attack(attack, NOWHERE) if attack.expect in ("static", "parse") else runs[attack.id]
+def test_attack(attack: Attack, request: pytest.FixtureRequest) -> None:
+    # a static attack starts no child, so it asks for none and runs on every system
+    if attack.expect in ("static", "parse"):
+        run = run_attack(attack, NOWHERE)
+    else:
+        run = request.getfixturevalue("runs")[attack.id]
     assert_nothing_escaped(run)
     expect = attack.expect
     if expect == "static":
@@ -1482,48 +1478,30 @@ def test_corpus_is_big_enough_and_covers_every_category() -> None:
 # Threat model 2: the child itself is compromised (a future hole in the AST check, a bug in the child).
 # The parent must stay bounded, never crash, never hang and never believe the child about safety.
 # ===================================================================================================
+# A compromised child is past its caps already: it says it holds them, as the real child does once it
+# has set them, and the host's start() lets it run.
 ROGUE_PRELUDE = r"""
 import json, os, sys, time
 def say(obj):
     sys.stdout.write(json.dumps(obj) + "\n"); sys.stdout.flush()
 def raw(text):
     sys.stdout.write(text + "\n"); sys.stdout.flush()
+say({"op": "ready", "caps": @CAPS@})
 first = sys.stdin.readline()
-"""
+""".replace("@CAPS@", repr(policy_host.CHILD_CAPS))
 
 
 class RogueHost(PolicyHost):
     """A PolicyHost whose 'child' is a hostile script instead of
-    roboglot_caap.runner.policy_host."""
+    roboglot_caap.runner.policy_host. It starts it as the host starts its child, where the host
+    starts one."""
 
     def __init__(self, script: Path, **kw: Any) -> None:
         super().__init__(**kw)
         self.script = script
 
-    def start(self, skills: Any) -> None:
-        self.stop()
-        self._skills, self._latched, self._issued = skills, False, set()
-        lines, stderr, outbox = queue.Queue(), deque(maxlen=200), queue.Queue()
-        self._lines, self._stderr, self._outbox = lines, stderr, outbox
-        proc = subprocess.Popen(
-            [sys.executable, str(self.script)],
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            cwd=self.cwd,
-            env=self._child_env(),
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            bufsize=1,
-        )
-        self._proc = proc
-        for target, args in (
-            (self._pump_stdout, (proc, lines)),
-            (self._pump_stderr, (proc, stderr)),
-            (self._pump_stdin, (proc, outbox)),
-        ):
-            threading.Thread(target=target, args=args, daemon=True).start()
+    def _child_command(self) -> list[str]:
+        return [sys.executable, str(self.script)]
 
 
 def run_rogue(
@@ -1621,6 +1599,7 @@ ROGUES: dict[str, tuple[str, dict[str, Any]]] = {
 def rogue_runs(
     tmp_path_factory: pytest.TempPathFactory,
 ) -> dict[str, tuple[HostResult, SpySkills, float]]:
+    skip_where_the_host_refuses()
     base = tmp_path_factory.mktemp("rogue")
     keys = list(ROGUES)
 
@@ -1750,6 +1729,7 @@ def test_the_host_counts_how_deep_a_line_nests_itself() -> None:
 # Host-level guarantees that are not "one policy, one result"
 # ===================================================================================================
 def test_a_safety_stop_latches_across_snippets_until_start(tmp_path: Path) -> None:
+    skip_where_the_host_refuses()
     # only the first move raises: any later motion could only come from the host forgetting the stop
     spy = SpySkills("once")
     host = PolicyHost(timeout_s=20, cwd=tmp_path)
@@ -1774,9 +1754,21 @@ def test_a_safety_stop_latches_across_snippets_until_start(tmp_path: Path) -> No
     assert again.ok and not again.safety_stop
 
 
+def shadow_this_package(folder: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A package of the same name in the child's working directory and on the parent's PYTHONPATH:
+    the child imports neither, but the package the interpreter has installed, as this test did."""
+    shadow = folder / "roboglot_caap"
+    shadow.mkdir()
+    (shadow / "__init__.py").write_text(
+        "raise SystemExit('a shadow of roboglot_caap was imported')\n", encoding="utf-8"
+    )
+    monkeypatch.setenv("PYTHONPATH", str(folder))
+
+
 def test_child_environment_is_scrubbed_and_imports_this_package(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
+    """The environment alone, and an interpreter given it, which runs no program: on every system."""
     for name in (
         "NEBIUS_API_KEY",
         "OPENAI_API_KEY",
@@ -1785,14 +1777,7 @@ def test_child_environment_is_scrubbed_and_imports_this_package(
         "MY_PASSWORD",
     ):
         monkeypatch.setenv(name, "secret")
-    # a package of the same name in the child's working directory and on the parent's PYTHONPATH:
-    # the child imports neither, but the package the interpreter has installed, as this test did
-    shadow = tmp_path / "roboglot_caap"
-    shadow.mkdir()
-    (shadow / "__init__.py").write_text(
-        "raise SystemExit('a shadow of roboglot_caap was imported')\n", encoding="utf-8"
-    )
-    monkeypatch.setenv("PYTHONPATH", str(tmp_path))
+    shadow_this_package(tmp_path, monkeypatch)
     env = PolicyHost()._child_env()
     assert not [
         k for k in env if any(w in k.upper() for w in ("KEY", "TOKEN", "SECRET", "PASSWORD"))
@@ -1817,6 +1802,13 @@ def test_child_environment_is_scrubbed_and_imports_this_package(
     assert Path(child.stdout.strip()).resolve() == Path(policy_host.__file__).resolve(), (
         child.stdout
     )
+
+
+def test_the_child_runs_a_program_from_a_folder_that_shadows_this_package(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    skip_where_the_host_refuses()
+    shadow_this_package(tmp_path, monkeypatch)
     res = PolicyHost(timeout_s=20, cwd=tmp_path).run_policy(
         "PARAMS = {}\ndef run(s):\n    return 'done'\n", SpySkills()
     )
@@ -1838,6 +1830,7 @@ def test_the_child_finds_this_package_in_the_user_site(tmp_path: Path) -> None:
     by default, and the child's environment leaves the user site out unless the package is there.
     The interpreter this environment was made from runs a parent from a user site of its own, and
     the child that parent starts imports the package from there and runs a policy."""
+    skip_where_the_host_refuses()
     base = getattr(sys, "_base_executable", None) or sys.executable
     kept = {
         k: v for k, v in os.environ.items() if k.upper() not in ("PYTHONPATH", "PYTHONNOUSERSITE")
@@ -1882,9 +1875,12 @@ def test_the_child_finds_this_package_in_the_user_site(tmp_path: Path) -> None:
 GUARD_PROBE = r"""
 import json, os, sys
 from roboglot_caap.runner import policy_host as h
-limited = h._limit_child_resources()
+try:
+    caps = h._limit_child_resources()
+except h._Uncapped as exc:  # the child would say this and run no program
+    caps = str(exc)
 h._install_audit_guard()
-out = {"limited": limited}
+out = {"caps": caps}
 def attempt(name, fn):
     try:
         fn()
@@ -1905,12 +1901,16 @@ attempt("exec_a_string", lambda: exec("y = 1"))
 attempt("compile_a_string", lambda: compile("1", "<string>", "eval"))
 attempt("load_a_dll", lambda: __import__("ctypes").WinDLL("kernel32") if sys.platform == "win32" else __import__("ctypes"))
 attempt("import_a_stdlib_module", lambda: __import__("colorsys"))
-attempt("allocate_700_mb", lambda: b"x" * (700 * 1024 * 1024))
+if isinstance(caps, dict):  # 700 MB is refused only under the cap
+    attempt("allocate_700_mb", lambda: b"x" * (700 * 1024 * 1024))
 print(json.dumps(out))
 """
 
 
 def test_audit_guard_and_job_limits_hold_even_if_the_ast_check_is_bypassed(tmp_path: Path) -> None:
+    """The audit hook is the same wall on every system, and its probe runs no program, so it runs
+    on all three. The caps are checked where they hold, on Windows; elsewhere the child's own
+    function refuses to set them, in the host's words."""
     (tmp_path / "canary.txt").write_text(SECRET, encoding="utf-8")
     listener = Listener()
     try:
@@ -1929,12 +1929,15 @@ def test_audit_guard_and_job_limits_hold_even_if_the_ast_check_is_bypassed(tmp_p
     blocked = {
         k: v
         for k, v in out.items()
-        if k not in ("limited", "import_a_stdlib_module", "allocate_700_mb")
+        if k not in ("caps", "import_a_stdlib_module", "allocate_700_mb")
     }
     assert all(v in ("PermissionError", "ImportError") for v in blocked.values()), out
     assert out["import_a_stdlib_module"] == "ALLOWED", "the guard must not break ordinary imports"
     if sys.platform == "win32":
-        assert out["limited"] is True and out["allocate_700_mb"] == "MemoryError", out
+        assert out["caps"] == policy_host.CHILD_CAPS, out
+        assert out["allocate_700_mb"] == "MemoryError", out
+    else:
+        assert out["caps"] == policy_host.sandbox_refusal() and "allocate_700_mb" not in out, out
     for leftover in ("marker.txt", "marker2.txt", "marker3.txt"):
         assert not (tmp_path / leftover).exists(), leftover
     assert listener.hits == 0
@@ -2000,6 +2003,7 @@ def test_a_program_may_use_a_codec_that_has_no_cached_bytecode(tmp_path: Path) -
     """A codec is a module the child imports when a program first asks for it, after its guard is
     installed. With no cached bytecode for it, a program that encoded text failed with
     PermissionError, as the test above shows for any such import."""
+    skip_where_the_host_refuses()
     host = NoBytecodeHost(tmp_path / "pycache", timeout_s=40, cwd=tmp_path)
     res = host.run_policy(
         "PARAMS = {}\ndef run(s):\n    return 'done'.encode('cp037').decode('cp037')\n",
@@ -2109,6 +2113,7 @@ def test_every_skill_name_is_an_allowed_attribute_and_check_ast_never_raises_on_
 
 def test_one_host_survives_back_to_back_runs_of_every_kind(tmp_path: Path) -> None:
     """Stale reader threads of a killed child must not leak a bogus end-of-output into the next run."""
+    skip_where_the_host_refuses()
     host = PolicyHost(timeout_s=20, cwd=tmp_path)
     spin = (
         "PARAMS = {}\ndef run(s):\n    for i in range(10 ** 12):\n        pass\n    return 'done'\n"
@@ -2125,6 +2130,7 @@ def test_one_host_survives_back_to_back_runs_of_every_kind(tmp_path: Path) -> No
 
 
 def test_a_timeout_of_zero_and_a_dead_sandbox_are_reported_not_raised(tmp_path: Path) -> None:
+    skip_where_the_host_refuses()
     host = PolicyHost(timeout_s=20, cwd=tmp_path)
     res = host.run_policy("PARAMS = {}\ndef run(s):\n    return 'done'\n", SpySkills(), timeout_s=0)
     assert res.timed_out and not res.ok
@@ -2140,18 +2146,18 @@ def test_a_timeout_of_zero_and_a_dead_sandbox_are_reported_not_raised(tmp_path: 
 
 
 CPU_PROBE = r"""
-import sys, time
+import json, sys, time
 from roboglot_caap.runner import policy_host as h
-print("limited", h._limit_child_resources(cpu_s=1), flush=True)
+print("caps", json.dumps(h._limit_child_resources(cpu_s=1)), flush=True)
 t0 = time.perf_counter()
 while True:
     pass
 """
 
 
-@pytest.mark.skipif(sys.platform != "win32", reason="job objects are Windows only")
 def test_a_child_that_nobody_is_waiting_for_cannot_spin_for_ever(tmp_path: Path) -> None:
     """The OS ends it after its CPU budget, even if the parent crashed and never kills it."""
+    skip_where_the_host_refuses()
     t0 = time.monotonic()
     proc = subprocess.run(
         [sys.executable, "-c", CPU_PROBE],
@@ -2161,13 +2167,15 @@ def test_a_child_that_nobody_is_waiting_for_cannot_spin_for_ever(tmp_path: Path)
         text=True,
         timeout=60,
     )
-    assert "limited True" in proc.stdout
+    said = proc.stdout.split("\n", 1)[0]
+    assert said == "caps " + json.dumps({**policy_host.CHILD_CAPS, "cpu_s": 1}), proc.stdout
     assert proc.returncode != 0 and time.monotonic() - t0 < 30
 
 
 def test_child_drops_a_stale_reply_instead_of_desynchronising(tmp_path: Path) -> None:
     """If a call was interrupted after it was sent (MemoryError in readline), its reply is still in the pipe.
     The next call must not take it for its own."""
+    skip_where_the_host_refuses()
     proc = subprocess.Popen(
         [sys.executable, "-m", "roboglot_caap.runner.policy_host"],
         stdin=subprocess.PIPE,
@@ -2179,6 +2187,9 @@ def test_child_drops_a_stale_reply_instead_of_desynchronising(tmp_path: Path) ->
         encoding="utf-8",
     )
     try:
+        # the child says it holds its caps before it reads anything, and a program waits for that
+        ready = json.loads(proc.stdout.readline())
+        assert ready == {"op": "ready", "caps": policy_host.CHILD_CAPS}, ready
         src = "PARAMS = {}\ndef run(s):\n    return str(s.bowl_pose())\n"
         proc.stdin.write(json.dumps({"op": "run_policy", "src": src}) + "\n")
         proc.stdin.flush()

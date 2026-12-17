@@ -1,4 +1,6 @@
-"""Sandbox: static allow-list plus the subprocess host. These tests spawn real child processes."""
+"""Sandbox: static allow-list plus the subprocess host. The host's tests spawn real child processes,
+so they run where it starts them, Windows for now, and skip elsewhere with its refusal; the static
+checks run everywhere."""
 
 import time
 
@@ -7,6 +9,7 @@ import pytest
 from roboglot_caap.runner.policy_host import PolicyHost
 from roboglot_caap.runner.sandbox import check_ast
 from roboglot_caap.so101.types import PlanResult, SafetyStop
+from tests.caap_helpers import skip_where_the_host_refuses
 
 GOOD = """
 import math
@@ -108,6 +111,7 @@ def test_snippet_mode_allows_statements_but_not_dunders():
 
 
 def test_policy_runs_in_the_sandbox():
+    skip_where_the_host_refuses()
     skills = FakeSkills()
     result = PolicyHost(timeout_s=20).run_policy(GOOD, skills)
     assert result.ok, result
@@ -117,6 +121,7 @@ def test_policy_runs_in_the_sandbox():
 
 
 def test_refusal_is_visible_to_the_policy():
+    skip_where_the_host_refuses()
     src = (
         "PARAMS = {}\n"
         "def run(s):\n"
@@ -128,6 +133,7 @@ def test_refusal_is_visible_to_the_policy():
 
 
 def test_exception_reports_the_policy_source_line():
+    skip_where_the_host_refuses()
     src = "PARAMS = {}\ndef run(s):\n    x = 1 / 0\n    return 'done'\n"
     result = PolicyHost(timeout_s=20).run_policy(src, FakeSkills())
     assert not result.ok
@@ -137,6 +143,7 @@ def test_exception_reports_the_policy_source_line():
 
 @pytest.mark.serial
 def test_timeout_kills_the_child():
+    skip_where_the_host_refuses()
     src = (
         "PARAMS = {}\ndef run(s):\n    for i in range(10 ** 12):\n        pass\n    return 'done'\n"
     )
@@ -147,6 +154,7 @@ def test_timeout_kills_the_child():
 
 
 def test_safety_stop_is_reported_and_latches():
+    skip_where_the_host_refuses()
     src = (
         "PARAMS = {}\n"
         "def run(s):\n"
@@ -164,12 +172,14 @@ def test_safety_stop_is_reported_and_latches():
 
 
 def test_print_is_captured_not_protocol():
+    skip_where_the_host_refuses()
     src = "PARAMS = {}\ndef run(s):\n    print('hello')\n    return 'done'\n"
     result = PolicyHost(timeout_s=20).run_policy(src, FakeSkills())
     assert result.ok and result.returned == "done" and "hello" in result.log
 
 
 def test_snippet_mode_keeps_one_namespace():
+    skip_where_the_host_refuses()
     host = PolicyHost(timeout_s=20)
     host.start(FakeSkills())
     try:

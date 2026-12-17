@@ -16,7 +16,9 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   arm through Roboglot's real backend. So far it holds CaaP's sandbox, which reads a program
   before anything runs it and runs it in a child process of its own, the 18 calls a program may
   make of the arm, and CaaP's planner on the arm's chain as a table of numbers, with no MuJoCo.
-  It adds no command and no `--robot`, it is no adapter, and the core never imports it
+  The sandbox runs programs on Windows only for now, in a child that caps its own memory and CPU
+  time first, and refuses every program on Linux and macOS. It adds no command and no `--robot`,
+  it is no adapter, and the core never imports it
   ([docs/guides/caap/README.md](docs/guides/caap/README.md)).
 
 ### Documentation
