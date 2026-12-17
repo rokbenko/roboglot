@@ -23,8 +23,10 @@ speed scale either side of too_fast, and two tilts, which the planner takes thou
 asks for one. Most plans are asked as Skills asks them, with a yaw period of 90 degrees. Two
 kinds are left out on purpose, since there CaaP's own answer turns on the last bits of a double
 and no port can be held to it: a start on or near a singular pose of the arm, or with the
-gripper's yaw or tilt on 180 degrees, and two yaw candidates whose costs tie, as a yaw and the
-same yaw a whole turn on do when a yaw period of 360 degrees lets both in.
+gripper's yaw or tilt on 180 degrees, and two yaw candidates a whole turn apart, whose costs
+tie to the last bits. The planner weighs both whenever the previous yaw lies within 20 degrees
+of halfway between them, at Skills' period of 90 degrees as at 360, and on such ties CaaP kept
+the first in its order on some and the later one on others.
 """
 
 from __future__ import annotations
