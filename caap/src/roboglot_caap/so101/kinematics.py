@@ -2,9 +2,13 @@
 kinematics with a fixed top-down pitch, quintic minimum-jerk timing and plan validation.
 
 Units: metres, degrees, seconds (gripper 0 closed .. 100 open). Radians appear only inside this
-module, the chain and the bench. The arm's kinematic chain is `roboglot_caap.so101.chain`: the
-numbers of MuJoCo Menagerie's description of the arm (`so101.xml`), which CaaP vendored and
-Roboglot does not keep, so nothing here needs MuJoCo or that file.
+module and the chain. The arm's kinematic chain is `roboglot_caap.so101.chain`: the numbers of
+MuJoCo Menagerie's description of the arm (`so101.xml`), which CaaP vendored and Roboglot does
+not keep, so nothing here needs MuJoCo or that file. The chain gives what CaaP read from MuJoCo
+to float rounding, so the planner answers as CaaP's did, its refusals to the letter, wherever
+CaaP's own answer does not turn on that rounding. It does from a start on or near a singular pose
+of the arm, or with the gripper's yaw or tilt on 180 degrees, and between two yaw candidates
+whose costs tie (scripts/caap_kinematics_check.py).
 
 Conventions
     base frame   x forward, y left, z up; the origin is the `base` body of the arm's description,

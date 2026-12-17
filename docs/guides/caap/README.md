@@ -21,7 +21,8 @@ CaaP's first files, from its commit `733c0ba`, in two parts:
   `config/` the arm's settings, CaaP's defaults. `kinematics` works the arm's motion out as CaaP's
   did, on `chain` where CaaP called MuJoCo: the arm's kinematic chain as numbers read off MuJoCo
   Menagerie's description of the arm. It needs neither MuJoCo nor that description, which Roboglot
-  does not keep, and gives CaaP's answers, its refusals to the letter.
+  does not keep. Asked what CaaP's tests and its seed program ask, it gives CaaP's answers, its
+  refusals to the letter.
 
 Nothing in Roboglot runs any of it yet, and it adds no command.
 
