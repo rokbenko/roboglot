@@ -726,8 +726,9 @@ has come over from CaaP 0.1:
   and 600 s of CPU time in user mode, allows it no second process, ends it on an unhandled
   exception and turns crash dialogs off. It then reads the job back and says which caps it holds
   before it reads a line of the program. If any step fails, it says which and exits, and the host
-  refuses the program. CaaP 0.1 set the same caps, but if a call that sets them up failed, its
-  child ran the program on without them, and nothing said so.
+  refuses the program.
+  * CaaP 0.1 set the same caps, but if a call that sets them up failed, its child ran the program
+    on without them, and nothing said so.
 * **Linux and macOS:** no caps yet, so the host refuses every program before any process starts,
   and says that programs run on Windows only for now. CaaP 0.1 ran them there with no caps at
   all. Whether macOS can hold a memory cap on a process has not been checked yet.
