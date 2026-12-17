@@ -221,7 +221,7 @@ dev = [
 
 # One repository, several distributions. The adapters are their own packages so that
 # `uv pip install roboglot` brings no robot and you choose the one you own, and `caap/` is
-# roboglot-caap, which is no robot and which the core never imports.
+# roboglot-caap, which is no robot and which the core imports only inside `roboglot caap`.
 [tool.uv.workspace]
 members = ["adapters/*", "caap"]
 

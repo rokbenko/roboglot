@@ -6236,6 +6236,192 @@ def endpoint_delete(
     _endpoint_note(f"forgot {name} in {_home_relative(store.path)}.")
 
 
+# ── caap (Python programs for the SO-101, from roboglot[caap]) ──────────────────────────
+
+caap_app = typer.Typer(
+    name="caap",
+    help=r"Python programs for the SO-101, from roboglot\[caap]. roboglot caap cell new writes the "
+    "template of an arm's cell, the file of where everything on the arm and its table is, and "
+    "roboglot caap cell show checks it.",
+    no_args_is_help=True,
+)
+app.add_typer(caap_app, name="caap", rich_help_panel="Robots")
+
+caap_cell_app = typer.Typer(
+    name="cell",
+    help="An arm's cell: one YAML file per registered SO-101, in the registry's caap/cells, filled "
+    "in at the arm. new writes its template, and show checks it.",
+    no_args_is_help=True,
+)
+caap_app.add_typer(caap_cell_app, name="cell")
+
+_CAAP_ROBOT = typer.Option(
+    ...,
+    "--robot",
+    "-r",
+    help="The arm whose cell it is: a registered SO-101, as lerobot:real.",
+    rich_help_panel="Robot",
+)
+_CAAP_REGISTRY_DIR = typer.Option(
+    None,
+    "--registry-dir",
+    help="The registry the arm is in, whose caap/cells folder holds its cell (default: "
+    "$ROBOGLOT_REGISTRY_DIR or ~/.roboglot).",
+    rich_help_panel="Robot",
+)
+
+
+def _caap_cell() -> Any:
+    """`roboglot_caap.cell`, imported only when a caap command runs, so the core never loads
+    roboglot-caap otherwise, or a failure that names the extra that installs it."""
+    try:
+        from roboglot_caap import cell
+    except ImportError:
+        _fail("roboglot caap needs an extra: uv pip install 'roboglot[caap]'")
+    return cell
+
+
+@caap_cell_app.command("new")
+def caap_cell_new(
+    robot: str = _CAAP_ROBOT,
+    registry_dir: str | None = _CAAP_REGISTRY_DIR,
+) -> None:
+    """Write the template of an arm's cell: every value measured at the arm left empty, with a line
+    above it on how to read it there. A cell that is there already is never written over."""
+    cell = _caap_cell()
+    try:
+        path = cell.new_cell(robot, registry_dir=registry_dir)
+    except cell.CellError as e:
+        _fail(str(e))
+        return
+    ui.console.print(_ok_line(f"wrote the template of {robot}'s cell"))
+    ui.console.print(
+        ui.kv_grid(
+            [
+                ("file", ui.path_text(path)),
+                ("next", f"fill it in at the arm, then roboglot caap cell show --robot {robot}"),
+            ]
+        )
+    )
+
+
+@caap_cell_app.command("show")
+def caap_cell_show(
+    robot: str = _CAAP_ROBOT,
+    registry_dir: str | None = _CAAP_REGISTRY_DIR,
+    as_json: bool = _JSON,
+) -> None:
+    """Check an arm's cell: every value that is missing or wrong, by its field; where the chain puts
+    the jaws' tip for each pose, spot and mark; the offsets that the marks fit; and the cell's
+    sha256, which a dry run's pass is kept under. Exits 1 on any problem."""
+    cell = _caap_cell()
+    try:
+        report = cell.inspect_cell(robot, registry_dir=registry_dir)
+    except cell.CellError as e:
+        if as_json:
+            refused = {
+                "robot": robot,
+                "file": None if e.path is None else str(e.path),
+                "ok": False,
+                "problems": [{"field": p.field, "problem": p.message} for p in e.problems],
+            }
+            print(json.dumps(refused, ensure_ascii=False))
+            raise typer.Exit(code=1) from None
+        _fail(str(e))
+        return
+    if as_json:
+        print(json.dumps(report.to_json(), ensure_ascii=False))
+        raise typer.Exit(code=0 if report.ok else 1)
+    ui.console.print(
+        ui.kv_grid(
+            [
+                ("cell", Text(robot, style=ui.STYLES["accent"])),
+                ("file", ui.path_text(report.path)),
+                ("sha256", report.sha256),
+            ]
+        )
+    )
+    _caap_tips(report)
+    _caap_fit(report)
+    if report.problems:
+        # plain lines under the tables, so that a long one survives any terminal width
+        for problem in report.problems:
+            ui.console.print(Text(f"  {problem.said(None)}"), soft_wrap=True)
+        _fail(
+            f"{robot}'s cell has {_plural(len(report.problems), 'problem')}: {report.path}",
+            hint="the cell's comments say how each value is read at the arm",
+        )
+    ui.console.print(_ok_line(f"{robot}'s cell is whole"))
+
+
+def _caap_tips(report: Any) -> None:
+    """Where the chain puts the jaws' tip for each pose, spot and mark: x, y and z in metres and
+    the jaws' yaw in degrees, with what each one is."""
+    rows: list[tuple[str, Any, str]] = [(name, tip, "pose") for name, tip in report.poses.items()]
+    for name, tip in report.spots.items():
+        parts = ["spot"]
+        if name == report.detect:
+            parts.append("detect")
+        size, yaw = report.objects.get(name, (None, None))
+        if size is not None:
+            parts.append(f"{size * 1000:g} mm cube" + (f" turned {yaw:g}" if yaw else ""))
+        bowl = report.bowl
+        if bowl is not None and name == bowl.spot:
+            inner = " x ".join(f"{v * 1000:g}" for v in bowl.inner_m)
+            parts.append(f"bowl {inner} mm, walls {bowl.wall_h_m * 1000:g} mm")
+        rows.append((name, tip, ", ".join(parts)))
+    for name, tip in report.marks.items():
+        x, y = report.rulers[name]
+        rows.append((name, tip, f"mark at {x:.3f}, {y:.3f}"))
+    title = "the jaws' tip by the chain"
+    if not report.offsets_given:
+        title += ", every offset at 0 until the cell gives them"
+    table = ui.table(title)
+    table.add_column("name", style=ui.STYLES["key"], no_wrap=True)
+    for axis in ("x m", "y m", "z m", "yaw"):
+        table.add_column(axis, justify="right", no_wrap=True)
+    table.add_column("what", overflow="fold", ratio=1)
+    dash = Text("-", style=ui.STYLES["muted"])
+    for name, tip, what in rows:
+        if tip is None:
+            table.add_row(Text(name), dash, dash, dash, dash, Text(what))
+        else:
+            axes = (f"{tip.x:.3f}", f"{tip.y:.3f}", f"{tip.z:.3f}", f"{tip.yaw_deg:.0f}")
+            table.add_row(Text(name), *axes, Text(what))
+    ui.console.print(table)
+
+
+def _caap_fit(report: Any) -> None:
+    """The offsets the marks fit, which the cell's chain takes only once a person copies them in,
+    and how far each mark is from the tip before the fit and after it; or why there is no fit."""
+    fit = report.fit
+    if fit is None:
+        ui.console.print(Text(f"marks' fit: {report.fit_note}", style=ui.STYLES["muted"]))
+        return
+    offsets = ui.table("offsets the marks fit")
+    offsets.add_column("joint", style=ui.STYLES["key"], no_wrap=True)
+    offsets.add_column("offset_deg", justify="right", no_wrap=True)
+    offsets.add_column("give or take", justify="right", no_wrap=True)
+    for joint, offset in fit.offsets_deg.items():
+        err = fit.stderr_deg.get(joint)
+        spread = "kept" if err is None else ("-" if err == float("inf") else f"{err:.2f}")
+        offsets.add_row(Text(joint), f"{offset:.2f}", spread)
+    ui.console.print(offsets)
+    marks = ui.table("mm off the tip")
+    marks.add_column("mark", style=ui.STYLES["key"], no_wrap=True)
+    marks.add_column("before", justify="right", no_wrap=True)
+    marks.add_column("after", justify="right", no_wrap=True)
+    for mark in fit.marks:
+        marks.add_row(Text(mark.name), f"{mark.before_m * 1000:.1f}", f"{mark.after_m * 1000:.1f}")
+    marks.add_row(
+        Text("rms", style=ui.STYLES["muted"]),
+        f"{fit.rms_before_m * 1000:.1f}",
+        f"{fit.rms_after_m * 1000:.1f}",
+    )
+    ui.console.print(marks)
+    ui.console.print(Text(fit.note(), style=ui.STYLES["muted"]), soft_wrap=True)
+
+
 # ── robot (the registry) ────────────────────────────────────────────────────────────────
 
 robot_app = typer.Typer(
