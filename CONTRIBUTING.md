@@ -148,7 +148,7 @@ edits a `__version__` or a window is asking for a release nobody has decided on 
 
 - **Versions move together.** The core and each adapter carry their own `__version__`, because
   an adapter's sdist holds only its own source and cannot read the core's. Each adapter pins a
-  window on the core (`roboglot>=0.36.0,<0.37`).
+  window on the core (`roboglot>=0.37.0,<0.38`).
 - **`uv run python scripts/set_version.py X.Y.Z`** rewrites all nine, and the windows that
   tie them together in `pyproject.toml`, each starting at the release itself. A patch raises
   every floor to itself, so an adapter from a patch never installs beside a core from before
