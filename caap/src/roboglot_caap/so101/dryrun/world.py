@@ -228,6 +228,17 @@ def wrap90(angle_deg: float) -> float:
     return (angle_deg + 45.0) % 90.0 - 45.0
 
 
+def uniform(rng: np.random.Generator, low: float, high: float, n: int) -> list[float]:
+    """`rng.uniform(low, high, size=n)` as numpy rounds it on x86-64, where CaaP drew: `low +
+    (high - low) * u` for each of the generator's next `n` doubles, rounded after each step.
+    numpy's C can fuse the multiply and the add into one rounding, and on macOS's arm64 runners
+    it does: a placement drawn there came out a last bit away from CaaP's. Python never fuses, so
+    every platform draws what CaaP drew. `normal(0.0, s)` needs no such care: numpy adds its mean
+    last, and an added zero rounds the same either way."""
+    span = high - low
+    return [low + span * float(u) for u in rng.random(n)]
+
+
 def yaw_rotation(yaw_rad: float) -> np.ndarray:
     """The rotation of an item turned `yaw_rad` about the vertical, as CaaP's simulator holds one:
     the quaternion `(cos(yaw/2), 0, 0, sin(yaw/2))` (backend_sim.py 272) turned into a matrix as
@@ -501,7 +512,7 @@ class World:
         reading = self.follower.reading()
         at_look = float(np.max(np.abs(reading[:5] - self._look[:5]))) <= sight.tol_deg
         if at_look and not self._at_look:
-            self.jitter = self._rng.uniform(-sight.jitter_deg, sight.jitter_deg, size=5)
+            self.jitter = np.array(uniform(self._rng, -sight.jitter_deg, sight.jitter_deg, 5))
         self._at_look = at_look
 
     def _focal_px(self, sight: Sight) -> float:

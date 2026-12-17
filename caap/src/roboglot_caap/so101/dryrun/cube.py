@@ -8,7 +8,8 @@ uniform over the spawn region, then its heading, uniform over a whole turn, then
 detection bias, two values within 5 mm. The episode's noise is a second generator,
 `default_rng(seed + 104729)`, which the world draws the look jitter and the detection noise from.
 So seeds 100 to 149 put the cube where CaaP's held-out placements put it, and give its detections
-the same noise.
+the same noise, on every platform: each uniform value is rounded as CaaP's x86-64 rounded it
+(`world.uniform`).
 
 `judge_cube` is CaaP's `environment_success` (caap/sim_runner.py 156-185): the cube in the bowl,
 the gripper open to 60 or more, and the arm within 6 degrees of home, numbers fixed in CaaP's
@@ -23,7 +24,7 @@ from typing import Any
 
 import numpy as np
 
-from roboglot_caap.so101.dryrun.world import Bowl, Grasp, Item, Scene, Sight, World
+from roboglot_caap.so101.dryrun.world import Bowl, Grasp, Item, Scene, Sight, World, uniform
 from roboglot_caap.so101.skills import DEFAULT_POSES, load_config
 
 NOISE_SEED_STEP = 104729
@@ -51,9 +52,10 @@ def cube_scene(seed: int, config: Mapping[str, Any] | None = None) -> Scene:
     x_from, x_to, y_from, y_to = spawn
     bias_m = float(det.get("bias_mm", 5.0)) / 1000.0
     rng = np.random.default_rng(seed)
-    x, y = float(rng.uniform(x_from, x_to)), float(rng.uniform(y_from, y_to))
-    yaw = float(rng.uniform(0.0, 2.0 * math.pi))
-    bias = rng.uniform(-bias_m, bias_m, size=2)
+    (x,) = uniform(rng, x_from, x_to, 1)
+    (y,) = uniform(rng, y_from, y_to, 1)
+    (yaw,) = uniform(rng, 0.0, 2.0 * math.pi, 1)
+    bias = uniform(rng, -bias_m, bias_m, 2)
     inner = tuple(float(v) for v in bowl.get("inner_xy_m", (0.12, 0.12)))
     bowl_xy = tuple(float(v) for v in scene.get("bowl_xy", (0.22, -0.08)))
     return Scene(
