@@ -108,22 +108,43 @@ def test_the_arm_says_before_any_check_that_a_connect_drops_its_torque_for_a_mom
     assert "hold an arm" in BLOCKS["lerobot"]["real"].caution
 
 
-def test_a_third_partys_connect_is_read_no_more_and_its_adapter_lists_as_before(
+def test_a_third_partys_connect_is_read_from_its_own_module() -> None:
+    block = Connect(address="a serial port", default=None, example="COM3", on_robot="nothing")
+    module = SimpleNamespace(
+        CONNECT={
+            "real": block,
+            "net": {"address": "tcp://HOST:1", "default": "tcp://x:1", "example": "tcp://x:1"},
+            "broken": {"not": "a field"},
+        }
+    )
+    found = factory._connect_of(module)
+    assert found["real"] is block
+    assert found["net"].default == "tcp://x:1"
+    assert "broken" not in found, "help that cannot be read is left out, the adapter kept"
+    assert factory._connect_of(SimpleNamespace()) == {}
+    assert factory._connect_of(SimpleNamespace(CONNECT=["not", "a", "mapping"])) == {}
+    assert factory._connect_of(SimpleNamespace(CONNECT="tcp://x:1")) == {}
+
+
+def test_the_question_before_a_task_file_connects_a_third_partys_robot_names_its_address(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Only the page `roboglot ui` showed a third party's `CONNECT`, beside its address field, and
-    the page went in 0.37.0. Nothing reads one now: a module that still declares one builds its
-    row as before, with no connect block, and the `Connect` it builds at import, `docs` and all,
-    still builds, since the class stays for the blocks of the eight Roboglot publishes."""
+    """Before a task file connects a robot that is not a mock, a person is asked, and the question
+    names the backend and the address it will reach (ADR-0077). For a third party's adapter that
+    address is the `default` of its own `CONNECT` block. The removal of the page stopped reading
+    the block on the word that only the page showed it, and the question lost the address."""
+    from roboglot import registry
+
     block = Connect(
-        address="a serial port",
-        default=None,
-        example="COM3",
-        on_robot="nothing",
-        docs="https://example.com/mybot#Roboglot",
+        address="a TCP address",
+        default="tcp://192.168.1.50:5555",
+        example="tcp://10.0.0.2:5555",
+        on_robot="its server",
     )
     module = SimpleNamespace(BACKENDS=("mock", "real"), CONNECT={"real": block})
     monkeypatch.setattr(factory, "_module", lambda _name: module)
-    found = factory.info("mybot")
-    assert found.backends == ("mock", "real")
-    assert found.connect == {}, "a third party's block is read again, which nothing shows"
+    spec = SimpleNamespace(adapter="mybot", backend="real", key="mybot:real", name=None)
+    robot = registry.files_robot(spec)  # type: ignore[arg-type]
+    assert robot.address == "tcp://192.168.1.50:5555", robot
+    question = registry.files_robots_question([robot])
+    assert "Connect mybot:real at tcp://192.168.1.50:5555?" in question, question

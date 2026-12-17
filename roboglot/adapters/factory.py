@@ -34,6 +34,7 @@ from roboglot.adapters.catalogue import (
     REMOVED,
     TIERS,
     AdapterInfo,
+    Connect,
     Tier,
 )
 from roboglot.adapters.manifest import RobotManifest
@@ -174,6 +175,7 @@ def info(name: str) -> AdapterInfo:
         summary=str(getattr(module, "SUMMARY", "a robot Roboglot does not publish")),
         extra=getattr(module, "EXTRA", None),
         sdk=getattr(module, "SDK", None),
+        connect=_connect_of(module),
         tiers=_tiers_of(module, backends),
         family=_words_of(module, "FAMILY"),
         route=_words_of(module, "ROUTE"),
@@ -183,9 +185,9 @@ def info(name: str) -> AdapterInfo:
 
 def _tiers_of(module: Any, backends: tuple[str, ...]) -> dict[str, Tier]:
     """A third party's `TIERS`, by backend: `Tier` records, or dicts of their fields. Read
-    tolerantly, since a module Roboglot does not publish must not stop a command that only lists
-    it: a tier of another name, or a field that is not text, is no tier. Left out whole unless
-    every backend has one, since a row with tiers prints from them alone."""
+    tolerantly, as `CONNECT` is, since a module Roboglot does not publish must not stop a command
+    that only lists it: a tier of another name, or a field that is not text, is no tier. Left
+    out whole unless every backend has one, since a row with tiers prints from them alone."""
     declared = getattr(module, "TIERS", None)
     if not isinstance(declared, Mapping):
         return {}
@@ -212,6 +214,22 @@ def _words_of(module: Any, attribute: str) -> tuple[str, ...]:
     if isinstance(declared, Sequence):
         return tuple(str(word) for word in declared)
     return ()
+
+
+def _connect_of(module: Any) -> dict[str, Connect]:
+    """A third party's `CONNECT`, by backend: `Connect` records, or dicts of their fields. One
+    that is neither is left out rather than refusing the adapter: it is help, not a contract."""
+    found: dict[str, Connect] = {}
+    declared = getattr(module, "CONNECT", None)
+    if not isinstance(declared, Mapping):  # nothing, or something that is not a mapping
+        return found
+    for backend, block in declared.items():
+        if isinstance(block, Connect):
+            found[str(backend)] = block
+        elif isinstance(block, dict):
+            with contextlib.suppress(TypeError):
+                found[str(backend)] = Connect(**block)
+    return found
 
 
 def is_installed(name: str) -> bool:

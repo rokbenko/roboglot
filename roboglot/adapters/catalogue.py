@@ -221,9 +221,9 @@ class Connect:
     """What connecting one real backend takes, said without importing it, in plain words.
 
     `default` and `token_env` are the transport's own, which a test reads back from it, so this
-    can never say a default the code does not use. Roboglot reads these for the adapters it
-    publishes alone: a third party's module may still build one, and Roboglot reads none of
-    its."""
+    can never say a default the code does not use. A third party's adapter may declare a
+    `CONNECT` mapping of these, by backend, beside its `BACKENDS`, and the question asked before
+    a task file connects one of its robots names its `default`."""
 
     address: str
     """What `--address` is for this backend, and the shapes it takes."""

@@ -48,14 +48,13 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   on. Installing `roboglot[ui]` installs the core alone, with a warning that there is no such
   extra. A record the page wrote replays in `roboglot log` as it did, its `the page's channel said
   yes` and its `stop button` among it. The page kept `ui.token`, `ui-setup.json`, `ui-qr.png` and
-  `ui-open.html` in the Roboglot home, and nothing reads them now, so they can be deleted. A third
-  party's adapter that declares `CONNECT`, which only the page showed, lists as before, and
-  nothing reads the block. 0.36.0 stays on PyPI with the page. This removal had no release of
-  warning, at the project owner's word.
+  `ui-open.html` in the Roboglot home, and nothing reads them now, so they can be deleted. 0.36.0
+  stays on PyPI with the page. This removal had no release of warning, at the project owner's
+  word.
 - **Breaking. The decision LLMs are gone.** TypeSafe's Jev, OpenAI's Decisions API, Kev, OpenJev,
-  OpenDecision, Laya and a decision server of your own no longer step in front of the pilot LLM,
-  and nothing takes their place: the pilot LLM answers every turn, as it always did on a run that
-  named no decision LLM. With them went the stepper, the flags `--decision-llm`, `--decision-url`,
+  OpenDecision, Laya and a decision server of your own no longer step in front of the pilot LLM, and
+  nothing takes their place: the pilot LLM answers every turn, as it always did on a run that named
+  no decision LLM. With them went the stepper, the flags `--decision-llm`, `--decision-url`,
   `--decision-key`, `--decision-mode` and `--decision-frames` on `roboglot run` and
   `roboglot drive`, the extras `roboglot[decision]` and `roboglot[laya]`, the
   `roboglot.decision_llms` entry point group, `roboglot list-models --kind decision`, drive's fast
@@ -63,43 +62,43 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   `ROBOGLOT_DECISION_LLM`, `ROBOGLOT_DECISION_URL`, `ROBOGLOT_DECISION_KEY`,
   `ROBOGLOT_DECISION_MODE`, `ROBOGLOT_DECISION_FRAMES`, `ROBOGLOT_DECISION_PRICE`,
   `ROBOGLOT_LIVE_DECISION` and the three older names `ROBOGLOT_JEV`, `ROBOGLOT_JEV_PRICE` and
-  `ROBOGLOT_LIVE_JEV`. A command that names one of the flags, `--decision-llm off` and
-  `--decision-mode off` among them, fails with Click's `No such option: --decision-llm`, naming
-  the flag it was given. `--kind decision` fails with `--kind is pilot, policy or all, not
-  'decision': Roboglot 0.37.0 removed it`. A task file that lists `watch` is refused before the
-  robot connects, with `watch is not provided by microduck` where it allows it and
-  `requires watch, but microduck (microduck) does not provide it` where it requires it. Each of
-  the ten variables still set is named on stderr, as in `ROBOGLOT_DECISION_LLM no longer does
-  anything and this run ignores it: it went with the decision LLMs, so delete it`, and the
-  command goes on as before. Installing `roboglot[decision]` or `roboglot[laya]` installs the
-  core alone, with a warning that there is no such extra, and a `typesafe-sdk` or `laya` left
+  `ROBOGLOT_LIVE_JEV`, which 0.36.0 already ignored. A command that names one of the flags,
+  `--decision-llm off` and `--decision-mode off` among them, fails with Click's
+  `No such option: --decision-llm`, naming the flag it was given. `--kind decision` fails with
+  `--kind is pilot, policy or all, not 'decision': Roboglot 0.37.0 removed it`. A task file that
+  lists `watch` is refused before the robot connects, with `watch is not provided by microduck`
+  where it allows it and `requires watch, but microduck (microduck) does not provide it` where it
+  requires it. Each of the ten variables still set is named on stderr, as in `ROBOGLOT_DECISION_LLM
+  no longer does anything and this run ignores it: it went with the decision LLMs, so delete it`,
+  and the command goes on as before. Installing `roboglot[decision]` or `roboglot[laya]` installs
+  the core alone, with a warning that there is no such extra, and a `typesafe-sdk` or `laya` left
   installed is never imported: `uv pip uninstall typesafe-sdk laya` takes them away. At
   `roboglot drive` a call or a preset typed out still runs at once, and a goal in your own words
-  goes straight to the pilot LLM. `roboglot doctor` lists no decision LLMs, `doctor --json` has
-  no `steppers` and no `url` in its `providers` rows, and a drive session's `run_start` has no
-  `decision_llm`. `roboglot log` of a run recorded before 0.37.0 draws none of its decision
-  LLM's rows, a verb its stepper chose still reads `from decision`, and the counters and the cost
-  are the pilot LLM's alone. Drop the flags from your commands, the variables from your `.env`
-  and `watch` from your task files. This removal had no release of warning, at the project
-  owner's word.
+  goes straight to the pilot LLM. `roboglot doctor` lists no decision LLMs, `doctor --json` has no
+  `steppers` and no `url` in its `providers` rows, and a drive session's `run_start` has no
+  `decision_llm`. `roboglot log` of a run recorded before 0.37.0 draws none of its decision LLM's
+  rows, a verb its stepper chose still reads `from decision`, and the counters and the cost are the
+  pilot LLM's alone. Drop the flags from your commands, the variables from your `.env` and `watch`
+  from your task files. This removal had no release of warning, at the project owner's word.
 
 ### Fixed
 
-- **A second Ctrl-C at `roboglot onboard goal` stops the fold the first one asked for.** The
-  first Ctrl-C stops the goal's run, and the run puts the arm down as it ends, as a person's
-  first press asks. The terminal sends every Ctrl-C after its first asking to be let go at once,
-  and the service let it go and told the run nothing, so the fold went on to its pose under the
-  hand that had pressed twice, where a person's fresh press stops a fold everywhere else: `q`
-  and a second Ctrl-C at a run's own terminal, and a team's switch. The run hears that press
-  now, the fold stops where the arm is, and the record says so. The terminal is let go as
-  before, while the run ends.
+- **A second Ctrl-C at `roboglot onboard goal` during the fold stops it.** The first Ctrl-C
+  stops the goal's run, and the run puts the arm down as it ends, as a person's first press
+  asks. The terminal sends every Ctrl-C after its first asking to be let go at once, and the
+  service let it go and told the run nothing, so the fold went on to its pose under the hand
+  that had pressed twice, where a person's fresh press stops a fold everywhere else: `q` and a
+  second Ctrl-C at a run's own terminal, and a team's switch. The run hears that press now, and
+  one made while the arm folds stops the fold where the arm is, and the record says so. One made
+  before the fold begins is behind it, and the fold goes on. The terminal is let go as before,
+  while the run ends.
 - **A Ctrl-C at a question of `roboglot onboard goal` is a person's stop.** Pressed while the
   terminal waited for the answer to one of the run's questions, it left without a word to the
-  service, which could read only the connection's end: the run ended as
-  `the goal's terminal went away`, and its record named nobody for a stop a person made. The
-  terminal sends the stop first now, as it does for a Ctrl-C while the run's lines come, and goes
-  on showing the run to its end, where a second Ctrl-C stops the fold. An end of input at a
-  question still sends nothing, and the run still ends for the terminal going away.
+  service, which could read only the connection's end: the run ended as `the page went away`, and
+  its record named nobody for a stop a person made. The terminal sends the stop first now, as it
+  does for a Ctrl-C while the run's lines come, and goes on showing the run to its end, where a
+  second Ctrl-C stops the fold. An end of input at a question still sends nothing, and the run still
+  ends for the terminal going away.
 
 ## [0.36.0] — 2026-12-17
 
