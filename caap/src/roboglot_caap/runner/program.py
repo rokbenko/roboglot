@@ -19,18 +19,25 @@ over a `Barrier` (`roboglot_caap.runner.barrier`) that turns them into chunks. W
   that asks while chunks still play be told before the program has moved the arm.
 - **A hold is an empty answer** and never a goal: the loop counts a second of goals that move the
   arm less than `STILL_DEG` as a stall. A run of holds is kept under `PATIENCE_S`, inside the
-  loop's patience for a chunk, and a move of less than `STILL_DEG` sends nothing.
+  loop's patience for a chunk, a move of less than `STILL_DEG` sends nothing, and a move whose
+  goals creep holds the ticks that would make such a second (`Skills._paced`).
 - **The step cap is no fault.** The backend never says that the cap cut a goal, in any key, and a
-  move ends by sending its target again while the cap cut the last goal short and the arm still
-  moves, so a planned move the cap cuts on most sends still reaches its target. A goal clipped to
-  a joint's travel is left to the loop's own guard (`CLIP_SUSTAIN_S`).
+  move ends by sending its target again while the cap cut the last goal short and the arm went
+  where it was sent, so a planned move the cap cuts on most sends still reaches its target. A
+  goal clipped to a joint's travel is left to the loop's own guard (`CLIP_SUSTAIN_S`).
+- **The arm's values are given.** The planner, the configuration and the poses the skills are
+  built on are the runner's arguments, and nothing is read for one left out.
 - **A chunk holds at most `MAX_CHUNK` goals**, the wire's limit, and a longer one goes out in
-  parts, one a request.
-- **Each answer within `answer_s`** of the wall's clock, and a program that takes longer is ended:
-  on the arm the loop would starve it, and on a lockstep clock the arm would never know.
+  parts, one a request, none of them once the episode has ended other than with done.
+- **Each answer within `answer_s`** of the wall's clock, less the time the arm has already had
+  nothing to send, down to `MIN_ANSWER_S`, and a program that takes longer is ended: on the arm
+  the loop would starve it, and on a lockstep clock the arm would never know.
 - **Two clocks.** The episode's budget is in the arm's time, ticks over the rate, and ends the
   program at the first request past it. Its time on the wall's clock kills the child, through the
   host's deadline while the program thinks and the runner's own while it waits for the loop.
+- **A program outlives no segment.** The loop says nothing to its runner when it ends a segment,
+  on a stall or its time, so a program left waiting for a request that does not come is ended
+  (`roboglot_caap.runner.barrier.UNASKED_S`) and its child killed.
 - **`reset` and `close` never wait.** They end the episode, kill its child from a thread of
   their own and return, and a new episode starts at once.
 - **Done is a chunk with `done` set**, after the program returned `"done"`. Every other ending
@@ -57,15 +64,28 @@ from roboglot_caap.runner.barrier import PATIENCE_S, Barrier, Ending, Link, Requ
 from roboglot_caap.runner.policy_host import PolicyHost
 from roboglot_caap.runner.sandbox import check_ast
 from roboglot_caap.so101.senses import Senses
-from roboglot_caap.so101.skills import Skills, load_config, load_poses
+from roboglot_caap.so101.skills import Skills
 from roboglot_caap.so101.types import JOINTS, HostResult
-from roboglot_lerobot.policy.loop import MAX_RATE_HZ, MIN_RATE_HZ
+from roboglot_lerobot.policy.loop import MAX_RATE_HZ, STARVE_S
 from roboglot_lerobot.policy.protocol import MAX_CHUNK
 from roboglot_lerobot.policy.runner import Chunk, Features, Observation
 
 RATE_HZ = 10.0
 """The rate a program's goals go out at unless its runner is given another: the verbs' own tick
 (`roboglot_lerobot.verbs.TICK_S`), at which the loop's step cap is the verbs' step."""
+LOWEST_RATE_HZ = 5.0
+"""The lowest rate a program runs at, above the loop's own lowest. The loop ends a segment on a
+second of goals that leave the arm where it was (`STALL_S`), and a slow move's start spends ticks
+of that second before its goals carry the arm away: the two of the runner's own first answer,
+which hold the arm where it reads, those a creeping move sends before it holds
+(`roboglot_caap.so101.skills.Skills._paced`), and the tick a reading trails its goal by. From
+five a second up that leaves a tick to spare, below five none, and at two the move's first goal
+is a stall."""
+MIN_ANSWER_S = STARVE_S / 2
+"""The least time on the wall's clock an answer is given, however long the arm has held still
+before it was asked: the runner's own patience for an answer is cut by the time the arm has
+already had nothing to send, so that the two together stay inside the loop's patience, down to
+this, which leaves half of `STARVE_S` for the answer to land in."""
 RATE_SOURCE = "the program runner's rate"
 """Where the rate comes from, as the loop quotes it in a refusal."""
 PROBE_ROWS = 2
@@ -106,10 +126,10 @@ class EpisodeRecord:
     `ending` is the `Ending`'s kind (`running` until it ends) and `reason` its clause. `returned`,
     `error` and `traceback` are the program's, as its host reported them, and `log`, `marks`,
     `refusals`, `recoveries`, `plans`, `grasp_opening`, `motion_s`, `floor_s` and `catch_ups`
-    its skills' telemetry. `arm_s` is the arm's time from the episode's first tick to its last
-    reading and `wall_s` the wall's from its reset to its end. `chunks`, `rows` and `holds` count
-    the program's answers: those with goals, their goals, and the empty ones, the runner's first
-    answer left out. `first_tick` and `last_tick` are the loop's ticks of the first and last
+    its skills' telemetry. `arm_s` is the arm's time from the first request the program took to
+    the latest, and `wall_s` the wall's from its reset to its end. `chunks`, `rows` and `holds`
+    count the program's answers: those with goals, their goals, and the empty ones, the runner's
+    first answer left out. `first_tick` and `last_tick` are the loop's ticks of the first and last
     request. `finished` is whether the program's thread has ended, after which nothing changes."""
 
     instruction: str
@@ -143,14 +163,17 @@ class ProgramRunner:
     """Run the program `source` as a policy, one episode a segment (the module's docstring).
 
     `senses` answers what the joints cannot (`roboglot_caap.so101.senses.Senses`), the same one
-    for every episode. `name` names the program in the record. `rate_hz` is the rate its goals go
-    out at, inside the loop's band. `budget_s` is each episode's time on the arm, the task's
-    `budgets.episode_timeout_s` from `config` unless it is given, and `wall_s` its time on the
-    wall's clock before its child is killed, twice the budget unless it is given. `answer_s` is
-    how long one answer may take on the wall's clock. `host` makes each episode's host, a fresh
-    one each, `PolicyHost` by default. `kinematics`, `config` and `poses` are the skills' (the
-    planner, `config/` merged, and the taught poses), each episode with a copy of the planner of
-    its own, since a stopped episode's thread can still be planning while the next one starts.
+    for every episode, and one call at a time across them. `kinematics`, `config` and `poses` are
+    the arm's, which the skills are built on (the planner, `config/` merged as `load_config`
+    reads it, and the taught poses), and none is read for a caller that leaves it out:
+    `roboglot_caap.so101.skills.cube_task()` names CaaP's own. Each episode has a copy of the
+    planner of its own, since a stopped episode's thread can still be planning while the next one
+    starts. `name` names the program in the record. `rate_hz` is the rate its goals go out at,
+    `LOWEST_RATE_HZ` to the loop's highest. `budget_s` is each episode's time on the arm, the
+    task's `budgets.episode_timeout_s` from `config` unless it is given, and `wall_s` its time on
+    the wall's clock before its child is killed, twice the budget unless it is given. `answer_s`
+    is how long one answer may take on the wall's clock. `host` makes each episode's host, a
+    fresh one each, `PolicyHost` by default.
 
     The program is checked before anything else (`roboglot_caap.runner.sandbox.check_ast`), and a
     program that fails the check, a rate outside the band or a time that is not a positive number
@@ -161,15 +184,15 @@ class ProgramRunner:
         source: str,
         *,
         senses: Senses,
+        kinematics: Any,
+        config: Mapping[str, Any],
+        poses: Mapping[str, Any],
         name: str = "program",
         rate_hz: float = RATE_HZ,
         budget_s: float | None = None,
         wall_s: float | None = None,
         answer_s: float = PATIENCE_S,
         host: Callable[[], Host] = PolicyHost,
-        kinematics: Any = None,
-        config: Mapping[str, Any] | None = None,
-        poses: Mapping[str, Any] | None = None,
     ) -> None:
         errors = check_ast(source, mode="policy")
         if errors:
@@ -177,16 +200,20 @@ class ProgramRunner:
         if not isinstance(senses, Senses):
             raise TypeError(f"senses must be a Senses, and {type(senses).__name__} is not one")
         rate = float(rate_hz)
-        if not (math.isfinite(rate) and MIN_RATE_HZ <= rate <= MAX_RATE_HZ):
+        if not (math.isfinite(rate) and LOWEST_RATE_HZ <= rate <= MAX_RATE_HZ):
             raise ValueError(
-                f"rate_hz={rate_hz!r} is outside the {MIN_RATE_HZ:g} to {MAX_RATE_HZ:g} Hz the "
-                "policy loop paces"
+                f"rate_hz={rate_hz!r} is outside the {LOWEST_RATE_HZ:g} to {MAX_RATE_HZ:g} Hz a "
+                "program runs at"
             )
+        if kinematics is None:
+            raise TypeError("kinematics must be the arm's planner, and None is no planner")
         self.source = source
         self.senses = senses
         self.name = str(name)
         self.rate_hz = rate
-        self.config: dict[str, Any] = dict(config) if config is not None else load_config()
+        self.kinematics = kinematics
+        self.config: dict[str, Any] = dict(config)
+        self.poses: dict[str, Any] = dict(poses)
         if budget_s is None:
             budget_s = (self.config.get("budgets") or {}).get("episode_timeout_s")
             if budget_s is None:
@@ -195,9 +222,8 @@ class ProgramRunner:
         self.wall_s = _seconds("wall_s", 2 * self.budget_s if wall_s is None else wall_s)
         self.answer_s = _seconds("answer_s", answer_s)
         self.host = host
-        self.kinematics = kinematics
-        self.poses: dict[str, Any] = dict(poses) if poses is not None else load_poses()
         self.sha256 = hashlib.sha256(source.encode("utf-8")).hexdigest()
+        self.senses_lock = threading.Lock()
         self._episode: _Episode | None = None
         self._episodes: list[_Episode] = []
 
@@ -263,14 +289,17 @@ class _Episode:
 
     def __init__(self, runner: ProgramRunner, instruction: str) -> None:
         self.runner = runner
-        self.link = Link(wall_s=runner.wall_s)
+        self.link = Link(wall_s=runner.wall_s, period_s=1.0 / runner.rate_hz, first_rows=PROBE_ROWS)
         self.barrier = Barrier(
-            self.link, runner.senses, rate_hz=runner.rate_hz, budget_s=runner.budget_s
+            self.link,
+            runner.senses,
+            rate_hz=runner.rate_hz,
+            budget_s=runner.budget_s,
+            senses_lock=runner.senses_lock,
         )
-        planner = runner.kinematics if runner.kinematics is not None else _planner()
         self.skills = Skills(
             self.barrier,
-            kinematics=copy.deepcopy(planner),
+            kinematics=copy.deepcopy(runner.kinematics),
             config=runner.config,
             poses=runner.poses,
         )
@@ -312,11 +341,16 @@ class _Episode:
             )
         if self.done_said:
             return Chunk(tick, (), done=True)
+        if not self.probed:
+            return self._probe(tick, observation)
+        with self.lock:
+            self.record.last_tick = tick
+        ending = self.link.ending
+        if ending is not None and ending.kind != "done":
+            raise self._fail(ending)  # whatever it gave before is played no further
         if self.carry:
             rows, self.carry = self.carry[:MAX_CHUNK], self.carry[MAX_CHUNK:]
             return self._chunk(tick, rows, done=self.carry_done and not self.carry)
-        if not self.probed:
-            return self._probe(tick, observation)
         self.seq += 1
         request = Request(
             seq=self.seq,
@@ -325,13 +359,15 @@ class _Episode:
             sent=dict(sent),
             idle_from=self.idle_from,
         )
-        got = self.link.ask(request, self.runner.answer_s)
+        # the arm has had nothing to send since idle_from, which the loop's patience counts too
+        idle_s = max(0, tick - self.idle_from) / self.runner.rate_hz
+        within = min(self.runner.answer_s, max(MIN_ANSWER_S, PATIENCE_S - idle_s))
+        got = self.link.ask(request, within)
         if got is None:
             raise self._fail(
                 Ending(
                     "slow",
-                    f"the program gave the arm no answer in {self.runner.answer_s:g} s of the "
-                    "wall's clock",
+                    f"the program gave the arm no answer in {within:.3g} s of the wall's clock",
                 )
             )
         if isinstance(got, Ending):
@@ -450,13 +486,13 @@ class _Episode:
         error = result.error or "nothing said why"
         if result.traceback_tail:
             return Ending("raised", f"the program raised {error}")
-        if not self.barrier.took_any:
-            return Ending("refused", f"the program's host would not run it: {error}")
+        # a host that would not run the program raised (`_run`); one that reports a failure
+        # started it, and its child ended without a word from the program, as a crash does
         return Ending("host", f"the program's host ended it: {error}")
 
     def _close(self, result: HostResult | None, final: Ending | None) -> None:
         tele: dict[str, Any] = {}
-        with contextlib.suppress(Exception):
+        with contextlib.suppress(Exception, Stopped):
             tele = dict(self.skills.telemetry())
         with self.lock:
             rec = self.record
@@ -490,18 +526,14 @@ class _Episode:
         return record
 
 
-def _planner() -> Any:
-    from roboglot_caap.so101 import kinematics
-
-    return kinematics.default()
-
-
 def _said(e: BaseException) -> str:
     return f"{type(e).__name__}: {e}" if str(e) else type(e).__name__
 
 
 __all__ = [
     "KILL_S",
+    "LOWEST_RATE_HZ",
+    "MIN_ANSWER_S",
     "PROBE_ROWS",
     "RATE_HZ",
     "RATE_SOURCE",

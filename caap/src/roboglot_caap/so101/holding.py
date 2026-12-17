@@ -20,10 +20,14 @@ from __future__ import annotations
 from roboglot_caap.so101.senses import Reading
 from roboglot_lerobot.real import GRIPPER_SETTLE, HOLD_MAX, HOLD_MIN, SETTLE_GAP_S
 
-HOLD_GAP = GRIPPER_SETTLE
-"""How much further shut than the jaws read the goal they hold has to be, for jaws stopped on
-something: more than a settled gripper wanders between two readings, so a gripper that has reached
-its goal and wobbles about it is never one pressing on something."""
+HOLD_GAP = GRIPPER_SETTLE / 2
+"""How much further shut than the jaws read the goal they were sent has to be, for jaws stopped on
+something. Such jaws read open of their goal by the step the cap let the last send take and by no
+more, since each send is cut to within that step of the reading: `speed_cap(step, rate)`, the
+whole step at 10 Hz, and a degree at 50 Hz under the default step of five. So the gap has to be
+less than any such step a grasp is to be seen under, and more than a gripper at its goal wanders
+about it: half of `GRIPPER_SETTLE`. Under a cap whose step is smaller than this the jaws squeeze
+by less, and no grasp is seen."""
 
 
 def holding(reading: Reading) -> bool:
@@ -31,7 +35,11 @@ def holding(reading: Reading) -> bool:
     readings at least `SETTLE_GAP_S` apart within `GRIPPER_SETTLE` of each other, it reads
     strictly between `HOLD_MIN` and `HOLD_MAX`, and the goal last sent to it is more than
     `HOLD_GAP` further shut than it reads. A reading with no gripper goal sent yet holds nothing:
-    nothing has told the jaws to close."""
+    nothing has told the jaws to close. The program runner's backend asks it of a reading taken
+    once the readings have stood still, with nothing sent, for `SETTLE_GAP_S`, or once it has
+    waited `JAWS_SETTLE_S` for that (`roboglot_caap.runner.barrier.Barrier.is_holding`), so the
+    jaws were sent nothing between the two readings it compares, and a gripper still on its way
+    to its last goal has had that long to get there."""
     sent = reading.sent.get("gripper")
     if sent is None or not reading.gripper:
         return False

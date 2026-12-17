@@ -15,9 +15,14 @@ answers. `Barrier` is the program's side of it, the backend `Skills` drives
 - **A hold is an empty answer**, a tick each: the arm holds the goals it has and nothing is sent,
   which the loop counts as a wait for the next chunk and not as goals. A run of them is kept
   under `PATIENCE_S`, inside the loop's patience, and a program that would hold longer is ended.
-- **Time is ticks.** `now` is the held request's tick and the ticks gathered since, over the
-  rate, and sends nothing. The episode's budget is ticks too: no goal is gathered past it, and
-  the request that reaches it ends the program.
+- **Time is ticks.** `now` is the held request's tick, or the latest one's, and the ticks
+  gathered since, over the rate: it sends nothing, and waits for nothing but the episode's first
+  request. The episode's budget is ticks too: no goal is gathered past it, and the request that
+  reaches it ends the program.
+- **Nothing after the end.** Once the episode has ended, every call that would read the arm,
+  send it a goal, hold it or ask the world raises, and a `Senses` is asked nothing more: its
+  calls are made one at a time across every episode of the runner, under the lock the runner
+  hands each episode's barrier.
 
 The program is ended by raising `Stopped` on its thread, which is a BaseException, so the host's
 handler of a skill's errors, which hands an Exception to the program as the call's error, lets it
@@ -30,13 +35,17 @@ import math
 import threading
 import time
 from collections import deque
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, TypeVar
 
 from roboglot_caap.so101.senses import STILL_DEG, STILL_S, Reading, Senses
+from roboglot_caap.so101.skills import JAWS_SETTLE_S
 from roboglot_caap.so101.types import JOINTS, Arm, Detection
 from roboglot_lerobot.policy.loop import EXACT, FIRST_CHUNK_S, STARVE_S
+from roboglot_lerobot.real import SETTLE_GAP_S
+
+T = TypeVar("T")
 
 PATIENCE_S = FIRST_CHUNK_S - STARVE_S
 """How long the program may leave the arm with nothing to send, in the arm's time, and how long
@@ -47,6 +56,11 @@ that says nothing of the program, so the runner ends it first and says why."""
 TRACE_LEN = 32
 """How many of the gripper's latest readings a `Reading` carries: a second and more at any rate
 the loop paces, which is more than any rule of settling looks back."""
+UNASKED_S = 10.0
+"""How long, on the wall's clock, past twice the arm's time to play the program's last answer,
+the program waits for the loop's next request before it takes the loop to have stopped asking:
+its segment ended, on a stall, its time or a stop, with the program still running. It is ended
+then and its child killed, rather than left waiting until its time on the wall runs out."""
 
 
 @dataclass(frozen=True)
@@ -55,9 +69,9 @@ class Ending:
     returned something else), `raised` (it raised), `host` (its host ended it), `refused` (its
     host would not run it), `time` (its budget of the arm's time ran out), `wall` (its time on
     the wall's clock ran out), `still` (it left the arm with nothing to send too long), `slow` (it
-    took too long to answer), `async` (the loop asked while a chunk still played) or `stopped`
-    (a reset or a close). `reason` says it in a clause, and `rows` is what a program that
-    returned `done` had gathered and not sent."""
+    took too long to answer), `async` (the loop asked while a chunk still played), `unasked` (the
+    loop stopped asking, its segment over) or `stopped` (a reset or a close). `reason` says it in
+    a clause, and `rows` is what a program that returned `done` had gathered and not sent."""
 
     kind: str
     reason: str
@@ -92,17 +106,34 @@ class Link:
     """The hand-off between the runner's thread and the program's, one per episode. The runner
     posts a request and waits for its answer (`ask`), and the program takes it (`take`) and
     answers it (`give`). The first `end` ends the episode for both: the runner's wait returns it,
-    and the program's next `take` or `give` raises `Stopped`. `wall_s` bounds the program's own
-    waits, so a program the loop has stopped asking is ended once its time on the wall's clock is
-    up, rather than left waiting with its child."""
+    and the program's next `take` or `give` raises `Stopped`.
 
-    def __init__(self, *, wall_s: float) -> None:
+    Two clocks bound the program's own waits. `wall_s` is its time on the wall's clock in all. And
+    a program left waiting for a request that does not come, `UNASKED_S` past twice the arm's
+    time to play its last answer (`period_s` a goal, `first_rows` for the runner's own first
+    answer), has had its segment ended under it by the loop, and is ended `unasked`."""
+
+    def __init__(
+        self,
+        *,
+        wall_s: float,
+        period_s: float,
+        first_rows: int = 0,
+        unasked_s: float | None = None,
+    ) -> None:
         self._cond = threading.Condition()
         self._request: Request | None = None
         self._answers: dict[int, tuple[dict[str, float], ...]] = {}
         self._ending: Ending | None = None
         self._deadline = time.monotonic() + wall_s
         self._wall_s = wall_s
+        self._period_s = period_s
+        self._unasked_s = UNASKED_S if unasked_s is None else unasked_s
+        self._asked_by = self._due(first_rows)
+        self._last_tick: int | None = None
+
+    def _due(self, rows: int) -> float:
+        return time.monotonic() + self._unasked_s + 2 * (rows + 1) * self._period_s
 
     @property
     def ending(self) -> Ending | None:
@@ -118,6 +149,12 @@ class Link:
                 self._cond.notify_all()
             return self._ending
 
+    def check(self) -> None:
+        """Raise `Stopped` if the episode has ended: the program's side, before anything it does."""
+        with self._cond:
+            if self._ending is not None:
+                raise Stopped(self._ending)
+
     def ask(self, request: Request, within: float) -> tuple[dict[str, float], ...] | Ending | None:
         """The runner's side: post `request` and wait for the program's answer, for at most
         `within` seconds of the wall's clock. The answer's goals, the ending if the episode ended
@@ -126,6 +163,7 @@ class Link:
             if self._ending is not None:
                 return self._ending
             self._request = request
+            self._last_tick = request.tick
             self._cond.notify_all()
             until = time.monotonic() + within
             while request.seq not in self._answers and self._ending is None:
@@ -148,15 +186,35 @@ class Link:
                 if self._request is not None:
                     request, self._request = self._request, None
                     return request
-                left = self._deadline - time.monotonic()
-                if left <= 0:
-                    self._ending = Ending(
-                        "wall",
-                        f"the program ran past its {self._wall_s:g} s of wall time, and was killed",
+                now = time.monotonic()
+                if now >= self._deadline:
+                    self._end_here(
+                        Ending(
+                            "wall",
+                            f"the program ran past its {self._wall_s:g} s of wall time, and was "
+                            "killed",
+                        )
                     )
-                    self._cond.notify_all()
-                    raise Stopped(self._ending)
-                self._cond.wait(left)
+                if now >= self._asked_by:
+                    after = (
+                        "never asked the program for a chunk"
+                        if self._last_tick is None
+                        else f"asked for nothing after tick {self._last_tick}"
+                    )
+                    self._end_here(
+                        Ending(
+                            "unasked",
+                            f"the policy loop {after}: its segment had ended, with the program "
+                            "still running",
+                        )
+                    )
+                self._cond.wait(min(self._deadline, self._asked_by) - now)
+
+    def _end_here(self, ending: Ending) -> None:
+        """End the episode from the program's side, under the lock, and unwind the program."""
+        self._ending = ending
+        self._cond.notify_all()
+        raise Stopped(ending)
 
     def give(self, request: Request, rows: tuple[dict[str, float], ...]) -> None:
         """The program's side: answer `request` with `rows`, none for a hold."""
@@ -164,35 +222,56 @@ class Link:
             if self._ending is not None:
                 raise Stopped(self._ending)
             self._answers[request.seq] = rows
+            self._asked_by = self._due(len(rows))
             self._cond.notify_all()
 
 
 class Barrier:
     """The backend a program's skills drive across a `Link` (the module's docstring), on the
-    program's thread only. `senses` answers what the joints cannot (`Senses`), `rate_hz` is the
-    program's rate and `budget_s` its time on the arm, from the episode's first tick."""
+    program's thread only. `senses` answers what the joints cannot (`Senses`), under
+    `senses_lock`, which the runner shares among its episodes. `rate_hz` is the program's rate
+    and `budget_s` its time on the arm, from the first tick the program is asked at."""
 
     name = "roboglot"
 
-    def __init__(self, link: Link, senses: Senses, *, rate_hz: float, budget_s: float) -> None:
+    def __init__(
+        self,
+        link: Link,
+        senses: Senses,
+        *,
+        rate_hz: float,
+        budget_s: float,
+        senses_lock: threading.Lock | None = None,
+    ) -> None:
         self.rate_hz = float(rate_hz)
         self.period_s = 1.0 / self.rate_hz
         self.budget_s = float(budget_s)
         self._link = link
         self._senses = senses
+        self._senses_lock = senses_lock if senses_lock is not None else threading.Lock()
         self._held: Request | None = None
         self._pending: list[dict[str, float]] = []
         self._reading: Reading | None = None
         self._first: int | None = None
+        self._latest: int | None = None
         self._joints: dict[str, float] = {}
         self._still_since: int | None = None
         self._anchor: dict[str, float] = {}
         self._trace: deque[tuple[float, float]] = deque(maxlen=TRACE_LEN)
+        self._settle_ticks = max(1, math.ceil(JAWS_SETTLE_S * self.rate_hz - EXACT))
 
     # ── time ────────────────────────────────────────────────────────────────────────────
 
     def now(self) -> float:
-        tick = self._held.tick if self._held is not None else (self._first or 0)
+        """The arm's time at the next goal to be gathered. The program's time starts at the
+        first request it is asked, which a program's first call waits for, so a mark it sets
+        before anything else is at that request and not at the runner's own first answer. It
+        reads the time and nothing else, so it answers after the episode has ended too, as the
+        skills' telemetry asks it to."""
+        if self._held is None and self._latest is None:
+            self._hold_one()
+        tick = self._held.tick if self._held is not None else self._latest
+        assert tick is not None
         return (tick + len(self._pending)) * self.period_s
 
     @property
@@ -203,10 +282,11 @@ class Barrier:
 
     @property
     def arm_s(self) -> float:
-        """The arm's time the episode has had, from its first tick to its latest reading."""
-        if self._held is None or self._first is None:
+        """The arm's time the episode has had, from the first tick the program was asked at to
+        the latest, whether or not it holds a request now."""
+        if self._latest is None or self._first is None:
             return 0.0
-        return (self._held.tick - self._first) * self.period_s
+        return (self._latest - self._first) * self.period_s
 
     # ── reads ───────────────────────────────────────────────────────────────────────────
 
@@ -253,16 +333,20 @@ class Barrier:
     # ── what the joints cannot say ──────────────────────────────────────────────────────
 
     def detect_cube(self) -> Detection | None:
-        return self._senses.detect_cube(self._still())
+        reading = self._still(STILL_S)
+        return self._sense(lambda: self._senses.detect_cube(reading))
 
     def refine_cube(self, hover_z: float) -> Detection | None:
-        return self._senses.refine_cube(float(hover_z), self._still())
+        reading = self._still(STILL_S)
+        return self._sense(lambda: self._senses.refine_cube(float(hover_z), reading))
 
     def cube_in_bowl(self) -> bool:
-        return bool(self._senses.cube_in_bowl(self._still()))
+        reading = self._still(STILL_S)
+        return bool(self._sense(lambda: self._senses.cube_in_bowl(reading)))
 
     def is_holding(self) -> bool:
-        return bool(self._senses.is_holding(self.reading()))
+        reading = self._still(SETTLE_GAP_S, at_most=self._settle_ticks, past=False)
+        return bool(self._sense(lambda: self._senses.is_holding(reading)))
 
     def status(self) -> dict[str, Any]:
         return {"ok": True, "errors": []}
@@ -272,12 +356,21 @@ class Barrier:
 
     # ── internals ───────────────────────────────────────────────────────────────────────
 
+    def _sense(self, ask: Callable[[], T]) -> T:
+        """Ask the `Senses`, one call at a time across the runner's episodes, and never once
+        this episode has ended."""
+        with self._senses_lock:
+            self._link.check()
+            return ask()
+
     def _gathered(self) -> tuple[dict[str, float], ...]:
         rows, self._pending = tuple(self._pending), []
         return rows
 
     def _hold_one(self) -> Request:
-        """The request the program holds, taken first if it holds none yet."""
+        """The request the program holds, taken first if it holds none yet. Raises `Stopped`
+        once the episode has ended, whatever the program asks for."""
+        self._link.check()
         if self._held is None:
             self._take()
         assert self._held is not None
@@ -295,6 +388,7 @@ class Barrier:
         self._held = request
         if self._first is None:
             self._first = request.tick
+        self._latest = request.tick
         joints: dict[str, float] = {}
         for joint in JOINTS:
             value = request.reading.get(f"{joint}.pos", self._joints.get(joint))
@@ -332,14 +426,20 @@ class Barrier:
     def _end(self, kind: str, reason: str) -> None:
         raise Stopped(self._link.end(Ending(kind, reason)))
 
-    def _still(self) -> Reading:
-        """The latest reading once the arm has stood still for more than `STILL_S`, held with
-        nothing sent until it has: the one a detection reads its frame from."""
+    def _still(self, seconds: float, *, at_most: int | None = None, past: bool = True) -> Reading:
+        """The latest reading once the arm has stood still with nothing sent for more than
+        `seconds` (`past`), or for `seconds` at the least, held a tick at a time until it has,
+        for `at_most` ticks if that is given: the reading a detection reads its frame from, and
+        the one a grasp is judged on."""
         reading = self.reading()
-        while reading.still_s <= STILL_S + EXACT:
+        waited = 0
+        while (
+            reading.still_s <= seconds + EXACT if past else reading.still_s < seconds - EXACT
+        ) and (at_most is None or waited < at_most):
             self.hold(self.period_s)
             reading = self.reading()
+            waited += 1
         return reading
 
 
-__all__ = ["PATIENCE_S", "Barrier", "Ending", "Link", "Request", "Stopped"]
+__all__ = ["PATIENCE_S", "UNASKED_S", "Barrier", "Ending", "Link", "Request", "Stopped"]
