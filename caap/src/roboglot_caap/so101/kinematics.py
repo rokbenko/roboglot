@@ -1,10 +1,10 @@
 """SO-101 kinematics: forward kinematics of the gripper tip (TCP), damped-least-squares inverse
 kinematics with a fixed top-down pitch, quintic minimum-jerk timing and plan validation.
 
-Units: metres, degrees, seconds (gripper 0 closed .. 100 open). MuJoCo radians appear only inside
-this module and backend_sim.py. MuJoCo's description of the arm is Menagerie's `so101.xml`, which
-CaaP vendored and Roboglot does not keep: SO101_XML names a copy, or a Kinematics is given an
-`MjModel`.
+Units: metres, degrees, seconds (gripper 0 closed .. 100 open). Radians appear only inside this
+module, the chain and the bench. The arm's kinematic chain is `roboglot_caap.so101.chain`: the
+numbers of MuJoCo Menagerie's description of the arm (`so101.xml`), which CaaP vendored and
+Roboglot does not keep, so nothing here needs MuJoCo or that file.
 
 Conventions
     base frame   x forward, y left, z up; the origin is the `base` body of the arm's description,
@@ -26,18 +26,15 @@ from __future__ import annotations
 import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
-from pathlib import Path
 from typing import Any
 
-import mujoco
 import numpy as np
 
+from roboglot_caap.so101 import chain
 from roboglot_caap.so101.skills import WaypointT, load_config
 from roboglot_caap.so101.types import JOINTS, PlanResult
 
 ARM_JOINTS: tuple[str, ...] = JOINTS[:5]
-# None until a caller names a copy: nothing is read at import, and _arm_model() says what is missing
-SO101_XML: Path | None = None
 
 # The Menagerie `gripperframe` site sits on the moving-jaw side of the pocket, 12 mm off the roll
 # axis. The centre of the pocket for a 3 cm cube is 5 mm back along the closing axis and 4.5 mm up
@@ -138,48 +135,22 @@ class Trajectory:
     info: dict[str, Any] = field(default_factory=dict)
 
 
-_MODEL: mujoco.MjModel | None = None
-
-
-def _arm_model() -> mujoco.MjModel:
-    global _MODEL
-    if _MODEL is None:
-        if SO101_XML is None:
-            raise FileNotFoundError(
-                "no description of the SO-101 is set: name a copy of so101.xml in "
-                "roboglot_caap.so101.kinematics.SO101_XML, or give Kinematics an MjModel"
-            )
-        _MODEL = mujoco.MjModel.from_xml_path(str(SO101_XML))
-    return _MODEL
-
-
 # ------------------------------------------------------------------------------------ kinematics
 class Kinematics:
-    """FK, IK and plan validation for one arm. Cheap to call, not thread-safe (own MjData)."""
+    """FK, IK and plan validation for one arm. Cheap to call, not thread-safe (it keeps the last
+    Jacobian)."""
 
     def __init__(
         self,
         joint_map: JointMap | None = None,
         tcp_offset_m: Sequence[float] = (0.0, 0.0, 0.0),
-        model: mujoco.MjModel | None = None,
     ) -> None:
-        self.model = model if model is not None else _arm_model()
-        self.data = mujoco.MjData(self.model)
-        m = self.model
         self.map = joint_map or JointMap()
-        jid = [mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_JOINT, n) for n in JOINTS]
-        self._qadr = [int(m.jnt_qposadr[j]) for j in jid]
-        self.range_rad = np.array([m.jnt_range[j] for j in jid], dtype=float)  # (6, 2)
-        site = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_SITE, "gripperframe")
-        self.site_id = site
-        self.body_id = int(m.site_bodyid[site])
-        self.cam_id = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_CAMERA, "wrist_cam")
-        r_site = np.zeros(9)
-        mujoco.mju_quat2Mat(r_site, m.site_quat[site])
+        self.range_rad = chain.joint_ranges()  # (6, 2)
         offset = np.asarray(POCKET_OFFSET_SITE_M) + np.asarray(tcp_offset_m, dtype=float)
-        self._p_local = m.site_pos[site] + r_site.reshape(3, 3) @ offset
-        self._jacp = np.zeros((3, m.nv))
-        self._jacr = np.zeros((3, m.nv))
+        self._p_local = chain.site_point(offset)
+        self._jacp: np.ndarray = np.zeros((3, 5))
+        self._jacr: np.ndarray = np.zeros((3, 5))
         self._lam2 = 2.5e-4  # DLS damping (squared), in the mixed metre/rad task space
         self._eye5 = np.eye(5)
         self.grip_range_rad = (float(self.range_rad[5, 0]), float(self.range_rad[5, 1]))
@@ -197,15 +168,14 @@ class Kinematics:
     def _forward(
         self, q5: np.ndarray, jac: bool = False, copy: bool = True
     ) -> tuple[np.ndarray, np.ndarray]:
-        d, m = self.data, self.model
-        d.qpos[self._qadr[0] : self._qadr[0] + 5] = q5
-        mujoco.mj_kinematics(m, d)
-        rot = d.xmat[self.body_id].reshape(3, 3)
-        p = d.xpos[self.body_id] + rot @ self._p_local
+        """The TCP's position and the gripper's rotation in the base frame for the five arm
+        angles in radians, and with `jac` the TCP's Jacobian over them into `_jacp` and `_jacr`.
+        `copy` stays for its callers: the chain gives new arrays on every call."""
+        pos, rot = chain.forward(q5)
+        p = pos + rot @ self._p_local
         if jac:
-            mujoco.mj_comPos(m, d)
-            mujoco.mj_jac(m, d, self._jacp, self._jacr, p, self.body_id)
-        return (p.copy(), rot.copy()) if copy else (p, rot)
+            self._jacp, self._jacr = chain.jacobian(q5, self._p_local)
+        return p, rot
 
     @staticmethod
     def _yaw_tilt(rot: np.ndarray, heading: float) -> tuple[float, float]:
@@ -240,12 +210,7 @@ class Kinematics:
         """(position, rotation) of the wrist camera in the base frame (MuJoCo camera axes: x right,
         y up, the camera looks along -z)."""
         q = self.map.to_sim(as_array(joints))
-        self._forward(q[:5])
-        mujoco.mj_camlight(self.model, self.data)
-        return (
-            self.data.cam_xpos[self.cam_id].copy(),
-            self.data.cam_xmat[self.cam_id].reshape(3, 3).copy(),
-        )
+        return chain.camera_pose(q[:5])
 
     # -- inverse kinematics --------------------------------------------------------------------
     def _solve(
