@@ -1876,6 +1876,74 @@ def test_audit_guard_and_job_limits_hold_even_if_the_ast_check_is_bypassed(tmp_p
     assert listener.hits == 0
 
 
+NO_BYTECODE_PROBE = r"""
+import json, sys
+from roboglot_caap.runner import policy_host as h
+h._install_audit_guard()
+sys.pycache_prefix = sys.argv[1]  # from here on no module has a cached .pyc
+out = {}
+for name in ("colorsys", "encodings.cp037"):
+    try:
+        __import__(name)
+        out[name] = "ALLOWED"
+    except BaseException as exc:
+        out[name] = f"{type(exc).__name__}: {exc}"
+import marshal
+try:
+    marshal.dumps(1)
+    out["marshal.dumps"] = "ALLOWED"
+except BaseException as exc:
+    out["marshal.dumps"] = type(exc).__name__
+print(json.dumps(out))
+"""
+
+
+def test_a_module_imported_after_the_guard_needs_no_cached_bytecode(tmp_path: Path) -> None:
+    """A module imported after the audit guard is installed, and found with no cached bytecode, is
+    compiled from its source, and the import system then calls marshal.dumps to cache it, which
+    the guard refuses: the import failed with PermissionError. An installation that ships no .pyc
+    files showed it (python:3.12-slim strips them), and here the child's caches are an empty
+    folder. The guard still refuses marshal.dumps, and the child writes no bytecode."""
+    empty = tmp_path / "pycache"
+    empty.mkdir()
+    proc = subprocess.run(
+        [sys.executable, "-c", NO_BYTECODE_PROBE, str(empty)],
+        cwd=tmp_path,
+        env=PolicyHost()._child_env(),
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    out = json.loads(proc.stdout.strip().splitlines()[-1])
+    assert out["colorsys"] == out["encodings.cp037"] == "ALLOWED", out
+    assert out["marshal.dumps"] == "PermissionError", out
+    assert not any(empty.iterdir()), "the child wrote bytecode"
+
+
+class NoBytecodeHost(PolicyHost):
+    """A host whose child finds no cached bytecode for anything it imports, as on an installation
+    that ships none."""
+
+    def __init__(self, pycache: Path, **kw: Any) -> None:
+        super().__init__(**kw)
+        self.pycache = pycache
+
+    def _child_env(self) -> dict[str, str]:
+        return {**super()._child_env(), "PYTHONPYCACHEPREFIX": str(self.pycache)}
+
+
+def test_a_program_may_use_a_codec_that_has_no_cached_bytecode(tmp_path: Path) -> None:
+    """A codec is a module the child imports when a program first asks for it, after its guard is
+    installed. With no cached bytecode for it, a program that encoded text failed with
+    PermissionError, as the test above shows for any such import."""
+    host = NoBytecodeHost(tmp_path / "pycache", timeout_s=40, cwd=tmp_path)
+    res = host.run_policy(
+        "PARAMS = {}\ndef run(s):\n    return 'done'.encode('cp037').decode('cp037')\n",
+        SpySkills(),
+    )
+    assert res.ok and res.returned == "done", res
+
+
 def test_attribute_allow_list_is_closed_to_frames_code_and_modules() -> None:
     for name in (
         "gi_frame", "gi_code", "gi_yieldfrom", "cr_frame", "ag_frame", "f_back", "f_globals", "f_locals",

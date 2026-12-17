@@ -857,7 +857,13 @@ def _install_audit_guard() -> None:
     read or write files, open sockets, start processes or run generated code. Allowed: reading
     Python code from the interpreter and this package (the import system needs it). Must run after
     every import the child needs: a late import of a module that builds code with eval/exec
-    (collections.namedtuple, dataclasses) fails."""
+    (collections.namedtuple, dataclasses) fails.
+
+    It turns the writing of bytecode off first, here rather than in the child's environment, so
+    that it goes wherever the hook goes and holds however the process was started. The import
+    system caches a module it has compiled through marshal.dumps, which the hook refuses with the
+    rest of `marshal.`, so a module imported later and found with no cached .pyc failed to import:
+    a codec a program asks for, on an installation that ships no .pyc files."""
     package_root = Path(__file__).resolve().parents[2]  # the directory that holds `roboglot_caap`
     roots = tuple(
         os.path.normcase(os.path.realpath(p)) + os.sep
@@ -915,6 +921,7 @@ def _install_audit_guard() -> None:
             if str(args[0]).split(".")[0] in _BLOCKED_IMPORTS:
                 raise ImportError(f"import of {args[0]!r} is blocked in the policy sandbox")
 
+    sys.dont_write_bytecode = True
     sys.addaudithook(hook)
 
 
