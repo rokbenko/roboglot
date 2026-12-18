@@ -17,17 +17,21 @@ repos:
       - id: check-yaml
         exclude: ^caap/(results|policies)/
       - id: check-toml
-      # Two kinds of file are meant to be over the cap, and each has a cap of its own. The README
+      # Three kinds of file are meant to be over the cap, and each has a cap of its own. The README
       # hero has `HERO_MAX_BYTES` in `docs/assets/lerobot_hero.py`: a render spends bytes on what
       # moved; a photograph of a lab spends them on every pixel of every frame, so the recording
-      # of the real arm does not fit here at a width worth putting at the top of a page. An
-      # example's `run.gif` under `docs/examples/` is the whole video of a run on a real arm, and
+      # of the real arm does not fit here at a width worth putting at the top of a page. CaaP's
+      # film of the arm, `docs/assets/caap-arm.gif`, is CaaP's own `docs/assets/arm.gif` at its
+      # commit `733c0ba`, kept byte for byte as evidence: encoded again to fit, it would be
+      # another file than CaaP's. Its cap is its own size, 7,571,211 bytes, and
+      # `tests/test_pypi_readme.py` holds it to that and to its sha256. An example's `run.gif`
+      # under `docs/examples/` is the whole video of a run on a real arm, and
       # `scripts/example_log.py` makes it to fit `GIF_LIMIT` there and refuses a log whose GIF
       # does not. Everything else fits here. `--enforce-all` weighs every file the hook is handed:
       # without it only a file being added counts, and CI's run over the whole tree adds none.
       - id: check-added-large-files
         args: ["--maxkb=2048", "--enforce-all"]
-        exclude: ^(docs/assets/lerobot\.gif|docs/examples/[^/]+/e[0-9]+/log/(part-[0-9]+/)?run\.gif)$
+        exclude: ^(docs/assets/lerobot\.gif|docs/assets/caap-arm\.gif|docs/examples/[^/]+/e[0-9]+/log/(part-[0-9]+/)?run\.gif)$
   # ruff is the one uv.lock holds, run in the project's own environment, so the hooks and CI's
   # `uv run ruff` are always the same release. `uv sync` first.
   - repo: local

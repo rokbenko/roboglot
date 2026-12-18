@@ -16,6 +16,8 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   arm through Roboglot's real backend. So far it holds CaaP's sandbox, which reads a program
   before anything runs it and runs it in a child process of its own, the 19 calls a program may
   make of the arm, and CaaP's planner on the arm's chain as a table of numbers, with no MuJoCo.
+  A runner plays a program as a policy on Roboglot's loop, and a dry run plays one through the
+  arm's real backend over a simulated arm, with CaaP's cube, bowl and judge.
   The sandbox runs programs on Windows only for now, in a child that caps its own memory and CPU
   time first, and refuses every program on Linux and macOS. It adds no `--robot`, it is no
   adapter, and the core imports it only inside the commands of `roboglot caap`
@@ -63,7 +65,7 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   ([ADR-0081](docs/adr/0081-caap-joins-as-a-tenth-package-and-a-program-reaches-the-arm-as-a-policy.md)).
   A dry run tries a program on the arm's real backend over a simulated follower, inside that
   package alone, and holding it to CaaP's own simulator waits, with the loop in which an LLM writes
-  programs and every benchmark
+  programs and the rest of CaaP's roadmap
   ([ADR-0082](docs/adr/0082-the-test-bench-is-the-real-backend-over-a-simulated-follower.md)). The
   SO-101's chain is a table of numbers in the tree, and the description it is read from stays out
   ([ADR-0083](docs/adr/0083-the-arms-chain-is-a-table-of-numbers-and-its-description-stays-out.md)).
@@ -76,6 +78,14 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   were a Windows job object in CaaP 0.1, which failed open, and none on Linux or macOS. Roboglot's
   host fails closed, refusing to start any program where a cap cannot be set, so programs run on
   Windows only until caps on Linux and macOS are written and proven on Roboglot's CI.
+- **Two pages say what CaaP 0.1 measured and how far CaaP in Roboglot has got.**
+  [What CaaP 0.1 measured](docs/guides/caap/results.md) reads its records figure by figure, each
+  with the file it comes from, and labels every figure as CaaP 0.1's, in its own harness, on 2
+  December 2026, and none through Roboglot. CaaP's film of its program on the arm comes with it,
+  CaaP's own file byte for byte, as the second asset allowed over the 2048 KB cap, held to its own
+  size and sha256 by a test. [The roadmap](docs/guides/caap/roadmap.md) keeps the status of each
+  part and the paused work from CaaP 0.2 to CaaP 1, so that CaaP's own repository can be
+  archived. The README has a short section on CaaP and a row in its status table.
 
 ### Known limitations
 

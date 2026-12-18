@@ -29,6 +29,7 @@ from typing import Any
 import numpy as np
 import pytest
 
+from roboglot_caap.runner.program import LOWEST_RATE_HZ
 from roboglot_caap.so101.dryrun import (
     Item,
     ProgramOutcome,
@@ -970,11 +971,13 @@ async def test_the_runner_is_closed_however_the_arm_fails(
                 await original(arm)
 
 
-def test_settings_refuse_what_the_loop_or_the_task_file_would() -> None:
+def test_settings_refuse_what_the_runner_the_loop_or_the_task_file_would() -> None:
     with pytest.raises(ValueError, match="task file's limit"):
         Settings(budget_s=61.0)
     with pytest.raises(ValueError, match="sends a second"):
         Settings(rate_hz=0.5)
+    with pytest.raises(ValueError, match=f"a program runs at {LOWEST_RATE_HZ:g} to"):
+        Settings(rate_hz=LOWEST_RATE_HZ / 2)
     with pytest.raises(ValueError, match="answer_limit_s"):
         Settings(answer_limit_s=0.0)
     assert Settings().world_scene().placement == "seed100"

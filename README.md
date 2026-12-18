@@ -94,6 +94,7 @@ The honest label for today is *LLM driven, goal directed control of one real arm
 - [Which models work](#which-models-work)
   * [Pilot LLMs](#pilot-llms)
   * [Learned policies and VLAs](#learned-policies-and-vlas)
+- [CaaP: Python programs for the arm](#caap-python-programs-for-the-arm)
 - [Status](#status)
 - [Installation](#installation)
 - [Usage](#usage)
@@ -806,6 +807,18 @@ What each family needs, its licence, where it runs and what is not served and wh
 
 <br>
 
+## CaaP: Python programs for the arm
+
+CaaP, Code as a Policy, is coming into Roboglot a part at a time, as the package `roboglot-caap` that `roboglot[caap]` installs. When it is in, a person writes a Python program for one task, and the program drives the SO-101 arm with no LLM call while it runs.
+
+**How a program runs.** It calls skills such as `look`, `move_to` and `close_gripper` from a sandboxed process of its own. A dry run tries it over a simulated arm first. Then it drives the real arm through Roboglot's own backend, as one `manipulate` segment that lasts up to its task file's `policy.segment_s`: 60 seconds at most, and 10 where no task file sets it.
+
+**How far it has got.** The sandbox, the skills and the planner under them are in, and so are the runner that plays a program and a dry run that tries one over a simulated arm. The sandbox runs a program on Windows only for now. Serving a program to the arm and the arm's taught spots are still to come, so no program has run on the arm through Roboglot yet. [The guide](docs/guides/caap/README.md) says what has come over, and [the roadmap](docs/guides/caap/roadmap.md) how far each part has got and what is paused.
+
+CaaP began as a project of its own, in which an LLM wrote the program and a simulator tested it. [What it measured](docs/guides/caap/results.md) is CaaP 0.1's, in its own harness, on 2 December 2026, and none of it through Roboglot.
+
+<br>
+
 ## Status
 
 Version 0.37, one real arm and mocks for the rest. No team and no learned policy has run on hardware, no local LLM on this project's machine, and nothing of Robot Passport on a Jetson. In the table ✅ says what is built and tested, and 🧪 how much has met the real thing.
@@ -828,6 +841,7 @@ Version 0.37, one real arm and mocks for the rest. No team and no learned policy
 | MQTT team bus (`MqttBus`, library only) | ✅ its one message kind, `TALK`, and a whole `team-hello` run on a fake broker, 🧪 exercised once between two nodes through a local broker on one machine, never a team across machines ([docs/guides/lan.md](docs/guides/lan.md)) |
 | Robot Passport on a robot's own computer (`roboglot onboard`, `roboglot[onboard]`, `roboglot passport check`) | ✅ built for an NVIDIA Jetson and tested on the `sim` board, where two simulated robots on one laptop meet over a simulated air in `roboglot onboard demo`. 🧪 nothing of it has run on a Jetson, over a real Bluetooth radio or between two machines ([docs/passport/roadmap.md](docs/passport/roadmap.md)) |
 | A learned policy as the arm's executor (`manipulate`, `roboglot policy serve`, `roboglot[lerobot-vla]`) | ✅ the policy loop, the server and its protocol, the checks the arm makes before any torque and `--controller vla`, tested against a fake arm with scripted policies. A trained ACT from the Hub, served on a laptop's CPU, answered Roboglot's own client under `serve-mcp` on 2026-09-28 and under OpenAI's `gpt-6-sol` in a `roboglot run --goal` on 2026-09-29. 🧪 `--controller vla` and its judge prompt have never run with a trained checkpoint, and no policy has driven the arm ([docs/guides/policies.md](docs/guides/policies.md)) |
+| Python programs for the arm, from CaaP (`roboglot-caap`, `roboglot[caap]`) | ✅ in part: the sandbox a program runs in, Windows only for now, tested with CaaP's red-team suite, the arm's chain, held to MuJoCo's answers, and the planner over it, held to CaaP's own. The skills and the runner that plays a program on Roboglot's loop are in, with a dry run over a simulated arm in which CaaP's seed program ends as CaaP recorded. Serving a program to the arm and the arm's taught spots are still to come ([docs/guides/caap/roadmap.md](docs/guides/caap/roadmap.md#status)). 🧪 no program has run on the arm through Roboglot. CaaP 0.1 ran two of its programs on an SO-101 in its own code on 2 December 2026 ([docs/guides/caap/results.md](docs/guides/caap/results.md#on-the-arm)) |
 | Playing a part (`--play`, `play: true` at `glot: 4`) | ✅ one section in the system prompt, built from the body, the run's verbs and its memory and never from the task's words. Tests hold the prompt to the plain one plus that section on every shipped body, and cover the record, the header and the refusals. 🧪 118 of the arm's example files play it, and no played run has run on the arm or asked a paid LLM yet ([docs/guides/play.md](docs/guides/play.md)) |
 | Learned verbs | 🗺️ v2, interface and docs only ([docs/concepts/learned-verbs.md](docs/concepts/learned-verbs.md)) |
 
