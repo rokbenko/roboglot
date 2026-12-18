@@ -1,9 +1,9 @@
 # CaaP roadmap and status
 
 The state of CaaP in Roboglot, and the work that is paused, in one place so that it can be picked
-up again. This page takes the place of the roadmap in CaaP's own repository. That repository is
-not archived yet: its owner archives it after the first run of a program on the arm through
-Roboglot.
+up again. This page takes the place of the roadmap in CaaP's own repository. That repository was
+archived on 18 December 2026, at the tag `caap-0.1` on its commit `733c0ba`, where its code still
+runs.
 
 > [!WARNING]
 > Figures for other systems on this page were read from their public pages and papers before
@@ -234,9 +234,10 @@ it stands on this page.
    [ADR-0081](../../adr/0081-caap-joins-as-a-tenth-package-and-a-program-reaches-the-arm-as-a-policy.md)
    to [ADR-0084](../../adr/0084-code-an-llm-wrote-runs-only-in-a-sandboxed-child.md), then
    [the guide](README.md).
-2. CaaP's repository holds the code that did not cross, at its commit `733c0ba`, its last, and it
-   still runs from there. Its owner archives it after the first run of a program on the arm
-   through Roboglot, and the plan is to tag that commit `caap-0.1` then.
+2. CaaP's repository holds the code that did not cross, at the tag `caap-0.1` on its commit
+   `733c0ba`, and it still runs from there. The repository was archived on 18 December 2026,
+   before the first run of a program on the arm through Roboglot. Its one commit after the tag
+   puts a notice at the top of its README that points here.
 3. Build the comparison with CaaP's simulator first. The write loop needs it, and so does every
    later step.
 4. Then the write loop, the verb for a program, and gate 1 on the arm.
