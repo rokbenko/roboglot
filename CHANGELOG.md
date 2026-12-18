@@ -50,12 +50,12 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   registry's `caap/passes.jsonl` with the program's sha256, the cell's, the segment and the
   roboglot-caap that played it, its version and a digest of its own Python source taken before
   the program plays, and holds for that program, cell and roboglot-caap alone, so a program is
-  checked again after an update; nothing but a pass is recorded. On a cell the skills read every pose, place
-  and limit from it and fill in none: `look()` finds the cell's detection spot, `bowl_pose()` is
-  its bowl, `spot(name)`, a call of Roboglot's own, is any spot, and `cube_in_bowl()` answers
-  from the grip history, held and then let go over the bowl, since no camera checks the bowl.
-  Programs run on Windows only for now, so on Linux and macOS a check refuses every one with the
-  sandbox's reason.
+  checked again after an update; nothing but a pass is recorded. On a cell the skills read every
+  pose, place and limit from it and fill in none: `look()` finds the cell's detection spot,
+  `bowl_pose()` is its bowl, `spot(name)`, a call of Roboglot's own, is any spot, and
+  `cube_in_bowl()` answers from the grip history, held and then let go over the bowl, since no
+  camera checks the bowl. Programs run on Windows only for now, so on Linux and macOS a check
+  refuses every one with the sandbox's reason.
 
 ### Documentation
 
