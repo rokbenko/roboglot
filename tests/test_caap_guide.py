@@ -145,16 +145,28 @@ def _block(step: str, language: str, index: int = 0) -> str:
     return [text for lang, text in _blocks(_step(step)) if lang == language][index]
 
 
-def _quoted(start: str) -> tuple[str, list[str]]:
+def _quoted(start: str, index: int = 0) -> tuple[str, list[str]]:
     """The command the walk-through runs that starts `roboglot START`, from the `$` line of the
-    block that quotes it, and the lines it quotes after that line."""
+    block that quotes it, and the lines it quotes after that line. Where the walk-through quotes
+    the same command twice, `index` says which."""
     found = []
     for language, text in _blocks(_walk()):
         first, *rest = text.rstrip("\n").split("\n")
         if language == "" and first.startswith(f"$ roboglot {start}"):
             found.append((first.removeprefix("$ "), rest))
-    assert len(found) == 1, f"the walk-through quotes {len(found)} commands `roboglot {start}`"
-    return found[0]
+    commands = {command for command, _ in found}
+    assert len(commands) == 1, f"the walk-through quotes {commands} for `roboglot {start}`"
+    assert index < len(found), f"the walk-through quotes `roboglot {start}` {len(found)} times"
+    return found[index]
+
+
+def _dollar_lines() -> list[str]:
+    """The `$` line of every block in the walk-through that quotes a command's output."""
+    return [
+        text.split("\n", 1)[0]
+        for language, text in _blocks(_walk())
+        if language == "" and text.startswith("$ ")
+    ]
 
 
 def _argv(command: str) -> list[str]:
@@ -187,22 +199,23 @@ class _Quotes:
     differs is written over with what was printed, and `done` fails saying which."""
 
     def __init__(self) -> None:
+        self.held: list[str] = []
         self.refreshed: list[str] = []
 
-    def hold(self, start: str, printed: list[str]) -> None:
+    def hold(self, start: str, printed: list[str], index: int = 0) -> None:
         """What the block quoting `roboglot START` quotes after its `$` line, against `printed`.
         On a mismatch the message is the diff."""
-        command, quoted = _quoted(start)
+        command, quoted = _quoted(start, index)
+        first = f"$ {command}"
+        self.held.append(first)
         if _masked(quoted) == _masked(printed):
             return
         if REFRESH:
-            first = f"$ {command}"
             text = GUIDE.read_text(encoding="utf-8")
             block = re.compile(f"^```\n{re.escape(first)}\n(.*?)^```$", re.MULTILINE | re.DOTALL)
-            found = list(block.finditer(text))
-            assert len(found) == 1, f"the guide has {len(found)} blocks that start {first!r}"
+            found = list(block.finditer(text))[index]
             body = "".join(f"{line}\n" for line in printed)
-            _write_guide(text[: found[0].start(1)] + body + text[found[0].end(1) :])
+            _write_guide(text[: found.start(1)] + body + text[found.end(1) :])
             self.refreshed.append(command)
             return
         diff = difflib.unified_diff(
@@ -228,6 +241,9 @@ class _Quotes:
         pytest.fail(f"the server said {said!r}, and the guide quotes {found[0]!r}")
 
     def done(self) -> None:
+        """Every output the walk-through quotes was held, each as often as it is quoted, and none
+        was refreshed."""
+        assert sorted(self.held) == sorted(_dollar_lines()), (self.held, _dollar_lines())
         if self.refreshed:
             pytest.fail(
                 "refreshed what the guide quotes of "
@@ -236,14 +252,17 @@ class _Quotes:
             )
 
 
-def _run_as_quoted(start: str, home: Path, quotes: _Quotes) -> list[str]:
+def _run_as_quoted(
+    start: str, home: Path, quotes: _Quotes, index: int = 0, exit_code: int = 0
+) -> list[str]:
     """Run the command the guide quotes, hold what it printed to what the guide quotes, and give
-    back what it printed."""
-    command, _ = _quoted(start)
+    back what it printed. `index` is `_quoted`'s, and `exit_code` the one the guide's text says
+    the command ends with."""
+    command, _ = _quoted(start, index)
     result = runner.invoke(app, _argv(command), env=WIDE)
     printed = _plain(result.output, home)
-    assert result.exit_code == 0, "\n".join(printed)
-    quotes.hold(start, printed)
+    assert result.exit_code == exit_code, "\n".join(printed)
+    quotes.hold(start, printed, index)
     return printed
 
 
