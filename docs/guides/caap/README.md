@@ -329,20 +329,24 @@ to the arm. Here is that terminal once the next step's run has ended:
 
 ```
 $ roboglot policy serve --policy program:programs --robot arm-01
-serving  program:programs at http://127.0.0.1:9875
-token    C:\Users\<you>\.roboglot\policy.token (written now)
-rate     10 Hz, from the program runner's rate
-cell     arm-01's, C:\Users\<you>\.roboglot\caap\cells\arm-01.yaml, sha256:a7160c99ca3a46e23fd13eccca4a263faa809ca420e679c150492a1bf8553d1e
-program  pick_and_place.py sha256:0fe9fe761d7b87a615c6c7c8fba5ebdf15dc83bfca90b8c4c26e68c0e9ee6f10, its dry run passed on arm-01's cell against a segment of 50 s
+serving        program:programs at http://127.0.0.1:9875
+token          C:\Users\<you>\.roboglot\policy.token (written now)
+rate           10 Hz, from the program runner's rate
+cell           arm-01's, C:\Users\<you>\.roboglot\caap\cells\arm-01.yaml, sha256:a7160c99ca3a46e23fd13eccca4a263faa809ca420e679c150492a1bf8553d1e
+roboglot-caap  0.37.0+src.7c69b1894ee7
+program        pick_and_place.py sha256:0fe9fe761d7b87a615c6c7c8fba5ebdf15dc83bfca90b8c4c26e68c0e9ee6f10, passed roboglot caap check on arm-01's cell against a segment of 50 s
   roboglot policy check --policy-url http://127.0.0.1:9875 asks it what it serves. A program is played a chunk at a time: give the arm --no-async-chunks. Ctrl+C stops it.
   pick_and_place.py finished (done) after 39.7 s of the arm's time: the program returned done
 ```
 
 - **It serves only programs that passed the check** on this cell as it is now, by the
-  roboglot-caap installed. Otherwise it refuses at its start, naming each file without a pass and
-  the command that checks it.
-- **It reads each file once,** at its start, and names it by its sha256. A file edited after that
-  is not what runs: check it again, and start the server again.
+  roboglot-caap installed, whose row gives its version and a digest of its code. Otherwise it
+  refuses at its start, naming each file without a pass and the command that checks it.
+- **It reads each program once,** at its start, and names it by its sha256. A program edited after
+  that is not what runs: check it again, and start the server again.
+- **It reads the cell and roboglot-caap's code again at every segment,** and once either is not as
+  it was at its start, it refuses the segment and says why: check the programs again, and start
+  the server again.
 - **Each program has the time of the segment it was checked against,** which its line says.
 - **The last line is how the program ended,** said as its segment ends, since `manipulate` is ok
   on its time either way. The program took longer than in the check, from the arm's rest pose.
