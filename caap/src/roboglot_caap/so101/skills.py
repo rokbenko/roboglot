@@ -119,12 +119,21 @@ PACE_HOLD_S = 2.0
 """The longest a move holds the arm between two of its goals while it creeps (`Skills._paced`),
 well inside the policy loop's patience for a chunk."""
 FULL_TURN_DEG = 360.0
-"""The yaw period every plan takes where the arm's configuration sets none: a full turn of the jaws
-is the same pose, so the planner may end a yaw a turn away from the one given, where that needs
-less wrist roll inside the limits, and never at any other yaw."""
-YAW_PERIODS = (90.0, 180.0)
-"""The yaw periods an arm's configuration may set (`control.yaw_period_deg`), for an object that
-looks the same turned by that much: 90 for a cube, as CaaP's cube task sets, 180 for a box."""
+"""The yaw period that is none: a full turn of the jaws is the same pose, so the planner may end a
+yaw a turn away from the one given, where that needs less wrist roll inside the limits, and never
+at any other yaw. An arm's configuration gives it for a grasp where the side the jaws close from
+matters, or the side the camera looks from."""
+DEFAULT_YAW_PERIOD_DEG = 180.0
+"""The yaw period where an arm's configuration leaves `control.yaw_period_deg` out: jaws turned
+half a turn close on the same two faces, so a half turn is right for any object's faces. It also
+keeps the wrist's turn to about a quarter turn at the most, wherever its travel allows; with none,
+a program could ask for a half turn on its first move out of home. A quarter turn still takes
+1.875 x 90 / the arm's top speed at the least, about 3.4 s at 50 degrees a second, so a shorter
+move is refused too_fast, as it should be."""
+YAW_PERIODS = (90.0, 180.0, FULL_TURN_DEG)
+"""The yaw periods an arm's configuration may give (`control.yaw_period_deg`): 90 for an object
+square or round seen from above, as CaaP's cube task gives for its cube; 180, the default, for any
+other; and a full turn for none (`FULL_TURN_DEG`)."""
 BOWL_CHECKS = ("senses", "grip")
 """How `cube_in_bowl()` answers (`scene.bowl_check`): "senses" moves to the CHECK pose and asks
 the backend, CaaP's simulator's way and the default; "grip" moves nothing and answers from the
@@ -238,15 +247,19 @@ def _span(within: Mapping[str, Any], key: str, parent: str) -> tuple[float, floa
     return lo, hi
 
 
-def _yaw_period(value: Any) -> float | None:
-    if value is None:
-        return None
-    period = _real(value, "control.yaw_period_deg")
-    if period not in YAW_PERIODS:
-        said = " or ".join(f"{p:g}" for p in YAW_PERIODS)
+def _yaw_period(control: Mapping[str, Any]) -> float:
+    """`control.yaw_period_deg`, `DEFAULT_YAW_PERIOD_DEG` where it is left out. Null is refused,
+    not taken for the default: it once meant none, which is a full turn now."""
+    if "yaw_period_deg" not in control:
+        return DEFAULT_YAW_PERIOD_DEG
+    value = control["yaw_period_deg"]
+    period = None if value is None else _real(value, "control.yaw_period_deg")
+    if period is None or period not in YAW_PERIODS:
+        *most, last = (f"{p:g}" for p in YAW_PERIODS)
         raise ValueError(
-            f"the arm's configuration has control.yaw_period_deg {value!r}, where {said} belongs, "
-            "or null for the yaw a program gives"
+            f"the arm's configuration has control.yaw_period_deg {value!r}, where "
+            f"{', '.join(most)} or {last} belongs: {FULL_TURN_DEG:g} for the yaw a program gives, "
+            f"and {DEFAULT_YAW_PERIOD_DEG:g} where it is left out"
         )
     return period
 
@@ -291,7 +304,8 @@ class Skills:
         CaaP's own. Every key below is read as given, and one left out is a ValueError naming it:
 
         - control: vmax_deg_s, speed_scale (unless `speed_scale` is given), plan_margin_deg, and
-          yaw_period_deg, which may be left out or null for none (`YAW_PERIODS`);
+          yaw_period_deg (`YAW_PERIODS`), a half turn where it is left out
+          (`DEFAULT_YAW_PERIOD_DEG`);
         - limits: each joint's [low, high]; workspace: x, y and z, each [low, high];
         - scene: bowl_xy, null for a table with no bowl; spots, {name: [x, y, z]}, which may be
           left out for none; bowl_check (`BOWL_CHECKS`), "senses" if left out;
@@ -313,7 +327,7 @@ class Skills:
             else _number(control, "speed_scale", "control")
         )
         margin = _number(control, "plan_margin_deg", "control")
-        self.yaw_period_deg = _yaw_period(control.get("yaw_period_deg"))
+        self.yaw_period_deg = _yaw_period(control)
         limits = _section(config, "limits")
         self.limits: dict[str, list[float]] = {}
         for name in JOINTS:
@@ -794,7 +808,7 @@ class Skills:
             open_pct=self._open_pct if open_pct is None else open_pct,
             closed_pct=0.0 if open_pct is None else open_pct,
             # the yaw given, or one a period away that needs the least wrist roll
-            yaw_period_deg=self.yaw_period_deg or FULL_TURN_DEG,
+            yaw_period_deg=self.yaw_period_deg,
         )
         self._n_plans += 1
         if not res.ok or traj is None:
@@ -915,10 +929,11 @@ class Skills:
         `.reason` ('unreachable' | 'too_fast' | 'joint_limit' | 'workspace'), `.step` (waypoint
         index) and `.joint`, then repair: move the target, give it more time, or change the yaw.
         (x, y, z) is the gripper tip: z is its height above the table (z = 0) and the gripper
-        points down. yaw_deg turns the jaws (0 = they close along y), and they end at that yaw, a
-        full turn being the same yaw. Where the arm's configuration sets a yaw period for an
-        object that looks the same turned (90 for a cube), the yaw is taken modulo it and the
-        equivalent that needs the least wrist roll is used. Grasp a cube at its detected yaw."""
+        points down. yaw_deg turns the jaws (0 = they close along y). It is taken modulo the arm's
+        yaw period, and the equivalent that needs the least wrist roll is used: a half turn, as
+        jaws turned half a turn close on the same two faces, unless the arm's configuration gives
+        90 for an object square or round seen from above (a cube) or 360, a full turn, for none.
+        Grasp a cube at its detected yaw."""
         return self._plan_one(waypoints)
 
     def execute(self, plan: PlanResult) -> bool:

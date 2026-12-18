@@ -22,9 +22,13 @@ What it holds, at version 1 (the template says how each value is read on the arm
 - `bowl`, a block left out for a table with none: the spot `bowl_pose()` answers with, and the
   bowl's width inside its walls and their height, for a dry run and for `cube_in_bowl()`, which
   answers from the grip history on the arm.
-- `yaw_period_deg`, which may be left out: 90 or 180 for an object that looks the same turned by
-  that much, so that the planner may end the jaws a period away from the yaw a program asks for,
-  where that turns the wrist less. Left out, the jaws end at the yaw a program gives.
+- `yaw_period_deg`, which may be left out: how far round from the yaw a program asks for the
+  planner may end the jaws, where that turns the wrist less (`YAW_PERIODS`). Left out, it is 180
+  (`DEFAULT_YAW_PERIOD_DEG`), as jaws turned half a turn close on the same two faces of any
+  object; 90 is for an object square or round seen from above, and 360, a full turn, for none,
+  where the side the jaws close from matters. None is given as a full turn, the number the
+  planner takes for it, and not as a null, which would mean something other than a line left
+  out.
 - `speeds`: the planner's top speeds, the arm's in degrees a second and the gripper's in its 0 to
   100 a second, neither faster than Roboglot's step cap allows at the rate the program runner
   sends at (`cap_speed`).
@@ -73,6 +77,7 @@ import yaml
 from roboglot_caap.cell.fit import LEAST_MARKS, Fit, fit_marks
 from roboglot_caap.so101 import chain
 from roboglot_caap.so101.kinematics import POCKET_OFFSET_SITE_M, JointMap, Kinematics
+from roboglot_caap.so101.skills import DEFAULT_YAW_PERIOD_DEG, YAW_PERIODS
 from roboglot_caap.so101.types import JOINTS
 
 VERSION = 1
@@ -114,13 +119,9 @@ TOP_LEVEL = (
 """Every field a cell has, in the template's order."""
 
 OPTIONAL = ("bowl", "yaw_period_deg", "marks")
-"""The fields a cell may leave out: a table with no bowl, an object a program turns to the yaw it
-gives, and an arm with no marks."""
-
-YAW_PERIODS = (90.0, 180.0)
-"""The yaw periods a cell may give (`yaw_period_deg`), the skills' own
-(`roboglot_caap.so101.skills.YAW_PERIODS`): for an object that looks the same turned by that much,
-a cube every 90 degrees and a box every 180."""
+"""The fields a cell may leave out: a table with no bowl, the yaw period, which is then a half
+turn (`DEFAULT_YAW_PERIOD_DEG`), and an arm with no marks. The yaw periods a cell may give are the
+skills' own (`YAW_PERIODS`)."""
 
 SAFE_X_M = 0.19
 """Where the workspace's x safely starts: CaaP's simulated arm touched itself at some wrist angles
@@ -272,7 +273,7 @@ class Cell:
     travel: Mapping[str, tuple[float, float]]
     workspace: Mapping[str, tuple[float, float]]
     marks: Mapping[str, Mark]
-    yaw_period_deg: float | None = None
+    yaw_period_deg: float = DEFAULT_YAW_PERIOD_DEG
 
     @property
     def detection(self) -> Spot:
@@ -320,7 +321,8 @@ def skills_inputs(cell: Cell, *, budget_s: float | None = None) -> SkillsInputs:
     - `control`: `vmax_deg_s`, the cell's arm speed, at a `speed_scale` of 1, so that the
       planner's limit is the cell's speed; `plan_margin_deg` (`PLAN_MARGIN_DEG`);
       `gripper_vmax_pct_s`, the cell's gripper speed, which the planner is built with too, and
-      which the skills read from the planner; and `yaw_period_deg`, the cell's, None for none.
+      which the skills read from the planner; and `yaw_period_deg`, the cell's, a half turn where
+      the cell leaves it out.
     - `limits`: every joint's travel, which the skills narrow by the margin.
     - `workspace`: the cell's box.
     - `scene`: `bowl_xy`, the bowl's spot, or None for a table with no bowl; `spots`, every spot's
@@ -571,6 +573,7 @@ class _Reading:
     marks: dict[str, Mark] = field(default_factory=dict)
     mark_count: int = 0
     yaw_period_deg: float | None = None
+    yaw_period_default: bool = False
 
     def problem(self, at: str, message: str) -> None:
         self.problems.append(Problem(at, message))
@@ -727,13 +730,18 @@ def _read(raw: Any, robot: str) -> _Reading:
 
 
 def _read_yaw_period(reading: _Reading, top: dict[str, Any]) -> None:
+    """The cell's yaw period, a half turn where it leaves the line out. An empty line is a problem,
+    as every gap is, and never the default: it would mean something other than a line left out."""
     if "yaw_period_deg" not in top:
+        reading.yaw_period_deg = DEFAULT_YAW_PERIOD_DEG
+        reading.yaw_period_default = True
         return
-    periods = " or ".join(f"{p:g}" for p in YAW_PERIODS)
+    *most, last = (f"{p:g}" for p in YAW_PERIODS)
+    periods = f"{', '.join(most)} or {last}"
     if top["yaw_period_deg"] is None:
         reading.problem(
             "yaw_period_deg",
-            f"is empty: {periods}, or leave the line out for the yaw a program gives",
+            f"is empty: {periods}, or leave the line out for {DEFAULT_YAW_PERIOD_DEG:g}",
         )
         return
     period = reading.number(top["yaw_period_deg"], "yaw_period_deg")
@@ -741,7 +749,8 @@ def _read_yaw_period(reading: _Reading, top: dict[str, Any]) -> None:
         reading.problem(
             "yaw_period_deg",
             f"is {_num(period)}, and a yaw period is {periods}: a quarter turn for an object "
-            "that looks the same every quarter turn, as a cube does, or a half turn",
+            "square or round seen from above, a half turn for any other, as jaws turned half a "
+            "turn close on the same two faces, and a full turn for none",
         )
     elif period is not None:
         reading.yaw_period_deg = period
@@ -1286,7 +1295,8 @@ class CellReport:
     `objects` is each spot's cube, its side and its turn, and `rulers` where each mark was
     measured. `fit` is the marks' fit, or None and `fit_note` saying why there is none. `cell` is
     the cell when there is no problem, else None. `yaw_period_deg` is the cell's yaw period, or
-    None where it gives none or gives one wrong."""
+    None where it gives one wrong, and `yaw_period_default` says it is the default, a half turn,
+    because the cell leaves it out."""
 
     robot: str
     path: Path
@@ -1304,6 +1314,7 @@ class CellReport:
     fit_note: str
     cell: Cell | None
     yaw_period_deg: float | None = None
+    yaw_period_default: bool = False
 
     @property
     def ok(self) -> bool:
@@ -1340,6 +1351,7 @@ class CellReport:
             if bowl is None
             else {"spot": bowl.spot, "inner_m": list(bowl.inner_m), "wall_h_m": bowl.wall_h_m},
             "yaw_period_deg": self.yaw_period_deg,
+            "yaw_period_default": self.yaw_period_default,
             "marks": {
                 name: {
                     "tip": tip(placed),
@@ -1404,6 +1416,7 @@ def inspect_cell(robot: str, *, registry_dir: str | Path | None = None) -> CellR
         fit_note=fit_note,
         cell=None if reading.problems else _cell(reading, path, registry, sha256, spots),
         yaw_period_deg=reading.yaw_period_deg,
+        yaw_period_default=reading.yaw_period_default,
     )
 
 
@@ -1425,6 +1438,7 @@ def _cell(
         or reading.tool_offset_m is None
         or reading.travel is None
         or reading.workspace is None
+        or reading.yaw_period_deg is None
         or set(reading.poses) != set(POSES)
         or (reading.has_bowl and reading.bowl is None)
     ):

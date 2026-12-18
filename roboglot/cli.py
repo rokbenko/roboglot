@@ -6532,6 +6532,7 @@ def caap_cell_show(
                 ("cell", Text(robot, style=ui.STYLES["accent"])),
                 ("file", ui.path_text(report.path)),
                 ("sha256", report.sha256),
+                ("yaw period", _caap_yaw_period(report)),
             ]
         )
     )
@@ -6546,6 +6547,19 @@ def caap_cell_show(
             hint="the cell's comments say how each value is read at the arm",
         )
     ui.console.print(_ok_line(f"{robot}'s cell is whole"))
+
+
+def _caap_yaw_period(report: Any) -> Text:
+    """The cell's yaw period in degrees, said to be the default where the cell leaves it out, so
+    a person sees the period every plan takes without knowing the default; a dash for one given
+    wrong, which the problems below name."""
+    period = report.yaw_period_deg
+    if period is None:
+        return Text("-", style=ui.STYLES["muted"])
+    said = Text(f"{period:g} degrees")
+    if report.yaw_period_default:
+        said.append(", the default, as the cell leaves it out", style=ui.STYLES["muted"])
+    return said
 
 
 def _caap_tips(report: Any) -> None:
