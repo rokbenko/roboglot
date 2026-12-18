@@ -49,47 +49,57 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   program of its own, `--json` prints a line for each, and the check exits 1 unless every one
   passes; a file that is not UTF-8 text stops it before any plays. A pass is recorded in the
   registry's `caap/passes.jsonl` with the program's sha256, the cell's, the segment and the
-  roboglot-caap that played it, its version and a digest of its own Python source taken before
-  the program plays, and holds for that program, cell and roboglot-caap alone, so a program is
-  checked again after an update; nothing but a pass is recorded. On a cell the skills read every
-  pose, place and limit from it and fill in none: `look()` finds the cell's detection spot,
-  `bowl_pose()` is its bowl, `spot(name)`, a call of Roboglot's own, is any spot, and
-  `cube_in_bowl()` answers from the grip history, held and then let go over the bowl, since no
-  camera checks the bowl. Programs run on Windows only for now, so on Linux and macOS a check
+  roboglot-caap that played it, its version and a digest of its own Python source read before
+  the program plays and again after, and holds for that program, cell and roboglot-caap alone, so
+  a program is checked again after an update; nothing but a pass is recorded, and no pass where
+  that source changed on disk while the program played, which the check says. On a cell the
+  skills read every pose, place and limit from it and fill in none: `look()` finds the cell's
+  detection spot, `bowl_pose()` is its bowl, `spot(name)`, a call of Roboglot's own, is any spot,
+  and `cube_in_bowl()` answers from the grip history, held and then let go over the bowl, since
+  no camera checks the bowl. Programs run on Windows only for now, so on Linux and macOS a check
   refuses every one with the sandbox's reason.
 - **`roboglot policy serve --policy program:PATH --robot NAME` serves Python programs on one arm's
   cell.** PATH is a `.py` file or a folder of up to 8, each program named by its file, and `--robot`
   names the registered SO-101 whose cell the server reads. Each file is read once, at the start, and
-  named by its sha256, which the start prints. What the server loaded, which the run's record keeps,
-  is a line a program naming its file and the arm whose cell it passed on, with the start of each
-  sha256. Each program must have passed `roboglot caap check` on the arm's cell as it is now, by the
-  roboglot-caap installed, or the server names the files and the command that gives a pass. What a
-  program asks of the world is answered from the cell, as in the check. A segment's instruction
-  names the program it runs, and the server says as each episode ends whether the program finished,
-  which `manipulate`, ok on its time either way, cannot. On Linux and macOS, where the sandbox
-  starts no program, the server refuses at its start. No program has run on an arm through Roboglot
-  yet ([docs/guides/policies.md](docs/guides/policies.md#a-program-of-your-own)).
+  named by its sha256, which the start prints with the cell's and the roboglot-caap every pass is
+  held to. What the server loaded, which the run's record keeps, is one line for each program: its
+  file and the arm whose cell it passed on, with the first 16 hex digits of each sha256. Each
+  program must have passed `roboglot caap check` on the arm's cell as the server read it, by the
+  roboglot-caap the server runs, or the server names the files and the command that gives a pass.
+  Once the cell is measured again, or roboglot-caap changes on disk, the server refuses the arm's
+  next segment: check the programs again and start the server again. What a program asks of the
+  world is answered from the cell, as in the check. A segment's instruction names the program it
+  runs, and the server says as each episode ends whether the program finished, which
+  `manipulate`, ok on its time either way, cannot. On Linux and macOS, where the sandbox starts no
+  program, the server refuses at its start. No program has run on an arm through Roboglot yet
+  ([docs/guides/policies.md](docs/guides/policies.md#a-program-of-your-own)).
 - **`roboglot policy check` and `roboglot policy endpoint up` refuse `program:PATH`,** the one
   since its zeros and noise measure nothing of a program, the other since the programs, the cell
-  and the passes are on the laptop, and `policy check --bench` refuses a server of programs. A
-  server started again under the same name that has loaded something else, as one of programs
-  does on edited files, is now said to be that when the arm's next segment is refused.
+  and the passes are on the laptop, and `policy check --bench` refuses a server of programs.
+  `policy serve` serves programs on loopback alone, beside the arm, and refuses `--behind-tls`
+  with them and any `--bind` but 127.0.0.1 and ::1, as it refuses the flags that mean nothing for
+  a program, `--jpeg-quality` among them. A server started again under the same name that has
+  loaded something else, as one of programs does on edited files, is now said to be that when the
+  arm's next segment is refused.
 
 ### Changed
 
 - **A run that `roboglot policy serve` turns away while another client's session is live is told
   first how to get in at once.** Most often that session is the arm's own, left by a run that was
   killed, so the refusal says first to stop the server with Ctrl-C and start it again, and then
-  the longest the wait can be, where it said when to try again. A server of programs keeps a
-  quiet session in use for over a hundred seconds.
+  how long the wait can be, where it said when to try again: the rest of the session's lease, or
+  while a step of its infers, until that step ends and then up to a whole lease, since the step's
+  end starts the lease again and no server knows how long a step will take. A server of programs
+  keeps a quiet session in use for over a hundred seconds.
 
 ### Fixed
 
 - **A reset that `roboglot policy serve`'s policy refused no longer locks its arm out.** The
   session it made stayed live, and when that reset was the arm's first, the arm held no session
   to name, so its next reset was turned away as another client's until the session's lease ran
-  out. None is left now. A server of programs refuses an instruction that names none this way,
-  and its lease is over a hundred seconds.
+  out. None is left now, where the reset came while a step held the policy and the policy refused
+  it at the session's first step too. A server of programs refuses an instruction that names none
+  this way, and its lease is over a hundred seconds.
 
 ### Documentation
 
@@ -111,7 +121,9 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   whoever wrote it, what its sandbox is and is not, and what would be a security issue. Its caps
   were a Windows job object in CaaP 0.1, which failed open, and none on Linux or macOS. Roboglot's
   host fails closed, refusing to start any program where a cap cannot be set, so programs run on
-  Windows only until caps on Linux and macOS are written and proven on Roboglot's CI.
+  Windows only until caps on Linux and macOS are written and proven on Roboglot's CI. Of a served
+  program it says what the server holds: a pass of the check on the cell the server read, by the
+  code it runs, and neither which arm connects nor who wrote the registry's record of passes.
 - **Two pages say what CaaP 0.1 measured and how far CaaP in Roboglot has got.**
   [What CaaP 0.1 measured](docs/guides/caap/results.md) reads its records figure by figure, each
   with the file it comes from, and labels every figure as CaaP 0.1's, in its own harness, on 2

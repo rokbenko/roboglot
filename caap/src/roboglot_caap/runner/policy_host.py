@@ -20,6 +20,12 @@ before any process starts. On Windows a child that cannot set every cap says why
 reads a line of the program, and start() raises that as SandboxRefused too, never as a failure of
 the program. The program runner ends a run with the refusal's text.
 
+The child starts from disk at every episode, so with its caps it says the digest of the package's
+source it runs, read once its imports are done (`roboglot_caap.hashing.package_digest`), and the
+host runs no program in a child whose source is not the one the host's own process loaded
+(`roboglot_caap.hashing.LOADED`): code changed on disk after a server started, or while a check
+plays, never runs under passes for the code before it.
+
 Defence in depth (the AST check is the first wall, these are the others; see
 tests/test_caap_sandbox_redteam.py):
   parent  one protocol line is capped (MAX_MESSAGE_CHARS), so are the bytes and the number of skill
@@ -55,6 +61,7 @@ from collections import deque
 from pathlib import Path
 from typing import Any
 
+from roboglot_caap.hashing import LOADED, package_digest
 from roboglot_caap.runner.sandbox import check_ast, safe_builtins
 from roboglot_caap.so101.skills import SKILL_NAMES
 from roboglot_caap.so101.types import HostResult, PlanResult, SafetyStop
@@ -417,6 +424,19 @@ def _refused(what: str, detail: str = "") -> SandboxRefused:
     return SandboxRefused(f"the sandbox's child {what}, so it ran no program{detail}")
 
 
+def _another_source(said: Any) -> str:
+    """What the refusal says of a child that did not say it runs the source this process loaded
+    (`LOADED`), `said` being the digest it said, if any."""
+    if LOADED is None:
+        return "could not be held to the source this process loaded, which it could not read"
+    if not (isinstance(said, str) and re.fullmatch(r"[0-9a-f]{64}", said)):
+        return "could not read the roboglot-caap source it runs"
+    return (
+        f"runs roboglot-caap source {said[:12]}, not the {LOADED[:12]} this process loaded: "
+        "roboglot-caap changed on disk"
+    )
+
+
 # ------------------------------------------------------------------------------------ parent side
 class PolicyHost:
     """One thread drives a host: start(), exec_snippet() and run_policy() are never called from two
@@ -644,9 +664,10 @@ class PolicyHost:
             pass
 
     def _await_caps(self, proc: subprocess.Popen[str], errors: threading.Thread) -> None:
-        """Return once the child's first protocol line says it holds the caps in force here. Raise
-        SandboxRefused if it said it could not set them, if it ended or said anything else first,
-        or if it kept silent for CHILD_START_S. No program has been sent to it by then."""
+        """Return once the child's first protocol line says it holds the caps in force here and
+        runs the source this process loaded (`LOADED`). Raise SandboxRefused if it said it could
+        not set them, if it runs other source, if it ended or said anything else first, or if it
+        kept silent for CHILD_START_S. No program has been sent to it by then."""
         deadline = time.monotonic() + CHILD_START_S
         total = 0
         while (remaining := deadline - time.monotonic()) > 0:
@@ -687,6 +708,8 @@ class PolicyHost:
             if data.get("caps") != caps_in_force():
                 held = _clean(data.get("caps"), 200, one_line=True)
                 raise _refused(f"holds the caps {held}, not {caps_in_force()}")
+            if LOADED is None or data.get("source") != LOADED:
+                raise _refused(_another_source(data.get("source")))
             return
         raise _refused(f"did not say within {CHILD_START_S:g} s that it had capped itself")
 
@@ -1192,8 +1215,14 @@ def _child_main() -> None:
     except _Uncapped as exc:
         write({"op": "refused", "reason": str(exc)})
         raise SystemExit(4) from None
+    # the source this child runs, read now that it has imported all it will (the audit guard
+    # forbids an import after it), for the parent to hold to the one its own process loaded
+    try:
+        source = package_digest()
+    except (OSError, ValueError):
+        source = ""
     _install_audit_guard()
-    write({"op": "ready", "caps": caps})
+    write({"op": "ready", "caps": caps, "source": source})
 
     def rpc(name: str, args: tuple[Any, ...], kwargs: dict[str, Any]) -> Any:
         budget = [MAX_ARG_ITEMS]

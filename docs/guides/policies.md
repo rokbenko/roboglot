@@ -594,13 +594,18 @@ roboglot policy serve --policy program:programs --robot arm-01
   ([guides/caap](caap/README.md#an-arms-cell)), with `--registry-dir` where the arm is in
   another registry. Only `program:` takes either. The server cannot see which arm connects, so
   point only that arm's runs at it.
-* **A check first.** Each program must have passed `roboglot caap check` on that cell as it is
-  now, by the roboglot-caap installed
-  ([guides/caap](caap/README.md#checking-a-program-before-the-arm)). The refusal names every file
-  without a pass, and the command that gives one.
+* **On loopback alone.** The programs, the cell and their passes are on this laptop, beside the
+  arm, so `program:` refuses `--behind-tls` and any `--bind` but 127.0.0.1 and ::1.
+* **A check first.** Each program must have passed `roboglot caap check` on that cell, by the
+  roboglot-caap installed ([guides/caap](caap/README.md#checking-a-program-before-the-arm)). The
+  refusal names every file without a pass, and the command that gives one. The server reads the
+  cell and roboglot-caap's source again at every segment, and refuses the segment once either has
+  changed since its start: after you measure the cell again or update roboglot-caap, check the
+  programs again and start the server again.
 * **Read once, named by hash.** Each file is read at the start and served from memory, so an edit
-  after it is not what runs. The start prints the cell's file and sha256, and a line a program
-  with its sha256, the cell it passed on and the segment its pass was checked against.
+  after it is not what runs. The start prints the cell's file and sha256, the roboglot-caap every
+  pass is held to, and a line for each program with its sha256, the cell it passed on and the
+  segment its pass was checked against.
 
 In the first terminal, a task file whose `policy.instructions` name the programs
 ([reference/glot-spec.md](../reference/glot-spec.md#policy-v3)) runs them a segment each:
@@ -615,7 +620,9 @@ roboglot run pick_up.glot --robot arm-01 --controller vla --policy-url http://12
   and ends with a reason naming the flag when it is asked sooner.
 * **A segment lasts the task file's `policy.segment_s`**, 10 s unless it says, 60 at most. A
   program runs with the arm's time of the segment its pass was checked against, and a shorter
-  segment ends it.
+  segment ends it. That time counts from the program's first request, three ticks (0.3 s) into
+  the segment, and the check's segment from its own start, so on a longer segment a program may
+  run up to 0.3 s past the end its check held it to.
 * **Only the server says whether it finished.** `manipulate` is ok on its time either way, so as
   each program's episode ends the server prints a line: finished, or how it was ended.
 * **A program starts where its segment finds the arm,** and a run folds the arm to its rest pose
@@ -627,12 +634,15 @@ roboglot run pick_up.glot --robot arm-01 --controller vla --policy-url http://12
   and start it again, or wait up to 105 s. A run that was killed leaves its session in use for
   a program's longest chunk and the first chunk's grace after the server last answered it.
 
-What the server loaded, which the run's record keeps, is a line a program: its file and the
-start of its sha256, and the arm whose cell it passed on with the start of the cell's. A server
-started again on edited files, or on a cell measured again, starts no segment until the arm
-connects again. `roboglot policy check --policy program:...` refuses, since its zeros and noise
-measure nothing of a program, and so does `roboglot policy endpoint up`, since the programs, the
-cell and the passes are on your machine.
+What the server loaded, which the run's record keeps, is a line for each program: its file and
+the first 16 hex digits of its sha256, and the arm whose cell it passed on with the first 16 of
+the cell's. The line has no room for the segment or the roboglot-caap, which the start prints. A
+server started again on edited files, or on a cell measured again, starts no segment until the
+arm connects again.
+
+`roboglot policy check --policy program:...` refuses, since its zeros and noise measure nothing
+of a program, and so does `roboglot policy endpoint up`, since the programs, the cell and the
+passes are on your machine.
 
 ## The policies
 

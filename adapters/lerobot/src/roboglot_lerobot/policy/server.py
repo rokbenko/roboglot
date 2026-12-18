@@ -27,7 +27,8 @@ a daemon:
 - **loopback, unless told otherwise.** A bind to anything but `127.0.0.1` or `::1` is refused
   unless `--behind-tls` says a TLS proxy stands in front of the server: plain HTTP across a
   network would let anyone on it read a frame of the room and change a goal on its way to the
-  arm, and the client sends plain HTTP to those two addresses alone.
+  arm, and the client sends plain HTTP to those two addresses alone. Programs are served on
+  loopback alone, `--behind-tls` or not, beside the arm whose cell and passes the laptop holds.
 - **a bound on everything a client can make it hold:** connections, the head, the body, and
   the time a request takes to arrive whole. A request without the token is answered on its
   head alone, and its body is never read.
@@ -41,9 +42,10 @@ a daemon:
 - **a slow step holds up nothing but the next step.** A reset is answered at once, even while
   a step its client gave up on is still inferring: the policy's own reset waits for that step
   and runs before the new session's first one, and the old step's chunk is dropped as it ends.
-  Another client's reset waits only until the step has outlived its client's patience
-  (`ABANDONED_S`). Stopping the server refuses every request after it, and waits
-  `CLOSE_WAIT_S` for such a step and no longer, since a step on a CPU can take minutes.
+  Another client's reset waits for the step until it has outlived its client's patience
+  (`ABANDONED_S`), and for the lease after the session's last answer, which the step's own end
+  starts again. Stopping the server refuses every request after it, and waits `CLOSE_WAIT_S`
+  for such a step and no longer, since a step on a CPU can take minutes.
 - **no SO_REUSEADDR on Windows**, where it would let a second server bind a port another is
   listening on and answer none of its requests.
 
@@ -186,9 +188,10 @@ CHECKPOINT = pipeline.REPO_AT_REVISION
 """`owner/name@revision`: a Hub repository, always at a revision, so what a server loads cannot
 change under it between two runs."""
 NOT_FOR_A_PROGRAM = {
-    "--fps": "a program runs at its runner's own rate, the one its dry run plays it at",
+    "--fps": "a program runs at its runner's own rate, the one roboglot caap check plays it at",
     "--latency-s": "a program's runner declares none",
     "--cameras": "no program reads a camera",
+    "--jpeg-quality": "no program reads a frame",
     "--threads": "a program runs in a sandboxed child of its own",
     "--pin": "a program names no checkpoint to pin",
 }
@@ -271,6 +274,30 @@ def bind_refusal(bind: str, behind_tls: bool) -> str | None:
     )
 
 
+def _program_bind_refusal(bind: str, behind_tls: bool) -> str | None:
+    """Why programs must not be served where `bind` and `behind_tls` say, or None: they are
+    served on loopback alone, to the arm on the laptop that holds them, its cell and the passes
+    of their checks, as `roboglot policy endpoint up` refuses them for. An arm on another machine
+    is a decision of its own, not made. A name, or a loopback address no client reaches, is
+    `bind_refusal`'s to say, which comes after this, since its way off loopback is
+    `--behind-tls`."""
+    if behind_tls:
+        flag, instead = "--behind-tls", "without it, on 127.0.0.1"
+    else:
+        try:
+            address = ipaddress.ip_address(bind)
+        except ValueError:
+            return None
+        if address.is_loopback:
+            return None
+        flag, instead = f"--bind {bind}", "on --bind 127.0.0.1, the default"
+    return (
+        f"{flag} would serve programs to other machines, and {PROGRAM}PATH is served on loopback "
+        "only, beside the arm: the programs, the arm's cell and their passes are on this laptop. "
+        f"Serve them {instead}"
+    )
+
+
 @dataclass(frozen=True)
 class Checked:
     """What `check_options` read off a `ServeOptions`: the policy as it was named, whether that
@@ -287,12 +314,17 @@ class Checked:
 
 def check_options(options: ServeOptions) -> Checked:
     """Everything about `options` that can be refused without building the policy, or a
-    `ServeRefused` saying what is wrong: the address and the port, where the token comes from
-    (the variable's name, never what it holds), the policy's name, the rate, the latency, the
-    threads, the JPEG quality, the cameras and the pins. It imports nothing a checkpoint needs
-    and loads nothing, so a caller can refuse a bad flag before anything starts, which is how
-    `roboglot policy endpoint up` refuses one before an endpoint exists to be billed for. What
-    needs the policy built, its own rate and a latency against its chunk, is `served_policy`'s."""
+    `ServeRefused` saying what is wrong: the address and the port, programs anywhere but
+    loopback, where the token comes from (the variable's name, never what it holds), the policy's
+    name, the rate, the latency, the threads, the JPEG quality, the cameras and the pins. It
+    imports nothing a checkpoint needs and loads nothing, so a caller can refuse a bad flag
+    before anything starts, which is how `roboglot policy endpoint up` refuses one before an
+    endpoint exists to be billed for. What needs the policy built, its own rate and a latency
+    against its chunk, is `served_policy`'s."""
+    if options.policy.strip().startswith(PROGRAM) and (
+        why := _program_bind_refusal(options.bind, options.behind_tls)
+    ):
+        raise ServeRefused(why)
     if (why := bind_refusal(options.bind, options.behind_tls)) is not None:
         raise ServeRefused(why)
     if not 0 <= options.port <= 65535:
@@ -332,8 +364,9 @@ def check_options(options: ServeOptions) -> Checked:
     if not program and (options.robot is not None or options.registry_dir is not None):
         flag = "--robot" if options.robot is not None else "--registry-dir"
         raise ServeRefused(
-            f"{flag} goes with --policy {PROGRAM}PATH, which is served for one arm, the one whose "
-            f"cell its programs passed a dry run on, and {spec} is served for any arm it fits"
+            f"{flag} goes with --policy {PROGRAM}PATH, which is served for one arm, the one on "
+            f"whose cell its programs passed roboglot caap check, and {spec} is served for any arm "
+            "it fits"
         )
     if (
         options.fps is not None
@@ -374,12 +407,14 @@ def _program_refusal(spec: str, options: ServeOptions) -> str | None:
     if not (options.robot or "").strip():
         return (
             f"--policy {spec} needs --robot NAME, the arm it is served for: a program reaches "
-            "only the arm whose cell it passed a dry run on, and the server reads that cell"
+            "only the arm on whose cell it passed roboglot caap check, and the server reads that "
+            "cell"
         )
     given = {
         "--fps": options.fps,
         "--latency-s": options.latency_s,
         "--cameras": options.cameras,
+        "--jpeg-quality": options.jpeg_quality,
         "--threads": options.threads,
         "--pin": options.pins or None,
     }
@@ -615,25 +650,26 @@ def session_lease_s(info: wire.PolicyInfo) -> float:
     return info.n_action_steps / info.rate_hz + FIRST_CHUNK_S
 
 
-def _busy(quiet_s: float, inferring_s: float | None, lease_s: float) -> str:
+def _busy(quiet_s: float, inferring: bool, lease_s: float) -> str:
     """Why a reset is refused while another client's session, held for `lease_s` after its last
-    answered request, is live: that request `quiet_s` ago, or a step of its inferring for
-    `inferring_s` that its client may still be waiting for. Most often the session is the
-    person's own, left by an arm whose process ended without ending it, and a program's lease is
-    over a hundred seconds. So it says first what lets the arm in at once, the server started
-    again, and then the longest the wait can be: the rest of the lease, or with a step
-    inferring, the rest of its client's patience and a whole lease, since the step's answer
-    starts the lease again. Said short, since a client shows the first 200 characters of a
-    refusal."""
-    if inferring_s is None:
-        last, left = f"its last request {quiet_s:.1f} s ago", lease_s - quiet_s
-    else:
-        last = f"a step of its inferring for {inferring_s:.1f} s"
-        left = ABANDONED_S - inferring_s + lease_s
+    answered request, is live: that request `quiet_s` ago, or a step of its still `inferring`.
+    Most often the session is the person's own, left by an arm whose process ended without
+    ending it, and a program's lease is over a hundred seconds. So it says first what lets the
+    arm in at once, the server started again, and then how long the wait can be: the rest of the
+    lease, or with a step inferring, until that step ends and a whole lease after it. The step's
+    answer starts the lease again however long it took, and how long that is no server can know
+    while it infers, a checkpoint's on a CPU above all, so no number of seconds from now would
+    be true. Said short, since a client shows the first 200 characters of a refusal."""
+    if inferring:
+        return (
+            "another client's step is still inferring: stop the server with Ctrl-C and start it "
+            f"again, or wait for that step to end and then up to {math.ceil(lease_s)} s. If "
+            "another arm uses it, serve this one on another --port"
+        )
     return (
-        f"another client's session is live, {last}: stop the server with Ctrl-C and start it "
-        f"again, or wait up to {math.ceil(left)} s. If another arm uses it, serve this one on "
-        "another --port"
+        f"another client's session is live, its last request {quiet_s:.1f} s ago: stop the "
+        f"server with Ctrl-C and start it again, or wait up to {math.ceil(lease_s - quiet_s)} s. "
+        "If another arm uses it, serve this one on another --port"
     )
 
 
@@ -657,7 +693,8 @@ class _Session:
     asked: float | None = None
     """When the step of this session's that is inferring was asked, on `time.monotonic`'s
     clock, or None with none inferring. Such a step keeps the session in use until it has
-    outlived its client's patience (`ABANDONED_S`)."""
+    outlived its client's patience (`ABANDONED_S`), and its end, a request answered, starts the
+    lease again (`seen`)."""
 
     def owned_by(self, session_id: str) -> bool:
         """Whether a client holding `session_id` is this session's own: it holds this one, or
@@ -754,9 +791,10 @@ class PolicyServer:
         too, and every reset after it, until the step ended.
 
         A reset the policy refuses, as a server of programs refuses an instruction that names
-        none, leaves no session: its client never had the id, and holds no other when it was
-        its first, so a session left live would turn its next reset away as another client's
-        for a whole lease (`session_lease_s`), which for programs is over a hundred seconds."""
+        none, leaves no session, whether it is refused here or at the session's first step: its
+        client holds no other when it was its first, so a session left live would turn its next
+        reset away as another client's for a whole lease (`session_lease_s`), which for programs
+        is over a hundred seconds (`_shape_or_end`)."""
         self._refuse_another_arm(request)
         session = _Session(
             id=secrets.token_hex(16),
@@ -773,12 +811,7 @@ class PolicyServer:
             self.resets += 1
         if self._runner_lock.acquire(blocking=False):
             try:
-                self._shape(session)
-            except Refused:
-                with self._lock:
-                    if self._session is session:
-                        self._session = None
-                raise
+                self._shape_or_end(session)
             finally:
                 self._runner_lock.release()
         return wire.ResetReply(session=session.id)
@@ -810,7 +843,7 @@ class PolicyServer:
                 session.asked = asked
             try:
                 observation = self._observation(session, request)
-                if not self._shape(session):
+                if not self._shape_or_end(session):
                     raise Refused(409, "that session ended while this step waited: reset again")
                 started = time.perf_counter()
                 chunk = None if session.done else self._ask(session, observation, request.sent)
@@ -874,6 +907,20 @@ class PolicyServer:
         self._shaped = session.id
         return True
 
+    def _shape_or_end(self, session: _Session) -> bool:
+        """`_shape`, and where the policy's reset is refused, `session` ended with it, whether the
+        reset that made the session shapes the runner itself or leaves that to the session's
+        first step, having come while a step held the runner (`reset`). Its client holds no
+        other session when the refused reset was its first, so a session left live would turn
+        its next reset away as another client's for a whole lease."""
+        try:
+            return self._shape(session)
+        except Refused:
+            with self._lock:
+                if self._session is session:
+                    self._session = None
+            raise
+
     def _refuse_if_closed(self) -> None:
         """Refuse a request that came after `close`. Called under `_lock`."""
         if self._closed:
@@ -934,17 +981,19 @@ class PolicyServer:
         (`_Session.replaced`). Anyone else waits out the lease after its last answered request,
         and a step of its still inferring until that step has outlived its client's patience
         (`ABANDONED_S`): past that nobody is waiting for the step, and a server whose policy
-        takes minutes a step would otherwise turn every new client away for as long."""
+        takes minutes a step would otherwise turn every new client away for as long. A step that
+        ends is a request answered, so its end starts the lease again, and the refusal says so
+        (`_busy`)."""
         live = self._session
         if live is None or (replaces is not None and live.owned_by(replaces)):
             return
         now = time.monotonic()
         quiet = now - live.seen
-        inferring = None if live.asked is None else now - live.asked
-        waited = inferring is not None and inferring < ABANDONED_S
+        asked = live.asked
+        waited = asked is not None and now - asked < ABANDONED_S
         if not waited and quiet >= self.lease_s:
             return
-        raise Refused(409, _busy(quiet, inferring if waited else None, self.lease_s))
+        raise Refused(409, _busy(quiet, asked is not None, self.lease_s))
 
     def _observation(self, session: _Session, request: wire.StepRequest) -> Observation:
         """The step as the runner sees it: `<motor>.pos` for every motor and each camera's frame

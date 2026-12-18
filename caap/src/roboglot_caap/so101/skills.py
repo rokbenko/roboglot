@@ -489,6 +489,8 @@ class Skills:
         while the jaws open can lose the release."""
         if self._bowl_check != "grip":
             return
+        # here, not above: the sandbox's child imports this module and never asks a grasp, and a
+        # server or a check has both loaded from its start, with the cell's senses
         from roboglot_caap.so101.holding import holding
         from roboglot_lerobot.real import GRIPPER_SETTLE
 
