@@ -6,10 +6,12 @@ guide's own, read from the `$` line of the block that quotes its output or from 
 and runs in a folder of the test's own under a home of the test's own, with the registry where a
 person's is, `~/.roboglot`. Each output the guide quotes is held to what the command printed, with
 the home cut to `C:\\Users\\<you>` and the server's port to its default, 9875, as the guide says.
-Left out of the comparison are the time of day that a pass and a run's folder carry, and the
-roboglot-caap the server says it runs, its version and a digest of its source, which a release
-and any edit to its code move. The programs and task files the guide shows are the ones that run,
-and the figures its prose reads off the cell, the program and the outputs are theirs.
+Left out of the comparison are the time of day that a pass and a run's folder carry, and the code
+the server says every pass is held to: roboglot-caap and roboglot-lerobot, each a version and a
+digest of its source, which a release and any edit to its code move, and LeRobot's version, which
+is the machine's, none on the CI jobs this runs on. The programs and task files the guide shows
+are the ones that run, and the figures its prose reads off the cell, the program and the outputs
+are theirs.
 
 The server runs as the guide starts it, `roboglot policy serve` in a process of its own, as a
 second terminal runs it, on a port the system gives it (`--port 0`) so that a server a person has
@@ -111,8 +113,11 @@ ANSWERS = "y\ny\ny\n"
 MASKS = (
     re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ"),  # the time of day a pass is recorded at
     re.compile(r"(?<=runs\\)\d{8}-\d{6}(?=-)"),  # and the one a run's folder is named by
-    # the roboglot-caap the server runs, whose version a release moves, and its digest any edit
-    re.compile(r"(?<=^roboglot-caap  )\S+$"),
+    # the code the server holds every pass to: roboglot-caap and roboglot-lerobot, whose versions
+    # a release moves and whose digests any edit does, and LeRobot, whose version is the machine's
+    re.compile(r"(?<=^roboglot-caap )\s*\S+$"),
+    re.compile(r"(?<=^roboglot-lerobot )\s*\S+$"),
+    re.compile(r"(?<=^lerobot )\s*(?:not installed|\d\S*)$"),
 )
 ARM_S = re.compile(r"(?:passed: |after )(\d+\.\d) s of the arm's time")
 SERVE_S = 120.0
