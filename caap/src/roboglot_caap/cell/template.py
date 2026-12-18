@@ -50,8 +50,8 @@ TEMPLATE = string.Template(
 version: $version
 robot: $robot
 
-# home is where a program starts and ends, and look where look() looks from: move the arm there
-# and copy all six joints from report_state().
+# home is where go_home() takes the arm and a check starts a program, and look where look() looks
+# from: move the arm there and copy all six joints from report_state().
 poses:
   home:
     shoulder_pan:
@@ -157,7 +157,8 @@ travel:
   wrist_roll:
   gripper:
 
-# The box every plan stays inside, [low, high] in metres. x starts in front of the shoulder's
+# The box every waypoint of a plan stays inside, [low, high] in metres: the way to a plan's first
+# waypoint and a move to a pose are not held to it. x starts in front of the shoulder's
 # turning axis, past $behind_m, and well off the base, as the planner never checks the arm against
 # itself. In CaaP's arm model the arm touched itself at some wrist angles for tool points up to
 # x = 0.18 m, and nowhere from 0.19 to 0.30. So $safe_x is x's safe low end, as in
