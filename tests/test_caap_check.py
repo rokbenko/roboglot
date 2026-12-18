@@ -143,34 +143,36 @@ def test_a_key_the_skills_read_left_out_is_refused_by_its_name(base: Path, key: 
 
 
 def test_a_key_the_skills_may_go_without_takes_no_value_of_caaps_in_its_place(base: Path) -> None:
-    """The three keys a configuration may leave out mean what an arm with nothing to say means:
-    no yaw period, so the jaws end at the yaw a program gives, where CaaP's cube task says 90; no
-    spots, so `spot()` names none; and a bowl check by the senses, which asks for the CHECK pose,
-    which no cell gives."""
+    """The three keys a configuration may leave out mean what an arm with nothing to say means: a
+    yaw period of a half turn, as jaws turned half a turn close on the same two faces, where
+    CaaP's cube task says 90; no spots, so `spot()` names none; and a bowl check by the senses,
+    which asks for the CHECK pose, which no cell gives."""
     loaded = _loaded(base)
     inputs = skills_inputs(loaded)
     assert S.load_config()["control"]["yaw_period_deg"] == 90.0
     for key in ("control.yaw_period_deg", "scene.spots", "scene.bowl_check"):
         _drop(key)(inputs.config)
     skills = Skills(SimpleNamespace(rate_hz=RATE_HZ), **inputs.kwargs())
-    assert skills.yaw_period_deg is None
+    assert skills.yaw_period_deg == 180.0
     with pytest.raises(ValueError, match="has no spot 'cube'; its spots: none"):
         skills.spot("cube")
     with pytest.raises(ValueError, match="the arm has no check pose; its poses are: home, look"):
         skills.cube_in_bowl()
 
 
-@pytest.mark.parametrize(("given", "used"), [(None, None), (90, 90.0), (180.0, 180.0)])
-def test_a_yaw_period_is_none_a_quarter_turn_or_a_half(
-    base: Path, given: float | None, used: float | None
+@pytest.mark.parametrize(("given", "used"), [(90, 90.0), (180.0, 180.0), (360, 360.0)])
+def test_a_yaw_period_is_a_quarter_turn_a_half_or_a_full_one(
+    base: Path, given: float, used: float
 ) -> None:
     inputs = skills_inputs(_loaded(base))
     inputs.config["control"]["yaw_period_deg"] = given
     assert Skills(SimpleNamespace(rate_hz=RATE_HZ), **inputs.kwargs()).yaw_period_deg == used
 
 
-@pytest.mark.parametrize("given", [45.0, 360.0, -90.0, True, "90", math.nan])
+@pytest.mark.parametrize("given", [45.0, 270.0, 720.0, -90.0, 0, None, True, "90", math.nan])
 def test_any_other_yaw_period_is_refused(base: Path, given: Any) -> None:
+    """Null among them: it meant none once, which is a full turn now, so it is refused rather than
+    read as the default the key left out gets."""
     inputs = skills_inputs(_loaded(base))
     inputs.config["control"]["yaw_period_deg"] = given
     with pytest.raises(ValueError, match=r"control\.yaw_period_deg"):
@@ -473,22 +475,36 @@ def test_a_cube_that_slipped_out_on_the_way_is_not_let_go_over_the_bowl(base: Pa
 # ── the yaw a program gives ───────────────────────────────────────────────────────────
 
 
-@pytest.mark.parametrize(("period", "ends"), [(None, 70.0), (90.0, -20.0), (180.0, 70.0)])
-def test_move_to_ends_the_jaws_at_the_yaw_given_unless_the_cell_gives_a_period(
-    base: Path, tmp_path: Path, period: float | None, ends: float
+@pytest.mark.parametrize(
+    ("period", "first", "ends"),
+    [
+        (90.0, None, -20.0),
+        (180.0, None, 70.0),
+        (180.0, -60.0, -110.0),
+        (360.0, None, 70.0),
+        (360.0, -60.0, 70.0),
+        (None, None, 70.0),
+        (None, -60.0, -110.0),
+    ],
+)
+def test_move_to_ends_the_jaws_a_yaw_period_from_the_yaw_given_where_the_wrist_turns_less(
+    base: Path, tmp_path: Path, period: float | None, first: float | None, ends: float
 ) -> None:
-    """On the cell's table, a move to a yaw of 70 ends with the jaws at 70. A cell that gives a
-    quarter turn for a cube lets the planner end them at -20 there, a quarter turn back, where the
-    wrist turns least; one that gives a half turn ends them at 70, which turns it less than -110
-    does."""
+    """On the cell's table, a move to a yaw of 70. A half turn, which a cell that leaves the line
+    out gets, ends the jaws at 70 or -110, whichever the wrist is nearer: 70 from home, and -110
+    after a first move that turned them to -60. A full turn, for none, ends them at 70 from either,
+    and a quarter turn for a cube at -20 from home, a quarter turn back, where the wrist turns
+    least."""
     cell = _cell() if period is None else _cell(yaw_period_deg=period)
-    host = ListedHost([("move_to", 0.26, 0.08, 0.10, 70.0, 8.0), ("tcp",)])
-    result = _check(_program(tmp_path), _loaded(base, cell), host, record=False)
-    assert result.passed and _made(host, "move_to") == [True], result.log
+    turn = [] if first is None else [("move_to", 0.26, 0.08, 0.10, first, 8.0)]
+    host = ListedHost([*turn, ("move_to", 0.26, 0.08, 0.10, 70.0, 10.0), ("tcp",)])
+    loaded = _loaded(base, cell)
+    result = _check(_program(tmp_path), loaded, host, segment_s=SEGMENT_MAX_S, record=False)
+    assert result.passed and _made(host, "move_to") == [True] * (len(turn) + 1), result.log
     ((x, y, _, yaw),) = _made(host, "tcp")
     assert yaw == pytest.approx(ends, abs=0.5) and math.dist((x, y), (0.26, 0.08)) < 0.005
-    (move,) = result.moves
-    assert move["skill"] == "execute" and move["to"][3] == pytest.approx(ends, abs=0.5)
+    assert [move["skill"] for move in result.moves] == ["execute"] * (len(turn) + 1)
+    assert result.moves[-1]["to"][3] == pytest.approx(ends, abs=0.5)
 
 
 # ── a check's verdict, and its record ─────────────────────────────────────────────────

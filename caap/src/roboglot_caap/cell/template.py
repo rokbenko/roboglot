@@ -100,10 +100,11 @@ bowl:
   inner_m:
   wall_h_m:
 
-# For an object that looks the same turned, its yaw period: 90 for a cube, 180 for a box. The
-# jaws may then end a period away from the yaw a program asks for, where the wrist turns less.
-# Left out, as it is here, they end at the yaw a program asks for. To give it, take off the #:
-# yaw_period_deg: 90
+# How far round from the yaw a program asks for the jaws may end, where the wrist turns less: 180
+# for any object, as jaws turned half a turn close on the same two faces; 90 for one square or
+# round seen from above; 360 where the side the jaws or the camera come from matters. Left out,
+# it is 180.
+yaw_period_deg: 180
 
 # The planner's top speeds at $rate sends a second, measured on the arm as part B of the arm
 # session sheet measures them, with a 30 degree step in move_joints(..., duration_s=0.2).

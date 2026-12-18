@@ -31,13 +31,16 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   and never writes over a cell. `show --robot NAME` lists every value that is missing or wrong by
   its field, says where the arm's chain puts the jaws' tip for each pose, spot and mark, fits the
   joints' offsets from three marks or more measured with a ruler, which it suggests and never
-  writes, and prints the cell's sha256. Both refuse a robot that is not a registered SO-101 on
-  `lerobot:real`, and without `roboglot[caap]` they say to install it. A cell may give
-  `yaw_period_deg`, 90 or 180, for an object that looks the same turned by that much, and the jaws
-  may then end that much away from the yaw a program asks for, where the wrist turns less; left
-  out, they end at the yaw asked for. The template says that x is safe from 0.19 m, since the
-  arm touched itself in CaaP's arm model for tool points up to x = 0.18 m, and leaves a box that
-  starts lower to a person's judgement at the arm.
+  writes, and prints the cell's yaw period and its sha256. Both refuse a robot that is not a
+  registered SO-101 on `lerobot:real`, and without `roboglot[caap]` they say to install it. A
+  cell's `yaw_period_deg` lets the planner end the jaws that far round from the yaw a program asks
+  for, where the wrist turns less: 180 where the cell leaves it out, which `show` says is the
+  default, as jaws turned half a turn close on the same two faces of any object, and which keeps
+  the wrist's turn to about a quarter turn where its travel allows; 90 for an object square or
+  round seen from above; and 360, a full turn, for none, where the side the jaws close from
+  matters. The template gives 180, and says that x is safe from 0.19 m, since the arm touched
+  itself in CaaP's arm model for tool points up to x = 0.18 m, and leaves a box that starts lower
+  to a person's judgement at the arm.
 - **`roboglot caap check FILE --robot NAME` plays a program on an arm's cell before the arm.**
   The program runs as it is to run on the arm: in the sandbox, through the program runner and
   Roboglot's real backend at its default step cap, for one `manipulate` segment, over a simulated

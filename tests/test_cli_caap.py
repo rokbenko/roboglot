@@ -90,6 +90,28 @@ def test_show_on_a_whole_cell_prints_its_tips_and_its_sha256(base: Path) -> None
     assert said_json["bowl"] == {"spot": "bowl", "inner_m": [0.12, 0.12], "wall_h_m": 0.04}
 
 
+@pytest.mark.parametrize(
+    ("given", "code", "shown"),
+    [
+        (None, 0, "yaw period 180 degrees, the default, as the cell leaves it out"),
+        (90.0, 0, "yaw period 90 degrees"),
+        (360.0, 0, "yaw period 360 degrees"),
+        (45.0, 1, "yaw period -"),
+    ],
+)
+def test_show_prints_the_yaw_period_and_says_when_it_is_the_default(
+    base: Path, given: float | None, code: int, shown: str
+) -> None:
+    """Every plan takes the cell's yaw period, so `show` prints it, and says when it is the half
+    turn a cell that leaves the line out gets; a wrong one is a dash and a problem below."""
+    _write(base, _cell() if given is None else _cell(yaw_period_deg=given))
+    out = runner.invoke(app, ["caap", "cell", "show", "--robot", ROBOT, *_reg(base)])
+    assert out.exit_code == code, out.output
+    said = _flat(out.output)
+    assert shown in said
+    assert ("the default, as the cell leaves it out" in said) is (given is None)
+
+
 def test_show_prints_the_marks_fit_as_a_suggestion(base: Path) -> None:
     cell = _cell()
     marks = _marks((3.0, -2.0, 1.5, -2.5, -1.0))
