@@ -602,7 +602,7 @@ roboglot policy serve --policy program:programs --robot arm-01
   gives one.
 * **Read once, named by hash.** Each file is read at the start and served from memory, so an edit
   after it is not what runs. The start prints the cell's file and sha256, and a line a program
-  with its sha256 and the segment its pass was checked against.
+  with its sha256, the cell it passed on and the segment its pass was checked against.
 
 In the first terminal, a task file whose `policy.instructions` name the programs
 ([reference/glot-spec.md](../reference/glot-spec.md#policy-v3)) runs them a segment each:
@@ -622,11 +622,16 @@ roboglot run pick_up.glot --robot arm-01 --controller vla --policy-url http://12
   each program's episode ends the server prints a line: finished, or how it was ended.
 * **A program starts where its segment finds the arm,** and a run folds the arm to its rest pose
   first. A program that needs the arm at home goes there first.
+* **A run turned away because another client's session is live:** stop the server with Ctrl-C
+  and start it again, or wait up to 105 s. A run that was killed leaves its session in use for
+  a program's longest chunk and the first chunk's grace after the server last answered it.
 
-The run's record keeps each program's file and sha256 as what the server loaded. A server started
-again on edited files starts no segment until the arm connects again. `roboglot policy check
---policy program:...` refuses, since its zeros and noise measure nothing of a program, and so does
-`roboglot policy endpoint up`, since the programs, the cell and the passes are on your machine.
+What the server loaded, which the run's record keeps, is a line a program: its file and the
+start of its sha256, and the arm whose cell it passed on with the start of the cell's. A server
+started again on edited files, or on a cell measured again, starts no segment until the arm
+connects again. `roboglot policy check --policy program:...` refuses, since its zeros and noise
+measure nothing of a program, and so does `roboglot policy endpoint up`, since the programs, the
+cell and the passes are on your machine.
 
 ## The policies
 

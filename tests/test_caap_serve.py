@@ -23,6 +23,7 @@ from __future__ import annotations
 import contextlib
 import json
 import math
+import re
 import subprocess
 import sys
 import time
@@ -37,6 +38,7 @@ from typer.testing import CliRunner
 
 from roboglot import cli
 from roboglot.cli import app
+from roboglot.registry import RegistryError, check_name
 from roboglot_caap import served
 from roboglot_caap.cell import Cell, cap_speed, load_cell
 from roboglot_caap.cell import read as cell_read
@@ -75,6 +77,7 @@ SEGMENT_S = 30.0
 FAST = {"arm_deg_s": cap_speed(), "gripper_per_s": cap_speed()}
 WIDE = 300
 """The terminal's width for a command whose rows carry a sha256, so none is folded."""
+GUIDE = Path(__file__).resolve().parents[1] / "docs" / "guides" / "policies.md"
 
 MOVE_AND_BACK = """
 PARAMS = {"t": 2.0}
@@ -206,6 +209,16 @@ def _pass(
         program_sha256=program_sha256(text),
         summary={"segment_s": segment_s},
         **kw,
+    )
+
+
+def _loaded(name: str, text: str | bytes, cell: Cell) -> str:
+    """The line of what the server loaded for the program `name` of `text`, passed on `cell`:
+    each sha256 cut to `served.HASH_CHARS`."""
+    cut = served.HASH_CHARS
+    return (
+        f"{name}.py sha256:{program_sha256(text)[:cut]}, passed on {cell.robot}'s cell "
+        f"sha256:{cell.sha256[:cut]}"
     )
 
 
@@ -529,7 +542,8 @@ async def test_a_file_changed_after_the_start_is_not_what_runs(
     tmp_path: Path, sandbox: Table
 ) -> None:
     base, folder = _ready(tmp_path, {"here": DONE})
-    _pass(load_cell(ROBOT, registry_dir=base), "here", EDITED)
+    cell = load_cell(ROBOT, registry_dir=base)
+    _pass(cell, "here", EDITED)
     with serving(_options(base, folder)) as seam:
         _text(folder / "here.py", EDITED)
         ended, _ = await _play(seam, "here", max_s=SEGMENT_S)
@@ -537,7 +551,7 @@ async def test_a_file_changed_after_the_start_is_not_what_runs(
     assert ended.how == "chunks", ended.reason
     assert record.returned == "done" and record.marks.keys() == {"here"}, record
     assert record.sha256 == program_sha256(DONE) != program_sha256(EDITED)
-    assert seam.info.loaded == [f"program here.py sha256:{program_sha256(DONE)}"]
+    assert seam.info.loaded == [_loaded("here", DONE, cell)]
 
 
 @pytest.mark.serial
@@ -634,7 +648,8 @@ def test_a_task_file_the_policy_flies_plays_the_program_and_the_run_s_record_nam
     summary = json.loads((run_dir / "summary.json").read_text(encoding="utf-8"))
     block = summary["policy"]
     assert block["policy"] == "program:programs" and block["segments"] == 1, block
-    assert block["loaded"] == [f"program move_and_back.py sha256:{program_sha256(FROM_ANYWHERE)}"]
+    cell = load_cell(ROBOT, registry_dir=base)
+    assert block["loaded"] == [_loaded("move_and_back", FROM_ANYWHERE, cell)], block
     assert seam.lines == [seam.said("move_and_back", record)]
     assert "move_and_back.py finished (done)" in seam.lines[0]
     _answered_in_time(seam)
@@ -643,24 +658,32 @@ def test_a_task_file_the_policy_flies_plays_the_program_and_the_run_s_record_nam
 # ── a server started again on other code ───────────────────────────────────────────────
 
 
-def test_a_server_started_again_on_an_edited_file_starts_no_segment_of_it(
-    tmp_path: Path, anywhere: Table
+@pytest.mark.parametrize("again_on", ["an-edited-file", "a-cell-measured-again"])
+def test_a_server_started_again_on_other_code_or_another_cell_starts_no_segment(
+    tmp_path: Path, anywhere: Table, again_on: str
 ) -> None:
-    """The file and its sha256 are in what the server says it loaded, which the client holds
-    every reset to. A server started again on the same port after the file was edited, and
-    passed again, serves a policy of the same name, which the arm was not connected to."""
+    """The file, its sha256 and the cell it passed on are in what the server says it loaded,
+    which the client holds every reset to. A server started again on the same port after the
+    file was edited and passed again, or after the cell was measured again and the file passed
+    on it, serves a policy of the same name, which the arm was not connected to."""
     base, folder = _ready(tmp_path, {"here": DONE})
     options = _options(base, folder)
     with serving(options) as seam:
         client = RemoteRunner(seam.url, token=TOKEN, motors=JOINTS)
         try:
             client.fit_arm(JOINTS, (), {joint: (-180.0, 180.0) for joint in JOINTS}, 0.0)
-            _text(folder / "here.py", EDITED)
-            _pass(load_cell(ROBOT, registry_dir=base), "here", EDITED)
+            if again_on == "an-edited-file":
+                text = EDITED
+                _text(folder / "here.py", text)
+            else:
+                text = DONE
+                _write(base, _arm_cell(speeds={"arm_deg_s": 30.0, "gripper_per_s": 30.0}))
+            cell = load_cell(ROBOT, registry_dir=base)
+            _pass(cell, "here", text)
             again, info = S.served_policy(options)
             try:
                 assert info.policy == seam.info.policy == "program:programs"
-                assert info.loaded == [f"program here.py sha256:{program_sha256(EDITED)}"]
+                assert info.loaded == [_loaded("here", text, cell)] != seam.info.loaded
                 seam.app.info = info
                 with pytest.raises(PolicyMisfit, match="Connect the arm again") as refused:
                     client.reset("here")
@@ -684,6 +707,7 @@ def test_each_file_is_read_once_and_its_text_kept_from_the_start(
     text with its byte-order mark dropped and its line endings made LF, which is what runs."""
     crlf = ("\ufeff" + DONE.replace("\n", "\r\n")).encode("utf-8")
     base, folder = _ready(tmp_path, {"here": DONE, "there": DONE})
+    cell = load_cell(ROBOT, registry_dir=base)
     _text(folder / "there.py", crlf)
     with serving(_options(base, folder)) as seam:
         _text(folder / "here.py", EDITED)
@@ -691,10 +715,7 @@ def test_each_file_is_read_once_and_its_text_kept_from_the_start(
         for name in ("here", "there"):
             program = seam.programs.runners[name]
             assert program.source == DONE and program.sha256 == program_sha256(DONE)
-        assert seam.info.loaded == [
-            f"program here.py sha256:{program_sha256(DONE)}",
-            f"program there.py sha256:{program_sha256(crlf)}",
-        ]
+        assert seam.info.loaded == [_loaded("here", DONE, cell), _loaded("there", crlf, cell)]
     assert program_sha256(crlf) == program_sha256(DONE)
 
 
@@ -712,20 +733,42 @@ def test_the_start_says_the_cell_and_each_program_with_its_hash_and_its_pass_s_s
             ("cell", f"{ROBOT}'s, {cell.path}, sha256:{cell.sha256}"),
             (
                 "program",
-                f"here.py sha256:{program_sha256(DONE)}, its dry run passed against a segment "
-                "of 12.5 s",
+                f"here.py sha256:{program_sha256(DONE)}, its dry run passed on {ROBOT}'s cell "
+                "against a segment of 12.5 s",
             ),
             (
                 "program",
-                f"there.py sha256:{program_sha256(MOVE_AND_BACK)}, its dry run passed against a "
-                "segment of 30 s",
+                f"there.py sha256:{program_sha256(MOVE_AND_BACK)}, its dry run passed on "
+                f"{ROBOT}'s cell against a segment of 30 s",
             ),
+        )
+        assert built.loaded == [_loaded("here", DONE, cell), _loaded("there", MOVE_AND_BACK, cell)]
+        assert built.loaded[0] == (
+            f"here.py sha256:{program_sha256(DONE)[:16]}, passed on arm-01's cell "
+            f"sha256:{cell.sha256[:16]}"
         )
         assert built.runners["here"].budget_s == 12.5 and built.runners["there"].budget_s == 30
     finally:
         built.close()
     assert info.policy == "program:programs" and info.n_action_steps == wire.MAX_CHUNK
     assert info.latency_s == 0 and info.cameras == {} and info.rate_hz == 10
+
+
+def test_the_guide_s_longest_wait_for_a_run_turned_away_is_a_program_server_s_lease(
+    tmp_path: Path, anywhere: Table
+) -> None:
+    """The guide tells a run turned away by a live session first to start the server again,
+    then the longest it waits, which is the lease a program server holds a session for, from
+    what the server says of itself (`session_lease_s`): a change to either moves the guide."""
+    base, folder = _ready(tmp_path, {"here": DONE})
+    built, info = S.served_policy(_options(base, folder))
+    built.close()
+    guide = GUIDE.read_text(encoding="utf-8").split("\n## A program of your own\n", 1)[1]
+    section = " ".join(guide.split("\n## ", 1)[0].split())
+    first = r"stop the server with Ctrl-C and start it again, or wait up to (\d+) s\."
+    said = re.search(first, section)
+    assert said is not None, section
+    assert int(said.group(1)) == math.ceil(S.session_lease_s(info))
 
 
 def test_eight_programs_are_served_and_nine_are_refused(tmp_path: Path, anywhere: Table) -> None:
@@ -775,7 +818,7 @@ def test_hidden_files_folders_and_other_files_in_the_folder_are_not_programs(
     (folder / "sub.py").mkdir()
     built, info = S.served_policy(_options(base, folder))
     built.close()
-    assert info.loaded == [f"program here.py sha256:{program_sha256(DONE)}"]
+    assert info.loaded == [_loaded("here", DONE, load_cell(ROBOT, registry_dir=base))]
     one, _ = S.served_policy(_options(base, folder / "here.py"))
     one.close()
     assert isinstance(one, served.ServedPrograms) and one.label == "here.py"
@@ -850,7 +893,36 @@ def test_a_path_from_the_home_folder_is_served(
     built, info = S.served_policy(_options(base, "~/programs"))
     built.close()
     assert info.policy == "program:programs", info.policy
-    assert info.loaded == [f"program here.py sha256:{program_sha256(DONE)}"]
+    assert info.loaded == [_loaded("here", DONE, load_cell(ROBOT, registry_dir=base))]
+
+
+def test_what_the_server_loaded_fits_the_wire_with_the_longest_names(
+    tmp_path: Path, anywhere: Table
+) -> None:
+    """A line of what the server loaded says a program's name and an arm's, and two sha256s cut
+    short. With the longest name each may have it is still one the wire carries, and the start
+    says both sha256s whole."""
+    robot = "a"
+    with contextlib.suppress(RegistryError):
+        while check_name(robot + "a"):
+            robot += "a"
+    name = "p" * served.MAX_NAME_CHARS
+    base = _registry(tmp_path / "registry", name=robot)
+    _write(base, _arm_cell(robot=robot), robot=robot)
+    folder = tmp_path / "programs"
+    folder.mkdir()
+    _text(folder / f"{name}.py", DONE)
+    cell = load_cell(robot, registry_dir=base)
+    _pass(cell, name, DONE)
+    options = S.ServeOptions(policy=f"program:{folder}", robot=robot, registry_dir=str(base))
+    built, info = S.served_policy(options)  # the wire's PolicyInfo holds each line to its limit
+    built.close()
+    assert isinstance(built, served.ServedPrograms)
+    (line,) = info.loaded
+    assert line == _loaded(name, DONE, cell) and len(line) <= wire.MAX_TEXT_CHARS, len(line)
+    assert len(robot) > len(ROBOT) and len(robot) + len(name) > wire.MAX_TEXT_CHARS // 2
+    (_, cell_row), (_, program_row) = built.start_rows
+    assert cell.sha256 in cell_row and program_sha256(DONE) in program_row, built.start_rows
 
 
 @pytest.mark.parametrize(
@@ -935,6 +1007,38 @@ def test_a_pass_for_another_cell_another_hash_or_another_version_opens_no_server
         _pass(cell, "here", DONE, version="0.0.1")
     said = _refused(_options(base, folder))
     assert said.startswith("here.py has passed no dry run on arm-01's cell as it is now"), said
+
+
+def test_the_passes_are_held_to_the_roboglot_caap_read_once_at_the_start(
+    tmp_path: Path, anywhere: Table, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The roboglot-caap a pass is held to is read once, first, and held for every program, so a
+    source that changes after it, here between one read and the next, changes no pass that
+    counts: each program's pass by the version read first lets it in, and a pass by the changed
+    one alone lets in nothing, with the refusal naming the version the server started with."""
+    started, changed = "0.37.0+src.000000000000", "0.37.0+src.111111111111"
+    reads: list[str] = []
+
+    def version() -> str:
+        reads.append(changed if reads else started)
+        return reads[-1]
+
+    monkeypatch.setattr(served, "caap_version", version)
+    base, folder = _ready(tmp_path, {"here": DONE, "there": MOVE_AND_BACK}, passed=[])
+    cell = load_cell(ROBOT, registry_dir=base)
+    for name, text in (("here", DONE), ("there", MOVE_AND_BACK)):
+        _pass(cell, name, text, version=started)
+    built, _ = S.served_policy(_options(base, folder))
+    built.close()
+    assert isinstance(built, served.ServedPrograms) and set(built.runners) == {"here", "there"}
+    assert reads == [started], "read once"
+    reads.clear()
+    _text(folder / "there.py", EDITED)
+    _pass(cell, "there", EDITED, version=changed)
+    said = _refused(_options(base, folder))
+    assert said.startswith(
+        f"there.py has passed no dry run on {ROBOT}'s cell as it is now, by roboglot-caap {started}"
+    ), said
 
 
 # ── the sandbox, and the seam the arm's senses come through ──────────────────────────────
@@ -1167,8 +1271,11 @@ def test_serve_says_the_cell_each_program_and_the_flag_the_arm_needs(
     assert "program:programs at http://127.0.0.1:" in out, out
     assert f"cell {ROBOT}'s, {cell.path}, sha256:{cell.sha256}" in out, out
     for name, text in (("here", DONE), ("move_and_back", MOVE_AND_BACK)):
-        row = f"program {name}.py sha256:{program_sha256(text)}, its dry run passed against a "
-        assert row + "segment of 30 s" in out, out
+        row = (
+            f"program {name}.py sha256:{program_sha256(text)}, its dry run passed on {ROBOT}'s "
+            "cell against a segment of 30 s"
+        )
+        assert row in out, out
     assert "give the arm --no-async-chunks" in out, out
 
 
@@ -1210,7 +1317,8 @@ def test_check_describes_a_program_server_and_refuses_to_bench_it(
     out = plain_text(described.output)
     assert described.exit_code == 0, described.output
     assert "features whatever the arm has (a program)" in out, out
-    assert f"loaded program here.py sha256:{program_sha256(DONE)}" in out, out
+    cell = load_cell(ROBOT, registry_dir=base)
+    assert f"loaded {_loaded('here', DONE, cell)}" in out, out
     said = plain_text(benched.output)
     assert benched.exit_code == 1, benched.output
     assert "--bench streams zeros and noise to program:programs, which measure nothing" in said

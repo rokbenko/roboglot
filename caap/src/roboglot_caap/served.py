@@ -11,14 +11,16 @@ and anything that stops it is a `NotServed` that says what to do:
 - **Read once, named by hash.** Each file is read once and its text kept, and never read again,
   so a file changed after the start is not what runs. Its sha256 by CaaP's rule
   (`roboglot_caap.passes.program_sha256`) is said at the start and in what the server says it
-  loaded (`loaded_line`), which the arm's record keeps and its client holds every reset to: a
-  server started again with other code is refused until the arm connects again.
+  loaded (`loaded_line`), with the cell it passed on, which the arm's record keeps and its
+  client holds every reset to: a server started again with other code, or on another cell, is
+  refused until the arm connects again.
 - **No cell, no program.** The arm's cell is read once too (`load_cell`), and gives the skills and
   the planner everything they take (`skills_inputs`), fresh for each program.
 - **No pass, no program.** Each program needs a pass of a dry run of its own text on this cell as
-  it is, by this roboglot-caap (`passed_segments`). The refusal names every file without one, and
-  the command that gives one. A program runs with the arm's time of the segment its pass was
-  checked against, which the start says, since the server never learns the arm's task file.
+  it is, by this roboglot-caap, whose version is read once, first (`passed_segments`). The
+  refusal names every file without one, and the command that gives one. A program runs with the
+  arm's time of the segment its pass was checked against, which the start says, since the server
+  never learns the arm's task file.
 - **What the joints cannot say**, where the cube is and whether the jaws hold it, comes from the
   arm's `Senses`, one for each program's runner, through one seam (`arm_senses`).
 
@@ -54,8 +56,12 @@ MAX_PROGRAMS = MAX_LOADED
 carries at most `MAX_LOADED` of those."""
 SUFFIX = ".py"
 MAX_NAME_CHARS = 64
-"""The longest name a program may have, well inside a line of what the server loaded, which says
-it with its sha256 and which the wire holds to `MAX_TEXT_CHARS`."""
+"""The longest name a program may have: a line of what the server loaded says it, with the arm's
+name and two sha256s cut to `HASH_CHARS`, inside the wire's `MAX_TEXT_CHARS`."""
+HASH_CHARS = 16
+"""How many hex digits of a sha256, 64 bits, a line of what the server loaded keeps of the
+program's and of its cell's. Both whole, with a program's longest name and an arm's, would not
+fit the wire's `MAX_TEXT_CHARS`, and the start says both whole."""
 NAME = re.compile(rf"[A-Za-z_][A-Za-z0-9_]{{0,{MAX_NAME_CHARS - 1}}}\Z")
 NAME_RULE = (
     f"a letter or _ first, then letters, digits and _, all ASCII and {MAX_NAME_CHARS} at most, "
@@ -103,10 +109,17 @@ class Program:
         return self.path.name
 
 
-def loaded_line(program: Program) -> str:
+def loaded_line(program: Program, cell: Cell) -> str:
     """How the server says it loaded `program`, a line of `loaded` on the wire: the file and its
-    sha256, which the arm's record keeps."""
-    return f"program {program.file} sha256:{program.sha256}"
+    sha256, and the cell it passed its dry run on, the arm's name and the cell's sha256. The
+    arm's record keeps it, and the arm's client holds every reset to it, so a server started
+    again with other code, on a cell measured again or for another arm, is refused until the arm
+    connects again. Each sha256 is cut to `HASH_CHARS`, so the line fits the wire's
+    `MAX_TEXT_CHARS` with the longest names, and the start says both whole."""
+    return (
+        f"{program.file} sha256:{program.sha256[:HASH_CHARS]}, passed on {cell.robot}'s cell "
+        f"sha256:{cell.sha256[:HASH_CHARS]}"
+    )
 
 
 def _shown(path: Path) -> str:
@@ -246,16 +259,22 @@ def _sandbox_check(programs: Sequence[Program]) -> None:
 
 
 def passed_segments(
-    programs: Sequence[Program], cell: Cell, registry_dir: str | Path | None = None
+    programs: Sequence[Program],
+    cell: Cell,
+    registry_dir: str | Path | None = None,
+    *,
+    version: str | None = None,
 ) -> dict[str, float]:
     """Each program's segment, by name: the seconds of the segment its latest pass on `cell` was
     checked against, which is the arm's time the program runs with. The server never learns the
     task file the arm runs, since a segment's reset carries only its instruction, so a segment
     shorter than that ends the program under it, and the start says each one for a person to
-    see. A program with no pass of its own text on this cell as it is now, by this
-    roboglot-caap, stops the server, and the refusal names every file without one and the
-    command that gives it one, `--registry-dir` with it where the arm is in another registry."""
-    segments = {program.name: _segment_of(program, cell) for program in programs}
+    see. A program with no pass of its own text on this cell as it is now, by the roboglot-caap
+    `version` (the one installed unless given), stops the server, and the refusal names every
+    file without one and the command that gives it one, `--registry-dir` with it where the arm
+    is in another registry."""
+    held = version or caap_version()
+    segments = {program.name: _segment_of(program, cell, held) for program in programs}
     missing = [program for program in programs if segments[program.name] is None]
     if missing:
         where = "" if registry_dir is None else f" --registry-dir {_shown(Path(registry_dir))}"
@@ -266,22 +285,23 @@ def passed_segments(
         files = _listed([p.file for p in missing])
         raise NotServed(
             f"{files} {'has' if len(missing) == 1 else 'have'} passed no dry run on "
-            f"{cell.robot}'s cell as it is now, by roboglot-caap {caap_version()}, and a program "
+            f"{cell.robot}'s cell as it is now, by roboglot-caap {held}, and a program "
             f"reaches the arm only after one: run {commands}, TASK being the task file it will "
             "run under"
         )
     return {name: seconds for name, seconds in segments.items() if seconds is not None}
 
 
-def _segment_of(program: Program, cell: Cell) -> float | None:
-    """The segment the latest pass of `program` on `cell` as it is, by this roboglot-caap, was
-    checked against, or None where it has none: the one question this module asks of the record
-    of passes."""
-    # TODO(C, step 4): `found = latest_pass(program.sha256, cell)` and `found.segment_s`, from
-    # C's record, in place of this scan, which guesses at where a pass keeps its segment.
-    if not has_passed(program.sha256, cell):
+def _segment_of(program: Program, cell: Cell, version: str) -> float | None:
+    """The segment the latest pass of `program` on `cell` as it is, by the roboglot-caap
+    `version`, was checked against, or None where it has none: the one question this module asks
+    of the record of passes."""
+    # TODO(C, step 4): `found = latest_pass(program.sha256, cell, version=version)` and
+    # `found.segment_s`, from C's record, in place of this scan, which guesses at where a pass
+    # keeps its segment.
+    if not has_passed(program.sha256, cell, version=version):
         return None
-    key = (program.sha256, cell.sha256, cell.robot, caap_version())
+    key = (program.sha256, cell.sha256, cell.robot, version)
     seconds = None
     for found in passes(cell.registry):
         if (found.program_sha256, found.cell_sha256, found.robot, found.version) == key:
@@ -297,9 +317,10 @@ def _seconds(value: object) -> float | None:
     return None
 
 
-def checked_against(seconds: float) -> str:
-    """The segment a program's dry run was checked against, as the start says it."""
-    return f"its dry run passed against a segment of {seconds:g} s"
+def checked_against(cell: Cell, seconds: float) -> str:
+    """The cell a program's dry run passed on and the segment it was checked against, as the
+    start says them."""
+    return f"its dry run passed on {cell.robot}'s cell against a segment of {seconds:g} s"
 
 
 # ── the arm's senses ────────────────────────────────────────────────────────────────────
@@ -337,8 +358,8 @@ class ServedPrograms:
     program its instruction names, the instruction stripped and matched whole. A segment of
     another program, or one that names none, stops the program that ran before without waiting
     for it. `label` is what the server says it serves after `program:`, `loaded` a line a
-    program, and `start_rows` what the server says at its start: the cell, and each program's
-    sha256 and the segment its pass was checked against."""
+    program (`loaded_line`), and `start_rows` what the server says at its start: the cell, and
+    each program's sha256, the cell it passed on and the segment its pass was checked against."""
 
     def __init__(
         self,
@@ -346,18 +367,22 @@ class ServedPrograms:
         programs: Sequence[Program],
         runners: Mapping[str, ProgramRunner],
         start_rows: Sequence[tuple[str, str]] = (),
+        loaded: Sequence[str] = (),
     ) -> None:
         if not programs or {p.name for p in programs} != set(runners):
             raise ValueError("every program needs a runner, and every runner a program")
+        if loaded and len(loaded) != len(programs):
+            raise ValueError("what the server loaded is a line a program")
         self.label = label
         self.programs = tuple(programs)
         self.runners = dict(runners)
         self.start_rows = tuple(start_rows)
+        self._loaded = tuple(loaded)
         self._current: ProgramRunner | None = None
 
     @property
     def loaded(self) -> list[str]:
-        return [loaded_line(program) for program in self.programs]
+        return list(self._loaded)
 
     def reset(self, instruction: str) -> None:
         name = str(instruction).strip()
@@ -412,9 +437,13 @@ def serve_programs(
     """The programs `where` names, built to be served on `robot`, or a `NotServed` (the module's
     docstring, in its order). `registry_dir` is the registry the arm is in, `say` is handed each
     episode's line once it is over, and `senses` builds the arm's `Senses` from its cell, once for
-    each program's runner, `arm_senses` unless a caller gives its own."""
+    each program's runner, `arm_senses` unless a caller gives its own.
+
+    The roboglot-caap every pass is held to is read once, first, and held for every program: a
+    source edited after that, while the server starts or serves, moves no pass in or out."""
     if (refusal := sandbox_refusal()) is not None:
         raise NotServed(refusal)
+    version = caap_version()
     label = served_label(where)
     programs = read_programs(where)
     _sandbox_check(programs)
@@ -422,7 +451,7 @@ def serve_programs(
         cell = load_cell(robot, registry_dir=registry_dir)
     except CellError as e:
         raise NotServed(f"a program runs on its arm's cell, and {e}") from None
-    segments = passed_segments(programs, cell, registry_dir)
+    segments = passed_segments(programs, cell, registry_dir, version=version)
     sensed = senses or arm_senses
     rows = [("cell", f"{cell.robot}'s, {cell.path}, sha256:{cell.sha256}")]
     runners: dict[str, ProgramRunner] = {}
@@ -442,9 +471,10 @@ def serve_programs(
         except (TypeError, ValueError) as e:
             _close(runners)
             raise NotServed(f"{program.path} cannot be run: {e}") from None
-        said = checked_against(segment_s)
+        said = checked_against(cell, segment_s)
         rows.append(("program", f"{program.file} sha256:{program.sha256}, {said}"))
-    return ServedPrograms(label, programs, runners, rows)
+    loaded = [loaded_line(program, cell) for program in programs]
+    return ServedPrograms(label, programs, runners, rows, loaded)
 
 
 def _close(runners: Mapping[str, ProgramRunner]) -> None:
@@ -467,6 +497,7 @@ def _teller(
 
 
 __all__ = [
+    "HASH_CHARS",
     "MAX_PROGRAMS",
     "NAME_RULE",
     "NotServed",

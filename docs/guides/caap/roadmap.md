@@ -210,6 +210,7 @@ policy. Reinforcement learning waits for contact tasks that code cannot do.
 | Gate 2 | Roboglot's pilot, given the skills as tools, finishes failed episodes as often as [CaaP's supervisor did](results.md#when-a-program-gave-up-caaps-supervisor) | needs a simulated follower whose world outlives a segment |
 | Self-contact | CaaP's planner never checks the arm against itself. Near the base, the wrist camera's mount can meet the shoulder | [ADR-0082](../../adr/0082-the-test-bench-is-the-real-backend-over-a-simulated-follower.md). The cell is to keep plans away from the base until a check exists |
 | Speed | through Roboglot the arm reaches about 30 degrees a second. CaaP's planner allowed 60 by default, and 36 and 78 in its runs on the arm. A faster rule for programs is a safety change with a record of its own | measure first |
+| A server names its arm's cell, and the arm's client refuses a server that names another arm's, when a second arm is registered | a program server is started for one arm, and each line of what it loaded names the arm whose cell its program passed on. The server cannot see which arm connects, and the arm's client checks none of it, so another arm's run pointed at the server is not refused | not built. It costs a safety change in the arm's package with a record of its own, and one `loaded` entry |
 
 ## CaaP 0.1's own roadmap
 

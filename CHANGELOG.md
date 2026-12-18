@@ -35,11 +35,12 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
 - **`roboglot policy serve --policy program:PATH --robot NAME` serves Python programs on one arm's
   cell, and refuses every program for now.** PATH is a `.py` file or a folder of up to 8, each
   program named by its file, and `--robot` names the registered SO-101 whose cell the server
-  reads. Each file is read once, at the start, and named by its sha256, which the start prints
-  and the run's record keeps as what the server loaded. Each must have passed a dry run on that
-  cell as it is now, by the roboglot-caap installed, or the server names the files and the
-  command that gives a pass. A segment's instruction names the program it runs, and the server
-  says as each episode ends whether the program finished, which `manipulate`, ok on its time
+  reads. Each file is read once, at the start, and named by its sha256, which the start prints.
+  What the server loaded, which the run's record keeps, is a line a program naming its file and the
+  arm whose cell it passed on, with the start of each sha256. Each program must have passed a dry
+  run on the arm's cell as it is now, by the roboglot-caap installed, or the server names the files
+  and the command that gives a pass. A segment's instruction names the program it runs, and the
+  server says as each episode ends whether the program finished, which `manipulate`, ok on its time
   either way, cannot. Until `roboglot caap check` gives a pass and something answers what a
   program asks of the world on the arm, the server refuses every program at its start, as it
   does on Linux and macOS, where the sandbox starts none
@@ -49,6 +50,14 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   and the passes are on the laptop, and `policy check --bench` refuses a server of programs. A
   server started again under the same name that has loaded something else, as one of programs
   does on edited files, is now said to be that when the arm's next segment is refused.
+
+### Changed
+
+- **A run that `roboglot policy serve` turns away while another client's session is live is told
+  first how to get in at once.** Most often that session is the arm's own, left by a run that was
+  killed, so the refusal says first to stop the server with Ctrl-C and start it again, and then
+  the longest the wait can be, where it said when to try again. A server of programs keeps a
+  quiet session in use for over a hundred seconds.
 
 ### Fixed
 

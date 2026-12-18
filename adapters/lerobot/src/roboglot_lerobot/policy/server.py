@@ -615,6 +615,28 @@ def session_lease_s(info: wire.PolicyInfo) -> float:
     return info.n_action_steps / info.rate_hz + FIRST_CHUNK_S
 
 
+def _busy(quiet_s: float, inferring_s: float | None, lease_s: float) -> str:
+    """Why a reset is refused while another client's session, held for `lease_s` after its last
+    answered request, is live: that request `quiet_s` ago, or a step of its inferring for
+    `inferring_s` that its client may still be waiting for. Most often the session is the
+    person's own, left by an arm whose process ended without ending it, and a program's lease is
+    over a hundred seconds. So it says first what lets the arm in at once, the server started
+    again, and then the longest the wait can be: the rest of the lease, or with a step
+    inferring, the rest of its client's patience and a whole lease, since the step's answer
+    starts the lease again. Said short, since a client shows the first 200 characters of a
+    refusal."""
+    if inferring_s is None:
+        last, left = f"its last request {quiet_s:.1f} s ago", lease_s - quiet_s
+    else:
+        last = f"a step of its inferring for {inferring_s:.1f} s"
+        left = ABANDONED_S - inferring_s + lease_s
+    return (
+        f"another client's session is live, {last}: stop the server with Ctrl-C and start it "
+        f"again, or wait up to {math.ceil(left)} s. If another arm uses it, serve this one on "
+        "another --port"
+    )
+
+
 @dataclass
 class _Session:
     id: str
@@ -922,24 +944,7 @@ class PolicyServer:
         waited = inferring is not None and inferring < ABANDONED_S
         if not waited and quiet >= self.lease_s:
             return
-        if inferring is not None and waited:
-            # in so long, its client has given up on the step: said short, since a client
-            # shows the first 200 characters of a refusal
-            left = max(ABANDONED_S - inferring, self.lease_s - quiet)
-            last, again = (
-                f"a step of its inferring for {inferring:.1f} s",
-                f"in {math.ceil(left)} s",
-            )
-        else:
-            last, again = (
-                f"its last request {quiet:.1f} s ago",
-                f"once it has been quiet {math.ceil(self.lease_s)} s",
-            )
-        raise Refused(
-            409,
-            f"another client's session is live, {last}: a reset would end a segment an arm may "
-            f"be driving through it. Try again {again}, or serve on another --port",
-        )
+        raise Refused(409, _busy(quiet, inferring if waited else None, self.lease_s))
 
     def _observation(self, session: _Session, request: wire.StepRequest) -> Observation:
         """The step as the runner sees it: `<motor>.pos` for every motor and each camera's frame
