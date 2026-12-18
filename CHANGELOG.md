@@ -116,6 +116,18 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   while a step of its infers, until that step ends and then up to a whole lease, since the step's
   end starts the lease again and no server knows how long a step will take. A server of programs
   keeps a quiet session in use for over a hundred seconds.
+- **The AlohaMini is read at `92b05d1` (2026-12-17), where it was read at `d78dd5c`.** Upstream's
+  host there holds an arm joint that strains and makes no headway, against something or under too
+  heavy a load, where it reads, until a goal for it comes back the other way or the host restarts.
+  It ends for the over-current of a wheel or the lift, no longer for an arm's. Nothing Roboglot
+  sends changes for it. To Roboglot a held joint is one that met something, and `move_joints` says
+  where it stopped. A hold set between two commands moves the time the host says it last wrote the
+  arms, as a hand's hold already did, which can only make a stop read as taken sooner. Roboglot's
+  own host, the README's table of real robots and the AlohaMini's pages name `92b05d1` now, and the
+  pages say what the host does. The nightly drift check read the older host's 30 Hz loop as
+  changed every night, as its ref quoted a line of `ab4462b` that upstream's main no longer has.
+  The ref names the commit that made it 50 now, and a test holds every file ref to a module's own
+  repository at the module's pin. None of it has run on a robot.
 
 ### Fixed
 

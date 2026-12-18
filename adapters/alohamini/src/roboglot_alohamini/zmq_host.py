@@ -31,7 +31,9 @@ real:
   one Roboglot can stop what another started, and reads whose the robot is before it says it did
   something (`_anothers`).
 - **The host exits on its own**, after 6000 s or after an over-current trip that calls
-  `sys.exit(1)`. Both look the same from here, so both surface as staleness.
+  `sys.exit(1)`: a wheel's or the lift's, and on a host from before 92b05d1 (2026-12-17) an arm's
+  as well (`up.ARM_OVERCURRENT_IS_ONLY_WARNED_OF`). Both look the same from here, so both surface
+  as staleness.
 - **Nothing Roboglot reads is timestamped**, and upstream's own client serves its cache on a
   timeout, where the cached state starts empty. Roboglot tracks a sequence and only surfaces a
   reading that actually advanced it.
@@ -114,9 +116,9 @@ OLDER_HOST_CYCLE_S = 1.0 / min(
     float(up.MAX_LOOP_FREQ_HZ.name), float(up.OLDER_MAX_LOOP_FREQ_HZ.name)
 )
 """One cycle of the slowest host a stop is said to in an older host's words: those ran at 30 Hz
-until 2026-08-29 and at 50 since (`up.OLDER_MAX_LOOP_FREQ_HZ`, `up.MAX_LOOP_FREQ_HZ`), and a host
-that has not answered yet is spoken to as one of them. Each takes the newest command once a cycle,
-so two words of one stop this far apart are taken in two cycles, whichever host it is."""
+on main until 2026-09-09 and at 50 since (`up.OLDER_MAX_LOOP_FREQ_HZ`, `up.MAX_LOOP_FREQ_HZ`), and
+a host that has not answered yet is spoken to as one of them. Each takes the newest command once a
+cycle, so two words of one stop this far apart are taken in two cycles, whichever host it is."""
 HOLD_READ_S = 0.2
 """How long a stop looks for a reading from after it began, once the wheels and the lift are
 stopped: a request and its reply, where an older host answers one request a cycle at 30 Hz and a

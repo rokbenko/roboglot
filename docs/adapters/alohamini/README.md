@@ -8,8 +8,8 @@ materials says so. It is Roboglot's second bimanual body and its first with a li
 
 * **Upstream.** [liyiteng/lerobot_alohamini](https://github.com/liyiteng/lerobot_alohamini),
   Apache-2.0, pinned at
-  [`d78dd5c`](https://github.com/liyiteng/lerobot_alohamini/tree/d78dd5c0ee563566266d118538f77ba5bbe5c7c9)
-  (`main`, 2026-11-19; read 2026-12-03).
+  [`92b05d1`](https://github.com/liyiteng/lerobot_alohamini/tree/92b05d1a3978577fa87f84f6ed0f17beed8e4c8b)
+  (`main`, 2026-12-17; read 2026-12-18).
 * **The hardware repository** [liyiteng/AlohaMini](https://github.com/liyiteng/AlohaMini)
   (`17c6a98d`) holds the CAD and the BOM and no software Roboglot uses.
 * **Every name Roboglot spells** lives in
@@ -19,7 +19,7 @@ materials says so. It is Roboglot's second bimanual body and its first with a li
 > **Which host to run on the robot.** The one at the pin, upstream's `main` as Roboglot read it:
 >
 > ```bash
-> git -C lerobot_alohamini checkout d78dd5c0ee563566266d118538f77ba5bbe5c7c9
+> git -C lerobot_alohamini checkout 92b05d1a3978577fa87f84f6ed0f17beed8e4c8b
 > ```
 >
 > Roboglot speaks to two kinds of host, and tells them apart by itself.
@@ -312,6 +312,16 @@ same on every one, and moves nothing on one that leaves the arms alone:
 
 A newer host's watchdog waits for a first command, and frees the robot for another client as it fires.
 
+A host from `92b05d1` (2026-12-17) on also holds an arm joint that strains and makes no headway,
+against something or under a load too heavy for it, where it reads. Its log says so, in a line that
+starts `Joint stall suspected` and ends `until the command reverses`. The hold stays once what
+stopped the joint has gone, and into later sessions, until a goal for it comes at least a unit back
+the other way or the host restarts. An arm's over-current no longer ends that host, as a wheel's or
+the lift's still does.
+
+Roboglot reads neither. To it a held joint is one that met something, said as above each time it is
+sent on the same way. Sent back the other way, it goes.
+
 ### What a stop and the heartbeat can know
 
 The command socket takes a send whether anything reads it or not, and ZeroMQ says nothing of a peer
@@ -372,7 +382,7 @@ observation's key set and drops `move_joints`, `gripper` and `home_arms`. That l
 rather than eleven: `report_state`, `stop`, `move`, `lift`, `observe`, `go_to`, `search_scan` and
 `approach_and`. The lift survives because it is not an arm.
 
-## VERIFIED (read from upstream source on 2026-12-03, at `d78dd5c`)
+## VERIFIED (read from upstream source on 2026-12-18, at `92b05d1`)
 
 Read there, and at every commit to the same files back to `ab4462b`, the one Roboglot read first, on
 2026-09-05. Where an older host does something else that Roboglot still reckons with, the row says so.
@@ -387,7 +397,7 @@ Read there, and at every commit to the same files back to `ab4462b`, the one Rob
 | Request/reply | `recv_multipart / send_multipart` | a token out, `[token, state, name, jpeg, ...]` back, the request read before the motors |
 | Which host it is | `"_safety"` | in the state since 2026-09-11 and not before: which stop to send |
 | Who has control | `"control_owner": command_owner.owner` | nobody, a client by its name, or `legacy` for one that gives none |
-| When it last wrote the arms | `"accepted_at_monotonic_s": self._arm_sent_at` | with each command it takes once it has arm goals, and as its current protection changes one: a stop is not over while it is older than what stands |
+| When it last wrote the arms | `"accepted_at_monotonic_s": self._arm_sent_at` | with each command it takes once it has arm goals, and as its current protection changes one, a hand's hold or, from `92b05d1` on, a joint's: a stop is not over while it is older than what stands |
 | One client at a time | `if self.owner is not None and self.owner != client:` | another's command is dropped without a word |
 | A client with no name | `metadata.get("client_id", "legacy")` | Roboglot, and so one Roboglot can stop what another started |
 | Checked whole | `if key not in robot.action_features or not math.isfinite(numeric_value):` | one bad key loses the command; an older host takes what it knows |
@@ -401,7 +411,7 @@ Read there, and at every commit to the same files back to `ab4462b`, the one Rob
 | Watchdog and the arms | `hold_action` | every arm joint is sent to where it reads, before that, since 2026-09-08; a host from before leaves the arms alone |
 | Host lifetime | `6000` s | then it disconnects and exits |
 | Host loop | `50` Hz | one thread, with the JPEGs on others |
-| An older host's loop | `30` Hz | until 2026-08-29, and 50 Hz from then: a stop's words to an older host go a cycle of the slower apart |
+| An older host's loop | `30` Hz | on main until 2026-09-09, and 50 Hz from then: a stop's words to an older host go a cycle of the slower apart |
 | Client poll | `200` ms | must exceed one host cycle |
 | Connect timeout | `5` s | there is no hello: a handshake is the first observation |
 | State keys | `AlohaMini._state_ft` | both arms, three velocities, the lift height |
@@ -430,7 +440,9 @@ Read there, and at every commit to the same files back to `ab4462b`, the one Rob
 | Stop skips the arms | `AlohaMini.stop_motion` | base plus lift, nothing else |
 | Disconnect goes limp | `AlohaMini.disconnect` | Roboglot never sends it |
 | Torque is never enabled | `# self.left_bus.enable_torque()` | and the right arm's, both commented out |
-| Over-current kills the host | `sys.exit(1)` | after 0.65 s at twice a motor's rated current, or 0.08 s near its stall; on an older host after 20 reads running over 2000 mA |
+| Over-current kills the host | `sys.exit(1)` | after 0.65 s at twice a wheel's or the lift's rated current, or 0.08 s near its stall, and an arm's as well on a host from before `92b05d1`; on an older host after 20 reads of any motor running over 2000 mA |
+| An arm's over-current | `if name.startswith("arm_"):` | from `92b05d1` on only warned of, once a second, and the host goes on |
+| A joint that makes no headway | `self._joint_hold_goal[motor] = hold_goal` | from `92b05d1` on held where it reads, against something or under too heavy a load, until a goal comes for it back the other way or the host restarts; Roboglot does not read which joints are held |
 | Current limits | `_MOTOR_CURRENT_RATINGS_MA` | rated and stall for each servo; a gripper goes no further at 500 mA; raw counts scale by 6.5 |
 | Turn rate unit | `theta_cmd  : Rotational velocity (deg/s)` | Roboglot converts from rad/s |
 | Sign convention | `velocity_vector = np.array([-x, -y, theta_rad])` | negated on both paths, so they agree with each other |
@@ -478,6 +490,7 @@ What most needs a real robot:
 
 * how the lift comes to rest when a stop holds it at a height, and how far it goes first
 * whether a closed hand lets go a second after the last command
+* whether a joint that strains and makes no headway is held there, and goes again when sent back
 * whether `+x` is physically forward
 * the camera colour order
 * how fast the lift actually travels

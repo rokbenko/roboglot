@@ -615,9 +615,9 @@ _CONNECT: dict[str, dict[str, Connect]] = {
             example="tcp://192.168.1.50:5555",
             camera="From the host's replies. A camera URL is not read.",
             on_robot="Roboglot's host wrapper from `bridge/alohamini`, or upstream's host, both "
-            "at the commit Roboglot read, `d78dd5c`.",
+            "at the commit Roboglot read, `92b05d1`.",
             first="Calibrate the robot and install upstream on it at "
-            "`d78dd5c0ee563566266d118538f77ba5bbe5c7c9`, not its newest release, whose host "
+            "`92b05d1a3978577fa87f84f6ed0f17beed8e4c8b`, not its newest release, whose host "
             "Roboglot cannot read. Then start the host and reach it through an ssh tunnel.",
             docs="docs/adapters/alohamini/README.md",
         ),

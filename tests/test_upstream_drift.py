@@ -1883,6 +1883,20 @@ def test_every_real_ref_is_a_file_or_a_page_the_script_knows_how_to_skip() -> No
             assert not a_file.match(ref.source), f"{module.__name__}.{name}: {ref.source}"
 
 
+def test_a_file_ref_to_a_modules_own_repository_cites_its_pin() -> None:
+    """The nightly compares a file ref with the branch or tag its module's pin tracks, whatever
+    commit the ref names, so one that quotes a line an older commit of the module's own repository
+    has, and the branch no longer does, reads as changed every night. The AlohaMini's older loop
+    rate, a ref at ab4462b, did so from the night it was added. An older commit is named in a
+    note, or cited as a commit, which the script does not fetch."""
+    script = _script()
+    for module, _allowed, _prefixes in SUITE_ROWS:
+        own = script.primary_of(module)
+        files, _elsewhere = script.cited_of(module)
+        older = [f"{c.ref} at {c.sha[:7]}" for c in files if c.repo == own and c.sha != module.PIN]
+        assert not older, f"{module.__name__}: {older}"
+
+
 @pytest.mark.parametrize(
     ("module_name", "attribute", "expected"),
     [
