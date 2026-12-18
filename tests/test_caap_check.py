@@ -16,6 +16,7 @@ import math
 import re
 import sys
 from collections.abc import Mapping, Sequence
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -29,7 +30,7 @@ from roboglot_caap import check as C
 from roboglot_caap.cell import CellSenses, cap_speed, load_cell, skills_inputs
 from roboglot_caap.cell.read import Cell
 from roboglot_caap.hashing import program_sha256
-from roboglot_caap.passes import latest_pass, passes_path
+from roboglot_caap.passes import ArmCode, latest_pass, passes_path
 from roboglot_caap.runner.policy_host import SandboxRefused, sandbox_refusal
 from roboglot_caap.runner.program import RATE_HZ
 from roboglot_caap.runner.sandbox import check_ast
@@ -606,6 +607,55 @@ def test_a_check_on_source_its_process_did_not_load_plays_nothing(
     assert host.skills is None, "the program played"
 
 
+@pytest.mark.parametrize("lerobot", ["0.7.1", None], ids=["lerobot", "no lerobot"])
+def test_a_pass_names_the_code_under_the_arm_read_once_before_the_program_played(
+    base: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, lerobot: str | None
+) -> None:
+    """roboglot-lerobot and LeRobot's version are read once, as the check starts, and the pass
+    names them as read, LeRobot's absence as None: a check where LeRobot is not installed, as on
+    most of CI, passes a program for no arm that has it."""
+    under = ArmCode(roboglot_lerobot="0.37.0+src.0123456789ab", lerobot=lerobot)
+    playing = _played_under(monkeypatch, "0.37.0+src.played", "0.37.0+src.played")
+    reads: list[bool] = []
+
+    def arm_code() -> ArmCode:
+        reads.append(bool(playing))
+        return under
+
+    monkeypatch.setattr(C, "arm_code", arm_code)
+    loaded = _loaded(base)
+    result = _check(_program(tmp_path), loaded, ListedHost([("go_home",)]))
+    assert playing and result.passed and result.recorded is not None, result
+    assert reads == [False], "read once, before the program played"
+    assert (result.recorded.roboglot_lerobot, result.recorded.lerobot) == (
+        "0.37.0+src.0123456789ab",
+        lerobot,
+    )
+    sha, played = result.program_sha256, "0.37.0+src.played"
+    assert latest_pass(sha, loaded, version=played, arm=under) == result.recorded
+    for other in ("0.7.0", None if lerobot else "0.7.1"):
+        assert latest_pass(sha, loaded, version=played, arm=replace(under, lerobot=other)) is None
+
+
+def test_a_check_whose_roboglot_lerobot_cannot_be_read_plays_nothing(
+    base: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No pass can name a source that cannot be read whole, so the check stops before the program
+    plays."""
+
+    def arm_code() -> ArmCode:
+        raise FileNotFoundError(2, "No such file or directory", "real.py")
+
+    monkeypatch.setattr(C, "arm_code", arm_code)
+    host = ListedHost([("go_home",)])
+    with pytest.raises(C.CheckError) as refused:
+        _check(_program(tmp_path), _loaded(base), host)
+    said = str(refused.value)
+    unread = "roboglot-lerobot's own source could not be read, so no pass could name it: "
+    assert said.startswith(unread) and "real.py" in said, said
+    assert host.skills is None, "the program played"
+
+
 @pytest.mark.parametrize(
     ("host", "segment_s", "ending", "said"),
     [
@@ -776,7 +826,8 @@ def test_what_the_world_saw_follows_the_cells_notes_and_the_time_is_the_segments
         notes={"segment": {"ended": "stall"}, "world": {"notes": [wall]}},
     )
     episode = SimpleNamespace(ending="stopped", reason="the runner was closed", log=[], arm_s=3.9)
-    result = C._result(base, played, episode, None, SimpleNamespace(), False, "0.37.0+src.x")
+    arm = ArmCode(roboglot_lerobot="0.37.0+src.y", lerobot=None)
+    result = C._result(base, played, episode, None, SimpleNamespace(), False, "0.37.0+src.x", arm)
     assert result.notes == ["a note of the cell's", wall]
     assert result.arm_s == 4.25 and result.recorded is None
 

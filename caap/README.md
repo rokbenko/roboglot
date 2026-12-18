@@ -8,7 +8,9 @@ planner and sandbox, and a dry run before the arm, as a package of
 It is no robot adapter. It adds no robot to `--robot`, and Roboglot's core imports it only inside
 the commands of `roboglot caap`: so far `roboglot caap cell`, an arm's cell, and
 `roboglot caap check`, which plays a program on the cell before the arm and records its pass. A
-pass holds for the roboglot-caap that played it, so a program is checked again after an update.
+pass holds for the roboglot-caap that played it, and for the roboglot-lerobot and LeRobot
+installed with it, so a program is checked again after an update of any of them.
+
 The arm's package, `roboglot-lerobot`, imports it only to serve the programs that passed, with
 `roboglot policy serve --policy program:PATH --robot NAME`. Install it through Roboglot:
 

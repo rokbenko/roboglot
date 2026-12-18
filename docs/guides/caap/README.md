@@ -115,9 +115,12 @@ camera checks the bowl.
 A pass is recorded in the registry's `caap/passes.jsonl`, with the program's sha256, the cell's,
 the segment it passed in and the roboglot-caap that played it: its version and a digest of its
 own Python source, taken before the program plays. A program that fails, raises or runs out of
-its segment leaves no line. A pass holds for the program, the cell and the roboglot-caap
-together, so a program is checked again, and the server that serves it started again, after an
-update of roboglot-caap, after the cell is measured again, and after any change to its text.
+its segment leaves no line.
+
+A pass holds for all of these together: the program, the cell, the roboglot-caap, and the
+roboglot-lerobot and LeRobot installed with it, LeRobot's absence included. So a program is
+checked again, and the server that serves it started again, after an update of any of the three
+packages, after the cell is measured again, and after any change to its text.
 
 Programs run on Windows only for now, so on Linux and macOS the check refuses every program with
 the sandbox's reason. The check stands every cube and the bowl on the table at z = 0, where the

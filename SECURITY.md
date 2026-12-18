@@ -713,14 +713,23 @@ once, at its start, and prints its sha256 whole, and the run's record keeps its 
 digits. **A task file still executes nothing,** a program's included.
 
 **The server serves a file only where the same hash passed `roboglot caap check`** on the cell it
-read for `--robot`, by the roboglot-caap it runs, and it refuses the next segment once that cell
-or roboglot-caap's source has changed on disk. The child that runs each episode says which
-roboglot-caap source it runs, and is sent no program unless it is the source the server loaded.
+read for `--robot`, by the roboglot-caap it runs, over the roboglot-lerobot and LeRobot it read at
+its start, and it refuses the next segment once that cell or roboglot-caap's source has changed
+on disk. The child that runs each episode says which roboglot-caap source it runs, and is sent no
+program unless it is the source the server loaded.
+
+A pass names roboglot-lerobot by its version and a digest of its source, since the step cap and
+the rules the loop drives the arm by are there, and LeRobot by its version, since it clamps each
+send and reads the joints on the arm. A pass checked where LeRobot is not installed holds only
+where it is not.
 
 **What the server cannot hold:**
 
 * **Which arm connects.** It holds a program to the cell `--robot` names, and serves any run
   pointed at it, so point only that arm's runs at it.
+* **The arm's own install.** The arm's run drives the arm through the roboglot-lerobot and LeRobot
+  of its own install, loaded as it starts, and the server reads its own once, at its start. Run
+  both from one install, and after an update check the programs again and start both again.
 * **The registry.** A pass is a line in the registry's `caap/passes.jsonl`, which only the check
   writes, but whoever can write the registry can write a line there, and the server trusts it.
 
@@ -732,7 +741,8 @@ arm's cell and their passes are on the laptop beside the arm.
 * a program reaching a file, the network, a process or the arm's bus
 * a program running anywhere but a sandboxed child process
 * a program served whose hash has no pass in the record on the cell the server read, by the
-  roboglot-caap it runs, or served once that cell or that source has changed on disk
+  roboglot-caap it runs over the roboglot-lerobot and LeRobot it read at its start, or served once
+  that cell or that source has changed on disk
 * a server of programs listening anywhere but loopback
 * a cap not holding on a system Roboglot supports.
 

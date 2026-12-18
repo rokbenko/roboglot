@@ -18,21 +18,26 @@ and anything that stops it is a `NotServed` that says what to do:
   the planner everything they take (`skills_inputs`), fresh for each program.
 - **No pass, no program.** Each program needs a pass of `roboglot caap check` of its own text on
   this cell as it is, by the roboglot-caap on disk, read first and held to the source the
-  server's process loaded (`held_version`), which the start says. The refusal names every file
-  without one, and the command that gives one (`passed_segments`). A program runs with the arm's
-  time of the segment its pass was checked against, which the start says too, since the server
-  never learns the arm's task file.
+  server's process loaded (`held_version`), over the code under the arm installed, roboglot-lerobot
+  and LeRobot's version, read next (`held_arm`), all of which the start says. The refusal names
+  every file without one, and the command that gives one (`passed_segments`). A program runs
+  with the arm's time of the segment its pass was checked against, which the start says too,
+  since the server never learns the arm's task file.
 - **What the joints cannot say**, where the cube is and whether the jaws hold it, comes from the
   cell, as it did in the check (`CellSenses`), one for each program's runner, through one seam
   (`arm_senses`). The module that answers it is loaded with the cell's, at the start, as is all
-  else a program plays with in this process, so none of it is loaded from disk later.
+  else a program plays with in this process, roboglot-lerobot's modules among it, so none of it
+  is loaded from disk later.
 
 Then, at every segment's reset, the server reads roboglot-caap's source and the cell's file again,
 and refuses the segment where either has changed since its start (`ServedPrograms.reset`): a pass
 names the code and the cell a program was checked with, and only a server started again on what
 is on disk now may serve under its passes. The sandbox's child, which starts from disk at every
 episode, says the source it runs too, and runs no program on any other
-(`roboglot_caap.runner.policy_host`).
+(`roboglot_caap.runner.policy_host`). The code under the arm is read at the start alone: this
+process loads no module of roboglot-lerobot after it, nor LeRobot at all, and the child imports
+neither. The arm's own process loads both from its own install, which no server sees
+(`roboglot_caap.passes`).
 
 `ServedPrograms` is the policy the server asks. The instruction a segment is reset with names the
 program it runs (`manipulate(instruction=pick_up)` runs `pick_up.py`), one `ProgramRunner` each,
@@ -52,7 +57,14 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from roboglot_caap.cell import Cell, CellError, CellSenses, load_cell, skills_inputs
-from roboglot_caap.passes import caap_version, latest_pass, passes_path, program_sha256
+from roboglot_caap.passes import (
+    ArmCode,
+    arm_code,
+    caap_version,
+    latest_pass,
+    passes_path,
+    program_sha256,
+)
 from roboglot_caap.passes import loaded as source_loaded
 from roboglot_caap.runner.policy_host import sandbox_refusal
 from roboglot_caap.runner.program import EpisodeRecord, ProgramRunner
@@ -274,18 +286,21 @@ def passed_segments(
     registry_dir: str | Path | None = None,
     *,
     version: str | None = None,
+    arm: ArmCode | None = None,
 ) -> dict[str, float]:
     """Each program's segment, by name: the seconds of the segment its latest pass on `cell` was
     checked against, which is the arm's time the program runs with. The server never learns the
     task file the arm runs, since a segment's reset carries only its instruction, so a segment
     shorter than that ends the program under it, and the start says each one for a person to
     see. A program with no pass of its own text on this cell as it is now, by the roboglot-caap
-    `version` (`held_version` unless given), stops the server, and the refusal names every file
-    without one and the command that gives it one, `--registry-dir` with it where the arm is in
-    another registry. A record of passes that cannot be read stops it too."""
+    `version` (`held_version` unless given) over the code under the arm `arm` (`held_arm` unless
+    given), stops the server, and the refusal names every file without one, the code it is held
+    to, and the command that gives it one, `--registry-dir` with it where the arm is in another
+    registry. A record of passes that cannot be read stops it too."""
     held = version or held_version()
+    under = arm or held_arm()
     try:
-        segments = {program.name: _segment_of(program, cell, held) for program in programs}
+        segments = {program.name: _segment_of(program, cell, held, under) for program in programs}
     except OSError as e:
         raise NotServed(
             f"the record of passes, {passes_path(cell.registry)}, could not be read: "
@@ -301,11 +316,19 @@ def passed_segments(
         files = _listed([p.file for p in missing])
         raise NotServed(
             f"{files} {'has' if len(missing) == 1 else 'have'} not passed roboglot caap check on "
-            f"{cell.robot}'s cell as it is now, by roboglot-caap {held}, and a program reaches "
+            f"{cell.robot}'s cell as it is now, by {held_to(held, under)}, and a program reaches "
             f"the arm only once it has: run {commands}, TASK being the task file it will run "
             "under"
         )
     return {name: seconds for name, seconds in segments.items() if seconds is not None}
+
+
+def held_to(version: str, arm: ArmCode) -> str:
+    """The code every pass is held to, as a refusal names it: the roboglot-caap `version` and the
+    code under the arm `arm`, LeRobot's absence included, since a pass checked without it is no
+    pass where it is installed."""
+    lerobot = "no lerobot installed" if arm.lerobot is None else f"lerobot {arm.lerobot}"
+    return f"roboglot-caap {version} with roboglot-lerobot {arm.roboglot_lerobot} and {lerobot}"
 
 
 def held_version() -> str:
@@ -327,11 +350,25 @@ def held_version() -> str:
     return version
 
 
-def _segment_of(program: Program, cell: Cell, version: str) -> float | None:
+def held_arm() -> ArmCode:
+    """The code under the arm every pass is held to, roboglot-lerobot and LeRobot's version, read
+    once at the start (`roboglot_caap.passes.arm_code`), or a `NotServed` where roboglot-lerobot's
+    source or version cannot be read. Once is enough for this process: every module of
+    roboglot-lerobot a program plays with in it is loaded by then and none is loaded again, and
+    it never imports LeRobot, so a segment's reset reads neither again."""
+    try:
+        return arm_code()
+    except (OSError, ValueError) as e:
+        raise NotServed(
+            f"roboglot-lerobot's own source could not be read, so no pass can name it: {e}"
+        ) from None
+
+
+def _segment_of(program: Program, cell: Cell, version: str, arm: ArmCode) -> float | None:
     """The segment the latest pass of `program` on `cell` as it is, by the roboglot-caap
-    `version`, was checked against (`latest_pass`), or None where it has none: the one question
-    this module asks of the record of passes."""
-    found = latest_pass(program.sha256, cell, version=version)
+    `version` over the code under the arm `arm`, was checked against (`latest_pass`), or None
+    where it has none: the one question this module asks of the record of passes."""
+    found = latest_pass(program.sha256, cell, version=version, arm=arm)
     return None if found is None else found.segment_s
 
 
@@ -374,11 +411,11 @@ class ServedPrograms:
     another program, or one that names none, stops the program that ran before without waiting
     for it. `label` is what the server says it serves after `program:`, `loaded` a line a
     program (`loaded_line`), and `start_rows` what the server says at its start: the cell, the
-    roboglot-caap every pass is held to, and each program's sha256, the cell it passed on and the
-    segment its pass was checked against. `version` and `cell` are that roboglot-caap and that
-    cell as the server read them at its start: every segment's reset reads both from disk again,
-    and is refused where either has changed (`changed`). Neither is read again where neither is
-    given."""
+    roboglot-caap, roboglot-lerobot and LeRobot every pass is held to, and each program's sha256,
+    the cell it passed on and the segment its pass was checked against. `version` and `cell` are
+    that roboglot-caap and that cell as the server read them at its start: every segment's reset
+    reads both from disk again, and is refused where either has changed (`changed`). Neither is
+    read again where neither is given, and the code under the arm never is (`held_arm`)."""
 
     def __init__(
         self,
@@ -507,10 +544,12 @@ def serve_programs(
 
     The roboglot-caap every pass is held to is read first (`held_version`), and held for every
     program: a source edited after that, while the server starts, moves no pass in or out, and
-    one edited while it serves refuses the next segment (`ServedPrograms.changed`)."""
+    one edited while it serves refuses the next segment (`ServedPrograms.changed`). The code under
+    the arm is read next, once (`held_arm`), and held for every program too."""
     if (refusal := sandbox_refusal()) is not None:
         raise NotServed(refusal)
     version = held_version()
+    arm = held_arm()
     label = served_label(where)
     programs = read_programs(where)
     _sandbox_check(programs)
@@ -518,11 +557,13 @@ def serve_programs(
         cell = load_cell(robot, registry_dir=registry_dir)
     except CellError as e:
         raise NotServed(f"a program runs on its arm's cell, and {e}") from None
-    segments = passed_segments(programs, cell, registry_dir, version=version)
+    segments = passed_segments(programs, cell, registry_dir, version=version, arm=arm)
     sensed = senses or arm_senses
     rows = [
         ("cell", f"{cell.robot}'s, {cell.path}, sha256:{cell.sha256}"),
         ("roboglot-caap", version),
+        ("roboglot-lerobot", arm.roboglot_lerobot),
+        ("lerobot", "not installed" if arm.lerobot is None else arm.lerobot),
     ]
     runners: dict[str, ProgramRunner] = {}
     for program in programs:
@@ -576,6 +617,8 @@ __all__ = [
     "arm_senses",
     "checked_against",
     "episode_line",
+    "held_arm",
+    "held_to",
     "held_version",
     "loaded_line",
     "passed_segments",

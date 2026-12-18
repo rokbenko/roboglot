@@ -51,30 +51,36 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   file `--task` names, or Roboglot's default. FILE may be a folder, each `.py` file in it a
   program of its own, `--json` prints a line for each, and the check exits 1 unless every one
   passes; a file that is not UTF-8 text stops it before any plays. A pass is recorded in the
-  registry's `caap/passes.jsonl` with the program's sha256, the cell's, the segment and the
-  roboglot-caap that played it, its version and a digest of its own Python source read before
-  the program plays and again after, and holds for that program, cell and roboglot-caap alone, so
-  a program is checked again after an update; nothing but a pass is recorded, and no pass where
-  that source changed on disk while the program played, which the check says. On a cell the
-  skills read every pose, place and limit from it and fill in none: `look()` finds the cell's
-  detection spot, `bowl_pose()` is its bowl, `spot(name)`, a call of Roboglot's own, is any spot,
-  and `cube_in_bowl()` answers from the grip history, held and then let go over the bowl, since
-  no camera checks the bowl. Programs run on Windows only for now, so on Linux and macOS a check
-  refuses every one with the sandbox's reason.
+  registry's `caap/passes.jsonl` with the program's sha256, the cell's, the segment, the
+  roboglot-caap that played it, its version and a digest of its own Python source read before the
+  program plays and again after, and the code under the arm, read as the check starts:
+  roboglot-lerobot's version and a digest of its source, and LeRobot's version, or none where
+  LeRobot is not installed. A pass holds for that program, cell and code alone, so a program is
+  checked again after an update of roboglot-caap, roboglot-lerobot or LeRobot; nothing but a pass is
+  recorded, and no pass where roboglot-caap's source changed on disk while the program played, which
+  the check says. On a cell the skills read every pose, place and limit from it and fill in none:
+  `look()` finds the cell's detection spot, `bowl_pose()` is its bowl, `spot(name)`, a call of
+  Roboglot's own, is any spot, and `cube_in_bowl()` answers from the grip history, held and then let
+  go over the bowl, since no camera checks the bowl. Programs run on Windows only for now, so on
+  Linux and macOS a check refuses every one with the sandbox's reason.
 - **`roboglot policy serve --policy program:PATH --robot NAME` serves Python programs on one arm's
   cell.** PATH is a `.py` file or a folder of up to 8, each program named by its file, and `--robot`
   names the registered SO-101 whose cell the server reads. Each file is read once, at the start, and
-  named by its sha256, which the start prints with the cell's and the roboglot-caap every pass is
-  held to. What the server loaded, which the run's record keeps, is one line for each program: its
-  file and the arm whose cell it passed on, with the first 16 hex digits of each sha256. Each
-  program must have passed `roboglot caap check` on the arm's cell as the server read it, by the
-  roboglot-caap the server runs, or the server names the files and the command that gives a pass.
-  Once the cell is measured again, or roboglot-caap changes on disk, the server refuses the arm's
-  next segment: check the programs again and start the server again. What a program asks of the
-  world is answered from the cell, as in the check. A segment's instruction names the program it
-  runs, and the server says as each episode ends whether the program finished, which
-  `manipulate`, ok on its time either way, cannot. On Linux and macOS, where the sandbox starts no
-  program, the server refuses at its start. No program has run on an arm through Roboglot yet
+  named by its sha256, which the start prints with the cell's and the roboglot-caap,
+  roboglot-lerobot and LeRobot every pass is held to. What the server loaded, which the run's record
+  keeps, is one line for each program: its file and the arm whose cell it passed on, with the first
+  16 hex digits of each sha256. Each program must have passed `roboglot caap check` on the arm's
+  cell as the server read it, by the roboglot-caap the server runs, over the roboglot-lerobot and
+  LeRobot installed with it, or the server names the files, the code a pass is held to and the
+  command that gives a pass. Once the cell is measured again, or roboglot-caap changes on disk, the
+  server refuses the arm's next segment: check the programs again and start the server again. The
+  server reads roboglot-lerobot and LeRobot at its start alone, and the arm's run loads its own from
+  its install, which the server cannot see: after an update of either, check the programs again and
+  start the server and the arm's run again. What a program asks of the world is answered from the
+  cell, as in the check. A segment's instruction names the program it runs, and the server says as
+  each episode ends whether the program finished, which `manipulate`, ok on its time either way,
+  cannot. On Linux and macOS, where the sandbox starts no program, the server refuses at its start.
+  No program has run on an arm through Roboglot yet
   ([docs/guides/policies.md](docs/guides/policies.md#a-program-of-your-own)).
 - **`roboglot policy check` and `roboglot policy endpoint up` refuse `program:PATH`,** the one
   since its zeros and noise measure nothing of a program, the other since the programs, the cell
@@ -126,7 +132,8 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   host fails closed, refusing to start any program where a cap cannot be set, so programs run on
   Windows only until caps on Linux and macOS are written and proven on Roboglot's CI. Of a served
   program it says what the server holds: a pass of the check on the cell the server read, by the
-  code it runs, and neither which arm connects nor who wrote the registry's record of passes.
+  code it runs, and not which arm connects, the install the arm's run loads its code from, or who
+  wrote the registry's record of passes.
 - **Two pages say what CaaP 0.1 measured and how far CaaP in Roboglot has got.**
   [What CaaP 0.1 measured](docs/guides/caap/results.md) reads its records figure by figure, each
   with the file it comes from, and labels every figure as CaaP 0.1's, in its own harness, on 2

@@ -16,14 +16,17 @@ A program is checked the way it is to run on the arm, but over a simulated arm a
   world says where everything ended, and only the program's own ending decides.
 
 A program passes when it returns "done", with no error, inside its segment. A pass is recorded
-(`roboglot_caap.passes.record_pass`) under the program's sha256, the cell's, the segment and the
-roboglot-caap that played it, and nothing else is: a program that fails, raises, runs out of its
-segment, or that the sandbox turns away or will not run on this system, leaves no line. The
-roboglot-caap is read from disk before the program plays and again after it (`caap_version`),
-and the program passes only where the two agree and name the source this process loaded
-(`roboglot_caap.passes.loaded`), which the sandbox's child says it runs too. Code that changed on
-disk while the program played, in this process or in the child, which starts from disk, leaves
-no pass, and the result says so.
+(`roboglot_caap.passes.record_pass`) under the program's sha256, the cell's, the segment, the
+roboglot-caap that played it and the code under the arm, and nothing else is: a program that
+fails, raises, runs out of its segment, or that the sandbox turns away or will not run on this
+system, leaves no line. The roboglot-caap is read from disk before the program plays and again
+after it (`caap_version`), and the program passes only where the two agree and name the source
+this process loaded (`roboglot_caap.passes.loaded`), which the sandbox's child says it runs too.
+Code that changed on disk while the program played, in this process or in the child, which
+starts from disk, leaves no pass, and the result says so. The code under the arm, roboglot-lerobot
+and LeRobot's version (`roboglot_caap.passes.arm_code`), is read once, before the program plays:
+this process has loaded every module of roboglot-lerobot the play uses by then, nothing loads one
+again, the child imports none, and the check never imports LeRobot.
 
 The world stands the table at z = 0 under every cube and the bowl, where the cell's spots give
 the table's own height by the chain. A spot whose table stands far from 0 is named in the
@@ -44,7 +47,7 @@ from roboglot.glotfile.schema import SEGMENT_MAX_S
 from roboglot_caap.cell.read import Cell, skills_inputs
 from roboglot_caap.cell.senses import CellSenses
 from roboglot_caap.hashing import BOM, program_sha256
-from roboglot_caap.passes import Pass, caap_version, loaded, record_pass
+from roboglot_caap.passes import ArmCode, Pass, arm_code, caap_version, loaded, record_pass
 from roboglot_caap.runner.policy_host import PolicyHost
 from roboglot_caap.runner.program import RATE_HZ, EpisodeRecord, Host, ProgramRunner
 from roboglot_caap.runner.sandbox import check_ast
@@ -63,9 +66,9 @@ height is that far off the check's bowl."""
 
 class CheckError(ValueError):
     """A check that cannot start: no program at the path, a folder with none in it, a file that
-    is not UTF-8 text, a task file that cannot be read, or a roboglot-caap whose source cannot be
-    read or has changed on disk since the process loaded it. Its text says which, for a
-    person."""
+    is not UTF-8 text, a task file that cannot be read, a roboglot-caap whose source cannot be
+    read or has changed on disk since the process loaded it, or a roboglot-lerobot whose source
+    cannot be read. Its text says which, for a person."""
 
 
 @dataclass(frozen=True)
@@ -251,8 +254,10 @@ async def check_program(
     docstring), record a pass where it passed and `record` is true, and say how it went. `host`
     makes the program's host, the sandbox's own (`PolicyHost`) unless given. A file that is not
     UTF-8 text is a `CheckError` (`read_program`). The roboglot-caap a pass is recorded for is
-    read before the program plays (`_version_before`) and again after (`_result`)."""
+    read before the program plays (`_version_before`) and again after (`_result`), and the code
+    under the arm once, before it plays (`_arm_before`)."""
     version = _version_before()
+    arm = _arm_before()
     program = Path(path)
     source = await asyncio.to_thread(read_program, program)
     sha = program_sha256(source)
@@ -304,7 +309,7 @@ async def check_program(
     )
     episode = runners[-1].episode if runners else None
     skills = made[-1].skills if made else None
-    return _result(base, played, episode, skills, cell, record, version)
+    return _result(base, played, episode, skills, cell, record, version, arm)
 
 
 def _version_before() -> str:
@@ -324,6 +329,18 @@ def _version_before() -> str:
             "the check again"
         )
     return version
+
+
+def _arm_before() -> ArmCode:
+    """The code under the arm a pass names, read once, before the program plays (`arm_code`), or
+    a `CheckError` where roboglot-lerobot's source or version cannot be read. Once is enough:
+    what of it plays is loaded by then, and nothing loads it again (the module's docstring)."""
+    try:
+        return arm_code()
+    except (OSError, ValueError) as e:
+        raise CheckError(
+            f"roboglot-lerobot's own source could not be read, so no pass could name it: {e}"
+        ) from None
 
 
 def _changed_while_played(version: str) -> str | None:
@@ -352,6 +369,7 @@ def _result(
     cell: Cell,
     record: bool,
     version: str,
+    arm: ArmCode,
 ) -> CheckResult:
     telemetry: dict[str, Any] = {}
     if skills is not None:
@@ -400,6 +418,7 @@ def _result(
             "ending": result.ending,
         },
         version=version,
+        arm=arm,
     )
     return replace(result, recorded=recorded)
 
