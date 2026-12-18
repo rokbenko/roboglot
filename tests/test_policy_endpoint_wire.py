@@ -497,6 +497,11 @@ def test_up_asks_at_a_terminal_and_a_no_creates_nothing(
     ("args", "setup", "needle"),
     [
         (["--policy", "scripted:sweep"], {}, "scripted:sweep needs no GPU: serve it on the laptop"),
+        (
+            ["--policy", "program:programs"],
+            {},
+            "program:programs is served beside the arm, from files on this machine",
+        ),
         ([], {}, "--policy REPO@REVISION is needed the first time arm is started"),
         (["--policy", ACT, "--idle-minutes", "5"], {}, "--idle-minutes 5 is outside 15 to 720"),
         (["--policy", ACT, "--latency-s", "9"], {}, "--latency-s"),

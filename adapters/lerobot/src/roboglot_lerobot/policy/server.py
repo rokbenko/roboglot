@@ -6,8 +6,9 @@ its inference in the process that owns the serial bus. The user starts this serv
 terminal of its own on the laptop or on a rented GPU reached through `ssh -L`, the way a board's
 daemon is started, and `client.py` reaches it with the protocol in `protocol.py`. It serves a
 LeRobot checkpoint named `--policy REPO@REVISION`, loaded and run by `pipeline.py`
-(`upstream_api.POLICY_PIPELINE`), and scripted policies (`--policy scripted:NAME`,
-`scripted.py`), which need no torch.
+(`upstream_api.POLICY_PIPELINE`), scripted policies (`--policy scripted:NAME`, `scripted.py`),
+which need no torch, and programs (`--policy program:PATH --robot NAME`), which roboglot-caap reads,
+checks and runs in its sandbox (`roboglot_caap.served`), imported only to serve one.
 
 It is a standard library `ThreadingHTTPServer` in the shape of the Jetson host daemon
 (`bridge/jetson/roboglot_jetson_hostd.py`), and its bounds are that daemon's, copied here as
@@ -177,9 +178,21 @@ class ServeRefused(ValueError):
 # ── what is served ──────────────────────────────────────────────────────────────────────
 
 SCRIPTED = "scripted:"
+PROGRAM = "program:"
+"""`program:PATH`: a program for the arm, or a folder of them, which only a server started beside
+the arm serves, with `--robot` naming the arm whose cell and passes it reads."""
+PROGRAM_EXTRA = "roboglot[caap]"
 CHECKPOINT = pipeline.REPO_AT_REVISION
 """`owner/name@revision`: a Hub repository, always at a revision, so what a server loads cannot
 change under it between two runs."""
+NOT_FOR_A_PROGRAM = {
+    "--fps": "a program runs at its runner's own rate, the one its dry run plays it at",
+    "--latency-s": "a program's runner declares none",
+    "--cameras": "no program reads a camera",
+    "--threads": "a program runs in a sandboxed child of its own",
+    "--pin": "a program names no checkpoint to pin",
+}
+"""The flags that mean nothing for a program, and why, which its refusal says."""
 
 
 @dataclass(frozen=True)
@@ -203,6 +216,11 @@ class ServeOptions:
     pins: tuple[str, ...] = ()
     """`--pin REPO@REVISION`, each a model the checkpoint names inside itself, at the revision
     to fetch it at, a commit or a tag (`pipeline.pinned_models`, `pipeline.check_fixed`)."""
+    robot: str | None = None
+    """`--robot NAME`: the registered arm a program is served for, whose cell the server reads
+    and whose passes it holds each program to. Needed with `program:PATH`, refused without."""
+    registry_dir: str | None = None
+    """`--registry-dir`: the registry that arm is in, when it is not the default one."""
 
 
 def parse_cameras(text: str | None) -> dict[str, str]:
@@ -256,14 +274,15 @@ def bind_refusal(bind: str, behind_tls: bool) -> str | None:
 @dataclass(frozen=True)
 class Checked:
     """What `check_options` read off a `ServeOptions`: the policy as it was named, whether that
-    is a checkpoint, the latency it is served with, the JPEG quality it asks for, and which of
-    the arm's cameras is which of its images."""
+    is a checkpoint, the latency it is served with, the JPEG quality it asks for, which of the
+    arm's cameras is which of its images, and whether it is programs."""
 
     spec: str
     checkpoint: bool
     latency_s: float
     jpeg_quality: int | None
     cameras: dict[str, str]
+    program: bool = False
 
 
 def check_options(options: ServeOptions) -> Checked:
@@ -286,8 +305,12 @@ def check_options(options: ServeOptions) -> Checked:
         raise ServeRefused(why)
     spec = options.policy.strip()
     name = spec.removeprefix(SCRIPTED)
-    checkpoint = bool(CHECKPOINT.match(spec))
-    if spec.startswith(SCRIPTED):
+    program = spec.startswith(PROGRAM)
+    checkpoint = not program and bool(CHECKPOINT.match(spec))
+    if program:
+        if (why := _program_refusal(spec, options)) is not None:
+            raise ServeRefused(why)
+    elif spec.startswith(SCRIPTED):
         if name not in SCRIPTS:
             raise ServeRefused(
                 f"there is no scripted policy called {name!r}: the scripted ones are "
@@ -303,8 +326,14 @@ def check_options(options: ServeOptions) -> Checked:
         )
     else:
         raise ServeRefused(
-            f"--policy takes REPO@REVISION or scripted:NAME, not {spec!r}. The scripted ones are "
-            + ", ".join(f"{SCRIPTED}{n}" for n in SCRIPTS)
+            f"--policy takes REPO@REVISION or scripted:NAME, or {PROGRAM}PATH for programs, not "
+            f"{spec!r}. The scripted ones are " + ", ".join(f"{SCRIPTED}{n}" for n in SCRIPTS)
+        )
+    if not program and (options.robot is not None or options.registry_dir is not None):
+        flag = "--robot" if options.robot is not None else "--registry-dir"
+        raise ServeRefused(
+            f"{flag} goes with --policy {PROGRAM}PATH, which is served for one arm, the one whose "
+            f"cell its programs passed a dry run on, and {spec} is served for any arm it fits"
         )
     if (
         options.fps is not None
@@ -334,14 +363,48 @@ def check_options(options: ServeOptions) -> Checked:
             "--pin fixes the revision of a model a checkpoint names inside itself, and a "
             "scripted policy names none"
         )
-    return Checked(spec, checkpoint, float(latency), quality, cameras)
+    return Checked(spec, checkpoint, float(latency), quality, cameras, program)
 
 
-def served_policy(options: ServeOptions) -> tuple[PolicyRunner, wire.PolicyInfo]:
+def _program_refusal(spec: str, options: ServeOptions) -> str | None:
+    """Why `--policy program:PATH` cannot be served with `options`, from their shape alone: no
+    file is read and nothing of roboglot-caap imported, which `served_policy` does."""
+    if not spec.removeprefix(PROGRAM).strip():
+        return f"--policy {PROGRAM}PATH names a .py file, or a folder of them, and names none here"
+    if not (options.robot or "").strip():
+        return (
+            f"--policy {spec} needs --robot NAME, the arm it is served for: a program reaches "
+            "only the arm whose cell it passed a dry run on, and the server reads that cell"
+        )
+    given = {
+        "--fps": options.fps,
+        "--latency-s": options.latency_s,
+        "--cameras": options.cameras,
+        "--threads": options.threads,
+        "--pin": options.pins or None,
+    }
+    named = [flag for flag, value in given.items() if value is not None]
+    if not named:
+        return None
+    flags = named[0] if len(named) == 1 else f"{', '.join(named[:-1])} and {named[-1]}"
+    return (
+        f"--policy {PROGRAM}PATH serves programs, for which {flags} "
+        f"{'means' if len(named) == 1 else 'mean'} nothing: "
+        + "; ".join(f"{flag}, since {NOT_FOR_A_PROGRAM[flag]}" for flag in named)
+    )
+
+
+def served_policy(
+    options: ServeOptions, *, say: Callable[[str], None] | None = None
+) -> tuple[PolicyRunner, wire.PolicyInfo]:
     """The runner `options` names and what the server will say it is serving, or a
     `ServeRefused` for anything that would make a server not worth starting: every flag first,
-    before anything is built (`check_options`), then what only the built policy can say."""
+    before anything is built (`check_options`), then what only the built policy can say. `say`
+    is handed a line as each episode of a program ends, `log.info` unless given, and nothing
+    for any other policy."""
     checked = check_options(options)
+    if checked.program:
+        return _served_programs(options, checked, say or log.info)
     spec, latency, quality = checked.spec, checked.latency_s, checked.jpeg_quality
     checkpoint, cameras = checked.checkpoint, checked.cameras
     name = spec.removeprefix(SCRIPTED)
@@ -396,6 +459,51 @@ def served_policy(options: ServeOptions) -> tuple[PolicyRunner, wire.PolicyInfo]
         jpeg_quality=quality,
         cameras=cameras,
         loaded=list(loaded.loaded) if loaded else [],
+    )
+    return runner, info
+
+
+def _served_programs(
+    options: ServeOptions, checked: Checked, say: Callable[[str], None]
+) -> tuple[PolicyRunner, wire.PolicyInfo]:
+    """The programs `--policy program:PATH` names, served for `--robot`, as roboglot-caap builds
+    them (`roboglot_caap.served`), imported here and nowhere else in this package, or a
+    `ServeRefused` in its words. A program's runner answers a chunk of up to the wire's longest,
+    so the server cuts none, and declares no latency."""
+    try:
+        from roboglot_caap import served as programs
+    except ImportError:
+        raise ServeRefused(
+            f"--policy {checked.spec} serves programs, which need roboglot-caap: uv pip install "
+            f"'{PROGRAM_EXTRA}'"
+        ) from None
+    try:
+        runner = programs.serve_programs(
+            checked.spec.removeprefix(PROGRAM).strip(),
+            (options.robot or "").strip(),
+            registry_dir=options.registry_dir,
+            say=say,
+        )
+    except programs.NotServed as e:
+        raise ServeRefused(str(e)) from None
+    features = runner.features()
+    info = wire.PolicyInfo(
+        protocol=wire.PROTOCOL,
+        protocol_version=wire.PROTOCOL_VERSION,
+        server_version=__version__,
+        policy=f"{PROGRAM}{runner.label}",
+        features=wire.PolicyFeatures(),
+        rate_hz=float(features.rate_hz),
+        rate_source=features.rate_source,
+        chunk_size=wire.MAX_CHUNK,
+        n_action_steps=wire.MAX_CHUNK,
+        per_tick=features.per_tick,
+        gpu=False,
+        latency_s=runner.latency_s(),
+        threads=None,
+        jpeg_quality=checked.jpeg_quality,
+        cameras={},
+        loaded=runner.loaded,
     )
     return runner, info
 
@@ -505,6 +613,28 @@ def session_lease_s(info: wire.PolicyInfo) -> float:
     again before its chunk runs out, or ends on its patience, which is never longer than that
     grace, so a session quiet for longer has no segment driving through it."""
     return info.n_action_steps / info.rate_hz + FIRST_CHUNK_S
+
+
+def _busy(quiet_s: float, inferring_s: float | None, lease_s: float) -> str:
+    """Why a reset is refused while another client's session, held for `lease_s` after its last
+    answered request, is live: that request `quiet_s` ago, or a step of its inferring for
+    `inferring_s` that its client may still be waiting for. Most often the session is the
+    person's own, left by an arm whose process ended without ending it, and a program's lease is
+    over a hundred seconds. So it says first what lets the arm in at once, the server started
+    again, and then the longest the wait can be: the rest of the lease, or with a step
+    inferring, the rest of its client's patience and a whole lease, since the step's answer
+    starts the lease again. Said short, since a client shows the first 200 characters of a
+    refusal."""
+    if inferring_s is None:
+        last, left = f"its last request {quiet_s:.1f} s ago", lease_s - quiet_s
+    else:
+        last = f"a step of its inferring for {inferring_s:.1f} s"
+        left = ABANDONED_S - inferring_s + lease_s
+    return (
+        f"another client's session is live, {last}: stop the server with Ctrl-C and start it "
+        f"again, or wait up to {math.ceil(left)} s. If another arm uses it, serve this one on "
+        "another --port"
+    )
 
 
 @dataclass
@@ -621,7 +751,12 @@ class PolicyServer:
         now when no step is inferring, and otherwise by the first step of the new session,
         once the step inferring has ended (`_shape`): that step is most often one its client
         gave up waiting for, and a reset that waited for it would outlast the client's patience
-        too, and every reset after it, until the step ended."""
+        too, and every reset after it, until the step ended.
+
+        A reset the policy refuses, as a server of programs refuses an instruction that names
+        none, leaves no session: its client never had the id, and holds no other when it was
+        its first, so a session left live would turn its next reset away as another client's
+        for a whole lease (`session_lease_s`), which for programs is over a hundred seconds."""
         self._refuse_another_arm(request)
         session = _Session(
             id=secrets.token_hex(16),
@@ -639,6 +774,11 @@ class PolicyServer:
         if self._runner_lock.acquire(blocking=False):
             try:
                 self._shape(session)
+            except Refused:
+                with self._lock:
+                    if self._session is session:
+                        self._session = None
+                raise
             finally:
                 self._runner_lock.release()
         return wire.ResetReply(session=session.id)
@@ -804,24 +944,7 @@ class PolicyServer:
         waited = inferring is not None and inferring < ABANDONED_S
         if not waited and quiet >= self.lease_s:
             return
-        if inferring is not None and waited:
-            # in so long, its client has given up on the step: said short, since a client
-            # shows the first 200 characters of a refusal
-            left = max(ABANDONED_S - inferring, self.lease_s - quiet)
-            last, again = (
-                f"a step of its inferring for {inferring:.1f} s",
-                f"in {math.ceil(left)} s",
-            )
-        else:
-            last, again = (
-                f"its last request {quiet:.1f} s ago",
-                f"once it has been quiet {math.ceil(self.lease_s)} s",
-            )
-        raise Refused(
-            409,
-            f"another client's session is live, {last}: a reset would end a segment an arm may "
-            f"be driving through it. Try again {again}, or serve on another --port",
-        )
+        raise Refused(409, _busy(quiet, inferring if waited else None, self.lease_s))
 
     def _observation(self, session: _Session, request: wire.StepRequest) -> Observation:
         """The step as the runner sees it: `<motor>.pos` for every motor and each camera's frame
@@ -1273,6 +1396,14 @@ class Served:
     def token(self) -> str:
         return self.app.token
 
+    @property
+    def start_rows(self) -> list[tuple[str, str]]:
+        """What the policy says of itself at the start, as (label, text) rows, beyond what its
+        description says: for programs, the arm's cell, and a row a program with its sha256 and
+        the segment its pass was checked against (`roboglot_caap.served.ServedPrograms`). None
+        for any other policy."""
+        return list(getattr(self.app.runner, "start_rows", ()))
+
     def wait(self) -> None:
         """Serve until Ctrl+C, which arrives here as a KeyboardInterrupt. A sleep in a loop,
         because a wait on an event with no timeout is one Windows does not interrupt."""
@@ -1288,12 +1419,16 @@ class Served:
         self.app.close()
 
 
-def open_server(options: ServeOptions, *, token: str | None = None) -> Served:
+def open_server(
+    options: ServeOptions, *, token: str | None = None, say: Callable[[str], None] | None = None
+) -> Served:
     """Check `options`, build the policy, settle the token and listen, or a `ServeRefused`
     that says why not. `token` is one held in memory rather than a file, which is what `policy
     check` serves the policy it checks with. Every flag is checked before anything is built
-    (`check_options`), the address and where the token comes from among them."""
-    runner, info = served_policy(options)
+    (`check_options`), the address and where the token comes from among them, and nothing
+    listens before the policy is built. `say` is handed a line as each episode of a program
+    ends (`served_policy`)."""
+    runner, info = served_policy(options, say=say)
     env: str | None = None
     if token is not None:
         path: Path | None = None
@@ -1323,8 +1458,9 @@ def describe(info: wire.PolicyInfo) -> list[tuple[str, str]]:
         f"{image.key} {image.width}x{image.height}" if image.width else f"{image.key} any size"
         for image in info.features.images
     )
+    kind = "a program" if info.policy.startswith(PROGRAM) else "a scripted policy"
     features = (
-        "whatever the arm has (a scripted policy)"
+        f"whatever the arm has ({kind})"
         if info.features.state is None and not info.features.images
         else f"state {info.features.state}, action {info.features.action}, images "
         f"{images or 'none'}"
@@ -1365,7 +1501,7 @@ def describe(info: wire.PolicyInfo) -> list[tuple[str, str]]:
         ("cameras", ", ".join(f"{k}={v}" for k, v in info.cameras.items()) or "none mapped"),
         ("state q01..q99", quantiles(info.state_quantiles)),
         ("action q01..q99", quantiles(info.action_quantiles)),
-        ("loaded", "; ".join(info.loaded) or "nothing, a scripted policy loads no repository"),
+        ("loaded", "; ".join(info.loaded) or f"nothing, {kind} loads no repository"),
     ]
 
 

@@ -1475,6 +1475,9 @@ checkpoint in the process that owns the arm's serial bus
   stall.
 - **`scripted:sweep`,** which swings `wrist_flex` 5 degrees either side of where it started, one
   swing every 2 s. Neither scripted policy needs torch.
+- **`program:PATH`,** Python programs of your own for one arm, which `--robot` names, each after
+  `roboglot caap check` passed it on that arm's cell. None has run on an arm yet
+  ([guides/policies.md](../../guides/policies.md#a-program-of-your-own)).
 
 `--policy-url` points the arm at a server ([below](#a-run-with-a-policy-server)), and
 `roboglot policy check` asks one what it serves. [guides/policies.md](../../guides/policies.md)
@@ -1604,6 +1607,10 @@ and a step for an ended session is refused. A reset from another client, such as
 against a server an arm is driving through, is refused while the arm's session is in use, so it
 never ends the arm's segment.
 
+**The session in the way is most often the arm's own,** left by a run that was killed. So the
+refusal says first to stop the server with Ctrl-C and start it again, which lets the arm in at
+once, and then the longest the wait can be.
+
 **A slow step holds up nothing but the next step.** A reset is answered at once, even while a
 step its client gave up waiting for is still inferring.
 
@@ -1621,7 +1628,7 @@ step its client gave up waiting for is still inferring.
   before the new session's first one. The old step's chunk is dropped as it ends.
 - **Another client's reset** is refused only until that step has outlived its client's patience
   (`ABANDONED_S`, the client's 10 s), since nobody waits for it after that. The refusal says how
-  long it has been inferring and when to try again.
+  long it has been inferring and the longest the wait can be.
 - **Stopping the server** refuses every request after it, a step waiting its turn behind the
   slow one too. It waits a second at most for a step still inferring (`CLOSE_WAIT_S`), since a
   step on a CPU can take minutes.

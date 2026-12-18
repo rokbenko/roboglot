@@ -19,8 +19,9 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   A runner plays a program as a policy on Roboglot's loop, and a dry run plays one through the
   arm's real backend over a simulated arm, with CaaP's cube, bowl and judge.
   The sandbox runs programs on Windows only for now, in a child that caps its own memory and CPU
-  time first, and refuses every program on Linux and macOS. It adds no `--robot`, it is no
-  adapter, and the core imports it only inside the commands of `roboglot caap`
+  time first, and refuses every program on Linux and macOS. It adds no robot that `--robot`
+  names and is no adapter. The core imports it only inside the commands of `roboglot caap`, and
+  the arm's package only to serve programs with `roboglot policy serve --policy program:PATH`
   ([docs/guides/caap/README.md](docs/guides/caap/README.md)).
 - **`roboglot caap cell new` and `roboglot caap cell show` keep an SO-101's cell.** A cell is the
   one file of where everything on an arm and its table is, which the programs for the arm are to
@@ -56,6 +57,39 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   `cube_in_bowl()` answers from the grip history, held and then let go over the bowl, since no
   camera checks the bowl. Programs run on Windows only for now, so on Linux and macOS a check
   refuses every one with the sandbox's reason.
+- **`roboglot policy serve --policy program:PATH --robot NAME` serves Python programs on one arm's
+  cell.** PATH is a `.py` file or a folder of up to 8, each program named by its file, and `--robot`
+  names the registered SO-101 whose cell the server reads. Each file is read once, at the start, and
+  named by its sha256, which the start prints. What the server loaded, which the run's record keeps,
+  is a line a program naming its file and the arm whose cell it passed on, with the start of each
+  sha256. Each program must have passed `roboglot caap check` on the arm's cell as it is now, by the
+  roboglot-caap installed, or the server names the files and the command that gives a pass. What a
+  program asks of the world is answered from the cell, as in the check. A segment's instruction
+  names the program it runs, and the server says as each episode ends whether the program finished,
+  which `manipulate`, ok on its time either way, cannot. On Linux and macOS, where the sandbox
+  starts no program, the server refuses at its start. No program has run on an arm through Roboglot
+  yet ([docs/guides/policies.md](docs/guides/policies.md#a-program-of-your-own)).
+- **`roboglot policy check` and `roboglot policy endpoint up` refuse `program:PATH`,** the one
+  since its zeros and noise measure nothing of a program, the other since the programs, the cell
+  and the passes are on the laptop, and `policy check --bench` refuses a server of programs. A
+  server started again under the same name that has loaded something else, as one of programs
+  does on edited files, is now said to be that when the arm's next segment is refused.
+
+### Changed
+
+- **A run that `roboglot policy serve` turns away while another client's session is live is told
+  first how to get in at once.** Most often that session is the arm's own, left by a run that was
+  killed, so the refusal says first to stop the server with Ctrl-C and start it again, and then
+  the longest the wait can be, where it said when to try again. A server of programs keeps a
+  quiet session in use for over a hundred seconds.
+
+### Fixed
+
+- **A reset that `roboglot policy serve`'s policy refused no longer locks its arm out.** The
+  session it made stayed live, and when that reset was the arm's first, the arm held no session
+  to name, so its next reset was turned away as another client's until the session's lease ran
+  out. None is left now. A server of programs refuses an instruction that names none this way,
+  and its lease is over a hundred seconds.
 
 ### Documentation
 

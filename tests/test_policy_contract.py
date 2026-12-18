@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import contextlib
 import http.client
+import inspect
 import json
 import logging
 import math
@@ -56,6 +57,7 @@ from roboglot_lerobot.policy.client import (
 from roboglot_lerobot.policy.fit import PolicyMisfit, fit
 from roboglot_lerobot.policy.loop import (
     FIRST_CHUNK_S,
+    MIN_RATE_HZ,
     STARVE_S,
     Plan,
     latency_ticks,
@@ -380,6 +382,33 @@ def test_a_second_client_waits_for_the_live_session_and_a_stale_one_is_refused(
     assert second.next_chunk(Observation(0, _reading()), {}).actions
 
 
+def test_a_client_turned_away_is_told_first_how_to_get_in_and_reads_it_whole(
+    served: Serving,
+) -> None:
+    """A client turned away by a live session is most often the person's own arm, whose last
+    run ended without ending its session. So the refusal says first to start the server again,
+    then the longest the wait can be, which for a quiet session is the rest of the lease. A
+    client shows the first `limit` characters of a refusal, and with the longest lease an arm's
+    loop takes, a chunk of `MAX_CHUNK` actions at `MIN_RATE_HZ`, every refusal the server can
+    give, a hundredth of a second apart, fits whole."""
+    longest = wire.MAX_CHUNK / MIN_RATE_HZ + FIRST_CHUNK_S
+    served.app.lease_s = longest
+    first, second = served.client(), served.client()
+    first.reset("wave")
+    with pytest.raises(PolicyServerError) as busy:
+        second.reset("bench")
+    said = str(busy.value)
+    first_said = re.search(r"start it again, or wait up to (\d+) s\.", said)
+    assert first_said is not None and "stop the server with Ctrl-C and start" in said, said
+    assert int(first_said.group(1)) == math.ceil(longest), said
+    assert said.endswith("--port"), "the whole sentence, not one cut short"
+    shown = inspect.signature(RemoteRunner._said).parameters["limit"].default
+    quiet = [S._busy(n / 100, None, longest) for n in range(math.ceil(longest * 100))]
+    inferring = [S._busy(0.0, n / 100, longest) for n in range(math.ceil(S.ABANDONED_S * 100))]
+    widest = max(quiet + inferring, key=len)
+    assert len(widest) <= shown, widest
+
+
 def test_a_client_that_closes_ends_its_session_so_another_starts_at_once(
     served: Serving,
 ) -> None:
@@ -442,6 +471,49 @@ def test_a_reset_whose_reply_was_lost_leaves_its_client_the_session_it_made() ->
         arm.close()
         assert serving.app._session is None, "its close ends the session its lost reset made"
         other.reset("bench")
+    finally:
+        serving.http.shutdown()
+        serving.http.server_close()
+
+
+def test_a_reset_the_policy_refuses_leaves_no_session_to_wait_out() -> None:
+    """A reset whose policy raised, as a server of programs raises for an instruction that names
+    none, is refused, and its client never had the session it made. Left live, that session
+    would turn the client's next reset away as another client's for a whole lease, when the
+    refused reset was its first and it holds no other. So none is left: the client's next reset
+    is served at once, first or after a segment of its own, and so is another client's, since
+    no segment drives through the server."""
+    built, _ = S.served_policy(S.ServeOptions(policy="scripted:hold"))
+    real = built.reset
+
+    def reset(instruction: str) -> None:
+        if instruction == "nothing":
+            raise ValueError("no program is called nothing")
+        real(instruction)
+
+    built.reset = reset
+    serving = _serving(S.ServeOptions(policy="scripted:hold"), runner=built)
+    try:
+        serving.app.lease_s = 3600.0  # however long the lease, nobody waits it out
+        arm, other = serving.client(), serving.client()
+        with pytest.raises(PolicyServerError) as refused:
+            arm.reset("nothing")
+        assert refused.value.status == 500, refused.value
+        assert "the policy's reset raised ValueError: no program is called nothing" in str(
+            refused.value
+        )
+        assert arm.session is None and serving.app._session is None
+        arm.reset("first")  # it holds no session to name, and is served
+        assert arm.next_chunk(Observation(0, _reading()), {}).actions
+        held = arm.session
+        with pytest.raises(PolicyServerError):
+            arm.reset("nothing")
+        assert arm.session == held and serving.app._session is None
+        with pytest.raises(PolicyServerError) as over:
+            arm.next_chunk(Observation(1, _reading()), {})
+        assert over.value.status == 409 and "session is over" in str(over.value)
+        other.reset("bench")
+        assert other.next_chunk(Observation(0, _reading()), {}).actions
     finally:
         serving.http.shutdown()
         serving.http.server_close()
@@ -565,9 +637,9 @@ def test_a_step_nobody_waits_for_any_more_keeps_no_new_client_out(
     """A step still inferring keeps its session in use while its client may be waiting for it,
     and no longer: the client gives up on a step after `STEP_TIMEOUT_S`, and a server whose
     policy takes minutes a step would otherwise turn every new client away for as long. The
-    refusal says how long the step has been inferring and when to try again, and the new
-    client's reset is answered once the step has outlived its client's patience, with the step
-    still inferring and its chunk dropped as it ends."""
+    refusal says how long the step has been inferring and the longest the wait can be, and the
+    new client's reset is answered once the step has outlived its client's patience, with the
+    step still inferring and its chunk dropped as it ends."""
     assert S.ABANDONED_S >= STEP_TIMEOUT_S, "a session is anyone's only once its client gave up"
     patience = 1.0  # synthetic: a client that gives up on a step after a second
     monkeypatch.setattr(S, "ABANDONED_S", patience)
@@ -614,7 +686,7 @@ def test_a_step_nobody_waits_for_any_more_keeps_no_new_client_out(
             second.reset("run 2")
         said = str(busy.value)
         assert busy.value.status == 409 and "a step of its inferring for" in said, said
-        assert f"Try again in {math.ceil(patience)} s" in said and said.endswith("--port"), said
+        assert f"or wait up to {math.ceil(patience)} s" in said and said.endswith("--port"), said
         _until(lambda: let_in(second), within_s=patience + 5.0)
         assert not gate.is_set(), "let in while the step it outlived was still inferring"
         gate.set()

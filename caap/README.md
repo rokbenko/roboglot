@@ -9,7 +9,8 @@ It is no robot adapter. It adds no robot to `--robot`, and Roboglot's core impor
 the commands of `roboglot caap`: so far `roboglot caap cell`, an arm's cell, and
 `roboglot caap check`, which plays a program on the cell before the arm and records its pass. A
 pass holds for the roboglot-caap that played it, so a program is checked again after an update.
-Install it through Roboglot:
+The arm's package, `roboglot-lerobot`, imports it only to serve the programs that passed, with
+`roboglot policy serve --policy program:PATH --robot NAME`. Install it through Roboglot:
 
 ```bash
 uv pip install "roboglot[caap]"
