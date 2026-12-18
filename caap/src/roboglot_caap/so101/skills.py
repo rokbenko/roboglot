@@ -32,10 +32,14 @@ to, and nowhere else:
   the arm went where it was sent, and a gripper move waits for the jaws to stop
   (`Skills._finish`), where CaaP stopped a plan on the first goal its safety layer clamped;
 - detection, the bowl's check and holding come from the backend, which reads them off a reading
-  taken with the arm at rest (`roboglot_caap.so101.senses`).
+  taken with the arm at rest (`roboglot_caap.so101.senses`); on an arm whose configuration says
+  `scene.bowl_check: grip`, the bowl's check comes from the grip history instead, as CaaP's real
+  backend's did with no camera on the bowl (caap/backend_real.py 967-1051 at 733c0ba).
 
-The planner, the configuration and the poses are the arm's, and the skills read none for a
-caller that leaves them out: `cube_task()` names CaaP's own, for its cube task."""
+The planner, the configuration and the poses are the arm's, and the skills fill in nothing a
+caller leaves out: a key of the configuration they read, or a pose they move to, that is not
+there is a ValueError naming it, never one of CaaP's values. `cube_task()` names CaaP's own, for
+its cube task, and an arm's cell names its own (`roboglot_caap.cell.skills_inputs`)."""
 
 from __future__ import annotations
 
@@ -60,6 +64,7 @@ SKILL_NAMES: tuple[str, ...] = (
     "detect_cube",
     "refine_cube",
     "bowl_pose",
+    "spot",
     "tcp",
     "gripper",
     "plan",
@@ -77,9 +82,9 @@ SKILL_NAMES: tuple[str, ...] = (
 )
 """Whitelist of methods the sandbox will forward from a policy to a Skills instance."""
 
-# Taught poses live in config/poses.yaml (null = not taught). Until they are taught, the sim and
-# the first real runs use these code defaults: degrees in JOINTS order, gripper 0-100. They were
-# found with tools/reach.py's pose search on Menagerie's description of the arm:
+# CaaP's own cube task's poses, which cube_task() names: degrees in JOINTS order, gripper 0-100,
+# found by a pose search in CaaP's repository on Menagerie's description of the arm. No arm's
+# skills read them unless named: an arm's poses are its cell's.
 #   home   arm raised and folded, gripper open, camera sees little (the safe start and end pose)
 #   look   camera 24 cm above the table, looking down at the spawn box (x 0.15-0.25, y 0.02-0.10)
 #   bowl   tip 10 cm above the bowl centre (0.22, -0.08), approach axis 20 deg off vertical
@@ -113,15 +118,21 @@ second of ticks that sent goals with no joint reading `STILL_DEG` from where it 
 PACE_HOLD_S = 2.0
 """The longest a move holds the arm between two of its goals while it creeps (`Skills._paced`),
 well inside the policy loop's patience for a chunk."""
-_GRIPPER_VMAX_PCT_S = 450.0  # same as roboglot_caap.so101.kinematics.GRIPPER_VMAX_PCT_S
-_DEFAULT_LIMITS = {
-    "shoulder_pan": [-110.0, 110.0],
-    "shoulder_lift": [-100.0, 100.0],
-    "elbow_flex": [-96.0, 96.0],
-    "wrist_flex": [-95.0, 95.0],
-    "wrist_roll": [-157.0, 163.0],
-    "gripper": [0.0, 100.0],
-}
+FULL_TURN_DEG = 360.0
+"""The yaw period every plan takes where the arm's configuration sets none: a full turn of the jaws
+is the same pose, so the planner may end a yaw a turn away from the one given, where that needs
+less wrist roll inside the limits, and never at any other yaw."""
+YAW_PERIODS = (90.0, 180.0)
+"""The yaw periods an arm's configuration may set (`control.yaw_period_deg`), for an object that
+looks the same turned by that much: 90 for a cube, as CaaP's cube task sets, 180 for a box."""
+BOWL_CHECKS = ("senses", "grip")
+"""How `cube_in_bowl()` answers (`scene.bowl_check`): "senses" moves to the CHECK pose and asks
+the backend, CaaP's simulator's way and the default; "grip" moves nothing and answers from the
+grip history, the way of an arm with no camera on the bowl."""
+BOWL_HALF_LEAST_M = 0.02
+"""The least half width of the square about the bowl's centre that a release has to be inside to
+count as over the bowl: CaaP's floor under half the width inside the walls less half a cube
+(backend_real.py 1049-1050)."""
 
 
 class EpisodeTimeout(RuntimeError):
@@ -167,14 +178,16 @@ def load_poses(config_dir: str | Path | None = None) -> dict[str, Any]:
 
 def cube_task() -> dict[str, Any]:
     """CaaP's own cube task's arm values, by name: the package's configuration (`load_config`),
-    its taught poses (`load_poses`, none, so every pose is a code default), and the process-wide
-    planner built from that configuration (`roboglot_caap.so101.kinematics.default`), as the
-    `kinematics`, `config` and `poses` that `Skills` and the program runner take. For CaaP's seed
-    program, its dry run and the tests: an arm's values are its own, and nothing reads these for
-    a caller that leaves its own out."""
+    its poses (`DEFAULT_POSES`, with any the package's folder has taught in their place:
+    `load_poses`, which finds none), and the process-wide planner built from that configuration
+    (`roboglot_caap.so101.kinematics.default`), as the `kinematics`, `config` and `poses` that
+    `Skills` and the program runner take. For CaaP's seed program, its dry run and the tests: an
+    arm's values are its own, and nothing reads these for a caller that leaves its own out."""
     from roboglot_caap.so101 import kinematics
 
-    return {"kinematics": kinematics.default(), "config": load_config(), "poses": load_poses()}
+    taught = {name: pose for name, pose in load_poses().items() if pose is not None}
+    poses = {name: list(pose) for name, pose in DEFAULT_POSES.items()} | taught
+    return {"kinematics": kinematics.default(), "config": load_config(), "poses": poses}
 
 
 def _sigma(u: float) -> float:
@@ -183,6 +196,75 @@ def _sigma(u: float) -> float:
 
 def _fmt(values: Sequence[float]) -> str:
     return "(" + ", ".join(f"{v:.3f}" for v in values) + ")"
+
+
+# ---- reading the arm's configuration: every key as given, and one left out is a ValueError ----
+def _section(within: Mapping[str, Any], key: str, parent: str = "") -> Mapping[str, Any]:
+    name = f"{parent}.{key}" if parent else key
+    value = within.get(key)
+    if value is None:
+        raise ValueError(f"the arm's configuration has no {name}")
+    if not isinstance(value, Mapping):
+        raise ValueError(f"the arm's configuration has {name} {value!r}, where keys belong")
+    return value
+
+
+def _real(value: Any, name: str) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+        raise ValueError(f"the arm's configuration has {name} {value!r}, where a number belongs")
+    return float(value)
+
+
+def _number(within: Mapping[str, Any], key: str, parent: str) -> float:
+    if within.get(key) is None:
+        raise ValueError(f"the arm's configuration has no {parent}.{key}")
+    return _real(within[key], f"{parent}.{key}")
+
+
+def _pair(value: Any, name: str) -> tuple[float, float]:
+    if isinstance(value, (str, bytes, Mapping)) or not isinstance(value, Sequence):
+        raise ValueError(f"the arm's configuration has {name} {value!r}, where two numbers belong")
+    if len(value) != 2:
+        raise ValueError(f"the arm's configuration has {name} {value!r}, where two numbers belong")
+    return _real(value[0], name), _real(value[1], name)
+
+
+def _span(within: Mapping[str, Any], key: str, parent: str) -> tuple[float, float]:
+    if within.get(key) is None:
+        raise ValueError(f"the arm's configuration has no {parent}.{key}")
+    lo, hi = _pair(within[key], f"{parent}.{key}")
+    if lo > hi:
+        raise ValueError(f"the arm's configuration has {parent}.{key} from {lo:g} down to {hi:g}")
+    return lo, hi
+
+
+def _yaw_period(value: Any) -> float | None:
+    if value is None:
+        return None
+    period = _real(value, "control.yaw_period_deg")
+    if period not in YAW_PERIODS:
+        said = " or ".join(f"{p:g}" for p in YAW_PERIODS)
+        raise ValueError(
+            f"the arm's configuration has control.yaw_period_deg {value!r}, where {said} belongs, "
+            "or null for the yaw a program gives"
+        )
+    return period
+
+
+def _spots(value: Any) -> dict[str, tuple[float, float, float]]:
+    if value is None:
+        return {}
+    if not isinstance(value, Mapping):
+        raise ValueError(f"the arm's configuration has scene.spots {value!r}, where names belong")
+    spots: dict[str, tuple[float, float, float]] = {}
+    for name, place in value.items():
+        at = f"scene.spots.{name}"
+        if isinstance(place, (str, bytes, Mapping)) or not isinstance(place, Sequence):
+            raise ValueError(f"the arm's configuration has {at} {place!r}, where [x, y, z] belongs")
+        if len(place) != 3:
+            raise ValueError(f"the arm's configuration has {at} {place!r}, where [x, y, z] belongs")
+        spots[str(name)] = (_real(place[0], at), _real(place[1], at), _real(place[2], at))
+    return spots
 
 
 class Skills:
@@ -202,31 +284,74 @@ class Skills:
     ) -> None:
         """backend: a RobotBackend, whose rate_hz is the rate the goals go out at. kinematics:
         a planner, roboglot_caap.so101.kinematics.Kinematics or an object with the same
-        plan_waypoints/fk functions. config: so101.yaml + task yaml merged, as load_config()
-        reads them. poses: poses.yaml content; null entries fall back to DEFAULT_POSES. The three
-        are the arm's, and none is read for a caller that leaves it out: cube_task() names CaaP's
-        own. safety: optional object with check(target_joints_dict); it may raise SafetyStop. One
+        plan_waypoints/fk functions and gripper_vmax_pct_s, the jaws' top speed, which every
+        move of the jaws keeps to. config: so101.yaml + task yaml merged, as load_config() reads
+        them. poses: by name, six joints each (a list in JOINTS order or a mapping by joint), or
+        five with the gripper as it was last opened. The three are the arm's: cube_task() names
+        CaaP's own. Every key below is read as given, and one left out is a ValueError naming it:
+
+        - control: vmax_deg_s, speed_scale (unless `speed_scale` is given), plan_margin_deg, and
+          yaw_period_deg, which may be left out or null for none (`YAW_PERIODS`);
+        - limits: each joint's [low, high]; workspace: x, y and z, each [low, high];
+        - scene: bowl_xy, null for a table with no bowl; spots, {name: [x, y, z]}, which may be
+          left out for none; bowl_check (`BOWL_CHECKS`), "senses" if left out;
+        - objects, for a bowl_check of "grip" on a table with a bowl: cube.size_m and
+          bowl.inner_xy_m.
+
+        safety: optional object with check(target_joints_dict); it may raise SafetyStop. One
         instance per episode: telemetry() accumulates."""
         self.backend = backend
         self.kin = kinematics
         self.cfg: Mapping[str, Any] = config
         self._poses_raw: Mapping[str, Any] = poses
         self.safety = safety
-        control = self.cfg.get("control") or {}
-        self.vmax = float(control.get("vmax_deg_s", 120.0))
-        self.speed_scale = float(
-            speed_scale if speed_scale is not None else control.get("speed_scale", 0.5)
+        control = _section(config, "control")
+        self.vmax = _number(control, "vmax_deg_s", "control")
+        self.speed_scale = (
+            float(speed_scale)
+            if speed_scale is not None
+            else _number(control, "speed_scale", "control")
         )
-        margin = float(control.get("plan_margin_deg", 5.0))
-        raw_limits = self.cfg.get("limits") or _DEFAULT_LIMITS
+        margin = _number(control, "plan_margin_deg", "control")
+        self.yaw_period_deg = _yaw_period(control.get("yaw_period_deg"))
+        limits = _section(config, "limits")
         self.limits: dict[str, list[float]] = {}
         for name in JOINTS:
-            lo, hi = raw_limits.get(name, _DEFAULT_LIMITS[name])
+            lo, hi = _span(limits, name, "limits")
             m = 0.0 if name == "gripper" else margin
-            self.limits[name] = [float(lo) + m, float(hi) - m]
-        self.workspace = dict(self.cfg.get("workspace") or {})
-        scene = self.cfg.get("scene") or {}
-        self._bowl_xy = tuple(float(v) for v in scene.get("bowl_xy", (0.22, -0.08)))
+            self.limits[name] = [lo + m, hi - m]
+        workspace = _section(config, "workspace")
+        self.workspace = {axis: list(_span(workspace, axis, "workspace")) for axis in "xyz"}
+        scene = _section(config, "scene")
+        if "bowl_xy" not in scene:
+            raise ValueError("the arm's configuration has no scene.bowl_xy, which is null for none")
+        bowl = scene["bowl_xy"]
+        self._bowl_xy = None if bowl is None else _pair(bowl, "scene.bowl_xy")
+        self._spots = _spots(scene.get("spots"))
+        self._bowl_check = scene.get("bowl_check", "senses")
+        if self._bowl_check not in BOWL_CHECKS:
+            raise ValueError(
+                f"the arm's configuration has scene.bowl_check {self._bowl_check!r}, where "
+                f"{' or '.join(BOWL_CHECKS)} belongs"
+            )
+        self._bowl_half: tuple[float, float] | None = None
+        if self._bowl_check == "grip" and self._bowl_xy is not None:
+            objects = _section(config, "objects")
+            cube = _number(_section(objects, "cube", "objects"), "size_m", "objects.cube")
+            bowl_object = _section(objects, "bowl", "objects")
+            if "inner_xy_m" not in bowl_object:
+                raise ValueError("the arm's configuration has no objects.bowl.inner_xy_m")
+            along_x, along_y = _pair(bowl_object["inner_xy_m"], "objects.bowl.inner_xy_m")
+            self._bowl_half = (
+                max(along_x / 2.0 - cube / 2.0, BOWL_HALF_LEAST_M),
+                max(along_y / 2.0 - cube / 2.0, BOWL_HALF_LEAST_M),
+            )
+        jaws = getattr(kinematics, "gripper_vmax_pct_s", None)
+        if isinstance(jaws, bool) or not isinstance(jaws, (int, float)):
+            raise ValueError("the arm's planner gives no gripper_vmax_pct_s, the jaws' top speed")
+        if not (math.isfinite(jaws) and jaws > 0):
+            raise ValueError(f"the planner's gripper_vmax_pct_s is {jaws!r}, not a speed above 0")
+        self.jaws_pct_s = float(jaws)
         self.rate_hz = float(backend.rate_hz)
         self.period = 1.0 / self.rate_hz
         self.plan_dt = PLAN_DT
@@ -258,6 +383,15 @@ class Skills:
         self._catch_ups = 0
         self._anchor: list[float] | None = None
         self._still_sends = 0
+        self._moves_made: list[dict[str, Any]] = []
+        # the grip history, for a bowl_check of "grip" (`_track_grip`)
+        self._held_seen = False
+        self._holding_prev = False
+        self._release_xy: tuple[float, float] | None = None
+        self._jaws_read: float | None = None
+        self._held_open: float | None = None
+        self._release_at: float | None = None
+        self._bowl_said = False
 
     # ---- internals -------------------------------------------------------------------------
     def _now(self) -> float:
@@ -274,19 +408,25 @@ class Skills:
         return [float(obs[j]) for j in JOINTS]
 
     def _pose(self, name: str) -> list[float]:
+        """The arm's pose `name`, six joints, the gripper as it was last opened for a pose of
+        five. A pose the arm's poses leave out or leave null, or a joint a pose by joint leaves
+        out, is a ValueError: nothing is filled in, from CaaP's poses or from 0."""
         raw = self._poses_raw.get(name) if self._poses_raw else None
         if raw is None:
-            return list(DEFAULT_POSES[name])
+            given = ", ".join(str(k) for k, v in (self._poses_raw or {}).items() if v is not None)
+            raise ValueError(f"the arm has no {name} pose; its poses are: {given or 'none'}")
         if isinstance(raw, Mapping):
-            vals = [float(raw.get(j, 0.0)) for j in JOINTS]
+            missing = [j for j in JOINTS[:5] if j not in raw]
+            if missing:
+                raise ValueError(f"the arm's {name} pose gives no {', '.join(missing)}")
+            vals = [float(raw[j]) for j in JOINTS if j in raw]
         else:
             vals = [float(v) for v in raw]
         if len(vals) == 5:
             vals.append(self._open_pct)
         if len(vals) != 6:
             raise ValueError(
-                f"pose {name!r} in poses.yaml must hold 6 numbers "
-                "(see roboglot_caap.so101.types.JOINTS)"
+                f"pose {name!r} must hold 6 numbers (see roboglot_caap.so101.types.JOINTS)"
             )
         return vals
 
@@ -311,9 +451,91 @@ class Skills:
         self._motion_s += self._now() - before
         self._last_cmd = [float(v) for v in target]
         self._count(self._last_cmd)
+        if (
+            self._holding_prev
+            and self._release_at is not None
+            and self._last_cmd[5] >= self._release_at
+        ):
+            # the first goal that squeezes no more what the jaws were seen holding: they let go
+            x, y, _, _ = self.kin.fk(self._last_cmd)
+            self._release_xy = (float(x), float(y))
+            self._holding_prev = False
         if self.episode_timeout_s is not None and self._elapsed() > self.episode_timeout_s:
             self._timed_out = True
             raise EpisodeTimeout(f"episode time budget of {self.episode_timeout_s:.0f} s used up")
+
+    def _reading(self) -> Any:
+        """The backend's reading, with the grip history brought up to it (`_track_grip`)."""
+        reading = self.backend.reading()
+        self._track_grip(reading)
+        return reading
+
+    def _track_grip(self, reading: Any) -> None:
+        """For a bowl_check of "grip": remember that the jaws held something, and where they let
+        go of it, as CaaP's real backend did tick by tick (caap/backend_real.py 967-985), at each
+        reading the skills take, by the arm's own rule for a grasp
+        (`roboglot_caap.so101.holding`).
+
+        A reading of jaws holding starts a hold, or keeps it, at the opening the jaws read, which
+        is the object's, and clears the last release, since only the last one counts. The hold
+        ends in a release at the first goal sent that squeezes the object no more: one that is
+        not `HOLD_GAP` tighter than its opening, where the arm's rule stops calling it a grasp
+        (`_send`). CaaP's release was a goal past 25, where its own rule stopped; this rule stops
+        elsewhere, so the release is taken where it does. A reading of jaws not holding ends the
+        hold with no release only where the jaws read tighter than the object held them, by
+        more than a settled gripper wanders (`GRIPPER_SETTLE`): it slipped out. Any other such
+        reading, of jaws on their way or of a goal that came within `HOLD_GAP` of a jaws'
+        reading a little tighter than the hold's, leaves the hold standing, so no reading taken
+        while the jaws open can lose the release."""
+        if self._bowl_check != "grip":
+            return
+        from roboglot_caap.so101.holding import holding
+        from roboglot_lerobot.real import GRIPPER_SETTLE
+
+        if reading.gripper:
+            self._jaws_read = float(reading.gripper[-1][1])
+        if holding(reading):
+            self._seen_holding(True)
+        elif (
+            self._holding_prev
+            and self._held_open is not None
+            and self._jaws_read is not None
+            and self._jaws_read < self._held_open - GRIPPER_SETTLE
+        ):
+            self._holding_prev = False
+
+    def _seen_holding(self, held: bool) -> None:
+        """Jaws seen holding (`held`) start a hold or keep it, at the opening the jaws last read
+        (`_track_grip`); jaws seen not holding end it with no release. `is_holding()` says which
+        as the arm's rule answers once the jaws have settled."""
+        if held:
+            from roboglot_caap.so101.holding import HOLD_GAP
+
+            self._held_seen = self._holding_prev = True
+            self._release_xy = None
+            self._held_open = self._jaws_read
+            self._release_at = None if self._jaws_read is None else self._jaws_read - HOLD_GAP
+        else:
+            self._holding_prev = False
+
+    def _moved(self, skill: str, began: float, goal: Sequence[float] | None) -> None:
+        """Keep one move a skill made, for whoever prints them (`telemetry()["moves"]`): which
+        skill, when it began and how long it took in the arm's time, and where its last goal puts
+        the jaws, None for a move that sent none."""
+        to = None
+        if goal is not None:
+            x, y, z, yaw = self.kin.fk([float(v) for v in goal])
+            to = [round(float(x), 4), round(float(y), 4), round(float(z), 4), round(float(yaw), 1)]
+        start = began if self._t0 is None else self._t0
+        self._moves_made.append(
+            {
+                "skill": skill,
+                "t": round(max(0.0, began - start), 3),
+                "s": round(self._now() - began, 3),
+                "to": to,
+                "gripper": None if goal is None else round(float(goal[5]), 1),
+            }
+        )
 
     def _count(self, goal: Sequence[float]) -> None:
         """Count a goal sent as the policy loop counts the reading it leads to: one that puts some
@@ -367,7 +589,7 @@ class Skills:
         creeping move still sends that often. A held goal leaves the arm within `STILL_DEG` of
         the one counted from, so it stands at most twice that from where the move would have it,
         and only while it creeps."""
-        reading = self.backend.reading()
+        reading = self._reading()
         here = [float(reading.joints[j]) for j in JOINTS]
         anchor = self._anchor
         if anchor is None or any(abs(h - a) > STILL_DEG for h, a in zip(here, anchor, strict=True)):
@@ -394,7 +616,7 @@ class Skills:
         """Whether `rows` would move the arm: some row puts some joint `STILL_DEG` or more from
         where it reads and from the goal its servo holds. The policy loop counts a second of goals
         that move the arm less than that as a stall, so a move that moves it less is not sent."""
-        reading = self.backend.reading()
+        reading = self._reading()
         here = [float(reading.joints[j]) for j in JOINTS]
         held = [float(reading.sent.get(j, here[i])) for i, j in enumerate(JOINTS)]
         return any(
@@ -423,7 +645,7 @@ class Skills:
         previous: list[float] | None = None
         waited = 0
         while True:
-            reading = self.backend.reading()
+            reading = self._reading()
             here = [float(reading.joints[j]) for j in JOINTS]
             sent = reading.sent
             cut = again and any(
@@ -456,27 +678,33 @@ class Skills:
             else:
                 return
 
-    def _move_joints(self, target: Sequence[float], duration: float, settle_s: float = 0.0) -> None:
-        """Joint-space minimum-jerk move from the observed joints. The duration is stretched when
-        the speed limit (vmax * speed scale) would be exceeded."""
+    def _move_joints(
+        self, target: Sequence[float], duration: float, settle_s: float = 0.0, *, skill: str
+    ) -> None:
+        """Joint-space minimum-jerk move from the observed joints, for `skill`. The duration is
+        stretched when the speed limit (vmax * speed scale, and the jaws' top speed) would be
+        exceeded."""
+        began = self._now()
         cur = self._observed()
         tgt = [float(v) for v in target]
         v_lim = max(self.vmax * self.speed_scale, 1e-6)
         arm_delta = max(abs(tgt[j] - cur[j]) for j in range(5))
         grip_delta = abs(tgt[5] - cur[5])
         # minimum-jerk peak speed is 1.875 * delta / T
-        need = max(1.875 * arm_delta / v_lim, 1.875 * grip_delta / _GRIPPER_VMAX_PCT_S)
+        need = max(1.875 * arm_delta / v_lim, 1.875 * grip_delta / self.jaws_pct_s)
         total = max(float(duration), need * 1.02, self.period)
         self._floor_s += max(
-            1.875 * arm_delta / max(self.vmax, 1e-6), 1.875 * grip_delta / _GRIPPER_VMAX_PCT_S
+            1.875 * arm_delta / max(self.vmax, 1e-6), 1.875 * grip_delta / self.jaws_pct_s
         )
         if total > float(duration) + 0.05:
             self._note(f"move stretched from {duration:.2f} s to {total:.2f} s (speed limit)")
         rows = self._ramp(cur, tgt, total)
-        if self._moves(rows):
+        sent = self._moves(rows)
+        if sent:
             self._paced(rows)
             self._finish(tgt)
         self._hold(settle_s)
+        self._moved(skill, began, tgt if sent else None)
 
     def _move_gripper(self, pct: float, duration: float) -> None:
         cur = self._cmd_or_observed()
@@ -484,8 +712,8 @@ class Skills:
         tgt[5] = max(0.0, min(100.0, float(pct)))
         # arm joints stay exactly where they are commanded
         delta = abs(tgt[5] - cur[5])
-        total = max(float(duration), 1.875 * delta / _GRIPPER_VMAX_PCT_S * 1.02, self.period)
-        self._floor_s += 1.875 * delta / _GRIPPER_VMAX_PCT_S
+        total = max(float(duration), 1.875 * delta / self.jaws_pct_s * 1.02, self.period)
+        self._floor_s += 1.875 * delta / self.jaws_pct_s
         rows = self._ramp(cur, tgt, total)
         moved = self._moves(rows)
         if moved:
@@ -565,7 +793,8 @@ class Skills:
             workspace=self.workspace,
             open_pct=self._open_pct if open_pct is None else open_pct,
             closed_pct=0.0 if open_pct is None else open_pct,
-            yaw_period_deg=90.0,  # a cube looks the same every 90 degrees: least wrist roll wins
+            # the yaw given, or one a period away that needs the least wrist roll
+            yaw_period_deg=self.yaw_period_deg or FULL_TURN_DEG,
         )
         self._n_plans += 1
         if not res.ok or traj is None:
@@ -619,7 +848,7 @@ class Skills:
         settle and detect the cube. Call this before detect_cube(). True if the cube was found.
         The move is stretched beyond `duration` when the speed limit needs it."""
         pose = self._pose("look")
-        self._move_joints(pose, duration, settle_s=LOOK_SETTLE_S)
+        self._move_joints(pose, duration, settle_s=LOOK_SETTLE_S, skill="look")
         det = self.backend.detect_cube()
         self._det = det
         if det is None:
@@ -656,8 +885,19 @@ class Skills:
         return float(new.x), float(new.y), float(new.yaw_deg)
 
     def bowl_pose(self) -> tuple[float, float]:
-        """(x, y) of the bowl centre. Fixed by configuration."""
+        """(x, y) of the bowl centre. Fixed by configuration. An error on a table with no bowl."""
+        if self._bowl_xy is None:
+            raise ValueError("bowl_pose: this arm's table has no bowl")
         return float(self._bowl_xy[0]), float(self._bowl_xy[1])
+
+    def spot(self, name: str) -> tuple[float, float, float]:
+        """(x, y, z) of a named spot on the table, fixed by configuration: z is the table's height
+        there, which a grasp height is measured from. An error for a name the table has not."""
+        found = self._spots.get(str(name))
+        if found is None:
+            known = ", ".join(sorted(self._spots)) or "none"
+            raise ValueError(f"spot: this arm's table has no spot {name!r}; its spots: {known}")
+        return found
 
     def tcp(self) -> tuple[float, float, float, float]:
         """Current gripper tip pose (x, y, z, yaw_deg)."""
@@ -675,9 +915,10 @@ class Skills:
         `.reason` ('unreachable' | 'too_fast' | 'joint_limit' | 'workspace'), `.step` (waypoint
         index) and `.joint`, then repair: move the target, give it more time, or change the yaw.
         (x, y, z) is the gripper tip: z is its height above the table (z = 0) and the gripper
-        points down. yaw_deg turns the jaws (0 = they close along y; a cube looks the same every
-        90 degrees, so yaw is taken modulo 90 and the equivalent angle that needs the least wrist
-        roll is used); grasp a cube at its detected yaw."""
+        points down. yaw_deg turns the jaws (0 = they close along y), and they end at that yaw, a
+        full turn being the same yaw. Where the arm's configuration sets a yaw period for an
+        object that looks the same turned (90 for a cube), the yaw is taken modulo it and the
+        equivalent that needs the least wrist roll is used. Grasp a cube at its detected yaw."""
         return self._plan_one(waypoints)
 
     def execute(self, plan: PlanResult) -> bool:
@@ -693,14 +934,17 @@ class Skills:
             return False
         self._n_exec += 1
         rows = self._sampled(traj)
+        began = self._now()
         try:
-            if rows and self._moves(rows):
+            sent = bool(rows) and self._moves(rows)
+            if sent:
                 self._paced(rows)
                 self._finish(rows[-1])
         except SafetyStop as exc:
             self._note(f"execute: safety stop ({exc})")
             return False
         self._floor_s += float(getattr(traj, "floor_s", 0.0))
+        self._moved("execute", began, rows[-1] if sent else None)
         return True
 
     # ---- assistive shortcuts -----------------------------------------------------------------
@@ -715,8 +959,10 @@ class Skills:
         """Open the gripper to `width` (0-100)."""
         width = max(0.0, min(100.0, float(width)))
         self._open_pct = width
+        began, before = self._now(), self._last_cmd
         self._move_gripper(width, duration)
         self._hold(0.1)
+        self._moved("open_gripper", began, None if self._last_cmd is before else self._last_cmd)
 
     def close_gripper(self, force_pct: float = 60.0, duration: float = 0.4) -> float:
         """Close until contact or the force limit. Returns the final opening: a small value means
@@ -724,41 +970,79 @@ class Skills:
         set_force = getattr(self.backend, "set_grip_force", None)
         if callable(set_force):
             set_force(float(force_pct))
+        began, before = self._now(), self._last_cmd
         self._move_gripper(0.0, duration)
         self._hold(0.15)
         opening = self._observed()[5]
         if self._grasp_opening is None:
             self._grasp_opening = opening
         self._note(f"close_gripper: opening {opening:.1f}")
+        self._moved("close_gripper", began, None if self._last_cmd is before else self._last_cmd)
         return float(opening)
 
     def is_holding(self) -> bool:
         """True if the gripper is closed on an object (opening above a minimum, arm not stalled)."""
-        return bool(self.backend.is_holding())
+        held = bool(self.backend.is_holding())
+        if self._bowl_check == "grip":
+            self._seen_holding(held)
+        return held
 
     def go_home(self, duration: float = 1.0) -> None:
         """Move to the taught HOME pose with the gripper open. Stretched beyond `duration` when
         the speed limit needs it."""
         pose = self._pose("home")
         pose[5] = 100.0  # "with the gripper open"
-        self._move_joints(pose, duration, settle_s=0.1)
+        self._move_joints(pose, duration, settle_s=0.1, skill="go_home")
 
     # ---- checks, recovery, logging -----------------------------------------------------------
     def cube_in_bowl(self) -> bool:
         """True if the cube is inside the bowl. Moves to the bowl check pose if needed (about 1 s);
-        if the arm was at home it goes back there afterwards, otherwise it stays at the check pose."""  # noqa: E501 (the prompt, see skills_docs)
+        if the arm was at home it goes back there afterwards, otherwise it stays at the check
+        pose. On an arm with no camera on the bowl nothing moves, and the answer comes from the
+        grip history: held, then let go over the bowl."""
+        if self._bowl_check == "grip":
+            return self._bowl_by_grip()
         pose = self._pose("check")
         home = self._pose("home")
         start = self._observed()
         was_home = max(abs(home[j] - start[j]) for j in range(5)) <= 6.0
         if max(abs(pose[j] - start[j]) for j in range(5)) > 3.0:
-            self._move_joints(pose, 1.0, settle_s=0.3)
+            self._move_joints(pose, 1.0, settle_s=0.3, skill="cube_in_bowl")
         else:
             self._hold(0.3)
         result = bool(self.backend.cube_in_bowl())
         self._note(f"cube_in_bowl: {result}")
         if was_home:
-            self._move_joints(start, 1.0, settle_s=0.1)
+            self._move_joints(start, 1.0, settle_s=0.1, skill="cube_in_bowl")
+        return result
+
+    def _bowl_by_grip(self) -> bool:
+        """cube_in_bowl() on an arm with no camera on the bowl: the grip history, which says the
+        jaws held something and let go of it with the jaws' tip over the bowl, inside the bowl's
+        walls less half a cube along x and along y (`BOWL_HALF_LEAST_M` at the least), as CaaP's
+        `released_over_bowl` did (caap/backend_real.py 1037-1052). Nothing moves and nothing is
+        asked. The tip is the one the goal that let go sent the arm to, where CaaP took the one
+        it read at that tick: the two differ by the servo's error, which is nothing in a check,
+        and open_gripper() holds the arm still while the jaws open. A cube that slipped out where
+        no reading saw the jaws close past it, or rolled off the bowl's rim, is not seen: so the
+        log says once that the answer is inferred, as CaaP's notice did."""
+        if not self._bowl_said:
+            self._bowl_said = True
+            self._note(
+                "cube_in_bowl: inferred from the grip history (held, then let go over the bowl); "
+                "no camera checks the bowl"
+            )
+        bowl, half, released = self._bowl_xy, self._bowl_half, self._release_xy
+        if bowl is None or half is None:
+            self._note("cube_in_bowl: False, this arm's table has no bowl")
+            return False
+        result = (
+            self._held_seen
+            and released is not None
+            and abs(released[0] - bowl[0]) <= half[0]
+            and abs(released[1] - bowl[1]) <= half[1]
+        )
+        self._note(f"cube_in_bowl: {result}")
         return result
 
     def status(self) -> dict[str, Any]:
@@ -800,8 +1084,9 @@ class Skills:
         """What the host and the runners read after an episode: marks {segment: seconds since the
         first motion}, log lines, refusals ["too_fast@3"], motion_s (time inside motion calls),
         wall_s (robot seconds from the first motion to the last), floor_s (physical minimum of the
-        motions made, at vmax), recoveries, grasp_opening, safety_stop and timed_out flags, and
-        catch_ups (rounds of a move's target sent again after its last goal fell short of it)."""
+        motions made, at vmax), recoveries, grasp_opening, safety_stop and timed_out flags,
+        catch_ups (rounds of a move's target sent again after its last goal fell short of it),
+        and moves, each move a skill made (`_moved`)."""
         return {
             "marks": dict(self._marks),
             "log": list(self._log_lines),
@@ -815,6 +1100,7 @@ class Skills:
             "timed_out": self._timed_out,
             "plans": self._n_plans,
             "catch_ups": self._catch_ups,
+            "moves": [dict(move) for move in self._moves_made],
         }
 
 

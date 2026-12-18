@@ -14,14 +14,48 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
 - **`roboglot[caap]` installs `roboglot-caap`, the tenth package of the workspace.** It is where
   CaaP comes into Roboglot, a part at a time: Python programs for a task that drive the SO-101
   arm through Roboglot's real backend. So far it holds CaaP's sandbox, which reads a program
-  before anything runs it and runs it in a child process of its own, the 18 calls a program may
+  before anything runs it and runs it in a child process of its own, the 19 calls a program may
   make of the arm, and CaaP's planner on the arm's chain as a table of numbers, with no MuJoCo.
   A runner plays a program as a policy on Roboglot's loop, and a dry run plays one through the
   arm's real backend over a simulated arm, with CaaP's cube, bowl and judge.
   The sandbox runs programs on Windows only for now, in a child that caps its own memory and CPU
-  time first, and refuses every program on Linux and macOS. It adds no command and no `--robot`,
-  it is no adapter, and the core never imports it
+  time first, and refuses every program on Linux and macOS. It adds no `--robot`, it is no
+  adapter, and the core imports it only inside the commands of `roboglot caap`
   ([docs/guides/caap/README.md](docs/guides/caap/README.md)).
+- **`roboglot caap cell new` and `roboglot caap cell show` keep an SO-101's cell.** A cell is the
+  one file of where everything on an arm and its table is, which the programs for the arm are to
+  take every pose, place and limit from, never CaaP's simulator: it lives in the registry as
+  `caap/cells/NAME.yaml`, and a person fills it in at the arm, in `roboglot drive`. `new --robot
+  NAME` writes its template, every value to measure left empty under a line on how to read it,
+  and never writes over a cell. `show --robot NAME` lists every value that is missing or wrong by
+  its field, says where the arm's chain puts the jaws' tip for each pose, spot and mark, fits the
+  joints' offsets from three marks or more measured with a ruler, which it suggests and never
+  writes, and prints the cell's sha256. Both refuse a robot that is not a registered SO-101 on
+  `lerobot:real`, and without `roboglot[caap]` they say to install it. A cell may give
+  `yaw_period_deg`, 90 or 180, for an object that looks the same turned by that much, and the jaws
+  may then end that much away from the yaw a program asks for, where the wrist turns less; left
+  out, they end at the yaw asked for. The template says that x is safe from 0.19 m, since the
+  arm touched itself in CaaP's arm model for tool points up to x = 0.18 m, and leaves a box that
+  starts lower to a person's judgement at the arm.
+- **`roboglot caap check FILE --robot NAME` plays a program on an arm's cell before the arm.**
+  The program runs as it is to run on the arm: in the sandbox, through the program runner and
+  Roboglot's real backend at its default step cap, for one `manipulate` segment, over a simulated
+  arm and table built from the cell, with a cube on each spot but the bowl's and the bowl on its
+  own. No camera and no judge: the program's own "done" passes it. It prints the program's sha256
+  and the cell's, every move the skills made and every plan refused, the program's log, and the
+  verdict with the arm's time against the segment, which is the `policy.segment_s` of the task
+  file `--task` names, or Roboglot's default. FILE may be a folder, each `.py` file in it a
+  program of its own, `--json` prints a line for each, and the check exits 1 unless every one
+  passes; a file that is not UTF-8 text stops it before any plays. A pass is recorded in the
+  registry's `caap/passes.jsonl` with the program's sha256, the cell's, the segment and the
+  roboglot-caap that played it, its version and a digest of its own Python source taken before
+  the program plays, and holds for that program, cell and roboglot-caap alone, so a program is
+  checked again after an update; nothing but a pass is recorded. On a cell the skills read every
+  pose, place and limit from it and fill in none: `look()` finds the cell's detection spot,
+  `bowl_pose()` is its bowl, `spot(name)`, a call of Roboglot's own, is any spot, and
+  `cube_in_bowl()` answers from the grip history, held and then let go over the bowl, since no
+  camera checks the bowl. Programs run on Windows only for now, so on Linux and macOS a check
+  refuses every one with the sandbox's reason.
 
 ### Documentation
 
@@ -52,6 +86,13 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   size and sha256 by a test. [The roadmap](docs/guides/caap/roadmap.md) keeps the status of each
   part and the paused work from CaaP 0.2 to CaaP 1, so that CaaP's own repository can be
   archived. The README has a short section on CaaP and a row in its status table.
+
+### Known limitations
+
+- **A check stands every cube and the bowl on the table at z = 0.** A cell's spots give the
+  table's own height by the arm's chain, and a check names in its notes each spot whose table
+  stands more than 10 mm from 0, since there a height `spot(name)` gives is off by that much from
+  the check's cube or bowl.
 
 ## [0.37.0] — 2026-12-17
 

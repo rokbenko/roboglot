@@ -54,7 +54,6 @@ from __future__ import annotations
 
 import contextlib
 import copy
-import hashlib
 import math
 import threading
 import time
@@ -62,6 +61,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
+from roboglot_caap.hashing import program_sha256
 from roboglot_caap.runner.barrier import PATIENCE_S, Barrier, Ending, Link, Request, Stopped
 from roboglot_caap.runner.policy_host import PolicyHost, SandboxRefused
 from roboglot_caap.runner.sandbox import check_ast
@@ -228,7 +228,7 @@ class ProgramRunner:
         self.wall_s = _seconds("wall_s", 2 * self.budget_s if wall_s is None else wall_s)
         self.answer_s = _seconds("answer_s", answer_s)
         self.host = host
-        self.sha256 = hashlib.sha256(source.encode("utf-8")).hexdigest()
+        self.sha256 = program_sha256(source)
         self.senses_lock = threading.Lock()
         self._episode: _Episode | None = None
         self._episodes: list[_Episode] = []

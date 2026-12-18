@@ -233,14 +233,14 @@ For people who read the code. The larger parts are opened up
 
 | Path | Why it exists |
 |---|---|
-| `roboglot/cli.py` | The front door: `run · drive · validate · doctor · serve-mcp · ui · policy · list-verbs · list-adapters · list-models · log · map · places · memory · robot · team · onboard · passport · discover · announce` ([flags](#roboglotclipy)). |
+| `roboglot/cli.py` | The front door: `run · drive · validate · doctor · serve-mcp · policy · caap · list-verbs · list-adapters · list-models · log · map · places · memory · robot · team · onboard · passport · discover · announce` ([flags](#roboglotclipy)). |
 | `roboglot/glotfile/` | The `.glot` contract (v0 to v4): strict pydantic frontmatter, parser, generated `schema.json`, `validate.py` (a task against one or more manifests), and `narrow.py`, which rebuilds `manipulate` from a task's `policy:` section wherever the verbs a run offers become final. |
 | `roboglot/adapters/` | The robot-shaped part of the core, which contains no robot: the manifest, the adapter protocol and the factory behind `--robot` ([files](#roboglotadapters)). |
 | `roboglot/adapters/host_camera.py` | A board's camera [joined to any body](#roboglotadaptershost_camerapy). A stale or failed snapshot costs the picture, never the run. |
 | `adapters/` | One distribution per robot, [eight of them](#adapters), each a member of the uv workspace and imported as `roboglot_<name>`. Each declares its own `roboglot.adapters` entry point and depends on the core, never the other way round. Every SDK-touching package owns an `upstream_api.py` and a containment test. |
 | `adapters/microduck/` | The duck's own package, `roboglot_microduck`, holding what only a Microduck has. `transports/` holds `jsonrpc` over `robotd`'s unix socket (experimental), the client for `mapd`, the duck's onboard map (UNVERIFIED), and the factory that picks a backend, the core's `mock` or `jsonrpc`. `upstream_api.py` is the only file allowed to spell a Microduck upstream method, `mapd_upstream_api.py` the only one allowed to spell a `mapd` name, and `rl_upstream_api.py` the only one allowed to spell a `microduck_rl` name. `webrtc.py` is the camera peer behind `roboglot[microduck-camera]`. |
 | `adapters/lerobot/` | The arm's own package, `roboglot_lerobot`: its driver, mock, verbs and learned policy ([files](#adapterslerobot)). |
-| `caap/` | `roboglot-caap`, imported as `roboglot_caap`: Python programs that drive the SO-101 arm through Roboglot's real backend, with CaaP's skills, planner and sandbox, and a dry run before the arm, coming over from CaaP a part at a time ([guide](../guides/caap/README.md)). A member of the uv workspace and no adapter: it declares no `roboglot.adapters` entry point, and the core never imports it. |
+| `caap/` | `roboglot-caap`, imported as `roboglot_caap`: Python programs that drive the SO-101 arm through Roboglot's real backend, with CaaP's skills, planner and sandbox, and a dry run before the arm, coming over from CaaP a part at a time ([guide](../guides/caap/README.md)). A member of the uv workspace and no adapter: it declares no `roboglot.adapters` entry point, and the core imports it only inside the commands of `roboglot caap`. |
 | `roboglot/upstream.py` | `UpstreamRef`: one upstream name and whether it is VERIFIED or UNVERIFIED, with its source. Every adapter's `upstream_api.py` is a list of these, so the type belongs to no robot. It lived in the Microduck's own file until the packages split, which made an arm import a duck to cite LeRobot ([adapters/status.md](../adapters/status.md), [ADR-0022](../adr/0022-per-adapter-upstream-refs.md)). |
 | `roboglot/verbs/` | The verbs. `core.py`: those any robot can carry and what each requires. `aliases.py`: the one alias table. `registry.py`: built from a manifest at connect time. `learned.py`: the v2 interface. |
 | `roboglot/safety.py` | The layer that does not trust the LLM: `Executor`, `Budget`, `Heartbeat`, `KillSwitch`. Preconditions arrive from the adapter; the executor spells none. |
@@ -298,6 +298,9 @@ one that needs no daemon: a LeRobot SO-101 arm, first driven on 2026-09-15
 * **The arm's policy server.** `policy serve` is the server and `policy check` a look at one,
   imported from the adapter only when one of them runs (`roboglot_lerobot/policy/server.py`,
   which loads a LeRobot checkpoint through `policy/pipeline.py`).
+* **An arm's cell, and a program checked on it.** `caap cell new` and `caap cell show` import
+  `roboglot_caap.cell` only when one of them runs, and `caap check` imports `roboglot_caap.check`
+  only when it runs. Without `roboglot[caap]` each says to install it.
 
 #### `roboglot/adapters/`
 

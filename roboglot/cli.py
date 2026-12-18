@@ -6236,6 +6236,325 @@ def endpoint_delete(
     _endpoint_note(f"forgot {name} in {_home_relative(store.path)}.")
 
 
+# ── caap (Python programs for the SO-101, from roboglot[caap]) ──────────────────────────
+
+caap_app = typer.Typer(
+    name="caap",
+    help=r"Python programs for the SO-101, from roboglot\[caap]. roboglot caap cell new writes the "
+    "template of an arm's cell, the file of where everything on the arm and its table is, "
+    "roboglot caap cell show checks it, and roboglot caap check plays a program on it before "
+    "the arm.",
+    no_args_is_help=True,
+)
+app.add_typer(caap_app, name="caap", rich_help_panel="Robots")
+
+caap_cell_app = typer.Typer(
+    name="cell",
+    help="An arm's cell: one YAML file per registered SO-101, in the registry's caap/cells, filled "
+    "in at the arm. new writes its template, and show checks it.",
+    no_args_is_help=True,
+)
+caap_app.add_typer(caap_cell_app, name="cell")
+
+_CAAP_ROBOT = typer.Option(
+    ...,
+    "--robot",
+    "-r",
+    help="The arm whose cell it is: a registered SO-101, as lerobot:real.",
+    rich_help_panel="Robot",
+)
+_CAAP_REGISTRY_DIR = typer.Option(
+    None,
+    "--registry-dir",
+    help="The registry the arm is in, whose caap/cells folder holds its cell (default: "
+    "$ROBOGLOT_REGISTRY_DIR or ~/.roboglot).",
+    rich_help_panel="Robot",
+)
+
+
+def _caap_cell() -> Any:
+    """`roboglot_caap.cell`, imported only when a caap command runs, so the core never loads
+    roboglot-caap otherwise, or a failure that names the extra that installs it."""
+    try:
+        from roboglot_caap import cell
+    except ImportError:
+        _fail("roboglot caap needs an extra: uv pip install 'roboglot[caap]'")
+    return cell
+
+
+def _caap_check() -> Any:
+    """`roboglot_caap.check`, imported as `_caap_cell` imports the cell."""
+    try:
+        from roboglot_caap import check
+    except ImportError:
+        _fail("roboglot caap needs an extra: uv pip install 'roboglot[caap]'")
+    return check
+
+
+@caap_app.command("check")
+def caap_check(
+    program: str = typer.Argument(
+        ...,
+        help="A program's file, or a folder whose .py files are each a program of their own.",
+        show_default=False,
+    ),
+    robot: str = typer.Option(
+        ...,
+        "--robot",
+        "-r",
+        help="The arm whose cell the program is checked on: a registered SO-101, as lerobot:real.",
+        rich_help_panel="Robot",
+    ),
+    registry_dir: str | None = _CAAP_REGISTRY_DIR,
+    task: str | None = typer.Option(
+        None,
+        "--task",
+        help="The task file whose policy.segment_s is each program's time on the arm (default: "
+        "Roboglot's default segment).",
+        rich_help_panel="Run",
+    ),
+    as_json: bool = _JSON,
+) -> None:
+    """Check a program on an arm's cell before the arm: the program runner plays it, for one
+    segment, through Roboglot's real backend over a simulated arm and table built from the cell.
+    Prints the program's sha256 and the cell's, every move and every refusal, the verdict and the
+    arm's time against the segment, and records a pass for a program that returns done in time.
+    Exits 1 unless every program passes."""
+    cell = _caap_cell()
+    check = _caap_check()
+    try:
+        loaded = cell.load_cell(robot, registry_dir=registry_dir)
+        paths = check.programs_in(program)
+        for path in paths:
+            check.read_program(path)  # a file that is not UTF-8 stops the check before any plays
+        segment_s, segment_from = check.task_segment(task)
+    except (cell.CellError, check.CheckError) as e:
+        _fail(str(e))
+        return
+    results = []
+    for path in paths:
+        try:
+            result = check.check_programs([path], loaded, segment_s=segment_s)[0]
+        except check.CheckError as e:
+            _fail(str(e))
+            return
+        results.append(result)
+        if as_json:
+            print(json.dumps(result.to_json(), ensure_ascii=False))
+        else:
+            _caap_check_result(result, segment_from)
+    passed = sum(1 for result in results if result.passed)
+    if as_json:
+        raise typer.Exit(code=0 if passed == len(results) else 1)
+    if passed < len(results):
+        _fail(
+            f"{len(results) - passed} of {_plural(len(results), 'program')} did not pass on "
+            f"{robot}'s cell",
+            hint="each one's log above says why; a pass is recorded only for one that passed",
+        )
+    ui.console.print(_ok_line(f"{_plural(passed, 'program')} passed on {robot}'s cell"))
+
+
+def _caap_check_result(result: Any, segment_from: str) -> None:
+    """One program's check: its file and sha256, the cell's, the segment, every move its skills
+    made, every plan refused, its log, and its verdict with the arm's time against the
+    segment."""
+    ui.console.print(
+        ui.kv_grid(
+            [
+                ("program", ui.path_text(result.program)),
+                ("sha256", result.program_sha256),
+                ("cell", Text(result.robot, style=ui.STYLES["accent"])),
+                ("cell sha256", result.cell_sha256),
+                ("segment", f"{result.segment_s:g} s, {segment_from}"),
+            ]
+        )
+    )
+    moves = ui.table("moves")
+    moves.add_column("t s", justify="right", no_wrap=True)
+    moves.add_column("skill", style=ui.STYLES["key"], no_wrap=True)
+    for axis in ("x m", "y m", "z m", "yaw", "gripper", "took s"):
+        moves.add_column(axis, justify="right", no_wrap=True)
+    dash = Text("-", style=ui.STYLES["muted"])
+    for move in result.moves:
+        to = move.get("to")
+        where: list[Any] = (
+            [dash] * 4
+            if to is None
+            else [f"{to[0]:.3f}", f"{to[1]:.3f}", f"{to[2]:.3f}", f"{to[3]:.0f}"]
+        )
+        grip = move.get("gripper")
+        moves.add_row(
+            f"{move['t']:.1f}",
+            Text(str(move["skill"])),
+            *where,
+            dash if grip is None else f"{grip:.0f}",
+            f"{move['s']:.1f}",
+        )
+    if result.moves:
+        ui.console.print(moves)
+    else:
+        ui.console.print(Text("moves: none", style=ui.STYLES["muted"]))
+    refused = ", ".join(result.refusals) if result.refusals else "none"
+    ui.console.print(Text(f"refusals: {refused}", style=ui.STYLES["muted"]), soft_wrap=True)
+    for line in result.log:
+        ui.console.print(Text(f"  {line}", style=ui.STYLES["muted"]), soft_wrap=True)
+    for note in result.notes:
+        ui.console.print(Text(f"note: {note}", style=ui.STYLES["muted"]), soft_wrap=True)
+    took = f"{result.arm_s:.1f} s of the arm's time, of the {result.segment_s:g} s segment"
+    if result.passed:
+        ui.console.print(_ok_line(f"{result.program.name} passed: {took}"))
+        if result.recorded is not None:
+            _endpoint_note(
+                f"the pass is recorded for this program and this cell, at {result.recorded.at}"
+            )
+    else:
+        ui.console.print(_warn_line(f"{result.program.name} did not pass: {result.error}"))
+        said = result.reason and result.reason != result.error
+        _endpoint_note(f"{took}; {result.reason}" if said else took)
+
+
+@caap_cell_app.command("new")
+def caap_cell_new(
+    robot: str = _CAAP_ROBOT,
+    registry_dir: str | None = _CAAP_REGISTRY_DIR,
+) -> None:
+    """Write the template of an arm's cell: every value measured at the arm left empty, with a line
+    above it on how to read it there. A cell that is there already is never written over."""
+    cell = _caap_cell()
+    try:
+        path = cell.new_cell(robot, registry_dir=registry_dir)
+    except cell.CellError as e:
+        _fail(str(e))
+        return
+    ui.console.print(_ok_line(f"wrote the template of {robot}'s cell"))
+    ui.console.print(
+        ui.kv_grid(
+            [
+                ("file", ui.path_text(path)),
+                ("next", f"fill it in at the arm, then roboglot caap cell show --robot {robot}"),
+            ]
+        )
+    )
+
+
+@caap_cell_app.command("show")
+def caap_cell_show(
+    robot: str = _CAAP_ROBOT,
+    registry_dir: str | None = _CAAP_REGISTRY_DIR,
+    as_json: bool = _JSON,
+) -> None:
+    """Check an arm's cell: every value that is missing or wrong, by its field; where the chain puts
+    the jaws' tip for each pose, spot and mark; the offsets that the marks fit; and the cell's
+    sha256, which a dry run's pass is kept under. Exits 1 on any problem."""
+    cell = _caap_cell()
+    try:
+        report = cell.inspect_cell(robot, registry_dir=registry_dir)
+    except cell.CellError as e:
+        if as_json:
+            refused = {
+                "robot": robot,
+                "file": None if e.path is None else str(e.path),
+                "ok": False,
+                "problems": [{"field": p.field, "problem": p.message} for p in e.problems],
+            }
+            print(json.dumps(refused, ensure_ascii=False))
+            raise typer.Exit(code=1) from None
+        _fail(str(e))
+        return
+    if as_json:
+        print(json.dumps(report.to_json(), ensure_ascii=False))
+        raise typer.Exit(code=0 if report.ok else 1)
+    ui.console.print(
+        ui.kv_grid(
+            [
+                ("cell", Text(robot, style=ui.STYLES["accent"])),
+                ("file", ui.path_text(report.path)),
+                ("sha256", report.sha256),
+            ]
+        )
+    )
+    _caap_tips(report)
+    _caap_fit(report)
+    if report.problems:
+        # plain lines under the tables, so that a long one survives any terminal width
+        for problem in report.problems:
+            ui.console.print(Text(f"  {problem.said(None)}"), soft_wrap=True)
+        _fail(
+            f"{robot}'s cell has {_plural(len(report.problems), 'problem')}: {report.path}",
+            hint="the cell's comments say how each value is read at the arm",
+        )
+    ui.console.print(_ok_line(f"{robot}'s cell is whole"))
+
+
+def _caap_tips(report: Any) -> None:
+    """Where the chain puts the jaws' tip for each pose, spot and mark: x, y and z in metres and
+    the jaws' yaw in degrees, with what each one is."""
+    rows: list[tuple[str, Any, str]] = [(name, tip, "pose") for name, tip in report.poses.items()]
+    for name, tip in report.spots.items():
+        parts = ["spot"]
+        if name == report.detect:
+            parts.append("detect")
+        size, yaw = report.objects.get(name, (None, None))
+        if size is not None:
+            parts.append(f"{size * 1000:g} mm cube" + (f" turned {yaw:g}" if yaw else ""))
+        bowl = report.bowl
+        if bowl is not None and name == bowl.spot:
+            inner = " x ".join(f"{v * 1000:g}" for v in bowl.inner_m)
+            parts.append(f"bowl {inner} mm, walls {bowl.wall_h_m * 1000:g} mm")
+        rows.append((name, tip, ", ".join(parts)))
+    for name, tip in report.marks.items():
+        x, y = report.rulers[name]
+        rows.append((name, tip, f"mark at {x:.3f}, {y:.3f}"))
+    title = "the jaws' tip by the chain"
+    if not report.offsets_given:
+        title += ", every offset at 0 until the cell gives them"
+    table = ui.table(title)
+    table.add_column("name", style=ui.STYLES["key"], no_wrap=True)
+    for axis in ("x m", "y m", "z m", "yaw"):
+        table.add_column(axis, justify="right", no_wrap=True)
+    table.add_column("what", overflow="fold", ratio=1)
+    dash = Text("-", style=ui.STYLES["muted"])
+    for name, tip, what in rows:
+        if tip is None:
+            table.add_row(Text(name), dash, dash, dash, dash, Text(what))
+        else:
+            axes = (f"{tip.x:.3f}", f"{tip.y:.3f}", f"{tip.z:.3f}", f"{tip.yaw_deg:.0f}")
+            table.add_row(Text(name), *axes, Text(what))
+    ui.console.print(table)
+
+
+def _caap_fit(report: Any) -> None:
+    """The offsets the marks fit, which the cell's chain takes only once a person copies them in,
+    and how far each mark is from the tip before the fit and after it; or why there is no fit."""
+    fit = report.fit
+    if fit is None:
+        ui.console.print(Text(f"marks' fit: {report.fit_note}", style=ui.STYLES["muted"]))
+        return
+    offsets = ui.table("offsets the marks fit")
+    offsets.add_column("joint", style=ui.STYLES["key"], no_wrap=True)
+    offsets.add_column("offset_deg", justify="right", no_wrap=True)
+    offsets.add_column("give or take", justify="right", no_wrap=True)
+    for joint, offset in fit.offsets_deg.items():
+        err = fit.stderr_deg.get(joint)
+        spread = "kept" if err is None else ("-" if err == float("inf") else f"{err:.2f}")
+        offsets.add_row(Text(joint), f"{offset:.2f}", spread)
+    ui.console.print(offsets)
+    marks = ui.table("mm off the tip")
+    marks.add_column("mark", style=ui.STYLES["key"], no_wrap=True)
+    marks.add_column("before", justify="right", no_wrap=True)
+    marks.add_column("after", justify="right", no_wrap=True)
+    for mark in fit.marks:
+        marks.add_row(Text(mark.name), f"{mark.before_m * 1000:.1f}", f"{mark.after_m * 1000:.1f}")
+    marks.add_row(
+        Text("rms", style=ui.STYLES["muted"]),
+        f"{fit.rms_before_m * 1000:.1f}",
+        f"{fit.rms_after_m * 1000:.1f}",
+    )
+    ui.console.print(marks)
+    ui.console.print(Text(fit.note(), style=ui.STYLES["muted"]), soft_wrap=True)
+
+
 # ── robot (the registry) ────────────────────────────────────────────────────────────────
 
 robot_app = typer.Typer(
