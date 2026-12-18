@@ -305,7 +305,7 @@ refusals: none
   plays, each a dry run of its own: from the cell's home, and from the arm's rest pose as the
   registry records it, where a run starts the program. The moves and the log are the play from
   home's. The play from the rest pose prints its verdict, and its own moves, refusals and log
-  where it does not pass, as in the check below.
+  where it fails and the play from home passed.
 - **The moves** say where each skill took the centre of the jaws' pocket, which `move_to()` moves
   and not the tip `cell show` places, and how long it took. The jaws end at yaw 180 where the
   program asked for 0: the cell gives the cube's yaw period, 90, and the planner took the yaw that
@@ -341,16 +341,6 @@ refusals: too_fast@0
   [t=2.00s] plan refused: refused too_fast at step 0 (wrist_roll): wrist_roll would move at 35 deg/s (limit 30 = vmax 30 x speed scale 1.00); give the segment more time: step 0 needs >= 9.31 s
 ⚠ pick_and_place.py did not pass from the cell's home: failed: no way over the cube
   2.4 s of the arm's time, of the 50 s segment; the program returned 'failed: no way over the cube', not 'done'
-moves from arm-01's rest pose
-┌─────┬───────┬───────┬───────┬───────┬──────┬─────────┬────────┐
-│ t s │ skill │   x m │   y m │   z m │  yaw │ gripper │ took s │
-├─────┼───────┼───────┼───────┼───────┼──────┼─────────┼────────┤
-│ 0.0 │ look  │ 0.162 │ 0.035 │ 0.195 │ -162 │     100 │    6.2 │
-└─────┴───────┴───────┴───────┴───────┴──────┴─────────┴────────┘
-refusals: too_fast@0
-  [t=0.00s] move stretched from 1.00 s to 5.66 s (speed limit)
-  [t=6.40s] look: cube at (0.250, 0.050) yaw 0.0
-  [t=6.40s] plan refused: refused too_fast at step 0 (wrist_roll): wrist_roll would move at 35 deg/s (limit 30 = vmax 30 x speed scale 1.00); give the segment more time: step 0 needs >= 9.31 s
 ⚠ pick_and_place.py did not pass from arm-01's rest pose: failed: no way over the cube
   6.8 s of the arm's time, of the 50 s segment; the program returned 'failed: no way over the cube', not 'done'
 ✗ error: 1 of 1 program did not pass on arm-01's cell
@@ -620,7 +610,7 @@ It prints the program's sha256, the cell's and the rest pose, then the play from
 the skills made and every plan the planner refused, the program's log, what the world saw that no
 record says, such as a cube let go over the bowl's wall, and the verdict with the arm's time
 against the segment. Then the play from the rest pose: its notes, and its verdict and its time,
-with its moves, refusals and log too where it does not pass.
+with its moves, refusals and log too where it fails and the play from home passed.
 
 A folder is each of its `.py` files in turn, `--json` prints one line for each, with its plays,
 and the check exits 1 unless every one passes. A file that is not UTF-8 text stops the check

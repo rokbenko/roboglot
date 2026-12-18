@@ -1325,6 +1325,40 @@ def test_check_prints_the_rest_plays_moves_and_notes_where_it_fails_naming_the_j
     assert not passes_path(base).exists()
 
 
+def test_check_prints_the_rest_plays_notes_and_verdict_alone_where_home_failed_too(
+    base: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Both plays failed: the play from home prints its moves, refusals and log as ever, and the
+    play from the rest pose its notes, the joint that never moved among them, and its verdict,
+    without its moves a second time. --json still carries the rest play's moves."""
+    loaded = _loaded(base)
+    lo, _ = loaded.travel["shoulder_lift"]
+    _rested(base, _rest_pose(shoulder_lift=lo - OUT_OF_RANGE_DEG / 2))
+    returned = "failed: no way over the cube"
+    monkeypatch.setattr(
+        C, "PolicyHost", lambda: ListedHost([("look",), ("go_home",)], returned=returned)
+    )
+    path = _program(tmp_path)
+    said = runner.invoke(app, ["caap", "check", str(path), "--robot", ROBOT, *_reg(base)])
+    assert said.exit_code == 1, said.output
+    out = _flat(said.output)
+    assert f"{path.name} did not pass from the cell's home: {returned}" in out
+    assert f"moves from {ROBOT}'s rest pose" not in out, "the rest play's moves came twice"
+    assert "shoulder_lift started at " in out and ", and never moved: " in out
+    assert f"{path.name} did not pass from {ROBOT}'s rest pose: the segment ended stall" in out
+    assert out.index("did not pass from the cell's home") < out.index("shoulder_lift started at ")
+    assert "the pass is recorded" not in out and "1 of 1 program did not pass" in out
+    shown = runner.invoke(
+        app, ["caap", "check", str(path), "--robot", ROBOT, "--json", *_reg(base)]
+    )
+    assert shown.exit_code == 1, shown.output
+    (line,) = shown.output.splitlines()
+    plays = json.loads(line)
+    assert plays["home"]["passed"] is False and plays["rest"]["passed"] is False
+    assert [move["skill"] for move in plays["rest"]["moves"]] == ["look"]
+    assert not passes_path(base).exists()
+
+
 def test_check_says_each_plays_verdict_and_the_pass_holds_the_rest_pose(
     base: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

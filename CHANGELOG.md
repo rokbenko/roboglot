@@ -58,8 +58,8 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   every play passes it. It prints the program's sha256, the cell's and the rest pose, every move
   the skills made and every plan refused, the program's log, and each play's verdict with the
   arm's time against the segment, which is the `policy.segment_s` of the task file `--task`
-  names, or Roboglot's default. A play from the rest pose that does not pass prints its moves,
-  refusals and log as well, and a note names each joint that started outside its travel and never
+  names, or Roboglot's default. Where only the play from the rest pose fails, it prints its moves,
+  refusals and log as well. A note names each joint that started outside its travel and never
   moved. FILE may be a folder, each `.py` file in it a program of its own, `--json` prints a line
   for each, with its plays, and the check exits 1 unless every one passes; a file that is not
   UTF-8 text stops it before any plays, and so does a rest pose that leaves out a body joint,

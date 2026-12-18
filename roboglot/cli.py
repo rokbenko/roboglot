@@ -6423,9 +6423,11 @@ def _caap_check_result(result: Any, segment_from: str) -> None:
     """One program's check: its file and sha256, the cell's, the rest pose and the segment, then
     its play from the cell's home, every move its skills made, every plan refused, its log and
     its verdict with the arm's time against the segment, then its play from the arm's rest pose:
-    its verdict and the arm's time, and where it did not pass, its moves, refusals and log too. An
-    arm with no rest pose is said to have none in one line, and a program the sandbox's check
-    turned away, which played nothing, has its verdict alone."""
+    its notes, its verdict and the arm's time, and where it did not pass and the play from home
+    did, its moves, refusals and log too. Where both failed, the play from home has said how a
+    play of this program goes, and the rest pose's notes name a joint that never moved. An arm
+    with no rest pose is said to have none in one line, and a program the sandbox's check turned
+    away, which played nothing, has its verdict alone."""
     cell = _caap_cell()
     rest_pose = result.rest_pose
     ui.console.print(
@@ -6445,7 +6447,7 @@ def _caap_check_result(result: Any, segment_from: str) -> None:
         _caap_play(home, "moves", [*result.notes, *home.notes])
         _caap_verdict(result, home)
     if rest is not None:
-        if rest.passed:
+        if rest.passed or (home is not None and not home.passed):
             _caap_notes(rest.notes)
         else:
             _caap_play(rest, f"moves from {result.robot}'s rest pose", rest.notes)
