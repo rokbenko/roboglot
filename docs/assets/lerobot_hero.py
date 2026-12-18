@@ -15,14 +15,15 @@ arm, beside the other eleven runs of that afternoon. So this script is reproduci
 nowhere else, which `docs/assets/README.md` says in the row for each file. What is committed is
 the output and the recipe.
 
-**The GIF is the one file in `docs/assets` allowed over the general 2048 KB cap**, and it has a
-cap of its own here, named in `.pre-commit-config.yaml`'s exclude and checked by
+**The GIF is one of the two files in `docs/assets` allowed over the general 2048 KB cap**, and it
+has a cap of its own here, named in `.pre-commit-config.yaml`'s exclude and checked by
 `tests/test_pypi_readme.py`. The reason is what it is a picture of. A render spends bytes on
 what moved and nothing on the rest. A photograph spends them on every pixel of every frame:
 the same nine seconds of bench, at a width worth putting at the top of a page, is megabytes
 however it is encoded, and squeezing it under 2048 KB means either 320 px or throwing away two
 thirds of the wave. Neither is a hero.
-Every other asset here stays under the general cap.
+The other is CaaP's film of the arm, `caap-arm.gif`, which is CaaP's own file to the byte and is
+held to its own size. Every other asset here stays under the general cap.
 
 Encoding choices, all of them the cap talking rather than taste. Bayer dither rather than error
 diffusion, because the pattern is stable frame to frame and a diffused one re-dithers every
@@ -46,10 +47,10 @@ HERE = Path(__file__).resolve().parent
 OUT_GIF = HERE / "lerobot.gif"
 OUT_PNG = HERE / "lerobot-what-it-saw.png"
 
-#: The hero's own cap, in bytes. `.pre-commit-config.yaml` excludes this file, the only one in
-#: this directory, from the 2048 KB hook and `tests/test_pypi_readme.py` holds the two numbers
-#: together, so moving it means moving it in both places. Everything else in this directory
-#: keeps the general cap.
+#: The hero's own cap, in bytes. `.pre-commit-config.yaml` excludes this file from the 2048 KB
+#: hook and `tests/test_pypi_readme.py` holds the two numbers together, so moving it means moving
+#: it in both places. CaaP's film beside it is excluded too, and held to its own size. Everything
+#: else in this directory keeps the general cap.
 HERO_MAX_BYTES = 12_582_912  # 12288 KB
 #: The general cap, for the frames sheet, which has no reason to be special.
 MAX_BYTES = 2_097_152  # 2048 KB, exactly the --maxkb the pre-commit hook is configured with

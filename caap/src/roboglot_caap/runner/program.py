@@ -75,14 +75,16 @@ from roboglot_lerobot.policy.runner import Chunk, Features, Observation
 RATE_HZ = 10.0
 """The rate a program's goals go out at unless its runner is given another: the verbs' own tick
 (`roboglot_lerobot.verbs.TICK_S`), at which the loop's step cap is the verbs' step."""
-LOWEST_RATE_HZ = 5.0
-"""The lowest rate a program runs at, above the loop's own lowest. The loop ends a segment on a
-second of goals that leave the arm where it was (`STALL_S`), and a slow move's start spends ticks
-of that second before its goals carry the arm away: the two of the runner's own first answer,
-which hold the arm where it reads, those a creeping move sends before it holds
-(`roboglot_caap.so101.skills.Skills._paced`), and the tick a reading trails its goal by. From
-five a second up that leaves a tick to spare, below five none, and at two the move's first goal
-is a stall."""
+LOWEST_RATE_HZ = 10.0
+"""The lowest rate a program runs at, the default: the verbs' own tick, and the one rate at which
+the arm's speed under the cap has been measured. Slower, the loop's step cap gains nothing: a send
+still moves a joint no more than the verbs' step, while the speed the cap allows falls with the
+rate (`roboglot_lerobot.policy.loop.speed_cap`), so a slower rate only makes the arm slower. And
+the loop ends a segment on a second of goals that leave the arm where it was (`STALL_S`): after a
+close meets the cube, the round that finds the jaws stopped and `_finish`'s round of the target
+are four ticks of them, and a lift's first sends, slow at the start of its ramp, add more
+(`roboglot_caap.so101.skills.Skills._in_rounds`). At ten a second they take about half of that
+second, and at five they can fill it."""
 MIN_ANSWER_S = STARVE_S / 2
 """The least time on the wall's clock an answer is given, however long the arm has held still
 before it was asked: the runner's own patience for an answer is cut by the time the arm has

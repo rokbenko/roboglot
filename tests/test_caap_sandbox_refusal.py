@@ -14,6 +14,7 @@ from __future__ import annotations
 import json
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 from typing import Any
@@ -347,6 +348,37 @@ def test_a_child_that_keeps_silent_is_stopped_and_runs_nothing(
         host.run_policy(CALLS_A_SKILL, Skills())
     assert time.monotonic() - t0 < 30
     assert host._proc is None and host.started is not None and host.started.poll() is not None
+
+
+def test_a_stop_from_another_thread_as_the_child_starts_leaves_no_child_and_runs_nothing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The program runner stops its host from the policy loop's thread on a reset or a close, and
+    that stop can land after start() started the child and before it took the child as its own.
+    There the stop finds no child to end, so start() asks, under the lock the stop counts itself
+    under, whether one came: the child it started is killed, start() raises, and the program never
+    runs. Before, the child lived on and ran the program after its segment had ended."""
+    skip_where_the_host_refuses()
+    host = PolicyHost(timeout_s=20)
+    skills = Skills()
+    started: list[subprocess.Popen[str]] = []
+    real = subprocess.Popen
+
+    def started_then_stopped(*args: Any, **kwargs: Any) -> subprocess.Popen[str]:
+        proc = real(*args, **kwargs)
+        started.append(proc)
+        stopper = threading.Thread(target=host.stop)
+        stopper.start()
+        stopper.join(timeout=30)
+        assert not stopper.is_alive(), "stop() waited on the start() it landed in"
+        return proc
+
+    monkeypatch.setattr(subprocess, "Popen", started_then_stopped)
+    with pytest.raises(SandboxRefused, match="was stopped as it started"):
+        host.run_policy(CALLS_A_SKILL, skills)
+    assert len(started) == 1 and host._proc is None
+    assert started[0].poll() is not None, "the child the stop missed was left running"
+    assert skills.calls == [], "the program ran after the stop"
 
 
 def test_stray_output_before_the_child_says_it_is_capped_is_passed_over(tmp_path: Path) -> None:
