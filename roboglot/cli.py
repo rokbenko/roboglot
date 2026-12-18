@@ -5398,7 +5398,8 @@ def policy_serve(
         ("rate", f"{info.rate_hz:g} Hz, from {info.rate_source}"),
     ]
     if own := served.start_rows:
-        # programs: the cell, and a row a program with its sha256 and its pass's segment
+        # programs: the cell, the code every pass is held to, and a row a program with its
+        # sha256 and its pass's segment
         rows.extend(own)
     elif info.loaded:
         # every repository the server fetched, at the revision it fetched it at

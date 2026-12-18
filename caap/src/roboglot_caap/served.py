@@ -19,10 +19,11 @@ and anything that stops it is a `NotServed` that says what to do:
 - **No pass, no program.** Each program needs a pass of `roboglot caap check` of its own text on
   this cell as it is, by the roboglot-caap on disk, read first and held to the source the
   server's process loaded (`held_version`), over the code under the arm installed, roboglot-lerobot
-  and LeRobot's version, read next (`held_arm`), all of which the start says. The refusal names
-  every file without one, and the command that gives one (`passed_segments`). A program runs
-  with the arm's time of the segment its pass was checked against, which the start says too,
-  since the server never learns the arm's task file.
+  and LeRobot's version, read next and held to the roboglot-lerobot that process loaded too
+  (`held_arm`), all of which the start says. The refusal names every file without one, and the
+  command that gives one (`passed_segments`). A program runs with the arm's time of the segment
+  its pass was checked against, which the start says too, since the server never learns the
+  arm's task file.
 - **What the joints cannot say**, where the cube is and whether the jaws hold it, comes from the
   cell, as it did in the check (`CellSenses`), one for each program's runner, through one seam
   (`arm_senses`). The module that answers it is loaded with the cell's, at the start, as is all
@@ -60,6 +61,7 @@ from roboglot_caap.cell import Cell, CellError, CellSenses, load_cell, skills_in
 from roboglot_caap.passes import (
     ArmCode,
     arm_code,
+    arm_loaded,
     caap_version,
     latest_pass,
     passes_path,
@@ -352,16 +354,24 @@ def held_version() -> str:
 
 def held_arm() -> ArmCode:
     """The code under the arm every pass is held to, roboglot-lerobot and LeRobot's version, read
-    once at the start (`roboglot_caap.passes.arm_code`), or a `NotServed` where roboglot-lerobot's
-    source or version cannot be read. Once is enough for this process: every module of
+    once at the start (`roboglot_caap.passes.arm_code`), or a `NotServed` where it cannot be
+    read, or where roboglot-lerobot's source is not the source this process loaded
+    (`roboglot_caap.passes.arm_loaded`): the package is loaded before the start reads it, and no
+    pass names code changed on disk in between. Once is enough for this process: every module of
     roboglot-lerobot a program plays with in it is loaded by then and none is loaded again, and
     it never imports LeRobot, so a segment's reset reads neither again."""
     try:
-        return arm_code()
+        arm = arm_code()
     except (OSError, ValueError) as e:
         raise NotServed(
-            f"roboglot-lerobot's own source could not be read, so no pass can name it: {e}"
+            f"the code under the arm could not be read, so no pass can name it: {e}"
         ) from None
+    if not arm_loaded(arm):
+        raise NotServed(
+            f"roboglot-lerobot changed on disk while the server started, and is "
+            f"{arm.roboglot_lerobot} now: start the server again"
+        )
+    return arm
 
 
 def _segment_of(program: Program, cell: Cell, version: str, arm: ArmCode) -> float | None:

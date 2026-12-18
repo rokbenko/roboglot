@@ -22,21 +22,24 @@ the segment where it has changed. A program's sha256 is taken by the one rule
 byte-order mark or another line ending leaves it as it was.
 
 The code under the arm (`ArmCode`) is the arm's package, roboglot-lerobot, its version and a
-digest of its own source taken as roboglot-caap's is, and LeRobot's version, or None where it is
-not installed. roboglot-lerobot holds the step cap, the loop's rules for a stall, a starved arm
-and a clipped send, the gripper's settle and the band a grasp is held in, and LeRobot's
-`ensure_safe_goal_position` clamps each send on the arm and its bus reads the joints, so a change
-in either can turn a pass into a stall or a missed grasp. Both are read once, at the check's
-start and at the server's (`arm_code`): every module of roboglot-lerobot a program plays with in
-either process is loaded by then and none is loaded again, the sandbox's child imports neither,
-and neither process imports LeRobot, which only the arm's own process does, as it connects. That
-process loads both from its own install as it starts, which no server sees, so a pass holds it to
-them only where it runs from the install the server read.
+digest of its own source taken by the same rule (`roboglot_lerobot.source`), and LeRobot's
+version, or None where it is not installed. roboglot-lerobot holds the step cap, the loop's rules
+for a stall, a starved arm and a clipped send, the gripper's settle and the band a grasp is held
+in, and LeRobot's `ensure_safe_goal_position` clamps each send on the arm and its bus reads the
+joints, so a change in either can turn a pass into a stall or a missed grasp. Both are read at
+the check's start and at the server's (`arm_code`), and roboglot-lerobot's source is held to the
+source the process loaded, as roboglot-caap's is (`arm_loaded`), since the package is loaded
+before either reads it. Every module of roboglot-lerobot a program plays with in either process
+is loaded by then and none is loaded again, the sandbox's child imports neither, and neither
+process imports LeRobot, which only the arm's own process does, as it connects. That process
+loads both from its own install as it starts, which no server sees, so a pass holds it to them
+only where it runs from the install the server read.
 """
 
 from __future__ import annotations
 
 import importlib.metadata
+import importlib.util
 import json
 import math
 import os
@@ -47,9 +50,9 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-import roboglot_lerobot
+import roboglot_lerobot.source
 from roboglot_caap.cell.read import Cell
-from roboglot_caap.hashing import LOADED, package_digest, program_sha256, source_digest
+from roboglot_caap.hashing import LOADED, package_digest, program_sha256
 
 PASSES = ("caap", "passes.jsonl")
 """Where the record is kept under the registry dir."""
@@ -68,11 +71,33 @@ def caap_version() -> str:
     and the one read of it there is, for the check and for the server alike (the module's
     docstring), so the two can never disagree about which code ran. A source that cannot be read
     whole, or a version that cannot be read, raises OSError or ValueError."""
+    return f"{_own_version('roboglot-caap')}+src.{package_digest()[:SOURCE_HEX]}"
+
+
+def _own_version(name: str) -> str:
+    """The version of `name`, one of the packages a pass names by its version and source, or a
+    ValueError where it cannot be read (`_installed`), since it runs this code and so is
+    installed."""
     try:
-        installed = importlib.metadata.version("roboglot-caap")
+        return _installed(name)
     except importlib.metadata.PackageNotFoundError as e:
-        raise ValueError(f"roboglot-caap's own version could not be read: {e}") from None
-    return f"{installed}+src.{package_digest()[:SOURCE_HEX]}"
+        raise ValueError(f"{name}'s own version could not be read: {e}") from None
+
+
+def _installed(name: str) -> str:
+    """The version the installed metadata of the distribution `name` says, or
+    PackageNotFoundError where nothing of that name is installed. Metadata that cannot be read,
+    or that names no version, which Python 3.12 gives as None, is a ValueError that names `name`:
+    a pass names no code by a guess."""
+    try:
+        found: object = importlib.metadata.version(name)
+    except (KeyError, ValueError) as e:
+        raise ValueError(
+            f"{name}'s installed metadata could not be read: {type(e).__name__}: {e}"
+        ) from None
+    if not isinstance(found, str) or not found:
+        raise ValueError(f"{name}'s installed metadata names no version")
+    return found
 
 
 def loaded(version: str) -> bool:
@@ -96,34 +121,53 @@ class ArmCode:
 
 def roboglot_lerobot_version() -> str:
     """The roboglot-lerobot on disk now, as a pass records it: its version and the first
-    `SOURCE_HEX` hex digits of its own source's digest (`roboglot_caap.hashing.source_digest`, on
-    every `.py` file of the package), as `0.37.0+src.0123456789ab`, the form `caap_version` gives.
-    A source that cannot be read whole, or a version that cannot be read, raises OSError or
-    ValueError."""
-    try:
-        installed = importlib.metadata.version("roboglot-lerobot")
-    except importlib.metadata.PackageNotFoundError as e:
-        raise ValueError(f"roboglot-lerobot's own version could not be read: {e}") from None
-    package = Path(roboglot_lerobot.__file__).resolve().parent
-    return f"{installed}+src.{source_digest(package)[:SOURCE_HEX]}"
+    `SOURCE_HEX` hex digits of its own source's digest (`roboglot_lerobot.source.package_digest`,
+    on every `.py` file of the package, by roboglot-caap's rule), as `0.37.0+src.0123456789ab`,
+    the form `caap_version` gives. A source that cannot be read whole, or a version that cannot
+    be read, raises OSError or ValueError."""
+    digest = roboglot_lerobot.source.package_digest()
+    return f"{_own_version('roboglot-lerobot')}+src.{digest[:SOURCE_HEX]}"
 
 
 def lerobot_version() -> str | None:
     """LeRobot's version as installed, from its metadata, or None where it is not installed, as
     on most of CI. None is a value of its own, so a pass checked without LeRobot is no pass where
-    it is installed, nor the reverse. Neither a check nor a server imports LeRobot: the check's
-    arm is the dry run's, in memory, whose clamp is roboglot-lerobot's own copy of LeRobot's
+    it is installed, nor the reverse. A LeRobot that would import with no metadata to say its
+    version, as a source folder on the path would, is a ValueError and not None, since the arm's
+    process would import it. Neither a check nor a server imports LeRobot: the check's arm is the
+    dry run's, in memory, whose clamp is roboglot-lerobot's own copy of LeRobot's
     (`roboglot_lerobot.follower`), and only the arm's process imports it, from its install."""
     try:
-        return importlib.metadata.version("lerobot")
+        return _installed("lerobot")
     except importlib.metadata.PackageNotFoundError:
-        return None
+        pass
+    try:
+        spec = importlib.util.find_spec("lerobot")
+    except (ImportError, ValueError) as e:
+        raise ValueError(f"lerobot could not be looked for: {type(e).__name__}: {e}") from None
+    if spec is not None:
+        raise ValueError(
+            f"lerobot would import from {spec.origin or 'a folder on the path'}, but no installed "
+            "metadata says its version: install it, so a pass can name it"
+        )
+    return None
 
 
 def arm_code() -> ArmCode:
-    """The code under the arm installed now (`ArmCode`), read once at the check's start and once
-    at the server's (the module's docstring), and not at a segment's reset."""
+    """The code under the arm installed now (`ArmCode`), read at the check's start and at the
+    server's (the module's docstring), and not at a segment's reset."""
     return ArmCode(roboglot_lerobot=roboglot_lerobot_version(), lerobot=lerobot_version())
+
+
+def arm_loaded(arm: ArmCode) -> bool:
+    """Whether `arm` (`arm_code`) names the roboglot-lerobot this process loaded: its source as
+    it stood when the package was first imported, before any part of it loaded
+    (`roboglot_lerobot.source.LOADED`). Each process loads the package before it reads it, so
+    source changed on disk in between, or since, is not code a pass may name, nor code a server
+    may hold a pass to: a check would name code that never played (`loaded`, for
+    roboglot-caap's)."""
+    taken = roboglot_lerobot.source.LOADED
+    return taken is not None and arm.roboglot_lerobot.endswith(f"+src.{taken[:SOURCE_HEX]}")
 
 
 def passes_path(registry: Path) -> Path:
@@ -309,6 +353,7 @@ __all__ = [
     "ArmCode",
     "Pass",
     "arm_code",
+    "arm_loaded",
     "caap_version",
     "has_passed",
     "latest_pass",

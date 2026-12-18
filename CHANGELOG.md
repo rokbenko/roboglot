@@ -57,12 +57,13 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   roboglot-lerobot's version and a digest of its source, and LeRobot's version, or none where
   LeRobot is not installed. A pass holds for that program, cell and code alone, so a program is
   checked again after an update of roboglot-caap, roboglot-lerobot or LeRobot; nothing but a pass is
-  recorded, and no pass where roboglot-caap's source changed on disk while the program played, which
-  the check says. On a cell the skills read every pose, place and limit from it and fill in none:
-  `look()` finds the cell's detection spot, `bowl_pose()` is its bowl, `spot(name)`, a call of
-  Roboglot's own, is any spot, and `cube_in_bowl()` answers from the grip history, held and then let
-  go over the bowl, since no camera checks the bowl. Programs run on Windows only for now, so on
-  Linux and macOS a check refuses every one with the sandbox's reason.
+  recorded, and no pass where roboglot-caap's source changed on disk while the program played, or
+  roboglot-lerobot's since the check started, which the check says. On a cell the skills read every
+  pose, place and limit from it and fill in none: `look()` finds the cell's detection spot,
+  `bowl_pose()` is its bowl, `spot(name)`, a call of Roboglot's own, is any spot, and
+  `cube_in_bowl()` answers from the grip history, held and then let go over the bowl, since no
+  camera checks the bowl. Programs run on Windows only for now, so on Linux and macOS a check
+  refuses every one with the sandbox's reason.
 - **`roboglot policy serve --policy program:PATH --robot NAME` serves Python programs on one arm's
   cell.** PATH is a `.py` file or a folder of up to 8, each program named by its file, and `--robot`
   names the registered SO-101 whose cell the server reads. Each file is read once, at the start, and

@@ -13,10 +13,14 @@ from __future__ import annotations
 import ast
 import dataclasses
 import hashlib
+import importlib.machinery
 import importlib.metadata
+import importlib.util
 import json
 import math
 import re
+import subprocess
+import sys
 from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
@@ -25,7 +29,7 @@ from typing import Any
 import pytest
 
 import roboglot_caap
-import roboglot_lerobot
+import roboglot_lerobot.source
 from roboglot.glotfile.schema import SEGMENT_MAX_S
 from roboglot_caap import hashing
 from roboglot_caap.cell import Cell, load_cell
@@ -34,6 +38,7 @@ from roboglot_caap.passes import (
     ArmCode,
     Pass,
     arm_code,
+    arm_loaded,
     caap_version,
     has_passed,
     latest_pass,
@@ -154,10 +159,12 @@ def test_the_code_under_the_arm_is_the_installed_roboglot_lerobot_and_lerobot_un
     cell: Cell,
 ) -> None:
     """roboglot-lerobot is named as roboglot-caap is, by its version and its own source, every
-    `.py` file of the package, and LeRobot by the version installed, None where it is not, as on
+    `.py` file of the package by roboglot-caap's rule, which the package takes itself since it
+    cannot import roboglot-caap, and LeRobot by the version installed, None where it is not, as on
     most of CI."""
     installed = importlib.metadata.version("roboglot-lerobot")
     package = Path(roboglot_lerobot.__file__).resolve().parent
+    assert roboglot_lerobot.source.package_digest() == hashing.source_digest(package)
     digest = hashing.source_digest(package)[:SOURCE_HEX]
     try:
         lerobot: str | None = importlib.metadata.version("lerobot")
@@ -172,10 +179,115 @@ def test_the_code_under_the_arm_is_the_installed_roboglot_lerobot_and_lerobot_un
     assert not has_passed(program_sha256(SOURCE), cell, version=VERSION, arm=ARM)
 
 
-def test_lerobot_is_none_where_it_is_not_installed_and_its_version_where_it_is(
+def test_roboglot_lerobot_is_held_to_the_source_its_process_loaded(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """A check and a server read roboglot-lerobot's source after their process loaded it, so the
+    code they read may be named only where it is still the source loaded
+    (`roboglot_lerobot.source.LOADED`), as roboglot-caap's must be, and none where that source
+    could not be read whole."""
+    taken = roboglot_lerobot.source.LOADED
+    read = arm_code()
+    assert taken is not None and arm_loaded(read)
+    other = ("1" if taken[0] == "0" else "0") * SOURCE_HEX
+    moved = f"{read.roboglot_lerobot[:-SOURCE_HEX]}{other}"
+    assert not arm_loaded(dataclasses.replace(read, roboglot_lerobot=moved))
+    monkeypatch.setattr(roboglot_lerobot.source, "LOADED", None)
+    assert not arm_loaded(read)
+
+
+FIRST = """
+import importlib.abc, json, sys
+order = []
+class Seen(importlib.abc.MetaPathFinder):
+    def find_spec(self, name, path=None, target=None):
+        if name.partition(".")[0] == "roboglot_lerobot":
+            order.append(name)
+sys.meta_path.insert(0, Seen())
+import roboglot_lerobot
+from roboglot_lerobot import source
+print(json.dumps({"first": order[:2], "whole": source.LOADED == source.package_digest()}))
+"""
+"""What a fresh process imports of roboglot-lerobot first, and whether the digest the package
+took as it was imported is of its source whole, as it is on disk."""
+
+
+def test_roboglot_lerobot_takes_its_digest_before_any_other_part_of_it_loads() -> None:
+    """`LOADED` names the code a process goes on to load only where it is taken before any of it
+    loads: the package imports `source` before any other part of itself, in a fresh process so
+    the suite's own imports hide nothing, and `source` imports nothing of the package's."""
+    proc = subprocess.run(
+        [sys.executable, "-c", FIRST], capture_output=True, text=True, timeout=120, check=False
+    )
+    assert proc.returncode == 0, proc.stderr
+    said = json.loads(proc.stdout)
+    assert said == {"first": ["roboglot_lerobot", "roboglot_lerobot.source"], "whole": True}
+    tree = ast.parse(Path(roboglot_lerobot.source.__file__).read_text(encoding="utf-8"))
+    imported = {
+        name
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Import | ast.ImportFrom)
+        for name in (
+            [alias.name for alias in node.names]
+            if isinstance(node, ast.Import)
+            else [node.module or ""]
+        )
+    }
+    assert imported == {"__future__", "hashlib", "pathlib"}
+
+
+READERS = {
+    "roboglot-caap": caap_version,
+    "roboglot-lerobot": roboglot_lerobot_version,
+    "lerobot": lerobot_version,
+}
+"""Each package a pass names by its version, and what reads that version for it."""
+
+
+@pytest.mark.parametrize("name", sorted(READERS))
+@pytest.mark.parametrize(
+    ("fails", "said"),
+    [
+        (None, "names no version"),
+        (KeyError("Version"), "could not be read: KeyError: 'Version'"),
+        (
+            UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid start byte"),
+            "could not be read: UnicodeDecodeError: ",
+        ),
+    ],
+    ids=["no version", "no Version field", "not UTF-8"],
+)
+def test_metadata_that_cannot_say_a_version_names_no_code(
+    monkeypatch: pytest.MonkeyPatch, name: str, fails: Exception | None, said: str
+) -> None:
+    """A pass names each package by the version its metadata says, so metadata that says none,
+    which Python 3.12 gives as None and later Pythons as a KeyError, or that cannot be read,
+    names nothing: a ValueError that names the package, which the check and the server refuse
+    with in words."""
     metadata = importlib.metadata.version
+
+    def version(asked: str) -> str | None:
+        if asked != name:
+            return metadata(asked)
+        if fails is None:
+            return None
+        raise fails
+
+    monkeypatch.setattr(importlib.metadata, "version", version)
+    with pytest.raises(ValueError) as refused:
+        READERS[name]()
+    assert str(refused.value).startswith(f"{name}'s installed metadata {said}"), refused.value
+
+
+def test_a_lerobot_that_would_import_with_no_metadata_is_refused_and_not_taken_for_absent(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A LeRobot on the path with no metadata, as a source folder put there, is what the arm's
+    process would import, so it is no absent LeRobot, and no version of it can be named: a pass
+    names neither."""
+    metadata, find = importlib.metadata.version, importlib.util.find_spec
+    origin = "C:/src/lerobot/src/lerobot/__init__.py"
+    found = importlib.machinery.ModuleSpec("lerobot", None, origin=origin)
 
     def version(name: str) -> str:
         if name == "lerobot":
@@ -183,6 +295,31 @@ def test_lerobot_is_none_where_it_is_not_installed_and_its_version_where_it_is(
         return metadata(name)
 
     monkeypatch.setattr(importlib.metadata, "version", version)
+    monkeypatch.setattr(
+        importlib.util, "find_spec", lambda name, *a: found if name == "lerobot" else find(name, *a)
+    )
+    with pytest.raises(ValueError) as refused:
+        lerobot_version()
+    assert str(refused.value) == (
+        f"lerobot would import from {origin}, but no installed metadata says its version: "
+        "install it, so a pass can name it"
+    )
+
+
+def test_lerobot_is_none_where_it_is_not_installed_and_its_version_where_it_is(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    metadata, find = importlib.metadata.version, importlib.util.find_spec
+
+    def version(name: str) -> str:
+        if name == "lerobot":
+            raise importlib.metadata.PackageNotFoundError(name)
+        return metadata(name)
+
+    monkeypatch.setattr(importlib.metadata, "version", version)
+    monkeypatch.setattr(
+        importlib.util, "find_spec", lambda name, *a: None if name == "lerobot" else find(name, *a)
+    )
     assert lerobot_version() is None and arm_code().lerobot is None
     monkeypatch.setattr(
         importlib.metadata, "version", lambda name: "0.7.1" if name == "lerobot" else metadata(name)

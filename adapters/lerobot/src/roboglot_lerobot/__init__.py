@@ -48,6 +48,10 @@ from roboglot.transport.base import (
 )
 from roboglot.verbs.core import CORE
 from roboglot.verbs.registry import Precondition, Verb
+
+# the first of the package's own, before any other part of it loads, so that the digest of its
+# source this takes (`source.LOADED`) is of the code a process goes on to load
+from roboglot_lerobot import source as source
 from roboglot_lerobot.arms import (
     ARMS,
     BLURB,

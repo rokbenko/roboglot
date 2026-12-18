@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import importlib.metadata
 import json
 import math
 import re
@@ -40,6 +41,7 @@ from typing import Any
 import pytest
 from typer.testing import CliRunner
 
+import roboglot_lerobot.source
 from roboglot import cli
 from roboglot.cli import app
 from roboglot.glotfile.schema import DEFAULT_SEGMENT_S
@@ -1134,7 +1136,9 @@ def test_a_pass_over_other_code_under_the_arm_opens_no_server(
     them, and a server holds every pass to the ones it reads once at its start: a pass over other
     code under the arm opens no server, and the refusal names the code it is held to. A pass
     checked where LeRobot is not installed is none where it is, nor the reverse. A pass over the
-    server's own code then opens it, with no other change."""
+    server's own code then opens it, with no other change. The code here is made up, so the check
+    that roboglot-lerobot's is the source the process loaded is taken out (the test after the
+    next)."""
     reads: list[ArmCode] = []
 
     def read() -> ArmCode:
@@ -1142,6 +1146,7 @@ def test_a_pass_over_other_code_under_the_arm_opens_no_server(
         return serving
 
     monkeypatch.setattr(served, "arm_code", read)
+    monkeypatch.setattr(served, "arm_loaded", lambda arm: True)
     base, folder = _ready(tmp_path, {"here": DONE}, passed=[])
     cell = load_cell(ROBOT, registry_dir=base)
     _pass(cell, "here", DONE, arm=checked)
@@ -1172,18 +1177,40 @@ def test_a_pass_written_before_the_record_named_the_code_under_the_arm_opens_no_
     assert said.startswith(unpassed) and "run roboglot caap check" in said, said
 
 
-def test_a_roboglot_lerobot_whose_source_cannot_be_read_starts_no_server(
-    tmp_path: Path, anywhere: Table, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("how", ["changed", "unreadable", "no version"])
+def test_a_roboglot_lerobot_that_is_not_the_source_its_process_loaded_starts_no_server(
+    tmp_path: Path, anywhere: Table, monkeypatch: pytest.MonkeyPatch, how: str
 ) -> None:
+    """The server's process loads roboglot-lerobot before its start reads it, so source changed
+    on disk in between, part of which the process may have loaded, is no code a pass may be held
+    to, and code under the arm that cannot be read whole, its metadata included, names none.
+    Each passes nothing, whatever the record says, and the passes `_ready` wrote are by the code
+    on disk as it was."""
     base, folder = _ready(tmp_path, {"here": DONE})
+    version = importlib.metadata.version
 
-    def read() -> ArmCode:
-        raise FileNotFoundError(2, "No such file or directory", "real.py")
+    def digest() -> str:
+        if how == "unreadable":
+            raise FileNotFoundError(2, "No such file or directory", "real.py")
+        return "0" * 64
 
-    monkeypatch.setattr(served, "arm_code", read)
+    if how == "no version":
+        monkeypatch.setattr(
+            importlib.metadata, "version", lambda name: None if name == "lerobot" else version(name)
+        )
+    else:
+        monkeypatch.setattr(roboglot_lerobot.source, "package_digest", digest)
     said = _refused(_options(base, folder))
-    unread = "roboglot-lerobot's own source could not be read, so no pass can name it: "
-    assert said.startswith(unread) and "real.py" in said, said
+    unread = "the code under the arm could not be read, so no pass can name it: "
+    if how == "changed":
+        assert said == (
+            "roboglot-lerobot changed on disk while the server started, and is "
+            f"{version('roboglot-lerobot')}+src.000000000000 now: start the server again"
+        ), said
+    elif how == "unreadable":
+        assert said.startswith(unread) and "real.py" in said, said
+    else:
+        assert said == f"{unread}lerobot's installed metadata names no version", said
 
 
 def test_the_passes_are_held_to_the_roboglot_caap_read_once_at_the_start(
@@ -1356,21 +1383,21 @@ ARM_STARTS = {
 }
 """What each start imports, and the modules of roboglot-lerobot it leaves unloaded. A server
 drives no arm, so it leaves the arm in memory and the follower's surface it carries, which the
-check's world is built on, and the Hugging Face endpoint, which only an arm's run and
-`roboglot policy endpoint` use. A check plays over that arm in memory and reaches no policy
-server, so it leaves the server, the checkpoints it loads, the fit it answers an arm with, the
-client an arm's run reaches it by, and the endpoint."""
+check's world is built on, and the Hugging Face endpoint, which only a command that reaches an
+endpoint or starts one uses. A check plays over that arm in memory and reaches no policy server,
+so it leaves the server, the checkpoints it loads, the fit it answers an arm with, the client an
+arm's run reaches it by, and the endpoint."""
 
 
 @pytest.mark.parametrize("start", sorted(ARM_STARTS))
 def test_each_start_loads_every_module_of_roboglot_lerobot_a_program_plays_with(start: str) -> None:
-    """A pass names roboglot-lerobot's source as the check read it at its start, and the server
-    holds it to the source it read at its own, neither reading it again: that is the code that
-    played only where every module of it a program plays with is loaded by then, and none later.
-    In a fresh process, so the suite's own imports hide none: the modules left unloaded are the
-    ones no program plays with in that process (`ARM_STARTS`), no module loaded imports one, at
-    its top or inside a function, but the adapter's entry points, and neither start loads LeRobot
-    or even looks for it."""
+    """A pass names roboglot-lerobot's source as the check's process loaded it, and a server
+    holds it to the source its own process loaded, each read at the start and neither read
+    again: that is the code that plays only where every module of it a program plays with is
+    loaded by then, and none later. In a fresh process, so the suite's own imports hide none: the
+    modules left unloaded are the ones no program plays with in that process (`ARM_STARTS`), no
+    module loaded imports one, at its top or inside a function, but the adapter's entry points,
+    and importing neither start's modules imports LeRobot or even looks for it."""
     names, unloaded = ARM_STARTS[start]
     proc = subprocess.run(
         [sys.executable, "-c", LOADS_ARM, *names],

@@ -24,9 +24,11 @@ after it (`caap_version`), and the program passes only where the two agree and n
 this process loaded (`roboglot_caap.passes.loaded`), which the sandbox's child says it runs too.
 Code that changed on disk while the program played, in this process or in the child, which
 starts from disk, leaves no pass, and the result says so. The code under the arm, roboglot-lerobot
-and LeRobot's version (`roboglot_caap.passes.arm_code`), is read once, before the program plays:
-this process has loaded every module of roboglot-lerobot the play uses by then, nothing loads one
-again, the child imports none, and the check never imports LeRobot.
+and LeRobot's version (`roboglot_caap.passes.arm_code`), is read once, before the program plays,
+and roboglot-lerobot is held to the source this process loaded, as roboglot-caap is
+(`roboglot_caap.passes.arm_loaded`): this process has loaded every module of roboglot-lerobot the
+play uses by then, nothing loads one again, the child imports none, and the check never imports
+LeRobot.
 
 The world stands the table at z = 0 under every cube and the bowl, where the cell's spots give
 the table's own height by the chain. A spot whose table stands far from 0 is named in the
@@ -47,7 +49,15 @@ from roboglot.glotfile.schema import SEGMENT_MAX_S
 from roboglot_caap.cell.read import Cell, skills_inputs
 from roboglot_caap.cell.senses import CellSenses
 from roboglot_caap.hashing import BOM, program_sha256
-from roboglot_caap.passes import ArmCode, Pass, arm_code, caap_version, loaded, record_pass
+from roboglot_caap.passes import (
+    ArmCode,
+    Pass,
+    arm_code,
+    arm_loaded,
+    caap_version,
+    loaded,
+    record_pass,
+)
 from roboglot_caap.runner.policy_host import PolicyHost
 from roboglot_caap.runner.program import RATE_HZ, EpisodeRecord, Host, ProgramRunner
 from roboglot_caap.runner.sandbox import check_ast
@@ -67,8 +77,9 @@ height is that far off the check's bowl."""
 class CheckError(ValueError):
     """A check that cannot start: no program at the path, a folder with none in it, a file that
     is not UTF-8 text, a task file that cannot be read, a roboglot-caap whose source cannot be
-    read or has changed on disk since the process loaded it, or a roboglot-lerobot whose source
-    cannot be read. Its text says which, for a person."""
+    read or has changed on disk since the process loaded it, or code under the arm that cannot
+    be read or whose roboglot-lerobot has changed on disk since then. Its text says which, for a
+    person."""
 
 
 @dataclass(frozen=True)
@@ -333,14 +344,23 @@ def _version_before() -> str:
 
 def _arm_before() -> ArmCode:
     """The code under the arm a pass names, read once, before the program plays (`arm_code`), or
-    a `CheckError` where roboglot-lerobot's source or version cannot be read. Once is enough:
-    what of it plays is loaded by then, and nothing loads it again (the module's docstring)."""
+    a `CheckError` where it cannot be read, or where roboglot-lerobot's source is not the source
+    this process loaded (`arm_loaded`): the package is loaded before this reads it, so a source
+    changed on disk since, even between two programs of a folder, would name code that never
+    played. Once is enough: what of it plays is loaded by then, and nothing loads it again (the
+    module's docstring)."""
     try:
-        return arm_code()
+        arm = arm_code()
     except (OSError, ValueError) as e:
         raise CheckError(
-            f"roboglot-lerobot's own source could not be read, so no pass could name it: {e}"
+            f"the code under the arm could not be read, so no pass could name it: {e}"
         ) from None
+    if not arm_loaded(arm):
+        raise CheckError(
+            f"roboglot-lerobot changed on disk since this check started, and is "
+            f"{arm.roboglot_lerobot} now: run the check again"
+        )
+    return arm
 
 
 def _changed_while_played(version: str) -> str | None:
