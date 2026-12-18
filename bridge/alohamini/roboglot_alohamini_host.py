@@ -29,7 +29,7 @@ an older one as well, back to ab4462b of 2026-07-24, and stops the lift of each 
 (docs/adapters/alohamini/README.md):
     git clone https://github.com/liyiteng/lerobot_alohamini
     cd lerobot_alohamini
-    git checkout d78dd5c0ee563566266d118538f77ba5bbe5c7c9
+    git checkout 92b05d1a3978577fa87f84f6ed0f17beed8e4c8b
     pip install -e ".[all]"
     python roboglot_alohamini_host.py --robot_model alohamini2 --bind 127.0.0.1
 """
@@ -57,7 +57,7 @@ FIELD_VERSION = "roboglot_host_version"
 
 EVERY_ADDRESS = "*"
 """Where upstream's host binds its sockets, `tcp://*:` and a port (alohamini_host.py:39 and 47 at
-d78dd5c, 34 and 42 at ab4462b), and its camera stream its own (camera_stream.py:172): every address
+92b05d1, 34 and 42 at ab4462b), and its camera stream its own (camera_stream.py:172): every address
 the robot has. Its config has no field for another and its host no flag, so this is what `--bind`
 means when it is not given."""
 LOOPBACK = "127.0.0.1"
@@ -247,7 +247,7 @@ def main(argv: list[str] | None = None) -> int:
             "Roboglot read:\n"
             "  git clone https://github.com/liyiteng/lerobot_alohamini\n"
             "  cd lerobot_alohamini\n"
-            "  git checkout d78dd5c0ee563566266d118538f77ba5bbe5c7c9\n"
+            "  git checkout 92b05d1a3978577fa87f84f6ed0f17beed8e4c8b\n"
             '  pip install -e ".[all]"\n'
             f"({e})\n"
         )

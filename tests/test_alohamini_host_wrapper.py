@@ -28,7 +28,7 @@ WRAPPER = REPO / "bridge" / "alohamini" / "roboglot_alohamini_host.py"
 
 CAMERA_STREAM_PORT = 5557
 """Where upstream's host binds the camera stream that its `--camera-stream` starts, in a thread of
-its own: `AlohaMiniHostConfig.port_zmq_camera_stream` (config_alohamini.py:175 at the pin)."""
+its own: `AlohaMiniHostConfig.port_zmq_camera_stream` (config_alohamini.py:177 at the pin)."""
 PORTS = (int(up.PORT_ZMQ_CMD.name), int(up.PORT_ZMQ_OBSERVATIONS.name), CAMERA_STREAM_PORT)
 """Every port upstream's host binds, in the order it binds them."""
 
