@@ -11,16 +11,26 @@ the guide shows are the ones that run.
 
 The server runs as the guide starts it, `roboglot policy serve` in a process of its own, as a
 second terminal runs it, on a port the system gives it (`--port 0`) so that a server a person has
-running on 9875 is never in the way, and is killed at the end as Ctrl+C would end it. The suite
-runs its other servers in-process, since subprocess-and-sleep tests flake on this project's
-Windows machine (`tests/test_jetson_hostd.py`). This one sleeps on nothing: it reads the server's
-lines as they come. And only a process of its own prints what the guide quotes, the CLI's own
-lines at the start and the one it says as a program ends.
+running on 9875 is never in the way. At the end it is killed, which is not what Ctrl+C does.
+Ctrl+C runs the server's close, which stops it listening and ends a program still running. The
+kill, `Popen.kill`, TerminateProcess on Windows, runs none of the server's code: no close, no
+`finally`, no atexit. The system closes the server's socket and its pipes. Each program the test
+runs has ended by then, and its child is gone: the server kills the child and waits for it before
+it says the line the test waits for. A child still running when the test fails part way ends at
+its next read from the server, whose pipe the kill closed, or at the 600 s of CPU time its job
+object allows it (`CHILD_CPU_S`). The suite runs its other servers in-process, since
+subprocess-and-sleep tests flake on this project's Windows machine (`tests/test_jetson_hostd.py`).
+This one sleeps on nothing: it reads the server's lines as they come. And only a process of its
+own prints what the guide quotes, the CLI's own lines at the start and the one it says as a
+program ends.
 
 The run is the guide's `roboglot run`, in this process, so that its arm can be the dry run's: the
 simulated follower and world a check builds from the cell, the arm at its rest pose, on the
 world's clock, put in through the two seams the arm's backend has for a test, the clock it takes
-when given none and the follower it builds. No command here opens a serial port or a camera.
+when given none and the follower it builds. No command here opens a serial port or a camera, and
+none could if a seam moved: every library the backend could reach the arm's port or a camera
+through is impossible to import while the test runs (`HARDWARE`), so a backend left to build its
+own follower fails on its first import, as where LeRobot is not installed.
 
 The cell is `tests/golden/caap_guide_cell.yaml`, whose spots were placed on the table by the arm's
 chain: no arm measured it. Programs run on Windows only for now, so there the walk-through runs,
@@ -100,6 +110,13 @@ MASKS = (
 ARM_S = re.compile(r"(?:passed: |after )(\d+\.\d) s of the arm's time")
 SERVE_S = 120.0
 """The longest the server may take, on the wall's clock, to start or to say a program ended."""
+HARDWARE = ("lerobot", "rustypot", "serial", "scservo_sdk", "dynamixel_sdk", "cv2")
+"""Every library the arm's backend could reach the arm's port or a camera through, from the arm
+package's upstream names (`roboglot_lerobot.upstream_api`): LeRobot, whose follower, bus and
+cameras the backend builds; rustypot, the bus under LeRobot 0.7 that opens the port, and pyserial,
+which LeRobot's `[feetech]` installs beside it; feetech-servo-sdk and dynamixel-sdk, the servo
+SDKs LeRobot's buses spoke through before rustypot; and OpenCV, which LeRobot's cameras open a
+camera with."""
 
 runner = CliRunner()
 
@@ -303,7 +320,7 @@ class _Server:
     """`roboglot policy serve` as the guide starts it, in a process of its own, as a person's
     second terminal runs it: on a port the system gives it (`--port 0`), so that a server already
     on the guide's 9875 is never in the way, its output read line by line as it comes, and killed
-    on the way out, as Ctrl+C would end it."""
+    on the way out, which runs none of its code (the module's docstring says what that leaves)."""
 
     def __init__(self, command: str) -> None:
         env = {**os.environ, **WIDE, "PYTHONIOENCODING": "utf-8", "PYTHONUNBUFFERED": "1"}
@@ -403,6 +420,17 @@ def _simulated_arm(
     return connected
 
 
+def _no_hardware(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Make every library in HARDWARE impossible to import until the test ends, and each of its
+    modules already imported: an import of any raises ModuleNotFoundError, as where none is
+    installed. So should a seam `_simulated_arm` patches move, the backend's own `_build_robot`
+    fails on its first import, `lerobot`, and the run with it, on a machine where LeRobot is
+    installed too, before anything reaches a port."""
+    imported = {name for name in sys.modules if name.split(".", 1)[0] in HARDWARE}
+    for name in sorted(imported | set(HARDWARE)):
+        monkeypatch.setitem(sys.modules, name, None)
+
+
 def test_the_programs_the_guide_shows_are_the_examples_and_ball_in_cup_is_caaps_seed() -> None:
     """The program the guide prints is `caap/examples/pick_and_place.py`, byte for byte, and
     `ball_in_cup.py` is CaaP's seed program as it ran on the arm, byte for byte, which is what the
@@ -423,6 +451,7 @@ def test_the_walk_through_runs_as_written(tmp_path: Path, monkeypatch: pytest.Mo
     server and a run, every output as the guide quotes it: each program's pass recorded, the
     server's line that it finished, and the cube in the bowl at the end of each run."""
     skip_where_the_host_refuses()
+    _no_hardware(monkeypatch)
     monkeypatch.delenv("ROBOGLOT_REGISTRY_DIR")
     monkeypatch.delenv("ROBOGLOT_POLICY_TOKEN", raising=False)  # the token is the server's file
     home = Path.home()
