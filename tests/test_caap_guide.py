@@ -439,7 +439,8 @@ def test_the_walk_through_runs_as_written(tmp_path: Path, monkeypatch: pytest.Mo
 
     # 02: the template, the cell as filled in at the arm, and its check
     _run_as_quoted("caap cell new", home, quotes)
-    shutil.copyfile(CELL, registry.base / "caap" / "cells" / f"{ROBOT}.yaml")
+    cell = registry.base / "caap" / "cells" / f"{ROBOT}.yaml"
+    shutil.copyfile(CELL, cell)
     _run_as_quoted("caap cell show", home, quotes)
 
     # 03 and 04: the program and its task file as the guide prints them
@@ -449,6 +450,18 @@ def test_the_walk_through_runs_as_written(tmp_path: Path, monkeypatch: pytest.Mo
 
     # 05: the check, and its pass
     checked = _run_as_quoted("caap check programs/pick_and_place.py", home, quotes)
+
+    # 05, the cell given 360: the first planned move refused, and no pass. Then the cell as it was,
+    # whose pass holds again, since a pass is for the cell's bytes
+    given = CELL.read_text(encoding="utf-8")
+    assert given.count("\nyaw_period_deg: 90\n") == 1, given
+    with open(cell, "w", encoding="utf-8", newline="") as f:
+        f.write(given.replace("\nyaw_period_deg: 90\n", "\nyaw_period_deg: 360\n"))
+    refused = _run_as_quoted(
+        "caap check programs/pick_and_place.py", home, quotes, index=1, exit_code=1
+    )
+    assert any("refused too_fast" in line for line in refused), refused
+    shutil.copyfile(CELL, cell)
 
     # 06 and 07: the server in a second terminal, and the run in the first, on the dry run's
     # arm, which stands at its rest pose as a run finds it

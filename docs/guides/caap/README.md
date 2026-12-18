@@ -100,9 +100,9 @@ and `report_state()` prints its joints. The template says above each value how t
   their tip touches the table there and copy the five arm joints. The cube's spot also takes the
   cube's side, by a ruler.
 - **The bowl,** its width inside its walls along x and along y, and how high the walls stand.
-- **The yaw period** of the object the jaws take, 90 for a cube, as the test cell gives it: the
-  jaws may then end a quarter turn away from the yaw a program asks for, where the wrist turns
-  least.
+- **The yaw period** of the object the jaws take: how far round from the yaw a program asks for
+  the jaws may end, where the wrist turns less. The template gives 180, and the table below says
+  which fits your object.
 - **The speeds:** how fast the slowest arm joint and the gripper move at 10 sends a second,
   measured on the arm, 50 a second at most.
 - **The chain:** for each joint the sign of its turn, and an offset, 0 to take the chain as it is
@@ -110,14 +110,23 @@ and `report_state()` prints its joints. The template says above each value how t
 - **The travel,** the `joint_range_deg` row that `roboglot doctor --robot arm-01` prints, which
   connects to the arm, and **the box** every plan stays inside, from x = 0.19 m.
 
+| The object the jaws take | `yaw_period_deg` | Where the jaws may end |
+|---|---|---|
+| Square or round seen from above, as a cube or a ball | 90 | At the yaw asked for, or a quarter, a half or three quarters of a turn from it |
+| Any other: jaws turned half a turn close on the same two faces | 180, and what a cell that leaves it out gets | At the yaw asked for, or half a turn from it |
+| One where the side the jaws or a camera come from matters | 360, for none | At the yaw asked for |
+
+The test cell gives 90 for its cube, as CaaP's cube task did.
+
 `show` checks the cell and places each pose and spot by the chain, so a spot that is not where you
 measured it shows here:
 
 ```
 $ roboglot caap cell show --robot arm-01
-cell    arm-01
-file    C:\Users\<you>\.roboglot\caap\cells\arm-01.yaml
-sha256  a7160c99ca3a46e23fd13eccca4a263faa809ca420e679c150492a1bf8553d1e
+cell        arm-01
+file        C:\Users\<you>\.roboglot\caap\cells\arm-01.yaml
+sha256      a7160c99ca3a46e23fd13eccca4a263faa809ca420e679c150492a1bf8553d1e
+yaw period  90 degrees
 the jaws' tip by the chain
 ┌──────┬───────┬────────┬───────┬──────┬──────────────────────────────────────┐
 │ name │   x m │    y m │   z m │  yaw │ what                                 │
@@ -281,6 +290,37 @@ refusals: none
   moves to the cell's speeds, and the jaws closed on the cube at an opening of 19.
 - **The pass is recorded** for these bytes of the program, this cell and this roboglot-caap, so
   check it again after you edit it, measure the cell again or update roboglot-caap.
+
+With 360, for an object whose side matters, the jaws must end at the yaw the program asks for,
+and from where `look()` leaves the wrist it cannot turn there in the 8 s of the program's first
+planned move. The check refuses that move, and the program ends without a pass. Here is the test
+cell given 360:
+
+```
+$ roboglot caap check programs/pick_and_place.py --robot arm-01 --task pick_and_place.glot
+program      programs\pick_and_place.py
+sha256       0fe9fe761d7b87a615c6c7c8fba5ebdf15dc83bfca90b8c4c26e68c0e9ee6f10
+cell         arm-01
+cell sha256  e9a67523a320677ebd499b7881761ee005c91f38b727a32d5a47a3fbb24a9ad4
+segment      50 s, policy.segment_s of pick_and_place.glot
+moves
+┌─────┬───────┬───────┬───────┬───────┬──────┬─────────┬────────┐
+│ t s │ skill │   x m │   y m │   z m │  yaw │ gripper │ took s │
+├─────┼───────┼───────┼───────┼───────┼──────┼─────────┼────────┤
+│ 0.0 │ look  │ 0.162 │ 0.035 │ 0.195 │ -162 │     100 │    1.8 │
+└─────┴───────┴───────┴───────┴───────┴──────┴─────────┴────────┘
+refusals: too_fast@0
+  [t=0.00s] move stretched from 1.00 s to 1.23 s (speed limit)
+  [t=2.00s] look: cube at (0.250, 0.050) yaw 0.0
+  [t=2.00s] plan refused: refused too_fast at step 0 (wrist_roll): wrist_roll would move at 35 deg/s (limit 30 = vmax 30 x speed scale 1.00); give the segment more time: step 0 needs >= 9.31 s
+⚠ pick_and_place.py did not pass: failed: no way over the cube
+  2.4 s of the arm's time, of the 50 s segment; the program returned 'failed: no way over the cube', not 'done'
+✗ error: 1 of 1 program did not pass on arm-01's cell
+  each one's log above says why; a pass is recorded only for one that passed
+```
+
+The refusal names the joint and the time the move needs. Give the move that time, or measure a
+look pose whose jaws are turned nearer the yaw the program asks for.
 
 ### 06. The server
 
