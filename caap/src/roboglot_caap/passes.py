@@ -4,16 +4,18 @@ may reach that arm.
 One JSON line per pass in `<registry dir>/caap/passes.jsonl`, appended and never rewritten: the
 program's sha256 and its name, the cell's sha256 and its robot, the segment the program was
 checked against, the roboglot-caap that played it, when, and the episode's summary. A pass holds
-for the program, the cell and the roboglot-caap together and for no other: a program changed by a
-byte, a cell measured again, or another roboglot-caap, whose skills and planner may move the arm
-differently, is a program that has to pass again (`latest_pass`). Only `roboglot caap check`
+for the program, the cell and the roboglot-caap together and for no other: a program whose text
+changed, a cell measured again, or another roboglot-caap, whose skills and planner may move the
+arm differently, is a program that has to pass again (`latest_pass`). Only `roboglot caap check`
 writes here, and only after a pass.
 
-The roboglot-caap that played a pass is its version and a digest of its own source
+The roboglot-caap that played a pass is its version and a digest of its own Python source
 (`caap_version`), since every build of a checkout says the same version: a pass made by
 yesterday's code is no pass once the code has changed, and a wheel built from the same files
-keeps it. A program's sha256 is taken by the one rule (`roboglot_caap.hashing`), as the program
-runner and the dry run take it.
+keeps it. Whoever records or reads a pass takes it once, before anything plays, as the check
+does, so that a pass names the code that ran. A program's sha256 is taken by the one rule
+(`roboglot_caap.hashing`), as the program runner and the dry run take it: its text, so a
+byte-order mark or another line ending leaves it as it was.
 """
 
 from __future__ import annotations
@@ -45,14 +47,18 @@ _SHA256 = re.compile(r"[0-9a-f]{64}\Z")
 
 @functools.cache
 def _source() -> str:
-    """The digest of the package's own source, read once a process: the code it runs."""
+    """The digest of the package's own source, read from disk at the first call in a process
+    and kept: so the first call has to come before anything plays, for it to be the code that
+    plays."""
     return source_digest(Path(__file__).resolve().parent)[:SOURCE_HEX]
 
 
 def caap_version() -> str:
     """The roboglot-caap that is installed, as a pass records it: its version and the first
     `SOURCE_HEX` hex digits of its own source's digest (`roboglot_caap.hashing.source_digest`, on
-    every `.py` file of the package), as `0.37.0+src.0123456789ab`."""
+    every `.py` file of the package), as `0.37.0+src.0123456789ab`. The digest is read once a
+    process, at the first call, so whoever records or reads a pass calls this before anything
+    plays and passes it on as `version`."""
     return f"{importlib.metadata.version('roboglot-caap')}+src.{_source()}"
 
 

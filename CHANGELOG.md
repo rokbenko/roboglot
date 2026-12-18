@@ -44,10 +44,11 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   verdict with the arm's time against the segment, which is the `policy.segment_s` of the task
   file `--task` names, or Roboglot's default. FILE may be a folder, each `.py` file in it a
   program of its own, `--json` prints a line for each, and the check exits 1 unless every one
-  passes. A pass is recorded in the registry's `caap/passes.jsonl` with the program's sha256, the
-  cell's, the segment and the roboglot-caap that played it, its version and a digest of its own
-  source, and holds for that program, cell and roboglot-caap alone, so a program is checked again
-  after an update; nothing but a pass is recorded. On a cell the skills read every pose, place
+  passes; a file that is not UTF-8 text stops it before any plays. A pass is recorded in the
+  registry's `caap/passes.jsonl` with the program's sha256, the cell's, the segment and the
+  roboglot-caap that played it, its version and a digest of its own Python source taken before
+  the program plays, and holds for that program, cell and roboglot-caap alone, so a program is
+  checked again after an update; nothing but a pass is recorded. On a cell the skills read every pose, place
   and limit from it and fill in none: `look()` finds the cell's detection spot, `bowl_pose()` is
   its bowl, `spot(name)`, a call of Roboglot's own, is any spot, and `cube_in_bowl()` answers
   from the grip history, held and then let go over the bowl, since no camera checks the bowl.
@@ -78,9 +79,10 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
 
 ### Known limitations
 
-- **A check stands every cube on the table at z = 0.** A cell's spots give the table's own height
-  by the arm's chain, and a check names in its notes each spot whose table stands more than 10 mm
-  from 0, since there a grasp at the height `spot(name)` gives can miss the check's cube.
+- **A check stands every cube and the bowl on the table at z = 0.** A cell's spots give the
+  table's own height by the arm's chain, and a check names in its notes each spot whose table
+  stands more than 10 mm from 0, since there a height `spot(name)` gives is off by that much from
+  the check's cube or bowl.
 
 ## [0.37.0] — 2026-12-17
 

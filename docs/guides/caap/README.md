@@ -92,9 +92,10 @@ stands on its spot. There is no camera and no judge: the program passes when it 
 inside its segment, with no error.
 
 It prints the program's sha256 and the cell's, every move the skills made and every plan the
-planner refused, the program's log, and the verdict with the arm's time against the segment. A
-folder is each of its `.py` files in turn, `--json` prints one line for each, and the check exits
-1 unless every one passes.
+planner refused, the program's log, what the world saw that no record says, such as a cube let go
+over the bowl's wall, and the verdict with the arm's time against the segment. A folder is each
+of its `.py` files in turn, `--json` prints one line for each, and the check exits 1 unless every
+one passes. A file that is not UTF-8 text stops the check before any program plays.
 
 On a cell, the skills read every pose, place and limit from it, and fill in none from CaaP's
 cube task: a pose or a value the cell leaves out is an error, never CaaP's. `look()` and
@@ -105,13 +106,15 @@ camera checks the bowl.
 
 A pass is recorded in the registry's `caap/passes.jsonl`, with the program's sha256, the cell's,
 the segment it passed in and the roboglot-caap that played it: its version and a digest of its
-own source. A program that fails, raises or runs out of its segment leaves no line. A pass holds
-for the program, the cell and the roboglot-caap together, so a program is checked again after an
-update of roboglot-caap, after the cell is measured again, and after any change to its own bytes.
+own Python source, taken before the program plays. A program that fails, raises or runs out of
+its segment leaves no line. A pass holds for the program, the cell and the roboglot-caap
+together, so a program is checked again after an update of roboglot-caap, after the cell is
+measured again, and after any change to its text.
 
 Programs run on Windows only for now, so on Linux and macOS the check refuses every program with
-the sandbox's reason. The check stands every cube on the table at z = 0, where the cell's spots
-give the table's own height, and its notes name each spot whose table stands more than 10 mm off.
+the sandbox's reason. The check stands every cube and the bowl on the table at z = 0, where the
+cell's spots give the table's own height, and its notes name each spot whose table stands more
+than 10 mm off.
 
 ## What it is not
 

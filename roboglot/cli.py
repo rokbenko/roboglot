@@ -6325,6 +6325,8 @@ def caap_check(
     try:
         loaded = cell.load_cell(robot, registry_dir=registry_dir)
         paths = check.programs_in(program)
+        for path in paths:
+            check.read_program(path)  # a file that is not UTF-8 stops the check before any plays
         segment_s, segment_from = check.task_segment(task)
     except (cell.CellError, check.CheckError) as e:
         _fail(str(e))

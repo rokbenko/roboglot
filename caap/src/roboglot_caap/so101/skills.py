@@ -125,9 +125,6 @@ BOWL_CHECKS = ("senses", "grip")
 """How `cube_in_bowl()` answers (`scene.bowl_check`): "senses" moves to the CHECK pose and asks
 the backend, CaaP's simulator's way and the default; "grip" moves nothing and answers from the
 grip history, the way of an arm with no camera on the bowl."""
-RELEASE_PCT = 25.0
-"""A gripper goal above this, after the jaws were seen holding, is where they let go: CaaP's
-`_track_grip` (caap/backend_real.py 979), whose holding rule took a goal of 25 or less as shut."""
 BOWL_HALF_LEAST_M = 0.02
 """The least half width of the square about the bowl's centre that a release has to be inside to
 count as over the bowl: CaaP's floor under half the width inside the walls less half a cube
@@ -387,6 +384,9 @@ class Skills:
         self._held_seen = False
         self._holding_prev = False
         self._release_xy: tuple[float, float] | None = None
+        self._jaws_read: float | None = None
+        self._held_open: float | None = None
+        self._release_at: float | None = None
         self._bowl_said = False
 
     # ---- internals -------------------------------------------------------------------------
@@ -447,8 +447,12 @@ class Skills:
         self._motion_s += self._now() - before
         self._last_cmd = [float(v) for v in target]
         self._count(self._last_cmd)
-        if self._holding_prev and self._last_cmd[5] > RELEASE_PCT:
-            # the first goal that opens jaws seen holding: where they let go
+        if (
+            self._holding_prev
+            and self._release_at is not None
+            and self._last_cmd[5] >= self._release_at
+        ):
+            # the first goal that squeezes no more what the jaws were seen holding: they let go
             x, y, _, _ = self.kin.fk(self._last_cmd)
             self._release_xy = (float(x), float(y))
             self._holding_prev = False
@@ -466,19 +470,47 @@ class Skills:
         """For a bowl_check of "grip": remember that the jaws held something, and where they let
         go of it, as CaaP's real backend did tick by tick (caap/backend_real.py 967-985), at each
         reading the skills take, by the arm's own rule for a grasp
-        (`roboglot_caap.so101.holding`). A reading of jaws holding clears the last release, since
-        only the last one counts; one of jaws not holding ends the hold without a release, which
-        only a goal opening the jaws past `RELEASE_PCT` marks (`_send`)."""
+        (`roboglot_caap.so101.holding`).
+
+        A reading of jaws holding starts a hold, or keeps it, at the opening the jaws read, which
+        is the object's, and clears the last release, since only the last one counts. The hold
+        ends in a release at the first goal sent that squeezes the object no more: one that is
+        not `HOLD_GAP` tighter than its opening, where the arm's rule stops calling it a grasp
+        (`_send`). CaaP's release was a goal past 25, where its own rule stopped; this rule stops
+        elsewhere, so the release is taken where it does. A reading of jaws not holding ends the
+        hold with no release only where the jaws read tighter than the object held them, by
+        more than a settled gripper wanders (`GRIPPER_SETTLE`): it slipped out. Any other such
+        reading, of jaws on their way or of a goal that came within `HOLD_GAP` of a jaws'
+        reading a little tighter than the hold's, leaves the hold standing, so no reading taken
+        while the jaws open can lose the release."""
         if self._bowl_check != "grip":
             return
         from roboglot_caap.so101.holding import holding
+        from roboglot_lerobot.real import GRIPPER_SETTLE
 
-        self._seen_holding(holding(reading))
+        if reading.gripper:
+            self._jaws_read = float(reading.gripper[-1][1])
+        if holding(reading):
+            self._seen_holding(True)
+        elif (
+            self._holding_prev
+            and self._held_open is not None
+            and self._jaws_read is not None
+            and self._jaws_read < self._held_open - GRIPPER_SETTLE
+        ):
+            self._holding_prev = False
 
     def _seen_holding(self, held: bool) -> None:
+        """Jaws seen holding (`held`) start a hold or keep it, at the opening the jaws last read
+        (`_track_grip`); jaws seen not holding end it with no release. `is_holding()` says which
+        as the arm's rule answers once the jaws have settled."""
         if held:
+            from roboglot_caap.so101.holding import HOLD_GAP
+
             self._held_seen = self._holding_prev = True
             self._release_xy = None
+            self._held_open = self._jaws_read
+            self._release_at = None if self._jaws_read is None else self._jaws_read - HOLD_GAP
         else:
             self._holding_prev = False
 
@@ -931,8 +963,11 @@ class Skills:
         jaws held something and let go of it with the jaws' tip over the bowl, inside the bowl's
         walls less half a cube along x and along y (`BOWL_HALF_LEAST_M` at the least), as CaaP's
         `released_over_bowl` did (caap/backend_real.py 1037-1052). Nothing moves and nothing is
-        asked. A cube that slipped out on the way, or rolled off the bowl's rim, is not seen: so
-        the log says once that it is inferred, as CaaP's notice did."""
+        asked. The tip is the one the goal that let go sent the arm to, where CaaP took the one
+        it read at that tick: the two differ by the servo's error, which is nothing in a check,
+        and open_gripper() holds the arm still while the jaws open. A cube that slipped out where
+        no reading saw the jaws close past it, or rolled off the bowl's rim, is not seen: so the
+        log says once that the answer is inferred, as CaaP's notice did."""
         if not self._bowl_said:
             self._bowl_said = True
             self._note(

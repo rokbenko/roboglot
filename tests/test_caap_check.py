@@ -420,6 +420,52 @@ def test_only_the_last_release_counts(base: Path) -> None:
     assert not skills.cube_in_bowl()
 
 
+def test_jaws_opened_a_little_past_the_cube_let_go_of_it(base: Path) -> None:
+    """The release is the first goal that squeezes the cube no more, where the arm's rule for a
+    grasp stops: jaws opened to a little past the cube let go of it over the bowl, where CaaP's
+    release, a goal past 25, would have waited for more."""
+    loaded = _loaded(base)
+    jaws = Jaws(loaded.poses["home"])
+    skills = _skills(loaded, jaws)
+    _carry(skills, jaws, skills.bowl_pose())
+    skills.open_gripper(Jaws.ON_CUBE + 2.0)
+    assert skills.cube_in_bowl()
+
+
+def test_a_reading_as_the_jaws_start_to_open_keeps_the_hold(base: Path) -> None:
+    """A reading of jaws not holding ends the hold with no release only where the jaws read
+    tighter than the cube held them. One taken as they start to open, its goal come within the
+    arm's gap of jaws that read a little tighter than at the grasp, keeps the hold, so the open
+    that follows still lets go over the bowl."""
+    loaded = _loaded(base)
+    jaws = Jaws(loaded.poses["home"])
+    skills = _skills(loaded, jaws)
+    _carry(skills, jaws, skills.bowl_pose())
+    goal = [jaws.joints[joint] for joint in JOINTS]
+    goal[5] = Jaws.ON_CUBE - 0.6  # still squeezing by more than the arm's gap
+    skills._send(goal)
+    jaws.joints["gripper"] = Jaws.ON_CUBE - 0.2  # the cube eases a little in the jaws
+    reading = skills._reading()
+    assert not holding(reading)
+    skills.open_gripper()
+    assert skills.cube_in_bowl()
+
+
+def test_a_cube_that_slipped_out_on_the_way_is_not_let_go_over_the_bowl(base: Path) -> None:
+    """Jaws that read tighter than the cube held them, with no goal that opened them, have lost
+    it: the hold ends with no release, and an open over the bowl after that lets go of nothing."""
+    loaded = _loaded(base)
+    jaws = Jaws(loaded.poses["home"])
+    skills = _skills(loaded, jaws)
+    _carry(skills, jaws, skills.spot("cube")[:2])
+    jaws.cube = False
+    jaws.joints["gripper"] = jaws.sent["gripper"]  # shut on what is no longer there
+    x, y = skills.bowl_pose()
+    assert skills.move_to(x, y, 0.12, 0.0, 8.0)
+    skills.open_gripper()
+    assert not skills.cube_in_bowl()
+
+
 # ── the yaw a program gives ───────────────────────────────────────────────────────────
 
 
@@ -464,6 +510,29 @@ def test_a_program_that_returns_done_passes_and_its_pass_names_the_segment(
     said = result.to_json()
     assert said["recorded"] == found.at and said["passed"] is True
     assert json.loads(json.dumps(said)) == said
+
+
+def test_a_pass_names_the_code_read_before_the_program_played(
+    base: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The roboglot-caap a pass is recorded for is read before the program plays: code changed on
+    disk while it plays, which a read after it would see, is not the code the pass names."""
+    playing: list[bool] = []
+    play = C.run_episode
+
+    async def run_episode(*args: Any, **kwargs: Any) -> Any:
+        playing.append(True)
+        return await play(*args, **kwargs)
+
+    monkeypatch.setattr(C, "run_episode", run_episode)
+    monkeypatch.setattr(
+        C, "caap_version", lambda: "0.37.0+src.changed" if playing else "0.37.0+src.played"
+    )
+    loaded = _loaded(base)
+    result = _check(_program(tmp_path), loaded, ListedHost([("go_home",)]))
+    assert playing and result.passed and result.recorded is not None, result
+    assert result.recorded.version == "0.37.0+src.played"
+    assert latest_pass(result.program_sha256, loaded, version="0.37.0+src.changed") is None
 
 
 @pytest.mark.parametrize(
@@ -579,6 +648,43 @@ def test_a_spot_whose_table_stands_off_zero_is_named_in_the_notes(base: Path) ->
     assert loaded.spots["cube"].z == pytest.approx(0.02)
     (note,) = C._notes(loaded)
     assert note.startswith("the chain puts the table at spot cube at z = 0.020 m")
+    assert "stands its cube on z = 0" in note
+
+
+def test_a_bowl_whose_table_stands_off_zero_is_named_in_the_notes_too(base: Path) -> None:
+    cell = _cell()
+    cell["spots"]["bowl"]["joints"] = _on_table(_tip(), 0.22, -0.08, table=-0.02)
+    loaded = _loaded(base, cell)
+    (note,) = C._notes(loaded)
+    assert note.startswith("the chain puts the table at spot bowl at z = -0.020 m")
+    assert "stands the bowl on z = 0" in note
+
+
+def test_what_the_world_saw_follows_the_cells_notes_and_the_time_is_the_segments() -> None:
+    """The world's own notes, of what no record says, such as a cube let go over the bowl's
+    wall, follow the cell's; and the arm's time is the segment's own clock, which counts the
+    program runner's start and its last tick, where the runner counts from the first request
+    to the last."""
+    base = {
+        "program": Path("program.py"),
+        "program_sha256": "0" * 64,
+        "robot": ROBOT,
+        "cell_sha256": "1" * 64,
+        "segment_s": 10.0,
+        "notes": ["a note of the cell's"],
+    }
+    wall = "at 3.10 s the jaws let go of cube over the bowl's wall, at (0.278, -0.080)"
+    played = SimpleNamespace(
+        passed=False,
+        error="the segment ended stall",
+        refusals=[],
+        ran_s=4.25,
+        notes={"segment": {"ended": "stall"}, "world": {"notes": [wall]}},
+    )
+    episode = SimpleNamespace(ending="stopped", reason="the runner was closed", log=[], arm_s=3.9)
+    result = C._result(base, played, episode, None, SimpleNamespace(), False, "0.37.0+src.x")
+    assert result.notes == ["a note of the cell's", wall]
+    assert result.arm_s == 4.25 and result.recorded is None
 
 
 def test_the_programs_are_the_file_or_the_folders_py_files_by_name(tmp_path: Path) -> None:
@@ -615,6 +721,28 @@ def test_a_file_that_is_not_utf8_text_cannot_be_checked(base: Path, tmp_path: Pa
     for segment_s in (0.0, SEGMENT_MAX_S + 1, math.inf, math.nan):
         with pytest.raises(C.CheckError, match=f"lasts more than 0 s and {SEGMENT_MAX_S:g} s"):
             C.check_programs([path], _loaded(base), segment_s=segment_s)
+
+
+def test_a_folder_with_a_file_that_is_not_utf8_plays_none_of_its_programs(
+    base: Path, tmp_path: Path
+) -> None:
+    """A file that is not UTF-8 text anywhere in a folder stops the check before any program in
+    it plays, so no pass is recorded for the files before it and none is left unchecked after."""
+    folder = tmp_path / "programs"
+    _program(folder, name="a.py")
+    (folder / "b.py").write_bytes(b"PARAMS = {}\n\xff\n")
+    _program(folder, name="c.py")
+    loaded = _loaded(base)
+    host = ListedHost([("go_home",)])
+    with pytest.raises(C.CheckError, match=r"b\.py: not UTF-8 \(byte 12 is not\)"):
+        C.check_programs(C.programs_in(folder), loaded, segment_s=DEFAULT_SEGMENT_S, host=host)
+    assert host.skills is None
+    said = runner.invoke(
+        app, ["caap", "check", str(folder), "--robot", ROBOT, "--json", *_reg(base)]
+    )
+    assert said.exit_code == 1 and "b.py: not UTF-8 (byte 12 is not)" in _flat(said.output)
+    assert not any(line.startswith("{") for line in said.output.splitlines()), said.output
+    assert not passes_path(base).exists()
 
 
 # ── roboglot caap check ───────────────────────────────────────────────────────────────

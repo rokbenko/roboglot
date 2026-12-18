@@ -18,11 +18,13 @@ A program is checked the way it is to run on the arm, but over a simulated arm a
 A program passes when it returns "done", with no error, inside its segment. A pass is recorded
 (`roboglot_caap.passes.record_pass`) under the program's sha256, the cell's, the segment and the
 roboglot-caap that played it, and nothing else is: a program that fails, raises, runs out of its
-segment, or that the sandbox turns away or will not run on this system, leaves no line.
+segment, or that the sandbox turns away or will not run on this system, leaves no line. The
+roboglot-caap is taken before the program plays (`caap_version`), so a pass names the code that
+played it even where the code changes on disk while it plays.
 
-The world stands the table at z = 0 under every cube, where the cell's spots give the table's own
-height by the chain. A spot whose table stands far from 0 is named in the result's notes, since
-there the check's cube is not where the arm's is.
+The world stands the table at z = 0 under every cube and the bowl, where the cell's spots give
+the table's own height by the chain. A spot whose table stands far from 0 is named in the
+result's notes, since there the check's cube, or its bowl, is not where the arm's is.
 """
 
 from __future__ import annotations
@@ -38,8 +40,8 @@ from typing import Any
 from roboglot.glotfile.schema import SEGMENT_MAX_S
 from roboglot_caap.cell.read import Cell, skills_inputs
 from roboglot_caap.cell.senses import CellSenses
-from roboglot_caap.hashing import program_sha256
-from roboglot_caap.passes import Pass, record_pass
+from roboglot_caap.hashing import BOM, program_sha256
+from roboglot_caap.passes import Pass, caap_version, record_pass
 from roboglot_caap.runner.policy_host import PolicyHost
 from roboglot_caap.runner.program import RATE_HZ, EpisodeRecord, Host, ProgramRunner
 from roboglot_caap.runner.sandbox import check_ast
@@ -52,7 +54,8 @@ from roboglot_lerobot.real import MAX_STEP_DEG
 TABLE_OFF_M = Grasp().along_m
 """How far a spot's table may stand from z = 0 before the result's notes name it: the dry run's
 attach rule's reach along the jaws' axis, past which a grasp at the spot's height can miss the
-check's cube, or one at 0 miss the arm's."""
+check's cube, or one at 0 miss the arm's. The bowl's spot is held to it too: a let-go at its
+height is that far off the check's bowl."""
 
 
 class CheckError(ValueError):
@@ -69,8 +72,10 @@ class CheckResult:
     pass written for it, None where none was. `ending` and `reason` are the program runner's
     (`roboglot_caap.runner.barrier.Ending`), and `error` why it did not pass, None where it did.
     `moves` is each move its skills made, `refusals` each plan the planner refused, `log` the
-    program's log, `arm_s` the arm's time it took, `world` where everything ended, and `notes`
-    whatever else a person should know of this check."""
+    program's log, `arm_s` the arm's time it took, as the segment's own clock counts it, `world`
+    where everything ended, and `notes` whatever else a person should know of this check: the
+    cell's spots that stand off the check's table, then what the world saw happen that no
+    record says, such as a cube let go over the bowl's wall."""
 
     program: Path
     program_sha256: str
@@ -198,16 +203,35 @@ class _Watched:
 
 
 def _notes(cell: Cell) -> list[str]:
-    off = [
-        (spot.name, spot.z)
-        for spot in cell.spots.values()
-        if spot.object_m is not None and abs(spot.z) > TABLE_OFF_M
-    ]
-    return [
-        f"the chain puts the table at spot {name} at z = {z:.3f} m, and the check's world stands "
-        "its cube on z = 0: a grasp height from spot() there is off by that much in the check"
-        for name, z in off
-    ]
+    """Each of the cell's spots whose table stands more than `TABLE_OFF_M` from z = 0, where the
+    check's world stands its cube, or the bowl on the bowl's spot."""
+    bowl = cell.bowl_spot
+    notes = []
+    for spot in cell.spots.values():
+        if abs(spot.z) <= TABLE_OFF_M:
+            continue
+        what = "the bowl" if bowl is not None and spot.name == bowl.name else "its cube"
+        notes.append(
+            f"the chain puts the table at spot {spot.name} at z = {spot.z:.3f} m, and the "
+            f"check's world stands {what} on z = 0: a height from spot() there is off by that "
+            "much in the check"
+        )
+    return notes
+
+
+def read_program(path: str | Path) -> str:
+    """The program at `path` as the text the program runner runs: UTF-8, a byte-order mark
+    dropped and every line ending made LF, as its sha256 is taken (`program_sha256`). A file that
+    cannot be read, or that is not UTF-8 text, is a `CheckError`."""
+    program = Path(path)
+    try:
+        raw = program.read_bytes()
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError as e:
+        raise CheckError(f"{program}: not UTF-8 (byte {e.start} is not)") from None
+    except OSError as e:
+        raise CheckError(f"{program}: cannot be read: {e}") from None
+    return text.removeprefix(BOM).replace("\r\n", "\n").replace("\r", "\n")
 
 
 async def check_program(
@@ -221,16 +245,12 @@ async def check_program(
     """Check the program at `path` on `cell` for one segment of `segment_s` seconds (the module's
     docstring), record a pass where it passed and `record` is true, and say how it went. `host`
     makes the program's host, the sandbox's own (`PolicyHost`) unless given. A file that is not
-    UTF-8 text is a `CheckError`."""
+    UTF-8 text is a `CheckError` (`read_program`). The roboglot-caap a pass is recorded for is
+    the one this process runs, taken before the program plays."""
+    version = caap_version()
     program = Path(path)
-    try:
-        raw = await asyncio.to_thread(program.read_bytes)
-        source = raw.decode("utf-8-sig").replace("\r\n", "\n").replace("\r", "\n")
-    except UnicodeDecodeError as e:
-        raise CheckError(f"{program}: not UTF-8 (byte {e.start} is not)") from None
-    except OSError as e:
-        raise CheckError(f"{program}: cannot be read: {e}") from None
-    sha = program_sha256(raw)
+    source = await asyncio.to_thread(read_program, program)
+    sha = program_sha256(source)
     base: dict[str, Any] = {
         "program": program,
         "program_sha256": sha,
@@ -279,7 +299,7 @@ async def check_program(
     )
     episode = runners[-1].episode if runners else None
     skills = made[-1].skills if made else None
-    return _result(base, played, episode, skills, cell, record)
+    return _result(base, played, episode, skills, cell, record, version)
 
 
 def _result(
@@ -289,26 +309,28 @@ def _result(
     skills: Any,
     cell: Cell,
     record: bool,
+    version: str,
 ) -> CheckResult:
     telemetry: dict[str, Any] = {}
     if skills is not None:
         # a record is still a record without the moves
         with contextlib.suppress(Exception):
             telemetry = dict(skills.telemetry())
-    arm_s = float(episode.arm_s) if episode is not None else 0.0
+    # the segment's own clock, from its start to its end, as the arm's segment will count it:
+    # the program runner's counts from the program's first request to its last
+    arm_s = float(played.ran_s) if episode is not None else 0.0
     env = played.notes.get("env") or {}
     world = {key: env[key] for key in ("items", "gripper", "joints") if key in env}
+    seen = (played.notes.get("world") or {}).get("notes") or []
     ending, reason = ("unstarted", "") if episode is None else (episode.ending, episode.reason)
     segment = played.notes.get("segment") or {}
     if segment.get("ended") == "time" and ending in ("running", "stopped"):
         # the segment's clock and the runner's budget count the same seconds, and the segment's
-        # ran out first: the runner was closed on a program out of its time, which had all of it,
-        # where the runner counts only to the last request the program took
+        # ran out first: the runner was closed on a program out of its time
         ending = "time"
         reason = f"the program ran out of its {base['segment_s']:g} s of the arm's time"
-        arm_s = max(arm_s, float(played.ran_s))
     result = CheckResult(
-        **base,
+        **{**base, "notes": [*base["notes"], *(str(note) for note in seen)]},
         passed=played.passed,
         ending=ending,
         reason=reason,
@@ -333,6 +355,7 @@ def _result(
             "refusals": len(result.refusals),
             "ending": result.ending,
         },
+        version=version,
     )
     return replace(result, recorded=recorded)
 
@@ -346,8 +369,9 @@ def check_programs(
     record: bool = True,
 ) -> list[CheckResult]:
     """Check each program in `paths` on `cell` in turn, each its own episode of one segment of
-    `segment_s` seconds (`check_program`). A segment no task file can give is a `CheckError`
-    before anything plays, as the record of passes would refuse it after."""
+    `segment_s` seconds (`check_program`). A segment no task file can give, and a program that
+    is not UTF-8 text (`read_program`), are a `CheckError` before anything plays, as the record
+    of passes would refuse the segment after."""
     if isinstance(segment_s, bool) or not (
         isinstance(segment_s, int | float)
         and math.isfinite(segment_s)
@@ -357,6 +381,8 @@ def check_programs(
             f"segment_s is {segment_s!r}, and a segment lasts more than 0 s and "
             f"{SEGMENT_MAX_S:g} s at the most"
         )
+    for path in paths:
+        read_program(path)
     return [
         asyncio.run(check_program(path, cell, segment_s=segment_s, host=host, record=record))
         for path in paths
@@ -371,6 +397,7 @@ __all__ = [
     "check_program",
     "check_programs",
     "programs_in",
+    "read_program",
     "settings_for",
     "task_segment",
 ]
