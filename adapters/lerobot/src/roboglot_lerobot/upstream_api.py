@@ -236,10 +236,10 @@ CALIBRATION_DIR = UpstreamRef(
     "expanded for ~ and then for environment variables (huggingface_hub 1.33.0, the version "
     "uv.lock holds beside lerobot 0.7.1, constants.py lines 159 to 167, and the same lines in the "
     "2.4.0 a `uv pip install` of lerobot 0.7.0 resolved to on 2026-11-08, with nothing to hold "
-    "the hub below 2, and in 2.7.0, lines 160 to 168). Every step is os.getenv with a default, "
-    "so a variable set to nothing still counts as set. Building a robot no longer makes the "
-    "directory; saving a calibration does (robot.py line 186). Two arms sharing an id share a "
-    "file, and nothing in it names a serial number",
+    "the hub below 2, in 2.7.0, lines 160 to 168, and in 2.8.0, lines 161 to 169). Every step "
+    "is os.getenv with a default, so a variable set to nothing still counts as set. Building a "
+    "robot no longer makes the directory; saving a calibration does (robot.py line 186). Two "
+    "arms sharing an id share a file, and nothing in it names a serial number",
 )
 CALIBRATION_FILE = UpstreamRef(
     "a calibration file is draccus JSON of motor name -> MotorCalibration",

@@ -72,7 +72,7 @@ each, which the arm's own learned policy executes
   * [VERIFIED (read from source at the v0.7.1 tag)](#verified-read-from-source-at-the-v071-tag)
   * [UNVERIFIED (our assumptions about policies, and what Roboglot does about each)](#unverified-our-assumptions-about-policies-and-what-roboglot-does-about-each)
 - [The endpoint's upstream: Hugging Face Inference Endpoints](#the-endpoints-upstream-hugging-face-inference-endpoints)
-  * [VERIFIED (read on the days above from the API, Hugging Face's pages and huggingface_hub 2.7.0 and 1.33.0)](#verified-read-on-the-days-above-from-the-api-hugging-faces-pages-and-huggingface_hub-270-and-1330)
+  * [VERIFIED (read on the days above from the API, Hugging Face's pages and huggingface_hub 2.8.0 and 1.33.0)](#verified-read-on-the-days-above-from-the-api-hugging-faces-pages-and-huggingface_hub-280-and-1330)
   * [UNVERIFIED (our assumptions about Hugging Face, and what Roboglot does about each)](#unverified-our-assumptions-about-hugging-face-and-what-roboglot-does-about-each)
 - [Status](#status)
   * [What one afternoon proved, and what it did not](#what-one-afternoon-proved-and-what-it-did-not)
@@ -3996,19 +3996,24 @@ relies on lives in
   route.
 - **2026-11-09:** huggingface_hub 1.33.0 at
   [`9eeace5`](https://github.com/huggingface/huggingface_hub/tree/9eeace5e467939b8f6af6ff280a134bc7c22802f)
-  (`v1.33.0`), the version `uv.lock` holds, where diffusers 0.39.0 keeps the hub below 2.
-- **2026-12-12:** huggingface_hub 2.7.0, its newest release, at
-  [`b91bdbd`](https://github.com/huggingface/huggingface_hub/tree/b91bdbde14d47e2a80433e5c77d5a4bd2ed04ba4)
-  (`v2.7.0`), which `uv.lock` holds where LeRobot does not install. CI's policy job, where
-  nothing holds the hub below 2, installs the newest LeRobot allows. It was read at 2.5.0 on
-  2026-12-03.
+  (`v1.33.0`), the one version `uv.lock` holds, on Python 3.12 and 3.13, where LeRobot installs
+  and diffusers 0.39.0 keeps the hub below 2.
+- **2026-12-18:** huggingface_hub 2.8.0, its newest release, at
+  [`50c3c02`](https://github.com/huggingface/huggingface_hub/tree/50c3c02af95b705e7e0a56cca35aaf9b7b49de62)
+  (`v2.8.0`), the one CI's policy job installs beside LeRobot 0.7.1, where nothing holds the hub
+  below 2. It was read at 2.5.0 on 2026-12-03 and at 2.7.0 on 2026-12-12.
 
-Of the 17 lines the rows cited at 1.33.0, 16 read the same at 2.4.0, at 2.5.0 and at 2.7.0,
-most at other line numbers. The other named a fourth endpoint type, `protected`, which all three
-refuse. The rows cite that one still, and Roboglot's endpoint code imports no release of it. Every file these rows cite was the same in each release's wheel the day it was
-read, up to 2.5.0; 2.7.0 was read at its tag alone. 2.7.0 deprecates an endpoint's `vendor` for
-a region of `us` or `eu` alone and lists hardware from a route of its own, which the rows below
-say; Roboglot still sends a vendor and a region, as the API's document read on 2026-10-25 asks.
+Of the 17 lines the rows cited at 1.33.0, 16 read the same at 2.4.0, at 2.5.0, at 2.7.0 and at
+2.8.0, most at other line numbers. The other named a fourth endpoint type, `protected`, which
+all four refuse, and the rows cite 1.33.0 for it still. Roboglot's endpoint code imports no
+release of huggingface_hub. Each release's wheel held the files the rows cited as its tag did,
+the day it was read, but 2.7.0's, read at its tag alone. 2.7.0 deprecates an endpoint's `vendor`
+for a region of `us` or `eu` alone and lists hardware from a route of its own, and 2.8.0 keeps
+both; Roboglot still sends a vendor and a region, and reads the hardware from `/v2/provider`, as
+the API's document read on 2026-10-25 has it. 2.8.0 asks each route the rows cite it for as
+2.7.0 did. It takes a commit of 64 digits beside one of 40, for the repositories of SHA-256
+objects the Hub is adding, where Roboglot takes 40 alone, so a checkpoint in one is named at a
+tag (the `REGEX_COMMIT_HASH` row below).
 
 </details>
 
@@ -4022,8 +4027,9 @@ worst: Roboglot's own token on the server is the lock, whatever the proxy in fro
 <a id="verified-read-on-the-day-from-the-api-hugging-faces-pages-and-huggingface_hub-1290"></a>
 <a id="verified-read-on-the-days-above-from-the-api-hugging-faces-pages-and-huggingface_hub-240-and-1330"></a>
 <a id="verified-read-on-the-days-above-from-the-api-hugging-faces-pages-and-huggingface_hub-250-and-1330"></a>
+<a id="verified-read-on-the-days-above-from-the-api-hugging-faces-pages-and-huggingface_hub-270-and-1330"></a>
 
-### VERIFIED (read on the days above from the API, Hugging Face's pages and huggingface_hub 2.7.0 and 1.33.0)
+### VERIFIED (read on the days above from the API, Hugging Face's pages and huggingface_hub 2.8.0 and 1.33.0)
 
 <details>
 <summary>The table: each name of Hugging Face's, the Hub's, PyPI's and uv's, and why Roboglot relies on it</summary>
@@ -4049,6 +4055,7 @@ worst: Roboglot's own token on the server is the lock, whatever the proxy in fro
 | `GET https://huggingface.co/api/whoami-v2` | the account a token belongs to, which is the namespace an endpoint is created in unless one is named. It is rate limited on purpose, so `up` asks it once |
 | `GET https://huggingface.co/api/models/{repo}/revision/{revision}` | whether a checkpoint or a `--pin` is gated or private, which `up` refuses without a `--hub-token-from` before anything is created |
 | `GET https://huggingface.co/api/models/{repo}/refs` | which of a repository's names are tags: a checkpoint or a `--pin` at a branch is refused before anything is created, and a whole commit asks nothing. Read on 2026-12-03 from what huggingface_hub 1.33.0 asks and reads, in its wheel, and not from the Hub's own answer |
+| `REGEX_COMMIT_HASH: 40 lower-case hex digits, or 64 in a repository of SHA-256 objects` | what huggingface_hub takes as a whole commit, of 64 digits too since 2.8.0. Roboglot takes 40 alone as fixed, with no question to the Hub about tags, and looks 64 up among a repository's tags as any other name. So with the Hub in reach, a checkpoint, a `--pin` or a dataset in a repository of SHA-256 objects, which the Hub is adding, is taken at a tag alone and recorded without its commit, and a GR00T's base there is refused at any revision |
 | `GET https://huggingface.co/{repo}/raw/{revision}/config.json` | the checkpoint's config, read and checked as the server would check it on a GPU, before an endpoint exists to fail on it |
 | `GET https://pypi.org/pypi/{project}/{version}/json: urls[].upload_time_iso_8601` | a Roboglot that is not a release on PyPI is refused, and the container's `--exclude-newer` is set an hour after the release's last file |
 | `uvx --exclude-newer: an RFC 3339 timestamp, compared with each file's upload time` | every start of an endpoint, the first and one a month later from zero, resolves the same torch and transformers |

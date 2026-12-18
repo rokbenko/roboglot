@@ -7,6 +7,7 @@ link to.
 
 from __future__ import annotations
 
+import hashlib
 import math
 import re
 from pathlib import Path
@@ -838,12 +839,13 @@ def test_the_policy_families_are_the_types_the_server_serves() -> None:
 def test_the_endpoint_refs_say_what_the_code_takes_and_cite_huggingface_hub_at_its_tag() -> None:
     """Hugging Face's Inference Endpoints are read from the API's own document, its pages and
     huggingface_hub at the commit its tag names, and again at the version `uv.lock` holds where
-    LeRobot installs, where diffusers keeps the hub below the newest. The lock holds those two
-    and no other, so a lock that moves huggingface_hub is a re-read somebody has to make on
-    purpose. The names the endpoint's code takes as data sit beside the
-    refs that read them and say what those refs say, the image is pinned by its digest on both
-    registries, and the UNVERIFIED rows are the ones a first real endpoint settles."""
-    from roboglot_lerobot.policy import client
+    LeRobot installs, where diffusers keeps the hub below the newest. The lock holds that one, and
+    may hold the newest read beside it but no other, so a lock that moves huggingface_hub is a
+    re-read somebody has to make on purpose. The names the endpoint's code takes as data sit
+    beside the refs that read them and say what those refs say, the shape of a whole commit among
+    them, the image is pinned by its digest on both registries, and the UNVERIFIED rows are the
+    ones a first real endpoint settles."""
+    from roboglot_lerobot.policy import client, pipeline
 
     api = lerobot_endpoint_api
     for pin in (api.PIN, api.LOCK_PIN):
@@ -863,6 +865,11 @@ def test_the_endpoint_refs_say_what_the_code_takes_and_cite_huggingface_hub_at_i
     assert api.NAME_PATTERN == r"^[a-z0-9-]{1,32}$" and "32 characters" in api.ENDPOINT_NAME.name
     assert api.IDLE_MINUTES == (15, 12 * 60) and "15 minutes to 12 hours" in api.SCALE_TO_ZERO.note
     assert api.POLL_S == 5 and "refresh_every=5" in api.WAIT_POLL.name
+    # of the two shapes huggingface_hub takes as a commit, Roboglot takes a SHA-1 one's alone
+    sha1, sha256 = hashlib.sha1().hexdigest(), hashlib.sha256().hexdigest()
+    shapes = f"{len(sha1)} lower-case hex digits, or {len(sha256)} in a repository of SHA-256"
+    assert shapes in api.WHOLE_COMMIT.name and f"takes {len(sha1)} alone" in api.WHOLE_COMMIT.note
+    assert pipeline.COMMIT.match(sha1) and not pipeline.COMMIT.match(sha256)
     for path, ref in (
         (api.PROVIDER_PATH, api.PROVIDER_LISTING),
         (api.ENDPOINT_PATH, api.ENDPOINT_ROUTES),
