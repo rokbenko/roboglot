@@ -815,7 +815,7 @@ CaaP, Code as a Policy, is coming into Roboglot a part at a time, as the package
 
 **How far it has got.** The sandbox, the skills and the planner under them are in, and so are the runner that plays a program, a dry run over a simulated arm, the arm's cell of taught poses and spots, `roboglot caap check`, which plays a program on the cell before the arm, and `roboglot policy serve --policy program:PATH`, which serves the programs that passed to the arm. Programs run on Windows only for now. No cell has been measured on the arm, so no program has run there through Roboglot yet.
 
-[The guide](docs/guides/caap/README.md) says what has come over, and [the roadmap](docs/guides/caap/roadmap.md) how far each part has got and what is paused.
+[The guide](docs/guides/caap/README.md) says what has come over and walks one program from an empty cell to a run on the arm, and [the roadmap](docs/guides/caap/roadmap.md) how far each part has got and what is paused.
 
 CaaP began as a project of its own, in which an LLM wrote the program and a simulator tested it. [What it measured](docs/guides/caap/results.md) is CaaP 0.1's, in its own harness, on 2 December 2026, and none of it through Roboglot.
 
