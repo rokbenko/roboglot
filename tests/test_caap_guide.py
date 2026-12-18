@@ -1,31 +1,71 @@
-"""The CaaP guide's walk-through as it is written, on a test cell over the dry run's simulated arm.
+"""The CaaP guide's walk-through as it is written, with the dry run's simulated arm for the arm.
 
-`docs/guides/caap/README.md` takes one program from an empty cell to the arm, step by step. Each
-command here is the guide's own, read from the `$` line of the block that quotes its output, and
-runs in a folder of the test's own under a home of the test's own, with the registry where a
+`docs/guides/caap/README.md` takes one program from an empty cell to a run on the arm, step by
+step, and then a second program, CaaP's seed, through the same steps. Each command here is the
+guide's own, read from the `$` line of the block that quotes its output or from its `bash` block,
+and runs in a folder of the test's own under a home of the test's own, with the registry where a
 person's is, `~/.roboglot`. Each output the guide quotes is held to what the command printed, with
-the home cut to `C:\\Users\\<you>` as the guide prints it and a pass's time of day left out, and
-the programs and task files the guide shows are the ones that run.
+the home cut to `C:\\Users\\<you>` and the server's port to its default, 9875, as the guide says,
+and the time of day that a pass and a run's folder carry left out. The programs and task files
+the guide shows are the ones that run.
+
+The server runs as the guide starts it, `roboglot policy serve` in a process of its own, as a
+second terminal runs it, on a port the system gives it (`--port 0`) so that a server a person has
+running on 9875 is never in the way, and is killed at the end as Ctrl+C would end it. The suite
+runs its other servers in-process, since subprocess-and-sleep tests flake on this project's
+Windows machine (`tests/test_jetson_hostd.py`). This one sleeps on nothing: it reads the server's
+lines as they come. And only a process of its own prints what the guide quotes, the CLI's own
+lines at the start and the one it says as a program ends.
+
+The run is the guide's `roboglot run`, in this process, so that its arm can be the dry run's: the
+simulated follower and world a check builds from the cell, the arm at its rest pose, on the
+world's clock, put in through the two seams the arm's backend has for a test, the clock it takes
+when given none and the follower it builds. No command here opens a serial port or a camera.
 
 The cell is `tests/golden/caap_guide_cell.yaml`, whose spots were placed on the table by the arm's
 chain: no arm measured it. Programs run on Windows only for now, so there the walk-through runs,
-on a developer's machine and on CI's Windows jobs, and elsewhere it skips with the sandbox's own
-refusal (`skip_where_the_host_refuses`).
+on a developer's machine and on CI's Windows jobs, alone after the parallel stage, since the
+server's patience is on the wall's clock. Elsewhere it skips with the sandbox's own refusal
+(`skip_where_the_host_refuses`).
+
+With `ROBOGLOT_REFRESH_CAAP_GUIDE=1`, the test writes what each command printed into the guide in
+place of what the guide quotes, and fails saying which: an output that changed takes one run to
+refresh, and the diff to read.
 """
 
 from __future__ import annotations
 
+import dataclasses
 import difflib
+import os
 import re
 import shlex
 import shutil
+import subprocess
+import sys
+import threading
+import time
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
+from click.testing import Result
 from typer.testing import CliRunner
 
+from roboglot import cli
 from roboglot.cli import app
+from roboglot.glotfile.schema import DEFAULT_SEGMENT_S
 from roboglot.registry import Registry, RobotEntry
+from roboglot_caap.cell import Cell, load_cell
+from roboglot_caap.check import settings_for
+from roboglot_caap.so101.dryrun.clock import WorldClock
+from roboglot_caap.so101.dryrun.follower import SimulatedFollower, follower_config
+from roboglot_caap.so101.dryrun.world import World
+from roboglot_caap.so101.types import JOINTS
+from roboglot_lerobot import real
+from roboglot_lerobot.follower import FollowerConfig
+from roboglot_lerobot.mock import REST
+from roboglot_lerobot.real import LeRobotReal
 from tests.caap_helpers import skip_where_the_host_refuses
 
 REPO = Path(__file__).resolve().parents[1]
@@ -34,14 +74,32 @@ CELL = REPO / "tests" / "golden" / "caap_guide_cell.yaml"
 EXAMPLES = REPO / "caap" / "examples"
 SEED_ON_THE_ARM = REPO / "caap" / "results" / "arm" / "calibration" / "seed_policy_arm.py"
 
+REFRESH = os.environ.get("ROBOGLOT_REFRESH_CAAP_GUIDE") == "1"
+"""Write what each command printed into the guide, and fail saying so (the module's docstring)."""
+
 WALK = "## A program on the arm, step by step"
+BALL = "A program that answers a refusal"
 ROBOT = "arm-01"
 HOME = "C:\\Users\\<you>"
 """The home folder as the guide's outputs print it."""
+URL = "http://127.0.0.1:9875"
+"""Where the guide's server serves: its default port."""
+SERVED_AT = re.compile(r"http://127\.0\.0\.1:\d+")
 WIDE = {"COLUMNS": "400"}
-"""Wide enough that no line folds, however long the test's home: the guide's lines fold nowhere."""
-STAMP = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ")
-"""A pass's time of day, which the guide quotes from the run it was captured in."""
+"""Wide enough that no line folds, however long the test's home: the guide's lines fold nowhere,
+but for the run's."""
+TERMINAL = {"COLUMNS": "100"}
+"""A terminal's width, at which the guide quotes the run: its panels are as wide as the terminal."""
+ASKED = "[y/N]: "
+ANSWERS = "y\ny\ny\n"
+"""What a person types at the run's three questions."""
+MASKS = (
+    re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ"),  # the time of day a pass is recorded at
+    re.compile(r"(?<=runs\\)\d{8}-\d{6}(?=-)"),  # and the one a run's folder is named by
+)
+ARM_S = re.compile(r"(?:passed: |after )(\d+\.\d) s of the arm's time")
+SERVE_S = 120.0
+"""The longest the server may take, on the wall's clock, to start or to say a program ended."""
 
 runner = CliRunner()
 
@@ -99,28 +157,231 @@ def _quoted(start: str) -> tuple[str, list[str]]:
     return found[0]
 
 
-def _plain(text: str, home: Path) -> list[str]:
-    """Output as the guide quotes it: the home cut to HOME, a pass's time left out, and no
-    trailing spaces."""
-    for spelling in {str(home.resolve()), str(home)}:
-        text = text.replace(spelling, HOME)
-    return [STAMP.sub("<when>", line).rstrip() for line in text.splitlines()]
-
-
-def _run_as_quoted(start: str, home: Path) -> str:
-    """Run the command the guide quotes, and hold what it printed to what the guide says it
-    prints. On a mismatch the message is the output as the guide would quote it."""
-    command, quoted = _quoted(start)
+def _argv(command: str) -> list[str]:
     argv = shlex.split(command, posix=False)
     assert argv[0] == "roboglot", command
-    result = runner.invoke(app, argv[1:], env=WIDE)
+    return argv[1:]
+
+
+def _plain(text: str, home: Path) -> list[str]:
+    """Output as the guide quotes it: the home cut to HOME, the server's port to its default, and
+    no trailing spaces."""
+    for spelling in {str(home.resolve()), str(home)}:
+        text = text.replace(spelling, HOME)
+    return [SERVED_AT.sub(URL, line).rstrip() for line in text.splitlines()]
+
+
+def _masked(lines: list[str]) -> list[str]:
+    for mask in MASKS:
+        lines = [mask.sub("<when>", line) for line in lines]
+    return lines
+
+
+def _write_guide(text: str) -> None:
+    with open(GUIDE, "w", encoding="utf-8", newline="") as f:
+        f.write(text)
+
+
+class _Quotes:
+    """The guide's quotes, each held to what its command printed. With REFRESH, a quote that
+    differs is written over with what was printed, and `done` fails saying which."""
+
+    def __init__(self) -> None:
+        self.refreshed: list[str] = []
+
+    def hold(self, start: str, printed: list[str]) -> None:
+        """What the block quoting `roboglot START` quotes after its `$` line, against `printed`.
+        On a mismatch the message is the diff."""
+        command, quoted = _quoted(start)
+        if _masked(quoted) == _masked(printed):
+            return
+        if REFRESH:
+            first = f"$ {command}"
+            text = GUIDE.read_text(encoding="utf-8")
+            block = re.compile(f"^```\n{re.escape(first)}\n(.*?)^```$", re.MULTILINE | re.DOTALL)
+            found = list(block.finditer(text))
+            assert len(found) == 1, f"the guide has {len(found)} blocks that start {first!r}"
+            body = "".join(f"{line}\n" for line in printed)
+            _write_guide(text[: found[0].start(1)] + body + text[found[0].end(1) :])
+            self.refreshed.append(command)
+            return
+        diff = difflib.unified_diff(
+            _masked(quoted), _masked(printed), "the guide", "printed", lineterm=""
+        )
+        pytest.fail(f"`{command}` prints otherwise than the guide quotes it:\n" + "\n".join(diff))
+
+    def hold_said(self, said: str) -> None:
+        """The server's line on how a program ended, against the guide's quote of it in its prose,
+        which names the same program."""
+        program = re.escape(said.split(" ", 1)[0])
+        inline = re.compile(f"`({program} (?:finished|did not finish) [^`]*)`")
+        found = inline.findall(_walk())
+        assert len(found) == 1, f"the walk-through quotes {len(found)} lines like {said!r}"
+        if found[0] == said:
+            return
+        if REFRESH:
+            text = GUIDE.read_text(encoding="utf-8")
+            assert text.count(f"`{found[0]}`") == 1, found[0]
+            _write_guide(text.replace(f"`{found[0]}`", f"`{said}`"))
+            self.refreshed.append(said.split(" ", 1)[0])
+            return
+        pytest.fail(f"the server said {said!r}, and the guide quotes {found[0]!r}")
+
+    def done(self) -> None:
+        if self.refreshed:
+            pytest.fail(
+                "refreshed what the guide quotes of "
+                + "; ".join(self.refreshed)
+                + ". Read the diff, then run the test without ROBOGLOT_REFRESH_CAAP_GUIDE"
+            )
+
+
+def _run_as_quoted(start: str, home: Path, quotes: _Quotes) -> list[str]:
+    """Run the command the guide quotes, hold what it printed to what the guide quotes, and give
+    back what it printed."""
+    command, _ = _quoted(start)
+    result = runner.invoke(app, _argv(command), env=WIDE)
     printed = _plain(result.output, home)
     assert result.exit_code == 0, "\n".join(printed)
-    expected = [STAMP.sub("<when>", line) for line in quoted]
-    if printed != expected:
-        diff = difflib.unified_diff(expected, printed, "the guide", "printed", lineterm="")
-        pytest.fail(f"`{command}` prints otherwise than the guide quotes it:\n" + "\n".join(diff))
-    return result.output
+    quotes.hold(start, printed)
+    return printed
+
+
+def _arm_s(lines: list[str]) -> float:
+    """The arm's time that a check's verdict, or the server's line on how a program ended, says
+    the program took."""
+    found = [float(m.group(1)) for line in lines if (m := ARM_S.search(line))]
+    assert len(found) == 1, lines
+    return found[0]
+
+
+def _index(lines: list[str], test: Callable[[str], bool], start: int = 0) -> int:
+    found = [i for i in range(start, len(lines)) if test(lines[i])]
+    assert found, "\n".join(lines)
+    return found[0]
+
+
+def _as_a_person_sees_it(output: str, home: Path) -> list[str]:
+    """A run's output as the guide quotes it: the `y` a person types after each question, which a
+    terminal shows, its header cut, and the counts in its last panel."""
+    lines = _plain(output.replace(ASKED, f"{ASKED}y\n"), home)
+    top = _index(lines, lambda line: line.startswith("┌"))
+    bottom = _index(lines, lambda line: line.startswith("└"), top)
+    lines = lines[:top] + lines[bottom + 1 :]
+
+    def inside(line: str) -> str:
+        return line.strip("│").strip()
+
+    counts = _index(lines, lambda line: inside(line).startswith("steps "))
+    after = _index(lines, lambda line: inside(line).startswith("run dir "), counts)
+    lines = lines[:counts] + lines[after:]
+    while lines and not lines[-1]:
+        lines.pop()
+    return lines
+
+
+class _Server:
+    """`roboglot policy serve` as the guide starts it, in a process of its own, as a person's
+    second terminal runs it: on a port the system gives it (`--port 0`), so that a server already
+    on the guide's 9875 is never in the way, its output read line by line as it comes, and killed
+    on the way out, as Ctrl+C would end it."""
+
+    def __init__(self, command: str) -> None:
+        env = {**os.environ, **WIDE, "PYTHONIOENCODING": "utf-8", "PYTHONUNBUFFERED": "1"}
+        self.proc = subprocess.Popen(
+            [sys.executable, "-m", "roboglot", *_argv(command), "--port", "0"],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            encoding="utf-8",
+            env=env,
+        )
+        self.lines: list[str] = []
+        self._came = threading.Condition()
+        self._reader = threading.Thread(target=self._read, daemon=True)
+        self._reader.start()
+
+    def _read(self) -> None:
+        assert self.proc.stdout is not None
+        for line in self.proc.stdout:
+            with self._came:
+                self.lines.append(line.rstrip())
+                self._came.notify_all()
+        with self._came:
+            self._came.notify_all()
+
+    def wait_for(self, *texts: str) -> int:
+        """Where in its lines the server first said any of `texts`, once it has."""
+        deadline = time.monotonic() + SERVE_S
+        with self._came:
+            while True:
+                for i, line in enumerate(self.lines):
+                    if any(text in line for text in texts):
+                        return i
+                left = deadline - time.monotonic()
+                if left <= 0 or (self.proc.poll() is not None and not self._reader.is_alive()):
+                    said = "\n".join(self.lines)
+                    pytest.fail(f"the server never said any of {texts!r}; it said:\n{said}")
+                self._came.wait(min(left, 1.0))
+
+    def url(self) -> str:
+        found = re.search(r" at (http://127\.0\.0\.1:\d+)$", self.lines[self.wait_for("serving ")])
+        assert found is not None, self.lines
+        return found.group(1)
+
+    def run(self, command: str) -> Result:
+        """The guide's `roboglot run` against this server, with a person's answers, at a
+        terminal's width."""
+        argv = _argv(command)
+        assert URL in argv, command
+        argv = [self.url() if arg == URL else arg for arg in argv]
+        return runner.invoke(app, argv, input=ANSWERS, env=TERMINAL)
+
+    def ended(self, program: str) -> int:
+        """Where in its lines the server said how `program` ended."""
+        return self.wait_for(f"{program} finished ", f"{program} did not finish ")
+
+    def __enter__(self) -> _Server:
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        if self.proc.poll() is None:
+            self.proc.kill()
+        self.proc.wait(timeout=SERVE_S)
+        self._reader.join(timeout=SERVE_S)
+
+
+def _simulated_arm(
+    monkeypatch: pytest.MonkeyPatch, cell: Cell, start: tuple[float, ...]
+) -> list[World]:
+    """The arm a run connects to, the dry run's own: its simulated follower and world, built as
+    a check builds them from `cell` (`roboglot_caap.check`), the arm standing at `start`, and its
+    clock the world's, which steps the world as the run's loop sleeps. In through the two seams
+    the backend has for a test, the clock it takes when given none and the follower it builds;
+    so nothing opens a port. Each world a run connected to is in the list, in order."""
+    settings = settings_for(cell, DEFAULT_SEGMENT_S, "the walk-through")
+    scene = dataclasses.replace(settings.scene, start=start)
+    connected: list[World] = []
+
+    def clock() -> WorldClock:
+        follower = SimulatedFollower(
+            follower_config(settings.max_step_deg),
+            start=dict(zip(JOINTS, scene.start, strict=True)),
+            servo=settings.servo,
+            stops=dict(cell.travel),
+        )
+        return WorldClock(World(scene, follower, cell.joint_map(), cell.tool_offset_m))
+
+    def build(self: LeRobotReal) -> SimulatedFollower:
+        world = self.clock.world  # type: ignore[attr-defined]
+        world.follower.config = FollowerConfig(**self._config_kwargs())
+        connected.append(world)
+        return world.follower  # type: ignore[no-any-return]
+
+    monkeypatch.setattr(real, "WallClock", clock)
+    monkeypatch.setattr(LeRobotReal, "_build_robot", build)
+    return connected
 
 
 def test_the_programs_the_guide_shows_are_the_examples_and_ball_in_cup_is_caaps_seed() -> None:
@@ -132,44 +393,74 @@ def test_the_programs_the_guide_shows_are_the_examples_and_ball_in_cup_is_caaps_
     seed = (EXAMPLES / "ball_in_cup.py").read_bytes()
     assert seed == SEED_ON_THE_ARM.read_bytes()
     move = _block("03.", "python", 1)
-    ending = _block("A program that answers a refusal", "python")
+    ending = _block(BALL, "python")
     for quoted in (move, ending):
         assert quoted.encode("utf-8") in seed, quoted
 
 
+@pytest.mark.serial
 def test_the_walk_through_runs_as_written(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """From an empty cell to two programs that pass their dry run on it, every output as the guide
-    quotes it, and the pass of each recorded for its bytes and the cell's."""
+    """From an empty cell to two programs run on the arm by name, each through its check, the
+    server and a run, every output as the guide quotes it: each program's pass recorded, the
+    server's line that it finished, and the cube in the bowl at the end of each run."""
     skip_where_the_host_refuses()
     monkeypatch.delenv("ROBOGLOT_REGISTRY_DIR")
+    monkeypatch.delenv("ROBOGLOT_POLICY_TOKEN", raising=False)  # the token is the server's file
     home = Path.home()
     registry = Registry(None)
     assert registry.base == home / ".roboglot", "the registry is not where a person's is"
-    # 01: the arm registered by name as lerobot:real; nothing here connects to it
-    registry.add_robot(RobotEntry(name=ROBOT, spec="lerobot:real", address="COM9"))
+    quotes = _Quotes()
+
+    # 01: the arm registered by name as lerobot:real, with its rest pose; nothing opens its port
+    rest = {joint: float(REST[joint]) for joint in JOINTS if joint != "gripper"}
+    registry.add_robot(RobotEntry(name=ROBOT, spec="lerobot:real", address="COM9", rest_pose=rest))
     work = tmp_path / "work"
     work.mkdir()
     monkeypatch.chdir(work)
 
     # 02: the template, the cell as filled in at the arm, and its check
-    _run_as_quoted("caap cell new", home)
-    cell = registry.base / "caap" / "cells" / f"{ROBOT}.yaml"
-    shutil.copyfile(CELL, cell)
-    _run_as_quoted("caap cell show", home)
+    _run_as_quoted("caap cell new", home, quotes)
+    shutil.copyfile(CELL, registry.base / "caap" / "cells" / f"{ROBOT}.yaml")
+    _run_as_quoted("caap cell show", home, quotes)
 
     # 03 and 04: the program and its task file as the guide prints them
     (work / "programs").mkdir()
     (work / "programs" / "pick_and_place.py").write_bytes(_block("03.", "python").encode())
     (work / "pick_and_place.glot").write_bytes(_block("04.", "markdown").encode())
 
-    # 05: the dry run, and its pass
-    _run_as_quoted("caap check programs/pick_and_place.py", home)
+    # 05: the check, and its pass
+    checked = _run_as_quoted("caap check programs/pick_and_place.py", home, quotes)
 
-    # ball_in_cup.py: CaaP's seed, its task file as the guide prints it, and its dry run
+    # 06 and 07: the server in a second terminal, and the run in the first, on the dry run's
+    # arm, which stands at its rest pose as a run finds it
+    worlds = _simulated_arm(monkeypatch, load_cell(ROBOT), tuple(float(REST[j]) for j in JOINTS))
+    monkeypatch.setattr(cli, "_can_prompt", lambda: True)  # a person at a terminal answers
+    serve, _ = _quoted("policy serve")
+    with _Server(serve) as server:
+        command, _ = _quoted("run pick_and_place.glot")
+        result = server.run(command)
+        assert result.exit_code == 0, result.output
+        quotes.hold("run pick_and_place.glot", _as_a_person_sees_it(result.output, home))
+        said = server.lines[: server.ended("pick_and_place.py") + 1]
+        quotes.hold("policy serve", _plain("\n".join(said), home))
+    assert len(worlds) == 1
+    assert worlds[0].truth()["in_bowl"], worlds[0].truth()
+    # 06 says so: the program took longer on the arm than in its check, from the rest pose
+    assert _arm_s(said[-1:]) > _arm_s(checked), (said[-1], checked)
+
+    # ball_in_cup.py: CaaP's seed and its task file, its check, the server started again, and
+    # the run the guide gives
     shutil.copyfile(EXAMPLES / "ball_in_cup.py", work / "programs" / "ball_in_cup.py")
-    ball_task = _block("A program that answers a refusal", "markdown")
-    (work / "ball_in_cup.glot").write_bytes(ball_task.encode())
-    _run_as_quoted("caap check programs/ball_in_cup.py", home)
+    (work / "ball_in_cup.glot").write_bytes(_block(BALL, "markdown").encode())
+    _run_as_quoted("caap check programs/ball_in_cup.py", home, quotes)
+    with _Server(serve) as server:
+        result = server.run(_block(BALL, "bash").strip())
+        assert result.exit_code == 0, result.output
+        assert "✓ SUCCESS" in result.output, result.output
+        quotes.hold_said(server.lines[server.ended("ball_in_cup.py")].strip())
+    assert len(worlds) == 2
+    assert worlds[1].truth()["in_bowl"], worlds[1].truth()
 
     passes = (registry.base / "caap" / "passes.jsonl").read_text(encoding="utf-8")
     assert passes.count('"ending": "done"') == 2, passes
+    quotes.done()
