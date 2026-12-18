@@ -5193,6 +5193,29 @@ _POLICY_HELP = (
     r"roboglot\[lerobot-vla]), or scripted:NAME for a scripted policy that needs no torch "
     "(scripted:hold holds the arm where it is, scripted:sweep swings its wrist)."
 )
+_SERVE_POLICY_HELP = (
+    "What to serve: REPO@REVISION for a LeRobot checkpoint (ACT, SmolVLA or pi05, which need "
+    r"roboglot\[lerobot-vla]), scripted:NAME for a scripted policy that needs no torch "
+    "(scripted:hold holds the arm where it is, scripted:sweep swings its wrist), or program:PATH "
+    r"for programs, which need roboglot\[caap]: a .py file, or a folder of up to 8, served for "
+    "the arm --robot names once each has passed roboglot caap check on that arm's cell, and each "
+    "run by the instruction that names its file (pick_up runs pick_up.py)."
+)
+_SERVE_ROBOT = typer.Option(
+    None,
+    "--robot",
+    "-r",
+    help="With program:PATH, and only with it: the arm the programs are served for, a "
+    "registered SO-101 driven as lerobot:real, whose cell the server reads and on which each "
+    "program must have passed roboglot caap check. The server cannot see which arm connects, so "
+    "point only that arm's runs at it.",
+)
+_SERVE_REGISTRY_DIR = typer.Option(
+    None,
+    "--registry-dir",
+    help="With program:PATH: the registry that arm is in, whose caap folder holds its cell and "
+    "its passes (default: $ROBOGLOT_REGISTRY_DIR or ~/.roboglot).",
+)
 _POLICY_FPS = typer.Option(
     None,
     "--fps",
@@ -5259,6 +5282,8 @@ def _serve_options(
     threads: int | None = None,
     jpeg_quality: int | None = None,
     pins: Sequence[str] | None = None,
+    robot: str | None = None,
+    registry_dir: str | None = None,
 ) -> Any:
     """`roboglot policy serve`'s flags as the `ServeOptions` the server is started with, built in
     one place. The command builds its own here, and so does anything that has to read a serve
@@ -5280,6 +5305,8 @@ def _serve_options(
         threads=threads,
         jpeg_quality=jpeg_quality,
         pins=tuple(pins or ()),
+        robot=robot,
+        registry_dir=registry_dir,
     )
 
 
@@ -5291,7 +5318,7 @@ def policy_list(as_json: bool = _JSON) -> None:
 
 @policy_app.command("serve")
 def policy_serve(
-    policy: str = typer.Option(..., "--policy", help=_POLICY_HELP),
+    policy: str = typer.Option(..., "--policy", help=_SERVE_POLICY_HELP),
     fps: float | None = _POLICY_FPS,
     cameras: str | None = _POLICY_CAMERAS,
     latency_s: float | None = _POLICY_LATENCY,
@@ -5327,6 +5354,8 @@ def policy_serve(
     threads: int | None = _POLICY_THREADS,
     jpeg_quality: int | None = _POLICY_JPEG,
     pins: list[str] | None = _POLICY_PINS,
+    robot: str | None = _SERVE_ROBOT,
+    registry_dir: str | None = _SERVE_REGISTRY_DIR,
 ) -> None:
     """Serve a policy for the arm, in this terminal, until Ctrl+C."""
     server = _policy_server()
@@ -5343,9 +5372,16 @@ def policy_serve(
         threads=threads,
         jpeg_quality=jpeg_quality,
         pins=pins,
+        robot=robot,
+        registry_dir=registry_dir,
     )
+
+    def say(line: str) -> None:
+        # how each program's episode ended, said from the program's own thread as it ends
+        ui.console.print(Text(f"  {line}"), soft_wrap=True)
+
     try:
-        served = server.open_server(options)
+        served = server.open_server(options, say=say)
     except server.ServeRefused as e:
         _fail(str(e))
         return
@@ -5361,7 +5397,10 @@ def policy_serve(
         ),
         ("rate", f"{info.rate_hz:g} Hz, from {info.rate_source}"),
     ]
-    if info.loaded:
+    if own := served.start_rows:
+        # programs: the cell, and a row a program with its sha256 and its pass's segment
+        rows.extend(own)
+    elif info.loaded:
         # every repository the server fetched, at the revision it fetched it at
         rows.append(("loaded", "; ".join(info.loaded)))
     ui.console.print(ui.kv_grid(rows), soft_wrap=True)
@@ -5377,6 +5416,8 @@ def policy_serve(
         )
     if behind_tls and local is not None:
         check += " From another machine, give it the TLS proxy's https:// address."
+    if info.policy.startswith(server.PROGRAM):
+        check += " A program is played a chunk at a time: give the arm --no-async-chunks."
     ui.console.print(
         Text(f"  {check} Ctrl+C stops it.", style=ui.STYLES["muted"]),
         soft_wrap=True,
@@ -5437,6 +5478,14 @@ def policy_check(
             "give --policy to check a policy served here for the check, or --policy-url to "
             "check a server that is running, and not both",
             hint="roboglot policy check --policy scripted:hold",
+        )
+        return
+    if policy is not None and policy.strip().startswith("program:"):
+        _fail(
+            "roboglot policy check serves what it checks to zeros and noise, which measure "
+            "nothing of a program: what checks one on the arm's cell is roboglot caap check "
+            "FILE --robot NAME --task TASK. A program server that is running answers roboglot "
+            "policy check --policy-url with what it serves"
         )
         return
     given = {
@@ -5519,6 +5568,12 @@ def policy_check(
             where = f"{runner.endpoint} at {runner.url}"
         ui.console.print(Text(f"  {where}", style=ui.STYLES["muted"]), soft_wrap=True)
         ui.console.print(ui.kv_grid(server.describe(info)), soft_wrap=True)
+        if bench and info.policy.startswith(server.PROGRAM):
+            _fail(
+                f"--bench streams zeros and noise to {info.policy}, which measure nothing of a "
+                "program: a program is checked on the arm's cell by roboglot caap check FILE "
+                "--robot NAME --task TASK"
+            )
         if bench:
             result = server.bench(
                 runner,
@@ -5919,6 +5974,12 @@ def _endpoint_create(
         _fail(
             f"{policy.strip()} needs no GPU: serve it on the laptop with roboglot policy serve "
             f"--policy {policy.strip()}"
+        )
+    if policy.strip().startswith(server.PROGRAM):
+        _fail(
+            f"{policy.strip()} is served beside the arm, from files on this machine: the "
+            "programs, the arm's cell and the passes of their checks on it. Serve them on the "
+            f"laptop with roboglot policy serve --policy {policy.strip()} --robot NAME"
         )
     try:
         checked = server.check_options(

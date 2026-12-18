@@ -484,17 +484,24 @@ class RemoteRunner:
         have been started again on the same port and token with another policy since: one the
         connect never checked, which the record does not name, and which might not fit. So a
         policy other than the one fitted is refused with a sentence saying to connect again, and
-        the same one is checked again, since the server may map its cameras otherwise now."""
+        the same one is checked again, since the server may map its cameras otherwise now. A
+        policy of the same name that loaded something else is another policy: a program's server
+        started again on an edited file keeps the name and says another sha256."""
         if self._fitted is None:
             return
         travel, slack_deg, fitted = self._fitted
         now = _identity(info)
         if now != fitted:
+            changed = (
+                f"is now {info.policy}, and the arm was connected to {fitted[0]}"
+                if now[0] != fitted[0]
+                else f"is {info.policy} as before, but has loaded something else since the arm "
+                "was connected"
+            )
             raise PolicyMisfit(
-                f"the policy at {self.named} is now {info.policy}, and the arm was connected to "
-                f"{fitted[0]}: the server was started again with another policy since, and "
-                "the check at connect and the record are about the one before. Connect the arm "
-                "again, so the new one is checked and named"
+                f"the policy at {self.named} {changed}: the server was started again with "
+                "another policy since, and the check at connect and the record are about the one "
+                "before. Connect the arm again, so the new one is checked and named"
             )
         verdict = self._fit(info, travel, slack_deg)
         if verdict.refusal is not None:

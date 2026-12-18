@@ -33,8 +33,10 @@ through Roboglot's real backend for the arm, over a simulated arm and table on a
 them, with CaaP's placements, attach rule and judge and no MuJoCo. A cube the jaws let go of falls
 straight down by a rule.
 
-Nothing in Roboglot runs a program on the arm yet. `roboglot caap cell` keeps an arm's cell, and
-`roboglot caap check` plays a program on the cell before the arm, both below.
+No program has run on the arm through Roboglot yet. `roboglot caap cell` keeps an arm's cell, and
+`roboglot caap check` plays a program on the cell before the arm, both below, and the policy
+server serves the programs that passed to the arm
+([guides/policies.md](../policies.md#a-program-of-your-own)).
 
 CaaP 0.1's evidence came from the same commit, byte for byte.
 [`caap/results/`](../../../caap/results/) holds what CaaP measured on 2 December 2026, in its
@@ -60,8 +62,9 @@ roboglot caap cell show --robot arm-01
 `new` writes the template, and never over a cell. `show` names every value missing or wrong by
 its field, places each pose, spot and mark by the arm's chain, fits the joints' offsets from three
 marks or more measured with a ruler, and prints the cell's sha256. The fit suggests, and only a
-person writes the cell. Until a program runs on the arm, these two commands and the check below
-are all that read it.
+person writes the cell. These two commands and the check below read it, and so does the policy
+server at its start, to serve programs on the arm
+([guides/policies.md](../policies.md#a-program-of-your-own)).
 
 The template also says two things that are a person's to decide:
 
@@ -113,8 +116,8 @@ A pass is recorded in the registry's `caap/passes.jsonl`, with the program's sha
 the segment it passed in and the roboglot-caap that played it: its version and a digest of its
 own Python source, taken before the program plays. A program that fails, raises or runs out of
 its segment leaves no line. A pass holds for the program, the cell and the roboglot-caap
-together, so a program is checked again after an update of roboglot-caap, after the cell is
-measured again, and after any change to its text.
+together, so a program is checked again, and the server that serves it started again, after an
+update of roboglot-caap, after the cell is measured again, and after any change to its text.
 
 Programs run on Windows only for now, so on Linux and macOS the check refuses every program with
 the sandbox's reason. The check stands every cube and the bowl on the table at z = 0, where the
@@ -127,8 +130,9 @@ than 10 mm off.
   `roboglot list-adapters` never shows it and no `--robot` names it, and `roboglot[robots]` leaves
   it out.
 - **Nothing the core needs.** The core imports it only inside the commands of `roboglot caap`, and
-  an install without it is the Roboglot it was, but for those commands, which then say to install
-  it.
+  the arm's package only to serve programs, with `roboglot policy serve --policy program:PATH`. An
+  install without it is the Roboglot it was, but for those commands and `program:`, which then say
+  to install it.
 - **No simulator.** No package of Roboglot's depends on MuJoCo, and the arm's own package has no
   simulator extra. Only the three checks run by hand want MuJoCo: `scripts/caap_chain_check.py`
   holds `chain` to MuJoCo's own answers, on a MuJoCo installed by hand,

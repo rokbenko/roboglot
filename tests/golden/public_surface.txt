@@ -257,6 +257,8 @@ flag      roboglot policy serve --behind-tls <switch>
 flag      roboglot policy serve --threads <int>
 flag      roboglot policy serve --jpeg-quality <int>
 flag      roboglot policy serve --pin <list[str]>
+flag      roboglot policy serve --robot, -r <str>
+flag      roboglot policy serve --registry-dir <str>
 command   roboglot robot
 command   roboglot robot add
 argument  roboglot robot add NAME <str> (required)

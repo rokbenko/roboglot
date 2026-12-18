@@ -7,9 +7,11 @@ with every arm joint within `LOOK_TOLERANCE_DEG` of the cell's LOOK pose, and th
 and y, its yaw where the cell gives one and 0 where it does not, at a confidence of 0.5, wherever
 the cube is. A refinement is that detection again, since a camera that rides on the arm sees
 little from above the cube. Whether the jaws hold something is the arm's own rule on the
-gripper's readings (`roboglot_caap.so101.holding`). Whether the cube is in the bowl is no
-camera's answer either: the skills built on a cell's inputs answer `cube_in_bowl()` from the grip
-history and ask nothing here (`roboglot_caap.cell.skills_inputs`), so a call here is a fault.
+gripper's readings (`roboglot_caap.so101.holding`), imported with this module, so that a server
+has it loaded from its start and loads none of what a program plays with later. Whether the cube
+is in the bowl is no camera's answer either: the skills built on a cell's inputs answer
+`cube_in_bowl()` from the grip history and ask nothing here (`roboglot_caap.cell.skills_inputs`),
+so a call here is a fault.
 """
 
 from __future__ import annotations
@@ -17,6 +19,7 @@ from __future__ import annotations
 import threading
 
 from roboglot_caap.cell.read import ARM, Cell, Spot
+from roboglot_caap.so101.holding import holding
 from roboglot_caap.so101.senses import Reading
 from roboglot_caap.so101.types import Detection
 
@@ -69,8 +72,6 @@ class CellSenses:
 
     def is_holding(self, reading: Reading) -> bool:
         """The arm's own rule for a grasp (`roboglot_caap.so101.holding.holding`)."""
-        from roboglot_caap.so101.holding import holding
-
         return holding(reading)
 
 

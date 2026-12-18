@@ -77,8 +77,9 @@ This repository is a uv workspace: `roboglot` is one distribution and each robot
 `adapters/` is another (`roboglot-microduck`, `roboglot-lerobot`, `roboglot-rosbridge`,
 `roboglot-open-duck`, `roboglot-xlerobot`, `roboglot-alohamini`, `roboglot-toddlerbot`,
 `roboglot-rosarm`). The tenth is `roboglot-caap` under `caap/`, Python programs for the SO-101
-arm, which is no robot: it declares no entry point, and the core imports it only inside the
-commands of `roboglot caap`.
+arm, which is no robot: it declares no entry point. The core imports it only inside the commands
+of `roboglot caap`, and `roboglot-lerobot` only to serve programs, with
+`roboglot policy serve --policy program:PATH`.
 
 The dev group installs the core, all eight adapters and `roboglot-caap` editable, so an edit
 anywhere is live in the next test run with nothing to reinstall. None of the robot SDKs come
@@ -173,7 +174,7 @@ The core holds nothing that is one robot's, and each robot is a package of its o
 | `roboglot/` | the core: the loop, the executor, the verb registry, the `.glot` contract, the MCP server and the mock transport (`roboglot/transport/mock.py`) |
 | `roboglot/adapters/` | what every adapter shares: `base.py` (the `RobotAdapter` protocol and its helpers), `manifest.py`, `catalogue.py` (the eight Roboglot publishes, as strings), `policies.py` (the policy types the arm's policy server serves and the ones it refuses, as strings), `factory.py` (`--robot` to a body) |
 | `adapters/<name>/` | one robot, one distribution: `pyproject.toml`, `README.md`, and the code in `src/roboglot_<name>/` |
-| `caap/` | `roboglot-caap`, Python programs that drive the SO-101 arm through Roboglot's real backend, with CaaP's skills, planner and sandbox, and a dry run before the arm: `pyproject.toml`, `README.md`, and the code in `src/roboglot_caap/`. It is no adapter, and the core imports it only inside the commands of `roboglot caap`. `results/` and `policies/` are CaaP 0.1's evidence, kept byte for byte as CaaP measured it: never edit them |
+| `caap/` | `roboglot-caap`, Python programs that drive the SO-101 arm through Roboglot's real backend, with CaaP's skills, planner and sandbox, and a dry run before the arm: `pyproject.toml`, `README.md`, and the code in `src/roboglot_caap/`. It is no adapter. The core imports it only inside the commands of `roboglot caap`, and `roboglot-lerobot` only to serve programs, with `roboglot policy serve --policy program:PATH`. `results/` and `policies/` are CaaP 0.1's evidence, kept byte for byte as CaaP measured it: never edit them |
 | `bridge/<name>/` | the daemons that run across the network from Roboglot and never import it: on the robot itself (`open_duck`, `alohamini`, `toddlerbot`), and on an NVIDIA Jetson that `--host` names (`jetson`) |
 | `roboglot/onboard/`, `roboglot/boards/`, `roboglot/radio/` | Robot Passport on a robot's own computer, the one part of Roboglot that runs there: `roboglot onboard`, its robot file, keys, service and wizard, the boards it runs on (a Jetson, and `sim` for a laptop and the tests), and Bluetooth LE with the simulated air two robots on one computer share. The protocol itself is `roboglot/passport/`, which imports nothing else from Roboglot |
 | `roboglot/host.py` | the laptop half of the Jetson daemon's protocol: what `--host` accepts, which board a run uses, and the one client every request to it goes through. The board's camera joins a body in `roboglot/adapters/host_camera.py`, and its detector is `roboglot/perception/host.py` |

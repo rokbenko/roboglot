@@ -708,15 +708,32 @@ process, the one that owns its serial bus.
   arm makes on every reply ([the policy server](#the-policy-server)).
 
 **A program is named by its hash,** as a checkpoint is named by a whole commit or a tag and never
-a branch, and a hash cannot come to mean other code between two runs. The server prints the
-file's hash, the run's record keeps it, and the server serves a file only after the same hash
-passed a dry run for that arm. **A task file still executes nothing,** a program's included.
+a branch, and a hash cannot come to mean other code between two runs. The server reads each file
+once, at its start, and prints its sha256 whole, and the run's record keeps its first 16 hex
+digits. **A task file still executes nothing,** a program's included.
+
+**The server serves a file only where the same hash passed `roboglot caap check`** on the cell it
+read for `--robot`, by the roboglot-caap it runs, and it refuses the next segment once that cell
+or roboglot-caap's source has changed on disk. The child that runs each episode says which
+roboglot-caap source it runs, and is sent no program unless it is the source the server loaded.
+
+**What the server cannot hold:**
+
+* **Which arm connects.** It holds a program to the cell `--robot` names, and serves any run
+  pointed at it, so point only that arm's runs at it.
+* **The registry.** A pass is a line in the registry's `caap/passes.jsonl`, which only the check
+  writes, but whoever can write the registry can write a line there, and the server trusts it.
+
+The server serves programs on loopback alone, never with `--behind-tls`, since the programs, the
+arm's cell and their passes are on the laptop beside the arm.
 
 **What would be a security issue:**
 
 * a program reaching a file, the network, a process or the arm's bus
 * a program running anywhere but a sandboxed child process
-* a program served to the arm whose hash has not passed a dry run for that arm
+* a program served whose hash has no pass in the record on the cell the server read, by the
+  roboglot-caap it runs, or served once that cell or that source has changed on disk
+* a server of programs listening anywhere but loopback
 * a cap not holding on a system Roboglot supports.
 
 **What holds on each system.** No release has the sandbox yet. In Roboglot's source, where it
