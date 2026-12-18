@@ -106,9 +106,11 @@ bowl:
 # it is 180.
 yaw_period_deg: 180
 
-# The planner's top speeds at $rate sends a second, measured on the arm as part B of the arm
-# session sheet measures them, with a 30 degree step in move_joints(..., duration_s=0.2).
-# Neither may pass the $cap a second that Roboglot's step cap allows at that rate.
+# The planner's top speeds at $rate sends a second. Measure a joint's in roboglot drive: step it
+# about 30 degrees with move_joints(..., duration_s=0.2), the shortest move it takes. Its speed is
+# the degrees from report_state() before the call to the reading its result gives, over the
+# seconds from the call's started line to its ended line in the session's transcript.jsonl, under
+# runs/. Neither may pass the $cap a second that Roboglot's step cap allows at that rate.
 speeds:
   # degrees a second: the slowest arm joint's, since one speed holds for all five
   arm_deg_s:
