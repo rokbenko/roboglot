@@ -45,6 +45,310 @@ sdist, and nothing here edits them: a fix would change what was measured.
 [What CaaP 0.1 measured](results.md) reads those records figure by figure, and
 [the roadmap](roadmap.md) says how far each part has got here and what is paused.
 
+## A program on the arm, step by step
+
+This takes one program from an empty cell to a pass of its dry run: measure the arm's cell, write
+the program and its task file, and check it on the cell. Each output below is real, from
+`tests/test_caap_guide.py`, which runs these steps as they are written on a test cell,
+[`tests/golden/caap_guide_cell.yaml`](../../../tests/golden/caap_guide_cell.yaml). That cell's
+spots were placed on the table by the arm's chain and measured on no arm, and the home folder in
+its paths reads `C:\Users\<you>`.
+
+### 01. What it needs
+
+- **Windows, for now.** The sandbox starts programs on Windows only, and on Linux and macOS the
+  check refuses every program in the sandbox's words.
+- **`roboglot[caap]` beside the arm's own extra,** in the environment that drives the arm, on the
+  Python 3.12 or 3.13 the arm needs:
+
+  ```bash
+  uv venv --python 3.12
+  uv pip install "roboglot[lerobot,caap]"
+  ```
+
+- **The arm calibrated, registered by name as `lerobot:real` and given its rest pose,** as
+  sections 05 to 07 of [the arm's first run](../../adapters/lerobot/first-run.md) do it. Here it is
+  `arm-01`.
+
+### 02. The arm's cell
+
+Every pose, place and speed a program uses on the arm comes from its cell
+([An arm's cell](#an-arms-cell)). `new` writes the template:
+
+```
+$ roboglot caap cell new --robot arm-01
+✓ wrote the template of arm-01's cell
+file  C:\Users\<you>\.roboglot\caap\cells\arm-01.yaml
+next  fill it in at the arm, then roboglot caap cell show --robot arm-01
+```
+
+Fill it in at the arm, in `roboglot drive --robot arm-01`, where `move_joints(...)` moves the arm
+and `report_state()` prints its joints. The template says above each value how to read it:
+
+- **Two poses:** `home`, where a program starts and ends, and `look`, where `look()` looks from.
+  Move the arm to each and copy its six joints.
+- **A spot for each place a program goes to,** here the cube's and the bowl's. Lower the jaws until
+  their tip touches the table there and copy the five arm joints. The cube's spot also takes the
+  cube's side, by a ruler.
+- **The bowl,** its width inside its walls along x and along y, and how high the walls stand.
+- **The speeds:** how fast the slowest arm joint and the gripper move at 10 sends a second,
+  measured on the arm, 50 a second at most.
+- **The chain:** for each joint the sign of its turn, and an offset, 0 to take the chain as it is
+  or what three marks or more fit.
+- **The travel,** the `joint_range_deg` row that `roboglot doctor --robot arm-01` prints, which
+  connects to the arm, and **the box** every plan stays inside, from x = 0.19 m.
+
+`show` checks the cell and places each pose and spot by the chain, so a spot that is not where you
+measured it shows here:
+
+```
+$ roboglot caap cell show --robot arm-01
+cell    arm-01
+file    C:\Users\<you>\.roboglot\caap\cells\arm-01.yaml
+sha256  a7160c99ca3a46e23fd13eccca4a263faa809ca420e679c150492a1bf8553d1e
+the jaws' tip by the chain
+┌──────┬───────┬────────┬───────┬──────┬──────────────────────────────────────┐
+│ name │   x m │    y m │   z m │  yaw │ what                                 │
+├──────┼───────┼────────┼───────┼──────┼──────────────────────────────────────┤
+│ home │ 0.176 │ -0.012 │ 0.184 │ -171 │ pose                                 │
+│ look │ 0.166 │  0.032 │ 0.192 │ -162 │ pose                                 │
+│ cube │ 0.250 │  0.050 │ 0.000 │    0 │ spot, detect, 30 mm cube             │
+│ bowl │ 0.220 │ -0.080 │ 0.000 │    0 │ spot, bowl 120 x 120 mm, walls 40 mm │
+└──────┴───────┴────────┴───────┴──────┴──────────────────────────────────────┘
+marks' fit: no marks: 3 or more, each measured with a ruler and read with the tip on it, fit the chain's offsets
+✓ arm-01's cell is whole
+```
+
+### 03. The program
+
+A program is one Python file with a `run(s)` function. `s` is the skills, and what `run` returns
+says how the program ended: `"done"`, or why not. This is
+[`caap/examples/pick_and_place.py`](../../../caap/examples/pick_and_place.py), in a folder of
+programs, `programs/`:
+
+```python
+"""Pick the cube up from its spot and put it in the bowl, with time to spare on every move."""
+
+PARAMS = {"over_m": 0.08, "grasp_m": 0.015, "far_s": 6.0, "near_s": 3.0}
+
+
+def run(s):
+    p = PARAMS
+    s.look()
+    x, y, z = s.spot("cube")
+    if not s.move_to(x, y, z + p["over_m"], 0.0, p["far_s"]):
+        return "failed: no way over the cube"
+    if not s.move_to(x, y, z + p["grasp_m"], 0.0, p["near_s"]):
+        return "failed: no way down to the cube"
+    s.close_gripper()
+    if not s.is_holding():
+        return "failed: the jaws hold nothing"
+    if not s.move_to(x, y, z + p["over_m"], 0.0, p["near_s"]):
+        return "failed: no way up with the cube"
+    bx, by, bz = s.spot("bowl")
+    if not s.move_to(bx, by, bz + p["over_m"], 0.0, p["far_s"]):
+        return "failed: no way over the bowl"
+    s.open_gripper()
+    s.go_home()
+    return "done"
+```
+
+- **`look()`** takes the arm to the cell's look pose, from wherever it is.
+- **`spot(name)`** is one of the cell's spots: its x and y, and z, the table's height there, which
+  a height above the table is added to.
+- **`move_to(x, y, z, yaw, seconds)`** plans one move of the jaws' tip to x, y and z, the jaws
+  turned to the yaw, in the seconds given, and makes it. It returns False, and the arm stays
+  where it is, when the planner refuses the move.
+- **`close_gripper()`** closes the jaws until they stop, and **`is_holding()`** says whether
+  something stopped them. **`open_gripper()`** opens them, and **`go_home()`** takes the arm to the
+  cell's home pose.
+
+**A planned move takes the time it is given, or it does not happen.** `plan()` and `move_to()`
+never stretch a move: one that the cell's speeds cannot make in its time is refused as
+`too_fast`. A move to one of the cell's poses, by `look()` or `go_home()`, does stretch its time to
+the speeds. So this program starts with `look()` and gives every planned move time to spare. A
+program can also answer the refusal with more time, as `ball_in_cup.py`'s `move()` does: it plans
+again at 1.5 and then at 2.2 times the time, and gives up after that.
+
+```python
+def move(s, x, y, z, yaw, t, grip):
+    """One timed waypoint: plan it, repair a too_fast refusal by giving it more time, run it."""
+    plan = s.plan([(x, y, z, yaw, t, grip)])
+    for factor in (1.5, 2.2):
+        if plan.ok or plan.reason != "too_fast":
+            break
+        plan = s.plan([(x, y, z, yaw, t * factor, grip)])
+    if not plan.ok:
+        s.log(f"giving up: {plan}")
+        return False
+    return s.execute(plan)
+```
+
+`plan()` checks waypoints without moving, each the tip's x, y and z, the yaw, the seconds to it and
+the grip, and `execute()` makes a plan that passed.
+
+### 04. The task file
+
+A run hands a program the arm for one `manipulate` segment, and the task file says which program
+and for how long. This is `pick_and_place.glot`, beside the `programs/` folder:
+
+```markdown
+---
+glot: 3
+name: pick-and-place
+description: Put the cube in the bowl with the program pick_and_place.py
+verbs:
+  allow: [manipulate, report_state, stop]
+  confirm: [manipulate]
+requires: [manipulate]
+policy:
+  instructions: [pick_and_place]
+  segment_s: 45
+success:
+  - The cube is in the bowl.
+---
+# Task
+Put the cube in the bowl. The program pick_and_place.py does it in one segment.
+```
+
+- **`policy.instructions` names the program** by its file: `pick_and_place` runs
+  `pick_and_place.py`.
+- **`policy.segment_s` is its time on the arm,** 10 s unless the file says, 60 at most. Give it
+  the arm's time the check below prints, and some to spare.
+- **`confirm: [manipulate]`** has the run ask you before the segment starts.
+
+### 05. The dry run
+
+`roboglot caap check` plays the program on the cell as it is to run on the arm, over a simulated
+arm and table built from the cell
+([Checking a program before the arm](#checking-a-program-before-the-arm)):
+
+```
+$ roboglot caap check programs/pick_and_place.py --robot arm-01 --task pick_and_place.glot
+program      programs\pick_and_place.py
+sha256       6931ba4b78b2094ce06e3da8636012dab268fc25015718c8c5e54a40ec67c7d1
+cell         arm-01
+cell sha256  a7160c99ca3a46e23fd13eccca4a263faa809ca420e679c150492a1bf8553d1e
+segment      45 s, policy.segment_s of pick_and_place.glot
+moves
+┌──────┬───────────────┬───────┬────────┬───────┬──────┬─────────┬────────┐
+│  t s │ skill         │   x m │    y m │   z m │  yaw │ gripper │ took s │
+├──────┼───────────────┼───────┼────────┼───────┼──────┼─────────┼────────┤
+│  0.0 │ look          │ 0.162 │  0.035 │ 0.195 │ -162 │     100 │    1.8 │
+│  2.0 │ execute       │ 0.250 │  0.050 │ 0.080 │ -180 │     100 │    6.1 │
+│  8.1 │ execute       │ 0.250 │  0.050 │ 0.015 │  180 │     100 │    3.1 │
+│ 11.2 │ close_gripper │ 0.250 │  0.050 │ 0.015 │  180 │       0 │    5.5 │
+│ 16.7 │ execute       │ 0.250 │  0.050 │ 0.080 │ -180 │       0 │    3.4 │
+│ 20.1 │ execute       │ 0.220 │ -0.080 │ 0.080 │  180 │       0 │    6.4 │
+│ 26.5 │ open_gripper  │ 0.220 │ -0.080 │ 0.080 │  180 │     100 │    3.8 │
+│ 30.3 │ go_home       │ 0.172 │ -0.007 │ 0.186 │ -171 │     100 │    3.0 │
+└──────┴───────────────┴───────┴────────┴───────┴──────┴─────────┴────────┘
+refusals: none
+  [t=0.00s] move stretched from 1.00 s to 1.23 s (speed limit)
+  [t=2.00s] look: cube at (0.250, 0.050) yaw 0.0
+  [t=16.70s] close_gripper: opening 19.0
+  [t=30.30s] move stretched from 1.00 s to 2.75 s (speed limit)
+✓ pick_and_place.py passed: 33.7 s of the arm's time, of the 45 s segment
+  the pass is recorded for this program and this cell, at 2026-12-18T01:20:49Z
+✓ 1 program passed on arm-01's cell
+```
+
+- **A pass** is a program that returns `"done"` inside its segment, with no error: here after
+  33.7 s of the arm's time, of 45.
+- **The moves** say where each skill took the jaws' tip, and how long it took. The jaws end at yaw
+  180 where the program asked for 0: the cell gives the cube's yaw period, 90, and the planner took
+  the yaw that turns the wrist least.
+- **The log** is the program's and the skills' own lines: `look()` and `go_home()` stretched their
+  moves to the cell's speeds, and the jaws closed on the cube at an opening of 19.
+- **The pass is recorded** for these bytes of the program, this cell and this roboglot-caap, so
+  check it again after you edit it, measure the cell again or update roboglot-caap.
+
+### A program that answers a refusal: ball_in_cup.py
+
+[`caap/examples/ball_in_cup.py`](../../../caap/examples/ball_in_cup.py) is CaaP's seed program as
+it ran on the arm on 2 December 2026, byte for byte
+([`seed_policy_arm.py`](../../../caap/results/arm/calibration/seed_policy_arm.py)). It answers a
+`too_fast` with its `move()` above, looks and grasps again after a miss, twice at most, and ends
+with `cube_in_bowl()`:
+
+```python
+    s.mark("home")
+    in_bowl = s.cube_in_bowl()
+    s.go_home(p["home_s"])
+    if in_bowl:
+        return "done"
+    return "failed: the cube is not in the bowl"
+```
+
+On the arm no camera looks at the bowl, so `cube_in_bowl()` says only that the jaws let go over
+the bowl after they held something. Whether the ball is in the cup is for the person at the arm
+to judge.
+
+Its times are the ones CaaP gave it for its arm, whose planner allowed it 36 degrees a second,
+and the test cell allows 30. So three of its moves are refused at first, the first of them twice,
+and its own `move()` gives each more time until the planner takes it. Its task file,
+`ball_in_cup.glot`, is the one above with its own name and instruction:
+
+```markdown
+---
+glot: 3
+name: ball-in-cup
+description: Put the ball in the cup with the program ball_in_cup.py
+verbs:
+  allow: [manipulate, report_state, stop]
+  confirm: [manipulate]
+requires: [manipulate]
+policy:
+  instructions: [ball_in_cup]
+  segment_s: 45
+success:
+  - The ball is in the cup.
+---
+# Task
+Put the ball in the cup. The program ball_in_cup.py does it in one segment.
+```
+
+```
+$ roboglot caap check programs/ball_in_cup.py --robot arm-01 --task ball_in_cup.glot
+program      programs\ball_in_cup.py
+sha256       6ec4868889566668382dfcf49f8ca360402c20fd447bbcd8f444713ab3afec11
+cell         arm-01
+cell sha256  a7160c99ca3a46e23fd13eccca4a263faa809ca420e679c150492a1bf8553d1e
+segment      45 s, policy.segment_s of ball_in_cup.glot
+moves
+┌──────┬───────────────┬───────┬────────┬───────┬──────┬─────────┬────────┐
+│  t s │ skill         │   x m │    y m │   z m │  yaw │ gripper │ took s │
+├──────┼───────────────┼───────┼────────┼───────┼──────┼─────────┼────────┤
+│  0.0 │ look          │ 0.162 │  0.035 │ 0.195 │ -162 │     100 │    1.8 │
+│  2.0 │ execute       │ 0.250 │  0.050 │ 0.070 │ -180 │     100 │    4.5 │
+│  6.5 │ execute       │ 0.250 │  0.050 │ 0.016 │  180 │     100 │    1.6 │
+│  8.1 │ close_gripper │ 0.250 │  0.050 │ 0.016 │  180 │       0 │    5.7 │
+│ 13.8 │ execute       │ 0.250 │  0.050 │ 0.080 │ -180 │       0 │    2.5 │
+│ 16.3 │ execute       │ 0.220 │ -0.080 │ 0.080 │  180 │       0 │    3.9 │
+│ 20.2 │ execute       │ 0.220 │ -0.080 │ 0.070 │  180 │       0 │    1.2 │
+│ 21.4 │ open_gripper  │ 0.220 │ -0.080 │ 0.070 │  180 │     100 │    3.8 │
+│ 25.2 │ execute       │ 0.220 │ -0.080 │ 0.100 │ -180 │     100 │    1.0 │
+│ 26.2 │ go_home       │ 0.172 │ -0.007 │ 0.186 │ -171 │     100 │    2.9 │
+└──────┴───────────────┴───────┴────────┴───────┴──────┴─────────┴────────┘
+refusals: too_fast@0, too_fast@0, too_fast@0, too_fast@0
+  [t=2.00s] look: cube at (0.250, 0.050) yaw 0.0
+  [t=2.00s] plan refused: refused too_fast at step 0 (shoulder_lift): shoulder_lift would move at 64 deg/s (limit 30 = vmax 30 x speed scale 1.00); give the segment more time: step 0 needs >= 4.26 s
+  [t=2.00s] plan refused: refused too_fast at step 0 (shoulder_lift): shoulder_lift would move at 44 deg/s (limit 30 = vmax 30 x speed scale 1.00); give the segment more time: step 0 needs >= 4.41 s
+  [t=13.80s] close_gripper: opening 19.0
+  [t=13.80s] plan refused: refused too_fast at step 0 (wrist_flex): wrist_flex would move at 39 deg/s (limit 30 = vmax 30 x speed scale 1.00); give the segment more time: step 0 needs >= 1.82 s
+  [t=16.30s] carrying the cube 0.133 m to the bowl
+  [t=16.30s] plan refused: refused too_fast at step 0 (wrist_roll): wrist_roll would move at 33 deg/s (limit 30 = vmax 30 x speed scale 1.00); give the segment more time: step 0 needs >= 2.56 s
+  [t=26.20s] cube_in_bowl: inferred from the grip history (held, then let go over the bowl); no camera checks the bowl
+  [t=26.20s] cube_in_bowl: True
+  [t=26.20s] move stretched from 1.50 s to 2.61 s (speed limit)
+✓ ball_in_cup.py passed: 29.5 s of the arm's time, of the 45 s segment
+  the pass is recorded for this program and this cell, at 2026-12-18T01:20:50Z
+✓ 1 program passed on arm-01's cell
+```
+
+Its record on the arm is 1 of 6 trials counting the setup runs, 1 of 2 at the final height, in
+CaaP's own code on 2 December 2026 ([On the arm](results.md#on-the-arm)).
+
 ## An arm's cell
 
 Every pose, place and limit a program will use on the arm is to come from the arm's cell, and
