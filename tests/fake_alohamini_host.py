@@ -57,18 +57,18 @@ KP_VEL = 300.0
 V_MAX = 1300.0
 ON_TARGET_MM = 1.0
 
-# The numbers of upstream's main, each at d78dd5c under src/lerobot/robots/alohamini/
-MAIN_LOOP_HZ = 50.0  # config_alohamini.py:191
+# The numbers of upstream's main, each at 92b05d1 under src/lerobot/robots/alohamini/
+MAIN_LOOP_HZ = 50.0  # config_alohamini.py:193
 MAIN_SOFT_MIN_MM, MAIN_SOFT_MAX_MM, MAIN_DESCENT_FLOOR_MM = 0.0, 600.0, 5.0  # lift_axis.py:27-29
 MAIN_PENDING = 8  # alohamini_host.py:257
 MM_PER_UNIT_S = 131.0 / 4096.0
 """How far the lift goes in a second for each unit of its register, 41.6 mm at `V_MAX`: the 131 mm
 lead of an alohamini2 (model_specs.py:69), 4096 ticks a turn (lift_axis.py:57), and a unit of one
-tick a second, as upstream converts the wheels' (alohamini.py:577-587). Nothing upstream states the
+tick a second, as upstream converts the wheels' (alohamini.py:586-596). Nothing upstream states the
 lift's own speed, and nobody here has measured one."""
 ARM_UNITS_S = 200.0 * 2000.0 / 2730.0
 """How fast an arm joint goes, about 147 normalised units a second: `arm_goal_velocity`, 2000 ticks
-a second (config_alohamini.py:137), over a shoulder pan calibrated over 240 degrees, 2730 ticks for
+a second (config_alohamini.py:139), over a shoulder pan calibrated over 240 degrees, 2730 ticks for
 its 200 units. Nothing is lost to its acceleration, its load or the current limit, so an arm here is
 as fast as upstream lets one be, and a real one is cut off sooner."""
 
@@ -245,19 +245,19 @@ class FakeAlohaMiniHost:
 
 class FakeAlohaMiniMainHost(FakeAlohaMiniHost):
     """The same robot under the host upstream's main has now: what it takes, from whom, and how its
-    lift is stopped are what changed for a client. Lines are at d78dd5c (2026-11-19), under
+    lift is stopped are what changed for a client. Lines are at 92b05d1 (2026-12-17), under
     src/lerobot/robots/alohamini/.
 
     - **A command is checked whole before any of it moves anything.** One key outside the robot's
       state keys, or one value that is no finite number, and none of it is taken
-      (alohamini_host.py:323-329). `lift_axis.vel` is such a key (alohamini.py:318, 334-335), so
+      (alohamini_host.py:323-329). `lift_axis.vel` is such a key (alohamini.py:319, 335-336), so
       the stop that names it is refused with its wheels' zeros. What is not taken renews nothing
       (alohamini_host.py:349-350).
     - **One client at a time.** Another's command is dropped without a word
       (alohamini_host.py:330, command_owner.py:22-23), and a client that gives no name is "legacy"
       (command_owner.py:13). Only the watchdog frees the host (alohamini_host.py:370).
     - **The lift has no zero of its own.** Each command taken is one step from the height read in
-      that cycle (alohamini.py:869), toward a target held to the lift's limits, and zero only
+      that cycle (alohamini.py:878), toward a target held to the lift's limits, and zero only
       within a millimetre of it (lift_axis.py:170-199). The height comes first where both keys do,
       and with neither nothing is written (200, 225).
     - **The watchdog waits for a first command**, so nothing zeroes what homing left in the lift's
@@ -265,16 +265,16 @@ class FakeAlohaMiniMainHost(FakeAlohaMiniHost):
       every arm joint to where it reads before it stops the base and the lift (365-368).
     - **An arm takes its time** to a goal (`arm_units_s`), so that watchdog finds one on its way and
       stops it there. The host keeps the goals it has taken and sends them again with each command
-      (alohamini.py:836), so a joint no command names stays where it was last sent.
+      (alohamini.py:845), so a joint no command names stays where it was last sent.
     - **A request is read before the motors are** (alohamini_host.py:288-300), so no answer is
       older than its request. Its pictures are encoded beside the loop, so it goes out a cycle
       later at the earliest, in its turn (400-443).
     - **The state says which host this is and who has it**: `_safety` (alohamini_host.py:386-396),
       which no host before 2026-09-11 sends. And when it last wrote arm goals, beside the time, on
-      its own clock (alohamini.py:983, 989): each command it takes does, once it has any goal to
-      write (915-927), and it has one from its first watchdog on at the latest.
+      its own clock (alohamini.py:992, 998): each command it takes does, once it has any goal to
+      write (926-936), and it has one from its first watchdog on at the latest.
 
-    It counts time in its own turns, fifty to a second (config_alohamini.py:191), so what it does
+    It counts time in its own turns, fifty to a second (config_alohamini.py:193), so what it does
     between two messages is the same on any machine."""
 
     loop_hz = MAIN_LOOP_HZ
@@ -326,14 +326,14 @@ class FakeAlohaMiniMainHost(FakeAlohaMiniHost):
         taken = self.checked(action)
         if LIFT_HEIGHT_KEY in taken:  # with neither of its keys, nothing is written (225)
             self.lift_goal_velocity = self._step(taken[LIFT_HEIGHT_KEY])
-        for key in VEL_KEYS:  # one left out is zero (alohamini.py:854)
+        for key in VEL_KEYS:  # one left out is zero (alohamini.py:863)
             self.state[key] = taken.get(key, 0.0)
-        # every arm goal ever taken goes out again with each command (alohamini.py:836)
+        # every arm goal ever taken goes out again with each command (alohamini.py:845)
         goals = {k: v for k, v in taken.items() if k.endswith(".pos")}
         self._write_arms({**self.arm_goals, **goals})
 
     def _write_arms(self, goals: dict[str, float]) -> None:
-        """alohamini.py:915-927."""
+        """alohamini.py:926-936."""
         self.arm_goals = goals
         if goals:
             self._arms_written_at = self.turns / self.loop_hz
@@ -411,7 +411,7 @@ class FakeAlohaMiniMainHost(FakeAlohaMiniHost):
         if self.lift_speed_unread:
             obs.pop(LIFT_VEL_KEY, None)
         # one with no arm in its state was started with `--no_follower`, and that one has written
-        # none since it started (alohamini.py:240-244, 302, 915-927)
+        # none since it started (alohamini.py:240-244, 302, 926-936)
         armless = not any(key.startswith("arm_") for key in self.state)
         obs["_robot_metadata"] = {  # alohamini_host.py:128-140
             "schema_version": 1,
@@ -424,7 +424,7 @@ class FakeAlohaMiniMainHost(FakeAlohaMiniHost):
                 "descent_floor_mm": MAIN_DESCENT_FLOOR_MM,
             },
         }
-        obs["_safety"] = {  # alohamini_host.py:386-396 and alohamini.py:980-990
+        obs["_safety"] = {  # alohamini_host.py:386-396 and alohamini.py:989-999
             "version": 1,
             "host_session_id": self.session,
             "sampled_at_monotonic_s": self.turns / self.loop_hz,

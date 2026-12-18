@@ -1108,6 +1108,10 @@ just before a write says nothing about what that write did.
 - **So `move_joints` and `home_arms` say their goal for as long as they wait**, and end on what
   the joints read: an arm that has met something, or cannot get there, is held where it stands
   and said. Nothing said later names a goal the host has replaced.
+- **A host from `92b05d1` (2026-12-17) on holds an arm joint that strains and makes no headway**,
+  against something or under too heavy a load, where it reads, until a goal comes for it back the
+  other way or the host restarts. It ends for an over-current of a wheel or the lift alone, no
+  longer for an arm's. To Roboglot a held joint is one that met something.
 - **`lift` ends on a stop**, once the lift stands at its height: the last step it was sent would
   go on for a second.
 - **`home()` leaves the lift travelling** at full speed, because the write that would zero that

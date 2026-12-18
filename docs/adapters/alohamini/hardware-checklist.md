@@ -35,7 +35,7 @@ There is no command that runs one verb. Either:
   --robot alohamini:zmq --address tcp://<host>:5555 --llm anthropic --max-steps 3`.
   `--llm fake` will not do: it answers a free-form goal with a fixed script that ignores it.
 
-4. **Start upstream's own host**, from a checkout at `d78dd5c`, the commit Roboglot read
+4. **Start upstream's own host**, from a checkout at `92b05d1`, the commit Roboglot read
    ([README.md](README.md) says what an older one does otherwise). Start nothing else that
    drives it: its host takes commands from one client at a time. Then
    `uv pip install 'roboglot[alohamini]'`, which installs the `roboglot-alohamini` package and
@@ -79,7 +79,10 @@ There is no command that runs one verb. Either:
    it refuses to start, since upstream's host would listen on every address with no token.
 9. **Know how this host ends.** Upstream's `disconnect()` disables torque again, so a loaded
    arm falls when the host exits. It exits by itself after about 6000 seconds, and also after
-   an over-current on any motor that lasts.
+   an over-current on a wheel or the lift that lasts. An arm's over-current only goes in its
+   log. A joint that strains and makes no headway, against something or under a load too heavy
+   for it, is held where it reads, and stays held once what stopped it has gone, until it is
+   sent back the other way or the host restarts.
 10. `move_joints`, one arm, one joint, small. The values are a normalised −100..100 range,
     **not degrees**.
     * **Then half of that joint's travel with a `duration_s` of 3.** That is longer than the
@@ -99,7 +102,12 @@ There is no command that runs one verb. Either:
 * how the lift came to rest at step 6, and how far it went first
 * what its travel speed actually is in mm/s
 * whether the hand at step 11 let go
-* whether the over-current trip fired before anything you would have wanted it to catch
+* whether the over-current trip of a wheel or the lift fired before anything you would have
+  wanted it to catch
+* whether a joint was ever held, which the host's log says in a line that starts
+  `Joint stall suspected` and ends `until the command reverses`, what it was doing then, and
+  whether it went again when sent back
+* whether the host's log ever said `Arm overcurrent detected`, and what the arm was doing then
 * the commit the host was at, which `git -C lerobot_alohamini rev-parse HEAD` says on the
   robot
 

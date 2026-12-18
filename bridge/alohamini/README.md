@@ -39,7 +39,7 @@ read:
 ```bash
 git clone https://github.com/liyiteng/lerobot_alohamini
 cd lerobot_alohamini
-git checkout d78dd5c0ee563566266d118538f77ba5bbe5c7c9
+git checkout 92b05d1a3978577fa87f84f6ed0f17beed8e4c8b
 pip install -e ".[all]"
 ```
 
@@ -95,9 +95,13 @@ the cameras in upstream's config on the robot fewer or smaller.
 
 Enabling torque makes the arms hold their last commanded position. If an arm is somewhere awkward
 when you start this, it will stay there rather than sag, which is usually what you want and
-occasionally a surprise. Support anything heavy before you start it. Remember that upstream's
-`disconnect()` disables torque again, so a loaded arm falls when the host exits. The host also
-exits by itself after 6000 seconds and after an over-current that lasts.
+occasionally a surprise. Support anything heavy before you start it.
+
+Remember that upstream's `disconnect()` disables torque again, so a loaded arm falls when the host
+exits. The host also exits by itself after 6000 seconds and after an over-current of a wheel or the
+lift that lasts. An arm's over-current does not end it: a joint that strains and makes no headway,
+against something or under a load too heavy for it, is held where it reads until it is sent back
+the other way or the host restarts.
 
 A second after the last command it took, upstream's host sends every arm joint to where it reads,
 the grippers among them. Roboglot sends commands only while a verb runs, so a hand it closed on

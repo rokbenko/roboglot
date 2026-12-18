@@ -116,6 +116,18 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   while a step of its infers, until that step ends and then up to a whole lease, since the step's
   end starts the lease again and no server knows how long a step will take. A server of programs
   keeps a quiet session in use for over a hundred seconds.
+- **The AlohaMini is read at `92b05d1` (2026-12-17), where it was read at `d78dd5c`.** Upstream's
+  host there holds an arm joint that strains and makes no headway, against something or under too
+  heavy a load, where it reads, until a goal for it comes back the other way or the host restarts.
+  It ends for the over-current of a wheel or the lift, no longer for an arm's. Nothing Roboglot
+  sends changes for it. To Roboglot a held joint is one that met something, and `move_joints` says
+  where it stopped. A hold set between two commands moves the time the host says it last wrote the
+  arms, as a hand's hold already did, which can only make a stop read as taken sooner. Roboglot's
+  own host, the README's table of real robots and the AlohaMini's pages name `92b05d1` now, and the
+  pages say what the host does. The nightly drift check read the older host's 30 Hz loop as
+  changed every night, as its ref quoted a line of `ab4462b` that upstream's main no longer has.
+  The ref names the commit that made it 50 now, and a test holds every file ref to a module's own
+  repository at the module's pin. None of it has run on a robot.
 - **The Microduck's protocol is read at `daemon-v0.25.0`, API 79, where it was `daemon-v0.24.2`,
   API 75, and `stand_up` waits out a duck in roller mode.** Any robotd from API 23 up is driven as
   before, and a version but 79 is warned of in the log, in `roboglot doctor` and in
@@ -180,6 +192,18 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   and holds each output the guide quotes to what its command printed. With
   `ROBOGLOT_REFRESH_CAAP_GUIDE=1` it writes them into the guide anew. No program has run on an arm
   through Roboglot yet.
+- **The endpoint's huggingface_hub rows are read at 2.8.0.** The nightly drift job opened #285 the
+  day huggingface_hub 2.8.0 came out, as the rows of `policy/endpoint_upstream_api.py` were read
+  at 2.7.0. Each of the 23 lines they cited there reads the same at `v2.8.0` (`50c3c02`), 15 of
+  them at other line numbers, 2.8.0 asks each route the rows cite it for as 2.7.0 did, and its
+  wheel matched its tag in every file cited. Roboglot's endpoint code imports no huggingface_hub,
+  so nothing it does changes. 2.8.0 takes a commit of 64 digits as well as one of 40, for the
+  repositories of SHA-256 objects the Hub is adding, and Roboglot takes 40 alone. A new row,
+  `WHOLE_COMMIT`, says what follows: with the Hub in reach, a checkpoint, a `--pin` or a
+  dataset in such a repository is taken at a tag alone, and a GR00T's base there at no revision.
+  `uv.lock` holds 1.33.0 alone, where LeRobot installs, since the 2.7.0 it held on the other
+  Pythons left with laya in 0.37.0, and it stays there, as diffusers 0.39.0 keeps the hub below 2.
+  CI's policy job, where nothing holds the hub below 2, installs 2.8.0 already.
 
 ### Known limitations
 
