@@ -1195,7 +1195,8 @@ a process killed.
 
 A pad that drops out mid-walk is none of those. The walk goes on, and `padd` asks robotd to sit
 the duck 1 s after the pad went, after which Roboglot sends no walk to a duck that is not
-standing.
+standing. From `daemon-v0.25.0` robotd refuses that sit for a duck in roller mode, so on wheels
+the walk goes on until it ends or a `stop` ends it.
 
 **A duck that drives itself walks on after a `stop`.** From `daemon-v0.19.0` robotd can have the
 duck follow a laser dot. From `daemon-v0.21.0` it can play soccer with it, or let it go about as
@@ -1207,6 +1208,9 @@ person it sees. `robot.stop` zeroes the twist robotd's clients share, and ends n
   seat, so past any of them a `move` goes through and `sit` halts the duck, and what looks first or
   goes by what it saw is refused. A `stop` goes out all the same, and answers that the duck may
   still be driving itself.
+* **On wheels nothing Roboglot sends halts such a duck.** From `daemon-v0.25.0` robotd does not
+  sit a duck in roller mode, so there a `move` has it for as long as the `move` lasts, and no
+  longer.
 * **What ends it** is in the refusal: `robotctl autonomous off`, `robotctl soccer off` or
   `robotctl laser-track off`, run on the robot, or for the follower, which has no command,
   `[follow] enabled = false`, set on the robot with `sudo robotctl configure`.

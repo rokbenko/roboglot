@@ -479,6 +479,8 @@ def test_the_numbers_of_robotds_own_stand_up_are_the_ones_read() -> None:
         f"limp_fall_standup_resume_ms ({api.STAND_UP_RESUME_S:g} s)",
         f"limp_fall_tilt_z, {api.UPRIGHT_GRAVITY_Z:.2f}, or below",
         f"limp_fall_arm_ms, {api.UPRIGHT_FOR_S:g} s",
+        "From daemon-v" + ".".join(str(n) for n in api.ROLLER_GETUP_SINCE) + " a duck in roller",
+        f"ROLLER_GETUP_UPRIGHT, {api.ROLLER_UP_FOR_S:g} s",
     ):
         assert said in watch.note, said
     for said in (
@@ -490,6 +492,7 @@ def test_the_numbers_of_robotds_own_stand_up_are_the_ones_read() -> None:
         assert ref.status == "VERIFIED" and api.PIN in ref.source, ref
     read = tuple(int(n) for n in api.RELEASE.removeprefix("daemon-v").split("."))
     assert read >= api.STAND_UP_WATCH_SINCE, "the release read has to be one that has it"
+    assert read >= api.ROLLER_GETUP_SINCE, "and the one a roller gets up from"
 
 
 def test_the_numbers_that_stop_a_walk_are_the_ones_read() -> None:

@@ -409,11 +409,12 @@ async def test_the_version_roboglot_was_written_against_is_the_one_upstream_ship
     and so does the floor, the oldest read: 16 stays refused, and so does the version just
     below the floor, in words that name both numbers.
     """
-    # Named, not `>= 75`: a bump has to come past this line and past a fresh read of upstream,
+    # Named, not `>= 79`: a bump has to come past this line and past a fresh read of upstream,
     # rather than sailing through because the number only went up. 41 was daemon-v0.16.1's, read
     # on 2026-10-08, 50 was daemon-v0.18.8's, read on 2026-11-08, 68 was daemon-v0.23.1's, read on
-    # 2026-12-03, and 75 is daemon-v0.24.2's, read on 2026-12-12.
-    assert CURRENT_API == 75, "re-read duck-ipc-proto at a new pin before changing this"
+    # 2026-12-03, 75 was daemon-v0.24.2's, read on 2026-12-12, and 79 is daemon-v0.25.0's, read on
+    # 2026-12-18.
+    assert CURRENT_API == 79, "re-read duck-ipc-proto at a new pin before changing this"
     assert FLOOR == 23, "the floor is the oldest contract Roboglot has read end to end"
     for below in (16, FLOOR - 1):
         fake = member.fake(api_version=below)
@@ -1720,13 +1721,112 @@ async def test_stand_up_waits_out_robotds_own_tries_at_a_stand_up(
     told it may need a hand, and one robotd parked at fourteen seconds was never waited for, so
     nobody was told that nothing but a hand would do. It waits for as long as all of the tries can
     take, sixteen and a half seconds, and for no longer, ends as soon as the duck is up, and ends
-    on a duck robotd has parked a second after it was."""
-    result, waited, fake = await _stands_up(FakeRobotd(**TRYING), registry, then)
+    on a duck robotd has parked a second after it was. The robotd here is of the release that
+    brought the tries, since from the one that gets a duck on its wheels up with the walking gait
+    the wait is longer (`test_stand_up_waits_out_a_rollers_longer_tries`)."""
+    fake = _at(up.STAND_UP_WATCH_SINCE, **TRYING)
+    result, waited, fake = await _stands_up(fake, registry, then)
     assert result.ok is ok and said in result.summary, result.summary
     assert waited == ended, (waited, result.summary)
     assert fake.methods().count(up.ROBOT_ENABLE.name) == 1, "it asks once, and waits"
     sent = MOVING_CALLS & set(fake.methods())
     assert sent == {up.ROBOT_ENABLE.name}, sent
+
+
+def _at(since: tuple[int, int, int], **duck: Any) -> FakeRobotd:
+    """A fake robotd whose `hello` names the release `since`."""
+    fake = FakeRobotd(**duck)
+    fake.daemon_version = ".".join(str(n) for n in since)
+    return fake
+
+
+#: What robotd makes of a duck on its wheels as it gets it up, from daemon-v0.25.0: the walking gait
+#: at work on it, labelled for the standing network it is kept in (`up.STAND_UP_WATCH`).
+ROLLING = {"policy": "stand", "fallen": True}
+
+
+def _still_down_at_the_pin() -> str:
+    """What `stand_up` says of a duck still down once it has waited out robotd's tries on the
+    release `FakeRobotd` names, the pin's: a roller's tries, which are the longer ones from the
+    release that gets a duck on its wheels up with the walking gait, to the poll that ends the
+    wait."""
+    get_up = MICRODUCK.get_up
+    assert get_up is not None and get_up.longer is not None
+    since, within_s = get_up.longer
+    pin = release_key(up.RELEASE.removeprefix("daemon-v"))
+    assert pin is not None and pin >= (*since, 1), up.RELEASE
+    waited = math.ceil(within_s / STAND_UP_POLL_S) * STAND_UP_POLL_S
+    return f"the duck is still down {waited:.0f} s later"
+
+
+@pytest.mark.parametrize(
+    "since",
+    [up.STAND_UP_WATCH_SINCE, up.ROLLER_GETUP_SINCE],
+    ids=lambda since: ".".join(str(n) for n in since),
+)
+async def test_stand_up_waits_out_a_rollers_longer_tries(
+    registry: VerbRegistry, since: tuple[int, int, int]
+) -> None:
+    """From daemon-v0.25.0 robotd gets a duck on its wheels up with the walking gait, and wants it
+    up for a whole second before it hands it back to the roller network, where a walking duck is
+    up after a fifth of one. Each try is longer by the difference, so all of a roller's tries can
+    take longer than all of a walking duck's (`up.STAND_UP_WATCH`). Nothing in the state says
+    which mode the duck is in, and `stand_up` gave up in the middle of a roller's last try,
+    telling a duck robotd was getting up that it may need a hand. A duck on its wheels gets up
+    here, on a robotd of the release that brought the tries and on one of the release that gets
+    it up with the walking gait. From that release `stand_up` waits as long as a roller's tries
+    can take, and on a release before it as long as it did."""
+    get_up = MICRODUCK.get_up
+    assert get_up is not None and get_up.longer is not None
+    rolls_from, rolling_s = get_up.longer
+    late = get_up.within_s + 2 * STAND_UP_POLL_S  # past a walking duck's tries, inside a roller's
+    assert late < rolling_s
+    result, waited, _ = await _stands_up(_at(since, **ROLLING), registry, {late: UP})
+    if since < rolls_from:
+        assert waited == math.ceil(get_up.within_s / STAND_UP_POLL_S) * STAND_UP_POLL_S
+        assert f"the duck is still down {waited:.0f} s later" in result.summary, result.summary
+    else:
+        assert result.ok and result.summary == f"upright after {late:.1f} s", result.summary
+        assert waited == late
+
+
+@pytest.mark.parametrize(
+    ("said", "waits"),
+    [
+        (None, "release"),
+        (True, "release"),
+        ("18", "release"),
+        (math.nan, "release"),
+        (-1.0, "release"),
+        (18, "said"),
+        (19.5, "said"),
+        (math.inf, "longest"),
+        (1000, "longest"),
+    ],
+    ids=["unsaid", "flag", "text", "nan", "negative", "whole", "fraction", "inf", "too-long"],
+)
+async def test_stand_up_waits_as_long_as_its_transport_read_off_the_release(
+    said: Any, waits: str
+) -> None:
+    """`stand_up` waits as long as the transport read off the release the robot named
+    (`extras.stand_up_within_s`), in whole seconds or not, and where the transport said nothing it
+    can use, as long as all of robotd's tries can take on the release that brought them. It never
+    waits longer than the longest of any release, which its timeout is sized for."""
+    get_up = MICRODUCK.get_up
+    assert get_up is not None and get_up.longer is not None
+    longest_s = get_up.longer[1]
+    waits_s = {"release": get_up.within_s, "said": said, "longest": longest_s}[waits]
+    assert waits != "said" or get_up.within_s < said < longest_s, said
+    waited = math.ceil(waits_s / STAND_UP_POLL_S) * STAND_UP_POLL_S
+    extras: dict[str, Any] = {"retries_stand_up": True, "upright": False}
+    if said is not None:
+        extras["stand_up_within_s"] = said
+    down = RobotState(policy="walk", posture="fallen", fallen=True, extras=extras)
+    mock = MockTransport(states=[down])
+    ended = await verbs_for(MICRODUCK)["stand_up"].execute(VerbContext(transport=mock), NoParams())
+    assert not ended.ok, ended.summary
+    assert f"the duck is still down {waited:.0f} s later" in ended.summary, ended.summary
+    assert mock.now() == pytest.approx(waited), ended.summary
 
 
 async def test_stand_up_says_at_once_that_robotd_has_parked_the_duck(
@@ -1843,7 +1943,7 @@ async def test_a_policy_somebody_switched_off_is_not_said_to_be_a_parked_duck() 
     duck = FakeRobotd(**TRYING)
     async with _a_duck_to_stand_up(duck, {1.0: {"policy": "held"}}) as (_, ex):
         first = await ex.run_verb("stand_up", {})
-        assert not first.ok and "the duck is still down 16 s later" in first.summary, first.summary
+        assert not first.ok and _still_down_at_the_pin() in first.summary, first.summary
         assert not [words for words in OF_A_PARKED_DUCK if words in first.summary], first.summary
         duck.on_enable = UP
         again = await ex.run_verb("stand_up", {})
@@ -1983,7 +2083,7 @@ async def test_a_duck_lying_just_short_of_fallen_is_not_upright(registry: VerbRe
     fake = FakeRobotd(policy="walk")
     fake.gravity = ON_ITS_FRONT
     result, waited, _ = await _stands_up(fake, registry, {})
-    assert not result.ok and "the duck is still down 16 s later" in result.summary, result.summary
+    assert not result.ok and _still_down_at_the_pin() in result.summary, result.summary
 
 
 async def test_a_duck_rocking_through_vertical_is_not_upright(registry: VerbRegistry) -> None:
@@ -2100,11 +2200,16 @@ def test_stand_up_has_the_time_its_wait_takes() -> None:
     for, so a wait of sixteen and a half would have ended as a timeout that says nothing of the
     duck. Each body's timeout leaves its own wait the same five seconds it always had, and the wait
     is what robotd's tries add up to, by its defaults: the fall it may be riding down, then four
-    times three seconds and a ramp."""
+    times three seconds and a ramp. From daemon-v0.25.0, which gets a duck on its wheels up with
+    the walking gait, each try is longer by the second robotd wants a roller up for, less the
+    fifth it wants of a walking duck, and the timeout leaves that longer wait its five
+    seconds."""
     get_up = MICRODUCK.get_up
     assert get_up is not None and get_up.since == (0, 21, 0)
     assert get_up.within_s == 1.5 + 0.6 + 4 * (3.0 + 0.6) == 16.5
-    assert verbs_for(MICRODUCK)["stand_up"].timeout_s == 21.5
+    assert get_up.longer == ((0, 25, 0), 1.5 + 0.6 + 4 * (3.0 + 1.0 - 0.2 + 0.6))
+    assert get_up.longer[1] == 19.7
+    assert verbs_for(MICRODUCK)["stand_up"].timeout_s == 24.7
     assert STAND_IN.get_up is None and verbs_for(STAND_IN)["stand_up"].timeout_s == 15.0
 
 
@@ -4618,7 +4723,9 @@ def test_an_answer_that_names_more_than_one_driver_says_what_they_share_once() -
     """Each driver is told in its own words and with its own end, as one answer a person reads,
     and what every one of them says is said once: a sentence two share, and the request every end
     opens with. A note that one of them has, as autonomous mode's that a stop does not switch it
-    off, comes before the request."""
+    off, comes before the request. What goes past the dot, the ball and the follower names roller
+    mode, which does not sit from daemon-v0.25.0 (`up.ROBOT_DO`), and the release, since a duck
+    in roller mode sits on one before it."""
     said: dict[str, str] = {}
     for key, value in (
         ("laser", {"head": True}),
@@ -4632,7 +4739,10 @@ def test_an_answer_that_names_more_than_one_driver_says_what_they_share_once() -
         "robotd's follower has the duck: its legs or its head are following a duck or a person, "
         "and "
     )
-    stays = "`sit` halts the duck's legs, and a `move` has them for as long as it lasts"
+    stays = (
+        "`sit` halts the duck's legs, though from daemon-v0.25.0 not in roller mode, and a `move` "
+        "has them for as long as it lasts"
+    )
     configure = (
         "Ask whoever is with the duck to set `[follow] enabled = false` with `sudo robotctl "
         "configure` on it, which needs no restart, and to "
@@ -4790,10 +4900,10 @@ async def test_a_walk_a_driver_took_whose_stop_gets_no_answer_says_both() -> Non
 @pytest.mark.parametrize("ending", ["abort", "cancel", "pause", "stop", "hang-up"])
 @in_no_time
 async def test_every_way_out_of_stand_ups_longer_wait_ends_it_at_once(ending: str) -> None:
-    """`stand_up`'s wait of sixteen and a half seconds, ended a moment after its request by a
-    heartbeat or a Ctrl-C (the run's abort), by a caller that goes away, by a pause granted to a
-    robot met, by a stop from beside it and by the link's end. Each ends it within a poll or two, a
-    stop has gone out where there is a link for one, and nothing is left running."""
+    """`stand_up`'s wait for all of robotd's tries at a stand-up, ended a moment after its request
+    by a heartbeat or a Ctrl-C (the run's abort), by a caller that goes away, by a pause granted
+    to a robot met, by a stop from beside it and by the link's end. Each ends it within a poll or
+    two, a stop has gone out where there is a link for one, and nothing is left running."""
     async with serving(FakeRobotd(fallen=True)) as duck:
         adapter = await MEMBERS[0].connected(duck)
         ex = _executor(adapter)
@@ -4906,7 +5016,33 @@ async def test_a_release_that_cannot_be_told_is_an_older_one(release: Any) -> No
         adapter = await MEMBERS[0].connected(duck)
         extras = (await adapter.get_state()).extras
         assert extras["retries_stand_up"] is False and extras["upright"] is None
+        assert extras["stand_up_within_s"] is None
         assert (await adapter.health()).ok
+        await adapter.disconnect()
+
+
+@pytest.mark.parametrize(
+    ("release", "tier"),
+    [("0.20.1", None), ("0.21.0", 0), ("0.24.2", 0), ("0.25.0-rc.1", 0), ("0.25.0", 1)],
+)
+@in_no_time
+async def test_how_long_robotds_tries_can_take_is_read_off_the_release_it_names(
+    release: str, tier: int | None
+) -> None:
+    """How long all of robotd's tries at a stand-up can take is not on the wire, so it comes from
+    the release `hello` names (`Body.get_up`): none before the tries came, a walking duck's from
+    there, and a roller's from the release that gets a duck on its wheels up with the walking
+    gait, which a pre-release of it does not promise."""
+    get_up = MICRODUCK.get_up
+    assert get_up is not None and get_up.longer is not None
+    within_s = None if tier is None else (get_up.within_s, get_up.longer[1])[tier]
+    duck = FakeRobotd()
+    duck.daemon_version = release
+    async with serving(duck):
+        adapter = await MEMBERS[0].connected(duck)
+        extras = (await adapter.get_state()).extras
+        assert extras["stand_up_within_s"] == within_s
+        assert extras["retries_stand_up"] is (tier is not None)
         await adapter.disconnect()
 
 
