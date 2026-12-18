@@ -20,7 +20,11 @@ What it holds, at version 1 (the template says how each value is read on the arm
   of the cube a dry run stands on it, and may have `yaw_deg`, how that cube is turned.
 - `detect`: the spot `look()` and `detect_cube()` answer with, since no camera finds anything yet.
 - `bowl`, a block left out for a table with none: the spot `bowl_pose()` answers with, and the
-  bowl's width inside its walls and their height, for a dry run.
+  bowl's width inside its walls and their height, for a dry run and for `cube_in_bowl()`, which
+  answers from the grip history on the arm.
+- `yaw_period_deg`, which may be left out: 90 or 180 for an object that looks the same turned by
+  that much, so that the planner may end the jaws a period away from the yaw a program asks for,
+  where that turns the wrist less. Left out, the jaws end at the yaw a program gives.
 - `speeds`: the planner's top speeds, the arm's in degrees a second and the gripper's in its 0 to
   100 a second, neither faster than Roboglot's step cap allows at the rate the program runner
   sends at (`cap_speed`).
@@ -31,7 +35,14 @@ What it holds, at version 1 (the template says how each value is read on the arm
   it.
 - `workspace`: the box every plan has to stay inside, which keeps plans away from the base: in
   front of the shoulder's turning axis, within the arm's reach, and with its floor far enough
-  above the table the spots put that the jaws' tip stays out of it (`POCKET_M`).
+  above the table the spots put that the jaws' tip stays out of it (`POCKET_M`). x safely
+  starts at `SAFE_X_M`, which the template says. The planner checks each waypoint against the
+  box and goes straight from one waypoint to the next, so, a box being convex, a plan stays
+  inside it from its first waypoint to its last, to within the 5 mm its solution may miss the
+  line by (`IK_TOL_M`); a keep-out by distance from the base would not, as a straight path
+  between two points clear of it can cut through it, and it would need a check on every tick.
+  What the box does not hold is the way to a plan's first waypoint from where the arm stands,
+  and the moves to the cell's own poses, which go joint by joint.
 - `marks`, which may be left out: points on the table measured with a ruler, each with the joints
   read with the tip on it, from which three or more fit the offsets (`roboglot_caap.cell.fit`).
 
@@ -92,6 +103,7 @@ TOP_LEVEL = (
     "spots",
     "detect",
     "bowl",
+    "yaw_period_deg",
     "speeds",
     "chain",
     "tool_offset_m",
@@ -101,8 +113,19 @@ TOP_LEVEL = (
 )
 """Every field a cell has, in the template's order."""
 
-OPTIONAL = ("bowl", "marks")
-"""The fields a cell may leave out: a table with no bowl, and an arm with no marks."""
+OPTIONAL = ("bowl", "yaw_period_deg", "marks")
+"""The fields a cell may leave out: a table with no bowl, an object a program turns to the yaw it
+gives, and an arm with no marks."""
+
+YAW_PERIODS = (90.0, 180.0)
+"""The yaw periods a cell may give (`yaw_period_deg`), the skills' own
+(`roboglot_caap.so101.skills.YAW_PERIODS`): for an object that looks the same turned by that much,
+a cube every 90 degrees and a box every 180."""
+
+SAFE_X_M = 0.19
+"""Where the workspace's x safely starts: CaaP's simulated arm touched itself at some wrist angles
+for tool points up to x = 0.18 m, and nowhere from 0.19 to 0.30. A judgement at the arm may start
+it lower, so the template says it and no check holds a cell to it."""
 
 AXES = ("x", "y", "z")
 
@@ -249,6 +272,7 @@ class Cell:
     travel: Mapping[str, tuple[float, float]]
     workspace: Mapping[str, tuple[float, float]]
     marks: Mapping[str, Mark]
+    yaw_period_deg: float | None = None
 
     @property
     def detection(self) -> Spot:
@@ -290,18 +314,20 @@ class SkillsInputs:
 
 
 def skills_inputs(cell: Cell, *, budget_s: float | None = None) -> SkillsInputs:
-    """Everything the skills and the planner take from an arm, built from its cell, with no key
-    of their config left for a default to fill. The skills read their config with CaaP's value
-    beside each key (`Skills.__init__`), and a key left out would take it: CaaP's speed scale of
-    0.5, its limits, its workspace, its bowl at (0.22, -0.08). So every key they read there is
-    here:
+    """Everything the skills and the planner take from an arm, built from its cell. The skills
+    fill in no key they read (`Skills.__init__`), so every one is here, from the cell:
 
     - `control`: `vmax_deg_s`, the cell's arm speed, at a `speed_scale` of 1, so that the
-      planner's limit is the cell's speed; `plan_margin_deg` (`PLAN_MARGIN_DEG`); and
-      `gripper_vmax_pct_s`, the cell's gripper speed, which the planner is built with too.
+      planner's limit is the cell's speed; `plan_margin_deg` (`PLAN_MARGIN_DEG`);
+      `gripper_vmax_pct_s`, the cell's gripper speed, which the planner is built with too, and
+      which the skills read from the planner; and `yaw_period_deg`, the cell's, None for none.
     - `limits`: every joint's travel, which the skills narrow by the margin.
     - `workspace`: the cell's box.
-    - `scene`: `bowl_xy`, the bowl's spot, or None for a table with no bowl.
+    - `scene`: `bowl_xy`, the bowl's spot, or None for a table with no bowl; `spots`, every spot's
+      x, y and z by name, for `spot()`; and `bowl_check`, "grip", since no camera checks the bowl:
+      `cube_in_bowl()` answers from the grip history.
+    - `objects`: `cube.size_m`, the side of the cube on the detection spot, which `look()` finds;
+      and `bowl`, its `inner_xy_m` and `wall_h_m`, left out for a table with no bowl.
     - `budgets`: `episode_timeout_s`, `budget_s`: a program's time on the arm, which is the
       task's and not the arm's, the `manipulate` segment it runs as: the task file's
       `policy.segment_s`, and Roboglot's default segment (`DEFAULT_SEGMENT_S`) for None, as where
@@ -320,16 +346,25 @@ def skills_inputs(cell: Cell, *, budget_s: float | None = None) -> SkillsInputs:
             f"more than 0 s and {SEGMENT_MAX_S:g} s at the most"
         )
     bowl = cell.bowl_spot
+    objects: dict[str, Any] = {"cube": {"size_m": cell.detection.object_m}}
+    if cell.bowl is not None:
+        objects["bowl"] = {"inner_xy_m": list(cell.bowl.inner_m), "wall_h_m": cell.bowl.wall_h_m}
     config: dict[str, Any] = {
         "control": {
             "vmax_deg_s": cell.arm_deg_s,
             "speed_scale": 1.0,
             "plan_margin_deg": PLAN_MARGIN_DEG,
             "gripper_vmax_pct_s": cell.gripper_per_s,
+            "yaw_period_deg": cell.yaw_period_deg,
         },
         "limits": {joint: list(cell.travel[joint]) for joint in JOINTS},
         "workspace": {axis: list(cell.workspace[axis]) for axis in AXES},
-        "scene": {"bowl_xy": None if bowl is None else [bowl.x, bowl.y]},
+        "scene": {
+            "bowl_xy": None if bowl is None else [bowl.x, bowl.y],
+            "spots": {name: [spot.x, spot.y, spot.z] for name, spot in cell.spots.items()},
+            "bowl_check": "grip",
+        },
+        "objects": objects,
         "budgets": {"episode_timeout_s": budget},
         "tcp": {"offset_m": list(cell.tool_offset_m)},
         "sim_real_map": {
@@ -535,6 +570,7 @@ class _Reading:
     workspace: dict[str, tuple[float, float]] | None = None
     marks: dict[str, Mark] = field(default_factory=dict)
     mark_count: int = 0
+    yaw_period_deg: float | None = None
 
     def problem(self, at: str, message: str) -> None:
         self.problems.append(Problem(at, message))
@@ -683,10 +719,32 @@ def _read(raw: Any, robot: str) -> _Reading:
     _read_bowl(reading, top)
     _read_spots(reading, top)
     _read_detect(reading, top)
+    _read_yaw_period(reading, top)
     _read_poses(reading, top)
     _read_marks(reading, top)
     _check_against_travel(reading)
     return reading
+
+
+def _read_yaw_period(reading: _Reading, top: dict[str, Any]) -> None:
+    if "yaw_period_deg" not in top:
+        return
+    periods = " or ".join(f"{p:g}" for p in YAW_PERIODS)
+    if top["yaw_period_deg"] is None:
+        reading.problem(
+            "yaw_period_deg",
+            f"is empty: {periods}, or leave the line out for the yaw a program gives",
+        )
+        return
+    period = reading.number(top["yaw_period_deg"], "yaw_period_deg")
+    if period is not None and period not in YAW_PERIODS:
+        reading.problem(
+            "yaw_period_deg",
+            f"is {_num(period)}, and a yaw period is {periods}: a quarter turn for an object "
+            "that looks the same every quarter turn, as a cube does, or a half turn",
+        )
+    elif period is not None:
+        reading.yaw_period_deg = period
 
 
 def _read_head(reading: _Reading, top: dict[str, Any]) -> None:
@@ -1227,7 +1285,8 @@ class CellReport:
     cell's offsets, or with every offset at 0 while the cell gives none (`offsets_given`).
     `objects` is each spot's cube, its side and its turn, and `rulers` where each mark was
     measured. `fit` is the marks' fit, or None and `fit_note` saying why there is none. `cell` is
-    the cell when there is no problem, else None."""
+    the cell when there is no problem, else None. `yaw_period_deg` is the cell's yaw period, or
+    None where it gives none or gives one wrong."""
 
     robot: str
     path: Path
@@ -1244,6 +1303,7 @@ class CellReport:
     fit: Fit | None
     fit_note: str
     cell: Cell | None
+    yaw_period_deg: float | None = None
 
     @property
     def ok(self) -> bool:
@@ -1279,6 +1339,7 @@ class CellReport:
             "bowl": None
             if bowl is None
             else {"spot": bowl.spot, "inner_m": list(bowl.inner_m), "wall_h_m": bowl.wall_h_m},
+            "yaw_period_deg": self.yaw_period_deg,
             "marks": {
                 name: {
                     "tip": tip(placed),
@@ -1342,6 +1403,7 @@ def inspect_cell(robot: str, *, registry_dir: str | Path | None = None) -> CellR
         fit=fit,
         fit_note=fit_note,
         cell=None if reading.problems else _cell(reading, path, registry, sha256, spots),
+        yaw_period_deg=reading.yaw_period_deg,
     )
 
 
@@ -1400,6 +1462,7 @@ def _cell(
         travel=MappingProxyType(dict(reading.travel)),
         workspace=MappingProxyType(dict(reading.workspace)),
         marks=MappingProxyType(dict(reading.marks)),
+        yaw_period_deg=reading.yaw_period_deg,
     )
 
 

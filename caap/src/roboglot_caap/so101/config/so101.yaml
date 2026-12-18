@@ -1,15 +1,17 @@
-# Robot, camera, limits and sim<->real mapping. Values marked TODO are measured on the day.
+# CaaP's own cube task: its robot, camera, limits and sim<->real mapping, as CaaP's seed program
+# and the dry run read them (roboglot_caap.so101.skills.cube_task). An arm's own values are its
+# cell's (roboglot caap cell): nothing here is read for an arm. TODO marks CaaP's own notes.
 
 robot:
   type: so101_follower
-  id: arm-01              # existing LeRobot calibration (robots/so_follower/arm-01.json); CAAP_ROBOT_ID overrides
-  port: null              # CAAP_ROBOT_PORT, for example COM3. Windows renumbers ports on replug.
+  id: arm-01              # CaaP's arm; Roboglot finds an arm, its port included, in its registry
+  port: null
   use_degrees: true
   max_relative_target: 10.0     # LeRobot backstop only; caap interpolates at 50 Hz itself
   disable_torque_on_disconnect: false
 
 camera:
-  index: 0                # CAAP_CAMERA
+  index: 0                # CaaP's camera; nothing in Roboglot opens a camera from here
   backend: dshow          # MSMF is slow to open on Windows
   fourcc: MJPG            # set before the resolution
   width: 1280
@@ -23,6 +25,8 @@ control:
   speed_scale: 0.5        # first real runs at 50%
   vmax_deg_s: 120.0       # raised only after the home test
   hard_cap_deg_s: 120.0
+  plan_margin_deg: 5.0    # every plan keeps this far inside each arm joint's limits
+  yaw_period_deg: 90.0    # a cube looks the same every 90 degrees: a yaw is taken modulo this
 
 # Degrees. safety.py applies a 5 degree margin. TODO: derive from the arm-01 calibration ranges.
 limits:

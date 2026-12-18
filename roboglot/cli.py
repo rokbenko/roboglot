@@ -6302,8 +6302,9 @@ def endpoint_delete(
 caap_app = typer.Typer(
     name="caap",
     help=r"Python programs for the SO-101, from roboglot\[caap]. roboglot caap cell new writes the "
-    "template of an arm's cell, the file of where everything on the arm and its table is, and "
-    "roboglot caap cell show checks it.",
+    "template of an arm's cell, the file of where everything on the arm and its table is, "
+    "roboglot caap cell show checks it, and roboglot caap check plays a program on it before "
+    "the arm.",
     no_args_is_help=True,
 )
 app.add_typer(caap_app, name="caap", rich_help_panel="Robots")
@@ -6340,6 +6341,138 @@ def _caap_cell() -> Any:
     except ImportError:
         _fail("roboglot caap needs an extra: uv pip install 'roboglot[caap]'")
     return cell
+
+
+def _caap_check() -> Any:
+    """`roboglot_caap.check`, imported as `_caap_cell` imports the cell."""
+    try:
+        from roboglot_caap import check
+    except ImportError:
+        _fail("roboglot caap needs an extra: uv pip install 'roboglot[caap]'")
+    return check
+
+
+@caap_app.command("check")
+def caap_check(
+    program: str = typer.Argument(
+        ...,
+        help="A program's file, or a folder whose .py files are each a program of their own.",
+        show_default=False,
+    ),
+    robot: str = typer.Option(
+        ...,
+        "--robot",
+        "-r",
+        help="The arm whose cell the program is checked on: a registered SO-101, as lerobot:real.",
+        rich_help_panel="Robot",
+    ),
+    registry_dir: str | None = _CAAP_REGISTRY_DIR,
+    task: str | None = typer.Option(
+        None,
+        "--task",
+        help="The task file whose policy.segment_s is each program's time on the arm (default: "
+        "Roboglot's default segment).",
+        rich_help_panel="Run",
+    ),
+    as_json: bool = _JSON,
+) -> None:
+    """Check a program on an arm's cell before the arm: the program runner plays it, for one
+    segment, through Roboglot's real backend over a simulated arm and table built from the cell.
+    Prints the program's sha256 and the cell's, every move and every refusal, the verdict and the
+    arm's time against the segment, and records a pass for a program that returns done in time.
+    Exits 1 unless every program passes."""
+    cell = _caap_cell()
+    check = _caap_check()
+    try:
+        loaded = cell.load_cell(robot, registry_dir=registry_dir)
+        paths = check.programs_in(program)
+        for path in paths:
+            check.read_program(path)  # a file that is not UTF-8 stops the check before any plays
+        segment_s, segment_from = check.task_segment(task)
+    except (cell.CellError, check.CheckError) as e:
+        _fail(str(e))
+        return
+    results = []
+    for path in paths:
+        try:
+            result = check.check_programs([path], loaded, segment_s=segment_s)[0]
+        except check.CheckError as e:
+            _fail(str(e))
+            return
+        results.append(result)
+        if as_json:
+            print(json.dumps(result.to_json(), ensure_ascii=False))
+        else:
+            _caap_check_result(result, segment_from)
+    passed = sum(1 for result in results if result.passed)
+    if as_json:
+        raise typer.Exit(code=0 if passed == len(results) else 1)
+    if passed < len(results):
+        _fail(
+            f"{len(results) - passed} of {_plural(len(results), 'program')} did not pass on "
+            f"{robot}'s cell",
+            hint="each one's log above says why; a pass is recorded only for one that passed",
+        )
+    ui.console.print(_ok_line(f"{_plural(passed, 'program')} passed on {robot}'s cell"))
+
+
+def _caap_check_result(result: Any, segment_from: str) -> None:
+    """One program's check: its file and sha256, the cell's, the segment, every move its skills
+    made, every plan refused, its log, and its verdict with the arm's time against the
+    segment."""
+    ui.console.print(
+        ui.kv_grid(
+            [
+                ("program", ui.path_text(result.program)),
+                ("sha256", result.program_sha256),
+                ("cell", Text(result.robot, style=ui.STYLES["accent"])),
+                ("cell sha256", result.cell_sha256),
+                ("segment", f"{result.segment_s:g} s, {segment_from}"),
+            ]
+        )
+    )
+    moves = ui.table("moves")
+    moves.add_column("t s", justify="right", no_wrap=True)
+    moves.add_column("skill", style=ui.STYLES["key"], no_wrap=True)
+    for axis in ("x m", "y m", "z m", "yaw", "gripper", "took s"):
+        moves.add_column(axis, justify="right", no_wrap=True)
+    dash = Text("-", style=ui.STYLES["muted"])
+    for move in result.moves:
+        to = move.get("to")
+        where: list[Any] = (
+            [dash] * 4
+            if to is None
+            else [f"{to[0]:.3f}", f"{to[1]:.3f}", f"{to[2]:.3f}", f"{to[3]:.0f}"]
+        )
+        grip = move.get("gripper")
+        moves.add_row(
+            f"{move['t']:.1f}",
+            Text(str(move["skill"])),
+            *where,
+            dash if grip is None else f"{grip:.0f}",
+            f"{move['s']:.1f}",
+        )
+    if result.moves:
+        ui.console.print(moves)
+    else:
+        ui.console.print(Text("moves: none", style=ui.STYLES["muted"]))
+    refused = ", ".join(result.refusals) if result.refusals else "none"
+    ui.console.print(Text(f"refusals: {refused}", style=ui.STYLES["muted"]), soft_wrap=True)
+    for line in result.log:
+        ui.console.print(Text(f"  {line}", style=ui.STYLES["muted"]), soft_wrap=True)
+    for note in result.notes:
+        ui.console.print(Text(f"note: {note}", style=ui.STYLES["muted"]), soft_wrap=True)
+    took = f"{result.arm_s:.1f} s of the arm's time, of the {result.segment_s:g} s segment"
+    if result.passed:
+        ui.console.print(_ok_line(f"{result.program.name} passed: {took}"))
+        if result.recorded is not None:
+            _endpoint_note(
+                f"the pass is recorded for this program and this cell, at {result.recorded.at}"
+            )
+    else:
+        ui.console.print(_warn_line(f"{result.program.name} did not pass: {result.error}"))
+        said = result.reason and result.reason != result.error
+        _endpoint_note(f"{took}; {result.reason}" if said else took)
 
 
 @caap_cell_app.command("new")

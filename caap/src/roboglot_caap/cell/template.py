@@ -16,6 +16,7 @@ from roboglot_caap.cell.read import (
     PAN_AXIS_X_M,
     POCKET_M,
     RUNNER_RATE_HZ,
+    SAFE_X_M,
     VERSION,
     CellError,
     Problem,
@@ -99,6 +100,11 @@ bowl:
   inner_m:
   wall_h_m:
 
+# For an object that looks the same turned, its yaw period: 90 for a cube, 180 for a box. The
+# jaws may then end a period away from the yaw a program asks for, where the wrist turns less.
+# Left out, as it is here, they end at the yaw a program asks for. To give it, take off the #:
+# yaw_period_deg: 90
+
 # The planner's top speeds at $rate sends a second, measured on the arm as part B of the arm
 # session sheet measures them, with a 30 degree step in move_joints(..., duration_s=0.2).
 # Neither may pass the $cap a second that Roboglot's step cap allows at that rate.
@@ -150,9 +156,12 @@ travel:
 
 # The box every plan stays inside, [low, high] in metres. x starts in front of the shoulder's
 # turning axis, past $behind_m, and well off the base, as the planner never checks the arm against
-# itself. The low end of z is the lowest the jaws' pocket may go, at least $pocket_mm mm above the
-# table the spots put, as the tip can be that far below the pocket. CaaP's box, never checked on
-# a table: x [0.08, 0.35], y [-0.25, 0.25], z [0.01, 0.30].
+# itself. In CaaP's arm model the arm touched itself at some wrist angles for tool points up to
+# x = 0.18 m, and nowhere from 0.19 to 0.30. So $safe_x is x's safe low end, as in
+# x: [$safe_x, 0.30], and a lower one is your own judgement at the arm. The low end of z is the
+# lowest the jaws' pocket may go, at least $pocket_mm mm above the table the spots put, as the tip
+# can be that far below the pocket. CaaP's box, never checked on a table: x [0.08, 0.35],
+# y [-0.25, 0.25], z [0.01, 0.30].
 workspace:
   x:
   y:
@@ -180,6 +189,7 @@ def template(robot: str) -> str:
         behind_mm=f"{PAN_AXIS_X_M * 1000:.1f}",
         behind_m=f"{PAN_AXIS_X_M:.4f}",
         pocket_mm=f"{POCKET_M * 1000:.1f}",
+        safe_x=f"{SAFE_X_M:g}",
         rate=f"{RUNNER_RATE_HZ:g}",
         cap=f"{cap_speed():g}",
         **TURNS,

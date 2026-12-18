@@ -44,7 +44,7 @@ def test_the_group_and_its_commands_are_in_the_help() -> None:
     said = runner.invoke(app, ["--help"])
     assert said.exit_code == 0 and "caap" in said.output
     group = runner.invoke(app, ["caap", "--help"])
-    assert group.exit_code == 0 and "cell" in group.output
+    assert group.exit_code == 0 and "cell" in group.output and "check" in group.output
     assert "roboglot[caap]" in _flat(group.output)
     cell = runner.invoke(app, ["caap", "cell", "--help"])
     assert cell.exit_code == 0 and "new" in cell.output and "show" in cell.output
