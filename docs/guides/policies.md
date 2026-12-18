@@ -577,13 +577,10 @@ and runs in a sandboxed child of the server's process, never in the arm's
 ([SECURITY.md](../../SECURITY.md#programs-for-the-arm)). That sandbox starts programs on Windows
 alone for now, and the server refuses at its start on Linux and macOS, in the sandbox's words.
 
-> [!WARNING]
-> **No program is served yet.** Two parts are still to come: `roboglot caap check`, the dry run
-> whose pass the server asks for and whose command its refusal names, and what answers a
-> program's questions of the world on the arm: where the cube is, whether it is in the bowl, and
-> whether the jaws hold it. Until both are in, the server refuses every program. Where each has a
-> pass, the refusal reads: `nothing answers a program's look(), cube_in_bowl() or is_holding() on
-> arm-01 yet, so no program is served on it`.
+> [!NOTE]
+> No program has run on an arm through Roboglot yet, and no cell has been measured on one. On
+> Windows the suite runs a program from its check to the server's line on how it ended, over a
+> fake arm, through the real server, client and loop.
 
 In the second terminal:
 
@@ -597,9 +594,10 @@ roboglot policy serve --policy program:programs --robot arm-01
   ([guides/caap](caap/README.md#an-arms-cell)), with `--registry-dir` where the arm is in
   another registry. Only `program:` takes either. The server cannot see which arm connects, so
   point only that arm's runs at it.
-* **A dry run first.** Each program must have passed one on that cell as it is now, by the
-  roboglot-caap installed. The refusal names every file without a pass, and the command that
-  gives one.
+* **A check first.** Each program must have passed `roboglot caap check` on that cell as it is
+  now, by the roboglot-caap installed
+  ([guides/caap](caap/README.md#checking-a-program-before-the-arm)). The refusal names every file
+  without a pass, and the command that gives one.
 * **Read once, named by hash.** Each file is read at the start and served from memory, so an edit
   after it is not what runs. The start prints the cell's file and sha256, and a line a program
   with its sha256, the cell it passed on and the segment its pass was checked against.
@@ -622,6 +620,9 @@ roboglot run pick_up.glot --robot arm-01 --controller vla --policy-url http://12
   each program's episode ends the server prints a line: finished, or how it was ended.
 * **A program starts where its segment finds the arm,** and a run folds the arm to its rest pose
   first. A program that needs the arm at home goes there first.
+* **The world is the cell's, as in the check.** With no camera, `look()` finds the cell's
+  detection spot when the arm is at its look pose, `cube_in_bowl()` answers from the grip
+  history, and whether the jaws hold something is the arm's own rule on the gripper.
 * **A run turned away because another client's session is live:** stop the server with Ctrl-C
   and start it again, or wait up to 105 s. A run that was killed leaves its session in use for
   a program's longest chunk and the first chunk's grace after the server last answered it.

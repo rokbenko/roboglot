@@ -33,8 +33,10 @@ through Roboglot's real backend for the arm, over a simulated arm and table on a
 them, with CaaP's placements, attach rule and judge and no MuJoCo. A cube the jaws let go of falls
 straight down by a rule.
 
-Nothing in Roboglot runs a program on the arm yet. `roboglot caap cell` keeps an arm's cell, and
-`roboglot caap check` plays a program on the cell before the arm, both below.
+No program has run on the arm through Roboglot yet. `roboglot caap cell` keeps an arm's cell, and
+`roboglot caap check` plays a program on the cell before the arm, both below, and the policy
+server serves the programs that passed to the arm
+([guides/policies.md](../policies.md#a-program-of-your-own)).
 
 CaaP 0.1's evidence came from the same commit, byte for byte.
 [`caap/results/`](../../../caap/results/) holds what CaaP measured on 2 December 2026, in its
@@ -126,8 +128,9 @@ than 10 mm off.
   `roboglot list-adapters` never shows it and no `--robot` names it, and `roboglot[robots]` leaves
   it out.
 - **Nothing the core needs.** The core imports it only inside the commands of `roboglot caap`, and
-  an install without it is the Roboglot it was, but for those commands, which then say to install
-  it.
+  the arm's package only to serve programs, with `roboglot policy serve --policy program:PATH`. An
+  install without it is the Roboglot it was, but for those commands and `program:`, which then say
+  to install it.
 - **No simulator.** No package of Roboglot's depends on MuJoCo, and the arm's own package has no
   simulator extra. Only the three checks run by hand want MuJoCo: `scripts/caap_chain_check.py`
   holds `chain` to MuJoCo's own answers, on a MuJoCo installed by hand,

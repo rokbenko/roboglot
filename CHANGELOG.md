@@ -58,18 +58,17 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   camera checks the bowl. Programs run on Windows only for now, so on Linux and macOS a check
   refuses every one with the sandbox's reason.
 - **`roboglot policy serve --policy program:PATH --robot NAME` serves Python programs on one arm's
-  cell, and refuses every program for now.** PATH is a `.py` file or a folder of up to 8, each
-  program named by its file, and `--robot` names the registered SO-101 whose cell the server
-  reads. Each file is read once, at the start, and named by its sha256, which the start prints.
-  What the server loaded, which the run's record keeps, is a line a program naming its file and the
-  arm whose cell it passed on, with the start of each sha256. Each program must have passed a dry
-  run on the arm's cell as it is now, by the roboglot-caap installed, or the server names the files
-  and the command that gives a pass. A segment's instruction names the program it runs, and the
-  server says as each episode ends whether the program finished, which `manipulate`, ok on its time
-  either way, cannot. Until `roboglot caap check` gives a pass and something answers what a
-  program asks of the world on the arm, the server refuses every program at its start, as it
-  does on Linux and macOS, where the sandbox starts none
-  ([docs/guides/policies.md](docs/guides/policies.md#a-program-of-your-own)).
+  cell.** PATH is a `.py` file or a folder of up to 8, each program named by its file, and `--robot`
+  names the registered SO-101 whose cell the server reads. Each file is read once, at the start, and
+  named by its sha256, which the start prints. What the server loaded, which the run's record keeps,
+  is a line a program naming its file and the arm whose cell it passed on, with the start of each
+  sha256. Each program must have passed `roboglot caap check` on the arm's cell as it is now, by the
+  roboglot-caap installed, or the server names the files and the command that gives a pass. What a
+  program asks of the world is answered from the cell, as in the check. A segment's instruction
+  names the program it runs, and the server says as each episode ends whether the program finished,
+  which `manipulate`, ok on its time either way, cannot. On Linux and macOS, where the sandbox
+  starts no program, the server refuses at its start. No program has run on an arm through Roboglot
+  yet ([docs/guides/policies.md](docs/guides/policies.md#a-program-of-your-own)).
 - **`roboglot policy check` and `roboglot policy endpoint up` refuse `program:PATH`,** the one
   since its zeros and noise measure nothing of a program, the other since the programs, the cell
   and the passes are on the laptop, and `policy check --bench` refuses a server of programs. A

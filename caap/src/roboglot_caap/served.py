@@ -17,12 +17,13 @@ and anything that stops it is a `NotServed` that says what to do:
 - **No cell, no program.** The arm's cell is read once too (`load_cell`), and gives the skills and
   the planner everything they take (`skills_inputs`), fresh for each program.
 - **No pass, no program.** Each program needs a pass of a dry run of its own text on this cell as
-  it is, by this roboglot-caap, whose version is read once, first (`passed_segments`). The
-  refusal names every file without one, and the command that gives one. A program runs with the
-  arm's time of the segment its pass was checked against, which the start says, since the server
-  never learns the arm's task file.
+  it is, by this roboglot-caap, whose version is read once, first (`passed_segments`), as
+  `roboglot caap check` records one. The refusal names every file without one, and the command
+  that gives one. A program runs with the arm's time of the segment its pass was checked
+  against, which the start says, since the server never learns the arm's task file.
 - **What the joints cannot say**, where the cube is and whether the jaws hold it, comes from the
-  arm's `Senses`, one for each program's runner, through one seam (`arm_senses`).
+  cell, as it did in the check (`CellSenses`), one for each program's runner, through one seam
+  (`arm_senses`).
 
 `ServedPrograms` is the policy the server asks. The instruction a segment is reset with names the
 program it runs (`manipulate(instruction=pick_up)` runs `pick_up.py`), one `ProgramRunner` each,
@@ -33,7 +34,6 @@ program finished or the segment ended under it, and only the runner's record say
 
 from __future__ import annotations
 
-import math
 import os
 import re
 import stat
@@ -41,9 +41,8 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from roboglot.glotfile.schema import SEGMENT_MAX_S
-from roboglot_caap.cell import Cell, CellError, load_cell, skills_inputs
-from roboglot_caap.passes import caap_version, has_passed, passes, program_sha256
+from roboglot_caap.cell import Cell, CellError, CellSenses, load_cell, skills_inputs
+from roboglot_caap.passes import caap_version, latest_pass, program_sha256
 from roboglot_caap.runner.policy_host import sandbox_refusal
 from roboglot_caap.runner.program import EpisodeRecord, ProgramRunner
 from roboglot_caap.runner.sandbox import MAX_SOURCE_CHARS, check_ast
@@ -294,27 +293,10 @@ def passed_segments(
 
 def _segment_of(program: Program, cell: Cell, version: str) -> float | None:
     """The segment the latest pass of `program` on `cell` as it is, by the roboglot-caap
-    `version`, was checked against, or None where it has none: the one question this module asks
-    of the record of passes."""
-    # TODO(C, step 4): `found = latest_pass(program.sha256, cell, version=version)` and
-    # `found.segment_s`, from C's record, in place of this scan, which guesses at where a pass
-    # keeps its segment.
-    if not has_passed(program.sha256, cell, version=version):
-        return None
-    key = (program.sha256, cell.sha256, cell.robot, version)
-    seconds = None
-    for found in passes(cell.registry):
-        if (found.program_sha256, found.cell_sha256, found.robot, found.version) == key:
-            seconds = _seconds(found.summary.get("segment_s")) or seconds
-    return seconds
-
-
-def _seconds(value: object) -> float | None:
-    if isinstance(value, int | float) and not isinstance(value, bool):
-        seconds = float(value)
-        if math.isfinite(seconds) and 0 < seconds <= SEGMENT_MAX_S:
-            return seconds
-    return None
+    `version`, was checked against (`latest_pass`), or None where it has none: the one question
+    this module asks of the record of passes."""
+    found = latest_pass(program.sha256, cell, version=version)
+    return None if found is None else found.segment_s
 
 
 def checked_against(cell: Cell, seconds: float) -> str:
@@ -327,16 +309,13 @@ def checked_against(cell: Cell, seconds: float) -> str:
 
 
 def arm_senses(cell: Cell) -> Senses:
-    """The arm's `Senses` for `cell`: where the cube is, whether it is in the bowl and whether the
-    jaws hold it, answered on the arm. The server asks this once for each program's runner, which
-    keeps what it is given for every episode, and this is the one seam it takes them through.
-    Nothing fills it yet, so no program is served until something does: a program's skills would
-    ask the world and have no answer."""
-    # TODO(C, step 4): `return CellSenses(cell)`, from `roboglot_caap.cell`, once C's is merged.
-    raise NotServed(
-        f"nothing answers a program's look(), cube_in_bowl() or is_holding() on {cell.robot} "
-        "yet, so no program is served on it"
-    )
+    """The arm's `Senses` for `cell`, the ones the check played the program with (`CellSenses`):
+    with no camera, the cube is the cell's detection spot when the arm is at its LOOK pose,
+    whether the jaws hold it is the arm's own rule on the gripper's readings, and the skills
+    answer whether it is in the bowl from the grip history. The server asks this once for each
+    program's runner, which keeps what it is given for every episode, and this is the one seam
+    it takes them through."""
+    return CellSenses(cell)
 
 
 # ── what the server asks ────────────────────────────────────────────────────────────────

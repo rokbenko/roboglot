@@ -1,8 +1,8 @@
 """Programs on the policy server: `roboglot policy serve --policy program:PATH --robot NAME`
 (`roboglot_caap.served`, served by `roboglot_lerobot.policy.server`).
 
-Two halves. What the server refuses at its start holds on every system: the shape of the flags,
-the files, the arm's cell, the passes of the dry run, and the seam the arm's senses come through,
+Two halves. What the server does at its start holds on every system: the refusals, on the shape
+of the flags, the files, the arm's cell and the passes of the check, and each runner's senses,
 with the sandbox's own refusal in front of them all where it starts no program (Linux and macOS
 for now). And the seam itself, on Windows, where the sandbox starts a program: a program plays
 through the real server and its real client to the suite's fake arm on the wall's clock, each
@@ -13,13 +13,17 @@ clock.
 
 Every cell is the cell tests' whole cell (`tests/test_caap_cell.py`) on CaaP's own chain, in the
 test's own registry, at the fastest speeds a cell may give, so a move takes no longer on the
-wall's clock than it has to. Every pass is written by the dry run's own writer (`record_pass`),
-so nothing here vouches for a program in a way the dry run would not, and the arm's senses are a
-test's `Table`, handed in through the one seam the server takes them by (`served.arm_senses`).
+wall's clock than it has to. Every pass is written by the check's own writer (`record_pass`), and
+one by the check itself (`roboglot_caap.check`), so nothing here vouches for a program in a way
+the check would not. The arm's senses are a test's `Table`, handed in through the one seam the
+server takes them by (`served.arm_senses`), but in the two tests of the cell's own (`CellSenses`),
+which the check plays a program with: that each runner has its own, and that a program the check
+passed plays through the server with them, as on the arm.
 """
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import json
 import math
@@ -38,11 +42,12 @@ from typer.testing import CliRunner
 
 from roboglot import cli
 from roboglot.cli import app
+from roboglot.glotfile.schema import DEFAULT_SEGMENT_S
 from roboglot.registry import RegistryError, check_name
 from roboglot_caap import served
-from roboglot_caap.cell import Cell, cap_speed, load_cell
+from roboglot_caap.cell import Cell, CellSenses, cap_speed, load_cell
 from roboglot_caap.cell import read as cell_read
-from roboglot_caap.passes import caap_version, program_sha256, record_pass
+from roboglot_caap.passes import caap_version, latest_pass, program_sha256, record_pass
 from roboglot_caap.runner import barrier
 from roboglot_caap.runner.policy_host import sandbox_refusal
 from roboglot_caap.runner.program import EpisodeRecord, ProgramRunner
@@ -98,6 +103,20 @@ def run(s):
     s.mark("look")
     if not s.look(PARAMS["t"]):
         return "failed: no cube was seen"
+    s.mark("back")
+    s.go_home(PARAMS["t"])
+    return "done"
+"""
+
+SEES = """
+PARAMS = {"t": 2.0}
+
+def run(s):
+    s.mark("look")
+    if not s.look(PARAMS["t"]):
+        return "failed: no cube was seen"
+    x, y, yaw = s.detect_cube()
+    s.log("cube at " + str(x) + " " + str(y))
     s.mark("back")
     s.go_home(PARAMS["t"])
     return "done"
@@ -159,11 +178,13 @@ def _text(path: Path, text: str | bytes) -> Path:
 
 def _arm_cell(**changes: Any) -> dict[str, Any]:
     """The cell tests' whole cell on CaaP's own chain, every sign 1 and every offset and the tool's
-    0, its spots placed by that chain, at the fastest speeds a cell may give: from CaaP's home
-    pose the planner reaches the moves the runner's own tests make, in about the time they take."""
+    0, its spots placed by that chain, at the fastest speeds a cell may give, and a cube's yaw
+    period, so the jaws end a move where the wrist turns least: from CaaP's home pose the planner
+    reaches the moves the runner's own tests make, in about the time they take."""
     kin = cell_read.tip_kinematics((1.0,) * len(ARM), (0.0,) * len(ARM), (0.0, 0.0, 0.0))
     whole: dict[str, Any] = {
         "speeds": FAST,
+        "yaw_period_deg": 90.0,
         "chain": {joint: {"sign": 1.0, "offset_deg": 0.0} for joint in ARM},
         "tool_offset_m": [0.0, 0.0, 0.0],
         "spots": {
@@ -201,13 +222,15 @@ def _ready(
 def _pass(
     cell: Cell, name: str, text: str | bytes, *, segment_s: float = SEGMENT_S, **kw: Any
 ) -> None:
-    """A pass of `text` on `cell` against a segment of `segment_s`, as the dry run writes one:
-    the one place this file writes passes, so a change to the record is one edit here."""
+    """A pass of `text` on `cell` against a segment of `segment_s`, by the check's own writer:
+    the one place this file writes passes but one, the test that plays a program the check
+    itself passed, so a change to the record is one edit here."""
     record_pass(
         cell,
-        program=name,
+        program=f"{name}.py",
         program_sha256=program_sha256(text),
-        summary={"segment_s": segment_s},
+        segment_s=segment_s,
+        summary={},
         **kw,
     )
 
@@ -418,6 +441,42 @@ async def test_a_program_that_asks_the_world_holds_the_arm_while_it_is_answered(
     assert _at_home(arm), arm.positions
     assert seam.lines == [seam.said("looks", record)], seam.lines
     assert "looks.py finished (done) after" in seam.lines[0]
+    _answered_in_time(seam)
+
+
+@pytest.mark.serial
+async def test_a_program_the_check_passed_plays_through_the_server_with_the_cell_s_senses(
+    tmp_path: Path,
+) -> None:
+    """End to end but for the arm itself: `roboglot caap check` plays a program on the cell and
+    records its pass, the server finds that pass, by the roboglot-caap it read once at its start,
+    and serves the program with the cell's senses (`CellSenses`), the ones the check played it
+    with. Through the real client and loop, the fake arm goes to the look pose, the cube the
+    program sees is the cell's detection spot, and the program finishes."""
+    skip_where_the_host_refuses()
+    base = _registry(tmp_path / "registry")
+    _write(base, _arm_cell())
+    folder = tmp_path / "programs"
+    folder.mkdir()
+    path = _text(folder / "sees.py", SEES)
+    argv = ["caap", "check", str(path), "--robot", ROBOT, "--registry-dir", str(base)]
+    # the check runs its own event loop, so it gets a thread of its own
+    checked = await asyncio.to_thread(runner.invoke, app, argv, env={"COLUMNS": str(WIDE)})
+    assert checked.exit_code == 0, checked.output
+    cell = load_cell(ROBOT, registry_dir=base)
+    found = latest_pass(program_sha256(SEES), cell)
+    assert found is not None and found.segment_s == DEFAULT_SEGMENT_S, found
+    with serving(_options(base, folder)) as seam:
+        assert isinstance(seam.programs.runners["sees"].senses, CellSenses)
+        ended, arm = await _play(seam, "sees", max_s=found.segment_s)
+        record = seam.record("sees")
+    assert ended.how == "chunks", ended.reason
+    assert record.ending == "done" and set(record.marks) == {"look", "back"}, record
+    spot = cell.detection
+    assert any(line.endswith(f"] cube at {spot.x} {spot.y}") for line in record.log), record.log
+    assert _at_home(arm), arm.positions
+    assert seam.lines == [seam.said("sees", record)], seam.lines
+    assert "sees.py finished (done) after" in seam.lines[0]
     _answered_in_time(seam)
 
 
@@ -1062,13 +1121,21 @@ def test_where_the_sandbox_starts_no_program_the_server_refuses_first_and_binds_
     assert str(refused.value) == refusal and not bound
 
 
-def test_no_program_is_served_until_something_answers_the_arm_s_senses(
+def test_the_arm_s_senses_are_the_cell_s_own_and_each_runner_has_its_own(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """With no camera on the arm, what a program asks of the world is answered from the cell, as
+    the check answered it (`CellSenses`): the cell's detection spot at its LOOK pose. Each
+    program's runner has senses of its own, which keep the last detection between its calls."""
     monkeypatch.setattr(served, "sandbox_refusal", lambda platform=None: None)
-    base, folder = _ready(tmp_path, {"here": DONE})
-    said = _refused(_options(base, folder))
-    assert "nothing answers a program's look(), cube_in_bowl() or is_holding() on arm-01" in said
+    base, folder = _ready(tmp_path, {"here": DONE, "there": DONE})
+    built, _ = S.served_policy(_options(base, folder))
+    built.close()
+    assert isinstance(built, served.ServedPrograms)
+    cell = load_cell(ROBOT, registry_dir=base)
+    here, there = (built.runners[name].senses for name in ("here", "there"))
+    assert isinstance(here, CellSenses) and isinstance(there, CellSenses) and here is not there
+    assert here.spot == there.spot == cell.detection
 
 
 def test_each_program_s_runner_is_given_senses_of_its_own_for_every_episode(

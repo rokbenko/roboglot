@@ -1476,7 +1476,7 @@ checkpoint in the process that owns the arm's serial bus
 - **`scripted:sweep`,** which swings `wrist_flex` 5 degrees either side of where it started, one
   swing every 2 s. Neither scripted policy needs torch.
 - **`program:PATH`,** Python programs of your own for one arm, which `--robot` names, each after
-  a dry run on that arm's cell. None is served yet
+  `roboglot caap check` passed it on that arm's cell. None has run on an arm yet
   ([guides/policies.md](../../guides/policies.md#a-program-of-your-own)).
 
 `--policy-url` points the arm at a server ([below](#a-run-with-a-policy-server)), and

@@ -25,9 +25,9 @@ waits" is paused, and none of the work it plans is built.
 | The sandbox a program runs in | yes, from CaaP 0.1 | on Windows, with CaaP's red-team suite. On Linux and macOS the host refuses to start a program, and a test shows it | does not apply |
 | The skills a program calls, and the runner that plays a program as a policy | yes: the skills from CaaP 0.1, reworked for Roboglot's loop, and `runner/program.py` | yes, over the dry run's simulated arm: through the sandbox on Windows, and with a stand-in for it on every system | no |
 | The dry run of a program | yes: `so101/dryrun/`, the arm's real backend over a simulated follower, with CaaP's placements, draws, attach rule and judge, and no physics engine | yes: CaaP's seed program ends as CaaP recorded on placements 100, 104, 126 and 139, on Windows, where the sandbox runs it, and the world's detections match those captured from CaaP's simulator | does not apply |
-| A program served by `roboglot policy serve --policy program:PATH` | not yet | not yet | no |
+| A program served by `roboglot policy serve --policy program:PATH` | yes: `served.py`, for one arm. Each program is read once and named by its sha256, served only after a pass of `roboglot caap check` on that arm's cell, with the cell's senses, and run by the instruction that names it | yes: on Windows, through the real server, client and loop to the suite's fake arm, from the program's check to the server's line on how it ended. Its refusals on every system | no |
 | The cell: an arm's poses, spots, travel and speeds | yes: `cell/`, with `roboglot caap cell new` and `show`. The skills take every value from it, and none from CaaP's simulator | yes: on test cells, each value refused where it is left out or wrong, and the chain's places and the fit of the offsets checked | no: no cell has been measured on the arm |
-| A program checked on the cell before the arm, with `roboglot caap check` | yes: `check.py`, over the dry run's world built from the cell, and the record of passes that serving a program is to read | yes: on test cells, through the sandbox on Windows. CaaP's seed program passes on one whose arm and jaws go as fast as the step cap allows | does not apply |
+| A program checked on the cell before the arm, with `roboglot caap check` | yes: `check.py`, over the dry run's world built from the cell, and the record of passes that serving a program reads | yes: on test cells, through the sandbox on Windows. CaaP's seed program passes on one whose arm and jaws go as fast as the step cap allows | does not apply |
 | The loop in which an LLM writes, tests and revises a program | no | no | no |
 | The comparison with CaaP's simulator | no | no | does not apply |
 | A camera finding the object | no | no | no |
@@ -68,7 +68,7 @@ The plan is one run that can use three kinds of control, the cheapest first.
 | What it is | a frozen Python file that an LLM wrote and that passed its tests on the arm's backend over a simulated follower | a learned policy, such as ACT, SmolVLA, pi0.5 or GR00T | an LLM that picks one tool call per turn |
 | LLM calls per task | 0 | none, but one inference per chunk of motion, on a GPU | about ten in the run in Roboglot's README |
 | Good at | the tasks it was built for: fast and repeatable | contact and motion it was trained on | new tasks, planning, judging |
-| In Roboglot today | not yet: a program a person writes runs once the parts in Status are in, and no loop writes one | present, never run on a real arm | present, run on a real SO-101 |
+| In Roboglot today | present for a program a person writes, served to the arm after its check, never run on a real arm. No loop writes one | present, never run on a real arm | present, run on a real SO-101 |
 
 - **The cheapest level that claims the task goes first,** and a level hands up only on evidence: a
   program that returns failed, a check that fails, or a person's verdict.
