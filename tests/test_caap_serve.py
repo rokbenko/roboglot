@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import errno
 import importlib.metadata
 import json
 import math
@@ -45,9 +46,16 @@ import roboglot_lerobot.source
 from roboglot import cli
 from roboglot.cli import app
 from roboglot.glotfile.schema import DEFAULT_SEGMENT_S
-from roboglot.registry import RegistryError, check_name
+from roboglot.registry import Registry, RegistryError, check_name
 from roboglot_caap import served
-from roboglot_caap.cell import Cell, CellSenses, cap_speed, load_cell
+from roboglot_caap.cell import (
+    Cell,
+    CellSenses,
+    cap_speed,
+    load_cell,
+    pose_said,
+    registered_rest_pose,
+)
 from roboglot_caap.cell import read as cell_read
 from roboglot_caap.passes import (
     ArmCode,
@@ -232,9 +240,11 @@ def _ready(
 def _pass(
     cell: Cell, name: str, text: str | bytes, *, segment_s: float = SEGMENT_S, **kw: Any
 ) -> None:
-    """A pass of `text` on `cell` against a segment of `segment_s`, by the check's own writer:
-    the one place this file writes passes but one, the test that plays a program the check
-    itself passed, so a change to the record is one edit here."""
+    """A pass of `text` on `cell` against a segment of `segment_s`, by the check's own writer,
+    from the arm's rest pose as the registry records it now, as the check plays it, unless `kw`
+    gives another: the one place this file writes passes but one, the test that plays a program
+    the check itself passed, so a change to the record is one edit here."""
+    kw.setdefault("rest_pose", registered_rest_pose(cell.robot, cell.registry))
     record_pass(
         cell,
         program=f"{name}.py",
@@ -474,7 +484,7 @@ async def test_a_program_the_check_passed_plays_through_the_server_with_the_cell
     checked = await asyncio.to_thread(runner.invoke, app, argv, env={"COLUMNS": str(WIDE)})
     assert checked.exit_code == 0, checked.output
     cell = load_cell(ROBOT, registry_dir=base)
-    found = latest_pass(program_sha256(SEES), cell)
+    found = latest_pass(program_sha256(SEES), cell, rest_pose=None)
     assert found is not None and found.segment_s == DEFAULT_SEGMENT_S, found
     with serving(_options(base, folder)) as seam:
         assert isinstance(seam.programs.runners["sees"].senses, CellSenses)
@@ -791,9 +801,10 @@ def test_each_file_is_read_once_and_its_text_kept_from_the_start(
 def test_the_start_says_the_cell_and_each_program_with_its_hash_and_its_pass_s_segment(
     tmp_path: Path, anywhere: Table
 ) -> None:
-    """And the roboglot-caap, roboglot-lerobot and LeRobot every pass is held to, which what the
-    server loaded has no room for: the record's line a program keeps the start of the two
-    sha256s alone. LeRobot's row says where it is not installed."""
+    """And the rest pose, the roboglot-caap, roboglot-lerobot and LeRobot every pass is held to,
+    which what the server loaded has no room for: the record's line a program keeps the start of
+    the two sha256s alone. The rest pose's row says where the registry records none, and
+    LeRobot's where it is not installed."""
     base, folder = _ready(tmp_path, {"here": DONE}, segment_s=12.5)
     cell = load_cell(ROBOT, registry_dir=base)
     _text(folder / "there.py", MOVE_AND_BACK)
@@ -804,6 +815,7 @@ def test_the_start_says_the_cell_and_each_program_with_its_hash_and_its_pass_s_s
         assert isinstance(built, served.ServedPrograms)
         assert built.start_rows == (
             ("cell", f"{ROBOT}'s, {cell.path}, sha256:{cell.sha256}"),
+            ("rest pose", "none recorded"),
             ("roboglot-caap", caap_version()),
             ("roboglot-lerobot", under.roboglot_lerobot),
             ("lerobot", "not installed" if under.lerobot is None else under.lerobot),
@@ -997,7 +1009,7 @@ def test_what_the_server_loaded_fits_the_wire_with_the_longest_names(
     (line,) = info.loaded
     assert line == _loaded(name, DONE, cell) and len(line) <= wire.MAX_TEXT_CHARS, len(line)
     assert len(robot) > len(ROBOT) and len(robot) + len(name) > wire.MAX_TEXT_CHARS // 2
-    (_, cell_row), _, _, _, (_, program_row) = built.start_rows
+    (_, cell_row), _, _, _, _, (_, program_row) = built.start_rows
     assert cell.sha256 in cell_row and program_sha256(DONE) in program_row, built.start_rows
 
 
@@ -1053,8 +1065,9 @@ def test_a_program_with_no_pass_is_refused_with_the_command_that_gives_one(
     lerobot = "no lerobot installed" if under.lerobot is None else f"lerobot {under.lerobot}"
     assert said.startswith(
         f"here.py and yonder.py have not passed roboglot caap check on {ROBOT}'s cell as it is "
-        f"now, by roboglot-caap {version} with roboglot-lerobot {under.roboglot_lerobot} and "
-        f"{lerobot}, and a program reaches the arm only once it has: run "
+        f"now, with no rest pose recorded for {ROBOT}, by roboglot-caap {version} with "
+        f"roboglot-lerobot {under.roboglot_lerobot} and {lerobot}, and a program reaches the arm "
+        "only once it has: run "
     ), said
     registry = f'"{base}"' if " " in str(base) else str(base)
     for name in ("here", "yonder"):
@@ -1152,8 +1165,8 @@ def test_a_pass_over_other_code_under_the_arm_opens_no_server(
     _pass(cell, "here", DONE, arm=checked)
     refused = _refused(_options(base, folder))
     assert refused.startswith(
-        f"here.py has not passed roboglot caap check on {ROBOT}'s cell as it is now, by "
-        f"roboglot-caap {caap_version()} {said}"
+        f"here.py has not passed roboglot caap check on {ROBOT}'s cell as it is now, with no rest "
+        f"pose recorded for {ROBOT}, by roboglot-caap {caap_version()} {said}"
     ), refused
     assert reads == [serving], "read once, at the start"
     _pass(cell, "here", DONE, arm=serving)
@@ -1162,19 +1175,110 @@ def test_a_pass_over_other_code_under_the_arm_opens_no_server(
     assert isinstance(built, served.ServedPrograms) and set(built.runners) == {"here"}
 
 
-def test_a_pass_written_before_the_record_named_the_code_under_the_arm_opens_no_server(
-    tmp_path: Path, anywhere: Table
+@pytest.mark.parametrize(
+    "named",
+    [("roboglot_lerobot", "lerobot"), ("rest_pose",)],
+    ids=["the code under the arm", "the rest pose"],
+)
+def test_a_pass_written_before_the_record_named_the_code_under_the_arm_or_the_rest_pose_is_none(
+    tmp_path: Path, anywhere: Table, named: tuple[str, ...]
 ) -> None:
-    """A line of the record without roboglot-lerobot and LeRobot vouches for nothing, as any line
-    that is not a whole pass: its program is refused with the command that gives a pass."""
+    """A line of the record without roboglot-lerobot and LeRobot, or without the rest pose its
+    check played from, vouches for nothing, as any line that is not a whole pass, though the arm
+    here has no rest pose, which the line's missing one would read as: its program is refused
+    with the command that gives a pass."""
     base, folder = _ready(tmp_path, {"here": DONE})
     record = passes_path(load_cell(ROBOT, registry_dir=base).registry)
     line = json.loads(record.read_bytes())
-    before = {k: v for k, v in line.items() if k not in ("roboglot_lerobot", "lerobot")}
+    assert set(named) <= set(line) and line["rest_pose"] is None, line
+    before = {k: v for k, v in line.items() if k not in named}
     record.write_bytes(json.dumps(before).encode() + b"\n")
     said = _refused(_options(base, folder))
     unpassed = f"here.py has not passed roboglot caap check on {ROBOT}'s cell as it is now"
     assert said.startswith(unpassed) and "run roboglot caap check" in said, said
+
+
+REST_POSE = {joint: float(angle) for joint, angle in REST.items() if joint != "gripper"}
+"""A rest pose of the five body joints, as the mock arm rests."""
+
+
+@pytest.mark.parametrize(
+    ("checked", "recorded"),
+    [
+        (REST_POSE | {"elbow_flex": math.nextafter(REST_POSE["elbow_flex"], math.inf)}, REST_POSE),
+        ({**REST_POSE, "gripper": 0.0}, REST_POSE),
+        (None, REST_POSE),
+        (REST_POSE, None),
+    ],
+    ids=["another pose", "a joint more", "checked with none", "served with none"],
+)
+def test_a_pass_from_another_rest_pose_opens_no_server(
+    tmp_path: Path,
+    anywhere: Table,
+    checked: dict[str, float] | None,
+    recorded: dict[str, float] | None,
+) -> None:
+    """A pass names the rest pose its check played from, and a server holds every pass to the
+    arm's rest pose as the registry records it at its start, where a run starts the program: a
+    pass from another, from none where the registry records one, or from one where it records
+    none, opens no server, and the refusal names the pose it is held to. A pass from the
+    registry's own then opens it, and the start says the pose."""
+    rested = {} if recorded is None else {"rest_pose": recorded}
+    base, folder = _ready(tmp_path, {"here": DONE}, passed=[], **rested)
+    cell = load_cell(ROBOT, registry_dir=base)
+    _pass(cell, "here", DONE, rest_pose=checked)
+    said = _refused(_options(base, folder))
+    held = (
+        f"with no rest pose recorded for {ROBOT}"
+        if recorded is None
+        else f"from {ROBOT}'s rest pose as the registry records it now ({pose_said(recorded)})"
+    )
+    assert said.startswith(
+        f"here.py has not passed roboglot caap check on {ROBOT}'s cell as it is now, {held}, by "
+        "roboglot-caap "
+    ), said
+    _pass(cell, "here", DONE)
+    built, _ = S.served_policy(_options(base, folder))
+    built.close()
+    assert isinstance(built, served.ServedPrograms) and set(built.runners) == {"here"}
+    assert built.rest_pose == recorded
+    shown = "none recorded" if recorded is None else pose_said(recorded)
+    assert ("rest pose", shown) in built.start_rows, built.start_rows
+
+
+UNREAD = {
+    "in the registry's words": (
+        cell_read.CellError(None, [cell_read.Problem("", "the registry could not be read")]),
+        "the registry could not be read",
+    ),
+    "in the system's": (PermissionError(errno.EACCES, "Access is denied"), "Access is denied"),
+}
+"""A registry that cannot say the arm's rest pose, as the cell's reader says so or as the system
+does, a file held open while another program replaces it on Windows, and the words each gives."""
+
+
+def _unread(error: Exception) -> Any:
+    def unread(robot: str, registry_dir: Any = None) -> dict[str, float] | None:
+        raise error
+
+    return unread
+
+
+@pytest.mark.parametrize("how", list(UNREAD))
+def test_a_registry_that_cannot_say_the_rest_pose_opens_no_server(
+    tmp_path: Path, anywhere: Table, monkeypatch: pytest.MonkeyPatch, how: str
+) -> None:
+    """Read once its cell is, from the registry the cell is under: where the registry cannot say
+    it, no pass can be held to it, and the refusal says why in the registry's words, or the
+    system's."""
+    base, folder = _ready(tmp_path, {"here": DONE})
+    error, why = UNREAD[how]
+    monkeypatch.setattr(served, "registered_rest_pose", _unread(error))
+    said = _refused(_options(base, folder))
+    assert said == (
+        f"{ROBOT}'s rest pose could not be read from the registry, so no pass can be held to it: "
+        f"{why}"
+    ), said
 
 
 @pytest.mark.parametrize("how", ["changed", "unreadable", "no version"])
@@ -1244,8 +1348,8 @@ def test_the_passes_are_held_to_the_roboglot_caap_read_once_at_the_start(
     _pass(cell, "there", EDITED, version=changed)
     said = _refused(_options(base, folder))
     assert said.startswith(
-        f"there.py has not passed roboglot caap check on {ROBOT}'s cell as it is now, by "
-        f"roboglot-caap {started}"
+        f"there.py has not passed roboglot caap check on {ROBOT}'s cell as it is now, with no "
+        f"rest pose recorded for {ROBOT}, by roboglot-caap {started}"
     ), said
 
 
@@ -1582,31 +1686,61 @@ CHANGED = {
         "the arm's cell is gone since the server started: write it again, check the programs on "
         "it and start the server again"
     ),
+    "rest pose": (
+        "the arm's rest pose changed in the registry since the server started: check the "
+        "programs from it again and start the server again"
+    ),
+    "no arm": (
+        f"the arm's rest pose could not be read from the registry (no robot called '{ROBOT}' is "
+        "registered): check the programs again and start the server again"
+    ),
+    "unreadable registry": (
+        "the arm's rest pose could not be read from the registry (Access is denied): check the "
+        "programs again and start the server again"
+    ),
+    "registry not text": (
+        "the arm's rest pose could not be read from the registry (UnicodeDecodeError): check the "
+        "programs again and start the server again"
+    ),
 }
-"""Why a segment is refused once its server's code or cell is not on disk as it was at the
-start, by what changed."""
+"""Why a segment is refused once its server's code, cell or rest pose is not on disk as it was
+at the start, by what changed."""
 
 
 def _change(what: str, base: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Change on disk what a server of programs on `base`'s arm read at its start: its
-    roboglot-caap, as a checkout switched under it would, its arm's cell, measured again, or the
-    cell's file, taken away."""
+    roboglot-caap, as a checkout switched under it would, its arm's cell, measured again, the
+    cell's file, taken away, the arm's rest pose, recorded where there was none, the arm
+    itself, taken out of the registry, or the registry's file, which the system will not read, or
+    which a byte that is no UTF-8 text now starts, and the registry reads with no word of its
+    own."""
     if what == "code":
         monkeypatch.setattr(served, "caap_version", lambda: "0.37.0+src.000000000000")
     elif what == "cell":
         _write(base, _arm_cell(speeds={"arm_deg_s": 30.0, "gripper_per_s": 30.0}))
-    else:
+    elif what == "no cell":
         load_cell(ROBOT, registry_dir=base).path.unlink()
+    elif what == "rest pose":
+        Registry(base).update_robot(ROBOT, {"rest_pose": REST_POSE})
+    elif what == "unreadable registry":
+        error, _ = UNREAD["in the system's"]
+        monkeypatch.setattr(served, "registered_rest_pose", _unread(error))
+    elif what == "registry not text":
+        robots = Registry(base).robots_path
+        robots.write_bytes(b"\xff" + robots.read_bytes())
+    else:
+        Registry(base).remove_robot(ROBOT, force=True)
 
 
 @pytest.mark.parametrize("what", list(CHANGED))
-def test_a_segment_is_refused_once_the_code_or_the_cell_changed_on_disk_since_the_start(
+def test_a_segment_is_refused_once_the_code_the_cell_or_the_rest_pose_changed_since_the_start(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, what: str
 ) -> None:
-    """A pass names the code and the cell a program was checked with, and what a program plays
-    with is loaded from disk, the sandbox's child at every episode. So every segment's reset
-    reads both again, and once either has changed it stops the program that runs, with the
-    reason, and refuses the segment, whichever program it names."""
+    """A pass names the code, the cell and the rest pose a program was checked with, and what a
+    program plays with is loaded from disk, the sandbox's child at every episode, and played from
+    the rest pose the registry records. So every segment's reset reads the three again, and once
+    any has changed it stops the program that runs, with the reason, and refuses the segment,
+    whichever program it names."""
     base = _registry(tmp_path / "registry")
     _write(base, _arm_cell())
     cell = load_cell(ROBOT, registry_dir=base)
@@ -1628,7 +1762,7 @@ def test_a_segment_is_refused_once_the_code_or_the_cell_changed_on_disk_since_th
 
 
 @pytest.mark.parametrize("what", list(CHANGED))
-def test_the_arm_s_reset_is_refused_in_words_once_its_server_s_code_or_cell_changed(
+def test_the_arm_s_reset_is_refused_in_words_once_its_server_s_code_cell_or_rest_changed(
     tmp_path: Path, anywhere: Table, monkeypatch: pytest.MonkeyPatch, what: str
 ) -> None:
     """As the arm's client shows it, inside the 200 characters it shows of a refusal, and with no

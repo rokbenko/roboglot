@@ -50,8 +50,9 @@ TEMPLATE = string.Template(
 version: $version
 robot: $robot
 
-# home is where go_home() takes the arm and a check starts a program, and look where look() looks
-# from: move the arm there and copy all six joints from report_state().
+# home is where go_home() takes the arm and a check plays a program from first, before it plays
+# it from the arm's rest pose, where a run starts it, and look where look() looks from: move the
+# arm there and copy all six joints from report_state().
 poses:
   home:
     shoulder_pan:

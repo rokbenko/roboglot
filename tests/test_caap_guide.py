@@ -52,6 +52,7 @@ from __future__ import annotations
 import ast
 import dataclasses
 import difflib
+import json
 import os
 import re
 import shlex
@@ -83,6 +84,7 @@ from roboglot_lerobot import real
 from roboglot_lerobot.follower import FollowerConfig
 from roboglot_lerobot.mock import REST
 from roboglot_lerobot.real import LeRobotReal
+from roboglot_lerobot.verbs import TOL_DEG
 from tests.caap_helpers import skip_where_the_host_refuses
 
 REPO = Path(__file__).resolve().parents[1]
@@ -119,7 +121,9 @@ MASKS = (
     re.compile(r"(?<=^roboglot-lerobot )\s*\S+$"),
     re.compile(r"(?<=^lerobot )\s*(?:not installed|\d\S*)$"),
 )
-ARM_S = re.compile(r"(?:passed: |after )(\d+\.\d) s of the arm's time")
+ARM_S = re.compile(r"(?:passed from (.+?): | after )(\d+\.\d) s of the arm's time")
+"""The arm's time a check's verdict on a play says, with where the play started, or the server's
+line on how a program ended says, with no start."""
 SERVE_S = 120.0
 """The longest the server may take, on the wall's clock, to start or to say a program ended."""
 HARDWARE = ("lerobot", "rustypot", "serial", "scservo_sdk", "dynamixel_sdk", "cv2")
@@ -295,11 +299,13 @@ def _run_as_quoted(
     return printed
 
 
-def _arm_s(lines: list[str]) -> float:
-    """The arm's time that a check's verdict, or the server's line on how a program ended, says
-    the program took."""
-    found = [float(m.group(1)) for line in lines if (m := ARM_S.search(line))]
-    assert len(found) == 1, lines
+def _arm_s(lines: list[str], start: str | None = None) -> float:
+    """The arm's time that a check's verdict on its play from `start` says the program took,
+    `start` as the verdict says it, or the server's line on how a program ended, for None."""
+    found = [
+        float(m.group(2)) for line in lines if (m := ARM_S.search(line)) and m.group(1) == start
+    ]
+    assert len(found) == 1, (start, lines)
     return found[0]
 
 
@@ -495,7 +501,20 @@ def test_the_figures_the_walk_through_reads_off_its_files_and_outputs_are_theirs
     )
     first = refused[next(iter(refused))]
     counts, times = {2: "two", 3: "three", 4: "four"}, {1: "once", 2: "twice"}
+    # the walk-through's arm rests more than the warning's distance inside every end
+    inside = min(
+        min(float(REST[joint]) - lo, hi - float(REST[joint]))
+        for joint, (lo, hi) in cell["travel"].items()
+        if joint != "gripper"
+    )
+    assert inside > TOL_DEG, inside
     said = {
+        "02.": [
+            f"or {TOL_DEG:g} degrees or less inside an end",
+            f"where the joint reads more than {real.OUT_OF_RANGE_DEG:g} degrees outside",
+            f"record a rest pose more than {TOL_DEG:g} degrees inside it",
+            f"The test arm's rest pose is more than {TOL_DEG:g} degrees inside every end",
+        ],
         "03.": [f"at the test cell's {speed} degrees a second"],
         "05.": [
             f"The jaws end at yaw {yaws.pop()} where the program asked for 0",
@@ -529,8 +548,9 @@ def test_the_walk_through_runs_as_written(tmp_path: Path, monkeypatch: pytest.Mo
     assert registry.base == home / ".roboglot", "the registry is not where a person's is"
     quotes = _Quotes()
 
-    # 01: the arm registered by name as lerobot:real, with its rest pose; nothing opens its port
-    rest = {joint: float(REST[joint]) for joint in JOINTS if joint != "gripper"}
+    # 01: the arm registered by name as lerobot:real, with its rest pose as `roboglot robot
+    # rest-pose` records one, every joint the arm reads; nothing opens its port
+    rest = {joint: float(REST[joint]) for joint in JOINTS}
     registry.add_robot(RobotEntry(name=ROBOT, spec="lerobot:real", address="COM9", rest_pose=rest))
     work = tmp_path / "work"
     work.mkdir()
@@ -564,7 +584,7 @@ def test_the_walk_through_runs_as_written(tmp_path: Path, monkeypatch: pytest.Mo
 
     # 06 and 07: the server in a second terminal, and the run in the first, on the dry run's
     # arm, which stands at its rest pose as a run finds it
-    worlds = _simulated_arm(monkeypatch, load_cell(ROBOT), tuple(float(REST[j]) for j in JOINTS))
+    worlds = _simulated_arm(monkeypatch, load_cell(ROBOT), tuple(rest[j] for j in JOINTS))
     monkeypatch.setattr(cli, "_can_prompt", lambda: True)  # a person at a terminal answers
     serve, _ = _quoted("policy serve")
     with _Server(serve) as server:
@@ -578,8 +598,13 @@ def test_the_walk_through_runs_as_written(tmp_path: Path, monkeypatch: pytest.Mo
         quotes.hold("policy serve", _plain("\n".join(said), home))
     assert len(worlds) == 1
     assert worlds[0].truth()["in_bowl"], worlds[0].truth()
-    # 06 says so: the program took longer on the arm than in its check, from the rest pose
-    assert _arm_s(said[-1:]) > _arm_s(checked), (said[-1], checked)
+    # 06 says so: the program took longer on the arm than in the check's play from the cell's
+    # home, and a little less than in its play from the arm's rest pose, where the run started
+    # it too, since the check counts its segment from start to end and the server from the
+    # program's first request to its last
+    from_home = _arm_s(checked, "the cell's home")
+    from_rest = _arm_s(checked, f"{ROBOT}'s rest pose")
+    assert from_home < _arm_s(said[-1:]) < from_rest, (said[-1], checked)
 
     # ball_in_cup.py: CaaP's seed and its task file, its check, the server started again, and
     # the run the guide gives
@@ -594,6 +619,11 @@ def test_the_walk_through_runs_as_written(tmp_path: Path, monkeypatch: pytest.Mo
     assert len(worlds) == 2
     assert worlds[1].truth()["in_bowl"], worlds[1].truth()
 
+    # a pass for each program, from both poses, held to the rest pose the run started from
     passes = (registry.base / "caap" / "passes.jsonl").read_text(encoding="utf-8")
-    assert passes.count('"ending": "done"') == 2, passes
+    passed = [json.loads(line) for line in passes.splitlines()]
+    assert [p["program"] for p in passed] == ["pick_and_place.py", "ball_in_cup.py"], passes
+    for found in passed:
+        assert found["rest_pose"] == rest, found
+        assert [found["summary"][play]["ending"] for play in ("home", "rest")] == ["done"] * 2
     quotes.done()

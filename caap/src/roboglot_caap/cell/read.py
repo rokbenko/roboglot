@@ -57,7 +57,9 @@ Reading is strict, as the registry's is, because a value read wrong moves an arm
 does not name, a key given twice, a value that is not a number and every gap are each a problem
 that names the file and the field, and a cell with any problem is no cell: `load_cell` raises
 `CellError`, and nothing is ever filled in for a gap. `inspect_cell` gives every problem at once,
-with whatever the chain can place already, for `roboglot caap cell show`.
+with whatever the chain can place already, for `roboglot caap cell show`, and each joint the arm's
+rest pose in the registry puts outside its travel or near an end (`rest_at_edges`), which is a
+warning and no problem: the pose is the registry's, and a cell is whole without it.
 """
 
 from __future__ import annotations
@@ -70,7 +72,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import MappingProxyType
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import yaml
 
@@ -79,6 +81,9 @@ from roboglot_caap.so101 import chain
 from roboglot_caap.so101.kinematics import POCKET_OFFSET_SITE_M, JointMap, Kinematics
 from roboglot_caap.so101.skills import DEFAULT_YAW_PERIOD_DEG, YAW_PERIODS
 from roboglot_caap.so101.types import JOINTS
+
+if TYPE_CHECKING:
+    from roboglot.registry import RobotEntry
 
 VERSION = 1
 """The format this roboglot-caap reads, which every cell says as its `version`."""
@@ -401,6 +406,24 @@ def arm_registry(robot: str, registry_dir: str | Path | None = None) -> Path:
     registered SO-101 driven as `lerobot:real`. Anything else is a `CellError`, in the registry's
     own words where it has them: a name that is no robot's, a robot that is not there, a registry a
     project's `.env` chose, which nothing reads, or a robot of another kind."""
+    return _arm_entry(robot, registry_dir)[0]
+
+
+def registered_rest_pose(
+    robot: str, registry_dir: str | Path | None = None
+) -> dict[str, float] | None:
+    """`robot`'s rest pose as the registry records it now, each joint's angle in degrees as
+    `roboglot robot rest-pose` read it off the arm, or None where it records none. A run on the
+    arm starts a program there, so the check plays it from there too, as recorded, and a pass
+    names it (`roboglot_caap.passes`). Read afresh at every call, from the registry `robot`'s
+    cell is under, which is a `CellError` as for `arm_registry` where it no longer says `robot`
+    is a registered SO-101."""
+    _, entry = _arm_entry(robot, registry_dir)
+    return None if entry.rest_pose is None else dict(entry.rest_pose)
+
+
+def _arm_entry(robot: str, registry_dir: str | Path | None = None) -> tuple[Path, RobotEntry]:
+    """The registry dir and `robot`'s entry in it, checked as `arm_registry` says."""
     from roboglot.registry import Registry, RegistryError, check_name
     from roboglot_lerobot.arms import ROBOT_TYPE
 
@@ -428,7 +451,7 @@ def arm_registry(robot: str, registry_dir: str | Path | None = None) -> Path:
             f"{robot} is a name Windows keeps for a device, so {robot}.yaml would open the device "
             "rather than a file: register the arm under another name for its cell",
         )
-    return registry.base
+    return registry.base, entry
 
 
 def cell_path(robot: str, registry: Path) -> Path:
@@ -569,6 +592,9 @@ class _Reading:
     offset_deg: tuple[float, ...] | None = None
     tool_offset_m: tuple[float, float, float] | None = None
     travel: dict[str, tuple[float, float]] | None = None
+    joint_travel: dict[str, tuple[float, float]] = field(default_factory=dict)
+    """Each joint's travel that read right, whether every joint's did or not, for the rest pose's
+    warning (`rest_at_edges`); `travel` is the whole block, or None."""
     workspace: dict[str, tuple[float, float]] | None = None
     marks: dict[str, Mark] = field(default_factory=dict)
     mark_count: int = 0
@@ -803,8 +829,9 @@ def _read_travel(reading: _Reading, top: dict[str, Any]) -> None:
             )
             continue
         travel[joint] = span
+    reading.joint_travel = travel
     if len(travel) == len(JOINTS):
-        reading.travel = travel
+        reading.travel = dict(travel)
 
 
 def _read_chain(reading: _Reading, top: dict[str, Any]) -> None:
@@ -1287,6 +1314,110 @@ def _fit(reading: _Reading) -> tuple[Fit | None, str]:
 
 
 @dataclass(frozen=True)
+class RestAtEdge:
+    """A body joint the arm's rest pose, as the registry records it, puts outside its travel in
+    the cell, or inside it but within `roboglot_lerobot.verbs.TOL_DEG` of an end: the `joint`,
+    its angle in the rest pose (`rest_deg`), its travel in the cell (`travel`), and how far inside
+    the nearer end it is (`inside_deg`), None where it is outside."""
+
+    joint: str
+    rest_deg: float
+    travel: tuple[float, float]
+    inside_deg: float | None
+
+    @property
+    def outside(self) -> bool:
+        return self.inside_deg is None
+
+    def said(self) -> str:
+        """The joint's angle against its travel, as a sentence says it after the joint and a verb:
+        `at -100.9, outside its travel of -100..100`, or `at 96.4, 0.4 degrees inside its travel
+        of -96.8..96.8`. Every number as the cell's problems print one (`_num`), so an angle just
+        past an end never reads as the end, and the distance inside to a tenth, unless a tenth
+        would make it none."""
+        lo, hi = self.travel
+        span = f"{_num(lo)}..{_num(hi)}"
+        at = f"at {_num(self.rest_deg)}"
+        if self.inside_deg is None:
+            return f"{at}, outside its travel of {span}"
+        if self.inside_deg == 0:
+            return f"{at}, the end of its travel of {span}"
+        by = f"{self.inside_deg:.1f}"
+        if float(by) == 0:
+            by = _num(self.inside_deg)
+        return f"{at}, {by} degrees inside its travel of {span}"
+
+
+def rest_at_edges(
+    rest_pose: Mapping[str, float] | None, travel: Mapping[str, tuple[float, float]]
+) -> tuple[RestAtEdge, ...]:
+    """Each body joint of `rest_pose` outside its travel in `travel`, or inside it but within
+    `TOL_DEG` of an end, in the pose's order (`RestAtEdge`); none for no rest pose, and none for
+    a joint `travel` has no travel for.
+
+    A run on the arm starts a program from the rest pose, and Roboglot leaves a joint that reads
+    outside its travel out of every goal a program sends (`LeRobotReal._policy_goals`), so a
+    program started there cannot move it: the first move that needs it stalls, or the segment
+    does not start at all where the joint reads more than `roboglot_lerobot.real.OUT_OF_RANGE_DEG`
+    outside (`LeRobotReal._start_refusal`). A joint inside its travel
+    by `TOL_DEG` or less can read outside it there too: the arm counts as at rest with each body
+    joint that far from its pose (`roboglot_lerobot.verbs.joint_at_rest`). The gripper is never
+    judged, as a rest move never drives it (`roboglot_lerobot.verbs.rest_goal`)."""
+    from roboglot_lerobot.verbs import TOL_DEG, rest_goal
+
+    if rest_pose is None:
+        return ()
+    found: list[RestAtEdge] = []
+    for joint, angle in rest_goal(dict(rest_pose)).items():
+        span = travel.get(joint)
+        if span is None:
+            continue
+        lo, hi = span
+        if not lo <= angle <= hi:
+            found.append(RestAtEdge(joint, angle, (lo, hi), None))
+            continue
+        inside = min(angle - lo, hi - angle)
+        if inside <= TOL_DEG:
+            found.append(RestAtEdge(joint, angle, (lo, hi), inside))
+    return tuple(found)
+
+
+def pose_said(rest_pose: Mapping[str, float]) -> str:
+    """A rest pose, each joint and its angle in the registry's order, every angle as short as it
+    reads exactly (`_num`): `shoulder_pan 0, shoulder_lift -90`."""
+    return ", ".join(f"{joint} {_num(float(angle))}" for joint, angle in rest_pose.items())
+
+
+def rest_warning(robot: str, edges: Sequence[RestAtEdge]) -> str | None:
+    """What `roboglot caap cell show` warns of `robot`'s rest pose where it puts a joint at an
+    edge of its travel (`rest_at_edges`), or None where it puts none there: each joint, its angle
+    and its travel, outside it or how far inside, what follows for a run, and what to do."""
+    from roboglot_lerobot.real import OUT_OF_RANGE_DEG
+    from roboglot_lerobot.verbs import TOL_DEG
+
+    if not edges:
+        return None
+    parts = [f"{edge.joint} {edge.said()}" for edge in edges]
+    joints = parts[0] if len(parts) == 1 else "; ".join(parts[:-1]) + "; and " + parts[-1]
+    near = ""
+    if not all(edge.outside for edge in edges):
+        near = (
+            f"With the arm at rest, a joint can read up to {TOL_DEG:g} degrees from its pose, so "
+            "one that close to an end can read outside its travel. "
+        )
+    return (
+        f"{robot}'s rest pose puts {joints}. {near}A program cannot move a joint that reads "
+        "outside its travel, since Roboglot leaves it out of every goal a program sends, so a "
+        "run that starts from the rest pose with one there stalls on the first move that needs "
+        "it, or refuses to start the program at all where the joint reads more than "
+        f"{OUT_OF_RANGE_DEG:g} degrees outside. Calibrate the arm again with the fold inside the "
+        "travel (lerobot-calibrate) and give the cell the travel roboglot doctor then prints, or "
+        f"record a rest pose more than {TOL_DEG:g} degrees inside the travel (roboglot robot "
+        f"rest-pose {robot})"
+    )
+
+
+@dataclass(frozen=True)
 class CellReport:
     """What `inspect_cell` found: the file and its sha256, every problem, and where the chain puts
     the jaws' tip for each pose, spot and mark it can place (None for one it cannot yet, while its
@@ -1296,7 +1427,9 @@ class CellReport:
     measured. `fit` is the marks' fit, or None and `fit_note` saying why there is none. `cell` is
     the cell when there is no problem, else None. `yaw_period_deg` is the cell's yaw period, or
     None where it gives one wrong, and `yaw_period_default` says it is the default, a half turn,
-    because the cell leaves it out."""
+    because the cell leaves it out. `rest_at_edges` is each body joint the arm's rest pose puts
+    outside its travel or near an end (`rest_at_edges`), which is no problem of the cell's: a
+    warning, which leaves the cell whole."""
 
     robot: str
     path: Path
@@ -1315,6 +1448,7 @@ class CellReport:
     cell: Cell | None
     yaw_period_deg: float | None = None
     yaw_period_default: bool = False
+    rest_at_edges: tuple[RestAtEdge, ...] = ()
 
     @property
     def ok(self) -> bool:
@@ -1362,15 +1496,26 @@ class CellReport:
             },
             "fit": None if self.fit is None else self.fit.to_json(),
             "fit_note": self.fit_note,
+            "rest_at_edges": [
+                {
+                    "joint": edge.joint,
+                    "rest_deg": edge.rest_deg,
+                    "travel": list(edge.travel),
+                    "outside": edge.outside,
+                    "inside_deg": edge.inside_deg,
+                }
+                for edge in self.rest_at_edges
+            ],
         }
 
 
 def inspect_cell(robot: str, *, registry_dir: str | Path | None = None) -> CellReport:
     """Read `robot`'s cell and say everything about it: every problem at once, the chain's tip for
-    whatever it can place, and the marks' fit. A robot that is not a registered SO-101, a cell
-    that is not there and a file that is not YAML are a `CellError`; a problem in a field is in
-    the report, and the report's cell is then None."""
-    registry = arm_registry(robot, registry_dir)
+    whatever it can place, the marks' fit, and each joint the arm's rest pose puts outside its
+    travel or near an end (`rest_at_edges`). A robot that is not a registered SO-101, a cell that
+    is not there and a file that is not YAML are a `CellError`; a problem in a field is in the
+    report, and the report's cell is then None."""
+    registry, entry = _arm_entry(robot, registry_dir)
     path = cell_path(robot, registry)
     try:
         raw = path.read_bytes()
@@ -1417,6 +1562,7 @@ def inspect_cell(robot: str, *, registry_dir: str | Path | None = None) -> CellR
         cell=None if reading.problems else _cell(reading, path, registry, sha256, spots),
         yaw_period_deg=reading.yaw_period_deg,
         yaw_period_default=reading.yaw_period_default,
+        rest_at_edges=rest_at_edges(entry.rest_pose, reading.joint_travel),
     )
 
 

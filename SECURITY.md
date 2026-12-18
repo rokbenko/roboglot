@@ -713,15 +713,18 @@ once, at its start, and prints its sha256 whole, and the run's record keeps its 
 digits. **A task file still executes nothing,** a program's included.
 
 **The server serves a file only where the same hash passed `roboglot caap check`** on the cell it
-read for `--robot`, by the roboglot-caap it runs, over the roboglot-lerobot and LeRobot it read at
-its start, and it refuses the next segment once that cell or roboglot-caap's source has changed
-on disk. The child that runs each episode says which roboglot-caap source it runs, and is sent no
-program unless it is the source the server loaded.
+read for `--robot`, from that arm's rest pose as the registry records it, by the roboglot-caap it
+runs, over the roboglot-lerobot and LeRobot it read at its start, and it refuses the next segment
+once that cell, that rest pose or roboglot-caap's source has changed on disk. The child that runs
+each episode says which roboglot-caap source it runs, and is sent no program unless it is the
+source the server loaded.
 
 A pass names roboglot-lerobot by its version and a digest of its source, since the step cap and
 the rules the loop drives the arm by are there, and LeRobot by its version, since it clamps each
 send and reads the joints on the arm. A pass checked where LeRobot is not installed holds only
-where it is not.
+where it is not. A pass names the rest pose its check played the program from too, as recorded,
+since a run starts the program there, and a joint the pose puts outside its travel is left out
+of every goal the program sends.
 
 **What the server cannot hold:**
 
@@ -731,7 +734,8 @@ where it is not.
   of its own install, loaded as it starts, and the server reads its own once, at its start. Run
   both from one install, and after an update check the programs again and start both again.
 * **The registry.** A pass is a line in the registry's `caap/passes.jsonl`, which only the check
-  writes, but whoever can write the registry can write a line there, and the server trusts it.
+  writes, but whoever can write the registry can write a line there, and the rest pose a pass is
+  held to, and the server trusts both.
 
 The server serves programs on loopback alone, never with `--behind-tls`, since the programs, the
 arm's cell and their passes are on the laptop beside the arm.
@@ -740,9 +744,9 @@ arm's cell and their passes are on the laptop beside the arm.
 
 * a program reaching a file, the network, a process or the arm's bus
 * a program running anywhere but a sandboxed child process
-* a program served whose hash has no pass in the record on the cell the server read, by the
-  roboglot-caap it runs over the roboglot-lerobot and LeRobot it read at its start, or served once
-  that cell or that source has changed on disk
+* a program served whose hash has no pass in the record on the cell the server read, from the
+  rest pose it read, by the roboglot-caap it runs over the roboglot-lerobot and LeRobot it read at
+  its start, or served once that cell, that rest pose or that source has changed on disk
 * a server of programs listening anywhere but loopback
 * a cap not holding on a system Roboglot supports.
 

@@ -2,10 +2,11 @@
 one rule a program's sha256 and the package's own source are hashed by (`roboglot_caap.hashing`).
 
 A pass lets a program reach an arm, so the key is the point: the program's bytes, the cell's bytes,
-the roboglot-caap that played it, its version and its own source, and the code under the arm,
-roboglot-lerobot's version and source and LeRobot's version, and a pass for anything else counts
-for nothing. A pass also says the segment it was checked against, which is the program's time on
-the arm. Every record here is under the test's own scratch registry.
+the arm's rest pose the program played from, the roboglot-caap that played it, its version and its
+own source, and the code under the arm, roboglot-lerobot's version and source and LeRobot's
+version, and a pass for anything else counts for nothing. A pass also says the segment it was
+checked against, which is the program's time on the arm. Every record here is under the test's own
+scratch registry.
 """
 
 from __future__ import annotations
@@ -51,6 +52,7 @@ from roboglot_caap.passes import (
 )
 from roboglot_caap.runner import program as runner_program
 from roboglot_caap.so101.dryrun import episode
+from roboglot_lerobot.mock import REST
 from tests.test_caap_cell import ROBOT, _cell, _registry, _write
 
 SOURCE = "def main():\n    home()\n    return 'done'\n"
@@ -59,6 +61,9 @@ SEGMENT = 12.5
 SUMMARY = {"ended": "done", "steps": 12, "time_s": 4.5}
 ARM = ArmCode(roboglot_lerobot="1.2.3+src.0123456789ab", lerobot="0.7.1")
 """Code under the arm no install has, for the passes that name it."""
+POSE = {joint: float(angle) for joint, angle in REST.items()}
+"""The rest pose the passes here played from: the mock arm's, every joint as the registry keeps
+one that `roboglot robot rest-pose` recorded, the gripper among them."""
 
 
 @pytest.fixture
@@ -77,11 +82,13 @@ def _record(
     segment_s: float = SEGMENT,
     arm: ArmCode | None = None,
     at: datetime | None = None,
+    rest_pose: Mapping[str, float] | None = POSE,
 ) -> Pass:
     return record_pass(
         cell,
         program=program,
         program_sha256=program_sha256(source),
+        rest_pose=rest_pose,
         segment_s=segment_s,
         summary=summary,
         version=VERSION,
@@ -104,6 +111,7 @@ def test_a_pass_is_one_json_line_under_the_registry_and_holds_for_what_it_names(
         "program": "home.py",
         "cell_sha256": cell.sha256,
         "robot": ROBOT,
+        "rest_pose": POSE,
         "segment_s": SEGMENT,
         "version": VERSION,
         "roboglot_lerobot": under.roboglot_lerobot,
@@ -112,9 +120,12 @@ def test_a_pass_is_one_json_line_under_the_registry_and_holds_for_what_it_names(
         "summary": SUMMARY,
     }
     assert list(passes(cell.registry)) == [done]
-    assert has_passed(program_sha256(SOURCE), cell, version=VERSION)
-    assert latest_pass(program_sha256(SOURCE), cell, version=VERSION) == done
-    assert latest_pass(program_sha256(SOURCE), cell, version=VERSION, arm=under) == done
+    assert has_passed(program_sha256(SOURCE), cell, rest_pose=POSE, version=VERSION)
+    assert latest_pass(program_sha256(SOURCE), cell, rest_pose=POSE, version=VERSION) == done
+    assert (
+        latest_pass(program_sha256(SOURCE), cell, rest_pose=POSE, version=VERSION, arm=under)
+        == done
+    )
 
 
 def test_a_pass_on_another_program_cell_or_version_counts_for_nothing(cell: Cell) -> None:
@@ -122,14 +133,18 @@ def test_a_pass_on_another_program_cell_or_version_counts_for_nothing(cell: Cell
     on the old one has to pass again."""
     _record(cell)
     sha = program_sha256(SOURCE)
-    assert not has_passed(program_sha256(SOURCE + "# changed\n"), cell, version=VERSION)
-    assert not has_passed(sha, cell, version="1.2.4")
+    assert not has_passed(
+        program_sha256(SOURCE + "# changed\n"), cell, rest_pose=POSE, version=VERSION
+    )
+    assert not has_passed(sha, cell, rest_pose=POSE, version="1.2.4")
     _write(cell.registry, _cell(speeds={"arm_deg_s": 29.0, "gripper_per_s": 40.0}))
     measured_again = load_cell(ROBOT, registry_dir=cell.registry)
     assert measured_again.sha256 != cell.sha256
-    assert not has_passed(sha, measured_again, version=VERSION)
-    assert not has_passed(sha, dataclasses.replace(cell, robot="arm-02"), version=VERSION)
-    assert has_passed(sha, cell, version=VERSION)
+    assert not has_passed(sha, measured_again, rest_pose=POSE, version=VERSION)
+    assert not has_passed(
+        sha, dataclasses.replace(cell, robot="arm-02"), rest_pose=POSE, version=VERSION
+    )
+    assert has_passed(sha, cell, rest_pose=POSE, version=VERSION)
 
 
 def test_the_version_is_the_installed_roboglot_caap_and_its_source_unless_given(
@@ -142,6 +157,7 @@ def test_the_version_is_the_installed_roboglot_caap_and_its_source_unless_given(
         cell,
         program="home.py",
         program_sha256=program_sha256(SOURCE),
+        rest_pose=POSE,
         segment_s=SEGMENT,
         summary=SUMMARY,
     )
@@ -149,10 +165,12 @@ def test_the_version_is_the_installed_roboglot_caap_and_its_source_unless_given(
     digest = hashing.source_digest(package)[:SOURCE_HEX]
     assert done.version == caap_version() == f"{installed}+src.{digest}"
     assert re.fullmatch(rf"{re.escape(installed)}\+src\.[0-9a-f]{{{SOURCE_HEX}}}", done.version)
-    assert has_passed(program_sha256(SOURCE), cell)
-    assert not has_passed(program_sha256(SOURCE), cell, version=installed)
+    assert has_passed(program_sha256(SOURCE), cell, rest_pose=POSE)
+    assert not has_passed(program_sha256(SOURCE), cell, rest_pose=POSE, version=installed)
     changed = digest[:-1] + ("1" if digest[-1] == "0" else "0")
-    assert not has_passed(program_sha256(SOURCE), cell, version=f"{installed}+src.{changed}")
+    assert not has_passed(
+        program_sha256(SOURCE), cell, rest_pose=POSE, version=f"{installed}+src.{changed}"
+    )
 
 
 def test_the_code_under_the_arm_is_the_installed_roboglot_lerobot_and_lerobot_unless_given(
@@ -175,8 +193,8 @@ def test_the_code_under_the_arm_is_the_installed_roboglot_lerobot_and_lerobot_un
     assert arm_code() == ArmCode(roboglot_lerobot=f"{installed}+src.{digest}", lerobot=lerobot)
     done = _record(cell)
     assert (done.roboglot_lerobot, done.lerobot) == (f"{installed}+src.{digest}", lerobot)
-    assert has_passed(program_sha256(SOURCE), cell, version=VERSION, arm=arm_code())
-    assert not has_passed(program_sha256(SOURCE), cell, version=VERSION, arm=ARM)
+    assert has_passed(program_sha256(SOURCE), cell, rest_pose=POSE, version=VERSION, arm=arm_code())
+    assert not has_passed(program_sha256(SOURCE), cell, rest_pose=POSE, version=VERSION, arm=ARM)
 
 
 def test_roboglot_lerobot_is_held_to_the_source_its_process_loaded(
@@ -345,11 +363,11 @@ def test_a_pass_over_other_code_under_the_arm_counts_for_nothing(
     sha = program_sha256(SOURCE)
     ours = _record(cell, arm=ARM)
     assert (ours.roboglot_lerobot, ours.lerobot) == (ARM.roboglot_lerobot, ARM.lerobot)
-    assert latest_pass(sha, cell, version=VERSION, arm=ARM) == ours
-    assert latest_pass(sha, cell, version=VERSION, arm=other) is None
+    assert latest_pass(sha, cell, rest_pose=POSE, version=VERSION, arm=ARM) == ours
+    assert latest_pass(sha, cell, rest_pose=POSE, version=VERSION, arm=other) is None
     theirs = _record(cell, arm=other)
-    assert latest_pass(sha, cell, version=VERSION, arm=other) == theirs
-    assert latest_pass(sha, cell, version=VERSION, arm=ARM) == ours
+    assert latest_pass(sha, cell, rest_pose=POSE, version=VERSION, arm=other) == theirs
+    assert latest_pass(sha, cell, rest_pose=POSE, version=VERSION, arm=ARM) == ours
     assert list(passes(cell.registry)) == [ours, theirs]
 
 
@@ -363,7 +381,58 @@ def test_a_line_written_before_the_record_named_the_code_under_the_arm_is_no_pas
     before = {k: v for k, v in line.items() if k not in ("roboglot_lerobot", "lerobot")}
     passes_path(cell.registry).write_bytes(json.dumps(before).encode() + b"\n")
     assert list(passes(cell.registry)) == []
-    assert not has_passed(done.program_sha256, cell, version=VERSION)
+    assert not has_passed(done.program_sha256, cell, rest_pose=POSE, version=VERSION)
+
+
+def test_a_pass_names_the_rest_pose_it_played_from_and_holds_for_that_pose_alone(
+    cell: Cell,
+) -> None:
+    """A run starts a program from the arm's rest pose, so a pass names the pose the check played
+    it from, as the registry recorded it, or none, and holds for that pose alone: a joint moved by
+    any amount, a joint more or one fewer, or a pose where there was none, is another pose, and
+    the order the joints are written in is none of it."""
+    sha = program_sha256(SOURCE)
+    done = _record(cell)
+    assert done.rest_pose == POSE
+    assert latest_pass(sha, cell, rest_pose=POSE, version=VERSION) == done
+    assert latest_pass(sha, cell, rest_pose=dict(reversed(POSE.items())), version=VERSION) == done
+    joint = next(iter(POSE))
+    moved = {**POSE, joint: math.nextafter(POSE[joint], math.inf)}
+    fewer = {k: v for k, v in POSE.items() if k != joint}
+    for other in (moved, fewer, {**POSE, "elbow": 0.0}, None):
+        assert latest_pass(sha, cell, rest_pose=other, version=VERSION) is None, other
+    none = _record(cell, rest_pose=None)
+    assert none.rest_pose is None
+    assert latest_pass(sha, cell, rest_pose=None, version=VERSION) == none
+    assert latest_pass(sha, cell, rest_pose=POSE, version=VERSION) == done
+    line = json.loads(passes_path(cell.registry).read_bytes().splitlines()[-1])
+    assert "rest_pose" in line and line["rest_pose"] is None
+
+
+def test_a_line_written_before_the_record_named_the_rest_pose_is_no_pass(cell: Cell) -> None:
+    """A line without `rest_pose` vouches for nothing, whatever it names else, from a rest pose
+    or from none: the field set `passes` takes is the whole of a pass, and the program it names
+    has to pass again, from the arm's rest pose."""
+    done = _record(cell)
+    line = json.loads(passes_path(cell.registry).read_bytes())
+    before = {k: v for k, v in line.items() if k != "rest_pose"}
+    passes_path(cell.registry).write_bytes(json.dumps(before).encode() + b"\n")
+    assert list(passes(cell.registry)) == []
+    for pose in (POSE, None):
+        assert not has_passed(done.program_sha256, cell, rest_pose=pose, version=VERSION)
+
+
+@pytest.mark.parametrize(
+    "wrong",
+    [{}, {"shoulder_lift": math.nan}, {"shoulder_lift": True}, {"shoulder_lift": "-90"}, {1: 0.0}],
+    ids=["no joint", "not finite", "a bool", "text", "a name that is no text"],
+)
+def test_a_rest_pose_the_registry_would_not_keep_is_refused_and_writes_nothing(
+    cell: Cell, wrong: dict[Any, Any]
+) -> None:
+    with pytest.raises(ValueError, match=r"rest_pose is .*one joint at least"):
+        _record(cell, rest_pose=wrong)
+    assert not passes_path(cell.registry).exists()
 
 
 def test_the_source_digest_is_of_every_py_file_and_not_of_its_line_ends(tmp_path: Path) -> None:
@@ -409,14 +478,19 @@ def test_one_rule_hashes_a_program_for_the_runner_the_dry_run_and_the_passes() -
 
 def test_the_latest_pass_says_the_segment_the_program_was_checked_against(cell: Cell) -> None:
     sha = program_sha256(SOURCE)
-    assert latest_pass(sha, cell, version=VERSION) is None
+    assert latest_pass(sha, cell, rest_pose=POSE, version=VERSION) is None
     _record(cell, segment_s=10.0)
     _record(cell, "other = 1\n", segment_s=45.0)
     last = _record(cell, segment_s=30.0)
-    found = latest_pass(sha, cell, version=VERSION)
+    found = latest_pass(sha, cell, rest_pose=POSE, version=VERSION)
     assert found == last and found.segment_s == 30.0
-    assert latest_pass(sha, cell, version="1.2.4") is None
-    assert latest_pass(sha, dataclasses.replace(cell, sha256="0" * 64), version=VERSION) is None
+    assert latest_pass(sha, cell, rest_pose=POSE, version="1.2.4") is None
+    assert (
+        latest_pass(
+            sha, dataclasses.replace(cell, sha256="0" * 64), rest_pose=POSE, version=VERSION
+        )
+        is None
+    )
 
 
 @pytest.mark.parametrize(
@@ -463,11 +537,12 @@ def test_a_program_hash_that_is_no_sha256_is_refused_and_writes_nothing(
             cell,
             program="p.py",
             program_sha256=wrong,  # type: ignore[arg-type]
+            rest_pose=POSE,
             segment_s=SEGMENT,
             summary={},
         )
     with pytest.raises(ValueError, match="64 lowercase hex digits"):
-        has_passed(wrong, cell, version=VERSION)  # type: ignore[arg-type]
+        has_passed(wrong, cell, rest_pose=POSE, version=VERSION)  # type: ignore[arg-type]
     assert not passes_path(cell.registry).exists()
 
 
@@ -503,12 +578,23 @@ def test_lines_that_are_no_whole_pass_vouch_for_nothing(cell: Cell) -> None:
         json.dumps({**good, "program": None}).encode(),
         json.dumps({**good, "at": 1765963805}).encode(),
         json.dumps({**good, "summary": ["done"]}).encode(),
+        # a rest pose that is none the registry keeps
+        json.dumps({**good, "rest_pose": []}).encode(),
+        json.dumps({**good, "rest_pose": {}}).encode(),
+        json.dumps({**good, "rest_pose": {"shoulder_lift": "-90"}}).encode(),
+        json.dumps({**good, "rest_pose": {"shoulder_lift": True}}).encode(),
+        json.dumps({**good, "rest_pose": {"shoulder_lift": None}}).encode(),
+        json.dumps({**good, "rest_pose": {"shoulder_lift": math.nan}}).encode(),
+        json.dumps({**good, "rest_pose": {"shoulder_lift": math.inf}}).encode(),
+        # a JSON integer past the largest float, which no float can say
+        json.dumps({**good, "rest_pose": {"shoulder_lift": int(sys.float_info.max) * 2}}).encode(),
         # written before the record named a segment, or naming none a task file gives
         json.dumps({k: v for k, v in good.items() if k != "segment_s"}).encode(),
         json.dumps({**good, "segment_s": 0}).encode(),
         json.dumps({**good, "segment_s": True}).encode(),
         json.dumps({**good, "segment_s": "12.5"}).encode(),
         json.dumps({**good, "segment_s": SEGMENT_MAX_S + 1}).encode(),
+        json.dumps({**good, "segment_s": int(sys.float_info.max) * 2}).encode(),
         b'{"program_sha256": "\xff\xfe"}',
         b"",
     ]
@@ -516,7 +602,7 @@ def test_lines_that_are_no_whole_pass_vouch_for_nothing(cell: Cell) -> None:
         out.write(b"\n".join(junk) + b"\n")
     second = _record(cell, "other = 1\n")
     assert list(passes(cell.registry)) == [first, second]
-    assert has_passed(program_sha256("other = 1\n"), cell, version=VERSION)
+    assert has_passed(program_sha256("other = 1\n"), cell, rest_pose=POSE, version=VERSION)
 
 
 def test_a_pass_after_a_line_cut_short_starts_a_line_of_its_own(cell: Cell) -> None:
@@ -541,10 +627,10 @@ def test_a_line_nested_past_jsons_recursion_vouches_for_nothing(cell: Cell) -> N
         out.write(b"[" * 200_000 + b"]" * 200_000 + b"\n")
     done = _record(cell)
     assert list(passes(cell.registry)) == [done]
-    assert has_passed(program_sha256(SOURCE), cell, version=VERSION)
+    assert has_passed(program_sha256(SOURCE), cell, rest_pose=POSE, version=VERSION)
 
 
 def test_no_record_is_no_pass_and_reading_writes_nothing(cell: Cell) -> None:
     assert list(passes(cell.registry)) == []
-    assert not has_passed(program_sha256(SOURCE), cell, version=VERSION)
+    assert not has_passed(program_sha256(SOURCE), cell, rest_pose=POSE, version=VERSION)
     assert not (cell.registry / "caap" / "passes.jsonl").exists()

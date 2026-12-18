@@ -5398,8 +5398,8 @@ def policy_serve(
         ("rate", f"{info.rate_hz:g} Hz, from {info.rate_source}"),
     ]
     if own := served.start_rows:
-        # programs: the cell, the code every pass is held to, and a row a program with its
-        # sha256 and its pass's segment
+        # programs: the cell, the rest pose and the code every pass is held to, and a row a
+        # program with its sha256 and its pass's segment
         rows.extend(own)
     elif info.loaded:
         # every repository the server fetched, at the revision it fetched it at
@@ -6378,10 +6378,11 @@ def caap_check(
     as_json: bool = _JSON,
 ) -> None:
     """Check a program on an arm's cell before the arm: the program runner plays it, for one
-    segment, through Roboglot's real backend over a simulated arm and table built from the cell.
-    Prints the program's sha256 and the cell's, every move and every refusal, the verdict and the
-    arm's time against the segment, and records a pass for a program that returns done in time.
-    Exits 1 unless every program passes."""
+    segment, through Roboglot's real backend over a simulated arm and table built from the cell,
+    twice: from the cell's home, and from the arm's rest pose as the registry records it, where a
+    run starts it. Prints the program's sha256 and the cell's, every move and every refusal, each
+    play's verdict and the arm's time against the segment, and records a pass for a program that
+    returns done in time in every play. Exits 1 unless every program passes."""
     cell = _caap_cell()
     check = _caap_check()
     try:
@@ -6412,15 +6413,23 @@ def caap_check(
         _fail(
             f"{len(results) - passed} of {_plural(len(results), 'program')} did not pass on "
             f"{robot}'s cell",
-            hint="each one's log above says why; a pass is recorded only for one that passed",
+            hint="each one's log above says why; a pass is recorded only for one that passed "
+            "every play",
         )
     ui.console.print(_ok_line(f"{_plural(passed, 'program')} passed on {robot}'s cell"))
 
 
 def _caap_check_result(result: Any, segment_from: str) -> None:
-    """One program's check: its file and sha256, the cell's, the segment, every move its skills
-    made, every plan refused, its log, and its verdict with the arm's time against the
-    segment."""
+    """One program's check: its file and sha256, the cell's, the rest pose and the segment, then
+    its play from the cell's home, every move its skills made, every plan refused, its log and
+    its verdict with the arm's time against the segment, then its play from the arm's rest pose:
+    its notes, its verdict and the arm's time, and where it did not pass and the play from home
+    did, its moves, refusals and log too. Where both failed, the play from home has said how a
+    play of this program goes, and the rest pose's notes name a joint that never moved. An arm
+    with no rest pose is said to have none in one line, and a program the sandbox's check turned
+    away, which played nothing, has its verdict alone."""
+    cell = _caap_cell()
+    rest_pose = result.rest_pose
     ui.console.print(
         ui.kv_grid(
             [
@@ -6428,17 +6437,66 @@ def _caap_check_result(result: Any, segment_from: str) -> None:
                 ("sha256", result.program_sha256),
                 ("cell", Text(result.robot, style=ui.STYLES["accent"])),
                 ("cell sha256", result.cell_sha256),
+                ("rest pose", "none recorded" if rest_pose is None else cell.pose_said(rest_pose)),
                 ("segment", f"{result.segment_s:g} s, {segment_from}"),
             ]
         )
     )
-    moves = ui.table("moves")
+    home, rest = result.home, result.rest
+    if home is not None:
+        _caap_play(home, "moves", [*result.notes, *home.notes])
+        _caap_verdict(result, home)
+    if rest is not None:
+        if rest.passed or (home is not None and not home.passed):
+            _caap_notes(rest.notes)
+        else:
+            _caap_play(rest, f"moves from {result.robot}'s rest pose", rest.notes)
+        _caap_verdict(result, rest)
+    elif rest_pose is None and home is not None:
+        ui.console.print(
+            _warn_line(
+                f"{result.robot} has no rest pose recorded, so nothing played from one, and a run "
+                f"on the arm is refused until roboglot robot rest-pose {result.robot} records one"
+            )
+        )
+    if result.recorded is not None:
+        held = "this program and this cell, with no rest pose"
+        if rest_pose is not None:
+            held = "this program, this cell and this rest pose"
+        _endpoint_note(f"the pass is recorded for {held}, at {result.recorded.at}")
+    elif not result.passed and all(play.passed for play in result.plays):
+        # nothing played, as the sandbox's check turned the program away, or every play passed
+        # and the code changed on disk while they played
+        ui.console.print(_warn_line(f"{result.program.name} did not pass: {result.error}"))
+
+
+def _caap_verdict(result: Any, play: Any) -> None:
+    """One play's verdict, with where it started and the arm's time against the segment."""
+    took = f"{play.arm_s:.1f} s of the arm's time, of the {result.segment_s:g} s segment"
+    start = _caap_check().played_from(play, result.robot)
+    if play.passed:
+        ui.console.print(_ok_line(f"{result.program.name} passed {start}: {took}"))
+        return
+    ui.console.print(_warn_line(f"{result.program.name} did not pass {start}: {play.error}"))
+    said = play.reason and play.reason != play.error
+    _endpoint_note(f"{took}; {play.reason}" if said else took)
+
+
+def _caap_notes(notes: Any) -> None:
+    for note in notes:
+        ui.console.print(Text(f"note: {note}", style=ui.STYLES["muted"]), soft_wrap=True)
+
+
+def _caap_play(play: Any, title: str, notes: Any) -> None:
+    """One play's every move its skills made, under `title`, every plan refused, its log and
+    `notes`."""
+    moves = ui.table(title)
     moves.add_column("t s", justify="right", no_wrap=True)
     moves.add_column("skill", style=ui.STYLES["key"], no_wrap=True)
     for axis in ("x m", "y m", "z m", "yaw", "gripper", "took s"):
         moves.add_column(axis, justify="right", no_wrap=True)
     dash = Text("-", style=ui.STYLES["muted"])
-    for move in result.moves:
+    for move in play.moves:
         to = move.get("to")
         where: list[Any] = (
             [dash] * 4
@@ -6453,27 +6511,15 @@ def _caap_check_result(result: Any, segment_from: str) -> None:
             dash if grip is None else f"{grip:.0f}",
             f"{move['s']:.1f}",
         )
-    if result.moves:
+    if play.moves:
         ui.console.print(moves)
     else:
-        ui.console.print(Text("moves: none", style=ui.STYLES["muted"]))
-    refused = ", ".join(result.refusals) if result.refusals else "none"
+        ui.console.print(Text(f"{title}: none", style=ui.STYLES["muted"]))
+    refused = ", ".join(play.refusals) if play.refusals else "none"
     ui.console.print(Text(f"refusals: {refused}", style=ui.STYLES["muted"]), soft_wrap=True)
-    for line in result.log:
+    for line in play.log:
         ui.console.print(Text(f"  {line}", style=ui.STYLES["muted"]), soft_wrap=True)
-    for note in result.notes:
-        ui.console.print(Text(f"note: {note}", style=ui.STYLES["muted"]), soft_wrap=True)
-    took = f"{result.arm_s:.1f} s of the arm's time, of the {result.segment_s:g} s segment"
-    if result.passed:
-        ui.console.print(_ok_line(f"{result.program.name} passed: {took}"))
-        if result.recorded is not None:
-            _endpoint_note(
-                f"the pass is recorded for this program and this cell, at {result.recorded.at}"
-            )
-    else:
-        ui.console.print(_warn_line(f"{result.program.name} did not pass: {result.error}"))
-        said = result.reason and result.reason != result.error
-        _endpoint_note(f"{took}; {result.reason}" if said else took)
+    _caap_notes(notes)
 
 
 @caap_cell_app.command("new")
@@ -6508,7 +6554,9 @@ def caap_cell_show(
 ) -> None:
     """Check an arm's cell: every value that is missing or wrong, by its field; where the chain puts
     the jaws' tip for each pose, spot and mark; the offsets that the marks fit; and the cell's
-    sha256, which a dry run's pass is kept under. Exits 1 on any problem."""
+    sha256, which a dry run's pass is kept under. Warns where the arm's rest pose puts a joint
+    outside its travel or near an end, since a run starts a program there. Exits 1 on any
+    problem, and never on the warning."""
     cell = _caap_cell()
     try:
         report = cell.inspect_cell(robot, registry_dir=registry_dir)
@@ -6539,6 +6587,9 @@ def caap_cell_show(
     )
     _caap_tips(report)
     _caap_fit(report)
+    if (warned := cell.rest_warning(robot, report.rest_at_edges)) is not None:
+        # a warning and no problem: the pose is the registry's, and the cell is whole without it
+        ui.console.print(_warn_line(warned))
     if report.problems:
         # plain lines under the tables, so that a long one survives any terminal width
         for problem in report.problems:

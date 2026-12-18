@@ -96,8 +96,8 @@ next  fill it in at the arm, then roboglot caap cell show --robot arm-01
 Fill it in at the arm, in `roboglot drive --robot arm-01`, where `move_joints(...)` moves the arm
 and `report_state()` prints its joints. The template says above each value how to read it:
 
-- **Two poses:** `home`, where `go_home()` takes the arm and the check starts a program, and `look`,
-  where `look()` looks from. Move the arm to each and copy its six joints.
+- **Two poses:** `home`, where `go_home()` takes the arm and the check first plays a program
+  from, and `look`, where `look()` looks from. Move the arm to each and copy its six joints.
 - **A spot for each place a program goes to,** here the cube's and the bowl's. Lower the jaws until
   their tip touches the table there and copy the five arm joints. The cube's spot also takes the
   cube's side, by a ruler.
@@ -143,6 +143,19 @@ the jaws' tip by the chain
 marks' fit: no marks: 3 or more, each measured with a ruler and read with the tip on it, fit the chain's offsets
 ✓ arm-01's cell is whole
 ```
+
+`show` also warns where the arm's rest pose in the registry puts a body joint outside the cell's
+travel, or 5 degrees or less inside an end, since an arm at rest may read that far from its pose.
+It is a warning and no problem, and the cell stays whole. The test arm's rest pose is more than 5
+degrees inside every end, so `show` says nothing of it here.
+
+- **Why it warns:** a run starts a program at the rest pose, and Roboglot leaves a joint that
+  reads outside its travel out of every goal a program sends. The program cannot move it: the
+  first move that needs it stalls, or the run refuses to start the program at all where the
+  joint reads more than 2 degrees outside.
+- **What to do:** the warning names each such joint, its angle and its travel, and the two ways
+  out. Calibrate the arm again with the fold inside the travel, or record a rest pose more than 5
+  degrees inside it.
 
 ### 03. The program
 
@@ -242,8 +255,8 @@ Put the cube in the bowl. The program pick_and_place.py does it in one segment.
 - **`policy.instructions` names the program** by its file: `pick_and_place` runs
   `pick_and_place.py`.
 - **`policy.segment_s` is its time on the arm,** 10 s unless the file says, 60 at most. Give it
-  the arm's time the check below prints, and time to spare: a run starts the program at the arm's
-  rest pose, and the check at the cell's home.
+  the arm's time the check below prints from the arm's rest pose, where a run starts the program,
+  and time to spare.
 - **Check the program with the task file you run it with.** The server never sees the task file,
   and gives each program the time of the segment it was checked against: the `policy.segment_s`
   of the task file `--task` named, or 10 s without one. A run whose segment is shorter cuts the
@@ -262,6 +275,7 @@ program      programs\pick_and_place.py
 sha256       0fe9fe761d7b87a615c6c7c8fba5ebdf15dc83bfca90b8c4c26e68c0e9ee6f10
 cell         arm-01
 cell sha256  a7160c99ca3a46e23fd13eccca4a263faa809ca420e679c150492a1bf8553d1e
+rest pose    shoulder_pan 0, shoulder_lift -90, elbow_flex 90, wrist_flex 0, wrist_roll 0, gripper 100
 segment      50 s, policy.segment_s of pick_and_place.glot
 moves
 ┌──────┬───────────────┬───────┬────────┬───────┬──────┬─────────┬────────┐
@@ -281,26 +295,31 @@ refusals: none
   [t=2.00s] look: cube at (0.250, 0.050) yaw 0.0
   [t=18.70s] close_gripper: opening 19.0
   [t=32.30s] move stretched from 1.00 s to 2.75 s (speed limit)
-✓ pick_and_place.py passed: 35.7 s of the arm's time, of the 50 s segment
-  the pass is recorded for this program and this cell, at 2026-12-18T01:54:54Z
+✓ pick_and_place.py passed from the cell's home: 35.7 s of the arm's time, of the 50 s segment
+✓ pick_and_place.py passed from arm-01's rest pose: 40.1 s of the arm's time, of the 50 s segment
+  the pass is recorded for this program, this cell and this rest pose, at 2026-12-18T13:15:32Z
 ✓ 1 program passed on arm-01's cell
 ```
 
-- **A pass** is a program that returns `"done"` inside its segment, with no error.
+- **A pass** is a program that returns `"done"` inside its segment, with no error, from two
+  plays, each a dry run of its own: from the cell's home, and from the arm's rest pose as the
+  registry records it, where a run starts the program. The moves and the log are the play from
+  home's. The play from the rest pose prints its verdict, and its own moves, refusals and log
+  where it fails and the play from home passed.
 - **The moves** say where each skill took the centre of the jaws' pocket, which `move_to()` moves
   and not the tip `cell show` places, and how long it took. The jaws end at yaw 180 where the
   program asked for 0: the cell gives the cube's yaw period, 90, and the planner took the yaw that
   turns the wrist least.
 - **The log** is the program's and the skills' own lines: `look()` and `go_home()` stretched their
   moves to the cell's speeds, and the jaws closed on the cube at an opening of 19.
-- **The pass is recorded** for this text of the program, this cell, this roboglot-caap and the
-  roboglot-lerobot and LeRobot installed beside it, so check it again after you edit it, measure
-  the cell again or update any of the three.
+- **The pass is recorded** for this text of the program, this cell, this rest pose, this
+  roboglot-caap and the roboglot-lerobot and LeRobot installed beside it, so check it again after
+  you edit it, measure the cell again, record another rest pose or update any of the three.
 
 With 360, for an object whose side matters, the jaws must end at the yaw the program asks for,
 and from where `look()` leaves the wrist it cannot turn there in the 8 s of the program's first
-planned move. The check refuses that move, and the program ends without a pass. Here is the test
-cell given 360:
+planned move. The check refuses that move from either pose, and the program ends without a pass.
+Here is the test cell given 360:
 
 ```
 $ roboglot caap check programs/pick_and_place.py --robot arm-01 --task pick_and_place.glot
@@ -308,6 +327,7 @@ program      programs\pick_and_place.py
 sha256       0fe9fe761d7b87a615c6c7c8fba5ebdf15dc83bfca90b8c4c26e68c0e9ee6f10
 cell         arm-01
 cell sha256  e9a67523a320677ebd499b7881761ee005c91f38b727a32d5a47a3fbb24a9ad4
+rest pose    shoulder_pan 0, shoulder_lift -90, elbow_flex 90, wrist_flex 0, wrist_roll 0, gripper 100
 segment      50 s, policy.segment_s of pick_and_place.glot
 moves
 ┌─────┬───────┬───────┬───────┬───────┬──────┬─────────┬────────┐
@@ -319,10 +339,12 @@ refusals: too_fast@0
   [t=0.00s] move stretched from 1.00 s to 1.23 s (speed limit)
   [t=2.00s] look: cube at (0.250, 0.050) yaw 0.0
   [t=2.00s] plan refused: refused too_fast at step 0 (wrist_roll): wrist_roll would move at 35 deg/s (limit 30 = vmax 30 x speed scale 1.00); give the segment more time: step 0 needs >= 9.31 s
-⚠ pick_and_place.py did not pass: failed: no way over the cube
+⚠ pick_and_place.py did not pass from the cell's home: failed: no way over the cube
   2.4 s of the arm's time, of the 50 s segment; the program returned 'failed: no way over the cube', not 'done'
+⚠ pick_and_place.py did not pass from arm-01's rest pose: failed: no way over the cube
+  6.8 s of the arm's time, of the 50 s segment; the program returned 'failed: no way over the cube', not 'done'
 ✗ error: 1 of 1 program did not pass on arm-01's cell
-  each one's log above says why; a pass is recorded only for one that passed
+  each one's log above says why; a pass is recorded only for one that passed every play
 ```
 
 The refusal names the joint and the time the move needs. Give the move that time and check again:
@@ -341,32 +363,36 @@ serving           program:programs at http://127.0.0.1:9875
 token             C:\Users\<you>\.roboglot\policy.token (written now)
 rate              10 Hz, from the program runner's rate
 cell              arm-01's, C:\Users\<you>\.roboglot\caap\cells\arm-01.yaml, sha256:a7160c99ca3a46e23fd13eccca4a263faa809ca420e679c150492a1bf8553d1e
-roboglot-caap     0.37.0+src.8597a83cbf64
-roboglot-lerobot  0.37.0+src.3772f136b5e1
+rest pose         shoulder_pan 0, shoulder_lift -90, elbow_flex 90, wrist_flex 0, wrist_roll 0, gripper 100
+roboglot-caap     0.37.0+src.328d3dbbbaed
+roboglot-lerobot  0.37.0+src.679d0977e8d6
 lerobot           not installed
 program           pick_and_place.py sha256:0fe9fe761d7b87a615c6c7c8fba5ebdf15dc83bfca90b8c4c26e68c0e9ee6f10, passed roboglot caap check on arm-01's cell against a segment of 50 s
   roboglot policy check --policy-url http://127.0.0.1:9875 asks it what it serves. A program is played a chunk at a time: give the arm --no-async-chunks. Ctrl+C stops it.
   pick_and_place.py finished (done) after 39.7 s of the arm's time: the program returned done
 ```
 
-- **It serves only programs that passed the check** on this cell as it is now, by the roboglot-caap
-  installed, over the roboglot-lerobot and LeRobot installed beside it. Their rows give each one's
-  version, and the first two a digest of their code. LeRobot's says `not installed` here, where
-  the test runs without it, and its version beside the arm. Otherwise the server refuses at its
-  start, naming each file without a pass, the code a pass is held to and the command that checks
-  it.
+- **It serves only programs that passed the check** on this cell as it is now, from the arm's rest
+  pose as the registry records it, by the roboglot-caap installed, over the roboglot-lerobot and
+  LeRobot installed beside it. Their rows give the rest pose, each package's version, and the
+  first two a digest of their code. LeRobot's says `not installed` here, where the test runs
+  without it, and its version beside the arm. Otherwise the server refuses at its start, naming
+  each file without a pass, what a pass is held to and the command that checks it.
 - **It reads each program once,** at its start, and names it by its sha256. A program edited after
   that is not what runs: check it again, and start the server again.
-- **It reads the cell and roboglot-caap's code again at every segment,** and once either is not as
-  it was at its start, it refuses the segment and says why: check the programs again, and start the
-  server again.
+- **It reads the cell, the rest pose and roboglot-caap's code again at every segment,** and once
+  any is not as it was at its start, it refuses the segment and says why: check the programs
+  again, and start the server again.
 - **It reads roboglot-lerobot and LeRobot at its start alone,** and the run loads its own as it
   starts, from the environment it runs in, which the server cannot see. Run both from one
   environment, and after you update either package, check the programs again and start the
   server and the run again.
 - **Each program has the time of the segment it was checked against,** which its line says.
 - **The last line is how the program ended,** said as its segment ends, since `manipulate` is ok
-  on its time either way. The program took longer than in the check, from the arm's rest pose.
+  on its time either way. The program took longer than in the check's play from the cell's home,
+  and a little less than in its play from the arm's rest pose, where the run started it too: the
+  check counts the segment from its start to its end, and the server from the program's first
+  request to its last.
 - **After a run that crashed or was killed,** the server turns the next run away until the dead
   run's session runs out, and says how long that can be. Stopping the server with Ctrl+C and
   starting it again is quicker, and the refusal says that first.
@@ -399,7 +425,7 @@ Did the arm do it? [y/N]: y
 
 - **Start with the arm in its fold,** your hands out of its way and one of them on its power
   switch the first time. The run folds the arm to its rest pose once it has connected, and the
-  program starts from there.
+  program starts from there, as the check's second play did.
 - **Ctrl-C or q stops the arm,** in this terminal, which has to be the one in front for the keys to
   reach it. The header cut above ends with them:
   `Ctrl-C or q stops the robot. Ctrl-C twice quits at once.`
@@ -467,6 +493,7 @@ program      programs\ball_in_cup.py
 sha256       6ec4868889566668382dfcf49f8ca360402c20fd447bbcd8f444713ab3afec11
 cell         arm-01
 cell sha256  a7160c99ca3a46e23fd13eccca4a263faa809ca420e679c150492a1bf8553d1e
+rest pose    shoulder_pan 0, shoulder_lift -90, elbow_flex 90, wrist_flex 0, wrist_roll 0, gripper 100
 segment      50 s, policy.segment_s of ball_in_cup.glot
 moves
 ┌──────┬───────────────┬───────┬────────┬───────┬──────┬─────────┬────────┐
@@ -494,8 +521,9 @@ refusals: too_fast@0, too_fast@0, too_fast@0, too_fast@0
   [t=26.20s] cube_in_bowl: inferred from the grip history (held, then let go over the bowl); no camera checks the bowl
   [t=26.20s] cube_in_bowl: True
   [t=26.20s] move stretched from 1.50 s to 2.61 s (speed limit)
-✓ ball_in_cup.py passed: 29.5 s of the arm's time, of the 50 s segment
-  the pass is recorded for this program and this cell, at 2026-12-18T01:54:57Z
+✓ ball_in_cup.py passed from the cell's home: 29.5 s of the arm's time, of the 50 s segment
+✓ ball_in_cup.py passed from arm-01's rest pose: 33.9 s of the arm's time, of the 50 s segment
+  the pass is recorded for this program, this cell and this rest pose, at 2026-12-18T13:18:53Z
 ✓ 1 program passed on arm-01's cell
 ```
 
@@ -557,21 +585,36 @@ roboglot caap check my_program.py --robot arm-01
 roboglot caap check programs/ --robot arm-01 --task pick.task --json
 ```
 
-A check plays the program as it is to run on the arm, for one `manipulate` segment: in the
-sandbox, through the program runner and Roboglot's real backend for the arm at its default step
-cap, over a simulated arm and table built from the cell. The segment is the `policy.segment_s` of
-the task file `--task` names, or Roboglot's default.
+A check plays the program as it is to run on the arm, twice, each play one `manipulate` segment
+of its own: in the sandbox, through the program runner and Roboglot's real backend for the arm at
+its default step cap, over a simulated arm and table built from the cell. The segment is the
+`policy.segment_s` of the task file `--task` names, or Roboglot's default.
 
-The arm starts at the cell's home pose, moves no faster than the cell's speeds and stops at its
-travel. A cube of the size each spot gives stands on every spot but the bowl's, and the bowl
-stands on its spot. There is no camera and no judge: the program passes when it returns "done"
-inside its segment, with no error.
+The first play starts the arm at the cell's home pose, and the second at the arm's rest pose as
+the registry records it, where a run starts the program. An arm with no rest pose recorded is
+played from home alone, and the check says so: a run on it is refused until it has one.
 
-It prints the program's sha256 and the cell's, every move the skills made and every plan the
-planner refused, the program's log, what the world saw that no record says, such as a cube let go
-over the bowl's wall, and the verdict with the arm's time against the segment. A folder is each
-of its `.py` files in turn, `--json` prints one line for each, and the check exits 1 unless every
-one passes. A file that is not UTF-8 text stops the check before any program plays.
+The rest pose is played as recorded, never moved into the travel: a joint it puts outside its
+travel is left out of every goal the program sends, as on the arm, so the program cannot move it,
+that play fails where the program needs it to, and a note names the joint. The gripper starts as
+the pose records it, or closed where it records none. A pose that leaves out a body joint, which
+only a hand edit can, stops the check before anything plays, since a run leaves that joint
+wherever it lies.
+
+The arm moves no faster than the cell's speeds and stops at its travel. A cube of the size each
+spot gives stands on every spot but the bowl's, and the bowl stands on its spot. There is no
+camera and no judge: the program passes when every play returns "done" inside the segment, with
+no error.
+
+It prints the program's sha256, the cell's and the rest pose, then the play from home: every move
+the skills made and every plan the planner refused, the program's log, what the world saw that no
+record says, such as a cube let go over the bowl's wall, and the verdict with the arm's time
+against the segment. Then the play from the rest pose: its notes, and its verdict and its time,
+with its moves, refusals and log too where it fails and the play from home passed.
+
+A folder is each of its `.py` files in turn, `--json` prints one line for each, with its plays,
+and the check exits 1 unless every one passes. A file that is not UTF-8 text stops the check
+before any program plays.
 
 On a cell, the skills read every pose, place and limit from it, and fill in none from CaaP's
 cube task: a pose or a value the cell leaves out is an error, never CaaP's. `look()` and
@@ -581,14 +624,16 @@ and `cube_in_bowl()` answers from the grip history, held and then let go over th
 camera checks the bowl.
 
 A pass is recorded in the registry's `caap/passes.jsonl`, with the program's sha256, the cell's,
-the segment it passed in, the roboglot-caap that played it, its version and a digest of its own
-Python source, and the code under the arm: roboglot-lerobot's version and a digest of its source,
-and LeRobot's version, or none where it is not installed. Each is read before the program plays.
-A program that fails, raises or runs out of its segment leaves no line.
+the rest pose it played from, or none, the segment it passed in, the roboglot-caap that played
+it, its version and a digest of its own Python source, and the code under the arm:
+roboglot-lerobot's version and a digest of its source, and LeRobot's version, or none where it is
+not installed. Each is read before the program plays. A program that fails either play, raises
+or runs out of its segment leaves no line.
 
 A pass holds for all of these together, LeRobot's absence included. So a program is checked
 again, and the server that serves it started again, after an update of any of the three
-packages, after the cell is measured again, and after any change to its text.
+packages, after the cell is measured again, after another rest pose is recorded, and after any
+change to its text.
 
 Programs run on Windows only for now, so on Linux and macOS the check refuses every program with
 the sandbox's reason. The check stands every cube and the bowl on the table at z = 0, where the
