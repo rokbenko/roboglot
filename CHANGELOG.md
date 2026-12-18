@@ -143,6 +143,18 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   size and sha256 by a test. [The roadmap](docs/guides/caap/roadmap.md) keeps the status of each
   part and the paused work from CaaP 0.2 to CaaP 1, so that CaaP's own repository can be
   archived. The README has a short section on CaaP and a row in its status table.
+- **The CaaP guide walks one program from an empty cell to a run on the arm, and a test runs it
+  as written.** A person measures the arm's cell, writes a program and its task file, checks it,
+  serves it and starts it by name with `--controller vla`, and then takes CaaP's seed program,
+  which answers a `too_fast` refusal with more time, the same way
+  ([docs/guides/caap/README.md](docs/guides/caap/README.md#a-program-on-the-arm-step-by-step)).
+  Both programs are in `caap/examples/`: `pick_and_place.py`, and `ball_in_cup.py`, the seed as it
+  ran on the arm, byte for byte. On Windows, `tests/test_caap_guide.py` runs the guide's commands as
+  it gives them from `roboglot caap cell new` on, on a test cell in place of one measured at the
+  arm, with the dry run's simulated arm in the arm's place and the server in a process of its own,
+  and holds each output the guide quotes to what its command printed. With
+  `ROBOGLOT_REFRESH_CAAP_GUIDE=1` it writes them into the guide anew. No program has run on an arm
+  through Roboglot yet.
 
 ### Known limitations
 

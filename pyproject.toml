@@ -322,6 +322,8 @@ ignore = ["RUF012", "B008", "UP046", "UP047"]
 # CaaP's red team writes every hostile program, script and probe out a line of source to a line of
 # the test, as it runs, and its notes as CaaP wrote them.
 "tests/test_caap_sandbox_redteam.py" = ["E501"]
+# CaaP's seed program as it ran on the arm, byte for byte, and one of its comments is 109 long.
+"caap/examples/ball_in_cup.py" = ["E501"]
 
 [tool.ruff.format]
 line-ending = "lf"
