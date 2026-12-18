@@ -532,11 +532,10 @@ def test_a_program_that_returns_done_passes_and_its_pass_names_the_segment(
     assert json.loads(json.dumps(said)) == said
 
 
-def test_a_pass_names_the_code_read_before_the_program_played(
-    base: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The roboglot-caap a pass is recorded for is read before the program plays: code changed on
-    disk while it plays, which a read after it would see, is not the code the pass names."""
+def _played_under(monkeypatch: pytest.MonkeyPatch, before: str, after: str) -> list[bool]:
+    """The roboglot-caap on disk `before` the program plays and `after` it, as a checkout switched
+    while it played would have them, both taken for the source the process loaded: the play is
+    noted in the list returned."""
     playing: list[bool] = []
     play = C.run_episode
 
@@ -545,14 +544,66 @@ def test_a_pass_names_the_code_read_before_the_program_played(
         return await play(*args, **kwargs)
 
     monkeypatch.setattr(C, "run_episode", run_episode)
-    monkeypatch.setattr(
-        C, "caap_version", lambda: "0.37.0+src.changed" if playing else "0.37.0+src.played"
-    )
-    loaded = _loaded(base)
-    result = _check(_program(tmp_path), loaded, ListedHost([("go_home",)]))
+    monkeypatch.setattr(C, "caap_version", lambda: after if playing else before)
+    monkeypatch.setattr(C, "loaded", lambda version: True)
+    return playing
+
+
+def test_a_pass_names_the_code_read_before_the_program_played_and_after_it(
+    base: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The roboglot-caap a pass is recorded for is read from disk before the program plays and
+    again after, the same one both times here."""
+    playing = _played_under(monkeypatch, "0.37.0+src.played", "0.37.0+src.played")
+    result = _check(_program(tmp_path), _loaded(base), ListedHost([("go_home",)]))
     assert playing and result.passed and result.recorded is not None, result
     assert result.recorded.version == "0.37.0+src.played"
-    assert latest_pass(result.program_sha256, loaded, version="0.37.0+src.changed") is None
+
+
+def test_code_changed_on_disk_while_the_program_played_leaves_no_pass_and_says_so(
+    base: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """What played was loaded from disk, some of it while it played, the sandbox's child at its
+    start among it, so no pass may name either roboglot-caap: the program's own ending stands,
+    and the verdict says why it is no pass."""
+    playing = _played_under(monkeypatch, "0.37.0+src.played", "0.37.0+src.changed")
+    loaded = _loaded(base)
+    result = _check(_program(tmp_path), loaded, ListedHost([("go_home",)]))
+    assert playing and not result.passed and result.recorded is None, result
+    assert result.ending == "done" and result.error == (
+        "roboglot-caap changed on disk while the program played, from 0.37.0+src.played to "
+        "0.37.0+src.changed, so no pass names the code that played: run the check again"
+    ), result.error
+    for version in ("0.37.0+src.played", "0.37.0+src.changed"):
+        assert latest_pass(result.program_sha256, loaded, version=version) is None
+
+
+@pytest.mark.parametrize("how", ["changed", "unreadable"])
+def test_a_check_on_source_its_process_did_not_load_plays_nothing(
+    base: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, how: str
+) -> None:
+    """Source changed on disk since the process first imported the package may be part loaded
+    and part not, and source that cannot be read whole names nothing: either stops the check
+    before the program plays."""
+
+    def version() -> str:
+        if how == "unreadable":
+            raise FileNotFoundError(2, "No such file or directory", "skills.py")
+        return "0.37.0+src.000000000000"
+
+    monkeypatch.setattr(C, "caap_version", version)
+    host = ListedHost([("go_home",)])
+    with pytest.raises(C.CheckError) as refused:
+        _check(_program(tmp_path), _loaded(base), host)
+    said = str(refused.value)
+    if how == "changed":
+        assert said == (
+            "roboglot-caap changed on disk since this check started, and is "
+            "0.37.0+src.000000000000 now: run the check again"
+        ), said
+    else:
+        assert said.startswith("roboglot-caap's own source could not be read, so no pass"), said
+    assert host.skills is None, "the program played"
 
 
 @pytest.mark.parametrize(

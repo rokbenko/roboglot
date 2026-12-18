@@ -16,14 +16,23 @@ and anything that stops it is a `NotServed` that says what to do:
   refused until the arm connects again.
 - **No cell, no program.** The arm's cell is read once too (`load_cell`), and gives the skills and
   the planner everything they take (`skills_inputs`), fresh for each program.
-- **No pass, no program.** Each program needs a pass of a dry run of its own text on this cell as
-  it is, by this roboglot-caap, whose version is read once, first (`passed_segments`), as
-  `roboglot caap check` records one. The refusal names every file without one, and the command
-  that gives one. A program runs with the arm's time of the segment its pass was checked
-  against, which the start says, since the server never learns the arm's task file.
+- **No pass, no program.** Each program needs a pass of `roboglot caap check` of its own text on
+  this cell as it is, by the roboglot-caap on disk, read first and held to the source the
+  server's process loaded (`held_version`), which the start says. The refusal names every file
+  without one, and the command that gives one (`passed_segments`). A program runs with the arm's
+  time of the segment its pass was checked against, which the start says too, since the server
+  never learns the arm's task file.
 - **What the joints cannot say**, where the cube is and whether the jaws hold it, comes from the
   cell, as it did in the check (`CellSenses`), one for each program's runner, through one seam
-  (`arm_senses`).
+  (`arm_senses`). The module that answers it is loaded with the cell's, at the start, as is all
+  else a program plays with in this process, so none of it is loaded from disk later.
+
+Then, at every segment's reset, the server reads roboglot-caap's source and the cell's file again,
+and refuses the segment where either has changed since its start (`ServedPrograms.reset`): a pass
+names the code and the cell a program was checked with, and only a server started again on what
+is on disk now may serve under its passes. The sandbox's child, which starts from disk at every
+episode, says the source it runs too, and runs no program on any other
+(`roboglot_caap.runner.policy_host`).
 
 `ServedPrograms` is the policy the server asks. The instruction a segment is reset with names the
 program it runs (`manipulate(instruction=pick_up)` runs `pick_up.py`), one `ProgramRunner` each,
@@ -34,6 +43,7 @@ program finished or the segment ended under it, and only the runner's record say
 
 from __future__ import annotations
 
+import hashlib
 import os
 import re
 import stat
@@ -42,7 +52,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from roboglot_caap.cell import Cell, CellError, CellSenses, load_cell, skills_inputs
-from roboglot_caap.passes import caap_version, latest_pass, program_sha256
+from roboglot_caap.passes import caap_version, latest_pass, passes_path, program_sha256
+from roboglot_caap.passes import loaded as source_loaded
 from roboglot_caap.runner.policy_host import sandbox_refusal
 from roboglot_caap.runner.program import EpisodeRecord, ProgramRunner
 from roboglot_caap.runner.sandbox import MAX_SOURCE_CHARS, check_ast
@@ -110,7 +121,7 @@ class Program:
 
 def loaded_line(program: Program, cell: Cell) -> str:
     """How the server says it loaded `program`, a line of `loaded` on the wire: the file and its
-    sha256, and the cell it passed its dry run on, the arm's name and the cell's sha256. The
+    sha256, and the cell it passed the check on, the arm's name and the cell's sha256. The
     arm's record keeps it, and the arm's client holds every reset to it, so a server started
     again with other code, on a cell measured again or for another arm, is refused until the arm
     connects again. Each sha256 is cut to `HASH_CHARS`, so the line fits the wire's
@@ -269,11 +280,17 @@ def passed_segments(
     task file the arm runs, since a segment's reset carries only its instruction, so a segment
     shorter than that ends the program under it, and the start says each one for a person to
     see. A program with no pass of its own text on this cell as it is now, by the roboglot-caap
-    `version` (the one installed unless given), stops the server, and the refusal names every
-    file without one and the command that gives it one, `--registry-dir` with it where the arm
-    is in another registry."""
-    held = version or caap_version()
-    segments = {program.name: _segment_of(program, cell, held) for program in programs}
+    `version` (`held_version` unless given), stops the server, and the refusal names every file
+    without one and the command that gives it one, `--registry-dir` with it where the arm is in
+    another registry. A record of passes that cannot be read stops it too."""
+    held = version or held_version()
+    try:
+        segments = {program.name: _segment_of(program, cell, held) for program in programs}
+    except OSError as e:
+        raise NotServed(
+            f"the record of passes, {passes_path(cell.registry)}, could not be read: "
+            f"{e.strerror or e}"
+        ) from None
     missing = [program for program in programs if segments[program.name] is None]
     if missing:
         where = "" if registry_dir is None else f" --registry-dir {_shown(Path(registry_dir))}"
@@ -283,12 +300,31 @@ def passed_segments(
         )
         files = _listed([p.file for p in missing])
         raise NotServed(
-            f"{files} {'has' if len(missing) == 1 else 'have'} passed no dry run on "
-            f"{cell.robot}'s cell as it is now, by roboglot-caap {held}, and a program "
-            f"reaches the arm only after one: run {commands}, TASK being the task file it will "
-            "run under"
+            f"{files} {'has' if len(missing) == 1 else 'have'} not passed roboglot caap check on "
+            f"{cell.robot}'s cell as it is now, by roboglot-caap {held}, and a program reaches "
+            f"the arm only once it has: run {commands}, TASK being the task file it will run "
+            "under"
         )
     return {name: seconds for name, seconds in segments.items() if seconds is not None}
+
+
+def held_version() -> str:
+    """The roboglot-caap every pass is held to, read from disk at the start (`caap_version`), or
+    a `NotServed` where its source cannot be read, or is not the source this process loaded
+    (`roboglot_caap.passes.loaded`): code changed on disk while the server started may be part
+    loaded and part not, and no pass names that."""
+    try:
+        version = caap_version()
+    except (OSError, ValueError) as e:
+        raise NotServed(
+            f"roboglot-caap's own source could not be read, so no pass can name it: {e}"
+        ) from None
+    if not source_loaded(version):
+        raise NotServed(
+            f"roboglot-caap changed on disk while the server started, and is {version} now: "
+            "start the server again"
+        )
+    return version
 
 
 def _segment_of(program: Program, cell: Cell, version: str) -> float | None:
@@ -300,9 +336,9 @@ def _segment_of(program: Program, cell: Cell, version: str) -> float | None:
 
 
 def checked_against(cell: Cell, seconds: float) -> str:
-    """The cell a program's dry run passed on and the segment it was checked against, as the
-    start says them."""
-    return f"its dry run passed on {cell.robot}'s cell against a segment of {seconds:g} s"
+    """The cell a program passed `roboglot caap check` on and the segment it was checked against,
+    as the start says them."""
+    return f"passed roboglot caap check on {cell.robot}'s cell against a segment of {seconds:g} s"
 
 
 # ── the arm's senses ────────────────────────────────────────────────────────────────────
@@ -337,8 +373,12 @@ class ServedPrograms:
     program its instruction names, the instruction stripped and matched whole. A segment of
     another program, or one that names none, stops the program that ran before without waiting
     for it. `label` is what the server says it serves after `program:`, `loaded` a line a
-    program (`loaded_line`), and `start_rows` what the server says at its start: the cell, and
-    each program's sha256, the cell it passed on and the segment its pass was checked against."""
+    program (`loaded_line`), and `start_rows` what the server says at its start: the cell, the
+    roboglot-caap every pass is held to, and each program's sha256, the cell it passed on and the
+    segment its pass was checked against. `version` and `cell` are that roboglot-caap and that
+    cell as the server read them at its start: every segment's reset reads both from disk again,
+    and is refused where either has changed (`changed`). Neither is read again where neither is
+    given."""
 
     def __init__(
         self,
@@ -347,6 +387,9 @@ class ServedPrograms:
         runners: Mapping[str, ProgramRunner],
         start_rows: Sequence[tuple[str, str]] = (),
         loaded: Sequence[str] = (),
+        *,
+        version: str | None = None,
+        cell: Cell | None = None,
     ) -> None:
         if not programs or {p.name for p in programs} != set(runners):
             raise ValueError("every program needs a runner, and every runner a program")
@@ -356,6 +399,8 @@ class ServedPrograms:
         self.programs = tuple(programs)
         self.runners = dict(runners)
         self.start_rows = tuple(start_rows)
+        self.version = version
+        self.cell = cell
         self._loaded = tuple(loaded)
         self._current: ProgramRunner | None = None
 
@@ -363,16 +408,58 @@ class ServedPrograms:
     def loaded(self) -> list[str]:
         return list(self._loaded)
 
+    def changed(self) -> str | None:
+        """Why no segment may start, read from disk now: roboglot-caap's source is not the one
+        every pass was held to at the start (`caap_version`), or the arm's cell is gone or is not
+        the file the start read. None where both are as they were. A program checked on one
+        cell, by one roboglot-caap, is not served on another, nor on code part loaded before a
+        change and part after, so the refusal says to check the programs again and start the
+        server again."""
+        if self.version is not None:
+            try:
+                now: str | None = caap_version()
+            except (OSError, ValueError):
+                now = None
+            if now != self.version:
+                return (
+                    "roboglot-caap changed on disk since the server started: check the programs "
+                    "again and start the server again"
+                )
+        if self.cell is not None:
+            try:
+                raw = self.cell.path.read_bytes()
+            except FileNotFoundError:
+                return (
+                    "the arm's cell is gone since the server started: write it again, check the "
+                    "programs on it and start the server again"
+                )
+            except OSError as e:
+                return (
+                    f"the arm's cell could not be read ({e.strerror or e}): check the programs on "
+                    "it again and start the server again"
+                )
+            if hashlib.sha256(raw).hexdigest() != self.cell.sha256:
+                return (
+                    "the arm's cell changed since the server started: check the programs on it "
+                    "again and start the server again"
+                )
+        return None
+
     def reset(self, instruction: str) -> None:
         name = str(instruction).strip()
         runner = self.runners.get(name)
+        changed = self.changed()
         current, self._current = self._current, None
-        if current is not None and current is not runner:
-            current.close(
-                f"a segment of {name}{SUFFIX} started"
-                if runner is not None
-                else "a segment started for an instruction that names no program"
-            )
+        if current is not None and (changed is not None or current is not runner):
+            if changed is not None:
+                why = changed
+            elif runner is not None:
+                why = f"a segment of {name}{SUFFIX} started"
+            else:
+                why = "a segment started for an instruction that names no program"
+            current.close(why)
+        if changed is not None:
+            raise ValueError(changed)
         if runner is None:
             names = _listed([program.name for program in self.programs])
             here = (
@@ -418,11 +505,12 @@ def serve_programs(
     episode's line once it is over, and `senses` builds the arm's `Senses` from its cell, once for
     each program's runner, `arm_senses` unless a caller gives its own.
 
-    The roboglot-caap every pass is held to is read once, first, and held for every program: a
-    source edited after that, while the server starts or serves, moves no pass in or out."""
+    The roboglot-caap every pass is held to is read first (`held_version`), and held for every
+    program: a source edited after that, while the server starts, moves no pass in or out, and
+    one edited while it serves refuses the next segment (`ServedPrograms.changed`)."""
     if (refusal := sandbox_refusal()) is not None:
         raise NotServed(refusal)
-    version = caap_version()
+    version = held_version()
     label = served_label(where)
     programs = read_programs(where)
     _sandbox_check(programs)
@@ -432,7 +520,10 @@ def serve_programs(
         raise NotServed(f"a program runs on its arm's cell, and {e}") from None
     segments = passed_segments(programs, cell, registry_dir, version=version)
     sensed = senses or arm_senses
-    rows = [("cell", f"{cell.robot}'s, {cell.path}, sha256:{cell.sha256}")]
+    rows = [
+        ("cell", f"{cell.robot}'s, {cell.path}, sha256:{cell.sha256}"),
+        ("roboglot-caap", version),
+    ]
     runners: dict[str, ProgramRunner] = {}
     for program in programs:
         segment_s = segments[program.name]
@@ -452,8 +543,8 @@ def serve_programs(
             raise NotServed(f"{program.path} cannot be run: {e}") from None
         said = checked_against(cell, segment_s)
         rows.append(("program", f"{program.file} sha256:{program.sha256}, {said}"))
-    loaded = [loaded_line(program, cell) for program in programs]
-    return ServedPrograms(label, programs, runners, rows, loaded)
+    lines = [loaded_line(program, cell) for program in programs]
+    return ServedPrograms(label, programs, runners, rows, lines, version=version, cell=cell)
 
 
 def _close(runners: Mapping[str, ProgramRunner]) -> None:
@@ -485,6 +576,7 @@ __all__ = [
     "arm_senses",
     "checked_against",
     "episode_line",
+    "held_version",
     "loaded_line",
     "passed_segments",
     "read_programs",

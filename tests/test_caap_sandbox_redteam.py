@@ -49,6 +49,7 @@ from typing import Any
 
 import pytest
 
+from roboglot_caap.hashing import LOADED
 from roboglot_caap.runner import policy_host
 from roboglot_caap.runner.policy_host import PolicyHost
 from roboglot_caap.runner.sandbox import ALLOWED_ATTRIBUTES, check_ast
@@ -1478,17 +1479,17 @@ def test_corpus_is_big_enough_and_covers_every_category() -> None:
 # Threat model 2: the child itself is compromised (a future hole in the AST check, a bug in the child).
 # The parent must stay bounded, never crash, never hang and never believe the child about safety.
 # ===================================================================================================
-# A compromised child is past its caps already: it says it holds them, as the real child does once
-# it has set them, and the host's start() lets it run.
+# A compromised child is past its caps already: it says it holds them and runs the source this
+# process loaded, as the real child does once it has set them, and the host's start() lets it run.
 ROGUE_PRELUDE = r"""
 import json, os, sys, time
 def say(obj):
     sys.stdout.write(json.dumps(obj) + "\n"); sys.stdout.flush()
 def raw(text):
     sys.stdout.write(text + "\n"); sys.stdout.flush()
-say({"op": "ready", "caps": @CAPS@})
+say({"op": "ready", "caps": @CAPS@, "source": @SOURCE@})
 first = sys.stdin.readline()
-""".replace("@CAPS@", repr(policy_host.CHILD_CAPS))
+""".replace("@CAPS@", repr(policy_host.CHILD_CAPS)).replace("@SOURCE@", repr(LOADED))
 
 
 class RogueHost(PolicyHost):
@@ -2211,9 +2212,10 @@ def test_child_drops_a_stale_reply_instead_of_desynchronising(tmp_path: Path) ->
         encoding="utf-8",
     )
     try:
-        # the child says it holds its caps before it reads anything, and a program waits for that
+        # the child says it holds its caps, and the source it runs, before it reads anything, and a
+        # program waits for that
         ready = json.loads(proc.stdout.readline())
-        assert ready == {"op": "ready", "caps": policy_host.CHILD_CAPS}, ready
+        assert ready == {"op": "ready", "caps": policy_host.CHILD_CAPS, "source": LOADED}, ready
         src = "PARAMS = {}\ndef run(s):\n    return str(s.bowl_pose())\n"
         proc.stdin.write(json.dumps({"op": "run_policy", "src": src}) + "\n")
         proc.stdin.flush()

@@ -1609,7 +1609,8 @@ never ends the arm's segment.
 
 **The session in the way is most often the arm's own,** left by a run that was killed. So the
 refusal says first to stop the server with Ctrl-C and start it again, which lets the arm in at
-once, and then the longest the wait can be.
+once, and then how long the wait can be: the rest of the session's lease, or while a step of its
+infers, until that step ends and then up to a whole lease.
 
 **A slow step holds up nothing but the next step.** A reset is answered at once, even while a
 step its client gave up waiting for is still inferring.
@@ -1626,9 +1627,11 @@ step its client gave up waiting for is still inferring.
   first answer rather than inferred twice.
 - **After a reset during a slow step,** the policy's own reset waits for that step and runs
   before the new session's first one. The old step's chunk is dropped as it ends.
-- **Another client's reset** is refused only until that step has outlived its client's patience
-  (`ABANDONED_S`, the client's 10 s), since nobody waits for it after that. The refusal says how
-  long it has been inferring and the longest the wait can be.
+- **Another client's reset** is refused while that step infers, until it has outlived its
+  client's patience (`ABANDONED_S`, the client's 10 s), since nobody waits for it after that, and
+  for the rest of the session's lease. The step's end starts the lease again, however long the
+  step took, so the refusal says to wait for that step to end and then up to a whole lease: how
+  long a step on a CPU will take, no server can know.
 - **Stopping the server** refuses every request after it, a step waiting its turn behind the
   slow one too. It waits a second at most for a step still inferring (`CLOSE_WAIT_S`), since a
   step on a CPU can take minutes.

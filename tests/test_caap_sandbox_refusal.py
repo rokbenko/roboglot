@@ -21,6 +21,7 @@ from typing import Any
 
 import pytest
 
+from roboglot_caap.hashing import LOADED
 from roboglot_caap.runner import policy_host
 from roboglot_caap.runner.policy_host import (
     CHILD_CAPS,
@@ -127,8 +128,9 @@ def test_the_host_runs_a_program_only_on_the_system_that_caps_its_child(
 
 def test_the_child_says_whether_it_holds_its_caps_before_it_reads_anything(tmp_path: Path) -> None:
     """The child itself, sent nothing, on every system: on Windows it says it is ready, with the
-    caps it read back from its job object, and elsewhere it refuses in the host's words and ends,
-    so a host that started it there would still run no program."""
+    caps it read back from its job object and the digest of the source it runs, which is the one
+    this process loaded, and elsewhere it refuses in the host's words and ends, so a host that
+    started it there would still run no program."""
     proc = subprocess.run(
         [sys.executable, "-m", "roboglot_caap.runner.policy_host"],
         input="",
@@ -140,7 +142,7 @@ def test_the_child_says_whether_it_holds_its_caps_before_it_reads_anything(tmp_p
     )
     said = [json.loads(line) for line in proc.stdout.splitlines()]
     if sys.platform == "win32":
-        assert said == [{"op": "ready", "caps": CHILD_CAPS}], (said, proc.stderr)
+        assert said == [{"op": "ready", "caps": CHILD_CAPS, "source": LOADED}], (said, proc.stderr)
         assert proc.returncode == 0, proc.stderr
     else:
         assert said == [{"op": "refused", "reason": sandbox_refusal()}], (said, proc.stderr)
@@ -384,10 +386,48 @@ def test_a_stop_from_another_thread_as_the_child_starts_leaves_no_child_and_runs
 def test_stray_output_before_the_child_says_it_is_capped_is_passed_over(tmp_path: Path) -> None:
     """As the host passes over output that is not protocol while a program runs."""
     skip_where_the_host_refuses()
-    ready = f"say({{'op': 'ready', 'caps': {CHILD_CAPS!r}}})"
+    ready = f"say({{'op': 'ready', 'caps': {CHILD_CAPS!r}, 'source': {LOADED!r}}})"
     host = stand_in(tmp_path, f"print('hello', flush=True)\n{ready}")
     host.start(Skills())
     try:
         assert host._proc is not None and host._proc.poll() is None
     finally:
         host.stop()
+
+
+HELD = (LOADED or "")[:12]
+OTHER_SOURCE: dict[str, tuple[str, str]] = {
+    "another": (
+        f"say({{'op': 'ready', 'caps': {CHILD_CAPS!r}, 'source': '{'0' * 64}'}})",
+        f"the sandbox's child runs roboglot-caap source 000000000000, not the {HELD} this "
+        "process loaded: roboglot-caap changed on disk, so it ran no program",
+    ),
+    "unread": (
+        f"say({{'op': 'ready', 'caps': {CHILD_CAPS!r}, 'source': ''}})",
+        "the sandbox's child could not read the roboglot-caap source it runs, so it ran no program",
+    ),
+    "unsaid": (
+        f"say({{'op': 'ready', 'caps': {CHILD_CAPS!r}}})",
+        "the sandbox's child could not read the roboglot-caap source it runs, so it ran no program",
+    ),
+}
+"""What a capped child says of the source it runs, where it is not the one this process loaded,
+and the host's refusal of it."""
+
+
+@pytest.mark.parametrize("case", list(OTHER_SOURCE))
+def test_the_host_runs_no_program_in_a_child_that_runs_other_source(
+    tmp_path: Path, case: str
+) -> None:
+    """The child starts from disk at every episode, after a server started or while a check
+    plays, so code changed on disk since this process loaded its own is what it would run: it
+    runs nothing unless it says the source this process loaded, read once its imports are done."""
+    skip_where_the_host_refuses()
+    body, said = OTHER_SOURCE[case]
+    host = stand_in(tmp_path, body)
+    skills = Skills()
+    with pytest.raises(SandboxRefused) as refused:
+        host.run_policy(CALLS_A_SKILL, skills)
+    assert str(refused.value) == said
+    assert host._proc is None and host.started is not None and host.started.poll() is not None
+    assert skills.calls == [], "the program ran"

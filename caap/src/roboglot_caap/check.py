@@ -19,8 +19,11 @@ A program passes when it returns "done", with no error, inside its segment. A pa
 (`roboglot_caap.passes.record_pass`) under the program's sha256, the cell's, the segment and the
 roboglot-caap that played it, and nothing else is: a program that fails, raises, runs out of its
 segment, or that the sandbox turns away or will not run on this system, leaves no line. The
-roboglot-caap is taken before the program plays (`caap_version`), so a pass names the code that
-played it even where the code changes on disk while it plays.
+roboglot-caap is read from disk before the program plays and again after it (`caap_version`),
+and the program passes only where the two agree and name the source this process loaded
+(`roboglot_caap.passes.loaded`), which the sandbox's child says it runs too. Code that changed on
+disk while the program played, in this process or in the child, which starts from disk, leaves
+no pass, and the result says so.
 
 The world stands the table at z = 0 under every cube and the bowl, where the cell's spots give
 the table's own height by the chain. A spot whose table stands far from 0 is named in the
@@ -41,7 +44,7 @@ from roboglot.glotfile.schema import SEGMENT_MAX_S
 from roboglot_caap.cell.read import Cell, skills_inputs
 from roboglot_caap.cell.senses import CellSenses
 from roboglot_caap.hashing import BOM, program_sha256
-from roboglot_caap.passes import Pass, caap_version, record_pass
+from roboglot_caap.passes import Pass, caap_version, loaded, record_pass
 from roboglot_caap.runner.policy_host import PolicyHost
 from roboglot_caap.runner.program import RATE_HZ, EpisodeRecord, Host, ProgramRunner
 from roboglot_caap.runner.sandbox import check_ast
@@ -60,7 +63,9 @@ height is that far off the check's bowl."""
 
 class CheckError(ValueError):
     """A check that cannot start: no program at the path, a folder with none in it, a file that
-    is not UTF-8 text, or a task file that cannot be read. Its text says which, for a person."""
+    is not UTF-8 text, a task file that cannot be read, or a roboglot-caap whose source cannot be
+    read or has changed on disk since the process loaded it. Its text says which, for a
+    person."""
 
 
 @dataclass(frozen=True)
@@ -246,8 +251,8 @@ async def check_program(
     docstring), record a pass where it passed and `record` is true, and say how it went. `host`
     makes the program's host, the sandbox's own (`PolicyHost`) unless given. A file that is not
     UTF-8 text is a `CheckError` (`read_program`). The roboglot-caap a pass is recorded for is
-    the one this process runs, taken before the program plays."""
-    version = caap_version()
+    read before the program plays (`_version_before`) and again after (`_result`)."""
+    version = _version_before()
     program = Path(path)
     source = await asyncio.to_thread(read_program, program)
     sha = program_sha256(source)
@@ -302,6 +307,43 @@ async def check_program(
     return _result(base, played, episode, skills, cell, record, version)
 
 
+def _version_before() -> str:
+    """The roboglot-caap on disk before a program plays (`caap_version`), or a `CheckError` where
+    its source cannot be read, or is not the source this process loaded (`loaded`): a pass names
+    the code that played, and code changed on disk since the process started may be part loaded
+    and part not."""
+    try:
+        version = caap_version()
+    except (OSError, ValueError) as e:
+        raise CheckError(
+            f"roboglot-caap's own source could not be read, so no pass could name it: {e}"
+        ) from None
+    if not loaded(version):
+        raise CheckError(
+            f"roboglot-caap changed on disk since this check started, and is {version} now: run "
+            "the check again"
+        )
+    return version
+
+
+def _changed_while_played(version: str) -> str | None:
+    """Why no pass may name `version`, read before the program played, when the roboglot-caap
+    on disk after it is another, or cannot be read: or None where it is the same."""
+    try:
+        after = caap_version()
+    except (OSError, ValueError) as e:
+        return (
+            f"roboglot-caap's own source could not be read after the program played ({e}), so "
+            "no pass names the code that played: run the check again"
+        )
+    if after == version:
+        return None
+    return (
+        f"roboglot-caap changed on disk while the program played, from {version} to {after}, "
+        "so no pass names the code that played: run the check again"
+    )
+
+
 def _result(
     base: Mapping[str, Any],
     played: DryRunRecord,
@@ -342,6 +384,8 @@ def _result(
         arm_s=round(arm_s, 3),
         world=world,
     )
+    if result.passed and (changed := _changed_while_played(version)) is not None:
+        result = replace(result, passed=False, error=changed)
     if not (record and result.passed):
         return result
     recorded = record_pass(

@@ -12,15 +12,17 @@ writes here, and only after a pass.
 The roboglot-caap that played a pass is its version and a digest of its own Python source
 (`caap_version`), since every build of a checkout says the same version: a pass made by
 yesterday's code is no pass once the code has changed, and a wheel built from the same files
-keeps it. Whoever records or reads a pass takes it once, before anything plays, as the check
-does, so that a pass names the code that ran. A program's sha256 is taken by the one rule
+keeps it. The digest is read from disk at every call, since a program plays with code loaded from
+disk, the sandbox's child at every episode. So the check reads it before a program plays and
+again after, and records a pass only where the two agree and name the source its process loaded
+(`loaded`), and the server reads it at its start and again at every segment's reset, and refuses
+the segment where it has changed. A program's sha256 is taken by the one rule
 (`roboglot_caap.hashing`), as the program runner and the dry run take it: its text, so a
 byte-order mark or another line ending leaves it as it was.
 """
 
 from __future__ import annotations
 
-import functools
 import importlib.metadata
 import json
 import math
@@ -33,7 +35,7 @@ from pathlib import Path
 from typing import Any
 
 from roboglot_caap.cell.read import Cell
-from roboglot_caap.hashing import program_sha256, source_digest
+from roboglot_caap.hashing import LOADED, package_digest, program_sha256
 
 PASSES = ("caap", "passes.jsonl")
 """Where the record is kept under the registry dir."""
@@ -45,21 +47,27 @@ keeps the digest it had by chance about once in 2 ** 48."""
 _SHA256 = re.compile(r"[0-9a-f]{64}\Z")
 
 
-@functools.cache
-def _source() -> str:
-    """The digest of the package's own source, read from disk at the first call in a process
-    and kept: so the first call has to come before anything plays, for it to be the code that
-    plays."""
-    return source_digest(Path(__file__).resolve().parent)[:SOURCE_HEX]
-
-
 def caap_version() -> str:
-    """The roboglot-caap that is installed, as a pass records it: its version and the first
-    `SOURCE_HEX` hex digits of its own source's digest (`roboglot_caap.hashing.source_digest`, on
-    every `.py` file of the package), as `0.37.0+src.0123456789ab`. The digest is read once a
-    process, at the first call, so whoever records or reads a pass calls this before anything
-    plays and passes it on as `version`."""
-    return f"{importlib.metadata.version('roboglot-caap')}+src.{_source()}"
+    """The roboglot-caap on disk now, as a pass records it: its version and the first
+    `SOURCE_HEX` hex digits of its own source's digest (`roboglot_caap.hashing.package_digest`,
+    on every `.py` file of the package), as `0.37.0+src.0123456789ab`. Read afresh at every call,
+    and the one read of it there is, for the check and for the server alike (the module's
+    docstring), so the two can never disagree about which code ran. A source that cannot be read
+    whole, or a version that cannot be read, raises OSError or ValueError."""
+    try:
+        installed = importlib.metadata.version("roboglot-caap")
+    except importlib.metadata.PackageNotFoundError as e:
+        raise ValueError(f"roboglot-caap's own version could not be read: {e}") from None
+    return f"{installed}+src.{package_digest()[:SOURCE_HEX]}"
+
+
+def loaded(version: str) -> bool:
+    """Whether `version` (`caap_version`) names the source this process loaded: the source as it
+    stood when the package was first imported, before any part of it loaded
+    (`roboglot_caap.hashing.LOADED`). Source that changed on disk after that, some of which the
+    process may have loaded since, is not code a pass may name, nor code a server may serve
+    under its passes."""
+    return LOADED is not None and version.endswith(f"+src.{LOADED[:SOURCE_HEX]}")
 
 
 def passes_path(registry: Path) -> Path:
@@ -215,6 +223,7 @@ __all__ = [
     "caap_version",
     "has_passed",
     "latest_pass",
+    "loaded",
     "passes",
     "passes_path",
     "program_sha256",

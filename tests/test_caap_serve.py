@@ -47,7 +47,13 @@ from roboglot.registry import RegistryError, check_name
 from roboglot_caap import served
 from roboglot_caap.cell import Cell, CellSenses, cap_speed, load_cell
 from roboglot_caap.cell import read as cell_read
-from roboglot_caap.passes import caap_version, latest_pass, program_sha256, record_pass
+from roboglot_caap.passes import (
+    caap_version,
+    latest_pass,
+    passes_path,
+    program_sha256,
+    record_pass,
+)
 from roboglot_caap.runner import barrier
 from roboglot_caap.runner.policy_host import sandbox_refusal
 from roboglot_caap.runner.program import EpisodeRecord, ProgramRunner
@@ -781,6 +787,8 @@ def test_each_file_is_read_once_and_its_text_kept_from_the_start(
 def test_the_start_says_the_cell_and_each_program_with_its_hash_and_its_pass_s_segment(
     tmp_path: Path, anywhere: Table
 ) -> None:
+    """And the roboglot-caap every pass is held to, which what the server loaded has no room
+    for: the record's line a program keeps the start of the two sha256s alone."""
     base, folder = _ready(tmp_path, {"here": DONE}, segment_s=12.5)
     cell = load_cell(ROBOT, registry_dir=base)
     _text(folder / "there.py", MOVE_AND_BACK)
@@ -790,14 +798,15 @@ def test_the_start_says_the_cell_and_each_program_with_its_hash_and_its_pass_s_s
         assert isinstance(built, served.ServedPrograms)
         assert built.start_rows == (
             ("cell", f"{ROBOT}'s, {cell.path}, sha256:{cell.sha256}"),
+            ("roboglot-caap", caap_version()),
             (
                 "program",
-                f"here.py sha256:{program_sha256(DONE)}, its dry run passed on {ROBOT}'s cell "
-                "against a segment of 12.5 s",
+                f"here.py sha256:{program_sha256(DONE)}, passed roboglot caap check on {ROBOT}'s "
+                "cell against a segment of 12.5 s",
             ),
             (
                 "program",
-                f"there.py sha256:{program_sha256(MOVE_AND_BACK)}, its dry run passed on "
+                f"there.py sha256:{program_sha256(MOVE_AND_BACK)}, passed roboglot caap check on "
                 f"{ROBOT}'s cell against a segment of 30 s",
             ),
         )
@@ -980,7 +989,7 @@ def test_what_the_server_loaded_fits_the_wire_with_the_longest_names(
     (line,) = info.loaded
     assert line == _loaded(name, DONE, cell) and len(line) <= wire.MAX_TEXT_CHARS, len(line)
     assert len(robot) > len(ROBOT) and len(robot) + len(name) > wire.MAX_TEXT_CHARS // 2
-    (_, cell_row), (_, program_row) = built.start_rows
+    (_, cell_row), _, (_, program_row) = built.start_rows
     assert cell.sha256 in cell_row and program_sha256(DONE) in program_row, built.start_rows
 
 
@@ -1034,8 +1043,8 @@ def test_a_program_with_no_pass_is_refused_with_the_command_that_gives_one(
     said = _refused(_options(base, folder))
     version = caap_version()
     assert said.startswith(
-        f"here.py and yonder.py have passed no dry run on {ROBOT}'s cell as it is now, by "
-        f"roboglot-caap {version}, and a program reaches the arm only after one: run "
+        f"here.py and yonder.py have not passed roboglot caap check on {ROBOT}'s cell as it is "
+        f"now, by roboglot-caap {version}, and a program reaches the arm only once it has: run "
     ), said
     registry = f'"{base}"' if " " in str(base) else str(base)
     for name in ("here", "yonder"):
@@ -1065,7 +1074,9 @@ def test_a_pass_for_another_cell_another_hash_or_another_version_opens_no_server
     else:
         _pass(cell, "here", DONE, version="0.0.1")
     said = _refused(_options(base, folder))
-    assert said.startswith("here.py has passed no dry run on arm-01's cell as it is now"), said
+    assert said.startswith(
+        "here.py has not passed roboglot caap check on arm-01's cell as it is now"
+    ), said
 
 
 def test_the_passes_are_held_to_the_roboglot_caap_read_once_at_the_start(
@@ -1074,7 +1085,9 @@ def test_the_passes_are_held_to_the_roboglot_caap_read_once_at_the_start(
     """The roboglot-caap a pass is held to is read once, first, and held for every program, so a
     source that changes after it, here between one read and the next, changes no pass that
     counts: each program's pass by the version read first lets it in, and a pass by the changed
-    one alone lets in nothing, with the refusal naming the version the server started with."""
+    one alone lets in nothing, with the refusal naming the version the server started with. The
+    versions here are made up, so the check that each is the source the process loaded is
+    taken out (the test after this one)."""
     started, changed = "0.37.0+src.000000000000", "0.37.0+src.111111111111"
     reads: list[str] = []
 
@@ -1083,6 +1096,7 @@ def test_the_passes_are_held_to_the_roboglot_caap_read_once_at_the_start(
         return reads[-1]
 
     monkeypatch.setattr(served, "caap_version", version)
+    monkeypatch.setattr(served, "source_loaded", lambda version: True)
     base, folder = _ready(tmp_path, {"here": DONE, "there": MOVE_AND_BACK}, passed=[])
     cell = load_cell(ROBOT, registry_dir=base)
     for name, text in (("here", DONE), ("there", MOVE_AND_BACK)):
@@ -1096,8 +1110,78 @@ def test_the_passes_are_held_to_the_roboglot_caap_read_once_at_the_start(
     _pass(cell, "there", EDITED, version=changed)
     said = _refused(_options(base, folder))
     assert said.startswith(
-        f"there.py has passed no dry run on {ROBOT}'s cell as it is now, by roboglot-caap {started}"
+        f"there.py has not passed roboglot caap check on {ROBOT}'s cell as it is now, by "
+        f"roboglot-caap {started}"
     ), said
+
+
+@pytest.mark.parametrize("how", ["changed", "unreadable"])
+def test_a_roboglot_caap_that_is_not_the_source_its_process_loaded_starts_no_server(
+    tmp_path: Path, anywhere: Table, monkeypatch: pytest.MonkeyPatch, how: str
+) -> None:
+    """The source a pass names is read from disk, and the server's process loaded its code when
+    the package was first imported: source changed between the two, part of which the process
+    may have loaded, is no code a pass may name, and source that cannot be read whole names
+    none. Each passes nothing, whatever the record says."""
+    base, folder = _ready(tmp_path, {"here": DONE})
+    other = "0.37.0+src.000000000000"
+
+    def version() -> str:
+        if how == "unreadable":
+            raise FileNotFoundError(2, "No such file or directory", "skills.py")
+        return other
+
+    monkeypatch.setattr(served, "caap_version", version)
+    said = _refused(_options(base, folder))
+    if how == "changed":
+        assert said == (
+            f"roboglot-caap changed on disk while the server started, and is {other} now: start "
+            "the server again"
+        ), said
+    else:
+        unread = "roboglot-caap's own source could not be read, so no pass can name it: "
+        assert said.startswith(unread) and "skills.py" in said, said
+
+
+def test_a_record_of_passes_that_cannot_be_read_is_refused_in_words(
+    tmp_path: Path, anywhere: Table
+) -> None:
+    """Rather than a traceback: a folder where the record's file is, as a file that cannot be
+    opened is on any system."""
+    base, folder = _ready(tmp_path, {"here": DONE}, passed=[])
+    record = passes_path(load_cell(ROBOT, registry_dir=base).registry)
+    record.parent.mkdir(parents=True, exist_ok=True)
+    record.mkdir()
+    said = _refused(_options(base, folder))
+    assert said.startswith(f"the record of passes, {record}, could not be read: "), said
+
+
+LOADS = """
+import json, pkgutil, sys
+import roboglot_caap, roboglot_caap.served, roboglot_lerobot.policy.server
+loaded = set(sys.modules)
+names = [m.name for m in pkgutil.walk_packages(roboglot_caap.__path__, "roboglot_caap.")]
+print(json.dumps(sorted(name for name in names if name not in loaded)))
+"""
+
+
+def test_the_server_loads_at_its_start_every_module_a_program_plays_with() -> None:
+    """Every episode's child imports its code from disk afresh, and is held to the source the
+    server's process loaded (`roboglot_caap.hashing.LOADED`). The server's own half of the play,
+    the skills and the senses they ask, has to be loaded by then too: a module imported at its
+    first use would be code from disk that no version named. In a fresh process, so the suite's
+    own imports hide none, all of roboglot-caap is loaded but the check and its dry run's world,
+    which no server plays with, and the interface to a robot that no code imports."""
+    proc = subprocess.run(
+        [sys.executable, "-c", LOADS], capture_output=True, text=True, timeout=120, check=False
+    )
+    assert proc.returncode == 0, proc.stderr
+    unloaded = json.loads(proc.stdout)
+    dry_run = "roboglot_caap.so101.dryrun"
+    the_check_s = ["roboglot_caap.check", dry_run]
+    left = [n for n in unloaded if n not in the_check_s and not n.startswith(f"{dry_run}.")]
+    assert left == ["roboglot_caap.so101.backend_base"], unloaded
+    assert "roboglot_caap.check" in unloaded and dry_run in unloaded, "the test sees nothing"
 
 
 # ── the sandbox, and the seam the arm's senses come through ──────────────────────────────
@@ -1163,9 +1247,12 @@ def test_each_program_s_runner_is_given_senses_of_its_own_for_every_episode(
 # ── the policy the server asks ──────────────────────────────────────────────────────────
 
 
-def _waiting(names: Sequence[str]) -> tuple[served.ServedPrograms, list[ListedHost], list[str]]:
+def _waiting(
+    names: Sequence[str], **kw: Any
+) -> tuple[served.ServedPrograms, list[ListedHost], list[str]]:
     """Programs whose episodes think until they are stopped, by a host that runs no text, so
-    this runs on every system; the hosts each episode had, and the lines said as each ended."""
+    this runs on every system; the hosts each episode had, and the lines said as each ended.
+    `kw` goes to `ServedPrograms`."""
     hosts: list[ListedHost] = []
     lines: list[str] = []
 
@@ -1187,7 +1274,7 @@ def _waiting(names: Sequence[str]) -> tuple[served.ServedPrograms, list[ListedHo
         )
         for p in programs
     }
-    return served.ServedPrograms("programs", programs, runners), hosts, lines
+    return served.ServedPrograms("programs", programs, runners, **kw), hosts, lines
 
 
 def test_a_segment_of_another_program_or_of_none_stops_the_one_before_and_says_why() -> None:
@@ -1237,6 +1324,86 @@ def test_one_program_says_its_name_when_an_instruction_names_another() -> None:
     )
 
 
+CHANGED = {
+    "code": (
+        "roboglot-caap changed on disk since the server started: check the programs again and "
+        "start the server again"
+    ),
+    "cell": (
+        "the arm's cell changed since the server started: check the programs on it again and "
+        "start the server again"
+    ),
+    "no cell": (
+        "the arm's cell is gone since the server started: write it again, check the programs on "
+        "it and start the server again"
+    ),
+}
+"""Why a segment is refused once its server's code or cell is not on disk as it was at the
+start, by what changed."""
+
+
+def _change(what: str, base: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Change on disk what a server of programs on `base`'s arm read at its start: its
+    roboglot-caap, as a checkout switched under it would, its arm's cell, measured again, or the
+    cell's file, taken away."""
+    if what == "code":
+        monkeypatch.setattr(served, "caap_version", lambda: "0.37.0+src.000000000000")
+    elif what == "cell":
+        _write(base, _arm_cell(speeds={"arm_deg_s": 30.0, "gripper_per_s": 30.0}))
+    else:
+        load_cell(ROBOT, registry_dir=base).path.unlink()
+
+
+@pytest.mark.parametrize("what", list(CHANGED))
+def test_a_segment_is_refused_once_the_code_or_the_cell_changed_on_disk_since_the_start(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, what: str
+) -> None:
+    """A pass names the code and the cell a program was checked with, and what a program plays
+    with is loaded from disk, the sandbox's child at every episode. So every segment's reset
+    reads both again, and once either has changed it stops the program that runs, with the
+    reason, and refuses the segment, whichever program it names."""
+    base = _registry(tmp_path / "registry")
+    _write(base, _arm_cell())
+    cell = load_cell(ROBOT, registry_dir=base)
+    programs, hosts, lines = _waiting(["here", "there"], version=caap_version(), cell=cell)
+    try:
+        programs.reset("here")
+        _change(what, base, monkeypatch)
+        for name in ("here", "there", "yonder"):
+            with pytest.raises(ValueError) as refused:
+                programs.reset(name)
+            assert str(refused.value) == CHANGED[what], name
+        assert programs.runners["here"].join(30.0)
+    finally:
+        programs.close()
+    (here,) = programs.runners["here"].episodes
+    assert (here.ending, here.reason) == ("stopped", CHANGED[what])
+    assert programs.runners["there"].episodes == [] and len(hosts) == 1, hosts
+    assert lines == [served.episode_line(programs.programs[0], here)]
+
+
+@pytest.mark.parametrize("what", list(CHANGED))
+def test_the_arm_s_reset_is_refused_in_words_once_its_server_s_code_or_cell_changed(
+    tmp_path: Path, anywhere: Table, monkeypatch: pytest.MonkeyPatch, what: str
+) -> None:
+    """As the arm's client shows it, inside the 200 characters it shows of a refusal, and with no
+    session left to turn the arm's next reset away."""
+    base, folder = _ready(tmp_path, {"here": DONE})
+    built, info = S.served_policy(_options(base, folder))
+    app = S.PolicyServer(built, info, TOKEN)
+    try:
+        _change(what, base, monkeypatch)
+        request = wire.ResetRequest(instruction="here", motors=list(JOINTS), cameras=[])
+        with pytest.raises(S.Refused) as refused:
+            app.reset(request)
+        assert app._session is None
+    finally:
+        app.close()
+    said = refused.value.reason
+    assert said == f"the policy's reset raised ValueError: {CHANGED[what]}", said
+    assert len(said) <= 200 and built.runners["here"].episodes == []
+
+
 # ── the flags ───────────────────────────────────────────────────────────────────────────
 
 
@@ -1266,6 +1433,7 @@ def test_robot_and_registry_dir_go_with_programs_alone(spec: str, flag: str) -> 
         ({"fps": 10.0}, "--fps"),
         ({"latency_s": 0.1}, "--latency-s"),
         ({"cameras": "front=front"}, "--cameras"),
+        ({"jpeg_quality": 80}, "--jpeg-quality"),
         ({"threads": 2}, "--threads"),
         ({"pins": ("owner/base@v1",)}, "--pin"),
     ],
@@ -1280,6 +1448,55 @@ def test_the_flags_of_a_checkpoint_mean_nothing_for_a_program(
         f"--policy program:PATH serves programs, for which {flag} means nothing: {flag}, since "
         f"{S.NOT_FOR_A_PROGRAM[flag]}"
     ), said
+
+
+OFF_LOOPBACK = "would serve programs to other machines, and program:PATH is served on loopback only"
+
+
+@pytest.mark.parametrize(
+    ("bind", "behind_tls", "flag", "instead"),
+    [
+        ("0.0.0.0", True, "--behind-tls", "without it, on 127.0.0.1"),
+        ("127.0.0.1", True, "--behind-tls", "without it, on 127.0.0.1"),
+        ("0.0.0.0", False, "--bind 0.0.0.0", "on --bind 127.0.0.1, the default"),
+        ("192.168.1.20", False, "--bind 192.168.1.20", "on --bind 127.0.0.1, the default"),
+        ("::", False, "--bind ::", "on --bind 127.0.0.1, the default"),
+    ],
+)
+def test_programs_are_served_on_loopback_alone_and_never_behind_tls(
+    bind: str, behind_tls: bool, flag: str, instead: str
+) -> None:
+    """The programs, the arm's cell and the passes of their checks are on the laptop beside the
+    arm, as `roboglot policy endpoint up` refuses programs for: an arm on another machine is a
+    decision of its own, not made. Said before the bind's own refusal, whose way off loopback
+    is `--behind-tls`."""
+    options = S.ServeOptions(
+        policy="program:programs", robot=ROBOT, bind=bind, behind_tls=behind_tls
+    )
+    with pytest.raises(S.ServeRefused) as refused:
+        S.check_options(options)
+    assert str(refused.value) == (
+        f"{flag} {OFF_LOOPBACK}, beside the arm: the programs, the arm's cell and their passes "
+        f"are on this laptop. Serve them {instead}"
+    )
+
+
+@pytest.mark.parametrize("bind", ["127.0.0.1", "::1"])
+def test_programs_are_served_on_either_loopback_address(bind: str) -> None:
+    checked = S.check_options(S.ServeOptions(policy="program:programs", robot=ROBOT, bind=bind))
+    assert checked.program and checked.jpeg_quality is None
+
+
+@pytest.mark.parametrize(
+    ("bind", "said"),
+    [("localhost", "--bind localhost: write 127.0.0.1"), ("127.0.0.2", "--bind 127.0.0.2 is a")],
+)
+def test_a_name_or_a_loopback_address_no_client_reaches_is_the_bind_s_own_to_refuse(
+    bind: str, said: str
+) -> None:
+    with pytest.raises(S.ServeRefused) as refused:
+        S.check_options(S.ServeOptions(policy="program:programs", robot=ROBOT, bind=bind))
+    assert str(refused.value).startswith(said), refused.value
 
 
 def test_two_such_flags_are_named_together() -> None:
@@ -1337,10 +1554,11 @@ def test_serve_says_the_cell_each_program_and_the_flag_the_arm_needs(
     out = plain_text(result.output)
     assert "program:programs at http://127.0.0.1:" in out, out
     assert f"cell {ROBOT}'s, {cell.path}, sha256:{cell.sha256}" in out, out
+    assert f"roboglot-caap {caap_version()}" in out, out
     for name, text in (("here", DONE), ("move_and_back", MOVE_AND_BACK)):
         row = (
-            f"program {name}.py sha256:{program_sha256(text)}, its dry run passed on {ROBOT}'s "
-            "cell against a segment of 30 s"
+            f"program {name}.py sha256:{program_sha256(text)}, passed roboglot caap check on "
+            f"{ROBOT}'s cell against a segment of 30 s"
         )
         assert row in out, out
     assert "give the arm --no-async-chunks" in out, out

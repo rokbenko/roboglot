@@ -5198,8 +5198,8 @@ _SERVE_POLICY_HELP = (
     r"roboglot\[lerobot-vla]), scripted:NAME for a scripted policy that needs no torch "
     "(scripted:hold holds the arm where it is, scripted:sweep swings its wrist), or program:PATH "
     r"for programs, which need roboglot\[caap]: a .py file, or a folder of up to 8, served for "
-    "the arm --robot names once each has passed a dry run on that arm's cell, and each run by "
-    "the instruction that names its file (pick_up runs pick_up.py)."
+    "the arm --robot names once each has passed roboglot caap check on that arm's cell, and each "
+    "run by the instruction that names its file (pick_up runs pick_up.py)."
 )
 _SERVE_ROBOT = typer.Option(
     None,
@@ -5207,8 +5207,8 @@ _SERVE_ROBOT = typer.Option(
     "-r",
     help="With program:PATH, and only with it: the arm the programs are served for, a "
     "registered SO-101 driven as lerobot:real, whose cell the server reads and on which each "
-    "program must have passed a dry run. The server cannot see which arm connects, so point only "
-    "that arm's runs at it.",
+    "program must have passed roboglot caap check. The server cannot see which arm connects, so "
+    "point only that arm's runs at it.",
 )
 _SERVE_REGISTRY_DIR = typer.Option(
     None,
@@ -5483,9 +5483,9 @@ def policy_check(
     if policy is not None and policy.strip().startswith("program:"):
         _fail(
             "roboglot policy check serves what it checks to zeros and noise, which measure "
-            "nothing of a program: what checks one is its dry run on the arm's cell, roboglot "
-            "caap check FILE --robot NAME --task TASK. A program server that is running answers "
-            "roboglot policy check --policy-url with what it serves"
+            "nothing of a program: what checks one on the arm's cell is roboglot caap check "
+            "FILE --robot NAME --task TASK. A program server that is running answers roboglot "
+            "policy check --policy-url with what it serves"
         )
         return
     given = {
@@ -5571,8 +5571,8 @@ def policy_check(
         if bench and info.policy.startswith(server.PROGRAM):
             _fail(
                 f"--bench streams zeros and noise to {info.policy}, which measure nothing of a "
-                "program: a program is checked by its dry run on the arm's cell, roboglot caap "
-                "check FILE --robot NAME --task TASK"
+                "program: a program is checked on the arm's cell by roboglot caap check FILE "
+                "--robot NAME --task TASK"
             )
         if bench:
             result = server.bench(
@@ -5978,7 +5978,7 @@ def _endpoint_create(
     if policy.strip().startswith(server.PROGRAM):
         _fail(
             f"{policy.strip()} is served beside the arm, from files on this machine: the "
-            "programs, the arm's cell and the passes of their dry runs on it. Serve them on the "
+            "programs, the arm's cell and the passes of their checks on it. Serve them on the "
             f"laptop with roboglot policy serve --policy {policy.strip()} --robot NAME"
         )
     try:
