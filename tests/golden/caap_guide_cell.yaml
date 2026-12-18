@@ -1,0 +1,41 @@
+# The walk-through's test cell (docs/guides/caap/README.md), and no arm's: its spots are placed
+# on the table by the arm's chain and nothing in it was measured on an arm.
+# tests/test_caap_guide.py plays the guide's programs on it, over the dry run's simulated arm.
+version: 1
+robot: arm-01
+poses:
+  home: {shoulder_pan: 0.0, shoulder_lift: -60.0, elbow_flex: 25.0, wrist_flex: 85.0, wrist_roll: -75.0, gripper: 100.0}
+  look: {shoulder_pan: -19.3, shoulder_lift: -61.3, elbow_flex: 21.8, wrist_flex: 87.0, wrist_roll: -88.8, gripper: 100.0}
+spots:
+  cube:
+    joints: {shoulder_pan: -10.27, shoulder_lift: 13.0, elbow_flex: 38.43, wrist_flex: 18.56, wrist_roll: 81.88}
+    object_m: 0.03
+  bowl:
+    joints: {shoulder_pan: 26.86, shoulder_lift: 7.82, elbow_flex: 44.65, wrist_flex: 17.53, wrist_roll: 121.12}
+detect: cube
+bowl:
+  spot: bowl
+  inner_m: [0.12, 0.12]
+  wall_h_m: 0.04
+yaw_period_deg: 90
+speeds:
+  arm_deg_s: 30
+  gripper_per_s: 40
+chain:
+  shoulder_pan: {sign: 1, offset_deg: 0}
+  shoulder_lift: {sign: 1, offset_deg: 0}
+  elbow_flex: {sign: 1, offset_deg: 0}
+  wrist_flex: {sign: 1, offset_deg: 0}
+  wrist_roll: {sign: 1, offset_deg: 0}
+tool_offset_m: [-0.033, 0.0, 0.0]
+travel:
+  shoulder_pan: [-109.9, 109.9]
+  shoulder_lift: [-100.0, 100.0]
+  elbow_flex: [-96.8, 96.8]
+  wrist_flex: [-95.0, 95.0]
+  wrist_roll: [-157.2, 162.7]
+  gripper: [0.0, 100.0]
+workspace:
+  x: [0.19, 0.30]
+  y: [-0.20, 0.20]
+  z: [0.01, 0.30]
