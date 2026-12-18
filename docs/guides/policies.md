@@ -578,10 +578,12 @@ and runs in a sandboxed child of the server's process, never in the arm's
 alone for now, and the server refuses at its start on Linux and macOS, in the sandbox's words.
 
 > [!WARNING]
-> **No program is served yet.** The server refuses every program until Roboglot answers what a
-> program asks of the world on the arm: where the cube is, whether it is in the bowl, and whether
-> the jaws hold it. Until then it says so: `nothing answers a program's look(), cube_in_bowl() or
-> is_holding() on arm-01 yet, so no program is served on it`.
+> **No program is served yet.** Two parts are still to come: `roboglot caap check`, the dry run
+> whose pass the server asks for and whose command its refusal names, and what answers a
+> program's questions of the world on the arm: where the cube is, whether it is in the bowl, and
+> whether the jaws hold it. Until both are in, the server refuses every program. Where each has a
+> pass, the refusal reads: `nothing answers a program's look(), cube_in_bowl() or is_holding() on
+> arm-01 yet, so no program is served on it`.
 
 In the second terminal:
 
@@ -593,7 +595,8 @@ roboglot policy serve --policy program:programs --robot arm-01
   file's, `pick_up` for `pick_up.py`: a letter or `_` first, then letters, digits and `_`.
 * **`--robot`** names the registered arm it is served for, whose cell the server reads
   ([guides/caap](caap/README.md#an-arms-cell)), with `--registry-dir` where the arm is in
-  another registry. Only `program:` takes either.
+  another registry. Only `program:` takes either. The server cannot see which arm connects, so
+  point only that arm's runs at it.
 * **A dry run first.** Each program must have passed one on that cell as it is now, by the
   roboglot-caap installed. The refusal names every file without a pass, and the command that
   gives one.

@@ -17,8 +17,8 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   before anything runs it and runs it in a child process of its own, the 18 calls a program may
   make of the arm, and CaaP's planner on the arm's chain as a table of numbers, with no MuJoCo.
   The sandbox runs programs on Windows only for now, in a child that caps its own memory and CPU
-  time first, and refuses every program on Linux and macOS. It adds no `--robot`, it is no
-  adapter, and the core imports it only inside the commands of `roboglot caap`
+  time first, and refuses every program on Linux and macOS. It adds no robot that `--robot`
+  names, it is no adapter, and the core imports it only inside the commands of `roboglot caap`
   ([docs/guides/caap/README.md](docs/guides/caap/README.md)).
 - **`roboglot caap cell new` and `roboglot caap cell show` keep an SO-101's cell.** A cell is the
   one file of where everything on an arm and its table is, which the programs for the arm are to
@@ -30,22 +30,31 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   joints' offsets from three marks or more measured with a ruler, which it suggests and never
   writes, and prints the cell's sha256. Both refuse a robot that is not a registered SO-101 on
   `lerobot:real`, and without `roboglot[caap]` they say to install it.
-- **`roboglot policy serve --policy program:PATH --robot NAME` serves Python programs to one arm,
-  and refuses every program for now.** PATH is a `.py` file or a folder of up to 8, each program
-  named by its file, and `--robot` names the registered SO-101 whose cell the server reads. Each
-  file is read once, at the start, and named by its sha256, which the start prints and the run's
-  record keeps as what the server loaded. Each must have passed a dry run on that cell as it is
-  now, by the roboglot-caap installed, or the server names the files and the command that gives
-  a pass. A segment's instruction names the program it runs, and the server says as each episode
-  ends whether the program finished, which `manipulate`, ok on its time either way, cannot. Until
-  something answers what a program asks of the world on the arm, the server refuses every program
-  at its start, as it does on Linux and macOS, where the sandbox starts none
+- **`roboglot policy serve --policy program:PATH --robot NAME` serves Python programs on one arm's
+  cell, and refuses every program for now.** PATH is a `.py` file or a folder of up to 8, each
+  program named by its file, and `--robot` names the registered SO-101 whose cell the server
+  reads. Each file is read once, at the start, and named by its sha256, which the start prints
+  and the run's record keeps as what the server loaded. Each must have passed a dry run on that
+  cell as it is now, by the roboglot-caap installed, or the server names the files and the
+  command that gives a pass. A segment's instruction names the program it runs, and the server
+  says as each episode ends whether the program finished, which `manipulate`, ok on its time
+  either way, cannot. Until `roboglot caap check` gives a pass and something answers what a
+  program asks of the world on the arm, the server refuses every program at its start, as it
+  does on Linux and macOS, where the sandbox starts none
   ([docs/guides/policies.md](docs/guides/policies.md#a-program-of-your-own)).
 - **`roboglot policy check` and `roboglot policy endpoint up` refuse `program:PATH`,** the one
   since its zeros and noise measure nothing of a program, the other since the programs, the cell
   and the passes are on the laptop, and `policy check --bench` refuses a server of programs. A
   server started again under the same name that has loaded something else, as one of programs
   does on edited files, is now said to be that when the arm's next segment is refused.
+
+### Fixed
+
+- **A reset that `roboglot policy serve`'s policy refused no longer locks its arm out.** The
+  session it made stayed live, and when that reset was the arm's first, the arm held no session
+  to name, so its next reset was turned away as another client's until the session's lease ran
+  out. None is left now. A server of programs refuses an instruction that names none this way,
+  and its lease is over a hundred seconds.
 
 ### Documentation
 

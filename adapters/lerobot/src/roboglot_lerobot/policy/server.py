@@ -186,14 +186,13 @@ CHECKPOINT = pipeline.REPO_AT_REVISION
 """`owner/name@revision`: a Hub repository, always at a revision, so what a server loads cannot
 change under it between two runs."""
 NOT_FOR_A_PROGRAM = {
-    "--fps": "it runs at the rate its dry run played it at",
-    "--latency-s": "its runner declares none",
-    "--cameras": "it is handed every camera the arm has, by the camera's own name",
-    "--threads": "it runs in a sandboxed child of its own",
-    "--pin": "it names no checkpoint to pin",
+    "--fps": "a program runs at its runner's own rate, the one its dry run plays it at",
+    "--latency-s": "a program's runner declares none",
+    "--cameras": "no program reads a camera",
+    "--threads": "a program runs in a sandboxed child of its own",
+    "--pin": "a program names no checkpoint to pin",
 }
-"""The flags that set how a checkpoint or a scripted policy is served and mean nothing for a
-program, and why, which its refusal says."""
+"""The flags that mean nothing for a program, and why, which its refusal says."""
 
 
 @dataclass(frozen=True)
@@ -389,7 +388,8 @@ def _program_refusal(spec: str, options: ServeOptions) -> str | None:
         return None
     flags = named[0] if len(named) == 1 else f"{', '.join(named[:-1])} and {named[-1]}"
     return (
-        f"{flags} set how a checkpoint or a scripted policy is served, and not a program: "
+        f"--policy {PROGRAM}PATH serves programs, for which {flags} "
+        f"{'means' if len(named) == 1 else 'mean'} nothing: "
         + "; ".join(f"{flag}, since {NOT_FOR_A_PROGRAM[flag]}" for flag in named)
     )
 
@@ -729,7 +729,12 @@ class PolicyServer:
         now when no step is inferring, and otherwise by the first step of the new session,
         once the step inferring has ended (`_shape`): that step is most often one its client
         gave up waiting for, and a reset that waited for it would outlast the client's patience
-        too, and every reset after it, until the step ended."""
+        too, and every reset after it, until the step ended.
+
+        A reset the policy refuses, as a server of programs refuses an instruction that names
+        none, leaves no session: its client never had the id, and holds no other when it was
+        its first, so a session left live would turn its next reset away as another client's
+        for a whole lease (`session_lease_s`), which for programs is over a hundred seconds."""
         self._refuse_another_arm(request)
         session = _Session(
             id=secrets.token_hex(16),
@@ -747,6 +752,11 @@ class PolicyServer:
         if self._runner_lock.acquire(blocking=False):
             try:
                 self._shape(session)
+            except Refused:
+                with self._lock:
+                    if self._session is session:
+                        self._session = None
+                raise
             finally:
                 self._runner_lock.release()
         return wire.ResetReply(session=session.id)

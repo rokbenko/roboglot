@@ -482,16 +482,18 @@ async def test_a_segment_shorter_than_the_program_is_ok_and_the_server_says_it_d
 ) -> None:
     """A time-out in the arm's clock: `manipulate` ends on its time and is ok whether the program
     finished or not, so the server's line is what says the program was cut, once the runner
-    sees the loop has stopped asking (`UNASKED_S`, cut short here)."""
+    sees the loop has stopped asking (`UNASKED_S`, cut short here). The two moves take 4 s and
+    the segment 3, so it ends in one of them, with seconds to spare for the sandbox's child to
+    start on a slow machine."""
     monkeypatch.setattr(barrier, "UNASKED_S", 0.5)
     base, folder = _ready(tmp_path, {"move_and_back": MOVE_AND_BACK})
     with serving(_options(base, folder)) as seam:
-        ended, arm = await _play(seam, "move_and_back", max_s=1.5)
+        ended, arm = await _play(seam, "move_and_back", max_s=3.0)
         record = seam.record("move_and_back")
     assert ended.how == "time", ended.reason
     assert record.ending == "unasked", record
     assert "its segment had ended, with the program still running" in record.reason, record
-    assert not _at_home(arm) and "back" not in record.marks, "the program ran past its segment"
+    assert not _at_home(arm), "the arm moved out, and its segment ended before it was home"
     assert seam.lines == [seam.said("move_and_back", record)]
     assert "move_and_back.py did not finish (unasked) after" in seam.lines[0]
     _answered_in_time(seam)
@@ -542,23 +544,27 @@ async def test_a_file_changed_after_the_start_is_not_what_runs(
 async def test_the_instruction_names_the_program_a_segment_runs(
     tmp_path: Path, sandbox: Table
 ) -> None:
-    """Two programs: a segment runs the one its instruction names, one that names neither is
-    refused before the arm moves with the names there are, and the arm then runs another."""
+    """Two programs: a segment runs the one its instruction names, and one that names neither is
+    refused before the arm moves, with the names there are. Refused as the arm's first segment
+    or between two, it leaves the arm's next segment to run at once, with no session of its own
+    to wait out."""
     base, folder = _ready(tmp_path, {"move_and_back": MOVE_AND_BACK, "here": DONE})
     arm = _arm()
     with serving(_options(base, folder)) as seam:
         async with _connected(seam, arm) as transport:
+            before = await transport.send_intent(_do("manipulate", SEGMENT_S, told="pick_up"))
             first = await _segment_end(transport, max_s=SEGMENT_S, told="here")
-            ack = await transport.send_intent(_do("manipulate", SEGMENT_S, told="pick_up"))
+            between = await transport.send_intent(_do("manipulate", SEGMENT_S, told="pick_up"))
             second = await _segment_end(transport, max_s=SEGMENT_S, told="move_and_back")
         here, moved = seam.record("here"), seam.record("move_and_back")
     assert first.how == second.how == "chunks", (first.reason, second.reason)
     assert here.instruction == "here" and here.returned == "done", here
     assert moved.instruction == "move_and_back" and moved.ending == "done", moved
-    assert not ack.accepted, "a segment started for an instruction that names no program"
-    said = " ".join(ack.reason.split())
-    assert "the programs here are here and move_and_back" in said, said
-    assert "which 'pick_up' does not" in said, said
+    for ack in (before, between):
+        assert not ack.accepted, "a segment started for an instruction that names no program"
+        said = " ".join(ack.reason.split())
+        assert "the programs here are here and move_and_back" in said, said
+        assert "which 'pick_up' does not" in said, said
     assert _at_home(arm) and len(seam.lines) == 2, seam.lines
 
 
@@ -676,7 +682,7 @@ def test_each_file_is_read_once_and_its_text_kept_from_the_start(
     """Read once, named by hash: the text and the sha256 of each program are what they were at
     the start, after its file is edited and after it is gone, and the hash is CaaP's, of the
     text with its byte-order mark dropped and its line endings made LF, which is what runs."""
-    crlf = ("﻿" + DONE.replace("\n", "\r\n")).encode("utf-8")
+    crlf = ("\ufeff" + DONE.replace("\n", "\r\n")).encode("utf-8")
     base, folder = _ready(tmp_path, {"here": DONE, "there": DONE})
     _text(folder / "there.py", crlf)
     with serving(_options(base, folder)) as seam:
@@ -802,13 +808,63 @@ def test_a_path_that_names_no_program_is_refused(
 
 
 @pytest.mark.parametrize(
+    ("look", "given", "denied"),
+    [
+        ("is_dir", "programs", "programs"),
+        ("is_dir", "programs", "programs/here.py"),
+        ("exists", "programs/here.py", "programs/here.py"),
+    ],
+    ids=["the-folder", "a-file-in-it", "the-file"],
+)
+def test_a_path_that_cannot_be_looked_at_is_refused_in_words(
+    tmp_path: Path,
+    anywhere: Table,
+    monkeypatch: pytest.MonkeyPatch,
+    look: str,
+    given: str,
+    denied: str,
+) -> None:
+    """A path whose reading is denied makes `is_dir` and `exists` raise, rather than say no, and
+    the refusal names it, rather than a traceback."""
+    base, _ = _ready(tmp_path, {"here": DONE})
+    path = tmp_path / denied
+    real = getattr(Path, look)
+
+    def at(self: Path) -> bool:
+        if self == path:
+            raise PermissionError(13, "Permission denied", str(self))
+        return bool(real(self))
+
+    monkeypatch.setattr(Path, look, at)
+    said = _refused(_options(base, tmp_path / given))
+    assert said == f"{path} could not be read: Permission denied", said
+
+
+def test_a_path_from_the_home_folder_is_served(
+    tmp_path: Path, anywhere: Table, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No shell expands a `~` after `program:`, so the server does, as it does the registry's."""
+    base, _ = _ready(tmp_path, {"here": DONE})
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    built, info = S.served_policy(_options(base, "~/programs"))
+    built.close()
+    assert info.policy == "program:programs", info.policy
+    assert info.loaded == [f"program here.py sha256:{program_sha256(DONE)}"]
+
+
+@pytest.mark.parametrize(
     ("content", "needle"),
     [
         (b"PARAMS = {}\n# caf\xe9\n", "is not UTF-8 text (byte 17 is not)"),
         ("#" * (served.MAX_FILE_BYTES + 1), "is longer than any program the sandbox runs"),
         ("import os\n\nPARAMS = {}\n\ndef run(s):\n    return 'done'\n", "fails the sandbox's"),
+        (
+            "PARAMS = {}\n\n" + "import os\n" * 60 + "\ndef run(s):\n    return 'done'\n",
+            "line 5: `import os` is not allowed (only `import math`); and 57 more",
+        ),
     ],
-    ids=["not-utf-8", "too-long", "the-sandbox-s-check"],
+    ids=["not-utf-8", "too-long", "the-sandbox-s-check", "sixty-problems-counted"],
 )
 def test_a_file_the_sandbox_would_not_run_is_refused_before_the_cell_is_read(
     tmp_path: Path, anywhere: Table, content: str | bytes, needle: str
@@ -1049,8 +1105,23 @@ def test_the_flags_of_a_checkpoint_mean_nothing_for_a_program(
     with pytest.raises(S.ServeRefused) as refused:
         S.check_options(S.ServeOptions(policy="program:programs", robot=ROBOT, **given))
     said = str(refused.value)
-    assert said.startswith(f"{flag} set how a checkpoint or a scripted policy is served"), said
-    assert f"{flag}, since {S.NOT_FOR_A_PROGRAM[flag]}" in said, said
+    assert said == (
+        f"--policy program:PATH serves programs, for which {flag} means nothing: {flag}, since "
+        f"{S.NOT_FOR_A_PROGRAM[flag]}"
+    ), said
+
+
+def test_two_such_flags_are_named_together() -> None:
+    with pytest.raises(S.ServeRefused) as refused:
+        S.check_options(
+            S.ServeOptions(policy="program:programs", robot=ROBOT, fps=10.0, cameras="a=b")
+        )
+    said = str(refused.value)
+    assert said.startswith(
+        "--policy program:PATH serves programs, for which --fps and --cameras mean nothing: "
+        "--fps, since a program runs at its runner's own rate"
+    ), said
+    assert said.endswith("; --cameras, since no program reads a camera"), said
 
 
 def test_the_shape_of_program_path_is_checked_with_nothing_of_roboglot_caap_imported() -> None:

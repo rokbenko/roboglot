@@ -447,6 +447,49 @@ def test_a_reset_whose_reply_was_lost_leaves_its_client_the_session_it_made() ->
         serving.http.server_close()
 
 
+def test_a_reset_the_policy_refuses_leaves_no_session_to_wait_out() -> None:
+    """A reset whose policy raised, as a server of programs raises for an instruction that names
+    none, is refused, and its client never had the session it made. Left live, that session
+    would turn the client's next reset away as another client's for a whole lease, when the
+    refused reset was its first and it holds no other. So none is left: the client's next reset
+    is served at once, first or after a segment of its own, and so is another client's, since
+    no segment drives through the server."""
+    built, _ = S.served_policy(S.ServeOptions(policy="scripted:hold"))
+    real = built.reset
+
+    def reset(instruction: str) -> None:
+        if instruction == "nothing":
+            raise ValueError("no program is called nothing")
+        real(instruction)
+
+    built.reset = reset
+    serving = _serving(S.ServeOptions(policy="scripted:hold"), runner=built)
+    try:
+        serving.app.lease_s = 3600.0  # however long the lease, nobody waits it out
+        arm, other = serving.client(), serving.client()
+        with pytest.raises(PolicyServerError) as refused:
+            arm.reset("nothing")
+        assert refused.value.status == 500, refused.value
+        assert "the policy's reset raised ValueError: no program is called nothing" in str(
+            refused.value
+        )
+        assert arm.session is None and serving.app._session is None
+        arm.reset("first")  # it holds no session to name, and is served
+        assert arm.next_chunk(Observation(0, _reading()), {}).actions
+        held = arm.session
+        with pytest.raises(PolicyServerError):
+            arm.reset("nothing")
+        assert arm.session == held and serving.app._session is None
+        with pytest.raises(PolicyServerError) as over:
+            arm.next_chunk(Observation(1, _reading()), {})
+        assert over.value.status == 409 and "session is over" in str(over.value)
+        other.reset("bench")
+        assert other.next_chunk(Observation(0, _reading()), {}).actions
+    finally:
+        serving.http.shutdown()
+        serving.http.server_close()
+
+
 def test_a_step_its_client_gave_up_on_holds_up_no_reset_and_no_close(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

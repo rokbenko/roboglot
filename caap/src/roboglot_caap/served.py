@@ -71,6 +71,9 @@ UTF-8, and a byte-order mark. A longer file is no program the sandbox would run,
 past this."""
 SHOWN_ERRORS = 3
 """How many of the sandbox's problems with a program a refusal quotes."""
+CUT_SHORT = re.compile(r"\.\.\. and (\d+) more problems")
+"""How the sandbox's check ends a list it cut short (`sandbox.MAX_ERRORS`), with how many more
+problems it found, so a refusal counts them, and not that line as one."""
 LABEL_CHARS = MAX_TEXT_CHARS // 2
 """The longest a PATH's last part may be: it names what the server serves, after `program:`, on
 the wire and in the arm's record."""
@@ -150,15 +153,32 @@ def _read(path: Path) -> Program:
     return Program(name=name, path=path, source=source, sha256=program_sha256(raw))
 
 
+def _given(where: str | Path) -> Path:
+    """PATH as a path, a `~` at its start taken for the home folder, as the registry's and the
+    token file's are, since no shell expands one after `program:`. `os.path.expanduser` leaves a
+    `~` it cannot expand as it is, where `Path.expanduser` would raise."""
+    return Path(os.path.expanduser(str(where)))
+
+
+def _probed(test: Callable[[], bool], path: Path) -> bool:
+    """`test` of `path`, its `is_dir` or its `exists`, which say no for a path that is not there
+    and raise for one they cannot look at, such as one whose reading is denied: that is a
+    `NotServed` naming the path, rather than a traceback."""
+    try:
+        return test()
+    except OSError as e:
+        raise NotServed(f"{path} could not be read: {e.strerror or e}") from None
+
+
 def read_programs(where: str | Path) -> tuple[Program, ...]:
     """The programs PATH names, each read once, in the order of their names: one `.py` file, or
     every `.py` file in a folder, its hidden ones and its folders left out, at most
     `MAX_PROGRAMS`. A file in it with no name a program can have is refused, not left out, since
     a program its person meant to serve would otherwise be missing without a word."""
-    given = Path(where)
     if not str(where).strip():
         raise NotServed(f"--policy program:PATH names no PATH: give a {SUFFIX} file or a folder")
-    if given.is_dir():
+    given = _given(where)
+    if _probed(given.is_dir, given):
         try:
             files = sorted(
                 (p for p in given.iterdir() if p.suffix == SUFFIX and not p.name.startswith(".")),
@@ -166,7 +186,7 @@ def read_programs(where: str | Path) -> tuple[Program, ...]:
             )
         except OSError as e:
             raise NotServed(f"{given} could not be listed: {e.strerror or e}") from None
-        files = [p for p in files if not p.is_dir()]
+        files = [p for p in files if not _probed(p.is_dir, p)]
         if not files:
             raise NotServed(f"{given} holds no program: a program is a {SUFFIX} file")
         if len(files) > MAX_PROGRAMS:
@@ -176,13 +196,13 @@ def read_programs(where: str | Path) -> tuple[Program, ...]:
                 "folder of their own"
             )
     elif given.suffix != SUFFIX:
-        if not given.exists():
+        if not _probed(given.exists, given):
             raise NotServed(f"there is no {given}: give a {SUFFIX} file, or a folder of them")
         raise NotServed(f"{given} is no program: a program is a {SUFFIX} file")
     else:
         # its name before the file itself, so a name Windows keeps for a device is never opened
         _named(given)
-        if not given.exists():
+        if not _probed(given.exists, given):
             raise NotServed(f"there is no {given}: give a {SUFFIX} file, or a folder of them")
         files = [given]
     return tuple(_read(path) for path in files)
@@ -193,7 +213,7 @@ def served_label(where: str | Path) -> str:
     file's name, which the arm's record keeps. The wire carries printable ASCII alone
     (`TEXT_PATTERN`), held here to the whole name, where that pattern's `$` would let a newline
     at its end by."""
-    path = Path(where)
+    path = _given(where)
     label = path.name or path.resolve().name
     if not (label and len(label) <= LABEL_CHARS and label.isascii() and label.isprintable()):
         raise NotServed(
@@ -209,13 +229,17 @@ def _sandbox_check(programs: Sequence[Program]) -> None:
     that fails it has no pass either, and its problems say more than the missing pass would."""
     for program in programs:
         errors = check_ast(program.source, mode="policy")
-        if errors:
-            shown = "; ".join(errors[:SHOWN_ERRORS])
-            more = len(errors) - SHOWN_ERRORS
-            raise NotServed(
-                f"{program.path} fails the sandbox's check: {shown}"
-                + (f"; and {more} more" if more > 0 else "")
-            )
+        if not errors:
+            continue
+        left_out = 0
+        if (cut := CUT_SHORT.fullmatch(errors[-1])) is not None:
+            errors, left_out = errors[:-1], int(cut.group(1))
+        shown = "; ".join(errors[:SHOWN_ERRORS])
+        more = max(0, len(errors) - SHOWN_ERRORS) + left_out
+        raise NotServed(
+            f"{program.path} fails the sandbox's check: {shown}"
+            + (f"; and {more} more" if more > 0 else "")
+        )
 
 
 # ── the passes ──────────────────────────────────────────────────────────────────────────

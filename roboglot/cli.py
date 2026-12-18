@@ -5207,7 +5207,8 @@ _SERVE_ROBOT = typer.Option(
     "-r",
     help="With program:PATH, and only with it: the arm the programs are served for, a "
     "registered SO-101 driven as lerobot:real, whose cell the server reads and on which each "
-    "program must have passed a dry run.",
+    "program must have passed a dry run. The server cannot see which arm connects, so point only "
+    "that arm's runs at it.",
 )
 _SERVE_REGISTRY_DIR = typer.Option(
     None,
