@@ -68,9 +68,11 @@ The template also says two things that are a person's to decide:
 - **Where the box's x starts.** In CaaP's arm model the arm touched itself at some wrist angles
   for tool points up to x = 0.18 m, and nowhere from 0.19 to 0.30, so the template gives 0.19 as
   x's safe low end. A box that starts lower is a judgement made at the arm, and no check makes it.
-- **`yaw_period_deg`,** left out unless the object looks the same turned: 90 for a cube, 180 for a
-  box. Left out, the jaws end at the yaw a program asks for. Given, they may end that much away
-  from it, where the wrist turns less.
+- **`yaw_period_deg`,** how far round from the yaw a program asks for the jaws may end, where the
+  wrist turns less: 180 for any object, as jaws turned half a turn close on the same two faces,
+  and so 180 where the cell leaves it out; 90 for one square or round seen from above; 360, a
+  full turn, where the side the jaws close from matters. `show` prints the period a cell gets,
+  and says when it is the default.
 
 The planner checks every waypoint against the box and goes straight from one to the next, so a
 plan stays inside the box from its first waypoint to its last, give or take the 5 mm its solution

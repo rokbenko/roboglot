@@ -293,7 +293,21 @@ def test_the_template_says_where_x_safely_starts_and_leaves_lower_to_the_arm() -
         "x = 0.18 m, and nowhere from 0.19 to 0.30. So 0.19 is x's safe low end, as in "
         "x: [0.19, 0.30], and a lower one is your own judgement at the arm."
     ) in prose
-    assert "# yaw_period_deg: 90" in template(ROBOT).splitlines()
+
+
+def test_the_template_gives_a_half_turn_and_says_which_period_fits_which_object() -> None:
+    """The yaw period is a person's choice, not a reading, so the template gives it, the half turn
+    a cell gets where it leaves the line out, and says above it which value fits which object."""
+    lines = template(ROBOT).splitlines()
+    assert "yaw_period_deg: 180" in lines
+    prose = " ".join(line.lstrip("# ") for line in lines if line.startswith("#"))
+    for said in (
+        "180 for any object, as jaws turned half a turn close on the same two faces",
+        "90 for one square or round seen from above",
+        "360 where the side the jaws or the camera come from matters",
+        "Left out, it is 180.",
+    ):
+        assert said in prose
 
 
 def test_the_templates_turn_for_a_sign_of_one_is_the_chains() -> None:
@@ -430,9 +444,10 @@ WRONG: list[tuple[str, Callable[[dict[str, Any]], None], str, str]] = [
     ("spots", _set("spots", None), "spots", "is empty"),
     ("mark", _set("marks", {"m1": {"x_m": 0.2, "joints": {}}}), "marks.m1.y_m", "is missing"),
     ("mark far", _set("marks", {"m1": {"x_m": 250, "y_m": 0.0}}), "marks.m1.x_m", "in metres"),
-    ("yaw period", _set("yaw_period_deg", 45), "yaw_period_deg", "a yaw period is 90 or 180"),
+    ("yaw period", _set("yaw_period_deg", 45), "yaw_period_deg", "is 90, 180 or 360: a quarter"),
+    ("yaw period turns", _set("yaw_period_deg", 720), "yaw_period_deg", "is 90, 180 or 360"),
     ("yaw period text", _set("yaw_period_deg", "90"), "yaw_period_deg", "reads as text"),
-    ("yaw period empty", _set("yaw_period_deg", None), "yaw_period_deg", "leave the line out"),
+    ("yaw period empty", _set("yaw_period_deg", None), "yaw_period_deg", "line out for 180"),
 ]
 
 
@@ -467,8 +482,9 @@ def _fields(value: Any, at: str = "") -> list[str]:
 def test_a_cell_with_any_one_field_left_out_is_refused(base: Path) -> None:
     """No pose, spot, speed, limit or box of an arm comes from CaaP's simulator: a cell that leaves
     out any one field, a block or a value in it, is refused, where a reader with a default for it
-    would have filled it in. Of the fields a cell may leave out, this one gives no yaw period and
-    no marks, and its bowl block is the one its bowl spot needs."""
+    would have filled it in. Of the fields a cell may leave out, this one leaves out the yaw
+    period, which is then a half turn, and the marks, and its bowl block is the one its bowl spot
+    needs."""
     cell = _cell()
     assert set(cell_read.OPTIONAL) - set(cell) == {"yaw_period_deg", "marks"}
     fields = _fields(cell)
@@ -486,14 +502,22 @@ def test_a_cell_with_any_one_field_left_out_is_refused(base: Path) -> None:
     assert loaded == []
 
 
-def test_a_cell_may_give_a_yaw_period_and_the_skills_take_it(base: Path) -> None:
-    for period in (None, 90.0, 180.0):
-        cell = _cell() if period is None else _cell(yaw_period_deg=period)
-        _write(base, cell)
-        loaded = load_cell(ROBOT, registry_dir=base)
-        assert loaded.yaw_period_deg == period
-        assert skills_inputs(loaded).config["control"]["yaw_period_deg"] == period
-        assert inspect_cell(ROBOT, registry_dir=base).to_json()["yaw_period_deg"] == period
+@pytest.mark.parametrize(
+    ("given", "period"), [(None, 180.0), (90, 90.0), (180, 180.0), (360.0, 360.0)]
+)
+def test_a_cell_without_a_yaw_period_gets_a_half_turn_and_the_skills_take_what_it_gets(
+    base: Path, given: float | None, period: float
+) -> None:
+    """A cell gives a quarter turn for an object square or round seen from above, a half turn for
+    any other and a full turn for none, and one that leaves the line out gets a half turn, as jaws
+    turned half a turn close on the same two faces. The skills take the period the cell gets, and
+    `cell show` says whether it is the default."""
+    _write(base, _cell() if given is None else _cell(yaw_period_deg=given))
+    loaded = load_cell(ROBOT, registry_dir=base)
+    assert loaded.yaw_period_deg == period
+    assert skills_inputs(loaded).config["control"]["yaw_period_deg"] == period
+    said = inspect_cell(ROBOT, registry_dir=base).to_json()
+    assert (said["yaw_period_deg"], said["yaw_period_default"]) == (period, given is None)
 
 
 def test_a_joint_outside_its_travel_is_a_problem_wherever_it_is_given(base: Path) -> None:
@@ -742,7 +766,7 @@ def test_skills_inputs_leave_no_key_for_a_default_to_fill(base: Path) -> None:
         "speed_scale": 1.0,
         "plan_margin_deg": cell_read.PLAN_MARGIN_DEG,
         "gripper_vmax_pct_s": 40.0,
-        "yaw_period_deg": None,
+        "yaw_period_deg": 180.0,
     }
     assert config["limits"] == _travel()
     assert config["workspace"] == _cell()["workspace"]
