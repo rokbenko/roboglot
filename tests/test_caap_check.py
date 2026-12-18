@@ -54,7 +54,7 @@ from roboglot_caap.so101.senses import Reading
 from roboglot_caap.so101.skills import SKILL_NAMES, Skills, skills_docs
 from roboglot_caap.so101.types import JOINTS, Detection
 from roboglot_lerobot.real import MAX_STEP_DEG, OUT_OF_RANGE_DEG, SETTLE_GAP_S
-from roboglot_lerobot.verbs import GRIPPER_CLOSED
+from roboglot_lerobot.verbs import GRIPPER_CLOSED, GRIPPER_OPEN
 from tests.caap_helpers import skip_where_the_host_refuses
 from tests.test_caap_cell import ARM, ROBOT, _cell, _drop, _on_table, _registry, _tip, _write
 from tests.test_caap_runner import MID, UNREAD, ListedHost, Standing, _gripper
@@ -1127,17 +1127,44 @@ def test_a_rest_pose_with_a_joint_outside_its_travel_fails_its_play_and_names_th
 def test_the_rest_play_starts_the_arm_as_the_pose_records_it_and_never_clips_it(
     base: Path,
 ) -> None:
-    """Each body joint at its angle in the pose, past the travel too, at the cell's home where the
-    pose leaves it out, the gripper where the pose records it or closed where it records none, and
-    a joint the arm has not left out."""
+    """Each body joint at its angle in the pose, past the travel too, the gripper where the pose
+    records it, bounded into its 0 to 100 as LeRobot bounds every gripper reading, or closed where
+    it records none, and a joint the arm has not left out."""
     loaded = _loaded(base)
-    home = loaded.poses["home"]
     _, hi = loaded.travel["elbow_flex"]
-    pose = {"shoulder_pan": home["shoulder_pan"] + 1.5, "elbow_flex": hi + 7.0, "gripper": 12.0}
-    start = dict(zip(JOINTS, C.rest_start(loaded, pose | {"wrist_spin": 3.0}), strict=True))
-    assert start == {joint: float(home[joint]) for joint in JOINTS} | pose
+    pose = _rest_pose(shoulder_pan=1.5, elbow_flex=hi + 7.0) | {"gripper": 12.0}
+    start = dict(zip(JOINTS, C.rest_start(pose | {"wrist_spin": 3.0}), strict=True))
+    assert start == pose
+    gripper = JOINTS.index("gripper")
+    for recorded, read in (
+        (GRIPPER_OPEN + 0.5, GRIPPER_OPEN),
+        (GRIPPER_CLOSED - 0.5, GRIPPER_CLOSED),
+    ):
+        assert C.rest_start(pose | {"gripper": recorded})[gripper] == read, recorded
     del pose["gripper"]
-    assert C.rest_start(loaded, pose)[JOINTS.index("gripper")] == GRIPPER_CLOSED
+    assert C.rest_start(pose)[gripper] == GRIPPER_CLOSED
+
+
+@pytest.mark.parametrize("left_out", [("elbow_flex",), ("shoulder_lift", "wrist_flex"), ARM])
+def test_a_rest_pose_without_every_body_joint_plays_nothing(
+    base: Path, tmp_path: Path, left_out: tuple[str, ...]
+) -> None:
+    """A run leaves a joint its rest pose has no angle for wherever it lies, so no play could
+    start where a run does: a pose that leaves out a body joint, which only a hand edit can, stops
+    the check before anything plays, and names each joint it leaves out."""
+    loaded = _loaded(base)
+    kept = {joint: angle for joint, angle in _rest_pose().items() if joint not in left_out}
+    _rested(base, kept | {"gripper": GRIPPER_OPEN})
+    host = ListedHost([("go_home",)])
+    with pytest.raises(C.CheckError) as refused:
+        _check(_program(tmp_path), loaded, host)
+    named = left_out[0] if len(left_out) == 1 else ", ".join(left_out[:-1]) + " and " + left_out[-1]
+    assert str(refused.value) == (
+        f"{ROBOT}'s rest pose records no angle for {named}, and a run leaves a joint its rest "
+        "pose has none for wherever it lies, so no play could start where a run does: record the "
+        f"rest pose again with roboglot robot rest-pose {ROBOT}"
+    )
+    assert host.skills is None and not passes_path(base).exists()
 
 
 @pytest.mark.parametrize("how", ["unregistered", "unreadable"])

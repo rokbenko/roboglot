@@ -586,12 +586,15 @@ def test_lines_that_are_no_whole_pass_vouch_for_nothing(cell: Cell) -> None:
         json.dumps({**good, "rest_pose": {"shoulder_lift": None}}).encode(),
         json.dumps({**good, "rest_pose": {"shoulder_lift": math.nan}}).encode(),
         json.dumps({**good, "rest_pose": {"shoulder_lift": math.inf}}).encode(),
+        # a JSON integer past the largest float, which no float can say
+        json.dumps({**good, "rest_pose": {"shoulder_lift": int(sys.float_info.max) * 2}}).encode(),
         # written before the record named a segment, or naming none a task file gives
         json.dumps({k: v for k, v in good.items() if k != "segment_s"}).encode(),
         json.dumps({**good, "segment_s": 0}).encode(),
         json.dumps({**good, "segment_s": True}).encode(),
         json.dumps({**good, "segment_s": "12.5"}).encode(),
         json.dumps({**good, "segment_s": SEGMENT_MAX_S + 1}).encode(),
+        json.dumps({**good, "segment_s": int(sys.float_info.max) * 2}).encode(),
         b'{"program_sha256": "\xff\xfe"}',
         b"",
     ]

@@ -215,9 +215,19 @@ def _is_segment(value: Any) -> bool:
     file's `SEGMENT_MAX_S`."""
     from roboglot.glotfile.schema import SEGMENT_MAX_S
 
+    return _finite(value) and 0 < value <= SEGMENT_MAX_S
+
+
+def _finite(value: Any) -> bool:
+    """Whether `value` is a number, and no bool, that is finite as a float. A JSON integer too
+    large for a float is none: `math.isfinite` raises on it, where a line of the record is to be
+    passed over."""
     if isinstance(value, bool) or not isinstance(value, int | float):
         return False
-    return math.isfinite(value) and 0 < value <= SEGMENT_MAX_S
+    try:
+        return math.isfinite(value)
+    except OverflowError:
+        return False
 
 
 def _is_rest_pose(value: Any) -> bool:
@@ -228,13 +238,7 @@ def _is_rest_pose(value: Any) -> bool:
         return True
     if not isinstance(value, dict) or not value:
         return False
-    return all(
-        isinstance(joint, str)
-        and not isinstance(angle, bool)
-        and isinstance(angle, int | float)
-        and math.isfinite(angle)
-        for joint, angle in value.items()
-    )
+    return all(isinstance(joint, str) and _finite(angle) for joint, angle in value.items())
 
 
 def record_pass(

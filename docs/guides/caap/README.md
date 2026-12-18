@@ -151,8 +151,8 @@ degrees inside every end, so `show` says nothing of it here.
 
 - **Why it warns:** a run starts a program at the rest pose, and Roboglot leaves a joint that
   reads outside its travel out of every goal a program sends. The program cannot move it: the
-  first move that needs it stalls, or the run does not start at all where the joint reads more
-  than 2 degrees outside.
+  first move that needs it stalls, or the run refuses to start the program at all where the
+  joint reads more than 2 degrees outside.
 - **What to do:** the warning names each such joint, its angle and its travel, and the two ways
   out. Calibrate the arm again with the fold inside the travel, or record a rest pose more than 5
   degrees inside it.
@@ -607,7 +607,9 @@ played from home alone, and the check says so: a run on it is refused until it h
 The rest pose is played as recorded, never moved into the travel: a joint it puts outside its
 travel is left out of every goal the program sends, as on the arm, so the program cannot move it,
 that play fails where the program needs it to, and a note names the joint. The gripper starts as
-the pose records it, or closed where it records none.
+the pose records it, or closed where it records none. A pose that leaves out a body joint, which
+only a hand edit can, stops the check before anything plays, since a run leaves that joint
+wherever it lies.
 
 The arm moves no faster than the cell's speeds and stops at its travel. A cube of the size each
 spot gives stands on every spot but the bowl's, and the bowl stands on its spot. There is no
@@ -620,7 +622,7 @@ record says, such as a cube let go over the bowl's wall, and the verdict with th
 against the segment. Then the play from the rest pose: its notes, and its verdict and its time,
 with its moves, refusals and log too where it does not pass.
 
-A folder is each of its `.py` files in turn, `--json` prints one line for each, with both plays,
+A folder is each of its `.py` files in turn, `--json` prints one line for each, with its plays,
 and the check exits 1 unless every one passes. A file that is not UTF-8 text stops the check
 before any program plays.
 

@@ -411,10 +411,14 @@ def held_rest(cell: Cell) -> dict[str, float] | None:
 
 
 def _why(e: Exception) -> str:
-    """Why the registry could not be read, in the registry's words, or the system's."""
+    """Why the registry could not be read, in the registry's words, or the system's, or by the
+    error's name where neither has words: a file that is not UTF-8 text, or an entry that is no
+    object, which the registry reads without a word of its own."""
+    if isinstance(e, CellError):
+        return str(e)
     if isinstance(e, OSError):
         return str(e.strerror or e)
-    return str(e)
+    return type(e).__name__
 
 
 def _segment_of(
@@ -548,7 +552,7 @@ class ServedPrograms:
                 )
             try:
                 rest = registered_rest_pose(self.cell.robot, self.cell.registry)
-            except (CellError, OSError) as e:
+            except Exception as e:  # whatever stops the read refuses the segment, in words
                 return (
                     f"the arm's rest pose could not be read from the registry ({_why(e)}): check "
                     "the programs again and start the server again"

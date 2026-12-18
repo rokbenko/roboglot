@@ -22,10 +22,12 @@ The rest pose is played as it is recorded, and never clipped into the travel: a 
 outside its travel starts there, and Roboglot leaves a joint that reads outside its travel out of
 every goal a program sends, as it does on the arm, so the program cannot move it: that play stalls
 on the first move that needs it, or does not start at all where the joint reads more than
-`roboglot_lerobot.real.OUT_OF_RANGE_DEG` outside. The gripper starts as the pose records it, or
-closed (`GRIPPER_CLOSED`) where it records none, as `roboglot robot release` leaves it, and a body
-joint the pose leaves out starts at the cell's home. An arm with no rest pose recorded plays from
-home alone: a run on it is refused until it has one.
+`roboglot_lerobot.real.OUT_OF_RANGE_DEG` outside. The gripper starts where the pose records it,
+bounded into 0 to 100 as LeRobot bounds every gripper reading, or closed (`GRIPPER_CLOSED`) where
+it records none, as `roboglot robot release` leaves it. A pose that leaves out a body joint, which
+only a hand edit can, stops the check before anything plays, since a run leaves that joint wherever
+it lies. An arm with no rest pose recorded plays from home alone: a run on it is refused until it
+has one.
 
 A program passes when every play returns "done", with no error, inside the segment. A pass is
 recorded (`roboglot_caap.passes.record_pass`) under the program's sha256, the cell's, the rest
@@ -85,7 +87,7 @@ from roboglot_caap.so101.dryrun.follower import Servo
 from roboglot_caap.so101.dryrun.world import Bowl, Grasp, Item, Scene, World
 from roboglot_caap.so101.types import JOINTS
 from roboglot_lerobot.real import MAX_STEP_DEG
-from roboglot_lerobot.verbs import GRIPPER_CLOSED
+from roboglot_lerobot.verbs import GRIPPER_CLOSED, GRIPPER_OPEN
 
 TABLE_OFF_M = Grasp().along_m
 """How far a spot's table may stand from z = 0 before the result's notes name it: the dry run's
@@ -269,21 +271,21 @@ def cell_scene(cell: Cell, start: Sequence[float] | None = None) -> Scene:
     )
 
 
-def rest_start(cell: Cell, rest_pose: Mapping[str, float]) -> tuple[float, ...]:
-    """Where the play from `rest_pose` starts the arm on `cell`, in `JOINTS` order: each body
-    joint at its angle in the pose, as recorded and never clipped into the travel, or at the
-    cell's home where the pose leaves it out, and the gripper where the pose records it, or
-    closed (`GRIPPER_CLOSED`), as `roboglot robot release` leaves it, where it records none. A
-    joint the pose names that the arm has not is no part of it."""
-    home = cell.poses["home"]
+def rest_start(rest_pose: Mapping[str, float]) -> tuple[float, ...]:
+    """Where the play from `rest_pose` starts the arm, in `JOINTS` order: each body joint at its
+    angle in the pose, as recorded and never clipped into the travel, and the gripper where the
+    pose records it, bounded into `GRIPPER_CLOSED`..`GRIPPER_OPEN` as LeRobot bounds every
+    gripper reading before Roboglot sees it, or closed, as `roboglot robot release` leaves it,
+    where it records none. A joint the pose names that the arm has not is no part of it. The
+    pose holds every body joint: `_rest_before` refuses one that does not."""
     start: list[float] = []
     for joint in JOINTS:
-        if joint in rest_pose:
+        if joint != "gripper":
             start.append(float(rest_pose[joint]))
-        elif joint == "gripper":
-            start.append(GRIPPER_CLOSED)
+        elif joint in rest_pose:
+            start.append(min(max(float(rest_pose[joint]), GRIPPER_CLOSED), GRIPPER_OPEN))
         else:
-            start.append(float(home[joint]))
+            start.append(GRIPPER_CLOSED)
     return tuple(start)
 
 
@@ -389,7 +391,7 @@ async def check_program(
     home = await _play(source, program, cell, float(segment_s), host, HOME, None)
     rest = None
     if rest_pose is not None:
-        start = rest_start(cell, rest_pose)
+        start = rest_start(rest_pose)
         rest = await _play(source, program, cell, float(segment_s), host, REST, start)
     return _result(base, home, rest, cell, record, version, arm)
 
@@ -489,15 +491,26 @@ def _rest_before(cell: Cell) -> dict[str, float] | None:
     """The robot's rest pose as the registry records it, read once, before the program plays
     (`registered_rest_pose`): the play from it starts there, and a pass names it. None where the
     registry records none, and a `CheckError` where it cannot say, as where the robot is no
-    longer registered as the SO-101 its cell is for, or its file cannot be read."""
+    longer registered as the SO-101 its cell is for, or its file cannot be read. A pose that
+    leaves out a body joint, which only a hand edit can, is a `CheckError` too: a run leaves that
+    joint wherever it lies, so no play could start where a run does."""
     try:
-        return registered_rest_pose(cell.robot, cell.registry)
+        pose = registered_rest_pose(cell.robot, cell.registry)
     except (CellError, OSError) as e:
         why = (e.strerror or e) if isinstance(e, OSError) else e
         raise CheckError(
             f"{cell.robot}'s rest pose could not be read from the registry, so no play could "
             f"start from it: {why}"
         ) from None
+    missing = [j for j in JOINTS if j != "gripper" and pose is not None and j not in pose]
+    if missing:
+        named = missing[0] if len(missing) == 1 else ", ".join(missing[:-1]) + " and " + missing[-1]
+        raise CheckError(
+            f"{cell.robot}'s rest pose records no angle for {named}, and a run leaves a joint its "
+            "rest pose has none for wherever it lies, so no play could start where a run does: "
+            f"record the rest pose again with roboglot robot rest-pose {cell.robot}"
+        )
+    return pose
 
 
 def _changed_while_played(version: str) -> str | None:

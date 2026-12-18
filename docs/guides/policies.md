@@ -600,8 +600,9 @@ roboglot policy serve --policy program:programs --robot arm-01
   arm's rest pose as the registry records it, by the roboglot-caap installed, over the
   roboglot-lerobot and LeRobot installed
   ([guides/caap](caap/README.md#checking-a-program-before-the-arm)). The check plays each program
-  from the cell's home and from the rest pose, where a run starts it. The refusal names every file
-  without a pass, the rest pose and the code a pass is held to, and the command that gives one.
+  from the cell's home, and from the rest pose too where the registry records one, since a run
+  starts it there. The refusal names every file without a pass, the rest pose and the code a pass
+  is held to, and the command that gives one.
 * **Nothing changed since the start.** The server reads the cell, the rest pose and
   roboglot-caap's source again at every segment, and refuses the segment once any has changed
   since its start: after you measure the cell again, record another rest pose or update

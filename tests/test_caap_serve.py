@@ -1698,6 +1698,10 @@ CHANGED = {
         "the arm's rest pose could not be read from the registry (Access is denied): check the "
         "programs again and start the server again"
     ),
+    "registry not text": (
+        "the arm's rest pose could not be read from the registry (UnicodeDecodeError): check the "
+        "programs again and start the server again"
+    ),
 }
 """Why a segment is refused once its server's code, cell or rest pose is not on disk as it was
 at the start, by what changed."""
@@ -1707,7 +1711,9 @@ def _change(what: str, base: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Change on disk what a server of programs on `base`'s arm read at its start: its
     roboglot-caap, as a checkout switched under it would, its arm's cell, measured again, the
     cell's file, taken away, the arm's rest pose, recorded where there was none, the arm
-    itself, taken out of the registry, or the registry's file, which the system will not read."""
+    itself, taken out of the registry, or the registry's file, which the system will not read, or
+    which a byte that is no UTF-8 text now starts, and the registry reads with no word of its
+    own."""
     if what == "code":
         monkeypatch.setattr(served, "caap_version", lambda: "0.37.0+src.000000000000")
     elif what == "cell":
@@ -1719,6 +1725,9 @@ def _change(what: str, base: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     elif what == "unreadable registry":
         error, _ = UNREAD["in the system's"]
         monkeypatch.setattr(served, "registered_rest_pose", _unread(error))
+    elif what == "registry not text":
+        robots = Registry(base).robots_path
+        robots.write_bytes(b"\xff" + robots.read_bytes())
     else:
         Registry(base).remove_robot(ROBOT, force=True)
 

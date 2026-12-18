@@ -1409,11 +1409,11 @@ def rest_warning(robot: str, edges: Sequence[RestAtEdge]) -> str | None:
         f"{robot}'s rest pose puts {joints}. {near}A program cannot move a joint that reads "
         "outside its travel, since Roboglot leaves it out of every goal a program sends, so a "
         "run that starts from the rest pose with one there stalls on the first move that needs "
-        f"it, or does not start at all where the joint reads more than {OUT_OF_RANGE_DEG:g} "
-        "degrees outside. Calibrate the arm again with the fold inside the travel "
-        "(lerobot-calibrate) and give the cell the travel roboglot doctor then prints, or record "
-        f"a rest pose more than {TOL_DEG:g} degrees inside the travel (roboglot robot rest-pose "
-        f"{robot})"
+        "it, or refuses to start the program at all where the joint reads more than "
+        f"{OUT_OF_RANGE_DEG:g} degrees outside. Calibrate the arm again with the fold inside the "
+        "travel (lerobot-calibrate) and give the cell the travel roboglot doctor then prints, or "
+        f"record a rest pose more than {TOL_DEG:g} degrees inside the travel (roboglot robot "
+        f"rest-pose {robot})"
     )
 
 

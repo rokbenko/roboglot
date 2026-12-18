@@ -61,9 +61,10 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   names, or Roboglot's default. A play from the rest pose that does not pass prints its moves,
   refusals and log as well, and a note names each joint that started outside its travel and never
   moved. FILE may be a folder, each `.py` file in it a program of its own, `--json` prints a line
-  for each, with both plays, and the check exits 1 unless every one passes; a file that is not
-  UTF-8 text stops it before any plays. A pass is recorded in the registry's `caap/passes.jsonl`
-  with the program's sha256, the cell's, the rest pose it played from, or none, the segment, the
+  for each, with its plays, and the check exits 1 unless every one passes; a file that is not
+  UTF-8 text stops it before any plays, and so does a rest pose that leaves out a body joint,
+  which only a hand edit can. A pass is recorded in the registry's `caap/passes.jsonl` with the
+  program's sha256, the cell's, the rest pose it played from, or none, the segment, the
   roboglot-caap that played it, its version and a digest of its own Python source read before the
   program plays and again after, and the code under the arm, read as the check starts:
   roboglot-lerobot's version and a digest of its source, and LeRobot's version, or none where
