@@ -170,6 +170,18 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   and holds each output the guide quotes to what its command printed. With
   `ROBOGLOT_REFRESH_CAAP_GUIDE=1` it writes them into the guide anew. No program has run on an arm
   through Roboglot yet.
+- **The endpoint's huggingface_hub rows are read at 2.8.0.** The nightly drift job opened #285 the
+  day huggingface_hub 2.8.0 came out, as the rows of `policy/endpoint_upstream_api.py` were read
+  at 2.7.0. Each of the 23 lines they cited there reads the same at `v2.8.0` (`50c3c02`), 15 of
+  them at other line numbers, 2.8.0 asks each route the rows cite it for as 2.7.0 did, and its
+  wheel matched its tag in every file cited. Roboglot's endpoint code imports no huggingface_hub,
+  so nothing it does changes. 2.8.0 takes a commit of 64 digits as well as one of 40, for the
+  repositories of SHA-256 objects the Hub is adding, and Roboglot takes 40 alone. A new row,
+  `WHOLE_COMMIT`, says what follows: with the Hub in reach, a checkpoint, a `--pin` or a
+  dataset in such a repository is taken at a tag alone, and a GR00T's base there at no revision.
+  `uv.lock` holds 1.33.0 alone, where LeRobot installs, since the 2.7.0 it held on the other
+  Pythons left with laya in 0.37.0, and it stays there, as diffusers 0.39.0 keeps the hub below 2.
+  CI's policy job, where nothing holds the hub below 2, installs 2.8.0 already.
 
 ### Known limitations
 

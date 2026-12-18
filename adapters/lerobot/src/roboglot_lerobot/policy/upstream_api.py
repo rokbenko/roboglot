@@ -316,8 +316,9 @@ CHECKPOINT_FILES = UpstreamRef(
     "the two processors under their default names (lines 85 and 86), and the training run's "
     "config (`TRAIN_CONFIG_NAME`, line 21, which 0.7.1 moved here from `configs/train.py`). The "
     "first two names are huggingface_hub's constants, the same in the 1.33.0 `uv.lock` holds "
-    "where LeRobot installs and in 2.7.0. The policy server fetches each at the revision named, "
-    "the config and the processors before anything else, and nothing else of the repository",
+    "where LeRobot installs, in 2.7.0 and in 2.8.0. The policy server fetches each at the "
+    "revision named, the config and the processors before anything else, and nothing else of "
+    "the repository",
 )
 CONFIG_FILE = "config.json"
 WEIGHTS_FILE = "model.safetensors"
