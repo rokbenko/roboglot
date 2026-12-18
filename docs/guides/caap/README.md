@@ -357,6 +357,9 @@ program        pick_and_place.py sha256:0fe9fe761d7b87a615c6c7c8fba5ebdf15dc83bf
 - **Each program has the time of the segment it was checked against,** which its line says.
 - **The last line is how the program ended,** said as its segment ends, since `manipulate` is ok
   on its time either way. The program took longer than in the check, from the arm's rest pose.
+- **After a run that crashed or was killed,** the server turns the next run away until the dead
+  run's session runs out, and says how long that can be. Stopping the server with Ctrl+C and
+  starting it again is quicker, and the refusal says that first.
 
 Ctrl+C stops it. The rest is in [A program of your own](../policies.md#a-program-of-your-own).
 
