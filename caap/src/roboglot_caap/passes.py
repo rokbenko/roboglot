@@ -3,11 +3,12 @@ may reach that arm.
 
 One JSON line per pass in `<registry dir>/caap/passes.jsonl`, appended and never rewritten: the
 program's sha256 and its name, the cell's sha256 and its robot, the segment the program was
-checked against, the roboglot-caap that played it, when, and the episode's summary. A pass holds
-for the program, the cell and the roboglot-caap together and for no other: a program whose text
-changed, a cell measured again, or another roboglot-caap, whose skills and planner may move the
-arm differently, is a program that has to pass again (`latest_pass`). Only `roboglot caap check`
-writes here, and only after a pass.
+checked against, the roboglot-caap that played it, the code under the arm, when, and the
+episode's summary. A pass holds for the program, the cell, the roboglot-caap and the code under
+the arm together and for no other: a program whose text changed, a cell measured again, another
+roboglot-caap, whose skills and planner may move the arm differently, or other code under the
+arm, is a program that has to pass again (`latest_pass`). Only `roboglot caap check` writes
+here, and only after a pass.
 
 The roboglot-caap that played a pass is its version and a digest of its own Python source
 (`caap_version`), since every build of a checkout says the same version: a pass made by
@@ -19,11 +20,26 @@ again after, and records a pass only where the two agree and name the source its
 the segment where it has changed. A program's sha256 is taken by the one rule
 (`roboglot_caap.hashing`), as the program runner and the dry run take it: its text, so a
 byte-order mark or another line ending leaves it as it was.
+
+The code under the arm (`ArmCode`) is the arm's package, roboglot-lerobot, its version and a
+digest of its own source taken by the same rule (`roboglot_lerobot.source`), and LeRobot's
+version, or None where it is not installed. roboglot-lerobot holds the step cap, the loop's rules
+for a stall, a starved arm and a clipped send, the gripper's settle and the band a grasp is held
+in, and LeRobot's `ensure_safe_goal_position` clamps each send on the arm and its bus reads the
+joints, so a change in either can turn a pass into a stall or a missed grasp. Both are read at
+the check's start and at the server's (`arm_code`), and roboglot-lerobot's source is held to the
+source the process loaded, as roboglot-caap's is (`arm_loaded`), since the package is loaded
+before either reads it. Every module of roboglot-lerobot a program plays with in either process
+is loaded by then and none is loaded again, the sandbox's child imports neither, and neither
+process imports LeRobot, which only the arm's own process does, as it connects. That process
+loads both from its own install as it starts, which no server sees, so a pass holds it to them
+only where it runs from the install the server read.
 """
 
 from __future__ import annotations
 
 import importlib.metadata
+import importlib.util
 import json
 import math
 import os
@@ -34,6 +50,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+import roboglot_lerobot.source
 from roboglot_caap.cell.read import Cell
 from roboglot_caap.hashing import LOADED, package_digest, program_sha256
 
@@ -54,11 +71,33 @@ def caap_version() -> str:
     and the one read of it there is, for the check and for the server alike (the module's
     docstring), so the two can never disagree about which code ran. A source that cannot be read
     whole, or a version that cannot be read, raises OSError or ValueError."""
+    return f"{_own_version('roboglot-caap')}+src.{package_digest()[:SOURCE_HEX]}"
+
+
+def _own_version(name: str) -> str:
+    """The version of `name`, one of the packages a pass names by its version and source, or a
+    ValueError where it cannot be read (`_installed`), since it runs this code and so is
+    installed."""
     try:
-        installed = importlib.metadata.version("roboglot-caap")
+        return _installed(name)
     except importlib.metadata.PackageNotFoundError as e:
-        raise ValueError(f"roboglot-caap's own version could not be read: {e}") from None
-    return f"{installed}+src.{package_digest()[:SOURCE_HEX]}"
+        raise ValueError(f"{name}'s own version could not be read: {e}") from None
+
+
+def _installed(name: str) -> str:
+    """The version the installed metadata of the distribution `name` says, or
+    PackageNotFoundError where nothing of that name is installed. Metadata that cannot be read,
+    or that names no version, which Python 3.12 gives as None, is a ValueError that names `name`:
+    a pass names no code by a guess."""
+    try:
+        found: object = importlib.metadata.version(name)
+    except (KeyError, ValueError) as e:
+        raise ValueError(
+            f"{name}'s installed metadata could not be read: {type(e).__name__}: {e}"
+        ) from None
+    if not isinstance(found, str) or not found:
+        raise ValueError(f"{name}'s installed metadata names no version")
+    return found
 
 
 def loaded(version: str) -> bool:
@@ -68,6 +107,67 @@ def loaded(version: str) -> bool:
     process may have loaded since, is not code a pass may name, nor code a server may serve
     under its passes."""
     return LOADED is not None and version.endswith(f"+src.{LOADED[:SOURCE_HEX]}")
+
+
+@dataclass(frozen=True)
+class ArmCode:
+    """The code under the arm, as a pass names it beside the roboglot-caap that played the
+    program: `roboglot_lerobot`, the arm's package (`roboglot_lerobot_version`), and `lerobot`,
+    LeRobot's version, or None where it is not installed (`lerobot_version`)."""
+
+    roboglot_lerobot: str
+    lerobot: str | None
+
+
+def roboglot_lerobot_version() -> str:
+    """The roboglot-lerobot on disk now, as a pass records it: its version and the first
+    `SOURCE_HEX` hex digits of its own source's digest (`roboglot_lerobot.source.package_digest`,
+    on every `.py` file of the package, by roboglot-caap's rule), as `0.37.0+src.0123456789ab`,
+    the form `caap_version` gives. A source that cannot be read whole, or a version that cannot
+    be read, raises OSError or ValueError."""
+    digest = roboglot_lerobot.source.package_digest()
+    return f"{_own_version('roboglot-lerobot')}+src.{digest[:SOURCE_HEX]}"
+
+
+def lerobot_version() -> str | None:
+    """LeRobot's version as installed, from its metadata, or None where it is not installed, as
+    on most of CI. None is a value of its own, so a pass checked without LeRobot is no pass where
+    it is installed, nor the reverse. A LeRobot that would import with no metadata to say its
+    version, as a source folder on the path would, is a ValueError and not None, since the arm's
+    process would import it. Neither a check nor a server imports LeRobot: the check's arm is the
+    dry run's, in memory, whose clamp is roboglot-lerobot's own copy of LeRobot's
+    (`roboglot_lerobot.follower`), and only the arm's process imports it, from its install."""
+    try:
+        return _installed("lerobot")
+    except importlib.metadata.PackageNotFoundError:
+        pass
+    try:
+        spec = importlib.util.find_spec("lerobot")
+    except (ImportError, ValueError) as e:
+        raise ValueError(f"lerobot could not be looked for: {type(e).__name__}: {e}") from None
+    if spec is not None:
+        raise ValueError(
+            f"lerobot would import from {spec.origin or 'a folder on the path'}, but no installed "
+            "metadata says its version: install it, so a pass can name it"
+        )
+    return None
+
+
+def arm_code() -> ArmCode:
+    """The code under the arm installed now (`ArmCode`), read at the check's start and at the
+    server's (the module's docstring), and not at a segment's reset."""
+    return ArmCode(roboglot_lerobot=roboglot_lerobot_version(), lerobot=lerobot_version())
+
+
+def arm_loaded(arm: ArmCode) -> bool:
+    """Whether `arm` (`arm_code`) names the roboglot-lerobot this process loaded: its source as
+    it stood when the package was first imported, before any part of it loaded
+    (`roboglot_lerobot.source.LOADED`). Each process loads the package before it reads it, so
+    source changed on disk in between, or since, is not code a pass may name, nor code a server
+    may hold a pass to: a check would name code that never played (`loaded`, for
+    roboglot-caap's)."""
+    taken = roboglot_lerobot.source.LOADED
+    return taken is not None and arm.roboglot_lerobot.endswith(f"+src.{taken[:SOURCE_HEX]}")
 
 
 def passes_path(registry: Path) -> Path:
@@ -80,7 +180,8 @@ class Pass:
     """One line of the record: a program (`program_sha256`, and `program`, its name), the arm's
     cell it passed on (`cell_sha256`, of `robot`), the `manipulate` segment it was checked
     against in seconds (`segment_s`), the roboglot-caap that played it (`version`, as
-    `caap_version` gives it), when (`at`, UTC), and the episode's `summary`."""
+    `caap_version` gives it), the code under the arm (`roboglot_lerobot` and `lerobot`, as
+    `arm_code` gives them), when (`at`, UTC), and the episode's `summary`."""
 
     program_sha256: str
     program: str
@@ -88,6 +189,8 @@ class Pass:
     robot: str
     segment_s: float
     version: str
+    roboglot_lerobot: str
+    lerobot: str | None
     at: str
     summary: Mapping[str, Any]
 
@@ -116,13 +219,15 @@ def record_pass(
     segment_s: float,
     summary: Mapping[str, Any],
     version: str | None = None,
+    arm: ArmCode | None = None,
     at: datetime | None = None,
 ) -> Pass:
     """Append a pass of the program `program` (its name) with `program_sha256` on `cell`, checked
     against a segment of `segment_s` seconds, by `version` (the roboglot-caap installed unless
-    given, `caap_version`), at `at` (now unless given), and give it back. The line is built whole
-    before anything is written, so a summary that is not JSON, or a segment no task file can
-    give, writes nothing; and a last line a crash cut short gets its line end first, so this pass
+    given, `caap_version`) over `arm` (the code under the arm installed unless given,
+    `arm_code`), at `at` (now unless given), and give it back. The line is built whole before
+    anything is written, so a summary that is not JSON, or a segment no task file can give,
+    writes nothing; and a last line a crash cut short gets its line end first, so this pass
     starts a line of its own and is not glued to a line that vouches for nothing."""
     if not _is_segment(segment_s):
         from roboglot.glotfile.schema import SEGMENT_MAX_S
@@ -132,13 +237,17 @@ def record_pass(
             f"{SEGMENT_MAX_S:g} s at the most"
         )
     when = (at or datetime.now(UTC)).astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    sha = _sha256(program_sha256, "program_sha256")
+    under = arm or arm_code()
     line = Pass(
-        program_sha256=_sha256(program_sha256, "program_sha256"),
+        program_sha256=sha,
         program=program,
         cell_sha256=cell.sha256,
         robot=cell.robot,
         segment_s=float(segment_s),
         version=version or caap_version(),
+        roboglot_lerobot=under.roboglot_lerobot,
+        lerobot=under.lerobot,
         at=when,
         summary=dict(summary),
     )
@@ -158,10 +267,11 @@ def record_pass(
 
 def passes(registry: Path) -> Iterator[Pass]:
     """Every pass the record under `registry` holds, oldest first. A line that is not a whole
-    pass, cut short by a crash, edited by hand, written before the record named a segment or
-    nested past what JSON's reader recurses to, is passed over: it vouches for nothing. Lines are
-    split at LF and CR alone, as bytes, since JSON leaves a U+2028 or a NEL in a name or a summary
-    unescaped, and text's own splitting would cut a pass in two there."""
+    pass, cut short by a crash, edited by hand, written before the record named a segment or the
+    code under the arm, or nested past what JSON's reader recurses to, is passed over: it vouches
+    for nothing, and its program has to pass again. Lines are split at LF and CR alone, as bytes,
+    since JSON leaves a U+2028 or a NEL in a name or a summary unescaped, and text's own splitting
+    would cut a pass in two there."""
     path = passes_path(registry)
     try:
         lines = path.read_bytes().splitlines()
@@ -181,51 +291,77 @@ def passes(registry: Path) -> Iterator[Pass]:
             found.cell_sha256,
             found.robot,
             found.version,
+            found.roboglot_lerobot,
             found.at,
         )
         if (
             all(isinstance(text, str) for text in texts)
+            and (found.lerobot is None or isinstance(found.lerobot, str))
             and isinstance(found.summary, dict)
             and _is_segment(found.segment_s)
         ):
             yield found
 
 
-def latest_pass(program_sha256: str, cell: Cell, *, version: str | None = None) -> Pass | None:
+def latest_pass(
+    program_sha256: str, cell: Cell, *, version: str | None = None, arm: ArmCode | None = None
+) -> Pass | None:
     """The latest pass of the program with `program_sha256` on this very `cell`, the same robot
     and the same bytes, by `version` of roboglot-caap (the one installed unless given,
-    `caap_version`), or None. Nothing else counts: a pass on another cell, by another program or
-    by another roboglot-caap is no pass for this one. Its `segment_s` is the segment the program
-    was checked against, which is the time it is to have on the arm."""
+    `caap_version`) over `arm` (the code under the arm installed unless given, `arm_code`), or
+    None. Nothing else counts: a pass on another cell, by another program, by another
+    roboglot-caap or over other code under the arm is no pass for this one, and a pass checked
+    where LeRobot is not installed is none where it is, nor the reverse. Its `segment_s` is the
+    segment the program was checked against, which is the time it is to have on the arm."""
+    sha = _sha256(program_sha256, "program_sha256")
+    under = arm or arm_code()
     wanted = (
-        _sha256(program_sha256, "program_sha256"),
+        sha,
         cell.sha256,
         cell.robot,
         version or caap_version(),
+        under.roboglot_lerobot,
+        under.lerobot,
     )
     latest: Pass | None = None
     for found in passes(cell.registry):
-        if (found.program_sha256, found.cell_sha256, found.robot, found.version) == wanted:
+        key = (
+            found.program_sha256,
+            found.cell_sha256,
+            found.robot,
+            found.version,
+            found.roboglot_lerobot,
+            found.lerobot,
+        )
+        if key == wanted:
             latest = found
     return latest
 
 
-def has_passed(program_sha256: str, cell: Cell, *, version: str | None = None) -> bool:
+def has_passed(
+    program_sha256: str, cell: Cell, *, version: str | None = None, arm: ArmCode | None = None
+) -> bool:
     """Whether the program with `program_sha256` has passed a dry run on this very `cell`, by
-    `version` of roboglot-caap (`latest_pass`, which also says the segment it passed in)."""
-    return latest_pass(program_sha256, cell, version=version) is not None
+    `version` of roboglot-caap over `arm` (`latest_pass`, which also says the segment it passed
+    in)."""
+    return latest_pass(program_sha256, cell, version=version, arm=arm) is not None
 
 
 __all__ = [
     "PASSES",
     "SOURCE_HEX",
+    "ArmCode",
     "Pass",
+    "arm_code",
+    "arm_loaded",
     "caap_version",
     "has_passed",
     "latest_pass",
+    "lerobot_version",
     "loaded",
     "passes",
     "passes_path",
     "program_sha256",
     "record_pass",
+    "roboglot_lerobot_version",
 ]

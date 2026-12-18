@@ -597,15 +597,21 @@ roboglot policy serve --policy program:programs --robot arm-01
 * **On loopback alone.** The programs, the cell and their passes are on this laptop, beside the
   arm, so `program:` refuses `--behind-tls` and any `--bind` but 127.0.0.1 and ::1.
 * **A check first.** Each program must have passed `roboglot caap check` on that cell, by the
-  roboglot-caap installed ([guides/caap](caap/README.md#checking-a-program-before-the-arm)). The
-  refusal names every file without a pass, and the command that gives one. The server reads the
-  cell and roboglot-caap's source again at every segment, and refuses the segment once either has
-  changed since its start: after you measure the cell again or update roboglot-caap, check the
-  programs again and start the server again.
+  roboglot-caap installed, over the roboglot-lerobot and LeRobot installed
+  ([guides/caap](caap/README.md#checking-a-program-before-the-arm)). The refusal names every file
+  without a pass, and the command that gives one. The server reads the cell and roboglot-caap's
+  source again at every segment, and refuses the segment once either has changed since its start:
+  after you measure the cell again or update roboglot-caap, check the programs again and start the
+  server again.
+* **The arm's code, at the start alone.** The server reads roboglot-lerobot and LeRobot's version
+  once, at its start, and the arm's run loads its own as it starts, from its own install, which
+  the server cannot see. Run both from one install, and after you update either, check the
+  programs again and start the server and the arm's run again. A program checked where LeRobot is
+  not installed passes for no server where it is.
 * **Read once, named by hash.** Each file is read at the start and served from memory, so an edit
-  after it is not what runs. The start prints the cell's file and sha256, the roboglot-caap every
-  pass is held to, and a line for each program with its sha256, the cell it passed on and the
-  segment its pass was checked against.
+  after it is not what runs. The start prints the cell's file and sha256, the roboglot-caap,
+  roboglot-lerobot and LeRobot every pass is held to, and a line for each program with its sha256,
+  the cell it passed on and the segment its pass was checked against.
 
 In the first terminal, a task file whose `policy.instructions` name the programs
 ([reference/glot-spec.md](../reference/glot-spec.md#policy-v3)) runs them a segment each:
@@ -636,9 +642,9 @@ roboglot run pick_up.glot --robot arm-01 --controller vla --policy-url http://12
 
 What the server loaded, which the run's record keeps, is a line for each program: its file and
 the first 16 hex digits of its sha256, and the arm whose cell it passed on with the first 16 of
-the cell's. The line has no room for the segment or the roboglot-caap, which the start prints. A
-server started again on edited files, or on a cell measured again, starts no segment until the
-arm connects again.
+the cell's. The line has no room for the segment or the code every pass is held to, which the
+start prints. A server started again on edited files, or on a cell measured again, starts no
+segment until the arm connects again.
 
 `roboglot policy check --policy program:...` refuses, since its zeros and noise measure nothing
 of a program, and so does `roboglot policy endpoint up`, since the programs, the cell and the

@@ -1,10 +1,11 @@
 """The record of programs that passed a dry run on an arm's cell (`roboglot_caap.passes`), and the
 one rule a program's sha256 and the package's own source are hashed by (`roboglot_caap.hashing`).
 
-A pass lets a program reach an arm, so the key is the point: the program's bytes, the cell's bytes
-and the roboglot-caap that played it, its version and its own source, and a pass for anything else
-counts for nothing. A pass also says the segment it was checked against, which is the program's
-time on the arm. Every record here is under the test's own scratch registry.
+A pass lets a program reach an arm, so the key is the point: the program's bytes, the cell's bytes,
+the roboglot-caap that played it, its version and its own source, and the code under the arm,
+roboglot-lerobot's version and source and LeRobot's version, and a pass for anything else counts
+for nothing. A pass also says the segment it was checked against, which is the program's time on
+the arm. Every record here is under the test's own scratch registry.
 """
 
 from __future__ import annotations
@@ -12,10 +13,14 @@ from __future__ import annotations
 import ast
 import dataclasses
 import hashlib
+import importlib.machinery
 import importlib.metadata
+import importlib.util
 import json
 import math
 import re
+import subprocess
+import sys
 from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
@@ -24,19 +29,25 @@ from typing import Any
 import pytest
 
 import roboglot_caap
+import roboglot_lerobot.source
 from roboglot.glotfile.schema import SEGMENT_MAX_S
 from roboglot_caap import hashing
 from roboglot_caap.cell import Cell, load_cell
 from roboglot_caap.passes import (
     SOURCE_HEX,
+    ArmCode,
     Pass,
+    arm_code,
+    arm_loaded,
     caap_version,
     has_passed,
     latest_pass,
+    lerobot_version,
     passes,
     passes_path,
     program_sha256,
     record_pass,
+    roboglot_lerobot_version,
 )
 from roboglot_caap.runner import program as runner_program
 from roboglot_caap.so101.dryrun import episode
@@ -46,6 +57,8 @@ SOURCE = "def main():\n    home()\n    return 'done'\n"
 VERSION = "1.2.3"
 SEGMENT = 12.5
 SUMMARY = {"ended": "done", "steps": 12, "time_s": 4.5}
+ARM = ArmCode(roboglot_lerobot="1.2.3+src.0123456789ab", lerobot="0.7.1")
+"""Code under the arm no install has, for the passes that name it."""
 
 
 @pytest.fixture
@@ -62,6 +75,7 @@ def _record(
     program: str = "home.py",
     summary: Mapping[str, Any] = SUMMARY,
     segment_s: float = SEGMENT,
+    arm: ArmCode | None = None,
     at: datetime | None = None,
 ) -> Pass:
     return record_pass(
@@ -71,16 +85,20 @@ def _record(
         segment_s=segment_s,
         summary=summary,
         version=VERSION,
+        arm=arm,
         at=at,
     )
 
 
-def test_a_pass_is_one_json_line_under_the_registry_and_holds_for_its_three(cell: Cell) -> None:
+def test_a_pass_is_one_json_line_under_the_registry_and_holds_for_what_it_names(
+    cell: Cell,
+) -> None:
     done = _record(cell, at=datetime(2026, 12, 17, 9, 30, 5, tzinfo=UTC))
     path = passes_path(cell.registry)
     assert path == cell.registry / "caap" / "passes.jsonl"
     data = path.read_bytes()
     assert data.endswith(b"\n") and data.count(b"\n") == 1 and b"\r" not in data
+    under = arm_code()
     assert json.loads(data) == {
         "program_sha256": program_sha256(SOURCE),
         "program": "home.py",
@@ -88,12 +106,15 @@ def test_a_pass_is_one_json_line_under_the_registry_and_holds_for_its_three(cell
         "robot": ROBOT,
         "segment_s": SEGMENT,
         "version": VERSION,
+        "roboglot_lerobot": under.roboglot_lerobot,
+        "lerobot": under.lerobot,
         "at": "2026-12-17T09:30:05Z",
         "summary": SUMMARY,
     }
     assert list(passes(cell.registry)) == [done]
     assert has_passed(program_sha256(SOURCE), cell, version=VERSION)
     assert latest_pass(program_sha256(SOURCE), cell, version=VERSION) == done
+    assert latest_pass(program_sha256(SOURCE), cell, version=VERSION, arm=under) == done
 
 
 def test_a_pass_on_another_program_cell_or_version_counts_for_nothing(cell: Cell) -> None:
@@ -132,6 +153,217 @@ def test_the_version_is_the_installed_roboglot_caap_and_its_source_unless_given(
     assert not has_passed(program_sha256(SOURCE), cell, version=installed)
     changed = digest[:-1] + ("1" if digest[-1] == "0" else "0")
     assert not has_passed(program_sha256(SOURCE), cell, version=f"{installed}+src.{changed}")
+
+
+def test_the_code_under_the_arm_is_the_installed_roboglot_lerobot_and_lerobot_unless_given(
+    cell: Cell,
+) -> None:
+    """roboglot-lerobot is named as roboglot-caap is, by its version and its own source, every
+    `.py` file of the package by roboglot-caap's rule, which the package takes itself since it
+    cannot import roboglot-caap, and LeRobot by the version installed, None where it is not, as on
+    most of CI."""
+    installed = importlib.metadata.version("roboglot-lerobot")
+    package = Path(roboglot_lerobot.__file__).resolve().parent
+    assert roboglot_lerobot.source.package_digest() == hashing.source_digest(package)
+    digest = hashing.source_digest(package)[:SOURCE_HEX]
+    try:
+        lerobot: str | None = importlib.metadata.version("lerobot")
+    except importlib.metadata.PackageNotFoundError:
+        lerobot = None
+    assert roboglot_lerobot_version() == f"{installed}+src.{digest}"
+    assert lerobot_version() == lerobot
+    assert arm_code() == ArmCode(roboglot_lerobot=f"{installed}+src.{digest}", lerobot=lerobot)
+    done = _record(cell)
+    assert (done.roboglot_lerobot, done.lerobot) == (f"{installed}+src.{digest}", lerobot)
+    assert has_passed(program_sha256(SOURCE), cell, version=VERSION, arm=arm_code())
+    assert not has_passed(program_sha256(SOURCE), cell, version=VERSION, arm=ARM)
+
+
+def test_roboglot_lerobot_is_held_to_the_source_its_process_loaded(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A check and a server read roboglot-lerobot's source after their process loaded it, so the
+    code they read may be named only where it is still the source loaded
+    (`roboglot_lerobot.source.LOADED`), as roboglot-caap's must be, and none where that source
+    could not be read whole."""
+    taken = roboglot_lerobot.source.LOADED
+    read = arm_code()
+    assert taken is not None and arm_loaded(read)
+    other = ("1" if taken[0] == "0" else "0") * SOURCE_HEX
+    moved = f"{read.roboglot_lerobot[:-SOURCE_HEX]}{other}"
+    assert not arm_loaded(dataclasses.replace(read, roboglot_lerobot=moved))
+    monkeypatch.setattr(roboglot_lerobot.source, "LOADED", None)
+    assert not arm_loaded(read)
+
+
+FIRST = """
+import importlib.abc, json, sys
+order = []
+class Seen(importlib.abc.MetaPathFinder):
+    def find_spec(self, name, path=None, target=None):
+        if name.partition(".")[0] == "roboglot_lerobot":
+            order.append(name)
+sys.meta_path.insert(0, Seen())
+import roboglot_lerobot
+from roboglot_lerobot import source
+print(json.dumps({"first": order[:2], "whole": source.LOADED == source.package_digest()}))
+"""
+"""What a fresh process imports of roboglot-lerobot first, and whether the digest the package
+took as it was imported is of its source whole, as it is on disk."""
+
+
+def test_roboglot_lerobot_takes_its_digest_before_any_other_part_of_it_loads() -> None:
+    """`LOADED` names the code a process goes on to load only where it is taken before any of it
+    loads: the package imports `source` before any other part of itself, in a fresh process so
+    the suite's own imports hide nothing, and `source` imports nothing of the package's."""
+    proc = subprocess.run(
+        [sys.executable, "-c", FIRST], capture_output=True, text=True, timeout=120, check=False
+    )
+    assert proc.returncode == 0, proc.stderr
+    said = json.loads(proc.stdout)
+    assert said == {"first": ["roboglot_lerobot", "roboglot_lerobot.source"], "whole": True}
+    tree = ast.parse(Path(roboglot_lerobot.source.__file__).read_text(encoding="utf-8"))
+    imported = {
+        name
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Import | ast.ImportFrom)
+        for name in (
+            [alias.name for alias in node.names]
+            if isinstance(node, ast.Import)
+            else [node.module or ""]
+        )
+    }
+    assert imported == {"__future__", "hashlib", "pathlib"}
+
+
+READERS = {
+    "roboglot-caap": caap_version,
+    "roboglot-lerobot": roboglot_lerobot_version,
+    "lerobot": lerobot_version,
+}
+"""Each package a pass names by its version, and what reads that version for it."""
+
+
+@pytest.mark.parametrize("name", sorted(READERS))
+@pytest.mark.parametrize(
+    ("fails", "said"),
+    [
+        (None, "names no version"),
+        (KeyError("Version"), "could not be read: KeyError: 'Version'"),
+        (
+            UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid start byte"),
+            "could not be read: UnicodeDecodeError: ",
+        ),
+    ],
+    ids=["no version", "no Version field", "not UTF-8"],
+)
+def test_metadata_that_cannot_say_a_version_names_no_code(
+    monkeypatch: pytest.MonkeyPatch, name: str, fails: Exception | None, said: str
+) -> None:
+    """A pass names each package by the version its metadata says, so metadata that says none,
+    which Python 3.12 gives as None and later Pythons as a KeyError, or that cannot be read,
+    names nothing: a ValueError that names the package, which the check and the server refuse
+    with in words."""
+    metadata = importlib.metadata.version
+
+    def version(asked: str) -> str | None:
+        if asked != name:
+            return metadata(asked)
+        if fails is None:
+            return None
+        raise fails
+
+    monkeypatch.setattr(importlib.metadata, "version", version)
+    with pytest.raises(ValueError) as refused:
+        READERS[name]()
+    assert str(refused.value).startswith(f"{name}'s installed metadata {said}"), refused.value
+
+
+def test_a_lerobot_that_would_import_with_no_metadata_is_refused_and_not_taken_for_absent(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A LeRobot on the path with no metadata, as a source folder put there, is what the arm's
+    process would import, so it is no absent LeRobot, and no version of it can be named: a pass
+    names neither."""
+    metadata, find = importlib.metadata.version, importlib.util.find_spec
+    origin = "C:/src/lerobot/src/lerobot/__init__.py"
+    found = importlib.machinery.ModuleSpec("lerobot", None, origin=origin)
+
+    def version(name: str) -> str:
+        if name == "lerobot":
+            raise importlib.metadata.PackageNotFoundError(name)
+        return metadata(name)
+
+    monkeypatch.setattr(importlib.metadata, "version", version)
+    monkeypatch.setattr(
+        importlib.util, "find_spec", lambda name, *a: found if name == "lerobot" else find(name, *a)
+    )
+    with pytest.raises(ValueError) as refused:
+        lerobot_version()
+    assert str(refused.value) == (
+        f"lerobot would import from {origin}, but no installed metadata says its version: "
+        "install it, so a pass can name it"
+    )
+
+
+def test_lerobot_is_none_where_it_is_not_installed_and_its_version_where_it_is(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    metadata, find = importlib.metadata.version, importlib.util.find_spec
+
+    def version(name: str) -> str:
+        if name == "lerobot":
+            raise importlib.metadata.PackageNotFoundError(name)
+        return metadata(name)
+
+    monkeypatch.setattr(importlib.metadata, "version", version)
+    monkeypatch.setattr(
+        importlib.util, "find_spec", lambda name, *a: None if name == "lerobot" else find(name, *a)
+    )
+    assert lerobot_version() is None and arm_code().lerobot is None
+    monkeypatch.setattr(
+        importlib.metadata, "version", lambda name: "0.7.1" if name == "lerobot" else metadata(name)
+    )
+    assert lerobot_version() == "0.7.1" and arm_code().lerobot == "0.7.1"
+
+
+@pytest.mark.parametrize(
+    "other",
+    [
+        dataclasses.replace(ARM, roboglot_lerobot="1.2.3+src.ba9876543210"),
+        dataclasses.replace(ARM, lerobot="0.7.0"),
+        dataclasses.replace(ARM, lerobot=None),
+    ],
+    ids=["another roboglot-lerobot", "another lerobot", "no lerobot"],
+)
+def test_a_pass_over_other_code_under_the_arm_counts_for_nothing(
+    cell: Cell, other: ArmCode
+) -> None:
+    """A pass checked over one roboglot-lerobot, or one LeRobot, is no pass over another, and a
+    pass checked where LeRobot is not installed is none where it is, nor the reverse: each pass
+    counts over its own code alone."""
+    sha = program_sha256(SOURCE)
+    ours = _record(cell, arm=ARM)
+    assert (ours.roboglot_lerobot, ours.lerobot) == (ARM.roboglot_lerobot, ARM.lerobot)
+    assert latest_pass(sha, cell, version=VERSION, arm=ARM) == ours
+    assert latest_pass(sha, cell, version=VERSION, arm=other) is None
+    theirs = _record(cell, arm=other)
+    assert latest_pass(sha, cell, version=VERSION, arm=other) == theirs
+    assert latest_pass(sha, cell, version=VERSION, arm=ARM) == ours
+    assert list(passes(cell.registry)) == [ours, theirs]
+
+
+def test_a_line_written_before_the_record_named_the_code_under_the_arm_is_no_pass(
+    cell: Cell,
+) -> None:
+    """A line without `roboglot_lerobot` and `lerobot` vouches for nothing, whatever it names
+    else: no release wrote one, and the program it names has to pass again."""
+    done = _record(cell)
+    line = json.loads(passes_path(cell.registry).read_bytes())
+    before = {k: v for k, v in line.items() if k not in ("roboglot_lerobot", "lerobot")}
+    passes_path(cell.registry).write_bytes(json.dumps(before).encode() + b"\n")
+    assert list(passes(cell.registry)) == []
+    assert not has_passed(done.program_sha256, cell, version=VERSION)
 
 
 def test_the_source_digest_is_of_every_py_file_and_not_of_its_line_ends(tmp_path: Path) -> None:
@@ -261,6 +493,10 @@ def test_lines_that_are_no_whole_pass_vouch_for_nothing(cell: Cell) -> None:
         b"not json",
         b"[1, 2, 3]",
         json.dumps({k: v for k, v in good.items() if k != "version"}).encode(),
+        json.dumps({k: v for k, v in good.items() if k != "roboglot_lerobot"}).encode(),
+        json.dumps({k: v for k, v in good.items() if k != "lerobot"}).encode(),
+        json.dumps({**good, "roboglot_lerobot": None}).encode(),
+        json.dumps({**good, "lerobot": 7}).encode(),
         json.dumps({**good, "extra": 1}).encode(),
         json.dumps({**good, "robot": 5}).encode(),
         json.dumps({**good, "program_sha256": None}).encode(),

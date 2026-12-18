@@ -1448,9 +1448,9 @@ class Served:
     @property
     def start_rows(self) -> list[tuple[str, str]]:
         """What the policy says of itself at the start, as (label, text) rows, beyond what its
-        description says: for programs, the arm's cell, and a row a program with its sha256 and
-        the segment its pass was checked against (`roboglot_caap.served.ServedPrograms`). None
-        for any other policy."""
+        description says: for programs, the arm's cell, the code every pass is held to, and a
+        row a program with its sha256 and the segment its pass was checked against
+        (`roboglot_caap.served.ServedPrograms`). None for any other policy."""
         return list(getattr(self.app.runner, "start_rows", ()))
 
     def wait(self) -> None:

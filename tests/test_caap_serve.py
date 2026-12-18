@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import importlib.metadata
 import json
 import math
 import re
@@ -32,7 +33,7 @@ import subprocess
 import sys
 import time
 from collections.abc import AsyncIterator, Iterator, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -40,6 +41,7 @@ from typing import Any
 import pytest
 from typer.testing import CliRunner
 
+import roboglot_lerobot.source
 from roboglot import cli
 from roboglot.cli import app
 from roboglot.glotfile.schema import DEFAULT_SEGMENT_S
@@ -48,6 +50,8 @@ from roboglot_caap import served
 from roboglot_caap.cell import Cell, CellSenses, cap_speed, load_cell
 from roboglot_caap.cell import read as cell_read
 from roboglot_caap.passes import (
+    ArmCode,
+    arm_code,
     caap_version,
     latest_pass,
     passes_path,
@@ -787,18 +791,22 @@ def test_each_file_is_read_once_and_its_text_kept_from_the_start(
 def test_the_start_says_the_cell_and_each_program_with_its_hash_and_its_pass_s_segment(
     tmp_path: Path, anywhere: Table
 ) -> None:
-    """And the roboglot-caap every pass is held to, which what the server loaded has no room
-    for: the record's line a program keeps the start of the two sha256s alone."""
+    """And the roboglot-caap, roboglot-lerobot and LeRobot every pass is held to, which what the
+    server loaded has no room for: the record's line a program keeps the start of the two
+    sha256s alone. LeRobot's row says where it is not installed."""
     base, folder = _ready(tmp_path, {"here": DONE}, segment_s=12.5)
     cell = load_cell(ROBOT, registry_dir=base)
     _text(folder / "there.py", MOVE_AND_BACK)
     _pass(cell, "there", MOVE_AND_BACK)
+    under = arm_code()
     built, info = S.served_policy(_options(base, folder))
     try:
         assert isinstance(built, served.ServedPrograms)
         assert built.start_rows == (
             ("cell", f"{ROBOT}'s, {cell.path}, sha256:{cell.sha256}"),
             ("roboglot-caap", caap_version()),
+            ("roboglot-lerobot", under.roboglot_lerobot),
+            ("lerobot", "not installed" if under.lerobot is None else under.lerobot),
             (
                 "program",
                 f"here.py sha256:{program_sha256(DONE)}, passed roboglot caap check on {ROBOT}'s "
@@ -989,7 +997,7 @@ def test_what_the_server_loaded_fits_the_wire_with_the_longest_names(
     (line,) = info.loaded
     assert line == _loaded(name, DONE, cell) and len(line) <= wire.MAX_TEXT_CHARS, len(line)
     assert len(robot) > len(ROBOT) and len(robot) + len(name) > wire.MAX_TEXT_CHARS // 2
-    (_, cell_row), _, (_, program_row) = built.start_rows
+    (_, cell_row), _, _, _, (_, program_row) = built.start_rows
     assert cell.sha256 in cell_row and program_sha256(DONE) in program_row, built.start_rows
 
 
@@ -1041,10 +1049,12 @@ def test_a_program_with_no_pass_is_refused_with_the_command_that_gives_one(
         folder="my programs",
     )
     said = _refused(_options(base, folder))
-    version = caap_version()
+    version, under = caap_version(), arm_code()
+    lerobot = "no lerobot installed" if under.lerobot is None else f"lerobot {under.lerobot}"
     assert said.startswith(
         f"here.py and yonder.py have not passed roboglot caap check on {ROBOT}'s cell as it is "
-        f"now, by roboglot-caap {version}, and a program reaches the arm only once it has: run "
+        f"now, by roboglot-caap {version} with roboglot-lerobot {under.roboglot_lerobot} and "
+        f"{lerobot}, and a program reaches the arm only once it has: run "
     ), said
     registry = f'"{base}"' if " " in str(base) else str(base)
     for name in ("here", "yonder"):
@@ -1077,6 +1087,130 @@ def test_a_pass_for_another_cell_another_hash_or_another_version_opens_no_server
     assert said.startswith(
         "here.py has not passed roboglot caap check on arm-01's cell as it is now"
     ), said
+
+
+SERVING = ArmCode(roboglot_lerobot="0.37.0+src.0123456789ab", lerobot="0.7.1")
+"""The code under the arm a server reads at its start in the tests that make it up."""
+
+
+@pytest.mark.parametrize(
+    ("checked", "serving", "said"),
+    [
+        (
+            replace(SERVING, roboglot_lerobot="0.37.0+src.ba9876543210"),
+            SERVING,
+            "with roboglot-lerobot 0.37.0+src.0123456789ab and lerobot 0.7.1, and",
+        ),
+        (
+            replace(SERVING, lerobot="0.7.0"),
+            SERVING,
+            "with roboglot-lerobot 0.37.0+src.0123456789ab and lerobot 0.7.1, and",
+        ),
+        (
+            replace(SERVING, lerobot=None),
+            SERVING,
+            "with roboglot-lerobot 0.37.0+src.0123456789ab and lerobot 0.7.1, and",
+        ),
+        (
+            SERVING,
+            replace(SERVING, lerobot=None),
+            "with roboglot-lerobot 0.37.0+src.0123456789ab and no lerobot installed, and",
+        ),
+    ],
+    ids=[
+        "another roboglot-lerobot",
+        "another lerobot",
+        "checked without lerobot",
+        "served without lerobot",
+    ],
+)
+def test_a_pass_over_other_code_under_the_arm_opens_no_server(
+    tmp_path: Path,
+    anywhere: Table,
+    monkeypatch: pytest.MonkeyPatch,
+    checked: ArmCode,
+    serving: ArmCode,
+    said: str,
+) -> None:
+    """A pass names roboglot-lerobot's version and source and LeRobot's version as the check read
+    them, and a server holds every pass to the ones it reads once at its start: a pass over other
+    code under the arm opens no server, and the refusal names the code it is held to. A pass
+    checked where LeRobot is not installed is none where it is, nor the reverse. A pass over the
+    server's own code then opens it, with no other change. The code here is made up, so the check
+    that roboglot-lerobot's is the source the process loaded is taken out (the test after the
+    next)."""
+    reads: list[ArmCode] = []
+
+    def read() -> ArmCode:
+        reads.append(serving)
+        return serving
+
+    monkeypatch.setattr(served, "arm_code", read)
+    monkeypatch.setattr(served, "arm_loaded", lambda arm: True)
+    base, folder = _ready(tmp_path, {"here": DONE}, passed=[])
+    cell = load_cell(ROBOT, registry_dir=base)
+    _pass(cell, "here", DONE, arm=checked)
+    refused = _refused(_options(base, folder))
+    assert refused.startswith(
+        f"here.py has not passed roboglot caap check on {ROBOT}'s cell as it is now, by "
+        f"roboglot-caap {caap_version()} {said}"
+    ), refused
+    assert reads == [serving], "read once, at the start"
+    _pass(cell, "here", DONE, arm=serving)
+    built, _ = S.served_policy(_options(base, folder))
+    built.close()
+    assert isinstance(built, served.ServedPrograms) and set(built.runners) == {"here"}
+
+
+def test_a_pass_written_before_the_record_named_the_code_under_the_arm_opens_no_server(
+    tmp_path: Path, anywhere: Table
+) -> None:
+    """A line of the record without roboglot-lerobot and LeRobot vouches for nothing, as any line
+    that is not a whole pass: its program is refused with the command that gives a pass."""
+    base, folder = _ready(tmp_path, {"here": DONE})
+    record = passes_path(load_cell(ROBOT, registry_dir=base).registry)
+    line = json.loads(record.read_bytes())
+    before = {k: v for k, v in line.items() if k not in ("roboglot_lerobot", "lerobot")}
+    record.write_bytes(json.dumps(before).encode() + b"\n")
+    said = _refused(_options(base, folder))
+    unpassed = f"here.py has not passed roboglot caap check on {ROBOT}'s cell as it is now"
+    assert said.startswith(unpassed) and "run roboglot caap check" in said, said
+
+
+@pytest.mark.parametrize("how", ["changed", "unreadable", "no version"])
+def test_a_roboglot_lerobot_that_is_not_the_source_its_process_loaded_starts_no_server(
+    tmp_path: Path, anywhere: Table, monkeypatch: pytest.MonkeyPatch, how: str
+) -> None:
+    """The server's process loads roboglot-lerobot before its start reads it, so source changed
+    on disk in between, part of which the process may have loaded, is no code a pass may be held
+    to, and code under the arm that cannot be read whole, its metadata included, names none.
+    Each passes nothing, whatever the record says, and the passes `_ready` wrote are by the code
+    on disk as it was."""
+    base, folder = _ready(tmp_path, {"here": DONE})
+    version = importlib.metadata.version
+
+    def digest() -> str:
+        if how == "unreadable":
+            raise FileNotFoundError(2, "No such file or directory", "real.py")
+        return "0" * 64
+
+    if how == "no version":
+        monkeypatch.setattr(
+            importlib.metadata, "version", lambda name: None if name == "lerobot" else version(name)
+        )
+    else:
+        monkeypatch.setattr(roboglot_lerobot.source, "package_digest", digest)
+    said = _refused(_options(base, folder))
+    unread = "the code under the arm could not be read, so no pass can name it: "
+    if how == "changed":
+        assert said == (
+            "roboglot-lerobot changed on disk while the server started, and is "
+            f"{version('roboglot-lerobot')}+src.000000000000 now: start the server again"
+        ), said
+    elif how == "unreadable":
+        assert said.startswith(unread) and "real.py" in said, said
+    else:
+        assert said == f"{unread}lerobot's installed metadata names no version", said
 
 
 def test_the_passes_are_held_to_the_roboglot_caap_read_once_at_the_start(
@@ -1182,6 +1316,117 @@ def test_the_server_loads_at_its_start_every_module_a_program_plays_with() -> No
     left = [n for n in unloaded if n not in the_check_s and not n.startswith(f"{dry_run}.")]
     assert left == ["roboglot_caap.so101.backend_base"], unloaded
     assert "roboglot_caap.check" in unloaded and dry_run in unloaded, "the test sees nothing"
+
+
+LOADS_ARM = """
+import ast, importlib, importlib.abc, json, pkgutil, sys
+sought = set()
+class Sought(importlib.abc.MetaPathFinder):
+    def find_spec(self, name, path=None, target=None):
+        if name.partition(".")[0] == "lerobot":
+            sought.add(name)
+sys.meta_path.insert(0, Sought())
+for name in sys.argv[1:]:
+    importlib.import_module(name)
+loaded = set(sys.modules)
+lerobot = sorted(sought | ({"lerobot"} & loaded))
+import roboglot_lerobot
+arm = ["roboglot_lerobot"]
+arm += [m.name for m in pkgutil.walk_packages(roboglot_lerobot.__path__, "roboglot_lerobot.")]
+asked = set()
+for name in sorted(loaded):
+    path = getattr(sys.modules[name], "__file__", None)
+    # the adapter's own entry points, which build a backend or reach a policy server, are
+    # skipped: no check and no server of programs calls them
+    if not path or name == "roboglot_lerobot":
+        continue
+    if not name.startswith(("roboglot_caap", "roboglot_lerobot")):
+        continue
+    with open(path, encoding="utf-8") as source:
+        tree = ast.parse(source.read())
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and node.module and not node.level:
+            asked.update([node.module, *(node.module + "." + a.name for a in node.names)])
+        elif isinstance(node, ast.Import):
+            asked.update(a.name for a in node.names)
+print(json.dumps({
+    "unloaded": sorted(n for n in arm if n not in loaded),
+    "asked": sorted(n for n in arm if n in asked and n not in loaded),
+    "lerobot": lerobot,
+}))
+"""
+"""What a fresh process has loaded of roboglot-lerobot once it has imported the modules its
+arguments name: the modules of it not loaded, the ones of those that a module loaded imports,
+at its top or inside a function, and every module of LeRobot it loaded or looked for, which an
+import says even where LeRobot is not installed, as on most of CI."""
+
+ARM_STARTS = {
+    "the server": (
+        ["roboglot_caap", "roboglot_caap.served", "roboglot_lerobot.policy.server"],
+        [
+            "roboglot_lerobot.fake_follower",
+            "roboglot_lerobot.follower",
+            "roboglot_lerobot.mock",
+            "roboglot_lerobot.policy.endpoint",
+        ],
+    ),
+    "the check": (
+        ["roboglot_caap.check"],
+        [
+            "roboglot_lerobot.policy.client",
+            "roboglot_lerobot.policy.endpoint",
+            "roboglot_lerobot.policy.fit",
+            "roboglot_lerobot.policy.pipeline",
+            "roboglot_lerobot.policy.server",
+        ],
+    ),
+}
+"""What each start imports, and the modules of roboglot-lerobot it leaves unloaded. A server
+drives no arm, so it leaves the arm in memory and the follower's surface it carries, which the
+check's world is built on, and the Hugging Face endpoint, which only a command that reaches an
+endpoint or starts one uses. A check plays over that arm in memory and reaches no policy server,
+so it leaves the server, the checkpoints it loads, the fit it answers an arm with, the client an
+arm's run reaches it by, and the endpoint."""
+
+
+@pytest.mark.parametrize("start", sorted(ARM_STARTS))
+def test_each_start_loads_every_module_of_roboglot_lerobot_a_program_plays_with(start: str) -> None:
+    """A pass names roboglot-lerobot's source as the check's process loaded it, and a server
+    holds it to the source its own process loaded, each read at the start and neither read
+    again: that is the code that plays only where every module of it a program plays with is
+    loaded by then, and none later. In a fresh process, so the suite's own imports hide none: the
+    modules left unloaded are the ones no program plays with in that process (`ARM_STARTS`), no
+    module loaded imports one, at its top or inside a function, but the adapter's entry points,
+    and importing neither start's modules imports LeRobot or even looks for it."""
+    names, unloaded = ARM_STARTS[start]
+    proc = subprocess.run(
+        [sys.executable, "-c", LOADS_ARM, *names],
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stderr
+    said = json.loads(proc.stdout)
+    assert said == {"unloaded": unloaded, "asked": [], "lerobot": []}, said
+
+
+def test_the_sandbox_s_child_imports_no_code_under_the_arm() -> None:
+    """The child starts from disk at every episode, and the code under the arm is read only at a
+    start, so the child must import none of it: none of roboglot-lerobot, which it would load
+    from disk afresh, and not LeRobot. A grasp's tracking, which imports roboglot-lerobot inside
+    a skill, runs in the parent, as every skill does."""
+    proc = subprocess.run(
+        [sys.executable, "-c", LOADS_ARM, "roboglot_caap.runner.policy_host"],
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stderr
+    said = json.loads(proc.stdout)
+    assert "roboglot_lerobot" in said["unloaded"] and len(said["unloaded"]) > 1, said
+    assert said["lerobot"] == [], said
 
 
 # ── the sandbox, and the seam the arm's senses come through ──────────────────────────────
@@ -1555,6 +1800,9 @@ def test_serve_says_the_cell_each_program_and_the_flag_the_arm_needs(
     assert "program:programs at http://127.0.0.1:" in out, out
     assert f"cell {ROBOT}'s, {cell.path}, sha256:{cell.sha256}" in out, out
     assert f"roboglot-caap {caap_version()}" in out, out
+    under = arm_code()
+    assert f"roboglot-lerobot {under.roboglot_lerobot}" in out, out
+    assert f"lerobot {under.lerobot or 'not installed'}" in out, out
     for name, text in (("here", DONE), ("move_and_back", MOVE_AND_BACK)):
         row = (
             f"program {name}.py sha256:{program_sha256(text)}, passed roboglot caap check on "

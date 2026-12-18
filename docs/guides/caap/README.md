@@ -293,8 +293,9 @@ refusals: none
   turns the wrist least.
 - **The log** is the program's and the skills' own lines: `look()` and `go_home()` stretched their
   moves to the cell's speeds, and the jaws closed on the cube at an opening of 19.
-- **The pass is recorded** for this text of the program, this cell and this roboglot-caap, so check
-  it again after you edit it, measure the cell again or update roboglot-caap.
+- **The pass is recorded** for this text of the program, this cell, this roboglot-caap and the
+  roboglot-lerobot and LeRobot installed beside it, so check it again after you edit it, measure
+  the cell again or update any of the three.
 
 With 360, for an object whose side matters, the jaws must end at the yaw the program asks for,
 and from where `look()` leaves the wrist it cannot turn there in the 8 s of the program's first
@@ -336,24 +337,33 @@ to the arm. Here is that terminal once the next step's run has ended:
 
 ```
 $ roboglot policy serve --policy program:programs --robot arm-01
-serving        program:programs at http://127.0.0.1:9875
-token          C:\Users\<you>\.roboglot\policy.token (written now)
-rate           10 Hz, from the program runner's rate
-cell           arm-01's, C:\Users\<you>\.roboglot\caap\cells\arm-01.yaml, sha256:a7160c99ca3a46e23fd13eccca4a263faa809ca420e679c150492a1bf8553d1e
-roboglot-caap  0.37.0+src.7c69b1894ee7
-program        pick_and_place.py sha256:0fe9fe761d7b87a615c6c7c8fba5ebdf15dc83bfca90b8c4c26e68c0e9ee6f10, passed roboglot caap check on arm-01's cell against a segment of 50 s
+serving           program:programs at http://127.0.0.1:9875
+token             C:\Users\<you>\.roboglot\policy.token (written now)
+rate              10 Hz, from the program runner's rate
+cell              arm-01's, C:\Users\<you>\.roboglot\caap\cells\arm-01.yaml, sha256:a7160c99ca3a46e23fd13eccca4a263faa809ca420e679c150492a1bf8553d1e
+roboglot-caap     0.37.0+src.8597a83cbf64
+roboglot-lerobot  0.37.0+src.3772f136b5e1
+lerobot           not installed
+program           pick_and_place.py sha256:0fe9fe761d7b87a615c6c7c8fba5ebdf15dc83bfca90b8c4c26e68c0e9ee6f10, passed roboglot caap check on arm-01's cell against a segment of 50 s
   roboglot policy check --policy-url http://127.0.0.1:9875 asks it what it serves. A program is played a chunk at a time: give the arm --no-async-chunks. Ctrl+C stops it.
   pick_and_place.py finished (done) after 39.7 s of the arm's time: the program returned done
 ```
 
 - **It serves only programs that passed the check** on this cell as it is now, by the roboglot-caap
-  installed, whose row gives its version and a digest of its code. Otherwise it refuses at its
-  start, naming each file without a pass and the command that checks it.
+  installed, over the roboglot-lerobot and LeRobot installed beside it. Their rows give each one's
+  version, and the first two a digest of their code. LeRobot's says `not installed` here, where
+  the test runs without it, and its version beside the arm. Otherwise the server refuses at its
+  start, naming each file without a pass, the code a pass is held to and the command that checks
+  it.
 - **It reads each program once,** at its start, and names it by its sha256. A program edited after
   that is not what runs: check it again, and start the server again.
 - **It reads the cell and roboglot-caap's code again at every segment,** and once either is not as
   it was at its start, it refuses the segment and says why: check the programs again, and start the
   server again.
+- **It reads roboglot-lerobot and LeRobot at its start alone,** and the run loads its own as it
+  starts, from the environment it runs in, which the server cannot see. Run both from one
+  environment, and after you update either package, check the programs again and start the
+  server and the run again.
 - **Each program has the time of the segment it was checked against,** which its line says.
 - **The last line is how the program ended,** said as its segment ends, since `manipulate` is ok
   on its time either way. The program took longer than in the check, from the arm's rest pose.
@@ -571,11 +581,14 @@ and `cube_in_bowl()` answers from the grip history, held and then let go over th
 camera checks the bowl.
 
 A pass is recorded in the registry's `caap/passes.jsonl`, with the program's sha256, the cell's,
-the segment it passed in and the roboglot-caap that played it: its version and a digest of its
-own Python source, taken before the program plays. A program that fails, raises or runs out of
-its segment leaves no line. A pass holds for the program, the cell and the roboglot-caap
-together, so a program is checked again, and the server that serves it started again, after an
-update of roboglot-caap, after the cell is measured again, and after any change to its text.
+the segment it passed in, the roboglot-caap that played it, its version and a digest of its own
+Python source, and the code under the arm: roboglot-lerobot's version and a digest of its source,
+and LeRobot's version, or none where it is not installed. Each is read before the program plays.
+A program that fails, raises or runs out of its segment leaves no line.
+
+A pass holds for all of these together, LeRobot's absence included. So a program is checked
+again, and the server that serves it started again, after an update of any of the three
+packages, after the cell is measured again, and after any change to its text.
 
 Programs run on Windows only for now, so on Linux and macOS the check refuses every program with
 the sandbox's reason. The check stands every cube and the bowl on the table at z = 0, where the

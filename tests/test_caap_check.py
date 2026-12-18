@@ -11,11 +11,13 @@ nothing touches an arm."""
 from __future__ import annotations
 
 import copy
+import importlib.metadata
 import json
 import math
 import re
 import sys
 from collections.abc import Mapping, Sequence
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -23,13 +25,20 @@ from typing import Any
 import pytest
 from typer.testing import CliRunner
 
+import roboglot_lerobot.source
 from roboglot.cli import app
 from roboglot.glotfile.schema import DEFAULT_SEGMENT_S, SEGMENT_MAX_S
 from roboglot_caap import check as C
 from roboglot_caap.cell import CellSenses, cap_speed, load_cell, skills_inputs
 from roboglot_caap.cell.read import Cell
 from roboglot_caap.hashing import program_sha256
-from roboglot_caap.passes import latest_pass, passes_path
+from roboglot_caap.passes import (
+    SOURCE_HEX,
+    ArmCode,
+    latest_pass,
+    lerobot_version,
+    passes_path,
+)
 from roboglot_caap.runner.policy_host import SandboxRefused, sandbox_refusal
 from roboglot_caap.runner.program import RATE_HZ
 from roboglot_caap.runner.sandbox import check_ast
@@ -606,6 +615,113 @@ def test_a_check_on_source_its_process_did_not_load_plays_nothing(
     assert host.skills is None, "the program played"
 
 
+@pytest.mark.parametrize("lerobot", ["0.7.1", None], ids=["lerobot", "no lerobot"])
+def test_a_pass_names_the_code_under_the_arm_read_once_before_the_program_played(
+    base: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, lerobot: str | None
+) -> None:
+    """roboglot-lerobot and LeRobot's version are read once, as the check starts, and the pass
+    names them as read, LeRobot's absence as None: a check where LeRobot is not installed, as on
+    most of CI, passes a program for no arm that has it. The code here is made up, so the check
+    that roboglot-lerobot's is the source the process loaded is taken out (the test after this
+    one)."""
+    under = ArmCode(roboglot_lerobot="0.37.0+src.0123456789ab", lerobot=lerobot)
+    playing = _played_under(monkeypatch, "0.37.0+src.played", "0.37.0+src.played")
+    reads: list[bool] = []
+
+    def arm_code() -> ArmCode:
+        reads.append(bool(playing))
+        return under
+
+    monkeypatch.setattr(C, "arm_code", arm_code)
+    monkeypatch.setattr(C, "arm_loaded", lambda arm: True)
+    loaded = _loaded(base)
+    result = _check(_program(tmp_path), loaded, ListedHost([("go_home",)]))
+    assert playing and result.passed and result.recorded is not None, result
+    assert reads == [False], "read once, before the program played"
+    assert (result.recorded.roboglot_lerobot, result.recorded.lerobot) == (
+        "0.37.0+src.0123456789ab",
+        lerobot,
+    )
+    sha, played = result.program_sha256, "0.37.0+src.played"
+    assert latest_pass(sha, loaded, version=played, arm=under) == result.recorded
+    for other in ("0.7.0", None if lerobot else "0.7.1"):
+        assert latest_pass(sha, loaded, version=played, arm=replace(under, lerobot=other)) is None
+
+
+@pytest.mark.parametrize("how", ["changed", "unreadable", "no version"])
+def test_a_check_on_roboglot_lerobot_its_process_did_not_load_plays_nothing(
+    base: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, how: str
+) -> None:
+    """The process loads roboglot-lerobot before the check reads it, so source changed on disk
+    in between names code that never played, and code under the arm that cannot be read whole,
+    its metadata included, names nothing: either stops the check before the program plays."""
+    version = importlib.metadata.version
+
+    def digest() -> str:
+        if how == "unreadable":
+            raise FileNotFoundError(2, "No such file or directory", "real.py")
+        return "0" * 64
+
+    if how == "no version":
+        monkeypatch.setattr(
+            importlib.metadata, "version", lambda name: None if name == "lerobot" else version(name)
+        )
+    else:
+        monkeypatch.setattr(roboglot_lerobot.source, "package_digest", digest)
+    host = ListedHost([("go_home",)])
+    with pytest.raises(C.CheckError) as refused:
+        _check(_program(tmp_path), _loaded(base), host)
+    said = str(refused.value)
+    unread = "the code under the arm could not be read, so no pass could name it: "
+    if how == "changed":
+        assert said == (
+            "roboglot-lerobot changed on disk since this check started, and is "
+            f"{version('roboglot-lerobot')}+src.000000000000 now: run the check again"
+        ), said
+    elif how == "unreadable":
+        assert said.startswith(unread) and "real.py" in said, said
+    else:
+        assert said == f"{unread}lerobot's installed metadata names no version", said
+    assert host.skills is None, "the program played"
+
+
+def test_a_folder_whose_roboglot_lerobot_changes_between_programs_passes_none_after_it(
+    base: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A folder's programs play one after another in one process, under the roboglot-lerobot it
+    loaded, so a source changed on disk after the first played is not the code the next would
+    play with: the next is refused before it plays, and the first's pass names the code that
+    played it."""
+    loaded = roboglot_lerobot.source.LOADED
+    assert loaded is not None, "the test process could not read its own roboglot-lerobot"
+    hosts: list[ListedHost] = []
+
+    def host() -> ListedHost:
+        hosts.append(ListedHost([("go_home",)]))
+        return hosts[-1]
+
+    def digest() -> str:
+        return "f" * 64 if hosts and hosts[0].skills is not None else loaded
+
+    monkeypatch.setattr(roboglot_lerobot.source, "package_digest", digest)
+    first = _program(tmp_path, UNREAD, "first.py")
+    second = _program(tmp_path, UNREAD + "# the second\n", "second.py")
+    cell = _loaded(base)
+    with pytest.raises(C.CheckError) as refused:
+        C.check_programs([first, second], cell, segment_s=DEFAULT_SEGMENT_S, host=host)
+    installed = importlib.metadata.version("roboglot-lerobot")
+    assert str(refused.value) == (
+        f"roboglot-lerobot changed on disk since this check started, and is {installed}+src."
+        f"{'f' * SOURCE_HEX} now: run the check again"
+    )
+    assert len(hosts) == 1 and hosts[0].skills is not None, "the second program played"
+    played = ArmCode(f"{installed}+src.{loaded[:SOURCE_HEX]}", lerobot_version())
+    passed = latest_pass(program_sha256(UNREAD), cell, arm=played)
+    assert passed is not None and passed.roboglot_lerobot == played.roboglot_lerobot
+    for arm in (played, replace(played, roboglot_lerobot=f"{installed}+src.{'f' * SOURCE_HEX}")):
+        assert latest_pass(program_sha256(UNREAD + "# the second\n"), cell, arm=arm) is None
+
+
 @pytest.mark.parametrize(
     ("host", "segment_s", "ending", "said"),
     [
@@ -776,7 +892,8 @@ def test_what_the_world_saw_follows_the_cells_notes_and_the_time_is_the_segments
         notes={"segment": {"ended": "stall"}, "world": {"notes": [wall]}},
     )
     episode = SimpleNamespace(ending="stopped", reason="the runner was closed", log=[], arm_s=3.9)
-    result = C._result(base, played, episode, None, SimpleNamespace(), False, "0.37.0+src.x")
+    arm = ArmCode(roboglot_lerobot="0.37.0+src.y", lerobot=None)
+    result = C._result(base, played, episode, None, SimpleNamespace(), False, "0.37.0+src.x", arm)
     assert result.notes == ["a note of the cell's", wall]
     assert result.arm_s == 4.25 and result.recorded is None
 
