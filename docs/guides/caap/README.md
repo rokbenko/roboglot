@@ -188,8 +188,8 @@ def run(s):
 never stretch a move: one that the cell's speeds cannot make in its time is refused as
 `too_fast`. A move to one of the cell's poses, by `look()` or `go_home()`, does stretch its time to
 the speeds. So this program starts with `look()`, and gives its first planned move the most time:
-from where `look()` leaves them the jaws may have far to turn, and a quarter turn of the wrist at
-30 degrees a second takes over 5 s.
+from the look pose the wrist may have a quarter turn to make with the template's yaw period, over
+5 s at the test cell's 30 degrees a second.
 
 A program can also answer the refusal with more time, as `ball_in_cup.py`'s `move()` does: it
 plans again at 1.5 and then at 2.2 times the time, and gives up after that.
@@ -241,9 +241,9 @@ Put the cube in the bowl. The program pick_and_place.py does it in one segment.
   the arm's time the check below prints, and time to spare: a run starts the program at the arm's
   rest pose, and the check at the cell's home.
 - **Check the program with the task file you run it with.** The server never sees the task file,
-  and gives each program the time of the segment it was checked against: the task file's that
-  `--task` named, or 10 s. A run whose segment is shorter cuts the program off, and one whose
-  segment is longer gives it no more time.
+  and gives each program the time of the segment it was checked against: the `policy.segment_s`
+  of the task file `--task` named, or 10 s without one. A run whose segment is shorter cuts the
+  program off, and one whose segment is longer gives it no more time.
 - **`confirm: [manipulate]`** has the run ask you before the segment starts.
 
 ### 05. The check
