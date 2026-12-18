@@ -8,7 +8,8 @@ person's is, `~/.roboglot`. Each output the guide quotes is held to what the com
 the home cut to `C:\\Users\\<you>` and the server's port to its default, 9875, as the guide says.
 Left out of the comparison are the time of day that a pass and a run's folder carry, and the
 roboglot-caap the server says it runs, its version and a digest of its source, which a release
-and any edit to its code move. The programs and task files the guide shows are the ones that run.
+and any edit to its code move. The programs and task files the guide shows are the ones that run,
+and the figures its prose reads off the cell, the program and the outputs are theirs.
 
 The server runs as the guide starts it, `roboglot policy serve` in a process of its own, as a
 second terminal runs it, on a port the system gives it (`--port 0`) so that a server a person has
@@ -46,6 +47,7 @@ refresh, and the diff to read.
 
 from __future__ import annotations
 
+import ast
 import dataclasses
 import difflib
 import os
@@ -56,10 +58,12 @@ import subprocess
 import sys
 import threading
 import time
+from collections import Counter
 from collections.abc import Callable
 from pathlib import Path
 
 import pytest
+import yaml
 from click.testing import Result
 from typer.testing import CliRunner
 
@@ -319,6 +323,20 @@ def _as_a_person_sees_it(output: str, home: Path) -> list[str]:
     return lines
 
 
+def _stop_keys(output: str) -> str:
+    """What the line a run's header ends with says, the keys that stop the arm, which the guide
+    quotes in its prose, since it cuts the header."""
+    lines = output.splitlines()
+    top = _index(lines, lambda line: line.startswith("┌"))
+    return lines[_index(lines, lambda line: line.startswith("└"), top)].strip("└┘─ ")
+
+
+def _prose(step: str) -> str:
+    """A step's prose on one line, its blocks left out."""
+    text = re.sub(r"^ *```\w*\n.*?^ *```$", "", _step(step), flags=re.MULTILINE | re.DOTALL)
+    return " ".join(text.split())
+
+
 class _Server:
     """`roboglot policy serve` as the guide starts it, in a process of its own, as a person's
     second terminal runs it: on a port the system gives it (`--port 0`), so that a server already
@@ -448,6 +466,50 @@ def test_the_programs_the_guide_shows_are_the_examples_and_ball_in_cup_is_caaps_
         assert quoted.encode("utf-8") in seed, quoted
 
 
+def test_the_figures_the_walk_through_reads_off_its_files_and_outputs_are_theirs() -> None:
+    """The figures in the walk-through's prose, held to the test cell, the program and the outputs
+    the guide quotes that they are read off: a refresh that changes an output fails here until the
+    prose says what the output now does."""
+    cell = yaml.safe_load(CELL.read_text(encoding="utf-8"))
+    speed = f"{cell['speeds']['arm_deg_s']:g}"
+    program = ast.parse((EXAMPLES / "pick_and_place.py").read_text(encoding="utf-8"))
+    params = next(
+        ast.literal_eval(node.value)
+        for node in program.body
+        if isinstance(node, ast.Assign) and ast.unparse(node.targets[0]) == "PARAMS"
+    )
+    _, passed = _quoted("caap check programs/pick_and_place.py")
+    opening = re.search(r"close_gripper: opening (\d+(?:\.\d+)?)$", "\n".join(passed), re.M)
+    assert opening is not None, passed
+    rows = [[part.strip() for part in row.split("│")[1:-1]] for row in passed if row[:1] == "│"]
+    yaws = {abs(int(row[5])) for row in rows if row[1] == "execute"}
+    assert len(yaws) == 1, rows
+    _, ball = _quoted("caap check programs/ball_in_cup.py")
+    refused = Counter(
+        found.group(1) for line in ball if (found := re.search(r"\[t=(\S+)s\] plan refused", line))
+    )
+    first = refused[next(iter(refused))]
+    counts, times = {2: "two", 3: "three", 4: "four"}, {1: "once", 2: "twice"}
+    said = {
+        "03.": [f"at the test cell's {speed} degrees a second"],
+        "05.": [
+            f"The jaws end at yaw {yaws.pop()} where the program asked for 0",
+            f"the cell gives the cube's yaw period, {cell['yaw_period_deg']}",
+            f"at an opening of {float(opening.group(1)):g}",
+            f"in the {params['first_s']:g} s of the program's first planned move",
+        ],
+        BALL: [
+            f"and the test cell allows {speed}",
+            f"So {counts.get(len(refused), len(refused))} of its moves are refused at first, the "
+            f"first of them {times.get(first, first)}",
+        ],
+    }
+    for step, phrases in said.items():
+        prose = _prose(step)
+        for phrase in phrases:
+            assert phrase in prose, f"{step} does not say {phrase!r}"
+
+
 @pytest.mark.serial
 def test_the_walk_through_runs_as_written(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """From an empty cell to two programs run on the arm by name, each through its check, the
@@ -505,6 +567,8 @@ def test_the_walk_through_runs_as_written(tmp_path: Path, monkeypatch: pytest.Mo
         result = server.run(command)
         assert result.exit_code == 0, result.output
         quotes.hold("run pick_and_place.glot", _as_a_person_sees_it(result.output, home))
+        keys = _stop_keys(result.output)
+        assert f"`{keys}`" in _prose("07."), f"07 does not quote the header's last line, {keys}"
         said = server.lines[: server.ended("pick_and_place.py") + 1]
         quotes.hold("policy serve", _plain("\n".join(said), home))
     assert len(worlds) == 1

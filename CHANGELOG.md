@@ -140,12 +140,13 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   serves it and starts it by name with `--controller vla`, and then takes CaaP's seed program,
   which answers a `too_fast` refusal with more time, the same way
   ([docs/guides/caap/README.md](docs/guides/caap/README.md#a-program-on-the-arm-step-by-step)).
-  Both programs are in `caap/examples/`: `pick_and_place.py`, and
-  `ball_in_cup.py`, the seed as it ran on the arm, byte for byte. On Windows,
-  `tests/test_caap_guide.py` runs every step as the guide gives it, on a test cell, with the dry
-  run's simulated arm in the arm's place and the server in a process of its own, and holds each
-  output the guide quotes to what its command printed. With `ROBOGLOT_REFRESH_CAAP_GUIDE=1` it
-  writes them into the guide anew. No program has run on an arm through Roboglot yet.
+  Both programs are in `caap/examples/`: `pick_and_place.py`, and `ball_in_cup.py`, the seed as it
+  ran on the arm, byte for byte. On Windows, `tests/test_caap_guide.py` runs the guide's commands as
+  it gives them from `roboglot caap cell new` on, on a test cell in place of one measured at the
+  arm, with the dry run's simulated arm in the arm's place and the server in a process of its own,
+  and holds each output the guide quotes to what its command printed. With
+  `ROBOGLOT_REFRESH_CAAP_GUIDE=1` it writes them into the guide anew. No program has run on an arm
+  through Roboglot yet.
 
 ### Known limitations
 

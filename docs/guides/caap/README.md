@@ -54,11 +54,13 @@ sdist, and nothing here edits them: a fix would change what was measured.
 This takes one program from an empty cell to the arm: measure the arm's cell, write the program
 and its task file, check it on the cell, serve it, and start it by name.
 
-Each output below is real, from `tests/test_caap_guide.py`, which runs the steps as they are
-written, with the dry run's simulated arm in the arm's place. Its cell,
-[`tests/golden/caap_guide_cell.yaml`](../../../tests/golden/caap_guide_cell.yaml), is a test's:
-the arm's chain placed its spots on the table, and no arm measured it. In the outputs the home
-folder reads `C:\Users\<you>`, and the server's port is 9875, its default.
+Each output below is real, from `tests/test_caap_guide.py`, which runs the commands as they are
+written from `roboglot caap cell new` on, with the dry run's simulated arm in the arm's place. Its
+cell, [`tests/golden/caap_guide_cell.yaml`](../../../tests/golden/caap_guide_cell.yaml), stands in
+for the one you measure: the arm's chain placed its spots on the table, and no arm measured it. In
+the outputs the home folder reads `C:\Users\<you>`, and the server's port is 9875, its default.
+Their lines are as a terminal wide enough not to fold them prints them, and the run's as one 100
+columns wide.
 
 > [!NOTE]
 > No program has run on an arm through Roboglot yet, and no cell has been measured on one.
@@ -94,8 +96,8 @@ next  fill it in at the arm, then roboglot caap cell show --robot arm-01
 Fill it in at the arm, in `roboglot drive --robot arm-01`, where `move_joints(...)` moves the arm
 and `report_state()` prints its joints. The template says above each value how to read it:
 
-- **Two poses:** `home`, where a program starts and ends, and `look`, where `look()` looks from.
-  Move the arm to each and copy its six joints.
+- **Two poses:** `home`, where `go_home()` takes the arm and the check starts a program, and `look`,
+  where `look()` looks from. Move the arm to each and copy its six joints.
 - **A spot for each place a program goes to,** here the cube's and the bowl's. Lower the jaws until
   their tip touches the table there and copy the five arm joints. The cube's spot also takes the
   cube's side, by a ruler.
@@ -108,7 +110,9 @@ and `report_state()` prints its joints. The template says above each value how t
 - **The chain:** for each joint the sign of its turn, and an offset, 0 to take the chain as it is
   or what three marks or more fit.
 - **The travel,** the `joint_range_deg` row that `roboglot doctor --robot arm-01` prints, which
-  connects to the arm, and **the box** every plan stays inside, from x = 0.19 m.
+  connects to the arm, and **the box** every waypoint of a plan stays inside, from x = 0.19 m. The
+  way to a plan's first waypoint and a move to a pose are not held to it ([An arm's
+  cell](#an-arms-cell)).
 
 | The object the jaws take | `yaw_period_deg` | Where the jaws may end |
 |---|---|---|
@@ -177,9 +181,9 @@ def run(s):
 - **`look()`** takes the arm to the cell's look pose, from wherever it is.
 - **`spot(name)`** is one of the cell's spots: its x and y, and z, the table's height there, which
   a height above the table is added to.
-- **`move_to(x, y, z, yaw, seconds)`** plans one move of the jaws' tip to x, y and z, the jaws
-  turned to the yaw, in the seconds given, and makes it. It returns False, and the arm stays
-  where it is, when the planner refuses the move.
+- **`move_to(x, y, z, yaw, seconds)`** plans one move of the centre of the jaws' pocket, a few
+  millimetres from their tip, to x, y and z, the jaws turned to the yaw, in the seconds given, and
+  makes it. It returns False, and the arm stays where it is, when the planner refuses the move.
 - **`close_gripper()`** closes the jaws until they stop, and **`is_holding()`** says whether
   something stopped them. **`open_gripper()`** opens them, and **`go_home()`** takes the arm to the
   cell's home pose.
@@ -208,8 +212,8 @@ def move(s, x, y, z, yaw, t, grip):
     return s.execute(plan)
 ```
 
-`plan()` checks waypoints without moving, each the tip's x, y and z, the yaw, the seconds to it and
-the grip, and `execute()` makes a plan that passed.
+`plan()` checks waypoints without moving, each the x, y and z of the jaws' pocket, the yaw, the
+seconds to it and the grip, and `execute()` makes a plan that passed.
 
 ### 04. The task file
 
@@ -283,13 +287,14 @@ refusals: none
 ```
 
 - **A pass** is a program that returns `"done"` inside its segment, with no error.
-- **The moves** say where each skill took the jaws' tip, and how long it took. The jaws end at yaw
-  180 where the program asked for 0: the cell gives the cube's yaw period, 90, and the planner took
-  the yaw that turns the wrist least.
+- **The moves** say where each skill took the centre of the jaws' pocket, which `move_to()` moves
+  and not the tip `cell show` places, and how long it took. The jaws end at yaw 180 where the
+  program asked for 0: the cell gives the cube's yaw period, 90, and the planner took the yaw that
+  turns the wrist least.
 - **The log** is the program's and the skills' own lines: `look()` and `go_home()` stretched their
   moves to the cell's speeds, and the jaws closed on the cube at an opening of 19.
-- **The pass is recorded** for these bytes of the program, this cell and this roboglot-caap, so
-  check it again after you edit it, measure the cell again or update roboglot-caap.
+- **The pass is recorded** for this text of the program, this cell and this roboglot-caap, so check
+  it again after you edit it, measure the cell again or update roboglot-caap.
 
 With 360, for an object whose side matters, the jaws must end at the yaw the program asks for,
 and from where `look()` leaves the wrist it cannot turn there in the 8 s of the program's first
@@ -319,8 +324,10 @@ refusals: too_fast@0
   each one's log above says why; a pass is recorded only for one that passed
 ```
 
-The refusal names the joint and the time the move needs. Give the move that time, or measure a
-look pose whose jaws are turned nearer the yaw the program asks for.
+The refusal names the joint and the time the move needs. Give the move that time and check again:
+the program then takes longer, and its segment needs the time to spare over the check's time that
+[04](#04-the-task-file) asks for. Or measure a look pose whose jaws are turned nearer the yaw the
+program asks for.
 
 ### 06. The server
 
@@ -339,14 +346,14 @@ program        pick_and_place.py sha256:0fe9fe761d7b87a615c6c7c8fba5ebdf15dc83bf
   pick_and_place.py finished (done) after 39.7 s of the arm's time: the program returned done
 ```
 
-- **It serves only programs that passed the check** on this cell as it is now, by the
-  roboglot-caap installed, whose row gives its version and a digest of its code. Otherwise it
-  refuses at its start, naming each file without a pass and the command that checks it.
+- **It serves only programs that passed the check** on this cell as it is now, by the roboglot-caap
+  installed, whose row gives its version and a digest of its code. Otherwise it refuses at its
+  start, naming each file without a pass and the command that checks it.
 - **It reads each program once,** at its start, and names it by its sha256. A program edited after
   that is not what runs: check it again, and start the server again.
 - **It reads the cell and roboglot-caap's code again at every segment,** and once either is not as
-  it was at its start, it refuses the segment and says why: check the programs again, and start
-  the server again.
+  it was at its start, it refuses the segment and says why: check the programs again, and start the
+  server again.
 - **Each program has the time of the segment it was checked against,** which its line says.
 - **The last line is how the program ended,** said as its segment ends, since `manipulate` is ok
   on its time either way. The program took longer than in the check, from the arm's rest pose.
@@ -356,8 +363,8 @@ Ctrl+C stops it. The rest is in [A program of your own](../policies.md#a-program
 ### 07. The run
 
 In the first terminal, in the same folder, the run hands the arm to the program its task file
-names. Its header and the counts in its last panel are cut, since they are the test's: its folders
-and its clock. After each question is the `y` a person types:
+names. Its header is cut, since it holds the test's own folder and port, and so are the counts in
+its last panel, which are the test's clock. After each question is the `y` a person types:
 
 ```
 $ roboglot run pick_and_place.glot --robot arm-01 --controller vla --policy-url http://127.0.0.1:9875 --no-async-chunks
@@ -380,6 +387,9 @@ Did the arm do it? [y/N]: y
 - **Start with the arm in its fold,** your hands out of its way and one of them on its power
   switch the first time. The run folds the arm to its rest pose once it has connected, and the
   program starts from there.
+- **Ctrl-C or q stops the arm,** in this terminal, which has to be the one in front for the keys to
+  reach it. The header cut above ends with them:
+  `Ctrl-C or q stops the robot. Ctrl-C twice quits at once.`
 - **`--controller vla` has no LLM.** A scripted pilot hands the server each instruction the task
   file lists, and the server runs the program it names
   ([`--controller vla`](../../adapters/lerobot/README.md#a-scripted-pilot-that-a-person-judges---controller-vla)).
@@ -486,8 +496,11 @@ roboglot run ball_in_cup.glot --robot arm-01 --controller vla --policy-url http:
 As its segment ends, the server says
 `ball_in_cup.py finished (done) after 33.5 s of the arm's time: the program returned done`.
 
-Its record on the arm is 1 of 6 trials counting the setup runs, 1 of 2 at the final height, in
-CaaP's own code on 2 December 2026 ([On the arm](results.md#on-the-arm)).
+Its record on the arm is 1 of 5 runs, three of them while a person set the height of the hand, and 1
+of 2 at the final height, in CaaP's own code on 2 December 2026 ([CaaP's
+account](../../../caap/results/arm/README.md)). The baseline's 1 of 6 in [On the
+arm](results.md#on-the-arm) also counts the dry run before them, of the seed before its descent and
+its close were made slower.
 
 ## An arm's cell
 
