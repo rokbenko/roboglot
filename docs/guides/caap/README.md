@@ -28,6 +28,11 @@ CaaP's first files, from its commit `733c0ba`, in two parts:
   description, which Roboglot does not keep. Asked what CaaP's tests and its seed program ask, it
   gives CaaP's answers, its refusals to the letter.
 
+In place of CaaP's simulator, `roboglot_caap.so101.dryrun` is the dry run: a program played
+through Roboglot's real backend for the arm, over a simulated arm and table on a clock that steps
+them, with CaaP's placements, attach rule and judge and no MuJoCo. A cube the jaws let go of falls
+straight down by a rule.
+
 Nothing in Roboglot runs any of it yet, and it adds no command.
 
 CaaP 0.1's evidence came from the same commit, byte for byte.
@@ -47,6 +52,8 @@ sdist, and nothing here edits them: a fix would change what was measured.
 - **Nothing the core needs.** The core never imports it, and an install without it is the
   Roboglot it was.
 - **No simulator.** No package of Roboglot's depends on MuJoCo, and the arm's own package has no
-  simulator extra. Only the two checks run by hand want MuJoCo: `scripts/caap_chain_check.py`
-  holds `chain` to MuJoCo's own answers, on a MuJoCo installed by hand, and
-  `scripts/caap_kinematics_check.py` holds `kinematics` to CaaP's own, on CaaP's interpreter.
+  simulator extra. Only the three checks run by hand want MuJoCo: `scripts/caap_chain_check.py`
+  holds `chain` to MuJoCo's own answers, on a MuJoCo installed by hand,
+  `scripts/caap_kinematics_check.py` holds `kinematics` to CaaP's own, on CaaP's interpreter, and
+  `scripts/caap_dry_run_detections.py` records, on CaaP's interpreter too, the detections of
+  CaaP's simulator that the dry run is held to.
