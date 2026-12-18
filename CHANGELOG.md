@@ -116,6 +116,16 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   while a step of its infers, until that step ends and then up to a whole lease, since the step's
   end starts the lease again and no server knows how long a step will take. A server of programs
   keeps a quiet session in use for over a hundred seconds.
+- **The Microduck's protocol is read at `daemon-v0.25.0`, API 79, where it was `daemon-v0.24.2`,
+  API 75, and `stand_up` waits out a duck in roller mode.** Any robotd from API 23 up is driven as
+  before, and a version but 79 is warned of in the log, in `roboglot doctor` and in
+  `extras.robotd`. From `daemon-v0.25.0` robotd gets a duck in roller mode up after a fall with
+  the walking gait, and wants it up for a second before it hands it back to the roller network,
+  so each of its tries is 0.8 s longer than a walking duck's. No frame says which mode a duck is
+  in and Roboglot does not ask, so from that release `stand_up` waits 19.7 s, where it waited
+  16.5 s and could give up in the middle of robotd's last try. That release also does not sit a
+  duck in roller mode, so on wheels nothing Roboglot sends halts a duck a laser dot, a ball or the
+  follower walks, which a refusal past one of them now says. Nothing of it has run on a duck.
 
 ### Fixed
 

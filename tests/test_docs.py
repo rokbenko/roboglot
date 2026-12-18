@@ -590,28 +590,34 @@ def test_the_microduck_pages_say_how_long_stand_up_waits() -> None:
     """`stand_up` waits ten seconds on a robotd that does nothing about a stand-up that stalls, and
     as long as all of robotd's own tries can take on one that does, which the page and the
     checklist give somebody timing a duck on a mat. Both are numbers in the code, the second worked
-    out from robotd's defaults (`up.STAND_UP_WATCH`)."""
+    out from robotd's defaults (`up.STAND_UP_WATCH`), and so is the longer wait from the release
+    that gets a duck in roller mode up as well, whose tries are longer (`GetUp.longer`)."""
     from roboglot_microduck.body import MICRODUCK
     from roboglot_microduck.verbs import STAND_UP_WAIT_S
 
     get_up = MICRODUCK.get_up
-    assert get_up is not None
+    assert get_up is not None and get_up.longer is not None
     release = "daemon-v" + ".".join(str(part) for part in get_up.since)
+    since, longer_s = get_up.longer
+    rolls = "daemon-v" + ".".join(str(part) for part in since)
     waits = _NUMBER_WORDS[round(STAND_UP_WAIT_S)]
     page, checklist = _microduck_page("README.md"), _microduck_page("hardware-checklist.md")
     for said in (
         f"names `{release}` or later in its `hello`, the wait is as long as all of that can take "
         f"by its defaults, {get_up.within_s:g} s after the request",
         f"{waits} seconds after the request, or {get_up.within_s:g} s on a robotd that tries a "
-        "stand-up again by itself",
+        f"stand-up again by itself, and {longer_s:g} s from `{rolls}`",
         f"robotd gives it {up.STAND_UP_TRY_S:g} s to have it up",
         f"to the standing pose over {up.LIMP_FALL_POSE_S:g} s, labelled `limp_pose`",
         f"gravity's z in the trunk frame at {up.UPRIGHT_GRAVITY_Z:.2f} or below",
+        f"From `{rolls}` it is {longer_s:g} s, as long as a duck in roller mode can take",
+        f"once it has been up for {up.ROLLER_UP_FOR_S:g} s, which makes each try "
+        f"{up.ROLLER_UP_FOR_S - up.UPRIGHT_FOR_S:g} s longer than a walking duck's",
     ):
         assert said in page, f"the Microduck page does not say {said!r}"
     assert get_up.within_s == 16.5, "the checklist says it in words"
     said = f"against the {waits} seconds `stand_up` waits for it to read as standing, or the "
-    said += f"sixteen and a half it waits on `{release}` or later"
+    said += f"sixteen and a half it waits on `{release}` or later, {longer_s:g} s from `{rolls}`"
     assert said in checklist, f"the hardware checklist does not say {said!r}"
 
 

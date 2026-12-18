@@ -49,24 +49,26 @@ The other six:
   Re-read `robotd` at the release the duck arrives on before its first walk. Pre-orders opened
   2026-08-27, earliest arrivals estimated around Christmas 2026 and later orders four to six
   months out.
-  - **The path is built and audited:** read at daemon-v0.24.2 on API v75, a `robotd` on any
-    version from API v23 up served with a warning when it is not v75. The handshake used to
+  - **The path is built and audited:** read at daemon-v0.25.0 on API v79, a `robotd` on any
+    version from API v23 up served with a warning when it is not v79. The handshake used to
     refuse every release from daemon-v0.12.0 on. Posture fails closed on every label but `walk`,
     `stand` and `sit`, and state is actually subscribed to. Frames come from `mediad`'s
     `GET /frame` or its WebRTC track, since `robotd`'s socket carries none.
-  - **What upstream changed.** Between that read, on 2026-12-12, and the first one at a release,
+  - **What upstream changed.** Between that read, on 2026-12-18, and the first one at a release,
     at daemon-v0.16.1, nothing Roboglot sends or reads changed shape, and what `robotd` does by
     itself grew. From daemon-v0.16.2 it goes limp by default when it predicts a fall. From
     daemon-v0.19.0 it can walk the duck to a laser dot, from daemon-v0.21.0 play soccer with it
     or let it go about by itself, and from daemon-v0.23.2 follow a duck or a person, none of
-    which a `stop` ends.
+    which a `stop` ends. From daemon-v0.25.0 it gets a duck on wheels up with the walking gait,
+    and does not sit one.
   - **What Roboglot lets through then.** In autonomous mode every verb that moves such a duck is
     refused. Past a laser dot, a ball or the follower, `move`, `sit`, `stand` and `stand_up` go
     through, and a verb that looks first or goes by what it saw is refused. Whether a real
     duck's frames say so is a thing to see.
-  - **`stand_up`** waits up to ten seconds for the duck to stand, and 16.5 seconds where
-    `robotd` tries again by itself, from daemon-v0.21.0. How long the policy takes to get a real
-    duck up is the number to measure against it.
+  - **`stand_up`** waits up to ten seconds for the duck to stand, 16.5 seconds where `robotd`
+    tries again by itself, from daemon-v0.21.0, and 19.7 seconds from daemon-v0.25.0, whose tries
+    are longer for a duck in roller mode. How long the policy takes to get a real duck up is the
+    number to measure against it.
   - **0.27.0's `roboglot drive`** has never driven a real duck. Bring back the milliseconds from
     a typed line to `robotd` taking its twist, an empty Enter stopping a walk, and how far the
     preset walks and the 45 degree turn really carry it.

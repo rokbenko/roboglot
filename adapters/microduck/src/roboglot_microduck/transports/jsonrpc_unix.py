@@ -2182,6 +2182,21 @@ class JsonRpcUnixTransport:
         get_up = self.body.get_up
         return get_up is not None and self._from_release(get_up.since)
 
+    def _stand_up_within_s(self) -> float | None:
+        """How long all of this robotd's tries at a stand-up can take, by the release it named in
+        `hello`, or None where it tries none (`Body.get_up`). From the release that gets a duck in
+        roller mode up with the walking gait that is a roller's, whose tries are longer, since no
+        frame says which mode the duck is in and `stand_up` does not ask (`up.STAND_UP_WATCH`,
+        `up.ROBOT_MODE`). A pre-release of that release is taken for an older one, as every
+        release gate here takes one, so it gets a walking duck's wait."""
+        get_up = self.body.get_up
+        if get_up is None or not self._retries_stand_up():
+            return None
+        longer = get_up.longer
+        if longer is not None and self._from_release(longer[0]):
+            return longer[1]
+        return get_up.within_s
+
     def _upright(self, state: dict[str, Any]) -> bool | None:
         """`extras.upright`: whether the duck is up by robotd's own measure, as every frame of the
         last `up.UPRIGHT_FOR_S` said, on a robotd that goes by it to tell whether a stand-up
@@ -2342,10 +2357,12 @@ class JsonRpcUnixTransport:
                 # has (`_own_driver`). What moves the robot is refused on it by one rule
                 # (`roboglot_microduck.drivers`), and posture says nothing of it.
                 "own_driver": None if read.driver is None else read.driver._asdict(),
-                # Whether this robotd tries a stand-up that stalls again by itself, and whether the
-                # duck is up by the measure it goes by then, both for `stand_up`. False and None on
-                # one that does not, which `stand_up` waits for as it always has.
+                # Whether this robotd tries a stand-up that stalls again by itself, how long all of
+                # its tries can take and whether the duck is up by the measure it goes by then, all
+                # for `stand_up`. False, None and None on one that does not, which `stand_up` waits
+                # for as it always has.
                 "retries_stand_up": self._retries_stand_up(),
+                "stand_up_within_s": self._stand_up_within_s(),
                 "upright": upright,
                 # Which run of one label this is, the connection's first being 1, and what robotd
                 # said drove the tick before it, or None in the first: `held` is said of every tick

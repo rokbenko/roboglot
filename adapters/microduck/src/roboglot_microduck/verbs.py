@@ -24,7 +24,7 @@ from roboglot.transport.base import Intent, RobotState
 from roboglot.verbs.core import CORE, SayParams, _ended_by, _waited_out, send_or_fail
 from roboglot.verbs.registry import STOPPED, NoParams, Precondition, Verb, VerbContext, VerbResult
 from roboglot_microduck import upstream_api as up
-from roboglot_microduck.body import KICK_SKILLS, MICRODUCK, SIT_TOGGLE, Body
+from roboglot_microduck.body import KICK_SKILLS, MICRODUCK, SIT_TOGGLE, Body, GetUp
 from roboglot_microduck.drivers import AS_ASKED, Driver, as_asked
 
 
@@ -295,7 +295,7 @@ to a fall takes by default (`up.LIMP_FALL`). How long the policy then takes to g
 has measured under Roboglot, which is why the verb reads the duck as it goes rather than once at a
 guessed moment. On a robotd that tries again by itself, from daemon-v0.21.0, the wait is as long as
 all of its tries can take (`GetUp.within_s`), since a duck judged in the middle of them may be up a
-second later."""
+second later, and from daemon-v0.25.0 as long as a roller's can (`GetUp.longer`)."""
 
 STAND_UP_SLACK_S = 5.0
 """How much longer than its wait `stand_up` may take before its own timeout ends it: the state it
@@ -309,6 +309,26 @@ PARKED_LABEL = "held"
 POSED_LABEL = "limp_pose"
 """What robotd calls a duck it is ramping to its standing pose, which it does to every duck it parks
 before it parks it (`up.STAND_UP_WATCH`)."""
+
+
+def _within_s(get_up: GetUp, state: RobotState) -> float:
+    """How long all of the robot's tries at a stand-up can take, as the transport read it off the
+    release the robot named (`extras.stand_up_within_s`), or by the release that brought them where
+    it did not say a number of seconds. Never longer than any release's, which the verb's timeout is
+    sized for (`_longest_wait_s`)."""
+    within_s = state.extras.get("stand_up_within_s")
+    if isinstance(within_s, int | float) and not isinstance(within_s, bool) and within_s >= 0:
+        return min(float(within_s), _longest_wait_s(get_up))
+    return get_up.within_s
+
+
+def _longest_wait_s(get_up: GetUp | None) -> float:
+    """The longest `stand_up` waits on the body `get_up` is of, on any release: what its timeout is
+    added to."""
+    if get_up is None:
+        return STAND_UP_WAIT_S
+    longer_s = get_up.longer[1] if get_up.longer is not None else 0.0
+    return max(STAND_UP_WAIT_S, get_up.within_s, longer_s)
 
 
 def _filter_settled(state: RobotState) -> bool:
@@ -395,7 +415,11 @@ async def _stand_up(body: Body, ctx: VerbContext, _: NoParams) -> VerbResult:
     duck robotd has parked (`_parked`), once every reading of a whole second has said so, which is
     also how long robotd itself waits before it hands back a duck somebody stood on its feet. A
     duck nothing drives for any other reason is waited for like one that is still down. A robotd
-    from before this is waited for and judged exactly as it was.
+    from before this is waited for and judged exactly as it was. From daemon-v0.25.0 robotd gets a
+    duck in roller mode up with the walking gait, and wants it up for a second before it hands it
+    back to the roller network, so each try there is 0.8 s longer. No frame says which mode the duck
+    is in, and this does not ask (`up.ROBOT_MODE`), so from that release the wait is as long as a
+    roller's tries can take (`GetUp.longer`, 19.7 s).
     """
     words = body.words
     state = asked_on = await ctx.transport.get_state()
@@ -424,7 +448,7 @@ async def _stand_up(body: Body, ctx: VerbContext, _: NoParams) -> VerbResult:
     if (fail := await send_or_fail(ctx, Intent.enable(True))) is not None:
         return fail
     get_up = body.get_up if state.extras.get("retries_stand_up") is True else None
-    wait_s = STAND_UP_WAIT_S if get_up is None else get_up.within_s
+    wait_s = STAND_UP_WAIT_S if get_up is None else _within_s(get_up, state)
     asked = ctx.transport.now()
     parked, since = None, 0.0  # the run of `held` robotd has the duck parked in, and since when
     while True:
@@ -561,8 +585,7 @@ def verbs_for(body: Body) -> dict[str, Verb]:
             words.stand_up_text,
             partial(_stand_up, body),
             NoParams,
-            timeout_s=STAND_UP_SLACK_S
-            + (STAND_UP_WAIT_S if body.get_up is None else body.get_up.within_s),
+            timeout_s=STAND_UP_SLACK_S + _longest_wait_s(body.get_up),
         ),
         Verb(
             "quack",

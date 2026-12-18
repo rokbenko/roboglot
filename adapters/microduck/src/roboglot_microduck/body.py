@@ -54,6 +54,9 @@ class GetUp:
     """The first release that does."""
     within_s: float
     """How long after a request all of it can take, by that release's defaults."""
+    longer: tuple[tuple[int, int, int], float] | None
+    """A later release whose tries can take longer, and how long all of them can take from it on by
+    its defaults, or None."""
     still: str
     """What `stand_up` says of a body still in the middle of it then, with `{fall}`, `{waited}`."""
     parked: str
@@ -429,7 +432,8 @@ MICRODUCK = Body(
         ),
         # What ends each is what ends it at the pin, and no call of Roboglot's does: whoever
         # switched one on is the one to switch it off. What goes past the last three is what
-        # robotd's loop puts before them, a client's moving twist, and the seat none of them leaves.
+        # robotd's loop puts before them, a client's moving twist, and the seat none of them leaves,
+        # where from daemon-v0.25.0 robotd puts no duck in roller mode.
         # The follower has no switch but its line in robotd's config (`up.STATE_FOLLOW`).
         own_drivers=MappingProxyType(
             {
@@ -449,8 +453,9 @@ MICRODUCK = Body(
                         "turns its head and kicks"
                     ),
                     past=(
-                        "A stop does not end the game. `sit` halts the duck's legs, and a `move` "
-                        "has them for as long as it lasts"
+                        "A stop does not end the game. `sit` halts the duck's legs, though from "
+                        "daemon-v0.25.0 not in roller mode, and a `move` has them for as long as "
+                        "it lasts"
                     ),
                     end=(
                         "Ask whoever is with the duck to run `robotctl soccer off` on it, or to "
@@ -463,8 +468,9 @@ MICRODUCK = Body(
                         "a dot on the floor"
                     ),
                     past=(
-                        "A stop does not end it. `sit` halts the duck's legs, and a `move` has "
-                        "them for as long as it lasts"
+                        "A stop does not end it. `sit` halts the duck's legs, though from "
+                        "daemon-v0.25.0 not in roller mode, and a `move` has them for as long as "
+                        "it lasts"
                     ),
                     end=(
                         "Ask whoever is with the duck to take the laser away, or to run `robotctl "
@@ -477,8 +483,9 @@ MICRODUCK = Body(
                         "duck or a person"
                     ),
                     past=(
-                        "A stop does not end it. `sit` halts the duck's legs, and a `move` has "
-                        "them for as long as it lasts"
+                        "A stop does not end it. `sit` halts the duck's legs, though from "
+                        "daemon-v0.25.0 not in roller mode, and a `move` has them for as long as "
+                        "it lasts"
                     ),
                     end=(
                         "Ask whoever is with the duck to set `[follow] enabled = false` with "
@@ -501,6 +508,22 @@ MICRODUCK = Body(
             up.LIMP_FALL_MAX_S
             + up.LIMP_FALL_POSE_S
             + (1 + up.STAND_UP_RETRIES) * (up.STAND_UP_TRY_S + up.LIMP_FALL_POSE_S)
+        ),
+        # From daemon-v0.25.0 robotd gets a duck in roller mode up with the walking gait, and wants
+        # it up for ROLLER_UP_FOR_S before it hands it back to the roller network, so each try is
+        # longer by what that is past a walking duck's UPRIGHT_FOR_S, if anything: 19.7 s. No frame
+        # says which mode the duck is in and stand_up does not ask, so that is the wait from there
+        # on, and a walking duck still ends it once it is up or a second after robotd has parked it.
+        longer=(
+            up.ROLLER_GETUP_SINCE,
+            up.LIMP_FALL_MAX_S
+            + up.LIMP_FALL_POSE_S
+            + (1 + up.STAND_UP_RETRIES)
+            * (
+                up.STAND_UP_TRY_S
+                + max(0.0, up.ROLLER_UP_FOR_S - up.UPRIGHT_FOR_S)
+                + up.LIMP_FALL_POSE_S
+            ),
         ),
         still=(
             "asked the policy to run, but robotd is still answering the fall itself ({fall}), "

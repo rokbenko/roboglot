@@ -20,7 +20,9 @@ What ends a Roboglot walk outright:
 * **Roboglot's `stop`,** which Ctrl-C or `q` in the terminal running it sends. It is a request
   over a socket, and step 8 is where you find out what happens when that socket is not there.
 * **The pad's sit button,** since Roboglot sends no walk to a duck that is not standing. It is A
-  unless the robot's owner moved it, and `ssh microduck@<duck> robotctl pad bindings` says.
+  unless the robot's owner moved it, and `ssh microduck@<duck> robotctl pad bindings` says. On a
+  duck in roller mode A runs nothing, and from `daemon-v0.25.0` robotd does not sit such a duck
+  whatever asks.
 * **Y and the two bumpers,** on robotd daemon-v0.18.8 or later, unless the owner moved them. Each
   plays an emotion, robotd holds the twist at zero while one plays, and the verb fails saying
   robotd has not taken its twist.
@@ -44,7 +46,9 @@ which zeroes only the twist robotd's clients share.
 Roboglot sends nothing that moves a duck in autonomous mode, and ends a walk that mode takes
 over. Past a dot, a ball or the follower, which robotd puts after a client's walk, it sends a
 `move`, a `sit`, which halts the duck, and `stand` and `stand_up`, and refuses the rest. Each
-refusal says which has the duck and what ends it, and so does a `stop` that did not end it.
+refusal says which has the duck and what ends it, and so does a `stop` that did not end it. From
+`daemon-v0.25.0` robotd does not sit a duck in roller mode, so on wheels nothing Roboglot sends
+halts it.
 
 **On such a robot, see that all four are off before anything moves.**
 `ssh microduck@<duck> robotctl autonomous` says whether the duck is on its own. With its owner's
@@ -273,7 +277,8 @@ halts the legs within 100 ms of Roboglot's last twist whether or not the deadman
 step would prove nothing about the deadman.
 
 1. **Switch the pad off,** and expect `padd`, the duck's gamepad daemon, to ask robotd to sit the
-   duck 1 s later, as it does whenever a pad that was driving goes.
+   duck 1 s later, as it does whenever a pad that was driving goes. From `daemon-v0.25.0` robotd
+   refuses that sit for a duck in roller mode, which stays standing.
 2. **In an ssh session of its own, not the tunnel,** check that `robotctl pad status` says `padd`
    is not driving. Stand the duck again if it sat with `robotctl robot do sit_toggle`, the
    request the pad's sit button sends.
@@ -302,7 +307,7 @@ stop could not be delivered, which is the honest outcome when the link is the th
 Now, and only now, put the duck on the floor and run a short walk. Switch the pad back on and
 keep it in your hand ([what it does to a walk](#what-the-pad-in-your-hand-does-to-a-walk)). To
 end the run, press Ctrl-C or `q` in the terminal. To sit the duck where it stands, press the
-pad's sit button.
+pad's sit button, which on a duck in roller mode does nothing.
 
 ```bash
 roboglot run find-and-kick --robot microduck:jsonrpc --address tcp://127.0.0.1:9870 \
@@ -329,6 +334,9 @@ What robotd itself does about a fall depends on its release:
   duck, stiff and with `policy` reading `held`. Nothing Roboglot sends moves a parked duck. Stand
   it on its feet and let go, and a second later it is back with its policy, or press Start twice
   on the pad.
+* **From `daemon-v0.25.0`** a duck in roller mode gets up with the walking gait rather than the
+  roller network, which was never trained to get up, and robotd hands it back to the roller
+  network once it has been up for a second.
 
 ### What the pad in your hand does to a walk
 
@@ -402,14 +410,16 @@ What is most worth writing down, because it is what nobody can check without a d
 **A fall**
 
 - whether a fallen duck got up, how long that took against the ten seconds `stand_up` waits for
-  it to read as standing, or the sixteen and a half it waits on `daemon-v0.21.0` or later, and
-  how much it moved doing it. `stand_up`'s `robot.enable` only sets a flag that is on already
-  when the duck fell while its policy drove it, so what got the duck up, if anything did, was
-  that policy
+  it to read as standing, or the sixteen and a half it waits on `daemon-v0.21.0` or later, 19.7 s
+  from `daemon-v0.25.0`, and how much it moved doing it. `stand_up`'s `robot.enable` only sets a
+  flag that is on already when the duck fell while its policy drove it, so what got the duck up,
+  if anything did, was that policy
 - on `daemon-v0.16.2` or later, what robotd's own answer to the fall did first: whether `policy`
   read `limp_fall` and then `limp_pose`, and whether the duck was up before `stand_up` was asked
 - on `daemon-v0.21.0` or later, how many times it read `limp_pose` and whether robotd parked the
   duck, and if it did, whether `stand_up` said so and a duck stood on its feet walked again
+- on `daemon-v0.25.0` or later, for a duck in roller mode that fell: whether `policy` read
+  `stand` while it got up, and how long after `stand_up` called it upright a `move` rolled it
 - whether `stand_up` called a duck lying on its front anything but down, and whether a walk was
   refused it, since `safety.fallen` can be false there and only robotd's own measure of up, read
   off `safety.gravity`, says otherwise

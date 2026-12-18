@@ -40,8 +40,9 @@ from roboglot.verbs.registry import Verb, VerbContext, VerbResult
 AS_ASKED = frozenset({"move", "sit", "stand", "stand_up"})
 """The verbs that do what they were asked, as it was asked, and go by nothing they saw: they go past
 a driver that gives way. `move` is the one a nudge, a preset and every alias of it come to. What
-`sit` does is what halts a duck a dot, a ball or the follower walks. `stand` and `stand_up` get it
-on its feet, which none of the three does, and both say what has it then."""
+`sit` does is what halts a duck a dot, a ball or the follower walks, except in roller mode, where
+robotd does not sit a duck from daemon-v0.25.0. `stand` and `stand_up` get it on its feet, which
+none of the three does, and both say what has it then."""
 
 _AS_ASKED: ContextVar[bool] = ContextVar("roboglot_microduck_as_asked", default=False)
 """Whether the verb running now is one of `AS_ASKED`. The executor runs each verb in a task of its
