@@ -26,7 +26,7 @@ from typer.testing import CliRunner
 from roboglot.cli import app
 from roboglot.glotfile.schema import DEFAULT_SEGMENT_S, SEGMENT_MAX_S
 from roboglot_caap import check as C
-from roboglot_caap.cell import CellSenses, load_cell, skills_inputs
+from roboglot_caap.cell import CellSenses, cap_speed, load_cell, skills_inputs
 from roboglot_caap.cell.read import Cell
 from roboglot_caap.hashing import program_sha256
 from roboglot_caap.passes import latest_pass, passes_path
@@ -42,11 +42,15 @@ from roboglot_caap.so101.senses import Reading
 from roboglot_caap.so101.skills import SKILL_NAMES, Skills, skills_docs
 from roboglot_caap.so101.types import JOINTS, Detection
 from roboglot_lerobot.real import MAX_STEP_DEG, SETTLE_GAP_S
+from tests.caap_helpers import skip_where_the_host_refuses
 from tests.test_caap_cell import ARM, ROBOT, _cell, _drop, _on_table, _registry, _tip, _write
 from tests.test_caap_runner import MID, UNREAD, ListedHost, Standing, _gripper
 from tests.test_glot_policy import _v3
 
 runner = CliRunner()
+
+SEED_PROGRAM = Path(__file__).resolve().parents[1] / "caap" / "policies" / "seed_policy.py"
+"""CaaP's seed program, byte for byte as CaaP 0.1 ran it."""
 
 PLAYS = (
     "PARAMS = {}\n\n"
@@ -607,6 +611,29 @@ def test_the_sandbox_runs_the_program_where_it_starts_a_child_and_refuses_elsewh
     spot = loaded.detection
     assert any(line.endswith(f"] cube at {spot.x} {spot.y}") for line in result.log), result.log
     assert [move["skill"] for move in result.moves] == ["look", "go_home"]
+
+
+def test_caaps_seed_program_passes_on_a_cell_whose_jaws_go_as_fast_as_the_cap_allows(
+    base: Path, tmp_path: Path
+) -> None:
+    """CaaP's seed program on a cell whose arm and jaws go as fast as Roboglot's step cap allows
+    at the runner's rate, far slower than CaaP's jaws: it closes on the cube, carries it, and
+    opens over the bowl with no stall of the segment. The open starts from a goal that squeezes the
+    cube shut, so its first second of goals would move nothing at this speed, and the loop ends
+    a segment on such a second: the jaws' rounds stop the ramp there and send its target
+    (`Skills._in_rounds`). The cube ends in the bowl, and the grip history says so."""
+    skip_where_the_host_refuses()
+    fastest = cap_speed()
+    loaded = _loaded(base, speeds={"arm_deg_s": fastest, "gripper_per_s": fastest})
+    with open(SEED_PROGRAM, encoding="utf-8", newline="") as seed:
+        path = _program(tmp_path, seed.read(), SEED_PROGRAM.name)
+    result = _check(path, loaded, segment_s=SEGMENT_MAX_S, record=False)
+    assert result.passed and result.ending == "done", (result.error, result.log)
+    jaws = [move["skill"] for move in result.moves if move["skill"].endswith("_gripper")]
+    assert jaws == ["close_gripper", "open_gripper"]
+    (cube,) = result.world["items"]
+    assert cube["rests_on"] == "bowl" and cube["in_bowl"], cube
+    assert any(line.endswith("] cube_in_bowl: True") for line in result.log), result.log
 
 
 def test_the_checks_world_is_the_cells(base: Path) -> None:

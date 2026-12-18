@@ -298,8 +298,9 @@ one that needs no daemon: a LeRobot SO-101 arm, first driven on 2026-09-15
 * **The arm's policy server.** `policy serve` is the server and `policy check` a look at one,
   imported from the adapter only when one of them runs (`roboglot_lerobot/policy/server.py`,
   which loads a LeRobot checkpoint through `policy/pipeline.py`).
-* **An arm's cell.** `caap cell new` and `caap cell show` import `roboglot_caap.cell` only when
-  one of them runs, and without `roboglot[caap]` they say to install it.
+* **An arm's cell, and a program checked on it.** `caap cell new` and `caap cell show` import
+  `roboglot_caap.cell` only when one of them runs, and `caap check` imports `roboglot_caap.check`
+  only when it runs. Without `roboglot[caap]` each says to install it.
 
 #### `roboglot/adapters/`
 

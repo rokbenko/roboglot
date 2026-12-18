@@ -26,7 +26,8 @@ waits" is paused, and none of the work it plans is built.
 | The skills a program calls, and the runner that plays a program as a policy | yes: the skills from CaaP 0.1, reworked for Roboglot's loop, and `runner/program.py` | yes, over the dry run's simulated arm: through the sandbox on Windows, and with a stand-in for it on every system | no |
 | The dry run of a program | yes: `so101/dryrun/`, the arm's real backend over a simulated follower, with CaaP's placements, draws, attach rule and judge, and no physics engine | yes: CaaP's seed program ends as CaaP recorded on placements 100, 104, 126 and 139, on Windows, where the sandbox runs it, and the world's detections match those captured from CaaP's simulator | does not apply |
 | A program served by `roboglot policy serve --policy program:PATH` | not yet | not yet | no |
-| The cell: an arm's poses, spots, travel and speeds | not yet | not yet | no |
+| The cell: an arm's poses, spots, travel and speeds | yes: `cell/`, with `roboglot caap cell new` and `show`. The skills take every value from it, and none from CaaP's simulator | yes: on test cells, each value refused where it is left out or wrong, and the chain's places and the fit of the offsets checked | no: no cell has been measured on the arm |
+| A program checked on the cell before the arm, with `roboglot caap check` | yes: `check.py`, over the dry run's world built from the cell, and the record of passes that serving a program is to read | yes: on test cells, through the sandbox on Windows. CaaP's seed program passes on one whose arm and jaws go as fast as the step cap allows | does not apply |
 | The loop in which an LLM writes, tests and revises a program | no | no | no |
 | The comparison with CaaP's simulator | no | no | does not apply |
 | A camera finding the object | no | no | no |
