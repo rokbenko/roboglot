@@ -31,7 +31,13 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   and never writes over a cell. `show --robot NAME` lists every value that is missing or wrong by
   its field, says where the arm's chain puts the jaws' tip for each pose, spot and mark, fits the
   joints' offsets from three marks or more measured with a ruler, which it suggests and never
-  writes, and prints the cell's yaw period and its sha256. Both refuse a robot that is not a
+  writes, and prints the cell's yaw period and its sha256. It warns too where the arm's rest pose in
+  the registry puts a body joint outside the cell's travel, or 5 degrees or less inside an end,
+  since a run starts a program at the rest pose and Roboglot leaves a joint that reads outside its
+  travel out of every goal a program sends: the warning names each joint, its angle and its travel,
+  and says to calibrate the arm again with the fold inside the travel or to record a rest pose
+  further inside it. It is no problem of the cell's, and `--json` gives each such joint in
+  `rest_at_edges` with its angle and its travel. Both refuse a robot that is not a
   registered SO-101 on `lerobot:real`, and without `roboglot[caap]` they say to install it. A
   cell's `yaw_period_deg` lets the planner end the jaws that far round from the yaw a program asks
   for, where the wrist turns less: 180 where the cell leaves it out, which `show` says is the
@@ -43,20 +49,27 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   to a person's judgement at the arm.
 - **`roboglot caap check FILE --robot NAME` plays a program on an arm's cell before the arm.**
   The program runs as it is to run on the arm: in the sandbox, through the program runner and
-  Roboglot's real backend at its default step cap, for one `manipulate` segment, over a simulated
-  arm and table built from the cell, with a cube on each spot but the bowl's and the bowl on its
-  own. No camera and no judge: the program's own "done" passes it. It prints the program's sha256
-  and the cell's, every move the skills made and every plan refused, the program's log, and the
-  verdict with the arm's time against the segment, which is the `policy.segment_s` of the task
-  file `--task` names, or Roboglot's default. FILE may be a folder, each `.py` file in it a
-  program of its own, `--json` prints a line for each, and the check exits 1 unless every one
-  passes; a file that is not UTF-8 text stops it before any plays. A pass is recorded in the
-  registry's `caap/passes.jsonl` with the program's sha256, the cell's, the segment, the
+  Roboglot's real backend at its default step cap, over a simulated arm and table built from the
+  cell, with a cube on each spot but the bowl's and the bowl on its own. It plays twice, each play
+  one `manipulate` segment of its own: from the cell's home, and from the arm's rest pose as the
+  registry records it, where a run starts the program, as recorded and never moved into the
+  travel, the gripper closed where the pose records none. An arm with no rest pose recorded plays
+  from home alone, and the check says so. No camera and no judge: the program's own "done" in
+  every play passes it. It prints the program's sha256, the cell's and the rest pose, every move
+  the skills made and every plan refused, the program's log, and each play's verdict with the
+  arm's time against the segment, which is the `policy.segment_s` of the task file `--task`
+  names, or Roboglot's default. A play from the rest pose that does not pass prints its moves,
+  refusals and log as well, and a note names each joint that started outside its travel and never
+  moved. FILE may be a folder, each `.py` file in it a program of its own, `--json` prints a line
+  for each, with both plays, and the check exits 1 unless every one passes; a file that is not
+  UTF-8 text stops it before any plays. A pass is recorded in the registry's `caap/passes.jsonl`
+  with the program's sha256, the cell's, the rest pose it played from, or none, the segment, the
   roboglot-caap that played it, its version and a digest of its own Python source read before the
   program plays and again after, and the code under the arm, read as the check starts:
   roboglot-lerobot's version and a digest of its source, and LeRobot's version, or none where
-  LeRobot is not installed. A pass holds for that program, cell and code alone, so a program is
-  checked again after an update of roboglot-caap, roboglot-lerobot or LeRobot; nothing but a pass is
+  LeRobot is not installed. A pass holds for that program, cell, rest pose and code alone, so a
+  program is checked again after another rest pose is recorded, after the cell is measured again, or
+  after an update of roboglot-caap, roboglot-lerobot or LeRobot; nothing but a pass is
   recorded, and no pass where roboglot-caap's source changed on disk while the program played, or
   roboglot-lerobot's since the check started, which the check says. On a cell the skills read every
   pose, place and limit from it and fill in none: `look()` finds the cell's detection spot,
@@ -67,13 +80,14 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
 - **`roboglot policy serve --policy program:PATH --robot NAME` serves Python programs on one arm's
   cell.** PATH is a `.py` file or a folder of up to 8, each program named by its file, and `--robot`
   names the registered SO-101 whose cell the server reads. Each file is read once, at the start, and
-  named by its sha256, which the start prints with the cell's and the roboglot-caap,
-  roboglot-lerobot and LeRobot every pass is held to. What the server loaded, which the run's record
+  named by its sha256, which the start prints with the cell's, the rest pose and the roboglot-caap,
+  roboglot-lerobot and LeRobot each pass is held to. What the server loaded, which the run's record
   keeps, is one line for each program: its file and the arm whose cell it passed on, with the first
   16 hex digits of each sha256. Each program must have passed `roboglot caap check` on the arm's
-  cell as the server read it, by the roboglot-caap the server runs, over the roboglot-lerobot and
-  LeRobot installed with it, or the server names the files, the code a pass is held to and the
-  command that gives a pass. Once the cell is measured again, or roboglot-caap changes on disk, the
+  cell as the server read it, from the arm's rest pose in the registry, by the roboglot-caap the
+  server runs, over the roboglot-lerobot and LeRobot installed with it, or the server names the
+  files, the rest pose and the code a pass is held to and the command that gives a pass. Once the
+  cell is measured again, another rest pose is recorded, or roboglot-caap changes on disk, the
   server refuses the arm's next segment: check the programs again and start the server again. The
   server reads roboglot-lerobot and LeRobot at its start alone, and the arm's run loads its own from
   its install, which the server cannot see: after an update of either, check the programs again and

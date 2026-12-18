@@ -3,14 +3,16 @@ cell, which take every value from it and none from CaaP's simulator: the poses, 
 box, the bowl, `spot()`, the detection spot, the yaw a program gives, and `cube_in_bowl()` from the
 grip history.
 
-A check plays over the dry run's world through Roboglot's real backend. A `ListedHost` calls the
-skills in this process, where a test needs no program text run; the sandbox's own host runs one
-where it does, and only where it starts a child. Every registry is the test's own folder, and
-nothing touches an arm."""
+A check plays over the dry run's world through Roboglot's real backend, from the cell's home and
+from the arm's rest pose where the registry records one. A `ListedHost` calls the skills in this
+process, where a test needs no program text run; the sandbox's own host runs one where it does,
+and only where it starts a child. Every registry is the test's own folder, and nothing touches an
+arm."""
 
 from __future__ import annotations
 
 import copy
+import errno
 import importlib.metadata
 import json
 import math
@@ -28,9 +30,10 @@ from typer.testing import CliRunner
 import roboglot_lerobot.source
 from roboglot.cli import app
 from roboglot.glotfile.schema import DEFAULT_SEGMENT_S, SEGMENT_MAX_S
+from roboglot.registry import Registry
 from roboglot_caap import check as C
 from roboglot_caap.cell import CellSenses, cap_speed, load_cell, skills_inputs
-from roboglot_caap.cell.read import Cell
+from roboglot_caap.cell.read import Cell, RestAtEdge
 from roboglot_caap.hashing import program_sha256
 from roboglot_caap.passes import (
     SOURCE_HEX,
@@ -50,7 +53,8 @@ from roboglot_caap.so101.holding import holding
 from roboglot_caap.so101.senses import Reading
 from roboglot_caap.so101.skills import SKILL_NAMES, Skills, skills_docs
 from roboglot_caap.so101.types import JOINTS, Detection
-from roboglot_lerobot.real import MAX_STEP_DEG, SETTLE_GAP_S
+from roboglot_lerobot.real import MAX_STEP_DEG, OUT_OF_RANGE_DEG, SETTLE_GAP_S
+from roboglot_lerobot.verbs import GRIPPER_CLOSED
 from tests.caap_helpers import skip_where_the_host_refuses
 from tests.test_caap_cell import ARM, ROBOT, _cell, _drop, _on_table, _registry, _tip, _write
 from tests.test_caap_runner import MID, UNREAD, ListedHost, Standing, _gripper
@@ -114,6 +118,12 @@ def _skills(cell: Cell, backend: Any = None, **inputs: Any) -> Skills:
 
 def _made(host: ListedHost, name: str) -> list[Any]:
     return [value for called, value in host.made if called == name]
+
+
+def _home(result: C.CheckResult) -> C.Play:
+    """The play from the cell's home, which every program the sandbox's check lets through has."""
+    assert result.home is not None, result
+    return result.home
 
 
 # ── the skills on a cell fill in nothing ──────────────────────────────────────────────
@@ -509,11 +519,12 @@ def test_move_to_ends_the_jaws_a_yaw_period_from_the_yaw_given_where_the_wrist_t
     host = ListedHost([*turn, ("move_to", 0.26, 0.08, 0.10, 70.0, 10.0), ("tcp",)])
     loaded = _loaded(base, cell)
     result = _check(_program(tmp_path), loaded, host, segment_s=SEGMENT_MAX_S, record=False)
-    assert result.passed and _made(host, "move_to") == [True] * (len(turn) + 1), result.log
+    home = _home(result)
+    assert result.passed and _made(host, "move_to") == [True] * (len(turn) + 1), home.log
     ((x, y, _, yaw),) = _made(host, "tcp")
     assert yaw == pytest.approx(ends, abs=0.5) and math.dist((x, y), (0.26, 0.08)) < 0.005
-    assert [move["skill"] for move in result.moves] == ["execute"] * (len(turn) + 1)
-    assert result.moves[-1]["to"][3] == pytest.approx(ends, abs=0.5)
+    assert [move["skill"] for move in home.moves] == ["execute"] * (len(turn) + 1)
+    assert home.moves[-1]["to"][3] == pytest.approx(ends, abs=0.5)
 
 
 # ── a check's verdict, and its record ─────────────────────────────────────────────────
@@ -526,18 +537,25 @@ def test_a_program_that_returns_done_passes_and_its_pass_names_the_segment(
     path = _program(tmp_path)
     host = ListedHost([("look",), ("detect_cube",), ("go_home",)])
     result = _check(path, loaded, host, segment_s=12.5)
-    assert result.passed and result.ending == "done" and result.error is None, result
-    assert result.returned == "done" and result.refusals == []
+    home = _home(result)
+    assert result.passed and home.ending == "done" and result.error is None, result
+    assert home.passed and home.start == C.HOME and home.error is None
+    assert home.returned == "done" and home.refusals == []
     assert result.program_sha256 == program_sha256(path.read_bytes())
     assert (result.robot, result.cell_sha256, result.segment_s) == (ROBOT, loaded.sha256, 12.5)
-    assert [move["skill"] for move in result.moves] == ["look", "go_home"]
-    assert 0 < result.arm_s < 12.5
-    found = latest_pass(result.program_sha256, loaded)
+    assert [move["skill"] for move in home.moves] == ["look", "go_home"]
+    assert 0 < home.arm_s < 12.5
+    assert result.rest is None and result.rest_pose is None, "the arm has no rest pose recorded"
+    found = latest_pass(result.program_sha256, loaded, rest_pose=None)
     assert found is not None and found == result.recorded
-    assert (found.program, found.segment_s) == (path.name, 12.5)
-    assert found.summary == {"arm_s": result.arm_s, "moves": 2, "refusals": 0, "ending": "done"}
+    assert (found.program, found.segment_s, found.rest_pose) == (path.name, 12.5, None)
+    assert found.summary == {
+        "home": {"arm_s": home.arm_s, "moves": 2, "refusals": 0, "ending": "done"},
+        "rest": None,
+    }
     said = result.to_json()
     assert said["recorded"] == found.at and said["passed"] is True
+    assert said["home"]["ending"] == "done" and said["rest"] is None and said["rest_pose"] is None
     assert json.loads(json.dumps(said)) == said
 
 
@@ -579,12 +597,12 @@ def test_code_changed_on_disk_while_the_program_played_leaves_no_pass_and_says_s
     loaded = _loaded(base)
     result = _check(_program(tmp_path), loaded, ListedHost([("go_home",)]))
     assert playing and not result.passed and result.recorded is None, result
-    assert result.ending == "done" and result.error == (
+    assert _home(result).ending == "done" and result.error == (
         "roboglot-caap changed on disk while the program played, from 0.37.0+src.played to "
         "0.37.0+src.changed, so no pass names the code that played: run the check again"
     ), result.error
     for version in ("0.37.0+src.played", "0.37.0+src.changed"):
-        assert latest_pass(result.program_sha256, loaded, version=version) is None
+        assert latest_pass(result.program_sha256, loaded, rest_pose=None, version=version) is None
 
 
 @pytest.mark.parametrize("how", ["changed", "unreadable"])
@@ -643,9 +661,10 @@ def test_a_pass_names_the_code_under_the_arm_read_once_before_the_program_played
         lerobot,
     )
     sha, played = result.program_sha256, "0.37.0+src.played"
-    assert latest_pass(sha, loaded, version=played, arm=under) == result.recorded
+    assert latest_pass(sha, loaded, rest_pose=None, version=played, arm=under) == result.recorded
     for other in ("0.7.0", None if lerobot else "0.7.1"):
-        assert latest_pass(sha, loaded, version=played, arm=replace(under, lerobot=other)) is None
+        moved = replace(under, lerobot=other)
+        assert latest_pass(sha, loaded, rest_pose=None, version=played, arm=moved) is None
 
 
 @pytest.mark.parametrize("how", ["changed", "unreadable", "no version"])
@@ -716,10 +735,11 @@ def test_a_folder_whose_roboglot_lerobot_changes_between_programs_passes_none_af
     )
     assert len(hosts) == 1 and hosts[0].skills is not None, "the second program played"
     played = ArmCode(f"{installed}+src.{loaded[:SOURCE_HEX]}", lerobot_version())
-    passed = latest_pass(program_sha256(UNREAD), cell, arm=played)
+    passed = latest_pass(program_sha256(UNREAD), cell, rest_pose=None, arm=played)
     assert passed is not None and passed.roboglot_lerobot == played.roboglot_lerobot
+    second_sha = program_sha256(UNREAD + "# the second\n")
     for arm in (played, replace(played, roboglot_lerobot=f"{installed}+src.{'f' * SOURCE_HEX}")):
-        assert latest_pass(program_sha256(UNREAD + "# the second\n"), cell, arm=arm) is None
+        assert latest_pass(second_sha, cell, rest_pose=None, arm=arm) is None
 
 
 @pytest.mark.parametrize(
@@ -737,22 +757,31 @@ def test_a_program_that_fails_raises_or_runs_out_of_its_segment_is_not_recorded(
 ) -> None:
     loaded = _loaded(base)
     result = _check(_program(tmp_path), loaded, host, segment_s=segment_s)
+    home = _home(result)
     assert not result.passed and result.recorded is None, result
-    assert result.ending == ending and said in result.reason, result.reason
-    assert result.error, result
-    assert 0 <= result.arm_s <= segment_s
+    assert home.ending == ending and said in home.reason, home.reason
+    assert home.error and result.error == f"from the cell's home: {home.error}", result
+    assert 0 <= home.arm_s <= segment_s
     if ending == "time":
-        assert result.arm_s == pytest.approx(segment_s), "the program had all of its segment"
-    assert latest_pass(result.program_sha256, loaded) is None
+        assert home.arm_s == pytest.approx(segment_s), "the program had all of its segment"
+    assert latest_pass(result.program_sha256, loaded, rest_pose=None) is None
     assert not passes_path(base).exists()
 
 
-def test_a_program_the_sandbox_turns_away_never_plays(base: Path, tmp_path: Path) -> None:
+@pytest.mark.parametrize("rested", [False, True], ids=["no rest pose", "a rest pose"])
+def test_a_program_the_sandbox_turns_away_never_plays(
+    base: Path, tmp_path: Path, rested: bool
+) -> None:
+    """From neither pose: the sandbox's check reads the program's text once, before any play."""
+    loaded = _loaded(base)
+    pose = _rested(base, _rest_pose()) if rested else None
     host = ListedHost([("go_home",)])
-    result = _check(_program(tmp_path, TURNED), _loaded(base), host)
-    assert not result.passed and result.ending == "refused" and host.skills is None
-    assert result.reason.startswith("the program fails the sandbox's check: line 2: ")
-    assert result.error == result.reason and result.moves == [] and result.recorded is None
+    result = _check(_program(tmp_path, TURNED), loaded, host)
+    assert not result.passed and result.plays == () and host.skills is None
+    assert result.error is not None and result.rest_pose == pose
+    assert result.error.startswith("the program fails the sandbox's check: line 2: ")
+    said = result.to_json()
+    assert said["home"] is None and said["rest"] is None and result.recorded is None
     assert not passes_path(base).exists()
 
 
@@ -774,9 +803,10 @@ def test_a_host_that_will_not_run_the_program_refuses_it_in_its_own_words(
     base: Path, tmp_path: Path
 ) -> None:
     result = _check(_program(tmp_path), _loaded(base), Refusing())
+    home = _home(result)
     assert not result.passed and result.recorded is None
-    assert result.ending == "refused"
-    assert result.reason == "the program's host would not run it: the child could hold no caps here"
+    assert home.ending == "refused"
+    assert home.reason == "the program's host would not run it: the child could hold no caps here"
     assert not passes_path(base).exists()
 
 
@@ -785,15 +815,16 @@ def test_the_sandbox_runs_the_program_where_it_starts_a_child_and_refuses_elsewh
 ) -> None:
     loaded = _loaded(base)
     result = _check(_program(tmp_path, PLAYS), loaded)
+    home = _home(result)
     refusal = sandbox_refusal()
     if refusal is not None:
-        assert result.ending == "refused" and not result.passed and result.recorded is None
-        assert result.reason == f"the program's host would not run it: {refusal}"
+        assert home.ending == "refused" and not result.passed and result.recorded is None
+        assert home.reason == f"the program's host would not run it: {refusal}"
         return
     assert result.passed and result.recorded is not None, result
     spot = loaded.detection
-    assert any(line.endswith(f"] cube at {spot.x} {spot.y}") for line in result.log), result.log
-    assert [move["skill"] for move in result.moves] == ["look", "go_home"]
+    assert any(line.endswith(f"] cube at {spot.x} {spot.y}") for line in home.log), home.log
+    assert [move["skill"] for move in home.moves] == ["look", "go_home"]
 
 
 def test_caaps_seed_program_passes_on_a_cell_whose_jaws_go_as_fast_as_the_cap_allows(
@@ -811,12 +842,13 @@ def test_caaps_seed_program_passes_on_a_cell_whose_jaws_go_as_fast_as_the_cap_al
     with open(SEED_PROGRAM, encoding="utf-8", newline="") as seed:
         path = _program(tmp_path, seed.read(), SEED_PROGRAM.name)
     result = _check(path, loaded, segment_s=SEGMENT_MAX_S, record=False)
-    assert result.passed and result.ending == "done", (result.error, result.log)
-    jaws = [move["skill"] for move in result.moves if move["skill"].endswith("_gripper")]
+    home = _home(result)
+    assert result.passed and home.ending == "done", (result.error, home.log)
+    jaws = [move["skill"] for move in home.moves if move["skill"].endswith("_gripper")]
     assert jaws == ["close_gripper", "open_gripper"]
-    (cube,) = result.world["items"]
+    (cube,) = home.world["items"]
     assert cube["rests_on"] == "bowl" and cube["in_bowl"], cube
-    assert any(line.endswith("] cube_in_bowl: True") for line in result.log), result.log
+    assert any(line.endswith("] cube_in_bowl: True") for line in home.log), home.log
 
 
 def test_the_checks_world_is_the_cells(base: Path) -> None:
@@ -870,17 +902,18 @@ def test_a_bowl_whose_table_stands_off_zero_is_named_in_the_notes_too(base: Path
     assert "stands the bowl on z = 0" in note
 
 
-def test_what_the_world_saw_follows_the_cells_notes_and_the_time_is_the_segments() -> None:
+def test_what_the_world_saw_is_the_plays_and_the_time_is_the_segments() -> None:
     """The world's own notes, of what no record says, such as a cube let go over the bowl's
-    wall, follow the cell's; and the arm's time is the segment's own clock, which counts the
-    program runner's start and its last tick, where the runner counts from the first request
-    to the last."""
+    wall, are the play's, and the cell's are the result's, which the play from home prints
+    first; and the arm's time is the segment's own clock, which counts the program runner's
+    start and its last tick, where the runner counts from the first request to the last."""
     base = {
         "program": Path("program.py"),
         "program_sha256": "0" * 64,
         "robot": ROBOT,
         "cell_sha256": "1" * 64,
         "segment_s": 10.0,
+        "rest_pose": None,
         "notes": ["a note of the cell's"],
     }
     wall = "at 3.10 s the jaws let go of cube over the bowl's wall, at (0.278, -0.080)"
@@ -892,10 +925,13 @@ def test_what_the_world_saw_follows_the_cells_notes_and_the_time_is_the_segments
         notes={"segment": {"ended": "stall"}, "world": {"notes": [wall]}},
     )
     episode = SimpleNamespace(ending="stopped", reason="the runner was closed", log=[], arm_s=3.9)
+    cell = SimpleNamespace(robot=ROBOT, travel={})
+    home = C._played(C.HOME, played, episode, None, cell, 10.0, ())
+    assert home.notes == [wall] and home.arm_s == 4.25
     arm = ArmCode(roboglot_lerobot="0.37.0+src.y", lerobot=None)
-    result = C._result(base, played, episode, None, SimpleNamespace(), False, "0.37.0+src.x", arm)
-    assert result.notes == ["a note of the cell's", wall]
-    assert result.arm_s == 4.25 and result.recorded is None
+    result = C._result(base, home, None, cell, False, "0.37.0+src.x", arm)
+    assert result.notes == ["a note of the cell's"] and result.recorded is None
+    assert result.error == "from the cell's home: the segment ended stall"
 
 
 def test_the_programs_are_the_file_or_the_folders_py_files_by_name(tmp_path: Path) -> None:
@@ -956,6 +992,183 @@ def test_a_folder_with_a_file_that_is_not_utf8_plays_none_of_its_programs(
     assert not passes_path(base).exists()
 
 
+# ── the play from the arm's rest pose ─────────────────────────────────────────────────
+
+
+def _rest_pose(**moved: float) -> dict[str, float]:
+    """A rest pose on the test cell: its home on every body joint, each joint in `moved` at its
+    angle there instead, and no gripper, which the play from it then starts closed."""
+    home = _cell()["poses"]["home"]
+    return {joint: float(home[joint]) for joint in ARM} | dict(moved)
+
+
+def _rested(base: Path, pose: Mapping[str, float]) -> dict[str, float]:
+    """`pose` recorded as ROBOT's rest pose in the registry at `base`, as `roboglot robot
+    rest-pose` records one, and as the registry gives it back from its file."""
+    Registry(base).update_robot(ROBOT, {"rest_pose": dict(pose)})
+    recorded = Registry(base).robot(ROBOT).rest_pose
+    assert recorded is not None
+    return dict(recorded)
+
+
+def _episodes(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
+    """Each episode the check plays, noted in the list returned as it plays: where the arm
+    starts, the segment, and the world and the runner made for it."""
+    episodes: list[dict[str, Any]] = []
+    play = C.run_episode
+
+    async def run_episode(runner_for: Any, settings: Any, **kwargs: Any) -> Any:
+        noted: dict[str, Any] = {"start": settings.scene.start, "budget_s": settings.budget_s}
+        episodes.append(noted)
+
+        def made(world: Any, given: Any) -> Any:
+            noted["world"], noted["runner"] = world, runner_for(world, given)
+            return noted["runner"]
+
+        return await play(made, settings, **kwargs)
+
+    monkeypatch.setattr(C, "run_episode", run_episode)
+    return episodes
+
+
+def _hosts() -> tuple[list[ListedHost], Any]:
+    """A host for each play, each a `ListedHost` that looks and goes home, and the list of them."""
+    hosts: list[ListedHost] = []
+
+    def host() -> ListedHost:
+        hosts.append(ListedHost([("look",), ("go_home",)]))
+        return hosts[-1]
+
+    return hosts, host
+
+
+def test_a_program_plays_from_home_then_from_the_rest_pose_each_an_episode_of_its_own(
+    base: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two plays of one segment each, the first from the cell's home and the second from the rest
+    pose as the registry records it, here a hair inside the travel, each on a world, a runner, a
+    host and skills of its own, the gripper closed where the pose records none. A pass needs
+    both, and names the rest pose it played from, with each play's summary."""
+    loaded = _loaded(base)
+    lo, _ = loaded.travel["shoulder_lift"]
+    pose = _rested(base, _rest_pose(shoulder_lift=math.nextafter(lo, math.inf)))
+    episodes = _episodes(monkeypatch)
+    hosts, host = _hosts()
+    result = _check(_program(tmp_path), loaded, host, segment_s=12.5)
+    home, rest = _home(result), result.rest
+    assert result.passed and rest is not None and rest.passed, result
+    assert (home.start, rest.start) == (C.HOME, C.REST) and result.plays == (home, rest)
+    assert [episode["start"] for episode in episodes] == [
+        tuple(float(loaded.poses["home"][joint]) for joint in JOINTS),
+        (*(pose[joint] for joint in ARM), GRIPPER_CLOSED),
+    ]
+    assert [episode["budget_s"] for episode in episodes] == [12.5, 12.5]
+    first, second = episodes
+    assert first["world"] is not second["world"] and first["runner"] is not second["runner"]
+    assert len(hosts) == 2 and None not in (hosts[0].skills, hosts[1].skills)
+    assert hosts[0].skills is not hosts[1].skills
+    for play in result.plays:
+        assert [move["skill"] for move in play.moves] == ["look", "go_home"], play
+        assert play.notes == [] and 0 < play.arm_s < 12.5
+    assert result.rest_pose == pose
+    found = latest_pass(result.program_sha256, loaded, rest_pose=pose)
+    assert found is not None and found == result.recorded and found.rest_pose == pose
+    assert found.summary == {"home": home.summary(), "rest": rest.summary()}
+    assert latest_pass(result.program_sha256, loaded, rest_pose=None) is None
+    said = result.to_json()
+    assert said["rest_pose"] == pose and said["rest"]["start"] == C.REST
+    assert said["rest"]["passed"] is True and json.loads(json.dumps(said)) == said
+
+
+OUTSIDE = {
+    "a hair outside": lambda lo: math.nextafter(lo, -math.inf),
+    "inside the start's margin": lambda lo: lo - OUT_OF_RANGE_DEG / 2,
+    "past the start's margin": lambda lo: lo - 2 * OUT_OF_RANGE_DEG,
+}
+"""Where a rest pose puts the shoulder's lift below its travel, as its lower end `lo` gives:
+just past it, where the backend starts a segment, and past the margin it starts none within
+(`OUT_OF_RANGE_DEG`)."""
+
+
+@pytest.mark.parametrize("where", list(OUTSIDE))
+def test_a_rest_pose_with_a_joint_outside_its_travel_fails_its_play_and_names_the_joint(
+    base: Path, tmp_path: Path, where: str
+) -> None:
+    """Roboglot leaves a joint that reads outside its travel out of every goal a program sends, as
+    on the arm, so the play from a rest pose that puts one there, as recorded and never clipped,
+    cannot move it: just outside, the segment stalls, and past the backend's margin it never
+    starts, in words that name the joint. Either way the play's notes name the joint that never
+    moved, the play from home still passes, and the program does not."""
+    loaded = _loaded(base)
+    lo, hi = loaded.travel["shoulder_lift"]
+    pose = _rested(base, _rest_pose(shoulder_lift=OUTSIDE[where](lo)))
+    hosts, host = _hosts()
+    result = _check(_program(tmp_path), loaded, host)
+    home, rest = _home(result), result.rest
+    assert home.passed and rest is not None and not rest.passed and not result.passed, result
+    assert result.error == f"from {ROBOT}'s rest pose: {rest.error}"
+    assert result.recorded is None and not passes_path(base).exists()
+    assert rest.world["joints"]["shoulder_lift"] == pose["shoulder_lift"]
+    edge = RestAtEdge("shoulder_lift", pose["shoulder_lift"], (lo, hi), None)
+    (note,) = rest.notes
+    assert note.startswith(f"shoulder_lift started {edge.said()}, and never moved: "), note
+    assert rest.error is not None
+    if where == "past the start's margin":
+        assert rest.ending == "unstarted" and rest.arm_s == 0.0, rest
+        assert (
+            rest.error.startswith("the segment ended unstarted: ") and "shoulder_lift" in rest.error
+        )
+        assert len(hosts) == 1, "the play from the rest pose made a host"
+    else:
+        assert rest.error.startswith("the segment ended stall: "), rest.error
+        assert len(hosts) == 2 and hosts[1].skills is not None
+
+
+def test_the_rest_play_starts_the_arm_as_the_pose_records_it_and_never_clips_it(
+    base: Path,
+) -> None:
+    """Each body joint at its angle in the pose, past the travel too, at the cell's home where the
+    pose leaves it out, the gripper where the pose records it or closed where it records none, and
+    a joint the arm has not left out."""
+    loaded = _loaded(base)
+    home = loaded.poses["home"]
+    _, hi = loaded.travel["elbow_flex"]
+    pose = {"shoulder_pan": home["shoulder_pan"] + 1.5, "elbow_flex": hi + 7.0, "gripper": 12.0}
+    start = dict(zip(JOINTS, C.rest_start(loaded, pose | {"wrist_spin": 3.0}), strict=True))
+    assert start == {joint: float(home[joint]) for joint in JOINTS} | pose
+    del pose["gripper"]
+    assert C.rest_start(loaded, pose)[JOINTS.index("gripper")] == GRIPPER_CLOSED
+
+
+@pytest.mark.parametrize("how", ["unregistered", "unreadable"])
+def test_a_registry_that_cannot_say_the_rest_pose_plays_nothing(
+    base: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, how: str
+) -> None:
+    """The rest pose is read once, as the check starts, from the registry the cell is under: one
+    that no longer says the arm is a registered SO-101, or whose file the system will not read,
+    stops the check before anything plays, in the registry's words or the system's."""
+    loaded = _loaded(base)
+    why = f"no robot called '{ROBOT}' is registered"
+    if how == "unregistered":
+        Registry(base).remove_robot(ROBOT, force=True)
+    else:
+        why = "Access is denied"
+
+        def unread(robot: str, registry_dir: Any = None) -> dict[str, float] | None:
+            raise PermissionError(errno.EACCES, why)
+
+        monkeypatch.setattr(C, "registered_rest_pose", unread)
+    host = ListedHost([("go_home",)])
+    with pytest.raises(C.CheckError) as refused:
+        _check(_program(tmp_path), loaded, host)
+    said = str(refused.value)
+    assert said.startswith(
+        f"{ROBOT}'s rest pose could not be read from the registry, so no play could start from "
+        f"it: {why}"
+    ), said
+    assert host.skills is None and not passes_path(base).exists()
+
+
 # ── roboglot caap check ───────────────────────────────────────────────────────────────
 
 
@@ -974,7 +1187,8 @@ def test_check_prints_the_hashes_the_moves_and_the_verdict(base: Path, tmp_path:
     out = _flat(said.output)
     assert program_sha256(path.read_bytes()) in out and loaded.sha256 in out
     assert f"{DEFAULT_SEGMENT_S:g} s, Roboglot's default segment" in out
-    assert "Traceback" not in said.output
+    assert "rest pose none recorded" in out and "Traceback" not in said.output
+    assert f"{ROBOT} has no rest pose recorded, so nothing played from one" in out
     refusal = sandbox_refusal()
     if refusal is not None:
         assert said.exit_code == 1, said.output
@@ -983,7 +1197,8 @@ def test_check_prints_the_hashes_the_moves_and_the_verdict(base: Path, tmp_path:
         return
     assert said.exit_code == 0, said.output
     assert "look" in out and "go_home" in out
-    assert f"{path.name} passed:" in out and "the pass is recorded" in out
+    assert f"{path.name} passed from the cell's home:" in out
+    assert "the pass is recorded for this program and this cell, with no rest pose" in out
     assert "1 program passed on arm-01's cell" in out
 
 
@@ -1015,9 +1230,11 @@ def test_check_json_is_one_line_a_program_and_fails_unless_every_one_passes(
     first, second = (json.loads(line) for line in said.output.splitlines())
     assert [first["program"], second["program"]] == [str(folder / "a.py"), str(folder / "b.py")]
     assert {first["segment_s"], second["segment_s"]} == {12.5}
-    assert second["ending"] == "refused" and second["passed"] is False
+    assert second["home"] is None and second["rest"] is None and second["passed"] is False
+    assert second["error"].startswith("the program fails the sandbox's check: ")
     assert second["recorded"] is None and second["cell_sha256"] == loaded.sha256
     assert first["passed"] is (sandbox_refusal() is None)
+    assert first["home"]["passed"] is first["passed"] and first["rest"] is None
     assert (first["recorded"] is not None) is first["passed"]
 
 
@@ -1044,3 +1261,57 @@ def test_without_roboglot_caap_check_names_the_extra(
     refused = runner.invoke(app, ["caap", "check", str(path), "--robot", ROBOT, *_reg(base)])
     assert refused.exit_code == 1, refused.output
     assert "uv pip install 'roboglot[caap]'" in _flat(refused.output)
+
+
+def test_check_prints_the_rest_plays_moves_and_notes_where_it_fails_naming_the_joint(
+    base: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The play from home as ever, then the play from the rest pose: where it fails, its moves,
+    its refusals, its log and its notes, the joint that never moved among them, and its verdict.
+    The program does not pass, and the check exits 1; --json carries both plays."""
+    loaded = _loaded(base)
+    lo, _ = loaded.travel["shoulder_lift"]
+    pose = _rested(base, _rest_pose(shoulder_lift=lo - OUT_OF_RANGE_DEG / 2))
+    monkeypatch.setattr(C, "PolicyHost", lambda: ListedHost([("look",), ("go_home",)]))
+    path = _program(tmp_path)
+    said = runner.invoke(app, ["caap", "check", str(path), "--robot", ROBOT, *_reg(base)])
+    assert said.exit_code == 1, said.output
+    out = _flat(said.output)
+    assert "rest pose shoulder_pan 0, shoulder_lift" in out
+    assert f"{path.name} passed from the cell's home:" in out
+    assert f"moves from {ROBOT}'s rest pose" in out
+    assert "shoulder_lift started at " in out and ", and never moved: " in out
+    assert f"{path.name} did not pass from {ROBOT}'s rest pose: the segment ended stall" in out
+    assert "the pass is recorded" not in out and "1 of 1 program did not pass" in out
+    assert out.index("passed from the cell's home") < out.index(f"moves from {ROBOT}'s rest pose")
+    shown = runner.invoke(
+        app, ["caap", "check", str(path), "--robot", ROBOT, "--json", *_reg(base)]
+    )
+    assert shown.exit_code == 1, shown.output
+    (line,) = shown.output.splitlines()
+    plays = json.loads(line)
+    assert plays["rest_pose"] == pose and plays["passed"] is False
+    assert plays["home"]["start"] == C.HOME and plays["home"]["passed"] is True
+    assert plays["rest"]["start"] == C.REST and plays["rest"]["passed"] is False
+    assert [move["skill"] for move in plays["rest"]["moves"]] == ["look"]
+    assert any(note.startswith("shoulder_lift started ") for note in plays["rest"]["notes"])
+    assert not passes_path(base).exists()
+
+
+def test_check_says_each_plays_verdict_and_the_pass_holds_the_rest_pose(
+    base: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Both plays passed: a line for each, and the pass is recorded for the rest pose too."""
+    loaded = _loaded(base)
+    _, hi = loaded.travel["elbow_flex"]
+    _rested(base, _rest_pose(elbow_flex=math.nextafter(hi, -math.inf)))
+    monkeypatch.setattr(C, "PolicyHost", lambda: ListedHost([("look",), ("go_home",)]))
+    path = _program(tmp_path)
+    said = runner.invoke(app, ["caap", "check", str(path), "--robot", ROBOT, *_reg(base)])
+    assert said.exit_code == 0, said.output
+    out = _flat(said.output)
+    assert f"{path.name} passed from the cell's home:" in out
+    assert f"{path.name} passed from {ROBOT}'s rest pose:" in out
+    assert f"moves from {ROBOT}'s rest pose" not in out, "a play that passed prints no moves"
+    assert "the pass is recorded for this program, this cell and this rest pose" in out
+    assert "has no rest pose recorded" not in out

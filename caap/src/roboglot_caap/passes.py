@@ -2,13 +2,20 @@
 may reach that arm.
 
 One JSON line per pass in `<registry dir>/caap/passes.jsonl`, appended and never rewritten: the
-program's sha256 and its name, the cell's sha256 and its robot, the segment the program was
-checked against, the roboglot-caap that played it, the code under the arm, when, and the
-episode's summary. A pass holds for the program, the cell, the roboglot-caap and the code under
-the arm together and for no other: a program whose text changed, a cell measured again, another
-roboglot-caap, whose skills and planner may move the arm differently, or other code under the
-arm, is a program that has to pass again (`latest_pass`). Only `roboglot caap check` writes
-here, and only after a pass.
+program's sha256 and its name, the cell's sha256 and its robot, the robot's rest pose the program
+played from, the segment the program was checked against, the roboglot-caap that played it, the
+code under the arm, when, and the summary of each play. A pass holds for the program, the cell,
+the rest pose, the roboglot-caap and the code under the arm together and for no other: a program
+whose text changed, a cell measured again, a rest pose recorded again, another roboglot-caap,
+whose skills and planner may move the arm differently, or other code under the arm, is a program
+that has to pass again (`latest_pass`). Only `roboglot caap check` writes here, and only after a
+pass.
+
+The rest pose is the one the registry records for the robot, as the check read it and played
+from it, or None where it records none. A run on the arm starts there, so a program that passed
+from the cell's home alone may still stall from it, and a pass names the pose it played from: the
+server holds it to the registry's own (`roboglot_caap.served`). A line written before a pass named
+its rest pose vouches for nothing (`passes`).
 
 The roboglot-caap that played a pass is its version and a digest of its own Python source
 (`caap_version`), since every build of a checkout says the same version: a pass made by
@@ -178,15 +185,17 @@ def passes_path(registry: Path) -> Path:
 @dataclass(frozen=True)
 class Pass:
     """One line of the record: a program (`program_sha256`, and `program`, its name), the arm's
-    cell it passed on (`cell_sha256`, of `robot`), the `manipulate` segment it was checked
-    against in seconds (`segment_s`), the roboglot-caap that played it (`version`, as
-    `caap_version` gives it), the code under the arm (`roboglot_lerobot` and `lerobot`, as
-    `arm_code` gives them), when (`at`, UTC), and the episode's `summary`."""
+    cell it passed on (`cell_sha256`, of `robot`), the robot's rest pose it played from as the
+    registry recorded it (`rest_pose`, each joint's angle, or None where it recorded none), the
+    `manipulate` segment it was checked against in seconds (`segment_s`), the roboglot-caap that
+    played it (`version`, as `caap_version` gives it), the code under the arm (`roboglot_lerobot`
+    and `lerobot`, as `arm_code` gives them), when (`at`, UTC), and the `summary` of its plays."""
 
     program_sha256: str
     program: str
     cell_sha256: str
     robot: str
+    rest_pose: Mapping[str, float] | None
     segment_s: float
     version: str
     roboglot_lerobot: str
@@ -211,30 +220,56 @@ def _is_segment(value: Any) -> bool:
     return math.isfinite(value) and 0 < value <= SEGMENT_MAX_S
 
 
+def _is_rest_pose(value: Any) -> bool:
+    """Whether `value` is a rest pose as a pass names it: None, for a robot the registry records
+    none for, or what the registry keeps for one, each joint's name and its angle in degrees, a
+    finite number, for one joint at least."""
+    if value is None:
+        return True
+    if not isinstance(value, dict) or not value:
+        return False
+    return all(
+        isinstance(joint, str)
+        and not isinstance(angle, bool)
+        and isinstance(angle, int | float)
+        and math.isfinite(angle)
+        for joint, angle in value.items()
+    )
+
+
 def record_pass(
     cell: Cell,
     *,
     program: str,
     program_sha256: str,
+    rest_pose: Mapping[str, float] | None,
     segment_s: float,
     summary: Mapping[str, Any],
     version: str | None = None,
     arm: ArmCode | None = None,
     at: datetime | None = None,
 ) -> Pass:
-    """Append a pass of the program `program` (its name) with `program_sha256` on `cell`, checked
-    against a segment of `segment_s` seconds, by `version` (the roboglot-caap installed unless
-    given, `caap_version`) over `arm` (the code under the arm installed unless given,
-    `arm_code`), at `at` (now unless given), and give it back. The line is built whole before
-    anything is written, so a summary that is not JSON, or a segment no task file can give,
-    writes nothing; and a last line a crash cut short gets its line end first, so this pass
-    starts a line of its own and is not glued to a line that vouches for nothing."""
+    """Append a pass of the program `program` (its name) with `program_sha256` on `cell`, played
+    from `rest_pose`, the robot's rest pose as the registry recorded it, or None where it
+    recorded none, checked against a segment of `segment_s` seconds, by `version` (the
+    roboglot-caap installed unless given, `caap_version`) over `arm` (the code under the arm
+    installed unless given, `arm_code`), at `at` (now unless given), and give it back. The line
+    is built whole before anything is written, so a summary that is not JSON, a rest pose that is
+    none, or a segment no task file can give, writes nothing; and a last line a crash cut short
+    gets its line end first, so this pass starts a line of its own and is not glued to a line
+    that vouches for nothing."""
     if not _is_segment(segment_s):
         from roboglot.glotfile.schema import SEGMENT_MAX_S
 
         raise ValueError(
             f"segment_s is {segment_s!r}, and a segment lasts more than 0 s and "
             f"{SEGMENT_MAX_S:g} s at the most"
+        )
+    pose = None if rest_pose is None else dict(rest_pose)
+    if not _is_rest_pose(pose):
+        raise ValueError(
+            f"rest_pose is {rest_pose!r}, and a rest pose is None or each joint's angle in "
+            "degrees, a finite number, for one joint at least"
         )
     when = (at or datetime.now(UTC)).astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     sha = _sha256(program_sha256, "program_sha256")
@@ -244,6 +279,7 @@ def record_pass(
         program=program,
         cell_sha256=cell.sha256,
         robot=cell.robot,
+        rest_pose=pose,
         segment_s=float(segment_s),
         version=version or caap_version(),
         roboglot_lerobot=under.roboglot_lerobot,
@@ -267,11 +303,11 @@ def record_pass(
 
 def passes(registry: Path) -> Iterator[Pass]:
     """Every pass the record under `registry` holds, oldest first. A line that is not a whole
-    pass, cut short by a crash, edited by hand, written before the record named a segment or the
-    code under the arm, or nested past what JSON's reader recurses to, is passed over: it vouches
-    for nothing, and its program has to pass again. Lines are split at LF and CR alone, as bytes,
-    since JSON leaves a U+2028 or a NEL in a name or a summary unescaped, and text's own splitting
-    would cut a pass in two there."""
+    pass, cut short by a crash, edited by hand, written before the record named a segment, the
+    code under the arm or the rest pose, or nested past what JSON's reader recurses to, is passed
+    over: it vouches for nothing, and its program has to pass again. Lines are split at LF and CR
+    alone, as bytes, since JSON leaves a U+2028 or a NEL in a name or a summary unescaped, and
+    text's own splitting would cut a pass in two there."""
     path = passes_path(registry)
     try:
         lines = path.read_bytes().splitlines()
@@ -297,6 +333,7 @@ def passes(registry: Path) -> Iterator[Pass]:
         if (
             all(isinstance(text, str) for text in texts)
             and (found.lerobot is None or isinstance(found.lerobot, str))
+            and _is_rest_pose(found.rest_pose)
             and isinstance(found.summary, dict)
             and _is_segment(found.segment_s)
         ):
@@ -304,21 +341,30 @@ def passes(registry: Path) -> Iterator[Pass]:
 
 
 def latest_pass(
-    program_sha256: str, cell: Cell, *, version: str | None = None, arm: ArmCode | None = None
+    program_sha256: str,
+    cell: Cell,
+    *,
+    rest_pose: Mapping[str, float] | None,
+    version: str | None = None,
+    arm: ArmCode | None = None,
 ) -> Pass | None:
     """The latest pass of the program with `program_sha256` on this very `cell`, the same robot
-    and the same bytes, by `version` of roboglot-caap (the one installed unless given,
+    and the same bytes, played from `rest_pose`, the robot's rest pose as the registry records it
+    (None for none), by `version` of roboglot-caap (the one installed unless given,
     `caap_version`) over `arm` (the code under the arm installed unless given, `arm_code`), or
-    None. Nothing else counts: a pass on another cell, by another program, by another
-    roboglot-caap or over other code under the arm is no pass for this one, and a pass checked
-    where LeRobot is not installed is none where it is, nor the reverse. Its `segment_s` is the
-    segment the program was checked against, which is the time it is to have on the arm."""
+    None. Nothing else counts: a pass on another cell, by another program, from another rest
+    pose, or from none where there is one now, by another roboglot-caap or over other code under
+    the arm is no pass for this one, and a pass checked where LeRobot is not installed is none
+    where it is, nor the reverse. Its `segment_s` is the segment the program was checked
+    against, which is the time it is to have on the arm."""
     sha = _sha256(program_sha256, "program_sha256")
     under = arm or arm_code()
+    pose = None if rest_pose is None else dict(rest_pose)
     wanted = (
         sha,
         cell.sha256,
         cell.robot,
+        pose,
         version or caap_version(),
         under.roboglot_lerobot,
         under.lerobot,
@@ -329,6 +375,7 @@ def latest_pass(
             found.program_sha256,
             found.cell_sha256,
             found.robot,
+            found.rest_pose,
             found.version,
             found.roboglot_lerobot,
             found.lerobot,
@@ -339,12 +386,18 @@ def latest_pass(
 
 
 def has_passed(
-    program_sha256: str, cell: Cell, *, version: str | None = None, arm: ArmCode | None = None
+    program_sha256: str,
+    cell: Cell,
+    *,
+    rest_pose: Mapping[str, float] | None,
+    version: str | None = None,
+    arm: ArmCode | None = None,
 ) -> bool:
-    """Whether the program with `program_sha256` has passed a dry run on this very `cell`, by
-    `version` of roboglot-caap over `arm` (`latest_pass`, which also says the segment it passed
-    in)."""
-    return latest_pass(program_sha256, cell, version=version, arm=arm) is not None
+    """Whether the program with `program_sha256` has passed a dry run on this very `cell`, from
+    `rest_pose`, by `version` of roboglot-caap over `arm` (`latest_pass`, which also says the
+    segment it passed in)."""
+    found = latest_pass(program_sha256, cell, rest_pose=rest_pose, version=version, arm=arm)
+    return found is not None
 
 
 __all__ = [
