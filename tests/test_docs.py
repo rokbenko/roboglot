@@ -681,7 +681,7 @@ def test_no_living_document_still_describes_the_microduck_before_the_re_read() -
     Roboglot, where robotd walks on the newest twist from either, and no way to swap a policy
     over the socket. Each was spelled its own way, and a revert of any one reads as
     current, so the old spellings are kept out of every living page and of everything else a
-    person reads: NOTICE, the CLI's, the adapters' and roboglot-caap's strings, the pyproject
+    person reads: NOTICE, the CLI's and every package's strings, the pyproject
     comments, the issue templates and the bundled tasks. CHANGELOG, PLAN.md, the ADRs and the
     design notes keep them, dated, as history. Whitespace is collapsed first, so a revert that was
     reflowed on its way back is caught too. Since 0.18.1 it also keeps out a robotd that clamps
@@ -693,9 +693,11 @@ def test_no_living_document_still_describes_the_microduck_before_the_re_read() -
         REPO / "pyproject.toml",
         *sorted((REPO / "adapters").glob("*/pyproject.toml")),
         REPO / "caap" / "pyproject.toml",
+        REPO / "robolab" / "pyproject.toml",
         *sorted((REPO / "roboglot").rglob("*.py")),
         *sorted((REPO / "adapters").rglob("*.py")),
         *sorted((REPO / "caap" / "src").rglob("*.py")),
+        *sorted((REPO / "robolab" / "src").rglob("*.py")),
         *sorted((REPO / ".github" / "ISSUE_TEMPLATE").glob("*.yml")),
         *sorted((REPO / "tasks").glob("*.glot")),
     ]
@@ -1879,9 +1881,9 @@ def test_the_counts_of_bodies_and_distributions_follow_the_adapters() -> None:
     """Huebot made eight bodies and nine distributions, and the README's badge still said seven
     bodies while the README and the docs map said eight packages and eight distributions: no
     guard read either shape. The badge is the first number a reader meets, and the number of
-    distributions is what one version ships, so both follow `ADAPTER_NAMES`, the core and
-    roboglot-caap counted in for the second. roboglot-caap is no body, so the badge never counts
-    it."""
+    distributions is what one version ships, so both follow `ADAPTER_NAMES`, the core,
+    roboglot-caap and roboglot-robolab counted in for the second. roboglot-caap is no body and
+    roboglot-robolab's is a benchmark's, so the badge counts neither."""
     from roboglot.adapters.catalogue import ADAPTERS, DESCRIBED_BODIES
     from roboglot.adapters.factory import ADAPTER_NAMES
 
@@ -1899,7 +1901,7 @@ def test_the_counts_of_bodies_and_distributions_follow_the_adapters() -> None:
     )
     counts = (bodies, on_hardware, len(DESCRIBED_BODIES))
     assert tuple(int(g) for g in badge.groups()) == counts + counts, badge.group(0)
-    distributions = bodies + 2
+    distributions = bodies + 3
     for doc in _living_docs():
         prose = _prose(doc.read_text(encoding="utf-8")).lower()
         for count, word in _NUMBER_WORDS.items():
@@ -1908,8 +1910,8 @@ def test_the_counts_of_bodies_and_distributions_follow_the_adapters() -> None:
             for claim in (f"{word} distributions", f"the {word} packages"):
                 assert claim not in prose, (
                     f"{doc.relative_to(REPO)} says {claim!r}; Roboglot ships "
-                    f"{_NUMBER_WORDS[distributions]}, the core, {', '.join(ADAPTER_NAMES)} "
-                    "and roboglot-caap"
+                    f"{_NUMBER_WORDS[distributions]}, the core, {', '.join(ADAPTER_NAMES)}, "
+                    "roboglot-caap and roboglot-robolab"
                 )
 
 
@@ -2157,11 +2159,12 @@ def test_no_document_still_promises_a_removal_that_happened() -> None:
 #: What went with the simulators on 2026-11-15, outright and with no release of warning: the
 #: backends, the commands and flags only they took, their extras and their variables. A living
 #: document may not offer any of it, and neither may anything a person reads or runs: the
-#: package, the adapters, roboglot-caap, the bridges, the scripts, the task files, the issue
-#: templates and the workflows. The history files keep them, and the tests that prove each is
-#: refused name them. So does CaaP 0.1's evidence, which is not read here: `caap/results/`
-#: quotes the CaaP command that made its held-out records, `--seeds` and all, and is kept byte
-#: for byte as CaaP measured it.
+#: package, the adapters, roboglot-caap, roboglot-robolab, the bridges, the scripts, the task
+#: files, the issue templates and the workflows. roboglot-robolab's arm is a benchmark's and
+#: brings none of it back (ADR-0085), so nothing in it is excepted. The history files keep them,
+#: and the tests that prove each is refused name them. So does CaaP 0.1's evidence, which is not
+#: read here: `caap/results/` quotes the CaaP command that made its held-out records, `--seeds`
+#: and all, and is kept byte for byte as CaaP measured it.
 #: `--gif` alone is not here, since `scripts/example_log.py` takes one of its own, a clip made
 #: from a video of the arm; nor are `--seed` and `--live`, which `roboglot onboard` keeps.
 _SIMULATOR_SPELLINGS = (
@@ -2198,10 +2201,13 @@ def test_no_page_or_string_offers_what_went_with_the_simulators() -> None:
         *sorted((REPO / "adapters").glob("*/pyproject.toml")),
         REPO / "caap" / "pyproject.toml",
         REPO / "caap" / "README.md",
+        REPO / "robolab" / "pyproject.toml",
+        REPO / "robolab" / "README.md",
         *sorted((REPO / "roboglot").rglob("*.py")),
         *sorted((REPO / "roboglot").rglob("*.json")),
         *sorted((REPO / "adapters").rglob("*.py")),
         *sorted((REPO / "caap" / "src").rglob("*.py")),
+        *sorted((REPO / "robolab" / "src").rglob("*.py")),
         *sorted((REPO / "bridge").rglob("*.py")),
         *sorted((REPO / "scripts").rglob("*.py")),
         *sorted((REPO / "tasks").glob("*.glot")),
@@ -2302,6 +2308,7 @@ def test_no_living_document_still_says_no_robot_has_ever_run_roboglot() -> None:
         *(REPO / "roboglot").rglob("*.py"),
         *(REPO / "adapters").rglob("*.py"),
         *(REPO / "caap" / "src").rglob("*.py"),
+        *(REPO / "robolab" / "src").rglob("*.py"),
         # the issue templates are read by the one person best placed to correct us, and the
         # arm's said "nobody has run this" for two days after somebody had
         *sorted((REPO / ".github" / "ISSUE_TEMPLATE").glob("*.yml")),
