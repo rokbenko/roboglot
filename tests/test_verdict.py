@@ -34,6 +34,7 @@ from roboglot.verdict import (
     solo_hint,
 )
 from roboglot_microduck import microduck_manifest
+from tests.adapter_layout import published_alone
 
 REPO = Path(__file__).resolve().parents[1]
 
@@ -717,7 +718,10 @@ def test_datasheet_value_reads_one_field_or_says_nothing() -> None:
 # ── the hint ────────────────────────────────────────────────────────────────────────────
 
 
-def test_the_hint_names_a_body_that_could_or_says_none_does() -> None:
+def test_the_hint_names_a_body_that_could_or_says_none_does(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    published_alone(monkeypatch)
     duck = describe(RobotSpec("microduck", "mock"))
     able = solo_hint({"payload_kg": 1.0, "manipulator": "gripper"}, duck)
     assert able.startswith("By their datasheets, xlerobot and alohamini could")
@@ -798,9 +802,12 @@ def test_the_hint_says_a_sheet_meets_a_height_only_when_it_publishes_one_that_do
         assert "This body's own datasheet meets those needs" in said, said
 
 
-def test_bodies_that_could_reads_only_the_static_descriptions() -> None:
+def test_bodies_that_could_reads_only_the_static_descriptions(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     from roboglot.adapters.factory import bodies_that_could, installed_manifests
 
+    published_alone(monkeypatch)
     assert [name for name, _m in installed_manifests()] == list(ADAPTER_NAMES)
     assert [name for name, _m, _missing in bodies_that_could({"payload_kg": 6.0})] == []
     assert [name for name, _m, _missing in bodies_that_could({"payload_kg": 3.0})] == ["rosarm"]
@@ -854,14 +861,19 @@ async def test_a_persons_composite_runs_the_calls_it_is_made_of() -> None:
 def test_only_roboglot_drive_says_a_call_is_a_persons() -> None:
     """`person` and `cli` clear the verdict gate by themselves (`PERSONS`), so any other caller
     that claimed one would be a pilot, an MCP client or a peer walking past the gate. Every
-    `source=` written as a literal in Roboglot, its adapters and roboglot-caap is held to drive's
-    own code."""
+    `source=` written as a literal in Roboglot, its adapters, roboglot-caap and roboglot-robolab is
+    held to drive's own code."""
     import ast
 
     from roboglot.safety import PERSONS
 
     drive = REPO / "roboglot" / "drive"
-    roots = [REPO / "roboglot", *sorted((REPO / "adapters").glob("*/src")), REPO / "caap" / "src"]
+    roots = [
+        REPO / "roboglot",
+        *sorted((REPO / "adapters").glob("*/src")),
+        REPO / "caap" / "src",
+        REPO / "robolab" / "src",
+    ]
     claims: list[str] = []
     for root in roots:
         for path in sorted(root.rglob("*.py")):
