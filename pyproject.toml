@@ -139,6 +139,9 @@ lerobot-vla = ["roboglot-lerobot[vla]>=0.37.0,<0.38"]
 # planner and sandbox, and a dry run before the arm (docs/guides/caap/README.md). Not in `robots`:
 # it is no robot.
 caap =["roboglot-caap>=0.37.0,<0.38"]
+# The simulated arm of NVIDIA's RoboLab-120 and the runner that flies the benchmark on it
+# (docs/guides/robolab/README.md). Not in `robots`: nobody owns one, and it brings no simulator.
+robolab = ["roboglot-robolab>=0.37.0,<0.38"]
 rosbridge = ["roboglot-rosbridge[sdk]>=0.37.0,<0.38"]
 # An industrial arm on ROS 2 through rosbridge: a family over the rosbridge package's binding, so
 # it brings that package and, through its extra, the same roslibpy. Rehearsed only: its ws backend
@@ -208,6 +211,7 @@ dev = [
   # CaaP's programs for the arm, so their tests run. Bare, as the adapters are: it has no extra,
   # and its tests need no simulator
   "roboglot-caap",
+  "roboglot-robolab",
   # The one robot SDK dev carries, because it is the only way the xlerobot wire protocol is
   # exercised for real: tests/test_xlerobot_host.py runs Roboglot's client against a fake host
   # over loopback sockets. It is a small pure wheel on every platform CI runs, unlike torch
@@ -223,10 +227,11 @@ dev = [
 # `uv pip install roboglot` brings no robot and you choose the one you own, and `caap/` is
 # roboglot-caap, which is no robot and which the core imports only inside `roboglot caap`.
 [tool.uv.workspace]
-members = ["adapters/*", "caap"]
+members = ["adapters/*", "caap", "robolab"]
 
 [tool.uv.sources]
 roboglot-caap = { workspace = true }
+roboglot-robolab = { workspace = true }
 roboglot-microduck = { workspace = true }
 roboglot-lerobot = { workspace = true }
 roboglot-rosbridge = { workspace = true }
@@ -288,6 +293,7 @@ known-first-party = [
   "roboglot",
   "roboglot_alohamini",
   "roboglot_caap",
+  "roboglot_robolab",
   "roboglot_microduck",
   "roboglot_lerobot",
   "roboglot_open_duck",
@@ -341,6 +347,7 @@ files = [
     "roboglot",
     "adapters",
     "caap/src",
+    "robolab/src",
     "bridge",
     "hatch_build.py",
     "docs/assets",
