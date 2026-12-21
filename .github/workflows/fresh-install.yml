@@ -48,8 +48,9 @@ jobs:
           echo "PY=$(python_in)" >> "$GITHUB_ENV"
           editable=(-e .)
           for adapter in adapters/*/; do editable+=(-e "$adapter"); done
-          # roboglot-caap from the checkout, as the dev group has it, so its tests run here too
-          editable+=(-e "./caap")
+          # roboglot-caap and roboglot-robolab from the checkout, as the dev group has them, so
+          # their tests run here too
+          editable+=(-e "./caap" -e "./robolab")
           uv pip install --python "$(python_in)" "${editable[@]}" \
             pytest pytest-asyncio pytest-timeout pytest-xdist hatchling pyzmq opencv-python-headless
       - name: Which versions this run is about
