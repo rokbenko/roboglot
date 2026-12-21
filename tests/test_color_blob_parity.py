@@ -439,6 +439,7 @@ def test_nothing_roboglot_ships_to_a_laptop_imports_opencv() -> None:
         *(REPO / "roboglot").rglob("*.py"),
         *(REPO / "adapters").rglob("src/**/*.py"),
         *(REPO / "caap" / "src").rglob("*.py"),
+        *(REPO / "robolab" / "src").rglob("*.py"),
     ]
     assert len(shipped) > 200
     offenders = [

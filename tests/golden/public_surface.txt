@@ -635,6 +635,7 @@ extra     roboglot[open_duck]
 extra     roboglot[openai]
 extra     roboglot[openrouter]
 extra     roboglot[qwen]
+extra     roboglot[robolab]
 extra     roboglot[robots]
 extra     roboglot[rosarm]
 extra     roboglot[rosbridge]
@@ -650,3 +651,4 @@ package   roboglot-rosbridge
 package   roboglot-toddlerbot
 package   roboglot-xlerobot
 package   roboglot-caap
+package   roboglot-robolab

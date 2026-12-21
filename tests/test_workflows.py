@@ -37,6 +37,7 @@ JOBS = {
         "vendors",
         "packaging",
         "bridges",
+        "farend",
         "onboard",
         "policy",
         "workflows",
@@ -290,19 +291,21 @@ def test_every_file_built_is_checked_as_pypi_reads_it_and_installed_as_a_person_
     the other five adapters' wheels and the core's sdist were published as built, never installed,
     and `twine check` ran on no file. Every file is checked strictly, every wheel goes into one
     environment where each adapter's mock runs a task with the fake LLM, and the core installs from
-    its sdist too."""
+    its sdist too. roboglot-robolab's arm runs one there as well, named apart from the eight: its
+    wheel is installed, and it is none of the robots Roboglot publishes."""
     runs = _runs("packaging")
     (twine,) = [run for run in runs if "twine" in run]
     strict = r"uvx twine==\d+\.\d+\.\d+ check --strict dist/\*\.whl dist/\*\.tar\.gz"
     assert re.search(strict, twine), twine
     adapters = len(list((REPO / "adapters").glob("*/pyproject.toml")))
-    packages = 1 + adapters + 1  # the core, each adapter and roboglot-caap
-    counted = 'test "${#files[@]}" -eq 20'
-    assert counted in twine and 2 * packages == 20, "a wheel and an sdist each"
+    packages = 1 + adapters + 2  # the core, each adapter, roboglot-caap and roboglot-robolab
+    counted = 'test "${#files[@]}" -eq 22'
+    assert counted in twine and 2 * packages == 22, "a wheel and an sdist each"
     (every,) = [run for run in runs if "dist/*.whl" in run and "twine" not in run]
     for needed in ('"list-verbs"', '"--llm", "fake"', "hello-world.glot", "-lookout.glot"):
         assert needed in every, needed
     assert f"len(adapters) == {adapters}" in every
+    assert 'beside == ["robolab"]' in every and "[*adapters, *beside]" in every
     assert any("uv pip install --python from-sdist dist/roboglot-*.tar.gz" in run for run in runs)
 
 
@@ -323,6 +326,32 @@ def test_every_bridge_starts_on_the_python_a_jetson_has_with_nothing_installed()
         (pinned,) = re.findall(rf"\b{name}==(\S+)", tests)
         locked = f'name = "{name}"\nversion = "{pinned}"'
         assert locked in lock, f"{name} {pinned} is not the lock's"
+
+
+def test_the_far_end_of_robolab_runs_on_the_simulators_python_with_numpy_alone() -> None:
+    """`farend/` is the half of roboglot-robolab that runs inside the simulator's process, on
+    Python 3.11 in Isaac Sim 5, which Roboglot itself does not run on, so a line only 3.12 can read
+    would pass every other job and fail on the one machine it is for. The `farend` job installs
+    numpy and the lock's pytest and nothing else, puts the folder `farend` sits in on the path as
+    the simulator has it, and runs every test file that says it can run without Roboglot, which one
+    says by importing `farend` by that name where `roboglot_robolab` is not installed."""
+    runs = _runs("farend")
+    (tests,) = [run for run in runs if "-m pytest" in run]
+    assert "uv venv --python 3.11 " in tests and "--noconftest" in tests and "-c /dev/null" in tests
+    (installed,) = re.findall(r'uv pip install --python "\$RUNNER_TEMP/farend" (.+)', tests)
+    assert {what.split("==")[0] for what in installed.split()} == {"pytest", "numpy"}, installed
+    (pinned,) = re.findall(r"\bpytest==(\S+)", installed)
+    lock = (REPO / "uv.lock").read_text(encoding="utf-8")
+    assert f'name = "pytest"\nversion = "{pinned}"' in lock, f"pytest {pinned} is not the lock's"
+    (folder,) = re.findall(r'PYTHONPATH="\$GITHUB_WORKSPACE/([^"]+)"', tests)
+    assert (REPO / folder / "farend" / "__init__.py").is_file(), folder
+    named = set(re.findall(r"tests/(test_robolab_\w+\.py)", tests))
+    both = {
+        path.name
+        for path in (REPO / "tests").glob("test_robolab_*.py")
+        if re.search(r"^ +from farend\b", path.read_text(encoding="utf-8"), re.M)
+    }
+    assert both <= named, f"these run without Roboglot and the job leaves them out: {both - named}"
 
 
 def _is_a_page(script: str, path: str) -> bool:
@@ -395,15 +424,12 @@ def test_every_floor_is_installed_and_the_suite_runs_on_it() -> None:
     """The floors in pyproject.toml were never installed: `typer>=0.12` stood while the console sat
     on a private method of a Rich that came later. `lowest` installs every direct dependency at the
     lowest release it allows, the vendors' libraries among them and outside the lock on purpose, on
-    the oldest Python, requires the vendors' libraries, and runs the whole suite. roboglot-caap,
-    which the dev group asks for, is installed from the checkout, so nothing resolves it from
-    PyPI."""
+    the oldest Python, requires the vendors' libraries, and runs the whole suite."""
     job = _workflow("ci.yml")["jobs"]["lowest"]
     runs = _runs("lowest")
     (install,) = [run for run in runs if "--resolution lowest-direct" in run]
     assert f"uv venv --python {_declared_pythons()[0]} " in install
     assert '-e ".[all]"' in install and "adapters/*/" in install and "--group dev" in install
-    assert '-e "./caap"' in install
     assert not any("uv sync" in run for run in runs)
     assert job["env"]["ROBOGLOT_REQUIRE_SDKS"] == "1"
     suite = [run for run in runs if "-m pytest" in run]
@@ -412,16 +438,33 @@ def test_every_floor_is_installed_and_the_suite_runs_on_it() -> None:
     )
 
 
+def test_a_job_that_installs_with_no_lock_takes_every_package_from_the_checkout() -> None:
+    """`lowest` and the nightly install with no lock, so no workspace answers for a package the dev
+    group asks for: one neither names would come from PyPI, at another release or not at all. Each
+    installs every adapter's folder and every other member of the workspace, roboglot-caap and
+    roboglot-robolab, from the checkout."""
+    uv = tomllib.loads((REPO / "pyproject.toml").read_text(encoding="utf-8"))["tool"]["uv"]
+    beside = [member for member in uv["workspace"]["members"] if member != "adapters/*"]
+    assert beside == ["caap", "robolab"]
+    for name, job_id in (("ci.yml", "lowest"), ("fresh-install.yml", "fresh")):
+        runs = [step.get("run", "") for step in _workflow(name)["jobs"][job_id]["steps"]]
+        (install,) = [run for run in runs if "editable=(" in run]
+        assert 'for adapter in adapters/*/; do editable+=(-e "$adapter"); done' in install, name
+        for member in beside:
+            assert f'-e "./{member}"' in install, f"{name} {job_id} leaves {member} to PyPI"
+
+
 def test_coverage_goes_to_the_summary_and_an_artifact_and_gates_nothing() -> None:
     """The suite's coverage was measured nowhere. `coverage` runs it under pytest-cov in place of
     `test`'s cell on Linux and `.python-version`'s Python, puts each package's share in the job's
     summary and keeps the XML for a week, with its data outside the checkout, where the sdist
     would take it (#224). No number fails the job. roboglot-caap is measured by its source alone,
-    since its evidence holds programs nothing here runs."""
+    since its evidence holds programs nothing here runs, and roboglot-robolab by its own."""
     runs = _runs("coverage")
     assert any("COVERAGE_FILE=$RUNNER_TEMP/" in run for run in runs)
     suite = [run for run in runs if "pytest" in run]
-    assert suite and all("--cov=caap/src " in run for run in suite), suite
+    for source in ("--cov=caap/src ", "--cov=robolab/src "):
+        assert suite and all(source in run for run in suite), suite
     assert not any("--cov-fail-under" in run or "fail_under" in run for run in runs)
     assert any("$GITHUB_STEP_SUMMARY" in run for run in runs)
     (upload,) = [

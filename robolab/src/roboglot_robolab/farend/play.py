@@ -1,0 +1,837 @@
+"""One episode of the small world: the hand and what it meets, the pictures and the verdict.
+
+`World` knows of no socket and no clock. `world.py` is the program around it.
+
+**What it does like the simulator.** The arm follows its targets late and no faster than it can,
+in both action spaces. What the fingers, the palm or a held thing meet stops them or is pushed:
+nothing goes through the table or through another thing, so a move that ends inside something is
+read short of it. The gripper closes in time, stops at the width of what it caught and reads that
+width. The cameras are the two the tools use, where RoboLab has them, with its names and lenses.
+
+**What it does by rule and not by physics.** Nothing here has a mass, a friction or an inertia.
+
+- A thing is caught where the pads can stand flat on two of its faces: faces that look along the
+  way the pads close within `ALIGNED_RAD`, with enough of each between them. It then turns into line
+  with the pads and is held without slipping until they open. Anything else between them is pushed
+  out sideways, and they close on nothing.
+- What a finger or a held thing meets from the side slides, turning about its own middle, and takes
+  along what stands on it. Pushed high above a narrow foot it tips over.
+- What is let go falls straight down, lands flat on the side nearest to down and does not bounce.
+  With nothing under its middle it tips off the edge, once for each edge.
+- Only the hand touches: the arm's links pass through everything.
+
+Its numbers for speed, lag and the gripper are from reading and wait for the simulator (Gate 0).
+Standard library and numpy, Python 3.11 on.
+"""
+
+from __future__ import annotations
+
+import math
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
+from itertools import pairwise
+from typing import Protocol
+
+import numpy as np
+
+from .geometry import (
+    DOWN,
+    PAD_CLOSURE,
+    PAD_GAP_M,
+    angle_between,
+    as_pose,
+    base_for_point,
+    camera_from_opengl,
+    matrix,
+    pad_forward,
+    pad_gap,
+    pose_matrix,
+    slerp,
+)
+from .render import Shape, picture
+from .solids import (
+    TOUCH_M,
+    Contact,
+    Placed,
+    Planes,
+    beyond,
+    box,
+    outline_of,
+    overlap,
+    shared,
+    side,
+)
+from .solids import area as area_of
+from .tabletop import FLOOR_M, STONE, TABLE, TABLE_THICK_M, TASKS, WOOD, Body, Task, about, lay
+from .wirecodec import TARGET_WIDTH, Camera, CameraSpec, State
+
+# ── the arm, by reading ──────────────────────────────────────────────────────────────────────
+
+STEP_S = 1.0 / 15.0
+"""One control step: RoboLab steps its DROID at 15 Hz."""
+SUBSTEPS = 4
+"""What a control step is cut into here, so that nothing jumps over what it should meet."""
+LAG_S = 0.2
+"""How far behind its target the arm runs: damping over stiffness of RoboLab's arm drives, 80 over
+400 (robolab/robots/droid.py), which is the time constant of a drive that is all damping."""
+TOOL_SPEED_M_S = 1.0
+TOOL_TURN_RAD_S = 2.6
+"""The most the hand does in `abs_ik`: about what the joints' own limits leave it in mid reach."""
+JOINT_SPEED_RAD_S = np.array([2.175] * 4 + [2.61] * 3)
+"""The joints' velocity limits (robolab/robots/droid.py)."""
+GRIPPER_S = 0.6
+"""From open to closed: 85 mm at the 2F-85's 150 mm/s (its datasheet)."""
+START_Q = np.array([0.0, -math.pi / 5, 0.0, -4 * math.pi / 5, 0.0, 3 * math.pi / 5, 0.0])
+"""Where an episode's arm starts (robolab/robots/droid.py)."""
+GRAVITY_M_S2 = 9.81
+
+# ── the hand, in `base_link`'s axes: x ahead, y the way the pads part ────────────────────────
+
+PALM_AHEAD_M = 0.092
+PALM_SIZE = (PALM_AHEAD_M, 0.096, 0.074)
+PALM = box(PALM_SIZE, (PALM_AHEAD_M / 2, 0.0, 0.0))
+"""The gripper's housing up to the palm (the 2F-85's drawing, rounded to a box)."""
+PAD_BACK_M, PAD_TIP_M = 0.024, 0.020
+"""How far a pad reaches behind the pads' midpoint and, with the fingertip, ahead of it."""
+PAD_WIDE_M = 0.022
+FINGER_M = 0.013
+"""How thick a finger is behind its pad."""
+FINGER = box((PAD_BACK_M + PAD_TIP_M, FINGER_M, PAD_WIDE_M))
+
+ALIGNED_RAD = math.radians(15.0)
+"""How far from square to the pads a face may be and still be caught flat."""
+ENOUGH_M = 0.008
+"""How much of a face has to lie against a pad, along it and across it, or half the face where
+that is less."""
+
+# ── contact ──────────────────────────────────────────────────────────────────────────────────
+
+TRIES = 24
+"""How often one move is put right before it is given up and the hand stays where it was."""
+LEVEL = 0.7
+"""How level the way out of a contact has to be for a thing to slide that way: the cosine of 45
+degrees. Met from above or from below, it does not move and the hand stops."""
+GRIP_ON_TABLE = 0.5
+"""A thing pushed higher above its foot than half its width over this tips instead of sliding."""
+EDGE_M = 1e-3
+"""How far past an edge what tips over it comes down."""
+MOST_TIPS = 8
+"""After this many it lies as it is: two edges could otherwise pass it back and forth."""
+
+# ── the cameras (robolab/variations/camera.py and robolab/robots/droid.py) ───────────────────
+
+WIDTH, HEIGHT = 1280, 720
+SHOULDER, WRIST = "over_shoulder_left_camera", "wrist_cam"
+"""RoboLab's names for the two observation terms."""
+APERTURE = (5.376, 3.024)
+FOCAL = {SHOULDER: 2.1, WRIST: 2.8}
+SHOULDER_POSE = camera_from_opengl(
+    np.array([0.05, 0.57, 0.66]), np.array([-0.393, -0.195, 0.399, 0.805])
+)
+"""In the robot's frame, on the left and looking right and down over the table."""
+WRIST_POSE = camera_from_opengl(
+    np.array([0.011, -0.031, -0.074]), np.array([-0.420, 0.570, 0.576, -0.409])
+)
+"""In `base_link`'s axes, so it moves with the hand."""
+CAMERAS = (CameraSpec(SHOULDER, WIDTH, HEIGHT), CameraSpec(WRIST, WIDTH, HEIGHT))
+
+HOUSING, KNUCKLE, RUBBER = (0.20, 0.21, 0.23), (0.32, 0.33, 0.36), (0.12, 0.12, 0.13)
+ARM, JOINT = (0.90, 0.91, 0.93), (0.62, 0.65, 0.70)
+LINK_M = (0.062, 0.060, 0.058, 0.055, 0.050, 0.046, 0.044, 0.042)
+"""How thick the arm's links are drawn, from the base to the wrist."""
+
+
+def intrinsics(name: str) -> np.ndarray:
+    """The camera's matrix, in pixels, as Isaac Lab derives it from the lens and the film."""
+    fx, fy = FOCAL[name] / APERTURE[0] * WIDTH, FOCAL[name] / APERTURE[1] * HEIGHT
+    return np.array([[fx, 0.0, WIDTH / 2], [0.0, fy, HEIGHT / 2], [0.0, 0.0, 1.0]])
+
+
+class Arm(Protocol):
+    """What the world asks of `kinematics.py`."""
+
+    def forward(self, q: np.ndarray) -> np.ndarray:
+        """`base_link`'s pose at these joints."""
+        ...
+
+    def inverse(self, pose: np.ndarray, seed: np.ndarray) -> np.ndarray:
+        """Joints for a pose, from `seed` on, or a `ValueError` where there are none."""
+        ...
+
+    def link_points(self, q: np.ndarray) -> np.ndarray:
+        """Points down the arm from its base to its flange."""
+        ...
+
+
+@dataclass
+class _Caught:
+    """What of one thing lies between the pads."""
+
+    parts: list[int] = field(default_factory=list)
+    """Which of its prisms."""
+    faces: list[list[np.ndarray]] = field(default_factory=list)
+    """For each of those, what of each of its faces is there, in the hand's axes."""
+
+    @property
+    def corners(self) -> np.ndarray:
+        return np.vstack([face for faces in self.faces for face in faces])
+
+
+Kept = Mapping[str, tuple[np.ndarray, np.ndarray, frozenset[str]]]
+
+
+class World:
+    """One episode: a task's things on the table, the hand, the pictures and the verdict.
+
+    `step` is one control step, and whoever calls it decides when. The verdict (`success`) and the
+    things themselves (`things`) are for whoever runs the episode and for tests, and go on no
+    wire."""
+
+    def __init__(
+        self,
+        task: Task | str,
+        *,
+        seed: int = 0,
+        run: int = 0,
+        action_space: str = "abs_ik",
+        noise: Sequence[float] | None = None,
+        time_limit_s: float | None = None,
+        arm: Arm | None = None,
+        step_s: float = STEP_S,
+    ) -> None:
+        self.task = TASKS[task] if isinstance(task, str) else task
+        self.action_space = action_space
+        self.step_s = step_s
+        self.time_limit_s = self.task.time_limit_s if time_limit_s is None else time_limit_s
+        self.limit_steps = max(1, math.ceil(self.time_limit_s / step_s - 1e-9))
+        self.things: dict[str, Body] = lay(self.task, seed=seed, run=run, noise=noise)
+        self.arm = arm
+        if action_space == "joint" and arm is None:
+            raise ValueError("targets in joints need the arm's kinematics")
+        self.q = START_Q.copy()
+        self.tool = as_pose(
+            arm.forward(self.q)
+            if arm is not None
+            else base_for_point(np.array([0.42, 0.0, 0.30]), DOWN, pad_forward(0.0))
+        )
+        self.closure = 0.0
+        self.steps = 0
+        self.success = False
+        self._held: dict[str, tuple[np.ndarray, np.ndarray]] = {}
+        """What the pads hold and what stands on it: each one's place and turn in the hand."""
+        self._restless = True
+
+    # ── what whoever runs it asks ────────────────────────────────────────────────────────────
+
+    @property
+    def over(self) -> bool:
+        """Whether the episode has ended: done, or out of time."""
+        return self.success or self.steps >= self.limit_steps
+
+    @property
+    def held(self) -> tuple[str, ...]:
+        """What is in the hand, with what stands on it."""
+        return tuple(self._held)
+
+    def state(self) -> State:
+        return State(
+            t=self.steps * self.step_s,
+            steps=self.steps,
+            tool=self.tool.copy(),
+            q=self.q.copy(),
+            gripper=self.closure,
+        )
+
+    def step(self, target: Sequence[float] | np.ndarray) -> State:
+        """One control step towards `target`, a row as the wire has it."""
+        row = np.asarray(target, dtype=np.float64)
+        if row.shape != (TARGET_WIDTH,) or not np.isfinite(row).all():
+            raise ValueError(f"a target is {TARGET_WIDTH} finite numbers, not {row.tolist()}")
+        if self.over:
+            return self.state()
+        closing = bool(row[7] > 0.5)
+        started, dt = (self.tool.copy(), self.q.copy()), self.step_s / SUBSTEPS
+        joints = self.q.copy()
+        for _ in range(SUBSTEPS):
+            self._work_gripper(closing, dt)
+            if self.action_space == "joint":
+                joints = _later(joints, row[:7], dt)
+                assert self.arm is not None
+                wanted = as_pose(self.arm.forward(joints))
+            else:
+                wanted = _towards(self.tool, as_pose(row[:7]), dt)
+            self._advance(wanted, self.closure)
+            self._settle(dt)
+        self._bend(started, joints)
+        self.steps += 1
+        if not self._restless:
+            self.success = self.task.done(self.things)
+        return self.state()
+
+    def look(self, names: Sequence[str] | None = None) -> list[Camera]:
+        """The pictures of now, of these cameras or of both."""
+        wanted = [c for c in CAMERAS if names is None or c.name in names]
+        shapes = self.shapes() if wanted else []
+        out = []
+        for spec in wanted:
+            pose = SHOULDER_POSE.copy()
+            if spec.name == WRIST:
+                pose = pose_matrix(self.tool) @ WRIST_POSE
+            k = intrinsics(spec.name)
+            rgb, depth = picture(shapes, pose, k, spec.width, spec.height)
+            out.append(Camera(name=spec.name, rgb=rgb, depth=depth, k=k, pose=pose))
+        return out
+
+    def shapes(self) -> list[Shape]:
+        """Everything there is to see, where it is now."""
+        x0, x1, y0, y1 = TABLE
+        table = Shape(
+            "box",
+            ((x1 - x0) / 2, (y1 - y0) / 2, TABLE_THICK_M / 2),
+            np.eye(3),
+            np.array([(x0 + x1) / 2, (y0 + y1) / 2, -TABLE_THICK_M / 2]),
+            WOOD,
+            grain=True,
+        )
+        floor = Shape("box", (6.0, 6.0, 0.05), np.eye(3), np.array([0, 0, FLOOR_M - 0.05]), STONE)
+        out = [floor, table]
+        for thing in self.things.values():
+            out += thing.shapes()
+        return out + self._hand_shapes() + self._arm_shapes()
+
+    def _hand_shapes(self) -> list[Shape]:
+        turn, at = matrix(self.tool[3:]), self.tool[:3]
+        ahead, half_gap = pad_forward(self.closure), pad_gap(self.closure) / 2
+
+        def part(
+            size: tuple[float, float, float],
+            middle: tuple[float, float, float],
+            colour: tuple[float, float, float],
+            lean: float = 0.0,
+        ) -> Shape:
+            own = turn @ about(np.array([0.0, 0.0, 1.0]), lean) if lean else turn
+            half = (size[0] / 2, size[1] / 2, size[2] / 2)
+            return Shape("box", half, own, turn @ np.array(middle) + at, colour)
+
+        out = [part(PALM_SIZE, (PALM_AHEAD_M / 2, 0.0, 0.0), HOUSING)]
+        long = PAD_BACK_M + PAD_TIP_M
+        middle = ahead + (PAD_TIP_M - PAD_BACK_M) / 2
+        for s in (-1.0, 1.0):
+            finger_y = s * (half_gap + FINGER_M / 2)
+            out.append(part((long, FINGER_M, PAD_WIDE_M), (middle, finger_y, 0.0), KNUCKLE))
+            pad_y = s * (half_gap + 0.0010)
+            out.append(part((0.036, 0.0024, PAD_WIDE_M + 0.001), (ahead, pad_y, 0.0), RUBBER))
+            x0, y0 = 0.070, 0.052
+            x1, y1 = ahead - PAD_BACK_M + 0.006, half_gap + FINGER_M / 2 + 0.004
+            lean = math.atan2(s * (y1 - y0), x1 - x0)
+            size = (math.hypot(x1 - x0, y1 - y0) + 0.012, 0.012, 0.027)
+            out.append(part(size, ((x0 + x1) / 2, s * (y0 + y1) / 2, 0.0), HOUSING, lean))
+        return out
+
+    def _arm_shapes(self) -> list[Shape]:
+        if self.arm is None:
+            points = _reaching(self.tool)
+        else:
+            points = np.asarray(self.arm.link_points(self.q), dtype=np.float64)
+        out: list[Shape] = []
+        for i, (a, b) in enumerate(pairwise(points)):
+            long = float(np.linalg.norm(b - a))
+            thick = LINK_M[min(i, len(LINK_M) - 1)]
+            if long > 1e-6:
+                turn = _along((b - a) / long)
+                out.append(Shape("cylinder", (thick, long / 2), turn, (a + b) / 2, ARM))
+            if i > 0:
+                out.append(Shape("ball", (thick * 1.12,), np.eye(3), a, JOINT))
+        return out
+
+    # ── the arm ──────────────────────────────────────────────────────────────────────────────
+
+    def _bend(self, started: tuple[np.ndarray, np.ndarray], joints: np.ndarray) -> None:
+        """Bring the joints to where the hand is, and the hand back to where the joints can be."""
+        if self.arm is None:
+            return
+        if self.action_space == "joint" and np.allclose(
+            self.tool, as_pose(self.arm.forward(joints)), atol=1e-9
+        ):
+            self.q = joints
+            return
+        tool, q = started
+        wanted, share, step = self.tool.copy(), 1.0, 0.5
+        reached = started
+        for _ in range(6):
+            pose = np.concatenate(
+                (tool[:3] + share * (wanted[:3] - tool[:3]), slerp(tool[3:], wanted[3:], share))
+            )
+            try:
+                reached = (pose, np.asarray(self.arm.inverse(pose, q), dtype=np.float64))
+            except ValueError:
+                share -= step
+            else:
+                if share >= 1.0:
+                    break
+                share += step
+            step /= 2
+        pose, self.q = reached
+        self._arrive(pose, self.closure)
+
+    def _arrive(self, pose: np.ndarray, closure: float) -> None:
+        """The hand is at `pose`, and what it holds with it."""
+        self.tool, self.closure = pose, closure
+        if self._held:
+            turn = matrix(pose[3:])
+            for name, (at, own) in self._held.items():
+                self.things[name].put(turn @ at + pose[:3], turn @ own)
+
+    # ── what the hand meets ──────────────────────────────────────────────────────────────────
+
+    def _hand(self, pose: np.ndarray, closure: float) -> list[Placed]:
+        """The solids of the hand and of what it holds, at a pose."""
+        turn, at = matrix(pose[3:]), pose[:3]
+        out = [Placed.of(PALM, turn, at)]
+        ahead = pad_forward(closure) + (PAD_TIP_M - PAD_BACK_M) / 2
+        off = pad_gap(closure) / 2 + FINGER_M / 2
+        out += [Placed.of(FINGER, turn, at + turn @ (ahead, s * off, 0.0)) for s in (-1.0, 1.0)]
+        for name, (place, own) in self._held.items():
+            held_turn, held_at = turn @ own, turn @ place + at
+            out += [Placed.of(p, held_turn, held_at) for p in self.things[name].prisms]
+        return out
+
+    def _advance(self, wanted: np.ndarray, closure: float) -> bool:
+        """Bring the hand to `wanted`, or as near as what it meets lets it. False where it stayed.
+
+        What it meets from the side moves out of its way, and out of the rest it moves back."""
+        before = self._hand(self.tool, self.closure)
+        kept = self._kept()
+        pose = wanted.copy()
+        for _ in range(TRIES):
+            parts = self._hand(pose, closure)
+            sunk = _sunk(parts)
+            if sunk > TOUCH_M:
+                pose[2] += sunk
+                continue
+            met = self._met(parts, before)
+            if met is None:
+                self._arrive(pose, closure)
+                return True
+            body, part, contact = met
+            if not self._push(body, part, contact):
+                pose[:3] -= contact.normal * contact.depth
+        self._restore(kept)
+        return False
+
+    def _kept(self) -> Kept:
+        return {name: (b.at, b.turn, b.on) for name, b in self.things.items()}
+
+    def _restore(self, kept: Kept) -> None:
+        for name, (at, turn, on) in kept.items():
+            self.things[name].put(at, turn)
+            self.things[name].on = on
+
+    def _met(
+        self, parts: Sequence[Placed], before: Sequence[Placed]
+    ) -> tuple[Body, Placed, Contact] | None:
+        """The deepest of what the hand is in."""
+        worst: tuple[Body, Placed, Contact] | None = None
+        for body in self.things.values():
+            if body.name in self._held:
+                continue
+            for part, was in zip(parts, before, strict=True):
+                if float(np.linalg.norm(part.middle - body.at)) > part.reach + body.reach:
+                    continue
+                for prism in body.placed:
+                    contact = overlap(part, prism, was.corners)
+                    if contact and (worst is None or contact.depth > worst[2].depth):
+                        worst = (body, part, contact)
+        return worst
+
+    def _push(
+        self, body: Body, part: Placed, contact: Contact, chain: frozenset[str] = frozenset()
+    ) -> bool:
+        """Slide a thing out of `part`, with what stands on it and whatever it runs into. False
+        where it cannot, and then nothing has moved."""
+        flat = math.hypot(contact.normal[0], contact.normal[1])
+        if flat < LEVEL or len(chain) > 6:
+            return False
+        level = contact.normal[:2] / flat
+        depth = contact.depth / flat + TOUCH_M / 2
+        middle = float(body.at @ side(contact.normal))
+        low, high = contact.span
+        lever = min(0.0, high - middle) + max(0.0, low - middle)
+        foot = float((body.outline() @ level).max() - body.at[:2] @ level)
+        if max(part.low, body.low) - body.low > foot / GRIP_ON_TABLE and not chain:
+            self._tip(body, level, body.at[:2] + level * foot, body.low)
+            return True
+        spin = body.spin()
+        travel = depth / (1.0 + lever * lever / spin)
+        yaw = max(-0.5, min(0.5, -travel * lever / spin))
+        kept = self._kept()
+        moved = self._with_riders(body, chain)
+        was = {name: [p.corners for p in self.things[name].placed] for name in moved}
+        turn = about(np.array([0.0, 0.0, 1.0]), yaw)
+        pivot, shift = body.at.copy(), np.array([level[0] * travel, level[1] * travel, 0.0])
+        for name in moved:
+            thing = self.things[name]
+            thing.put(turn @ (thing.at - pivot) + pivot + shift, turn @ thing.turn)
+        self._restless = True
+        if self._clear(moved, was, chain | moved):
+            return True
+        self._restore(kept)
+        return False
+
+    def _with_riders(self, body: Body, chain: frozenset[str]) -> frozenset[str]:
+        """A thing and everything that stands on it."""
+        moved = {body.name}
+        grew = True
+        while grew:
+            grew = False
+            for other in self.things.values():
+                if other.name not in moved and other.name not in chain and other.on & moved:
+                    moved.add(other.name)
+                    grew = True
+        return frozenset(moved)
+
+    def _clear(
+        self, moved: frozenset[str], was: Mapping[str, list[np.ndarray]], chain: frozenset[str]
+    ) -> bool:
+        """Push on whatever the things that just moved ran into."""
+        for name in sorted(moved):
+            thing = self.things[name]
+            for other in self.things.values():
+                if other.name in chain or other.name in self._held:
+                    continue
+                if float(np.linalg.norm(other.at - thing.at)) > thing.reach + other.reach:
+                    continue
+                for part, corners in zip(thing.placed, was[name], strict=True):
+                    for i in range(len(other.prisms)):
+                        contact = overlap(part, other.placed[i], corners)
+                        if contact and not self._push(other, part, contact, chain):
+                            return False
+        return True
+
+    # ── the pads ─────────────────────────────────────────────────────────────────────────────
+
+    def _work_gripper(self, closing: bool, dt: float) -> None:
+        """Close or open for this long, catch what is between the pads, or let it go."""
+        if not closing and self._held:
+            self._let_go()
+        if self._held or self.closure == float(closing):
+            return
+        stride = dt / GRIPPER_S
+        closure = min(1.0, self.closure + stride) if closing else max(0.0, self.closure - stride)
+        if closing:
+            closure = self._squeeze(closure)
+        self._advance(self.tool, closure)
+
+    def _window(self, closure: float) -> Planes:
+        """The room the pads sweep as they close, but for where they are along it."""
+        turn, at = matrix(self.tool[3:]), self.tool[:3]
+        ahead = pad_forward(closure)
+        planes = [
+            (turn[:, 0], ahead + PAD_TIP_M),
+            (-turn[:, 0], PAD_BACK_M - ahead),
+            (turn[:, 2], PAD_WIDE_M / 2),
+            (-turn[:, 2], PAD_WIDE_M / 2),
+        ]
+        return [(n, d + float(n @ at)) for n, d in planes]
+
+    def _between(self, closure: float) -> dict[str, _Caught]:
+        """What of each thing lies between the pads."""
+        turn, at = matrix(self.tool[3:]), self.tool[:3]
+        half = pad_gap(self.closure) / 2
+        middle = at + turn[:, 0] * pad_forward(closure)
+        window = self._window(closure)
+        found: dict[str, _Caught] = {}
+        for body in self.things.values():
+            if float(np.linalg.norm(body.at - middle)) > body.reach + half + 2 * PAD_BACK_M:
+                continue
+            caught = _Caught()
+            for i, prism in enumerate(body.placed):
+                faces = [(face - at) @ turn for face in prism.within(window)]
+                corners = np.vstack(faces)
+                if len(corners) and corners[:, 1].min() < half and corners[:, 1].max() > -half:
+                    caught.parts.append(i)
+                    caught.faces.append(faces)
+            if caught.parts:
+                found[body.name] = caught
+        return found
+
+    def _squeeze(self, closure: float) -> float:
+        """Bring the pads to `closure`, or to where they stop on what is between them."""
+        for _ in range(len(self.things) + 1):
+            gap = pad_gap(closure)
+            caught = self._between(closure)
+            if not caught:
+                return closure
+            low = min(float(c.corners[:, 1].min()) for c in caught.values())
+            high = max(float(c.corners[:, 1].max()) for c in caught.values())
+            if high - low < gap:
+                shift = min(0.0, gap / 2 - high) + max(0.0, -gap / 2 - low)
+                if abs(shift) <= TOUCH_M:
+                    return closure
+                moved = all(self._slide(self.things[name], (0.0, shift)) for name in caught)
+                return closure if moved else self.closure
+            faces = {name: self._stands_flat(name, what) for name, what in caught.items()}
+            held = {name: face for name, face in faces.items() if face is not None}
+            if len(held) == len(caught) and closure < 1.0:
+                return self._catch(held, closure)
+            for name in caught.keys() - held.keys():
+                if not self._slide(self.things[name], (_aside(caught[name].corners), 0.0)):
+                    return self.closure
+            if closure >= 1.0:
+                return closure
+        return self.closure
+
+    def _slide(self, body: Body, by: tuple[float, float]) -> bool:
+        """Move a thing by this much along the hand's z and y, on the level it stands on."""
+        turn = matrix(self.tool[3:])
+        way = turn[:, 2] * by[0] + turn[:, 1] * by[1]
+        far = float(np.linalg.norm(way))
+        if far < 1e-9:
+            return True
+        normal = way / far
+        middle = float(body.at @ side(normal))
+        pads = Placed.of(FINGER, turn, self.tool[:3] + turn[:, 0] * pad_forward(self.closure))
+        return self._push(body, pads, Contact(depth=far, normal=normal, span=(middle, middle)))
+
+    def _stands_flat(self, name: str, caught: _Caught) -> np.ndarray | None:
+        """The way the face looks that the pad on the hand's left would stand on, where both pads
+        would stand flat and on enough of a face, or None."""
+        body, turn = self.things[name], matrix(self.tool[3:])
+        found: list[np.ndarray] = []
+        for sign in (1.0, -1.0):
+            furthest, flat = -math.inf, None
+            for i, faces in zip(caught.parts, caught.faces, strict=True):
+                placed = body.placed[i]
+                for loop, out, face in zip(
+                    placed.prism.loops, placed.prism.outward, faces, strict=True
+                ):
+                    looks = body.turn @ out
+                    if not len(face) or sign * float(looks @ turn[:, 1]) < math.cos(ALIGNED_RAD):
+                        continue
+                    far = float((sign * face[:, 1]).max())
+                    if far > furthest:
+                        whole = np.ptp(placed.corners[loop] @ turn, axis=0)
+                        enough = np.minimum(ENOUGH_M, whole / 2) - 1e-9
+                        spans = np.ptp(face, axis=0)
+                        good = spans[0] >= enough[0] and spans[2] >= enough[2]
+                        furthest, flat = far, looks if good else None
+            if flat is None:
+                return None
+            found.append(flat)
+        return found[0]
+
+    def _catch(self, faces: Mapping[str, np.ndarray], closure: float) -> float:
+        """Turn what is between the pads into line, put it in their middle, and hold it."""
+        turn, at = matrix(self.tool[3:]), self.tool[:3]
+        pivot = at + turn[:, 0] * pad_forward(closure)
+        for name, face in faces.items():
+            body = self.things[name]
+            axis = np.cross(face, turn[:, 1])
+            size = float(np.linalg.norm(axis))
+            if size > 1e-9:
+                lined = about(axis / size, math.atan2(size, float(face @ turn[:, 1])))
+                body.put(lined @ (body.at - pivot) + pivot, lined @ body.turn)
+        ys = np.concatenate([c.corners[:, 1] for c in self._between(closure).values()])
+        width = float(ys.max() - ys.min())
+        off = turn[:, 1] * (-(float(ys.max()) + float(ys.min())) / 2)
+        taken: set[str] = set()
+        for name in faces:
+            taken |= self._with_riders(self.things[name], frozenset())
+        for name in sorted(taken):
+            body = self.things[name]
+            body.put(body.at + off)
+            body.on, body.speed = frozenset(), 0.0
+            self._held[name] = (turn.T @ (body.at - at), turn.T @ body.turn)
+        self._restless = True
+        return float(np.interp(width, PAD_GAP_M[::-1], PAD_CLOSURE[::-1]))
+
+    def _let_go(self) -> None:
+        names = list(self._held)
+        self._held.clear()
+        for name in names:
+            body = self.things[name]
+            body.put(body.at, body.flat())
+            body.speed, body.tips = 0.0, 0
+        for name in names:
+            self._lift_out(self.things[name])
+        self._restless = True
+
+    # ── what nothing holds ───────────────────────────────────────────────────────────────────
+
+    def _settle(self, dt: float) -> None:
+        """Let everything that stands on nothing fall, land, or tip, for this long."""
+        if not self._restless:
+            return
+        moving = False
+        for body in sorted(self.things.values(), key=lambda b: b.low):
+            if body.name in self._held:
+                continue
+            under = self._under(body)
+            drop = min(u[0] for u in under)
+            if drop > TOUCH_M:
+                body.on = frozenset()
+                body.speed += GRAVITY_M_S2 * dt
+                fall = min(drop, body.speed * dt)
+                body.rise(-fall)
+                moving = True
+                if fall < drop:
+                    continue
+            elif abs(drop) > 1e-9:
+                body.rise(-drop)
+            body.speed = 0.0
+            holds = [u for u in under if u[0] <= drop + 1e-3]
+            foot = outline_of(np.vstack([u[2] for u in holds]))
+            out, edge = beyond(foot, body.at[:2])
+            if out > 0 and body.tips < MOST_TIPS:
+                way = body.at[:2] - edge
+                far = float(np.linalg.norm(way))
+                level = way / far if far > 1e-9 else np.array([1.0, 0.0])
+                self._tip(body, level, edge, body.low)
+                moving = True
+                continue
+            body.on, body.tips = frozenset(u[1] for u in holds), 0
+        self._restless = moving
+
+    def _under(self, body: Body) -> list[tuple[float, str, np.ndarray]]:
+        """What lies below a thing: how far below, whose it is, and the patch they share."""
+        found: list[tuple[float, str, np.ndarray]] = []
+        x0, x1, y0, y1 = TABLE
+        top = np.array([[x0, y0], [x1, y0], [x1, y1], [x0, y1]])
+        for part, outline in zip(body.placed, body.outlines, strict=True):
+            low = part.low
+            if low > -3e-3:
+                patch = shared(outline, top)
+                if area_of(patch) > 1e-7:
+                    found.append((low, "table", patch))
+            found.append((low - FLOOR_M, "floor", outline))
+            for other in self.things.values():
+                if other is body or other.name in self._held:
+                    continue
+                for step, there in zip(other.placed, other.outlines, strict=True):
+                    drop = low - step.high
+                    if drop < -3e-3:
+                        continue
+                    patch = shared(outline, there)
+                    if area_of(patch) > 1e-7:
+                        found.append((drop, other.name, patch))
+        return found
+
+    def _tip(self, body: Body, level: np.ndarray, edge: np.ndarray, height: float) -> None:
+        """Send a thing over an edge at `edge`, towards `level`: onto its side where there is
+        room to turn below it, and as it stands where the step is low."""
+        body.tips += 1
+        deep = height - self._floor_at(np.append(edge + level * 2 * EDGE_M, height), body)
+        outline = body.outline()
+        wide = float((outline @ level).max() - body.at[:2] @ level)
+        if deep > 0.8 * wide or deep <= TOUCH_M:
+            body.put(body.at, about(np.array([-level[1], level[0], 0.0]), math.pi / 2) @ body.turn)
+            body.put(body.at, body.flat())
+            outline = body.outline()
+        behind = float(body.at[:2] @ level - (outline @ level).min())
+        spot = edge + level * (behind + EDGE_M)
+        body.put(np.array([spot[0], spot[1], body.at[2] + height - body.low]))
+        body.on, body.speed = frozenset(), 0.0
+        self._lift_out(body)
+        self._restless = True
+
+    def _floor_at(self, point: np.ndarray, but: Body) -> float:
+        """How high the highest thing under a point is."""
+        x0, x1, y0, y1 = TABLE
+        best = 0.0 if x0 <= point[0] <= x1 and y0 <= point[1] <= y1 else FLOOR_M
+        for other in self.things.values():
+            if other is but or other.name in self._held:
+                continue
+            for part, outline in zip(other.placed, other.outlines, strict=True):
+                if best < part.high <= point[2] + TOUCH_M and beyond(outline, point)[0] < 0:
+                    best = part.high
+        return best
+
+    def _lift_out(self, body: Body) -> None:
+        """Raise a thing until it is in nothing, from where it falls again."""
+        for _ in range(TRIES):
+            up = max(0.0, _sunk(body.placed))
+            for other in self.things.values():
+                if other is body or other.name in self._held:
+                    continue
+                if float(np.linalg.norm(other.at - body.at)) > body.reach + other.reach:
+                    continue
+                for part in body.placed:
+                    for step in other.placed:
+                        if overlap(part, step):
+                            up = max(up, step.high - part.low)
+            if up <= TOUCH_M:
+                return
+            body.rise(up)
+
+
+# ── the arithmetic of a move ─────────────────────────────────────────────────────────────────
+
+
+def _towards(tool: np.ndarray, goal: np.ndarray, dt: float) -> np.ndarray:
+    """Where the hand is after `dt` on its way to `goal`: late, and no faster than it can."""
+    share = 1.0 - math.exp(-dt / LAG_S)
+    step = share * (goal[:3] - tool[:3])
+    far = float(np.linalg.norm(step))
+    if far > TOOL_SPEED_M_S * dt:
+        step *= TOOL_SPEED_M_S * dt / far
+    angle = angle_between(tool[3:], goal[3:])
+    turn = 0.0 if angle < 1e-12 else min(share, TOOL_TURN_RAD_S * dt / angle)
+    return np.concatenate((tool[:3] + step, slerp(tool[3:], goal[3:], turn)))
+
+
+def _later(q: np.ndarray, goal: np.ndarray, dt: float) -> np.ndarray:
+    """The joints after `dt` on their way to `goal`."""
+    step = (1.0 - math.exp(-dt / LAG_S)) * (goal - q)
+    return q + np.clip(step, -JOINT_SPEED_RAD_S * dt, JOINT_SPEED_RAD_S * dt)
+
+
+def _sunk(parts: Sequence[Placed]) -> float:
+    """How deep the deepest corner of these is in the table, or under the floor beside it."""
+    corners = np.vstack([p.corners for p in parts])
+    x0, x1, y0, y1 = TABLE
+    x, y, z = corners.T
+    over = (x >= x0) & (x <= x1) & (y >= y0) & (y <= y1)
+    return float((np.where(over, 0.0, FLOOR_M) - z).max())
+
+
+def _aside(corners: np.ndarray) -> float:
+    """The shorter way along the hand's z out from between the pads."""
+    low, high = float(corners[:, 2].min()), float(corners[:, 2].max())
+    half = PAD_WIDE_M / 2 + EDGE_M
+    up, down = half - low, -half - high
+    return up if up <= -down else down
+
+
+def _reaching(tool: np.ndarray) -> np.ndarray:
+    """Points down an arm that is only drawn: a shoulder, one elbow kept high, and the wrist."""
+    shoulder, flange = np.array([0.0, 0.0, 0.333]), tool[:3]
+    wrist = flange - matrix(tool[3:])[:, 0] * 0.12
+    upper, lower = 0.33, 0.40
+    run = wrist - shoulder
+    far = min(float(np.linalg.norm(run)), upper + lower - 1e-6)
+    run = run / float(np.linalg.norm(run))
+    along = (upper**2 - lower**2 + far**2) / (2 * far)
+    high = np.array([0.0, 0.0, 1.0]) - run * run[2]
+    high = high / max(1e-6, float(np.linalg.norm(high)))
+    elbow = shoulder + run * along + high * math.sqrt(max(0.0, upper**2 - along**2))
+    return np.array([[0.0, 0.0, 0.0], shoulder, elbow, wrist, flange])
+
+
+def _along(way: np.ndarray) -> np.ndarray:
+    """A rotation whose z axis points `way`."""
+    other = np.array([1.0, 0.0, 0.0]) if abs(way[0]) < 0.9 else np.array([0.0, 1.0, 0.0])
+    x = np.cross(other, way)
+    x /= np.linalg.norm(x)
+    return np.column_stack((x, np.cross(way, x), way))
+
+
+__all__ = [
+    "CAMERAS",
+    "SHOULDER",
+    "START_Q",
+    "STEP_S",
+    "WRIST",
+    "Arm",
+    "World",
+    "intrinsics",
+]

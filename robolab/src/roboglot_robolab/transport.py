@@ -1,7 +1,5 @@
 """The wire's client as a `RobotTransport`: Roboglot's end of `robolab`.
 
-THE CONTRACT (lane A builds this; lane C's verbs and lane D's runner rely on it).
-
 **Time is the simulator's.** `now()` is simulated seconds, and it passes only while a move plays,
 so a pilot thinking costs no time and every budget counts what the benchmark counts. `sleep(s)`
 holds the arm where it was last sent for that long. `heartbeat()` asks the far end's `status`,
@@ -22,6 +20,7 @@ again once and bound to the same episode, or fails.
       gripper       its measured closure, 0 open to 1 closed, or None
       q             the seven joints, radians, or None
       time_limit_s, seconds_left   of the episode, simulated
+      step_s        how long one control step is, simulated
       episode, over, instruction, action_space
 
 - `look()`: every camera's picture with depth and calibration (`Seen`), now, no simulated time.
@@ -30,6 +29,7 @@ again once and bound to the same episode, or fails.
   last while `window` is set.
 - `window`: the close-up `zoom` asked for (`geometry.Window`), or None. The one thing a verb sets,
   through `set_window()`.
+- `last_trace`: the reading after each step of the segment played last, `(steps, STATE_WIDTH)`.
 - `move_lock`: held by a verb from its first segment to its last.
 
 **What moves the arm** is an intent, so the executor's gates, its brake and its record hold for
@@ -48,24 +48,139 @@ still, and a verb that is interrupted sends no more.
 
 A verb plans its own path, speed and arrival out of these: nothing here retries, corrects or adds
 a step nobody asked for.
+
+**The books stay right whoever stops waiting.** The simulator plays what it was sent to its end,
+so a segment is seen through in a task of its own, and a verb the executor ends in the middle of
+one leaves the reading, the pose last sent and the clock as the simulator has them. A segment
+whose answer never came is counted off the arm's own step count, and is never sent twice.
+
+What arrives is another process's, and is taken as such: a message that is not this wire, an
+answer nobody asked for or a reading that is no number ends in words, not in a traceback.
 """
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
+import dataclasses
+import importlib
+import itertools
+import math
+import time
+from collections.abc import AsyncIterator, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
+from typing import Any, Protocol, TypeVar
 
-from roboglot_robolab.farend.wirecodec import Camera, State
+import numpy as np
+from PIL import Image
+
+from roboglot.transport.base import (
+    Ack,
+    CameraFrame,
+    HeartbeatError,
+    Intent,
+    RobotState,
+    TransportError,
+)
+from roboglot_robolab.farend.geometry import Window, as_pose, segment
+from roboglot_robolab.farend.wirecodec import (
+    ACTION_SPACES,
+    CODES,
+    STATE_WIDTH,
+    TARGET_WIDTH,
+    WIRE,
+    Camera,
+    CameraSpec,
+    Message,
+    Refused,
+    State,
+    Status,
+    WireError,
+    cameras_in,
+    encode,
+    receive_async,
+)
+
+DEFAULT_PORT = 8795
+"""The port `robolab:sim` connects to where `--address` names none. Roboglot's own choice: nothing
+upstream listens on one, and the runner names every engine's."""
+LOOPBACK = {"127.0.0.1": "127.0.0.1", "localhost": "127.0.0.1", "::1": "::1", "[::1]": "::1"}
+"""The only hosts this connects to, and the address each stands for. The wire has no password, so
+it is kept to one machine. The far end listens on 127.0.0.1, which `localhost` is taken for here
+rather than asked of a resolver that may name the other loopback first."""
 
 MAX_SEGMENT_STEPS = 30
 """The most control steps one intent carries: two seconds at 15 Hz, which is the longest a brake
 pressed in the middle of a segment waits for."""
 EPISODE_WAIT_S = 600.0
 """How long `connect()` waits for the far end to have an episode running."""
+EPISODE_POLL_S = 0.25
+"""How often it asks meanwhile."""
+CONNECT_S = 10.0
+"""How long the far end has to accept a connection, on this machine or through a tunnel."""
+HELLO_S = 20.0
+"""How long it has to answer the hello: as patient as a status is, for the same reason."""
+STATUS_S = 20.0
+"""How long it has to answer a `status`, by wall clock. Its wire's own thread answers one whatever
+the engine is doing, so this long without an answer is a process that hangs. Patient, since the
+heartbeat that gives up ends the session, and the arm stands still meanwhile. From reading: Gate 0
+measures how long the simulator can hold its own threads."""
+OBSERVE_S = 120.0
+"""How long an `observe` may take: every camera rendered, and any segment still playing before it.
+From reading, for Gate 0 to measure."""
+ACT_S = 240.0
+"""How long an `act` may take: eight seconds of wall clock for each of its thirty steps. From
+reading, for Gate 0 to measure. It is here for an engine that hangs, which its wire's own thread
+goes on answering for, and not to hurry a slow one."""
+BUSY_WAIT_S = 10.0
+"""How long a far end that has another pilot is asked again: the session before this one, or this
+one's own dropped connection, whose end it may not have noticed yet."""
+BUSY_POLL_S = 0.2
+CLOSE_S = 2.0
+"""How long a close waits for the socket, for its reader and for what was still being asked."""
+IDLE_S = 0.05
+"""What `sleep` waits by wall clock once no simulated time can pass, so a loop that waits on the
+clock does not hold the event loop."""
+SUBSCRIBE_S = 0.5
+"""How often `subscribe` gives the state, by wall clock: it never moves the simulator's."""
+READ_AHEAD = 4 * 1024 * 1024
+"""How much of a picture the stream takes in before it pauses the socket."""
+
+CLOSED_PAST = 0.1
+"""The measured closure past which a gripper nobody here has told anything yet is taken for one
+told to close before: an open one reads 0, and one closed on something stops short of 1."""
+CLOSE_UP = "close_up"
+"""The close-up's name among the pictures."""
+MAX_CLOSE_UP_PX = 4096
+"""The longest side of an enlarged close-up: three times a whole 1280 by 720 picture."""
+MAX_CAMERAS = 16
+MAX_CAMERA_PX = 8192
+KINEMATICS = "roboglot_robolab.farend.kinematics"
+"""Where poses become joints. Imported when it is first needed."""
+
 EPISODE_OVER = (
     "the episode is over: nothing sent from here does anything. Write one closing sentence and "
     "call no more tools"
 )
 """What every tool says once the episode has ended."""
+UNREADABLE = (
+    "the arm's pose cannot be read, so there is nowhere to start a move from: observe again, and "
+    "end here if it stays so"
+)
+"""What a move is refused with while the simulator has not given one pose made of numbers."""
+TUNNEL = (
+    "the simulator's wire has no password, so Roboglot connects to it on this machine alone. For "
+    "one that runs elsewhere, open a tunnel, ssh -L {port}:127.0.0.1:{port} THAT-MACHINE, and "
+    "give --address 127.0.0.1:{port}"
+)
+
+_GONE = ("episode_over", "no_episode", "closing")
+"""The refusals that mean this connection's episode is behind it."""
+
+T = TypeVar("T")
+
+
+# ── what a verb is handed ────────────────────────────────────────────────────────────────────
 
 
 @dataclass(frozen=True)
@@ -75,3 +190,1088 @@ class Seen:
     state: State
     cameras: dict[str, Camera] = field(default_factory=dict)
     """By name, in the far end's order."""
+
+
+class World(Protocol):
+    """A far end this transport starts itself and ends with itself (`mock.FakeWorld`)."""
+
+    close_bound_s: float
+    """How long its close can take."""
+
+    async def start(self) -> int:
+        """Start it, and return the port it listens on."""
+        ...
+
+    async def close(self) -> None: ...
+
+    async def last_words(self) -> str | None:
+        """What it said last, once it has ended, or None while it runs."""
+        ...
+
+
+class EpisodeOver(TransportError):
+    """Something was asked of an episode that has ended. Its words are `EPISODE_OVER`."""
+
+    def __init__(self) -> None:
+        super().__init__(EPISODE_OVER)
+
+
+# ── the address ──────────────────────────────────────────────────────────────────────────────
+
+
+def parse_address(address: str | None) -> tuple[str, int]:
+    """`HOST:PORT`, `HOST` or `:PORT` as the host and the port to connect to, or `TransportError`
+    in words: another machine's address says how to tunnel to it."""
+    given = (address or "").strip()
+    host, port = given, ""
+    if given.startswith("["):
+        inside, bracket, rest = given.partition("]")
+        host, port = inside + bracket, rest.removeprefix(":")
+    elif given.count(":") == 1:
+        host, _, port = given.partition(":")
+    at = DEFAULT_PORT
+    if port:
+        at = int(port) if port.isascii() and port.isdigit() and len(port) <= 5 else 0
+        if not 1 <= at <= 65535:
+            raise TransportError(
+                f"robolab: {port!r} is no port: give --address as 127.0.0.1:{DEFAULT_PORT}"
+            )
+    known = LOOPBACK.get(host.lower() or "127.0.0.1")
+    if known is None:
+        raise TransportError(
+            f"robolab: {given!r} is no address on this machine, as 127.0.0.1:{at} is: "
+            f"{TUNNEL.format(port=at)}"
+        )
+    return known, at
+
+
+# ── reading what arrives ─────────────────────────────────────────────────────────────────────
+
+
+def _said(text: Any, most: int = 300) -> str:
+    """Another process's words, on one line, printable, and no longer than `most`. A list or an
+    object is named and not written out, since one nested deep enough cannot be."""
+    if isinstance(text, dict | list):
+        text = f"a {type(text).__name__}"
+    line = " ".join(str(text).split())
+    line = "".join(c if c.isprintable() else "?" for c in line)
+    return line if len(line) <= most else line[:most] + "..."
+
+
+def _count(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _finite(value: Any) -> bool:
+    if not isinstance(value, int | float) or isinstance(value, bool):
+        return False
+    try:
+        return math.isfinite(value)
+    except OverflowError:  # an integer no float holds
+        return False
+
+
+@dataclass(frozen=True)
+class _Welcome:
+    """The far end's answer to a hello, each field checked."""
+
+    engine: str
+    versions: dict[str, str]
+    action_space: str
+    step_s: float
+    cameras: tuple[CameraSpec, ...]
+    status: Status
+
+
+def _status_in(header: Mapping[str, Any]) -> Status:
+    """A status whose every field is what it says it is."""
+    status = Status.from_header(header)
+    if not all(_count(n) for n in (status.episode, status.run, status.steps)):
+        raise WireError("a status whose counts are not counts")
+    if not (_finite(status.time_limit_s) and _finite(status.t)):
+        raise WireError("a status whose times are not numbers")
+    if not all(isinstance(b, bool) for b in (status.pilot, status.waiting, status.ended_by_pilot)):
+        raise WireError("a status whose flags are neither true nor false")
+    if not isinstance(status.instruction, str):
+        raise WireError("a status whose instruction is not text")
+    return dataclasses.replace(status, instruction=_said(status.instruction, 4000))
+
+
+def _cameras_in_welcome(listed: Any) -> tuple[CameraSpec, ...]:
+    if not isinstance(listed, list) or len(listed) > MAX_CAMERAS:
+        raise WireError("a welcome whose list of cameras is not one")
+    found: list[CameraSpec] = []
+    for entry in listed:
+        entry = entry if isinstance(entry, dict) else {}
+        name, width, height = entry.get("name"), entry.get("width"), entry.get("height")
+        if not isinstance(name, str) or not 0 < len(name) <= 64 or not name.isprintable():
+            raise WireError("a welcome with a camera of no name")
+        if name == CLOSE_UP or any(name == known.name for known in found):
+            raise WireError(f"a welcome with two cameras called {name}")
+        for side in (width, height):
+            if not _count(side) or not 0 < side <= MAX_CAMERA_PX:
+                raise WireError(f"a welcome whose camera {name} has no size")
+        found.append(CameraSpec(name, width, height))
+    return tuple(found)
+
+
+def _welcome_in(message: Message) -> _Welcome:
+    """The welcome, or `Refused` where it is from a far end this side cannot drive."""
+    said = message.header
+    if not _count(said.get("wire")) or said["wire"] != WIRE:
+        raise Refused(
+            "wire",
+            f"it speaks version {_said(said.get('wire'), 20)} of the wire and this Roboglot "
+            f"version {WIRE}: run both from the same release of roboglot-robolab",
+        )
+    space, step_s, most = said.get("action_space"), said.get("step_s"), said.get("max_act_steps")
+    if space not in ACTION_SPACES:
+        raise Refused(
+            "wire",
+            f"it takes {_said(space, 40)} actions, and this side sends "
+            f"{' or '.join(ACTION_SPACES)}",
+        )
+    if step_s is None or not _finite(step_s) or not 0 < step_s <= 1:
+        raise WireError("a welcome whose control step is no length of time")
+    if not _count(most) or most < MAX_SEGMENT_STEPS:
+        raise Refused(
+            "wire",
+            f"it plays {_said(most, 20)} steps at a time at most, and a segment is up to "
+            f"{MAX_SEGMENT_STEPS}",
+        )
+    status, versions = said.get("status"), said.get("versions")
+    if not isinstance(status, dict):
+        raise WireError("a welcome with no status")
+    versions = versions if isinstance(versions, dict) else {}
+    return _Welcome(
+        engine=_said(said.get("engine") or "unnamed", 80),
+        versions={
+            _said(name, 60): _said(version, 80)
+            for name, version in itertools.islice(versions.items(), 32)
+        },
+        action_space=str(space),
+        step_s=float(step_s),
+        cameras=_cameras_in_welcome(said.get("cameras")),
+        status=_status_in(status),
+    )
+
+
+@dataclass(frozen=True)
+class _Played:
+    steps: int
+    over: bool
+    state: State
+    trace: np.ndarray
+
+
+def _played_in(message: Message, sent: int) -> _Played:
+    """What became of an `act` of `sent` rows."""
+    steps, over = message.header.get("played"), message.header.get("over")
+    if steps is None or not _count(steps) or not 0 <= steps <= sent:
+        raise WireError(f"it played {_said(steps, 20)} of {sent} steps, which is no count of them")
+    if not isinstance(over, bool):
+        raise WireError("it did not say whether the episode is over")
+    trace = message.array("trace", (None, STATE_WIDTH))
+    if len(trace) > sent:
+        raise WireError(f"a trace of {len(trace)} readings over {sent} steps")
+    state = State.from_row(message.array("state", (STATE_WIDTH,)))
+    return _Played(steps, over, state, trace)
+
+
+# ── one connection ───────────────────────────────────────────────────────────────────────────
+
+
+class _Lost(Exception):
+    """The connection is of no more use. The words say why."""
+
+
+class _Silent(Exception):
+    """The connection stands and an answer did not come in time."""
+
+
+def _why_closed(error: OSError) -> str:
+    if isinstance(error, ConnectionRefusedError):
+        return "nothing listens there"
+    return _said(error.strerror or error or type(error).__name__)
+
+
+class _Link:
+    """One open connection: every question goes out under a number of its own, and one task hands
+    each answer to whoever asked it, so a `status` is answered while an `act` still plays."""
+
+    def __init__(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        self._reader = reader
+        self._writer = writer
+        self._ids = itertools.count(1)
+        self._asked: dict[int, asyncio.Future[Message]] = {}
+        self._given_up: set[int] = set()
+        """Asked, and nobody waits any more: a verb ended, or it took too long. Their answers
+        are dropped when they come, where an answer to anything else ends the connection."""
+        self.lost: str | None = None
+        """Why it is of no more use, or None while it is."""
+        self._task = asyncio.create_task(self._read(), name="roboglot-robolab-wire")
+
+    @classmethod
+    async def open(cls, host: str, port: int) -> _Link:
+        try:
+            async with asyncio.timeout(CONNECT_S):
+                reader, writer = await asyncio.open_connection(host, port, limit=READ_AHEAD)
+        except TimeoutError:
+            raise _Lost(f"nothing answered within {CONNECT_S:g} s") from None
+        except OSError as e:
+            raise _Lost(_why_closed(e)) from e
+        return cls(reader, writer)
+
+    async def _read(self) -> None:
+        try:
+            while (message := await receive_async(self._reader)) is not None:
+                self._hand_over(message)
+            why = "the far end closed it"
+        except asyncio.CancelledError:
+            self.end("closed from here")
+            raise
+        except WireError as e:
+            why = str(e)
+        except OSError as e:
+            why = _why_closed(e)
+        except Exception as e:  # a hostile message can fail in ways no list here would name
+            why = f"what arrived could not be read ({type(e).__name__}: {e})"
+        self.end(why)
+
+    def _hand_over(self, message: Message) -> None:
+        if (waiting := self._asked.pop(message.id, None)) is not None:
+            if not waiting.done():
+                waiting.set_result(message)
+        elif message.id in self._given_up:
+            self._given_up.discard(message.id)
+        elif message.kind == "refused" and message.id == 0:
+            # what a far end says before it hangs up on something it could not read or has no
+            # room for, which is an answer to no question in particular
+            raise WireError(f"the far end broke off: {_said(message.header.get('why'))}")
+        else:
+            raise WireError("it answered something nobody asked")
+
+    def end(self, why: str) -> None:
+        """Take the connection for lost, for this reason, and tell whoever waits on it."""
+        if self.lost is None:
+            self.lost = _said(why)
+        asked, self._asked = self._asked, {}
+        for waiting in asked.values():
+            if not waiting.done():
+                waiting.set_exception(_Lost(self.lost))
+        with contextlib.suppress(Exception):
+            self._writer.close()
+        if self._task is not asyncio.current_task():
+            self._task.cancel()
+
+    async def ask(
+        self,
+        kind: str,
+        header: Mapping[str, Any] | None = None,
+        arrays: Mapping[str, np.ndarray] | None = None,
+        *,
+        answer: str,
+        within: float,
+    ) -> Message:
+        """Send one question and wait `within` seconds of wall clock for its `answer`. Raises
+        `Refused`, `_Silent`, or `_Lost` where the connection went or was never this wire."""
+        if self.lost is not None:
+            raise _Lost(self.lost)
+        number = next(self._ids)
+        data = encode(kind, number, header, arrays)
+        waiting: asyncio.Future[Message] = asyncio.get_running_loop().create_future()
+        self._asked[number] = waiting
+        try:
+            async with asyncio.timeout(within):
+                self._writer.write(data)
+                await self._writer.drain()
+                message = await waiting
+        except TimeoutError:
+            raise _Silent(f"no answer to {kind} within {within:g} s") from None
+        except OSError as e:
+            self.end(_why_closed(e))
+            raise _Lost(self.lost) from e
+        finally:
+            if self._asked.pop(number, None) is not None:
+                self._given_up.add(number)
+            elif waiting.done() and not waiting.cancelled():
+                waiting.exception()  # taken here, where the write failed before anyone waited
+        if message.kind == "refused":
+            code, why = message.header.get("code"), message.header.get("why")
+            raise Refused(
+                code if isinstance(code, str) and code in CODES else "bad_request",
+                _said(why) if isinstance(why, str) and why.strip() else "it gave no reason",
+            )
+        if message.kind != answer:
+            self.end(f"it answered {kind} with {_said(message.kind, 40)}")
+            raise _Lost(self.lost)
+        return message
+
+    async def close(self) -> None:
+        self.end("closed from here")
+        with contextlib.suppress(Exception):
+            async with asyncio.timeout(CLOSE_S):
+                await self._writer.wait_closed()
+        await asyncio.wait({self._task}, timeout=CLOSE_S)
+
+
+# ── the transport ────────────────────────────────────────────────────────────────────────────
+
+
+class _No(Exception):
+    """A segment that is not sent or was not played, and why in words the pilot can act on."""
+
+
+@dataclass
+class _Segment:
+    """One segment: what was asked for, and then what went out for it."""
+
+    steps: int
+    tool: np.ndarray | None = None
+    """Where it ends, or None to hold the pose last sent."""
+    closed: bool | None = None
+    """What the gripper is told, or None to leave it as it was told last."""
+    let_go: bool = False
+    """The verb that asked for it has ended: one that has not gone out yet does not go."""
+    poses: np.ndarray = field(default_factory=lambda: np.empty((0, 7)))
+    rows: np.ndarray = field(default_factory=lambda: np.empty((0, TARGET_WIDTH)))
+    began: int = 0
+    """The arm's step count before it."""
+
+
+def _seen_to(task: asyncio.Task[Any]) -> None:
+    """Take a held segment's error, where the verb that would have was ended meanwhile."""
+    if not task.cancelled():
+        task.exception()
+
+
+class RoboLabTransport:
+    """See the module's docstring for what it promises."""
+
+    def __init__(
+        self, address: str | None = None, *, name: str = "sim", world: World | None = None
+    ) -> None:
+        """`world` is a far end to start at `connect()` and end at `close()`, which then says the
+        port; without one, `address` says where the running one is."""
+        self.name = name
+        self.host, self.port = parse_address(address)
+        self.world = world
+        self.engine: str | None = None
+        self.versions: dict[str, str] = {}
+        self.cameras: tuple[CameraSpec, ...] = ()
+        self.action_space = ACTION_SPACES[0]
+        self.step_s = 0.0
+        """How long one control step is, simulated: the welcome's word, and 0 before one."""
+        self.episode: int | None = None
+        """The number of the episode this connection is bound to, or None before one."""
+        self.camera_error: str | None = None
+        """Why the last look gave fewer pictures than there are cameras, or None."""
+        self.move_lock = asyncio.Lock()
+        self._link: _Link | None = None
+        self._bound = Status()
+        """The status this connection was bound at."""
+        self._over = False
+        self._closed = False
+        self._failed: str | None = None
+        """Why the connection could not be opened again, once it could not: nothing is asked
+        after that."""
+        self._opening = asyncio.Lock()
+        self._turn = asyncio.Lock()
+        """Held by whatever the engine is asked, one thing at a time. A status passes it by."""
+        self._playing: set[asyncio.Task[Ack]] = set()
+        self._reading: State | None = None
+        self._clock = 0.0
+        self._q: np.ndarray | None = None
+        """The last joints read that were numbers."""
+        self._commanded: np.ndarray | None = None
+        self._joints: np.ndarray | None = None
+        """The joints last sent, in the `joint` action space, or None before any."""
+        self._told_to_close = False
+        self._sent: _Segment | None = None
+        """A segment that went out and whose answer has not come."""
+        self._unsure = False
+        """Whether the arm has to be read again before anything is asked of it: an answer never
+        came, or the connection was opened again."""
+        self._seen: Seen | None = None
+        self._trace: np.ndarray | None = None
+        self._window: Window | None = None
+
+    @property
+    def where(self) -> str:
+        return f"[{self.host}]:{self.port}" if ":" in self.host else f"{self.host}:{self.port}"
+
+    # ── connecting ──────────────────────────────────────────────────────────────────────────
+
+    async def connect(self) -> None:
+        """Say hello, wait for an episode to be running, bind to it, and take the first reading.
+        Whatever was opened is closed again when that fails or is cancelled."""
+        if self._closed or self._link is not None:
+            raise TransportError("robolab: a transport connects once, and this one has")
+        try:
+            if self.world is not None:
+                self.host, self.port = "127.0.0.1", await self.world.start()
+            self._link, welcome = await self._first_hello()
+            self.engine, self.versions = welcome.engine, welcome.versions
+            self.cameras = welcome.cameras
+            self.action_space, self.step_s = welcome.action_space, welcome.step_s
+            await self._bind(welcome.status)
+        except BaseException:
+            await self.close()
+            raise
+
+    async def _hello(self) -> tuple[_Link, _Welcome]:
+        """A connection the far end has welcomed as the pilot's, or `Refused` or `_Lost`."""
+        link = await _Link.open(self.host, self.port)
+        try:
+            who = {"wire": WIRE, "role": "pilot", "who": "roboglot"}
+            answered = await link.ask("hello", who, answer="welcome", within=HELLO_S)
+            return link, _welcome_in(answered)
+        except (_Silent, WireError) as e:
+            link.end(str(e))
+            raise _Lost(str(e)) from e
+        except BaseException:
+            link.end("closed from here")
+            raise
+
+    async def _welcomed(self) -> tuple[_Link, _Welcome]:
+        """`_hello`, asked again for a while where another pilot still has the far end."""
+        until = time.monotonic() + BUSY_WAIT_S
+        while True:
+            try:
+                return await self._hello()
+            except Refused as e:
+                if e.code != "busy" or time.monotonic() >= until:
+                    raise
+            await asyncio.sleep(BUSY_POLL_S)
+
+    async def _first_hello(self) -> tuple[_Link, _Welcome]:
+        try:
+            return await self._welcomed()
+        except Refused as e:
+            raise TransportError(
+                f"robolab: the far end at {self.where} cannot be used: {e.why}"
+            ) from e
+        except _Lost as e:
+            if self.world is not None:
+                why = await self._with_last_words(f"robolab: no connection: {e}")
+                raise TransportError(why) from e
+            raise TransportError(
+                f"robolab: no connection to a simulator at {self.where}: {e}. Start RoboLab with "
+                "this package's far end first (docs/guides/robolab/README.md), and give --address "
+                "its port"
+            ) from e
+
+    async def _bind(self, status: Status) -> None:
+        """Wait for an episode to be running, take it for this connection's, and read the arm."""
+        until = time.monotonic() + EPISODE_WAIT_S
+        while True:
+            if status.phase == "closing":
+                raise TransportError(f"robolab: the simulator at {self.where} is shutting down")
+            # one that a pilot has ended may still count as running while it is held to its end
+            if status.phase == "running" and not status.ended_by_pilot:
+                self.episode, self._bound, self._over = status.episode, status, False
+                with contextlib.suppress(EpisodeOver):
+                    async with self._turn:
+                        self._read_off((await self._observe([])).state)
+                    self._told_to_close, self._unsure = self._reads_closed(), False
+                    return
+                self.episode, self._over = None, False  # it ended first: wait for the next one
+            if time.monotonic() >= until:
+                raise TransportError(
+                    f"robolab: no episode began at {self.where} within {EPISODE_WAIT_S:g} s: "
+                    "start one there, then connect again"
+                )
+            await asyncio.sleep(EPISODE_POLL_S)
+            status = await self._status()
+
+    def _reads_closed(self) -> bool:
+        reading = self._reading
+        return reading is not None and reading.gripper > CLOSED_PAST  # which NaN is not
+
+    def _linked(self) -> _Link:
+        if self._closed:
+            raise TransportError("robolab: the connection was closed from here")
+        if self._failed is not None:
+            raise TransportError(self._failed)
+        if self._link is None:
+            raise TransportError("robolab: not connected yet")
+        return self._link
+
+    async def _open_again(self, dropped: _Link, why: str) -> None:
+        """Open the connection once more in place of `dropped`, and bind it to the same episode.
+        An episode that has moved on meanwhile is over, which is no failure. Raises
+        `TransportError` where the far end cannot be reached, now and from then on."""
+        async with self._opening:
+            if self._linked() is not dropped or self._over:
+                return  # whoever noticed first has done it, or there is nothing to open it for
+            self._unsure = True
+            try:
+                self._link, welcome = await self._welcomed()
+            except (Refused, _Lost) as e:
+                if isinstance(e, Refused) and e.code in _GONE and self.episode is not None:
+                    self._over = True
+                    return
+                self._failed = await self._with_last_words(
+                    f"robolab: the connection to the simulator at {self.where} was lost ({why}), "
+                    f"and opening it again failed: {e}"
+                )
+                raise TransportError(self._failed) from e
+            if self._closed:  # while this waited
+                await self._link.close()
+                self._linked()
+            if self.episode is None:
+                return
+            now, then = welcome.status, self._bound
+            if now.instruction != then.instruction or welcome.action_space != self.action_space:
+                self._over = True
+            self._note(now)
+
+    async def _with_last_words(self, why: str) -> str:
+        """`why`, and what the far end this transport started said last, where it has ended."""
+        words = await self.world.last_words() if self.world is not None else None
+        return f"{why}. {words}" if words else why
+
+    # ── asking ──────────────────────────────────────────────────────────────────────────────
+
+    async def _once(
+        self,
+        link: _Link,
+        kind: str,
+        header: Mapping[str, Any],
+        arrays: Mapping[str, np.ndarray] | None = None,
+        *,
+        answer: str,
+        within: float,
+        read: Callable[[Message], T],
+    ) -> T:
+        """Ask one thing and read the answer. An answer that is not what the wire says it is costs
+        the connection, as one that never was a message does."""
+        message = await link.ask(kind, header, arrays, answer=answer, within=within)
+        try:
+            return read(message)
+        except WireError as e:
+            link.end(str(e))
+            raise _Lost(str(e)) from e
+
+    async def _talk(
+        self,
+        kind: str,
+        header: Mapping[str, Any],
+        *,
+        answer: str,
+        within: float,
+        read: Callable[[Message], T],
+    ) -> T:
+        """Ask one thing that moves nothing, and so can be asked again: once, over the connection
+        opened again, where this one drops."""
+        link = self._linked()
+        try:
+            try:
+                return await self._once(link, kind, header, answer=answer, within=within, read=read)
+            except _Lost as e:
+                await self._open_again(link, str(e))
+            if self._over:
+                raise EpisodeOver()
+            link = self._linked()
+            return await self._once(link, kind, header, answer=answer, within=within, read=read)
+        except _Silent as e:
+            raise TransportError(f"robolab: the simulator at {self.where} gave {e}") from e
+        except _Lost as e:
+            raise TransportError(
+                f"robolab: the connection to the simulator at {self.where} was opened again and "
+                f"lost again: {e}"
+            ) from e
+
+    async def _status(self) -> Status:
+        try:
+            return await self._talk(
+                "status",
+                {},
+                answer="status",
+                within=STATUS_S,
+                read=lambda message: _status_in(message.header),
+            )
+        except Refused as e:
+            raise TransportError(f"robolab: the far end gives no status: {e.why}") from e
+
+    def _note(self, status: Status) -> None:
+        """Whether this connection's episode is still the one running."""
+        if (
+            status.phase != "running"
+            or status.ended_by_pilot
+            or (status.episode, status.run) != (self._bound.episode, self._bound.run)
+        ):
+            self._over = True
+
+    async def _observe(self, cameras: Sequence[str] | None) -> Seen:
+        """The arm's reading with these cameras' pictures, or all of them. `_turn` is held."""
+        try:
+            return await self._talk(
+                "observe",
+                {"episode": self.episode, "cameras": None if cameras is None else list(cameras)},
+                answer="observation",
+                within=OBSERVE_S,
+                read=self._seen_in,
+            )
+        except Refused as e:
+            if e.code in _GONE:
+                self._over = True
+                raise EpisodeOver() from e
+            raise TransportError(f"robolab: {e.why}") from e
+
+    def _seen_in(self, message: Message) -> Seen:
+        state = State.from_row(message.array("state", (STATE_WIDTH,)))
+        came = {camera.name: camera for camera in cameras_in(message)}
+        known = [camera.name for camera in self.cameras]
+        for name, camera in came.items():
+            if name not in known:
+                raise WireError(f"a picture from {_said(name, 64)}, which the welcome did not list")
+            if 0 in camera.rgb.shape:
+                raise WireError(f"a picture from {name} with nothing in it")
+        return Seen(state, {name: came[name] for name in known if name in came})
+
+    async def _ready(self) -> None:
+        """Have a connection that stands and books that are right before the engine is asked for
+        anything, or raise `EpisodeOver`. `_turn` is held."""
+        if not self._over:
+            link = self._linked()
+            if link.lost is not None:
+                await self._open_again(link, link.lost)
+        if self._unsure and not self._over:
+            await self._settle()
+        if self._over:
+            raise EpisodeOver()
+
+    # ── the reading ─────────────────────────────────────────────────────────────────────────
+
+    def _read_off(self, state: State) -> None:
+        """Take a reading for the present one."""
+        self._reading = state
+        at = state.t if math.isfinite(state.t) else state.steps * self.step_s
+        self._clock = max(self._clock, at)
+        if np.isfinite(state.q).all():
+            self._q = state.q
+        if self._commanded is None:
+            with contextlib.suppress(ValueError):  # not a pose yet: the next reading may be one
+                self._commanded = as_pose(state.tool)
+
+    def _account(self, sent: _Segment, played: int, state: State, trace: np.ndarray | None) -> None:
+        """Enter `played` steps of a segment, and the reading after them."""
+        if played > 0:
+            self._commanded = sent.poses[played - 1].copy()
+            self._told_to_close = bool(sent.rows[played - 1, 7] > 0.5)
+            if self.action_space == "joint":
+                self._joints = sent.rows[played - 1, :7].copy()
+        self._trace = trace
+        self._read_off(state)
+
+    async def _settle(self) -> int:
+        """Read the arm after an answer that never came or a connection opened again, and enter
+        what was played of the segment sent last, by the arm's own step count: how many steps
+        that was. `_turn` is held. An arm with fewer steps behind it than before is another
+        episode's, whose number happens to be the same."""
+        sent, before = self._sent, self._reading
+        state = (await self._observe([])).state
+        self._sent, self._unsure = None, False
+        if before is not None and state.steps < before.steps:
+            self._over = True
+            raise EpisodeOver()
+        if sent is None:
+            self._read_off(state)
+            return 0
+        played = max(0, min(sent.steps, state.steps - sent.began))
+        self._account(sent, played, state, None)
+        return played
+
+    async def _still(self) -> None:
+        """Wait until nothing plays, so that what is read then is where the arm is: a verb that
+        was ended leaves a segment playing for up to `MAX_SEGMENT_STEPS`."""
+        while playing := {task for task in self._playing if not task.done()}:
+            await asyncio.wait(playing)
+
+    async def get_state(self) -> RobotState:
+        """The last reading, which is exact: nothing moves between two segments. One that is
+        still playing for a verb that has ended is waited for."""
+        await self._still()
+        if not self._over:
+            self._linked()
+            if self._unsure:
+                async with self._turn:
+                    with contextlib.suppress(EpisodeOver):
+                        await self._ready()
+        reading = self._reading
+        if reading is None:
+            raise TransportError("robolab: not connected yet")
+        limit = float(self._bound.time_limit_s)
+        extras: dict[str, Any] = {
+            "tool": _numbers(reading.tool),
+            "commanded": None if self._commanded is None else _numbers(self._commanded),
+            "closed": self._told_to_close,
+            "gripper": float(reading.gripper) if math.isfinite(reading.gripper) else None,
+            "q": _numbers(reading.q),
+            "time_limit_s": limit,
+            "seconds_left": max(0.0, limit - self._clock),
+            "step_s": self.step_s,
+            "episode": self.episode,
+            "over": self._over,
+            "instruction": self._bound.instruction,
+            "action_space": self.action_space,
+        }
+        if not reading.readable:
+            extras["state_stale"] = True  # which `RobotState.summary` says as unreadable
+        return RobotState(t=self._clock, policy="hold", extras=extras)
+
+    def now(self) -> float:
+        """Simulated seconds of the episode, 0 before there is one. Never goes back."""
+        return self._clock
+
+    # ── moving ──────────────────────────────────────────────────────────────────────────────
+
+    async def send_intent(self, intent: Intent) -> Ack:
+        if intent.kind == "stop":
+            await self.stop()
+            return Ack()
+        try:
+            wanted = _segment_in(intent)
+        except _No as e:
+            return Ack(accepted=False, reason=str(e))
+        return await self._see_through(wanted)
+
+    async def _see_through(self, wanted: _Segment) -> Ack:
+        """Play a segment in a task of its own, so a verb that is ended while it waits leaves the
+        books right: what went out is played to its end whoever waits, and what had not gone out
+        yet does not go."""
+        task = asyncio.create_task(self._play(wanted), name="roboglot-robolab-act")
+        self._playing.add(task)
+        task.add_done_callback(self._playing.discard)
+        task.add_done_callback(_seen_to)
+        try:
+            return await asyncio.shield(task)
+        except asyncio.CancelledError:
+            wanted.let_go = True
+            raise
+
+    async def _play(self, wanted: _Segment) -> Ack:
+        async with self._turn:
+            try:
+                await self._ready()
+                if wanted.let_go:
+                    raise _No("the verb that asked for it has ended")
+                self._plan(wanted)
+                played = await self._act(wanted)
+                if played == wanted.steps:
+                    return Ack()
+                if self._over:
+                    raise EpisodeOver()
+                raise _No(
+                    f"the simulator played {played} of its {wanted.steps} steps and no more: "
+                    "observe, then decide again"
+                )
+            except (EpisodeOver, _No) as e:
+                return Ack(accepted=False, reason=str(e))
+
+    async def _act(self, wanted: _Segment) -> int:
+        """Send a planned segment and enter what came of it: how many of its steps were played.
+        It goes out once. Where the connection drops before the answer, the arm's own step count
+        says what was played, over the connection opened again."""
+        link, reading = self._linked(), self._reading
+        wanted.began = 0 if reading is None else reading.steps
+        self._sent, self._unsure = wanted, True
+        try:
+            played = await self._once(
+                link,
+                "act",
+                {"episode": self.episode},
+                {"targets": wanted.rows},
+                answer="played",
+                within=ACT_S,
+                read=lambda message: _played_in(message, wanted.steps),
+            )
+        except Refused as e:
+            self._sent, self._unsure = None, False
+            if e.code in _GONE:
+                self._over = True
+                raise EpisodeOver() from e
+            raise _No(f"the simulator would not play it: {e.why}") from e
+        except _Silent as e:
+            raise TransportError(
+                f"robolab: the simulator at {self.where} gave {e}, so the move may still be playing"
+            ) from e
+        except _Lost as e:
+            await self._open_again(link, str(e))
+            if self._over:
+                raise EpisodeOver() from e
+            if (steps := await self._settle()) < wanted.steps:
+                raise _No(
+                    "the connection to the simulator dropped on the way and is open again: "
+                    f"{steps} of the {wanted.steps} steps were played, and none is sent twice. "
+                    "Observe, then decide again"
+                ) from e
+            return steps
+        self._sent, self._unsure = None, False
+        self._over = self._over or played.over
+        self._account(wanted, played.steps, played.state, played.trace)
+        return played.steps
+
+    def _plan(self, wanted: _Segment) -> None:
+        """Lay the segment out as the rows that go on the wire, from the pose last sent, or raise
+        `_No`."""
+        start = self._commanded
+        if start is None:
+            raise _No(UNREADABLE)
+        end = start if wanted.tool is None else wanted.tool
+        still = bool(np.allclose(end, start, rtol=0.0, atol=1e-9))
+        poses = np.tile(start, (wanted.steps, 1)) if still else segment(start, end, wanted.steps)
+        rows = np.empty((wanted.steps, TARGET_WIDTH))
+        rows[:, 7] = self._told_to_close if wanted.closed is None else wanted.closed
+        if self.action_space == "joint":
+            rows[:, :7] = self._joints_through(poses, still=still)
+        else:
+            if not still and (why := self._out_of_reach(end)):
+                raise _No(why)
+            rows[:, :7] = poses
+        if not np.isfinite(rows).all():
+            raise _No("the way there cannot be worked out: give a position in metres, within reach")
+        wanted.poses, wanted.rows = poses, rows
+
+    def _out_of_reach(self, pose: np.ndarray) -> str | None:
+        """Why the arm cannot take this pose, or None where it can or nothing here can tell: the
+        simulator's own solver is then the first to find out, by chasing it."""
+        if self._q is None:
+            return None
+        try:
+            kinematics = importlib.import_module(KINEMATICS)
+        except ImportError:
+            return None
+        why = kinematics.reach_refusal(pose, self._q)
+        return str(why) if why else None
+
+    def _joints_through(self, poses: np.ndarray, *, still: bool) -> np.ndarray:
+        """Joint targets through `poses`, from the joints last sent, or the ones read before any
+        were. A segment that goes nowhere sends the same ones again, unsolved."""
+        seed = self._q if self._joints is None else self._joints
+        if seed is None:
+            raise _No(UNREADABLE)
+        if still:
+            return np.tile(seed, (len(poses), 1))
+        try:
+            kinematics = importlib.import_module(KINEMATICS)
+        except ImportError as e:
+            raise _No(f"this simulator takes joints, and nothing here solves for them: {e}") from e
+        try:
+            found = np.asarray(kinematics.follow(poses, seed), dtype=np.float64)
+        except kinematics.Unreachable as e:
+            raise _No(str(e)) from e
+        return found.reshape(len(poses), 7)
+
+    async def sleep(self, seconds: float) -> None:
+        """Let `seconds` of simulated time pass, at least, with the arm held where it was last
+        sent. Once the episode is over no time passes, and this returns after a moment."""
+        self._linked()
+        steps = math.ceil(seconds / self.step_s - 1e-6) if seconds > 0 else 0
+        while steps > 0 and not self._over:
+            now = min(steps, MAX_SEGMENT_STEPS)
+            ack = await self._see_through(_Segment(steps=now))
+            if not ack.accepted and not self._over:
+                raise TransportError(f"robolab: the arm was not held: {ack.reason}")
+            steps -= now
+        await asyncio.sleep(IDLE_S if self._over else 0)
+
+    async def stop(self) -> None:
+        """Nothing is sent, and it always succeeds. The simulator moves only while a segment
+        plays, so once a verb sends no more, the arm goes no further than the segment it is in,
+        at most `MAX_SEGMENT_STEPS`, and then stands still for as long as the pilot likes."""
+
+    @property
+    def stop_error(self) -> str | None:
+        """Why the last stop did not reach the arm: never, since none has to."""
+        return None
+
+    # ── seeing ──────────────────────────────────────────────────────────────────────────────
+
+    @property
+    def camera_keys(self) -> tuple[str, ...]:
+        """Every picture an observation holds, by name, the primary camera's first."""
+        names = tuple(camera.name for camera in self.cameras)
+        return names if self._window is None else (*names, CLOSE_UP)
+
+    @property
+    def last_look(self) -> Seen | None:
+        return self._seen
+
+    @property
+    def last_trace(self) -> np.ndarray | None:
+        """The reading after each step of the segment played last, or None before any and after
+        one whose answer was lost with its connection."""
+        return self._trace
+
+    @property
+    def window(self) -> Window | None:
+        return self._window
+
+    def set_window(self, window: Window | None) -> None:
+        """Set the close-up every look from now on ends with, or none. `ValueError` for one that
+        is not inside its camera's picture or grows past `MAX_CLOSE_UP_PX`."""
+        if window is not None:
+            camera = next((c for c in self.cameras if c.name == window.camera), None)
+            if camera is None:
+                names = ", ".join(c.name for c in self.cameras) or "none"
+                raise ValueError(f"no camera is called {window.camera!r}: there are {names}")
+            sides = (window.left, window.top, window.width, window.height, window.scale)
+            if not all(_count(n) for n in sides):
+                raise ValueError("a close-up is whole pixels, enlarged a whole number of times")
+            if (
+                min(window.left, window.top) < 0
+                or min(window.width, window.height, window.scale) < 1
+                or window.left + window.width > camera.width
+                or window.top + window.height > camera.height
+            ):
+                raise ValueError(
+                    f"a close-up lies inside {camera.name}'s {camera.width} by {camera.height} "
+                    "pixels"
+                )
+            if max(window.width, window.height) * window.scale > MAX_CLOSE_UP_PX:
+                raise ValueError(f"a close-up is at most {MAX_CLOSE_UP_PX} pixels a side")
+        self._window = window
+
+    async def look(self) -> Seen:
+        """Every camera's picture of now. Costs no simulated time; a segment still playing for a
+        verb that has ended is waited for."""
+        async with self._turn:
+            await self._ready()
+            seen = await self._observe(None)
+            self._read_off(seen.state)
+            self._seen = seen
+            return seen
+
+    async def get_frames(self) -> list[CameraFrame]:
+        """`look()` as the pictures the pilot sees. No picture is an empty list, and
+        `camera_error` says why."""
+        try:
+            seen = await self.look()
+        except TransportError as e:
+            self.camera_error = str(e)
+            return []
+        frames = [
+            CameraFrame(name, _picture(camera.rgb), primary=name == self.cameras[0].name)
+            for name, camera in seen.cameras.items()
+        ]
+        missing = [camera.name for camera in self.cameras if camera.name not in seen.cameras]
+        if (window := self._window) is not None:
+            from_camera = seen.cameras.get(window.camera)
+            cut = None if from_camera is None else _close_up(from_camera, window)
+            if cut is None:
+                missing.append(CLOSE_UP)
+            else:
+                frames.append(CameraFrame(CLOSE_UP, cut))
+        self.camera_error = f"no picture came from {', '.join(missing)}" if missing else None
+        return frames
+
+    async def get_frame(self) -> Image.Image | None:
+        """The primary camera's picture, or None."""
+        return next((frame.image for frame in await self.get_frames() if frame.primary), None)
+
+    # ── the rest of the protocol ────────────────────────────────────────────────────────────
+
+    async def heartbeat(self) -> None:
+        """Ask the far end's status, which its wire answers whatever the engine does. Once the
+        episode is over there is nothing left to watch and nothing to raise: every tool says so
+        itself, and a far end that has gone by then has only finished."""
+        if self._over and not self._closed:
+            return
+        try:
+            self._note(await self._status())
+        except EpisodeOver:
+            return
+        except TransportError as e:
+            raise HeartbeatError(str(e)) from e
+
+    async def subscribe(self, topic: str) -> AsyncIterator[dict[str, Any]]:
+        """The state every `SUBSCRIBE_S` of wall clock, which moves nothing."""
+        while not self._closed:
+            await asyncio.sleep(SUBSCRIBE_S)
+            yield {"topic": topic, **(await self.get_state()).model_dump()}
+
+    @property
+    def close_bound_s(self) -> float:
+        """How long a close can take: the socket's end, its reader's, what was still being asked,
+        and the far end's own where this transport started it."""
+        return 3 * CLOSE_S + (self.world.close_bound_s if self.world is not None else 0.0)
+
+    async def close(self) -> None:
+        """Let go of the connection, and end the far end where this transport started it. The
+        episode is left as it is: ending it is for whoever runs the episodes. Safe to call
+        twice."""
+        self._closed = True
+        link, self._link = self._link, None
+        try:
+            if link is not None:
+                await link.close()
+            if self._playing:
+                await asyncio.wait(set(self._playing), timeout=CLOSE_S)
+        finally:
+            if self.world is not None:
+                await self.world.close()
+
+
+# ── small helpers ────────────────────────────────────────────────────────────────────────────
+
+
+def _numbers(values: np.ndarray) -> list[float] | None:
+    """Plain floats, or None where any is not a number."""
+    return [float(v) for v in values] if np.isfinite(values).all() else None
+
+
+def _segment_in(intent: Intent) -> _Segment:
+    """What a `pose` or a `gripper` intent asks for, or `_No` in words."""
+    params = intent.params
+    if intent.kind not in ("pose", "gripper"):
+        raise _No(f"this arm takes pose and gripper intents, not {intent.kind}")
+    steps = params.get("steps")
+    if steps is None or not _count(steps) or not 1 <= steps <= MAX_SEGMENT_STEPS:
+        raise _No(f"steps is a whole number from 1 to {MAX_SEGMENT_STEPS}, not {_said(steps, 40)}")
+    if intent.kind == "gripper":
+        if not isinstance(params.get("open"), bool):
+            raise _No("open is true to open the gripper or false to close it")
+        return _Segment(steps=steps, closed=not params["open"])
+    if not isinstance(params.get("closed"), bool):
+        raise _No("closed is true to hold the gripper closed on the way or false to hold it open")
+    try:
+        tool = as_pose(params.get("tool"))  # type: ignore[arg-type]  # it refuses what is no pose
+    except (TypeError, ValueError, OverflowError) as e:
+        raise _No(f"tool is seven numbers, x, y, z, qw, qx, qy and qz: {_said(e, 200)}") from e
+    return _Segment(steps=steps, tool=tool, closed=params["closed"])
+
+
+def _picture(rgb: np.ndarray) -> Image.Image:
+    return Image.fromarray(np.ascontiguousarray(rgb))
+
+
+def _close_up(camera: Camera, window: Window) -> Image.Image | None:
+    """The window cut out of this camera's picture and enlarged by its whole number, smoothly and
+    without sharpening, so it shows nothing the camera did not see. None where the picture came
+    smaller than the welcome said."""
+    height, width = camera.rgb.shape[:2]
+    right, bottom = window.left + window.width, window.top + window.height
+    if right > width or bottom > height:
+        return None
+    cut = _picture(camera.rgb[window.top : bottom, window.left : right])
+    if window.scale == 1:
+        return cut
+    return cut.resize(
+        (window.width * window.scale, window.height * window.scale), Image.Resampling.BILINEAR
+    )
+
+
+__all__ = [
+    "CLOSE_UP",
+    "DEFAULT_PORT",
+    "EPISODE_OVER",
+    "EPISODE_WAIT_S",
+    "MAX_SEGMENT_STEPS",
+    "EpisodeOver",
+    "RoboLabTransport",
+    "Seen",
+    "World",
+    "parse_address",
+]
