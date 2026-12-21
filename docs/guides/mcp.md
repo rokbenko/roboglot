@@ -61,9 +61,8 @@ For another body, swap the extra for the one you own, `roboglot[lerobot]` or
 `roboglot[rosbridge]` or any of the eight, and name that robot after `--robot`.
 
 > **If you are working on Roboglot itself**, this repo ships its own `.mcp.json`. Run `uv sync`
-> once first, which installs the core, all eight adapters and `roboglot-caap` as editable
-> workspace members. Every robot is then in that environment, which is why the file carries no
-> `--from`.
+> once first, which installs every package in the repository as an editable workspace member.
+> Every robot is then in that environment, which is why the file carries no `--from`.
 >
 > It says `uv run --no-sync` rather than `uvx` on purpose. It serves the code in your working
 > tree instead of the last release, and `--no-sync` keeps the launch from re-syncing the
