@@ -7,15 +7,43 @@ sure that a good grasp holds, a bad one does not, and the table stops a hand.
 
 from __future__ import annotations
 
+import contextlib
+import json
 import math
-from collections.abc import Sequence
+import os
+import socket
+import subprocess
+import sys
+from collections.abc import Iterator, Sequence
+from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pytest
 
-from roboglot_robolab.farend import geometry
-from roboglot_robolab.farend.play import STEP_S, World
-from roboglot_robolab.farend.tabletop import TASKS, Body, Task, a_bar, a_cylinder, a_tray
+from tests.support import HANG_S
+
+PACKAGE = Path(__file__).resolve().parents[1] / "robolab" / "src" / "roboglot_robolab"
+
+try:
+    from roboglot_robolab.farend import geometry
+    from roboglot_robolab.farend import wirecodec as wire
+    from roboglot_robolab.farend.play import STEP_S, World
+    from roboglot_robolab.farend.tabletop import TASKS, Body, Task, a_bar, a_cylinder, a_tray
+except ModuleNotFoundError:
+    # the simulator's Python, where Roboglot is not installed
+    sys.path.insert(0, str(PACKAGE))
+    from farend import geometry  # type: ignore[no-redef]
+    from farend import wirecodec as wire  # type: ignore[no-redef]
+    from farend.play import STEP_S, World  # type: ignore[no-redef]
+    from farend.tabletop import (  # type: ignore[no-redef]
+        TASKS,
+        Body,
+        Task,
+        a_bar,
+        a_cylinder,
+        a_tray,
+    )
 
 OPEN, CLOSED = 0.0, 1.0
 
@@ -143,3 +171,113 @@ def test_nothing_falls_through_what_it_is_let_go_over() -> None:
     carry(world, "peg", [0.5, 0.0, 0.12])
     assert peg.on == {"tray"}
     assert peg.low == pytest.approx(0.006, abs=1e-6)
+
+
+# ── the program ──────────────────────────────────────────────────────────────────────────────
+
+
+class Child:
+    """The world as a process of its own, and the wire to it."""
+
+    def __init__(self, *flags: str) -> None:
+        self.process = subprocess.Popen(
+            [sys.executable, "-m", "farend.world", *flags],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            env={**os.environ, "PYTHONPATH": str(PACKAGE)},
+        )
+        self.asked = 0
+        self.sock: socket.socket | None = None
+
+    def ready(self) -> dict[str, Any]:
+        assert self.process.stdout is not None
+        return json.loads(self.process.stdout.readline())
+
+    def connect(self) -> dict[str, Any]:
+        """Take the pilot's seat, and the status of the first episode that runs."""
+        self.sock = socket.create_connection(("127.0.0.1", self.ready()["port"]), timeout=HANG_S)
+        hello = {"wire": wire.WIRE, "role": "pilot", "who": "a test"}
+        status = self.ask("hello", hello).header["status"]
+        while status["phase"] != "running":
+            status = self.ask("status").header
+        return status
+
+    def ask(self, kind: str, header: Any = None, arrays: Any = None) -> Any:
+        assert self.sock is not None
+        self.asked += 1
+        self.sock.sendall(wire.encode(kind, self.asked, header, arrays))
+        answer = wire.receive(self.sock)
+        assert answer is not None and answer.id == self.asked
+        return answer
+
+    def close(self) -> None:
+        if self.sock is not None:
+            self.sock.close()
+        assert self.process.stdin is not None and self.process.stdout is not None
+        with contextlib.suppress(OSError):
+            self.process.stdin.close()
+        try:
+            self.process.wait(HANG_S)
+        except subprocess.TimeoutExpired:
+            self.process.kill()
+            self.process.wait(HANG_S)
+            raise
+        finally:
+            self.process.stdout.close()
+
+
+@pytest.fixture
+def children() -> Iterator[list[Child]]:
+    made: list[Child] = []
+    yield made
+    for child in made:
+        child.close()
+
+
+def test_an_episode_flown_over_the_wire_ends_in_a_row_and_nowhere_else(
+    tmp_path: Path, children: list[Child]
+) -> None:
+    child = Child("--task", "one-in-the-tray", "--output-dir", str(tmp_path))
+    children.append(child)
+    episode = child.connect()["episode"]
+    truth = World("one-in-the-tray")
+    at = truth.things["teal cylinder"].at
+    to = truth.things["tray"].at
+    tool, closure = truth.tool, 0.0
+    answers = []
+    for x, y, z, grip, steps in (
+        (at[0], at[1], 0.16, OPEN, 40),
+        (at[0], at[1], 0.03, OPEN, 40),
+        (at[0], at[1], 0.03, CLOSED, 12),
+        (at[0], at[1], 0.20, CLOSED, 30),
+        (to[0], to[1], 0.20, CLOSED, 40),
+        (to[0], to[1], 0.05, CLOSED, 40),
+        (to[0], to[1], 0.05, OPEN, 12),
+    ):
+        ahead = geometry.pad_forward(closure)
+        goal = geometry.base_for_point(np.array([x, y, z]), geometry.DOWN, ahead)
+        rows = np.column_stack((geometry.segment(tool, goal, steps), np.full(steps, grip)))
+        answers.append(child.ask("act", {"episode": episode}, {"targets": rows}))
+        tool, closure = goal, float(answers[-1].arrays["state"][-1])
+    assert [a.kind for a in answers] == ["played"] * 7
+    assert [a.header["over"] for a in answers] == [False] * 6 + [True]
+    assert all("success" not in json.dumps(a.header) for a in answers)
+    assert child.process.wait(HANG_S) == 0
+    (line,) = (tmp_path / "episode_results.jsonl").read_text(encoding="utf-8").splitlines()
+    row = json.loads(line)
+    assert row["success"] is True
+    assert row["env_name"] == "one-in-the-tray" and row["episode"] == 0
+    assert 202 <= row["episode_step"] <= 214
+    # the step that ended the episode is counted in the row, and its reading reached nobody
+    assert answers[-1].arrays["trace"].shape == (answers[-1].header["played"], wire.STATE_WIDTH)
+    assert row["episode_step"] == 202 + answers[-1].header["played"] + 1
+
+
+def test_a_parent_that_goes_leaves_nothing_behind(tmp_path: Path) -> None:
+    child = Child("--output-dir", str(tmp_path))
+    try:
+        child.connect()
+    finally:
+        child.close()
+    assert child.process.returncode == 0
+    assert not (tmp_path / "episode_results.jsonl").exists()
