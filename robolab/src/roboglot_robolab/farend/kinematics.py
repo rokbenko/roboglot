@@ -50,6 +50,7 @@ from __future__ import annotations
 import math
 from collections.abc import Sequence
 from dataclasses import dataclass
+from itertools import pairwise
 from typing import NamedTuple
 
 import numpy as np
@@ -504,6 +505,8 @@ TWIN = "turn the grasp by 180 degrees, which is the same grasp for two fingers"
 WRIST = "the wrist cannot turn that far here"
 FARTHEST_M = 1.0
 """How far along each way a refusal looks for a point the arm can hold."""
+LONGEST_M = _UPPER + _FORE + math.hypot(WRIST_M, TOOL_M)
+"""The arm stretched out, from its shoulder to `base_link`: no pose is farther than this."""
 
 
 def _which_hold(turns: Floats, ats: Floats) -> NDArray[np.bool_]:
@@ -521,7 +524,7 @@ def _how_far(turn: Floats, at: Floats, way: Floats) -> tuple[float, Floats] | No
     what is said."""
     strides, found = np.arange(5, 5 + round(100 * FARTHEST_M), 5) / 100, None
     for _ in range(2):  # every fifth centimetre, then the last five of them one by one
-        shifts = np.round(strides[:, None] * way, 2)
+        shifts = np.round(strides[:, None] * way, 2) + 0.0  # which makes a -0.0 plain
         held = _which_hold(np.repeat(turn[None], len(strides), axis=0), at + shifts)
         if not held.any():
             break
@@ -586,10 +589,10 @@ def _advice(goal: _Goal) -> tuple[str, str]:
         ):
             found = _how_far(tried, place, way)
             if found is not None:
-                far, (dx, dy, _) = found
+                far, shift = found
                 metres = f"{far:.2f}"
-                shift = "" if way[2] else f" (x {dx:+.2f}, y {dy:+.2f})"
-                ways.append((far, wrong.format(metres), right.format(metres) + shift))
+                along = "" if way[2] else f" (x {shift[0]:+.2f}, y {shift[1]:+.2f})"
+                ways.append((far, wrong.format(metres), right.format(metres) + along))
         if ways:
             _, wrong, right = min(ways)
             if "past" in wrong and not also:
@@ -600,11 +603,17 @@ def _advice(goal: _Goal) -> tuple[str, str]:
                     lean = outward[int(np.argmax(held))]
                     also = f", or tilt the fingers {lean} degrees outward, away from the base"
             return f"the point is {wrong}", right + also
-    return (
+    far = math.dist(goal.at, (0.0, 0.0, SHOULDER_M))
+    wrong = (
         "the arm cannot hold the gripper there at that angle, nor closer in, farther out, lower or "
-        "higher",
-        "choose a point 0.3 to 0.6 m in front of the base with the fingers straight down",
+        "higher"
     )
+    if (far := math.dist(goal.at, (0.0, 0.0, SHOULDER_M))) > LONGEST_M:
+        wrong = (
+            f"the gripper would be {far:.2f} m from the arm's shoulder, and the whole arm is "
+            f"{LONGEST_M:.2f} m long"
+        )
+    return wrong, "choose a point 0.3 to 0.6 m in front of the base with the fingers straight down"
 
 
 # ── what the others call ─────────────────────────────────────────────────────────────────────
@@ -782,7 +791,8 @@ def _straight(here: Floats, there: Floats, steps: int | None = None) -> list[_Go
 
 
 def _why_not(goals: Sequence[_Goal], start: Joints, stuck: int) -> Unreachable:
-    """Why nothing followed a move past its goal number `stuck`, for the pilot."""
+    """Why nothing followed a move past its goal number `stuck`, for the pilot, and a way that has
+    been tried and gets there, where one of these does."""
     end = goals[-1]
     if _held(end, start, LINE_M, LINE_RAD) is None:
         return Unreachable(": ".join(_advice(end)))
@@ -792,47 +802,69 @@ def _why_not(goals: Sequence[_Goal], start: Joints, stuck: int) -> Unreachable:
     else:
         turn = math.degrees(angle_between(here[3:], goals[stuck].pose[3:]))
         where = f"{turn:.0f} degrees into the turn"
+    wrong = "the arm runs into a joint's limit from the way it is folded now"
     if _held(goals[stuck], start, LINE_M, LINE_RAD) is None:
-        wrong, right = _advice(goals[stuck])
-        return Unreachable(f"{where} {wrong}: go there in two moves, and at that place {right}")
-    hurried = _find(goals, start, pace=4.0)
-    if len(hurried) == len(goals):
-        shares = (np.abs(np.diff([start, *hurried], axis=0)) / _STRIDE).max(axis=0)
-        joint = int(np.argmax(shares))
-        for slower in (1.25, 1.5, 2.0, 3.0, 4.0):
-            steps = math.ceil(slower * len(goals))
-            if len(_find(_straight(here, end.pose, steps), start, aims=2)) == steps:
-                return Unreachable(
-                    f"{where} joint {joint + 1} would have to turn at "
-                    f"{shares[joint] * SPEED_RAD_S[joint]:.1f} rad/s and its limit is "
-                    f"{SPEED_RAD_S[joint]:.1f}: take {slower:g} times as long for the move",
-                    slower,
-                )
-    twin = np.array([*end.at, *multiply(end.pose[3:], np.array([0.0, 1.0, 0.0, 0.0]))])
-    turned_over = _straight(here, twin)
-    if len(_find(turned_over, start)) == len(turned_over):
-        return Unreachable(f"{where} the wrist runs out of turn: {TWIN}")
-    home = forward(START_RAD)
-    back = _straight(here, home)
-    path = _find(back, start)
-    if len(path) == len(back):
-        on = _straight(home, end.pose)
-        if len(_find(on, path[-1])) == len(on):
+        wrong = _advice(goals[stuck])[0]
+    else:
+        if found := _in_more_time(goals, start):
+            slower, joint, speed = found
             return Unreachable(
-                f"{where} the arm runs into a joint's limit from the way it is folded now: go "
-                "first to where it started, 0.36 m in front of its base with the fingers straight "
-                "down, and on from there"
+                f"{where} joint {joint + 1} would have to turn at {speed:.1f} rad/s and its limit "
+                f"is {SPEED_RAD_S[joint]:.1f}: take {slower:g} times as long for the move",
+                slower,
             )
+        twin = np.array([*end.at, *multiply(end.pose[3:], np.array([0.0, 1.0, 0.0, 0.0]))])
+        if _by_way_of([here, twin], start):
+            return Unreachable(f"{where} the wrist runs out of turn: {TWIN}")
+    for between, how in (
+        (np.array([*here[:3], *end.pose[3:]]), "turn on the spot first, and then go there"),
+        (np.array([*end.at, *here[3:]]), "go there first with the fingers as they are, then turn"),
+        (
+            forward(START_RAD),
+            "go first to where the arm started, 0.36 m in front of its base with the fingers "
+            "straight down, and on from there",
+        ),
+    ):
+        if _by_way_of([here, between, end.pose], start):
+            return Unreachable(f"{where} {wrong}: {how}")
     return Unreachable(
-        f"{where} the arm runs into a joint's limit from the way it is folded now: go there in two "
-        "moves, with the turn in the first and the way in the second"
+        f"{where} {wrong}, and no way round it was found: ask for another angle of the grasp, or "
+        "for a place nearer by"
     )
+
+
+def _in_more_time(goals: Sequence[_Goal], start: Joints) -> tuple[float, int, float] | None:
+    """How many times as long a move would have to take for the arm to follow it, the joint that
+    is too slow and the speed asked of it; None where time is not what it lacks."""
+    hurried = _find(goals, start, pace=4.0)
+    if len(hurried) < len(goals):
+        return None
+    speeds = np.abs(np.diff([start, *hurried], axis=0)).max(axis=0) / STEP_S
+    joint = int(np.argmax(speeds / SPEED_RAD_S))
+    for slower in (1.25, 1.5, 2.0, 3.0, 4.0):
+        steps = math.ceil(slower * len(goals))
+        longer = _straight(forward(start), goals[-1].pose, steps)
+        if len(_find(longer, start, aims=2)) == steps:
+            return slower, joint, float(speeds[joint])
+    return None
+
+
+def _by_way_of(poses: Sequence[Floats], start: Joints) -> bool:
+    """Whether the arm follows straight moves from each of these poses to the next."""
+    for here, there in pairwise(poses):
+        goals = _straight(here, there)
+        path = _find(goals, start)
+        if len(path) < len(goals):
+            return False
+        start = path[-1]
+    return True
 
 
 def reach_refusal(pose: ArrayLike, seed: ArrayLike) -> str | None:
     """Why the arm, now at the joints `seed`, cannot take `base_link` to `pose`, for the pilot, or
-    None where it can. Where it can hold the pose only folded another way than it stands, what
-    counts is whether a straight move gets it there."""
+    None where it can. It is about the place and not the way: where the arm can bend from here into
+    holding the pose, a straight line there may still meet a limit, which `follow` says. Only where
+    the pose is held with the arm folded another way than it stands is the straight line asked."""
     goal, start = _goal(pose), _seven(seed)
     held = _held(goal, start, LINE_M, LINE_RAD)
     if held is None:
