@@ -18,15 +18,24 @@ after its last episode, or when its stdin closes, so a parent that dies leaves n
 With `--output-dir` it writes `episode_results.jsonl` there, one row per finished episode in
 RoboLab's own keys, with its own verdict, which no message on the wire carries, and it skips the
 runs that already have a row, as RoboLab does.
+
+What an episode is, and what in it is like the simulator and what is a simple rule, is `play.py`'s
+to say; the things and the tasks are `tabletop.py`'s and the pictures `render.py`'s.
 """
 
 from __future__ import annotations
 
 from collections.abc import Sequence
 
+from .play import CAMERAS, STEP_S, World
+from .tabletop import TASKS
+
 
 def main(argv: Sequence[str] | None = None) -> int:
     raise NotImplementedError("lane E")
+
+
+__all__ = ["CAMERAS", "STEP_S", "TASKS", "World", "main"]
 
 
 if __name__ == "__main__":
