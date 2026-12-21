@@ -1,0 +1,524 @@
+"""Gate 0: what the simulator says about every number this package took from reading.
+
+The arm's chain, the lag of its drives, the pads' geometry, the cameras' poses and what depth means
+were all read in RoboLab's source or a datasheet. Before any LLM flies the simulator, this program
+moves the arm through one episode by itself, measures each of them and says where the reading was
+wrong:
+
+    python -m roboglot_robolab.gate0 --address 127.0.0.1:8795 --out gate0
+
+It is a calibration and no pilot. Its motions are its own, drawn from a seed inside a box above the
+table, it never reads the instruction, and it runs on a randomized layout, never in an episode that
+counts. Nothing the pilot is given knows of it.
+
+It goes through the same transport as the pilot's tools, so what it measures is what they will get,
+delays and all.
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+import math
+import sys
+import time
+from collections.abc import Callable, Sequence
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+
+from roboglot.transport.base import Intent
+from roboglot_robolab.farend import geometry as geo
+from roboglot_robolab.farend.wirecodec import Camera, State
+
+SPEED_M_S = 0.4
+TURN_RAD_S = math.radians(90)
+"""How fast the arm is sent between two poses: about what the pilot's tools ask of it."""
+BOX_M = ((0.35, 0.62), (-0.25, 0.25), (0.22, 0.45))
+"""Where the tool's base is sent, x and y in the robot's frame and z above the table: in front of
+the arm, and high enough to clear what stands there."""
+TILT_RAD = math.radians(30)
+"""The furthest from straight down a pose here points the fingers."""
+SETTLE_S = 1.0
+"""How long the arm is held at each pose before it is read."""
+CLEAR_M = 0.06
+FLAT_M = 0.004
+"""A spot of the table is flat enough to touch when everything seen within `CLEAR_M` of it is
+within `FLAT_M` of one height."""
+TOUCH_SPEED_M_S = 0.03
+TOUCH_GAP_M = 0.010
+"""The table has been touched once the arm is this far short of where it was sent, which is more
+than twice its lag at the speed of the touch."""
+SEGMENT_STEPS = 15
+CLOSED_REACH_M = 0.1628
+"""From `base_link` to the closed fingertips, by Robotiq's drawing of the 2F-85."""
+
+
+@dataclass
+class Check:
+    """One number, what was expected of it and where that came from."""
+
+    name: str
+    measured: float
+    unit: str
+    expected: str
+    ok: bool | None
+    """None where there is nothing to hold it to: it is measured to be used."""
+    note: str = ""
+
+
+@dataclass
+class Report:
+    engine: dict[str, Any] = field(default_factory=dict)
+    checks: list[Check] = field(default_factory=list)
+    raw: dict[str, Any] = field(default_factory=dict)
+
+    def add(
+        self, name: str, measured: float, unit: str, expected: str, ok: bool | None, note: str = ""
+    ) -> None:
+        self.checks.append(Check(name, float(measured), unit, expected, ok, note))
+
+    def lines(self) -> list[str]:
+        """The table a person reads."""
+        rows = [("check", "measured", "expected", "")]
+        for c in self.checks:
+            verdict = "" if c.ok is None else "ok" if c.ok else "LOOK"
+            rows.append((c.name, f"{c.measured:.4g} {c.unit}", c.expected, verdict))
+        widths = [max(len(row[i]) for row in rows) for i in range(4)]
+        out = [
+            "  ".join(cell.ljust(w) for cell, w in zip(row, widths, strict=True)) for row in rows
+        ]
+        return [line.rstrip() for line in out] + [
+            f"  {c.name}: {c.note}" for c in self.checks if c.note
+        ]
+
+
+class Over(Exception):
+    """The episode ended before the program was through."""
+
+
+class Arm:
+    """The transport, driven in straight lines, with everything it read on the way kept."""
+
+    def __init__(self, robot: Any) -> None:
+        self.robot = robot
+        self.commanded_rows: list[np.ndarray] = []
+        self.measured_rows: list[np.ndarray] = []
+        self.wall_s = 0.0
+
+    @property
+    def step_s(self) -> float:
+        return float(self.robot.step_s)
+
+    async def extras(self) -> dict[str, Any]:
+        state = await self.robot.get_state()
+        if state.extras.get("over"):
+            raise Over
+        return dict(state.extras)
+
+    async def commanded(self) -> np.ndarray:
+        return np.asarray((await self.extras())["commanded"], dtype=np.float64)
+
+    async def tool(self) -> np.ndarray:
+        got = (await self.extras())["tool"]
+        if got is None:
+            raise RuntimeError("the arm cannot be read: its pose is not a number")
+        return np.asarray(got, dtype=np.float64)
+
+    async def go(self, target: np.ndarray, *, closed: bool, steps: int) -> np.ndarray:
+        """`steps` control steps in a straight line to `target`. Returns the reading after each,
+        as rows of the wire's `State`."""
+        start = await self.commanded()
+        path = geo.segment(start, target, steps)
+        rows: list[np.ndarray] = []
+        for at in range(0, steps, SEGMENT_STEPS):
+            piece = path[at : at + SEGMENT_STEPS]
+            intent = Intent(
+                kind="pose",
+                params={"tool": piece[-1].tolist(), "closed": closed, "steps": len(piece)},
+            )
+            began = time.monotonic()
+            ack = await self.robot.send_intent(intent)
+            self.wall_s += time.monotonic() - began
+            if not ack.accepted:
+                if (await self.robot.get_state()).extras.get("over"):
+                    raise Over
+                raise RuntimeError(f"a move was refused: {ack.reason}")
+            rows.append(np.asarray(self.robot.last_trace, dtype=np.float64))
+        got = np.concatenate(rows)
+        self.commanded_rows.append(path)
+        self.measured_rows.append(got)
+        return got
+
+    async def grip(self, *, opened: bool, steps: int) -> np.ndarray:
+        began = time.monotonic()
+        ack = await self.robot.send_intent(
+            Intent(kind="gripper", params={"open": opened, "steps": steps})
+        )
+        self.wall_s += time.monotonic() - began
+        if not ack.accepted:
+            raise Over
+        return np.asarray(self.robot.last_trace, dtype=np.float64)
+
+    def steps_for(self, start: np.ndarray, end: np.ndarray, speed: float = SPEED_M_S) -> int:
+        far = float(np.linalg.norm(end[:3] - start[:3])) / speed
+        turn = geo.angle_between(end[3:], start[3:]) / TURN_RAD_S
+        return max(1, math.ceil(max(far, turn) / self.step_s))
+
+
+# ── what the pictures say about the table ────────────────────────────────────────────────────
+
+
+def cloud(camera: Camera, every: int = 4) -> np.ndarray:
+    """The points a camera's depth picture shows, `(n, 3)` in the robot's frame."""
+    height, width = camera.depth.shape
+    v, u = np.mgrid[0:height:every, 0:width:every]
+    depth = np.asarray(camera.depth, dtype=np.float64)[v, u]
+    seen = np.isfinite(depth) & (depth > 0)
+    u, v, depth = u[seen], v[seen], depth[seen]
+    k = camera.k
+    rays = np.stack(
+        ((u - k[0, 2] + 0.5) / k[0, 0], (v - k[1, 2] + 0.5) / k[1, 1], np.ones(len(u))), axis=1
+    )
+    return (rays * depth[:, None]) @ camera.pose[:3, :3].T + camera.pose[:3, 3]
+
+
+def table_height(points: np.ndarray) -> float:
+    """The height most points in front of the arm share, to the millimetre."""
+    near = points[
+        (points[:, 0] > 0.25)
+        & (points[:, 0] < 0.8)
+        & (np.abs(points[:, 1]) < 0.4)
+        & (np.abs(points[:, 2]) < 0.6)
+    ]
+    if len(near) < 200:
+        raise RuntimeError(f"only {len(near)} points are seen in front of the arm")
+    counts, edges = np.histogram(near[:, 2], bins=np.arange(-0.6, 0.6, 0.005))
+    at = int(np.argmax(counts))
+    level = near[(near[:, 2] >= edges[at] - 0.005) & (near[:, 2] <= edges[at + 1] + 0.005)]
+    return float(np.median(level[:, 2]))
+
+
+def flat_spot(points: np.ndarray, table: float) -> np.ndarray | None:
+    """The middle of the clearest flat piece of the table the arm can touch, as x, y and height."""
+    best: tuple[float, np.ndarray] | None = None
+    off = points[np.abs(points[:, 2] - table) > FLAT_M]
+    for x in np.arange(0.38, 0.62, 0.02):
+        for y in np.arange(-0.24, 0.26, 0.02):
+            here = points[np.hypot(points[:, 0] - x, points[:, 1] - y) < CLEAR_M]
+            if len(here) < 40:
+                continue
+            low, high = np.percentile(here[:, 2], [2, 98])
+            if high - low > FLAT_M or abs(float(np.median(here[:, 2])) - table) > 0.02:
+                continue
+            clear = np.min(np.hypot(off[:, 0] - x, off[:, 1] - y)) if len(off) else 1.0
+            if best is None or clear > best[0]:
+                best = (float(clear), np.array([x, y, float(np.median(here[:, 2]))]))
+    return None if best is None else best[1]
+
+
+# ── what the rows say about the drives ───────────────────────────────────────────────────────
+
+
+def lag(commanded: np.ndarray, measured: np.ndarray, step_s: float) -> float:
+    """How many seconds the arm runs behind where it is sent: the shift that lays the measured
+    path over the commanded one best."""
+    n = len(commanded)
+    if n < 8:
+        return math.nan
+    best, found = math.inf, math.nan
+    at = np.arange(n, dtype=np.float64)
+    for shift in np.arange(0.0, min(12.0, n / 2), 0.1):
+        moved = np.stack([np.interp(at - shift, at, commanded[:, i]) for i in range(3)], axis=1)
+        error = float(np.sum((moved - measured) ** 2))
+        if error < best:
+            best, found = error, shift
+    return found * step_s
+
+
+def settled_after(errors: np.ndarray, within: float, step_s: float) -> float:
+    """Seconds until the error comes within `within` and stays there, or NaN."""
+    outside = np.flatnonzero(errors > within)
+    if len(outside) == 0:
+        return 0.0
+    if outside[-1] == len(errors) - 1:
+        return math.nan
+    return float((outside[-1] + 1) * step_s)
+
+
+# ── the program ──────────────────────────────────────────────────────────────────────────────
+
+
+def draw_poses(count: int, seed: int, table: float, near: np.ndarray) -> list[np.ndarray]:
+    """`count` poses of `base_link` in the box above the table that the arm can reach."""
+    from roboglot_robolab.farend import kinematics
+
+    rng = np.random.default_rng(seed)
+    found: list[np.ndarray] = []
+    for _ in range(count * 40):
+        if len(found) == count:
+            break
+        spot = np.array([rng.uniform(*span) for span in BOX_M])
+        spot[2] += table + geo.pad_forward(0)
+        yaw = geo.turned([0, 0, 1], rng.uniform(-math.pi / 3, math.pi / 3))
+        about = rng.uniform(0, 2 * math.pi)
+        tilt = geo.turned([math.cos(about), math.sin(about), 0], rng.uniform(0, TILT_RAD))
+        pose = np.concatenate((spot, geo.multiply(tilt, geo.multiply(yaw, geo.DOWN))))
+        if kinematics.reach_refusal(pose, near) is None:
+            found.append(pose)
+    if len(found) < count:
+        raise RuntimeError(f"only {len(found)} of {count} poses in the box can be reached")
+    return found
+
+
+async def measure(
+    robot: Any,
+    *,
+    poses: int = 10,
+    seed: int = 0,
+    touch: bool = True,
+    say: Callable[[str], None] = lambda _: None,
+) -> Report:
+    """Everything Gate 0 asks, in one episode of a connected robot. `say` hears what it is doing."""
+    from roboglot_robolab.farend import kinematics
+
+    report = Report()
+    arm = Arm(robot)
+    first = await arm.extras()
+    report.engine = {
+        "engine": getattr(robot, "engine", ""),
+        "versions": dict(getattr(robot, "versions", {}) or {}),
+        "action_space": first.get("action_space"),
+        "step_s": arm.step_s,
+        "time_limit_s": first.get("time_limit_s"),
+    }
+    chain_mm: list[float] = []
+    chain_deg: list[float] = []
+
+    async def hold_chain() -> None:
+        now = await arm.extras()
+        reckoned = np.asarray(kinematics.forward(np.asarray(now["q"], dtype=np.float64)))
+        tool = np.asarray(now["tool"], dtype=np.float64)
+        chain_mm.append(1000 * float(np.linalg.norm(reckoned[:3] - tool[:3])))
+        chain_deg.append(math.degrees(geo.angle_between(reckoned[3:], tool[3:])))
+
+    try:
+        await hold_chain()
+        say("the first look")
+        began = time.monotonic()
+        seen = await robot.look()
+        look_s = time.monotonic() - began
+        shoulder = next(iter(seen.cameras.values()))
+        points = cloud(shoulder)
+        table = table_height(points)
+        report.raw["table_m"] = table
+        say(f"{poses} poses")
+        await _poses(
+            arm, report, draw_poses(poses, seed, table, np.asarray(first["q"])), hold_chain
+        )
+        say("the gripper")
+        await _gripper(arm, report)
+        say("the wrist camera")
+        await _wrist(robot, arm, report, table)
+        if touch:
+            say("the touch")
+            await _touch(robot, arm, report)
+        report.add("a look, wall clock", look_s, "s", "", None)
+    except Over:
+        report.add("time", 0, "", "", False, "the episode ended first: give it a longer one")
+    report.add("the chain, position", max(chain_mm), "mm", "under 1", max(chain_mm) < 1)
+    report.add("the chain, rotation", max(chain_deg), "deg", "under 0.2", max(chain_deg) < 0.2)
+    steps = sum(len(rows) for rows in arm.measured_rows)
+    if steps:
+        report.add("a control step, wall clock", 1000 * arm.wall_s / steps, "ms", "", None)
+    return report
+
+
+async def _poses(arm: Arm, report: Report, targets: list[np.ndarray], hold_chain: Any) -> None:
+    lags: list[float] = []
+    after_5: list[float] = []
+    after_2: list[float] = []
+    ends: list[np.ndarray] = []
+    turns: list[float] = []
+    for target in targets:
+        start = await arm.commanded()
+        path = geo.segment(start, target, arm.steps_for(start, target))
+        going = await arm.go(target, closed=False, steps=len(path))
+        lags.append(lag(path[:, :3], going[:, 2:5], arm.step_s))
+        rest = await arm.go(target, closed=False, steps=round(SETTLE_S / arm.step_s))
+        errors = np.linalg.norm(rest[:, 2:5] - target[:3], axis=1)
+        after_5.append(settled_after(errors, 0.005, arm.step_s))
+        after_2.append(settled_after(errors, 0.002, arm.step_s))
+        ends.append(rest[-1, 2:5] - target[:3])
+        turns.append(math.degrees(geo.angle_between(rest[-1, 5:9], target[3:])))
+        await hold_chain()
+    off = 1000 * np.array(ends)
+    far = np.linalg.norm(off, axis=1)
+    report.raw["arrival_mm"] = off.round(3).tolist()
+    report.add("arrival after a second, worst", far.max(), "mm", "under 5", bool(far.max() < 5))
+    report.add("arrival after a second, median", float(np.median(far)), "mm", "", None)
+    report.add(
+        "arrival, height", float(off[:, 2].mean()), "mm", "near 0", None, "a mean below 0 sags"
+    )
+    report.add("arrival, rotation, worst", max(turns), "deg", "under 2", max(turns) < 2)
+    report.add("lag on the way", float(np.nanmedian(lags)), "s", "about 0.2", None)
+    for name, values in (("5 mm", after_5), ("2 mm", after_2)):
+        worst = math.nan if any(math.isnan(v) for v in values) else max(values)
+        report.add(f"within {name} after, worst", worst, "s", "", None)
+
+
+async def _gripper(arm: Arm, report: Report) -> None:
+    steps = round(1.5 / arm.step_s)
+    for opened, name, wanted in ((False, "closes", 1.0), (True, "opens", 0.0)):
+        rows = await arm.grip(opened=opened, steps=steps)
+        closure = rows[:, 16]
+        end = float(closure[-1])
+        took = settled_after(np.abs(closure - end), 0.02, arm.step_s)
+        report.raw[f"gripper_{name}"] = closure.round(4).tolist()
+        report.add(f"the gripper {name} on nothing, reading", end, "", f"{wanted:g}", None)
+        report.add(f"the gripper {name}, time", took, "s", "", None)
+
+
+async def _wrist(robot: Any, arm: Arm, report: Report, table: float) -> None:
+    """Whether the wrist camera is where its pose says at the moment of the picture, and agrees
+    with the shoulder's about the same piece of table."""
+    seen = await robot.look()
+    cameras = list(seen.cameras.values())
+    if len(cameras) < 2:
+        return
+    mounts: list[np.ndarray] = []
+    gaps: list[float] = []
+    start = await arm.commanded()
+    for push in ((0.0, 0.0, 0.0), (0.05, 0.06, 0.04), (-0.05, -0.06, 0.0)):
+        target = start.copy()
+        target[:3] += push
+        await arm.go(target, closed=False, steps=arm.steps_for(await arm.commanded(), target, 0.2))
+        # read while it still moves as well as at rest: a pose from another instant shows here
+        seen = await robot.look()
+        shoulder, wrist = list(seen.cameras.values())[:2]
+        base = geo.pose_matrix(seen.state.tool)
+        mounts.append(np.linalg.inv(base) @ wrist.pose)
+        gaps += _disagreement(shoulder, wrist, table)
+    spread = max(1000 * float(np.linalg.norm(m[:3, 3] - mounts[0][:3, 3])) for m in mounts)
+    report.raw["wrist_mount"] = np.asarray(mounts[0]).round(5).tolist()
+    report.add("the wrist camera moves on its mount", spread, "mm", "under 1", spread < 1)
+    if gaps:
+        middle = 1000 * float(np.median(gaps))
+        report.add("the two cameras' points of one table", middle, "mm", "under 5", middle < 5)
+
+
+def _disagreement(shoulder: Camera, wrist: Camera, table: float) -> list[float]:
+    """Points of the bare table that both cameras see, and how far apart they put them."""
+    points = cloud(shoulder, every=16)
+    level = points[np.abs(points[:, 2] - table) < FLAT_M]
+    height, width = wrist.depth.shape
+    out: list[float] = []
+    for point in level:
+        u, v, depth = geo.pixel_of(wrist, point)
+        if not (depth > 0 and 0 <= u < width - 0.5 and 0 <= v < height - 0.5):
+            continue
+        measured = float(wrist.depth[round(v), round(u)])
+        # something nearer hides the table there, and says nothing about the calibration
+        if math.isfinite(measured) and measured > depth - 0.02:
+            out.append(float(np.linalg.norm(geo.point_at(wrist, u, v, measured) - point)))
+    return out
+
+
+async def _touch(robot: Any, arm: Arm, report: Report) -> None:
+    """The closed fingertips lowered onto a bare piece of table: their reach, the depth picture's
+    height and the arm's own reading have to add up."""
+    seen = await robot.look()
+    shoulder = next(iter(seen.cameras.values()))
+    points = cloud(shoulder, every=2)
+    spot = flat_spot(points, table_height(points))
+    if spot is None:
+        report.add("touch", math.nan, "", "", False, "no bare piece of table in reach is seen")
+        return
+    steps = round(1.0 / arm.step_s)
+    await arm.grip(opened=False, steps=steps)
+    above = np.concatenate((spot + np.array([0, 0, CLOSED_REACH_M + 0.05]), geo.DOWN))
+    await arm.go(above, closed=True, steps=arm.steps_for(await arm.commanded(), above))
+    await arm.go(above, closed=True, steps=steps)
+    down, touched = above.copy(), False
+    while down[2] > spot[2] + CLOSED_REACH_M - 0.04:
+        down[2] -= TOUCH_SPEED_M_S * arm.step_s * 2
+        await arm.go(down, closed=True, steps=2)
+        if (await arm.tool())[2] - down[2] > TOUCH_GAP_M:
+            touched = True
+            break
+    reach = float((await arm.tool())[2] - spot[2])
+    await arm.go(above, closed=True, steps=arm.steps_for(await arm.commanded(), above, 0.2))
+    if not touched:
+        report.add("touch", reach, "m", "", False, "sent 4 cm below the table and never stopped")
+        return
+    near = abs(reach - CLOSED_REACH_M) < 0.006
+    report.add("closed fingertips reach", 1000 * reach, "mm", f"{1000 * CLOSED_REACH_M:.1f}", near)
+
+
+async def until_over(robot: Any, report: Report) -> None:
+    """Hold still until the episode times out, and say when it did."""
+    state = await robot.get_state()
+    limit = float(state.extras["time_limit_s"])
+    tool = list(state.extras["commanded"])
+    while not state.extras.get("over"):
+        hold = {"tool": tool, "closed": bool(state.extras.get("closed")), "steps": 30}
+        await robot.send_intent(Intent(kind="pose", params=hold))
+        state = await robot.get_state()
+    ended = float(state.t)
+    report.add("the time-out", ended, "s", f"{limit:g}", abs(ended - limit) < 0.5)
+
+
+def _say(what: str) -> None:
+    sys.stderr.write(f"gate0: {what}\n")
+    sys.stderr.flush()
+
+
+async def run(address: str | None, *, poses: int, seed: int, touch: bool, time_out: bool) -> Report:
+    import roboglot_robolab
+
+    robot = roboglot_robolab.make("sim" if address else "mock", address=address)
+    await robot.connect()
+    try:
+        report = await measure(robot, poses=poses, seed=seed, touch=touch, say=_say)
+        if time_out:
+            _say("holding still until the time-out")
+            await until_over(robot, report)
+        return report
+    finally:
+        await robot.close()
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="python -m roboglot_robolab.gate0", description=__doc__)
+    parser.add_argument("--address", help="the far end, 127.0.0.1:PORT; the fake world without it")
+    parser.add_argument("--poses", type=int, default=10)
+    parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument("--no-touch", action="store_true", help="leave the table untouched")
+    parser.add_argument("--time-out", action="store_true", help="then hold until the episode ends")
+    parser.add_argument("--out", type=Path, help="a folder for gate0.json")
+    args = parser.parse_args(argv)
+    report = asyncio.run(
+        run(
+            args.address,
+            poses=args.poses,
+            seed=args.seed,
+            touch=not args.no_touch,
+            time_out=args.time_out,
+        )
+    )
+    sys.stdout.write("\n".join(report.lines()) + "\n")
+    if args.out:
+        args.out.mkdir(parents=True, exist_ok=True)
+        text = json.dumps(asdict(report), indent=1)
+        with open(args.out / "gate0.json", "w", encoding="utf-8", newline="\n") as f:
+            f.write(text + "\n")
+    return 1 if any(c.ok is False for c in report.checks) else 0
+
+
+__all__ = ["Check", "Report", "State", "cloud", "flat_spot", "lag", "main", "measure", "run"]
+
+if __name__ == "__main__":
+    raise SystemExit(main())
