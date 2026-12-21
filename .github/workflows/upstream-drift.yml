@@ -62,7 +62,7 @@ jobs:
           version: "0.13.15"
           enable-cache: true
 
-      - name: Sync Roboglot, its eight adapters and roboglot-caap, no SDKs
+      - name: Sync Roboglot, its eight adapters, roboglot-caap and roboglot-robolab, no SDKs
         # The ref modules import `roboglot.upstream` and nothing of any robot's SDK, so the dev
         # group is enough and nothing heavy is fetched.
         run: uv sync --python 3.12

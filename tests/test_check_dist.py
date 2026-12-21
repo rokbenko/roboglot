@@ -3,7 +3,7 @@
 Nothing here builds the project. A tree of two projects, a core and one adapter, is written into
 a scratch folder with the four files a build of it would give, each a few lines long, and every
 test breaks one thing in them and reads the line that names it. CI's packaging job runs the
-script on the real twenty.
+script on the real twenty-two.
 """
 
 from __future__ import annotations
@@ -419,10 +419,10 @@ def test_the_command_line_exits_one_with_a_line_for_each_thing_and_two_for_no_fo
     assert stopped.value.code == 2
 
 
-def test_the_real_tree_is_ten_projects_and_every_bound_names_one() -> None:
+def test_the_real_tree_is_eleven_projects_and_every_bound_names_one() -> None:
     """The script takes what to expect from the tree, so a package it did not see would be one it
     never misses, and a bound under a name that is gone would bound nothing. The core comes
-    first, then each adapter, then roboglot-caap."""
+    first, then each adapter, then roboglot-caap and roboglot-robolab."""
     found = script.projects(REPO)
     names = [project.name for project in found]
     adapters = sorted(p.parent.name for p in REPO.glob("adapters/*/pyproject.toml"))
@@ -430,7 +430,8 @@ def test_the_real_tree_is_ten_projects_and_every_bound_names_one() -> None:
         "roboglot",
         *(f"roboglot-{a.replace('_', '-')}" for a in adapters),
         "roboglot-caap",
+        "roboglot-robolab",
     ]
-    assert len(names) == 10
+    assert len(names) == 11
     assert len({project.version for project in found}) == 1
     assert set(script.MOST_BYTES) <= set(names)
