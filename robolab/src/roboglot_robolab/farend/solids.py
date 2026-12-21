@@ -32,7 +32,7 @@ Planes = Sequence[tuple[np.ndarray, float]]
 class Prism:
     """A convex outline in the x and y of its body, counterclockwise, drawn out along its z."""
 
-    __slots__ = ("corners", "edges", "loops", "normals", "outward", "reach")
+    __slots__ = ("corners", "edges", "loops", "middle", "normals", "outward", "reach")
 
     def __init__(self, outline: Sequence[Sequence[float]] | np.ndarray, low: float, high: float):
         flat = np.asarray(outline, dtype=np.float64)
@@ -57,7 +57,8 @@ class Prism:
         across = np.column_stack((along[:, 1], -along[:, 0]))
         self.normals = np.vstack((np.hstack((across, zeros)), up))
         """Every direction a face looks in, once for a pair of parallel ones."""
-        self.reach = float(np.linalg.norm(self.corners - self.corners.mean(axis=0), axis=1).max())
+        self.middle = self.corners.mean(axis=0)
+        self.reach = float(np.linalg.norm(self.corners - self.middle, axis=1).max())
 
 
 def _distinct(directions: np.ndarray) -> np.ndarray:
@@ -107,12 +108,11 @@ class Placed:
 
     @classmethod
     def of(cls, prism: Prism, turn: np.ndarray, at: np.ndarray) -> Placed:
-        corners = prism.corners @ turn.T + at
         return cls(
-            corners=corners,
+            corners=prism.corners @ turn.T + at,
             normals=prism.normals @ turn.T,
             edges=prism.edges @ turn.T,
-            middle=corners.mean(axis=0),
+            middle=turn @ prism.middle + at,
             reach=prism.reach,
             prism=prism,
         )
@@ -185,10 +185,13 @@ def overlap(a: Placed, b: Placed, came_from: np.ndarray | None = None) -> Contac
     `came_from` is where `a`'s corners were a moment ago. The two then part along the direction
     that still parted them there, which is the face they really met at, rather than along the
     shortest way out of what one step drove them into."""
-    if float(np.linalg.norm(a.middle - b.middle)) >= a.reach + b.reach:
+    if math.dist(a.middle, b.middle) >= a.reach + b.reach:
         return None
-    crossed = np.cross(a.edges[:, None, :], b.edges[None, :, :]).reshape(-1, 3)
-    lengths = np.linalg.norm(crossed, axis=1)
+    p, q = np.repeat(a.edges, len(b.edges), axis=0).T, np.tile(b.edges, (len(a.edges), 1)).T
+    crossed = np.array(
+        [p[1] * q[2] - p[2] * q[1], p[2] * q[0] - p[0] * q[2], p[0] * q[1] - p[1] * q[0]]
+    ).T
+    lengths = np.sqrt((crossed * crossed).sum(axis=1))
     crossed = crossed[lengths > 1e-6] / lengths[lengths > 1e-6][:, None]
     axes = np.vstack((a.normals, b.normals, crossed))
     on_a, on_b = a.corners @ axes.T, b.corners @ axes.T

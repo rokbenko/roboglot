@@ -65,8 +65,13 @@ class Body:
     """What it rests on: names of others, `table`, `floor`, or nothing while it falls."""
     tips: int = 0
     """How often it has tipped over since it last came to rest."""
+    reach: float = field(init=False)
+    """From its middle to its furthest corner."""
     _placed: list[Placed] | None = None
     _outlines: list[np.ndarray] | None = None
+
+    def __post_init__(self) -> None:
+        self.reach = max(float(np.linalg.norm(p.corners, axis=1).max()) for p in self.prisms)
 
     def put(self, at: np.ndarray, turn: np.ndarray | None = None) -> None:
         self.at = np.asarray(at, dtype=np.float64).copy()
@@ -97,11 +102,6 @@ class Body:
     @property
     def high(self) -> float:
         return max(p.high for p in self.placed)
-
-    @property
-    def reach(self) -> float:
-        """From its middle to its furthest corner."""
-        return max(float(np.linalg.norm(p.corners, axis=1).max()) for p in self.prisms)
 
     def outline(self) -> np.ndarray:
         """The whole of it seen from above."""
