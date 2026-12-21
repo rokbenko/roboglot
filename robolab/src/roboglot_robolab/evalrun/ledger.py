@@ -1,0 +1,271 @@
+"""The ledger: what was flown, a line for each thing that happened, in the order it happened.
+
+`ledger.jsonl` is the one place that says which episodes have been flown, so it is what a runner
+reads when it starts again after a crash. Three rules make it worth believing:
+
+- **A line is on the disk before what it says is done.** The line that begins a flight is written
+  and synced before the session's process exists. A runner killed between the two leaves an episode
+  that counts as flown and was not, which costs an episode and never flies one twice.
+- **Lines are only added.** A line a crash cut short stays where it is, ended by the next runner,
+  and is read as the end it was.
+- **One (task, run) goes one way.** `open` to `flying` to `ended` to `closed`, and back to `open`
+  only from a flight whose session was never able to act (`grounded`). Anything else raises here,
+  before it is written, so a mistake elsewhere in the runner stops the run and flies nothing twice.
+
+The verdict on a `closed` line is a copy of what RoboLab's own row says, with the row's hash.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import hashlib
+import json
+import os
+import threading
+import time
+from collections.abc import Iterator, Mapping
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+Key = tuple[str, int]
+"""A task and the run within it."""
+
+OPEN, FLYING, ENDED, CLOSED = "open", "flying", "ended", "closed"
+
+STEPS: dict[tuple[str, str], str] = {
+    (OPEN, "begin"): FLYING,
+    (FLYING, "wait"): FLYING,
+    (FLYING, "resume"): FLYING,
+    (FLYING, "grounded"): OPEN,
+    (FLYING, "ended"): ENDED,
+    (ENDED, "closed"): CLOSED,
+}
+"""Every step an episode may take. One that is not here is refused."""
+
+HOW = {
+    "pilot_done": "the pilot ended its session with the episode still running",
+    "episode_over": "the episode ended first",
+    "session_failed": "the session ended on an error of its own",
+    "out_of_time": "the session passed its limit of wall time",
+    "outage": "a usage limit or an outage outlasted the wait allowed",
+    "refused": "the service or this run's rules refused the session after it had acted",
+    "stopped": "it was stopped by hand",
+    "engine_died": "the simulator ended or hung with it in the air",
+    "runner_died": "the runner died with it in the air",
+}
+"""How a flight can end, and the words for it."""
+
+
+class LedgerError(Exception):
+    """The ledger cannot be read, or was asked to say something that cannot have happened."""
+
+
+@dataclass
+class Flight:
+    """What the ledger says of one (task, run)."""
+
+    task: str
+    run: int
+    state: str = OPEN
+    tries: int = 0
+    """Sessions begun for it. More than one only where the earlier ones were grounded."""
+    session: str = ""
+    start: int = 0
+    """Which start of the task's engine it was flown in, and `episode` its number there."""
+    episode: int = 0
+    began: float = 0.0
+    """Unix time the session that counts was begun."""
+    ended: float = 0.0
+    how: str = ""
+    why: str = ""
+    told: dict[str, Any] = field(default_factory=dict)
+    """What the session's record adds up to (`stream.Record.totals`)."""
+    waits: list[dict[str, Any]] = field(default_factory=list)
+    """The times it stood still for a limit or an outage: why, and for how many seconds."""
+    grounded: list[str] = field(default_factory=list)
+    """Why each session that never could act could not."""
+    success: bool | None = None
+    steps: int = 0
+    env_name: str = ""
+    """What RoboLab calls the task's environment, and its folder."""
+    closed: float = 0.0
+    row: str = ""
+    """The sha256 of the row its verdict was read from."""
+
+    @property
+    def key(self) -> Key:
+        return self.task, self.run
+
+
+def fold(events: Iterator[dict[str, Any]] | list[dict[str, Any]]) -> dict[Key, Flight]:
+    """Every episode's state, from the first line to the last."""
+    flights: dict[Key, Flight] = {}
+    for event in events:
+        if "run" in event and "task" in event:
+            key = (str(event["task"]), int(event["run"]))
+            advance(flights.setdefault(key, Flight(*key)), event)
+    return flights
+
+
+def advance(flight: Flight, event: Mapping[str, Any]) -> None:
+    """Takes one step, or raises where the episode cannot take it from where it is."""
+    kind = str(event["event"])
+    to = STEPS.get((flight.state, kind))
+    if to is None:
+        raise LedgerError(
+            f"{flight.task} run {flight.run} is {flight.state}, and `{kind}` cannot follow that"
+        )
+    if kind == "begin":
+        flight.tries += 1
+        flight.session = str(event["session"])
+        flight.start = int(event.get("start") or 0)
+        flight.episode = int(event.get("episode") or 0)
+        flight.began = float(event["time"])
+        flight.waits = []
+    elif kind == "wait":
+        flight.waits.append({"why": event.get("why", ""), "s": 0.0, "since": event["time"]})
+    elif kind == "resume":
+        if flight.waits:
+            last = flight.waits[-1]
+            last["s"] = max(0.0, float(event["time"]) - float(last["since"]))
+    elif kind == "grounded":
+        flight.grounded.append(str(event.get("why", "")))
+    elif kind == "ended":
+        flight.ended = float(event["time"])
+        flight.how = str(event["how"])
+        flight.why = str(event.get("why", ""))
+        flight.told = dict(event.get("told") or {})
+    elif kind == "closed":
+        flight.success = bool(event["success"])
+        flight.steps = int(event["steps"])
+        flight.env_name = str(event.get("env_name") or "")
+        flight.closed = float(event["time"])
+        flight.row = str(event["row"])
+    flight.state = to
+
+
+def read(path: Path) -> list[dict[str, Any]]:
+    """Every line, in order. A line a crash cut short is passed over where a runner's death explains
+    it: at the end of the file, or before the line a new runner begins with."""
+    try:
+        text = path.read_bytes().decode("utf-8", "replace")
+    except FileNotFoundError:
+        return []
+    events: list[dict[str, Any]] = []
+    cut = 0
+    for number, line in enumerate(text.split("\n"), 1):
+        if not line.strip():
+            continue
+        try:
+            event = json.loads(line)
+        except ValueError:
+            event = None
+        if not isinstance(event, dict) or "event" not in event:
+            cut = cut or number
+        elif cut and event["event"] != "runner":
+            raise LedgerError(
+                f"{path} is damaged at line {cut}: it is not JSON, and no runner's start follows "
+                "it. Restore the file from a copy, since nothing else says what was flown"
+            )
+        else:
+            cut = 0
+            events.append(event)
+    return events
+
+
+class Ledger:
+    """The file, open for adding to, and every episode's state as it stands."""
+
+    def __init__(self, path: Path) -> None:
+        self.path = path
+        self.events = read(path)
+        self.flights = fold(self.events)
+        self._lock = threading.RLock()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        # O_APPEND puts each line at the end whatever else has the file open. Binary, or Windows
+        # would write "\r\n".
+        flags = os.O_RDWR | os.O_CREAT | os.O_APPEND | getattr(os, "O_BINARY", 0)
+        self._fd = os.open(path, flags, 0o644)
+        if path.stat().st_size:
+            os.lseek(self._fd, -1, os.SEEK_END)
+            if os.read(self._fd, 1) != b"\n":
+                os.write(self._fd, b"\n")
+
+    def close(self) -> None:
+        with self._lock:
+            if self._fd >= 0:
+                os.close(self._fd)
+                self._fd = -1
+
+    def flight(self, key: Key) -> Flight:
+        with self._lock:
+            return self.flights.setdefault(key, Flight(*key))
+
+    def say(self, event: str, **said: Any) -> dict[str, Any]:
+        """Adds one line and returns once it is on the disk.
+
+        A line about an episode is tried on its state first, so an impossible one is never
+        written. The state changes only once the line is safe."""
+        now = time.time()
+        line = {"event": event, "at": stamp(now), "time": round(now, 3), **said}
+        with self._lock:
+            if self._fd < 0:
+                raise LedgerError("the ledger is closed")
+            if "run" in said and "task" in said:
+                key = (str(said["task"]), int(said["run"]))
+                if (self.flight(key).state, event) not in STEPS:
+                    advance(self.flight(key), line)
+            data = json.dumps(line, separators=(",", ":"), ensure_ascii=False).encode() + b"\n"
+            self._write(data)
+            self.events.append(line)
+            if "run" in said and "task" in said:
+                advance(self.flight((str(said["task"]), int(said["run"]))), line)
+        return line
+
+    def _write(self, data: bytes) -> None:
+        """One write and one sync a line: what a crash can cut short is the last line alone."""
+        view = memoryview(data)
+        while view:
+            view = view[os.write(self._fd, view) :]
+        os.fsync(self._fd)
+
+    def last(self, event: str, **match: Any) -> dict[str, Any] | None:
+        """The latest line of this kind whose fields are these."""
+        with self._lock:
+            for line in reversed(self.events):
+                if line["event"] == event and all(line.get(k) == v for k, v in match.items()):
+                    return line
+        return None
+
+    def all(self, event: str) -> list[dict[str, Any]]:
+        with self._lock:
+            return [line for line in self.events if line["event"] == event]
+
+
+def stamp(when: float) -> str:
+    """A time as a person reads it, in UTC."""
+    return dt.datetime.fromtimestamp(when, dt.UTC).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
+
+
+def sha256(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+__all__ = [
+    "CLOSED",
+    "ENDED",
+    "FLYING",
+    "HOW",
+    "OPEN",
+    "STEPS",
+    "Flight",
+    "Key",
+    "Ledger",
+    "LedgerError",
+    "advance",
+    "fold",
+    "read",
+    "sha256",
+    "stamp",
+]
