@@ -804,9 +804,11 @@ class RoboLabTransport:
             self._over = True
 
     async def _observe(self, cameras: Sequence[str] | None) -> Seen:
-        """The arm's reading with these cameras' pictures, or all of them. `_turn` is held."""
+        """The arm's reading with these cameras' pictures, or all of them. `_turn` is held. An
+        arm with fewer steps behind it than before is another episode's, whose number happens to
+        be the same: a simulator that was started again."""
         try:
-            return await self._talk(
+            seen = await self._talk(
                 "observe",
                 {"episode": self.episode, "cameras": None if cameras is None else list(cameras)},
                 answer="observation",
@@ -818,6 +820,10 @@ class RoboLabTransport:
                 self._over = True
                 raise EpisodeOver() from e
             raise TransportError(f"robolab: {e.why}") from e
+        if self._reading is not None and seen.state.steps < self._reading.steps:
+            self._over = True
+            raise EpisodeOver()
+        return seen
 
     def _seen_in(self, message: Message) -> Seen:
         state = State.from_row(message.array("state", (STATE_WIDTH,)))
@@ -868,14 +874,9 @@ class RoboLabTransport:
     async def _settle(self) -> int:
         """Read the arm after an answer that never came or a connection opened again, and enter
         what was played of the segment sent last, by the arm's own step count: how many steps
-        that was. `_turn` is held. An arm with fewer steps behind it than before is another
-        episode's, whose number happens to be the same."""
-        sent, before = self._sent, self._reading
-        state = (await self._observe([])).state
+        that was. `_turn` is held."""
+        sent, state = self._sent, (await self._observe([])).state
         self._sent, self._unsure = None, False
-        if before is not None and state.steps < before.steps:
-            self._over = True
-            raise EpisodeOver()
         if sent is None:
             self._read_off(state)
             return 0
@@ -1058,11 +1059,10 @@ class RoboLabTransport:
             kinematics = importlib.import_module(KINEMATICS)
         except ImportError as e:
             raise _No(f"this simulator takes joints, and nothing here solves for them: {e}") from e
-        try:
-            found = np.asarray(kinematics.follow(poses, seed), dtype=np.float64)
-        except kinematics.Unreachable as e:
-            raise _No(str(e)) from e
-        return found.reshape(len(poses), 7)
+        found = kinematics.follow(poses, seed)
+        if isinstance(found, kinematics.Unreachable):
+            raise _No(found.why)
+        return np.asarray(found, dtype=np.float64).reshape(len(poses), 7)
 
     async def sleep(self, seconds: float) -> None:
         """Let `seconds` of simulated time pass, at least, with the arm held where it was last
