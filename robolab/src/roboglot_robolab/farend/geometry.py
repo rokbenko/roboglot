@@ -40,7 +40,7 @@ DOWN = np.array([math.sqrt(0.5), 0.0, math.sqrt(0.5), 0.0])
 
 def unit(q: Sequence[float] | np.ndarray) -> np.ndarray:
     """`q` at length one with w not negative, which is the same rotation."""
-    values = np.asarray(q, dtype=np.float64).reshape(4)
+    values: np.ndarray = np.asarray(q, dtype=np.float64).reshape(4)
     length = float(np.linalg.norm(values))
     if not math.isfinite(length) or length < 1e-9:
         raise ValueError(f"{values.tolist()} is no rotation")

@@ -62,7 +62,19 @@ from .solids import (
     side,
 )
 from .solids import area as area_of
-from .tabletop import FLOOR_M, STONE, TABLE, TABLE_THICK_M, TASKS, WOOD, Body, Task, about, lay
+from .tabletop import (
+    FLOOR_M,
+    STONE,
+    TABLE,
+    TABLE_THICK_M,
+    TASKS,
+    WOOD,
+    Body,
+    Colour,
+    Task,
+    about,
+    lay,
+)
 from .wirecodec import TARGET_WIDTH, Camera, CameraSpec, State
 
 # ── the arm, by reading ──────────────────────────────────────────────────────────────────────
@@ -87,16 +99,22 @@ GRAVITY_M_S2 = 9.81
 
 # ── the hand, in `base_link`'s axes: x ahead, y the way the pads part ────────────────────────
 
-PALM_AHEAD_M = 0.092
-PALM_SIZE = (PALM_AHEAD_M, 0.096, 0.074)
-PALM = box(PALM_SIZE, (PALM_AHEAD_M / 2, 0.0, 0.0))
-"""The gripper's housing up to the palm (the 2F-85's drawing, rounded to a box)."""
+HOUSING = (((0.058, 0.075, 0.066), (0.029, 0.0, 0.0)), ((0.034, 0.066, 0.034), (0.075, 0.0, 0.0)))
+"""The gripper's body, the whole lengths and the middle of two boxes one ahead of the other: 75 mm
+wide and ending 92 mm ahead, about as the 2F-85's drawing has it. The palm is the slim one, which
+the wrist camera sees the pads over."""
+PALMS = tuple(box(size, at) for size, at in HOUSING)
 PAD_BACK_M, PAD_TIP_M = 0.024, 0.020
 """How far a pad reaches behind the pads' midpoint and, with the fingertip, ahead of it."""
 PAD_WIDE_M = 0.022
 FINGER_M = 0.013
 """How thick a finger is behind its pad."""
 FINGER = box((PAD_BACK_M + PAD_TIP_M, FINGER_M, PAD_WIDE_M))
+PAD_THICK_M = 0.0045
+KNUCKLE = (0.062, 0.030)
+ELBOW = (0.052, 0.022)
+"""Where a finger's two links are drawn: from `KNUCKLE`, ahead and to the side on the palm, to an
+elbow this far behind the pads' midpoint and outside the pad, and on to the finger."""
 
 ALIGNED_RAD = math.radians(15.0)
 """How far from square to the pads a face may be and still be caught flat."""
@@ -135,10 +153,14 @@ WRIST_POSE = camera_from_opengl(
 """In `base_link`'s axes, so it moves with the hand."""
 CAMERAS = (CameraSpec(SHOULDER, WIDTH, HEIGHT), CameraSpec(WRIST, WIDTH, HEIGHT))
 
-HOUSING, KNUCKLE, RUBBER = (0.20, 0.21, 0.23), (0.32, 0.33, 0.36), (0.12, 0.12, 0.13)
+BODY_GREY, LINK_GREY, FINGER_GREY = (0.25, 0.26, 0.29), (0.44, 0.45, 0.49), (0.34, 0.35, 0.38)
+PAD_GREY = (0.86, 0.87, 0.89)
+"""The pads are the lightest of the hand, so that the gap between them shows at every closure."""
 ARM, JOINT = (0.90, 0.91, 0.93), (0.62, 0.65, 0.70)
 LINK_M = (0.062, 0.060, 0.058, 0.055, 0.050, 0.046, 0.044, 0.042)
 """How thick the arm's links are drawn, from the base to the wrist."""
+FAR_M = 100.0
+"""Half the floor's length: past where either camera looks from over the table."""
 
 
 def intrinsics(name: str) -> np.ndarray:
@@ -285,47 +307,44 @@ class World:
     def shapes(self) -> list[Shape]:
         """Everything there is to see, where it is now."""
         x0, x1, y0, y1 = TABLE
-        table = Shape(
-            "box",
-            ((x1 - x0) / 2, (y1 - y0) / 2, TABLE_THICK_M / 2),
-            np.eye(3),
-            np.array([(x0 + x1) / 2, (y0 + y1) / 2, -TABLE_THICK_M / 2]),
-            WOOD,
-            grain=True,
-        )
-        floor = Shape("box", (6.0, 6.0, 0.05), np.eye(3), np.array([0, 0, FLOOR_M - 0.05]), STONE)
-        out = [floor, table]
+        half = ((x1 - x0) / 2, (y1 - y0) / 2, TABLE_THICK_M / 2)
+        middle = np.array([(x0 + x1) / 2, (y0 + y1) / 2, -TABLE_THICK_M / 2])
+        floor = np.array([0.0, 0.0, FLOOR_M - 0.05])
+        out = [
+            Shape("box", (FAR_M, FAR_M, 0.05), np.eye(3), floor, STONE, role="floor"),
+            Shape("box", half, np.eye(3), middle, WOOD, role="table"),
+        ]
         for thing in self.things.values():
             out += thing.shapes()
         return out + self._hand_shapes() + self._arm_shapes()
 
     def _hand_shapes(self) -> list[Shape]:
+        """The gripper: its body, and on each side two links, a finger and the pad on it."""
         turn, at = matrix(self.tool[3:]), self.tool[:3]
         ahead, half_gap = pad_forward(self.closure), pad_gap(self.closure) / 2
 
         def part(
-            size: tuple[float, float, float],
-            middle: tuple[float, float, float],
-            colour: tuple[float, float, float],
-            lean: float = 0.0,
+            size: Sequence[float], middle: Sequence[float], colour: Colour, lean: float = 0.0
         ) -> Shape:
             own = turn @ about(np.array([0.0, 0.0, 1.0]), lean) if lean else turn
             half = (size[0] / 2, size[1] / 2, size[2] / 2)
-            return Shape("box", half, own, turn @ np.array(middle) + at, colour)
+            return Shape("box", half, own, turn @ np.array(middle) + at, colour, role="hand")
 
-        out = [part(PALM_SIZE, (PALM_AHEAD_M / 2, 0.0, 0.0), HOUSING)]
-        long = PAD_BACK_M + PAD_TIP_M
-        middle = ahead + (PAD_TIP_M - PAD_BACK_M) / 2
+        out = [part(size, middle, BODY_GREY) for size, middle in HOUSING]
+        finger = ahead + (PAD_TIP_M - PAD_BACK_M) / 2
+        behind = FINGER_M - PAD_THICK_M
         for s in (-1.0, 1.0):
-            finger_y = s * (half_gap + FINGER_M / 2)
-            out.append(part((long, FINGER_M, PAD_WIDE_M), (middle, finger_y, 0.0), KNUCKLE))
-            pad_y = s * (half_gap + 0.0010)
-            out.append(part((0.036, 0.0024, PAD_WIDE_M + 0.001), (ahead, pad_y, 0.0), RUBBER))
-            x0, y0 = 0.070, 0.052
-            x1, y1 = ahead - PAD_BACK_M + 0.006, half_gap + FINGER_M / 2 + 0.004
-            lean = math.atan2(s * (y1 - y0), x1 - x0)
-            size = (math.hypot(x1 - x0, y1 - y0) + 0.012, 0.012, 0.027)
-            out.append(part(size, ((x0 + x1) / 2, s * (y0 + y1) / 2, 0.0), HOUSING, lean))
+            elbow = (ahead - ELBOW[0], half_gap + ELBOW[1])
+            back = (ahead - PAD_BACK_M, half_gap + PAD_THICK_M + behind / 2)
+            for a, b, wide in ((KNUCKLE, elbow, 0.022), (elbow, back, 0.015)):
+                run = (b[0] - a[0], s * (b[1] - a[1]))
+                size = (math.hypot(*run) + 0.008, 0.009, wide)
+                middle = ((a[0] + b[0]) / 2, s * (a[1] + b[1]) / 2, 0.0)
+                out.append(part(size, middle, LINK_GREY, math.atan2(run[1], run[0])))
+            size = (PAD_BACK_M + PAD_TIP_M, behind, PAD_WIDE_M - 0.002)
+            out.append(part(size, (finger, s * back[1], 0.0), FINGER_GREY))
+            size = (2 * PAD_TIP_M, PAD_THICK_M, PAD_WIDE_M)
+            out.append(part(size, (ahead, s * (half_gap + PAD_THICK_M / 2), 0.0), PAD_GREY))
         return out
 
     def _arm_shapes(self) -> list[Shape]:
@@ -339,9 +358,9 @@ class World:
             thick = LINK_M[min(i, len(LINK_M) - 1)]
             if long > 1e-6:
                 turn = _along((b - a) / long)
-                out.append(Shape("cylinder", (thick, long / 2), turn, (a + b) / 2, ARM))
+                out.append(Shape("cylinder", (thick, long / 2), turn, (a + b) / 2, ARM, "hand"))
             if i > 0:
-                out.append(Shape("ball", (thick * 1.12,), np.eye(3), a, JOINT))
+                out.append(Shape("ball", (thick * 1.12,), np.eye(3), a, JOINT, "hand"))
         return out
 
     # ── the arm ──────────────────────────────────────────────────────────────────────────────
@@ -387,7 +406,7 @@ class World:
     def _hand(self, pose: np.ndarray, closure: float) -> list[Placed]:
         """The solids of the hand and of what it holds, at a pose."""
         turn, at = matrix(pose[3:]), pose[:3]
-        out = [Placed.of(PALM, turn, at)]
+        out = [Placed.of(palm, turn, at) for palm in PALMS]
         ahead = pad_forward(closure) + (PAD_TIP_M - PAD_BACK_M) / 2
         off = pad_gap(closure) / 2 + FINGER_M / 2
         out += [Placed.of(FINGER, turn, at + turn @ (ahead, s * off, 0.0)) for s in (-1.0, 1.0)]

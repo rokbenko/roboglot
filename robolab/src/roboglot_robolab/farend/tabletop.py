@@ -349,6 +349,7 @@ __all__ = [
     "TASKS",
     "WOOD",
     "Body",
+    "Colour",
     "Task",
     "a_bar",
     "a_cylinder",
