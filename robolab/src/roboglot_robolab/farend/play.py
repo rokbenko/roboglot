@@ -330,8 +330,9 @@ class World:
 
     def _arm_shapes(self) -> list[Shape]:
         if self.arm is None:
-            return []
-        points = np.asarray(self.arm.link_points(self.q), dtype=np.float64)
+            points = _reaching(self.tool)
+        else:
+            points = np.asarray(self.arm.link_points(self.q), dtype=np.float64)
         out: list[Shape] = []
         for i, (a, b) in enumerate(pairwise(points)):
             long = float(np.linalg.norm(b - a))
@@ -799,6 +800,21 @@ def _aside(corners: np.ndarray) -> float:
     half = PAD_WIDE_M / 2 + EDGE_M
     up, down = half - low, -half - high
     return up if up <= -down else down
+
+
+def _reaching(tool: np.ndarray) -> np.ndarray:
+    """Points down an arm that is only drawn: a shoulder, one elbow kept high, and the wrist."""
+    shoulder, flange = np.array([0.0, 0.0, 0.333]), tool[:3]
+    wrist = flange - matrix(tool[3:])[:, 0] * 0.12
+    upper, lower = 0.33, 0.40
+    run = wrist - shoulder
+    far = min(float(np.linalg.norm(run)), upper + lower - 1e-6)
+    run = run / float(np.linalg.norm(run))
+    along = (upper**2 - lower**2 + far**2) / (2 * far)
+    high = np.array([0.0, 0.0, 1.0]) - run * run[2]
+    high = high / max(1e-6, float(np.linalg.norm(high)))
+    elbow = shoulder + run * along + high * math.sqrt(max(0.0, upper**2 - along**2))
+    return np.array([[0.0, 0.0, 0.0], shoulder, elbow, wrist, flange])
 
 
 def _along(way: np.ndarray) -> np.ndarray:
