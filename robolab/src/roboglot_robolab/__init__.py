@@ -35,7 +35,7 @@ BACKENDS = ("mock", "sim")
 DEFAULT_ID = "droid-01"
 STATUS = "a benchmark's simulated arm: mock rehearsed, sim not run yet"
 SUMMARY = "the simulated DROID Franka of NVIDIA's RoboLab-120"
-EXTRA = "robolab"
+EXTRA = "roboglot[robolab]"
 
 
 def describe(backend: str, robot_id: str | None = None) -> RobotManifest:
