@@ -105,8 +105,8 @@ what a detector measures through where one is asked for; the tools here use the 
 every picture."""
 
 BLURB = (
-    "a simulated Franka arm with a two-finger gripper, fixed at a table and seen by cameras beside "
-    "it and one on its wrist. Simulated time passes only while a move plays, so looking and "
+    "a simulated Franka arm with a two-finger gripper, fixed at a table and seen from over its "
+    "shoulder and from its wrist. Simulated time passes only while a move plays, so looking and "
     "thinking cost none of the episode"
 )
 """What the pilot is told it flies, after the words "which is"."""

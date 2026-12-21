@@ -63,7 +63,6 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import dataclasses
-import importlib
 import itertools
 import math
 import time
@@ -82,6 +81,7 @@ from roboglot.transport.base import (
     RobotState,
     TransportError,
 )
+from roboglot_robolab.farend import kinematics
 from roboglot_robolab.farend.geometry import Window, as_pose, segment
 from roboglot_robolab.farend.wirecodec import (
     ACTION_SPACES,
@@ -155,8 +155,6 @@ MAX_CLOSE_UP_PX = 4096
 """The longest side of an enlarged close-up: three times a whole 1280 by 720 picture."""
 MAX_CAMERAS = 16
 MAX_CAMERA_PX = 8192
-KINEMATICS = "roboglot_robolab.farend.kinematics"
-"""Where poses become joints. Imported when it is first needed."""
 
 EPISODE_OVER = (
     "the episode is over: nothing sent from here does anything. Write one closing sentence and "
@@ -1036,16 +1034,9 @@ class RoboLabTransport:
         wanted.poses, wanted.rows = poses, rows
 
     def _out_of_reach(self, pose: np.ndarray) -> str | None:
-        """Why the arm cannot take this pose, or None where it can or nothing here can tell: the
-        simulator's own solver is then the first to find out, by chasing it."""
-        if self._q is None:
-            return None
-        try:
-            kinematics = importlib.import_module(KINEMATICS)
-        except ImportError:
-            return None
-        why = kinematics.reach_refusal(pose, self._q)
-        return str(why) if why else None
+        """Why the arm cannot take this pose, or None where it can, or where no joints have been
+        read to ask it from. The simulator's own solver would chase it and stop short."""
+        return None if self._q is None else kinematics.reach_refusal(pose, self._q)
 
     def _joints_through(self, poses: np.ndarray, *, still: bool) -> np.ndarray:
         """Joint targets through `poses`, from the joints last sent, or the ones read before any
@@ -1055,10 +1046,6 @@ class RoboLabTransport:
             raise _No(UNREADABLE)
         if still:
             return np.tile(seed, (len(poses), 1))
-        try:
-            kinematics = importlib.import_module(KINEMATICS)
-        except ImportError as e:
-            raise _No(f"this simulator takes joints, and nothing here solves for them: {e}") from e
         found = kinematics.follow(poses, seed)
         if isinstance(found, kinematics.Unreachable):
             raise _No(found.why)
