@@ -1459,7 +1459,7 @@ def test_a_joint_at_its_limit_is_named_where_a_move_ends_short() -> None:
         ("move_tool_path", {"waypoints": [{"z": 0.2}] * 7}, "at most 6 items"),
         ("gripper", {"action": "shut"}, "action: Input should be 'open' or 'close'"),
         ("wait", {"seconds": 60}, "seconds: Input should be less than or equal to 5"),
-        ("zoom", {"camera": "top"}, "give camera, u and v together, or nothing at all"),
+        ("zoom", {"camera": "top"}, "Field required"),
         ("locate", {"camera": "top", "points": [[1]]}, "points.0: List should have at least 2"),
     ],
 )
@@ -1825,7 +1825,7 @@ def test_the_end_of_the_episode_ends_a_tool_and_nothing_is_sent_after_it(
     looks: list[tuple[str, dict[str, Any]]] = [
         ("observe", {}),
         ("locate", {"camera": "top", "points": [[1, 1]]}),
-        ("zoom", {}),
+        ("zoom", {"camera": "top", "u": 1, "v": 1}),
         ("report_state", {}),
     ]
     for name, given in looks + MOVES:
@@ -1928,6 +1928,7 @@ def test_a_look_that_fails_says_why_and_what_to_do() -> None:
         ), said
         fly.arm.camera_error = None
         assert "side: tool point at" in fly.ok("observe")
+        fly.ok("wait", seconds=0.2)
         fly.arm.camera_error = "the simulator would not show it"
 
 
@@ -2113,7 +2114,7 @@ def test_a_close_up_comes_alone_until_something_moves_and_gives_the_same_points(
         f"{window.top + 45}], 4 times larger: observe to see it."
     )
     refused = fly.no("locate", camera="close_up", points=[[1, 1]])
-    assert refused == "You have not seen this close_up yet: observe first."
+    assert refused.startswith("You have not seen this close_up: zoom sets one, and the next ")
     said = fly.ok("observe")
     assert fly.pictures[-1] == ["close_up"], "the others have not changed"
     assert "close_up: side from [" in said
@@ -2123,17 +2124,36 @@ def test_a_close_up_comes_alone_until_something_moves_and_gives_the_same_points(
     near = point_in(fly.ok("locate", camera="close_up", points=[[cu, cv]]))
     whole = point_in(fly.ok("locate", camera="side", points=[[u, v]]))
     assert near == pytest.approx(whole, abs=0.002)
-    # looked at again it is no news, so every picture comes
-    fly.ok("observe")
-    assert fly.pictures[-1] == ["side", "top", "close_up"]
     fly.ok("move_tool", z=0.25)
-    fly.ok("zoom", camera="side", u=u, v=v)
-    fly.ok("observe")
+    fly.ok("zoom", camera="side", u=u, v=v, factor=3.5)
+    assert "You have not seen this close_up" in fly.no("locate", camera="close_up", points=[[1, 1]])
+    assert "4 times larger" in fly.ok("observe")
     assert fly.pictures[-1] == ["side", "top", "close_up"], "the arm has moved since the last look"
-    fly.ok("zoom")
+    assert fly("locate", camera="close_up", points=[[1, 1]]).ok
+    # and it comes with that one look
+    fly.ok("move_tool", z=0.2)
     fly.ok("observe")
     assert fly.pictures[-1] == ["side", "top"]
-    assert "There is no close_up" in fly.no("locate", camera="close_up", points=[[1, 1]])
+    assert "You have not seen this close_up" in fly.no("locate", camera="close_up", points=[[1, 1]])
+
+
+def test_a_look_with_nothing_moved_since_the_last_answers_in_words() -> None:
+    fly = Pilot()
+    fly.ok("observe")
+    assert fly.pictures == [["side", "top"]]
+    said = fly.ok("observe")
+    assert said.startswith("Nothing has moved since your last look: its pictures still hold. Tool")
+    assert len(fly.pictures) == 1
+    fly.ok("wait", seconds=0.2)  # the scene may have
+    fly.ok("observe")
+    assert fly.pictures == [["side", "top"]] * 2
+
+
+def test_a_grip_alone_is_a_waypoint_where_the_hand_stands() -> None:
+    fly = Pilot(FakeArm(thing_mm=30))
+    said = fly.ok("move_tool_path", waypoints=[{"grip": "close"}, {"z": 0.35}, {"grip": "open"}])
+    assert "closed on 30 mm at 1" in said and "opened to 85 mm at 3" in said
+    assert fly.arm.point[:2] == pytest.approx((0.45, 0.0), abs=verbs.ARRIVED_M)
 
 
 def test_an_edge_in_a_close_up_is_answered_in_the_close_ups_own_pixels() -> None:
@@ -2141,9 +2161,9 @@ def test_an_edge_in_a_close_up_is_answered_in_the_close_ups_own_pixels() -> None
     fly.ok("observe")
     u, v = pixel(fly.arm.cameras["top"], (0.532, 0.10, 0.0))
     fly.ok("zoom", camera="top", u=u, v=v, factor=8)
-    fly.ok("observe")
     window = fly.arm.window
     assert window is not None
+    fly.ok("observe")
     cu, cv = verbs.into(window, u, v)
     said = fly.ok("locate", camera="close_up", points=[[cu, cv]])
     last, point = ends_at(said)
@@ -2172,7 +2192,7 @@ def test_a_dry_run_shows_the_pictures_and_moves_nothing() -> None:
     assert "60.0 of 60 s left" in fly.ok("observe")
     assert fly.pictures == [["side", "top"]]
     fly("move_tool", z=0.2)
-    fly("zoom")
+    fly("zoom", camera="top", u=1, v=1)
     assert not fly.arm.sent
 
 

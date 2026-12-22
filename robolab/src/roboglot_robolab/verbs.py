@@ -333,17 +333,10 @@ class LocateParams(_Params):
 
 
 class ZoomParams(_Params):
-    camera: str | None = None
-    u: float | None = None
-    v: float | None = None
-    factor: int = Field(default=4, ge=2, le=8)
-
-    @model_validator(mode="after")
-    def _all_or_nothing(self) -> ZoomParams:
-        given = [value is not None for value in (self.camera, self.u, self.v)]
-        if any(given) and not all(given):
-            raise ValueError("give camera, u and v together, or nothing at all to end the close-up")
-        return self
+    camera: str
+    u: float
+    v: float
+    factor: float = Field(default=4, ge=2, le=8)
 
 
 class MoveToolParams(_Params):
@@ -357,7 +350,8 @@ class MoveToolParams(_Params):
 
     @model_validator(mode="after")
     def _somewhere(self) -> MoveToolParams:
-        if all(v is None for v in (self.x, self.y, self.z, self.yaw, self.pitch, self.roll)):
+        given = (self.x, self.y, self.z, self.yaw, self.pitch, self.roll)
+        if all(v is None for v in (*given, getattr(self, "grip", None))):
             raise ValueError("give at least one of x, y, z, yaw, pitch and roll")
         return self
 
@@ -604,6 +598,10 @@ class _Memory:
     """Yaw, pitch and roll as the pilot gave them last, which is the name a turn then goes by."""
     shown: Any = None
     """The last look whose pictures the pilot was given (`transport.Seen`)."""
+    whole: bool = False
+    """Whether every camera answered in it."""
+    close_up: Window | None = None
+    """The part of a picture that came enlarged with it, if one did."""
     weight: tuple[float, float] | None = None
     """When what hangs from the hand was weighed, by the simulated time, and how many newtons that
     are. None from when the hand closes until the arm has come to rest with it."""
@@ -1804,11 +1802,6 @@ async def wait(ctx: VerbContext, p: WaitParams) -> VerbResult:
 # ── looking ──────────────────────────────────────────────────────────────────────────────────
 
 
-class ShownWindow(Window):
-    """A close-up the pilot has been shown, as `observe` leaves it on the transport. `zoom` sets a
-    plain `Window`, so a pixel of a close-up nobody has seen yet is told from one of the last."""
-
-
 def into(window: Window, u: float, v: float) -> tuple[float, float]:
     """The close-up's pixel that shows the camera's pixel (u, v): `Window.source` backwards."""
     s = window.scale
@@ -1905,6 +1898,10 @@ async def observe(ctx: VerbContext, _: NoParams) -> VerbResult:
         )
     async with transport.move_lock:  # a look asked for beside a move is of its end
         memory, window = _memory(ctx), transport.window
+        if window is None and memory.shown is not None and memory.whole:
+            state = await transport.get_state()
+            if abs(state.t - memory.shown.state.t) < _step_s(ctx) / 2:
+                return VerbResult.success(f"{SAME_PICTURES} {_line(ctx, state)}")
         frames = await frames_of(transport)
         state, missing = await transport.get_state(), getattr(transport, "camera_error", None)
         if (over := _episode_running(state)) is not None:
@@ -1916,15 +1913,16 @@ async def observe(ctx: VerbContext, _: NoParams) -> VerbResult:
             )
         seen, before = transport.last_look, memory.shown
         closer = [frame for frame in frames if frame.name == CLOSE_UP]
-        new = window is not None and bool(closer) and not isinstance(window, ShownWindow)
-        if new and before is not None and before.state.steps == seen.state.steps:
+        if closer and before is not None and before.state.steps == seen.state.steps:
             # the simulator has stood still since the pilot saw the others
             frames = [CameraFrame(CLOSE_UP, closer[0].image, primary=True)]
         words = _picture_words(seen, [frame.name for frame in frames], window)
         said = f"{_line(ctx, state)} {words}" + (f" {_capital(missing)}." if missing else "")
-        result, memory.shown = _shown(ctx, frames, said), seen
-        if new:
-            transport.set_window(ShownWindow(**vars(window)))
+        result = _shown(ctx, frames, said)
+        memory.shown, memory.whole = seen, not missing
+        memory.close_up = window if closer else None
+        if closer:  # it comes with one look
+            transport.set_window(None)
         return result
 
 
@@ -2011,6 +2009,7 @@ def _no_camera(name: str, seen: Any) -> VerbResult:
 
 
 NO_PICTURE = "There is no picture yet: observe first."
+SAME_PICTURES = "Nothing has moved since your last look: its pictures still hold."
 
 
 async def locate(ctx: VerbContext, p: LocateParams) -> VerbResult:
@@ -2020,11 +2019,11 @@ async def locate(ctx: VerbContext, p: LocateParams) -> VerbResult:
         return VerbResult.fail(NO_PICTURE)
     name, window = p.camera, None
     if name == CLOSE_UP:
-        window = transport.window
-        if window is None:
-            return VerbResult.fail(f"There is no {CLOSE_UP}: zoom sets one, and observe brings it.")
-        if not isinstance(window, ShownWindow):
-            return VerbResult.fail(f"You have not seen this {CLOSE_UP} yet: observe first.")
+        window = _memory(ctx).close_up
+        if window is None or transport.window is not None:
+            return VerbResult.fail(
+                f"You have not seen this {CLOSE_UP}: zoom sets one, and the next observe brings it."
+            )
         name = window.camera
     camera = seen.cameras.get(name)
     if camera is None:
@@ -2042,15 +2041,12 @@ async def locate(ctx: VerbContext, p: LocateParams) -> VerbResult:
 
 async def zoom(ctx: VerbContext, p: ZoomParams) -> VerbResult:
     transport: Any = ctx.transport
-    if p.camera is None or p.u is None or p.v is None:
-        transport.set_window(None)
-        return VerbResult.success(f"No {CLOSE_UP} from here on.")
-    seen, name, u, v = _memory(ctx).shown, p.camera, p.u, p.v
+    seen, last, name, u, v = _memory(ctx).shown, _memory(ctx).close_up, p.camera, p.u, p.v
     if seen is None:
         return VerbResult.fail(NO_PICTURE)
-    if name == CLOSE_UP and isinstance(transport.window, ShownWindow):
-        name = transport.window.camera
-        u, v = transport.window.source(u, v)
+    if name == CLOSE_UP and last is not None:
+        name = last.camera
+        u, v = last.source(u, v)
     camera = seen.cameras.get(name)
     if camera is None:
         return _no_camera(p.camera, seen)
@@ -2059,10 +2055,11 @@ async def zoom(ctx: VerbContext, p: ZoomParams) -> VerbResult:
         return VerbResult.fail(
             f"[{p.u:g}, {p.v:g}] is outside the picture, which is {width} by {height}."
         )
-    wide, high = width // p.factor, height // p.factor
+    factor = round(p.factor)
+    wide, high = width // factor, height // factor
     left = min(max(round(u - wide / 2), 0), width - wide)
     top = min(max(round(v - high / 2), 0), height - high)
-    window = Window(name, left, top, wide, high, p.factor)
+    window = Window(name, left, top, wide, high, factor)
     transport.set_window(window)
     return VerbResult.success(f"{CLOSE_UP} is {_window_words(window)}: observe to see it.")
 
@@ -2086,8 +2083,7 @@ LOCATE = (
 )
 ZOOM = (
     f"Enlarge part of a picture: the next observe brings it as {CLOSE_UP}. Give camera, the pixel "
-    "u, v to centre on, and factor, 2 to 8. It stays on that part of that camera's picture until "
-    "you zoom elsewhere. With no parameters it ends."
+    "u, v to centre on, and factor, 2 to 8. It comes with that one look."
 )
 REPORT_STATE = "The state line that ends every answer, and the instruction again."
 MOVE_TOOL = (
@@ -2128,7 +2124,8 @@ MOVE_TOOL = (
 )
 MOVE_TOOL_PATH = (
     f"Up to {MAX_WAYPOINTS} moves in one call: waypoints, each with move_tool's parameters, and "
-    "grip, open or close, done on arrival. What a waypoint leaves out stays as in the one before. "
+    "grip, open or close, done on arrival. What a waypoint leaves out stays as in the one before, "
+    "so one with grip alone grips on the spot. "
     "The arm stops at the last one and wherever it grips; any other it only passes, within "
     f"{100 * PASSED_M:.0f} cm. It ends at the first waypoint not reached, and at one "
     "where a grip closes on nothing or what the hand held is gone, and says which."
