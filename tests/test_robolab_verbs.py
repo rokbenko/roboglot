@@ -347,17 +347,19 @@ def test_what_is_left_out_stays_as_it_was_asked_for_and_not_as_it_reads() -> Non
     assert (yaw, pitch, roll) == pytest.approx((30, 90, 0), abs=0.01)
 
 
-def test_after_a_blocked_move_the_next_begins_where_the_arm_stands() -> None:
+@pytest.mark.parametrize("space", ["abs_ik", "joint"])
+def test_after_a_blocked_move_the_next_begins_where_the_arm_stands(space: str) -> None:
     """And not from the place it did not get to: what is left out stays as the state line gives it,
     the pressing ends first, and the line is straight from there."""
-    fly = Pilot(FakeArm(wall=floor(0.1)))
+    fly = Pilot(FakeArm(wall=floor(0.1), space=space))
     fly.no("move_tool", z=0.0)
     stood, sent = fly.arm.point.copy(), len(fly.arm.sent)
     assert stood[2] == pytest.approx(0.1) and fly.arm.told(-1)[2] < 0.08
     said = fly.ok("move_tool", x=0.6)
     told = [fly.arm.told(i) for i in range(sent, len(fly.arm.sent))]
     assert told[0] == pytest.approx(stood, abs=1e-4), "it lets go of what it pressed on"
-    assert fly.arm.sent[sent].params["steps"] == 1, "and is there already"
+    # it is there already, so one step does it, but joints sent from here may not jump
+    assert (fly.arm.sent[sent].params["steps"] == 1) is (space == "abs_ik")
     assert told[-1] == pytest.approx([0.6, stood[1], stood[2]], abs=1e-4)
     assert all(point[2] == pytest.approx(0.1, abs=1e-4) for point in told)
     assert "0.100), pitch 90" in said
